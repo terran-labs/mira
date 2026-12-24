@@ -226,7 +226,20 @@ function blur(src: Float32Array, n: number, r: number): Float32Array {
   return out
 }
 
-/** Build a world's fog map from its ground and seed. */
+/** Share of its fog a hollow keeps with nothing upwind to shelter it, the height of a ridge that shelters it whole, and how far upwind one counts (m). */
+export const VALLEY_OPEN_KEEP = 0.55, VALLEY_SHELTER_HEIGHT = 25, VALLEY_SHELTER_REACH = 400
+
+/** How sheltered a cell is from wind on `heading`, 0 open to 1 behind a ridge: the highest ground upwind of it, near ground counting most. */
+function shelterAt(h: Float32Array, n: number, cell: number, x: number, z: number, cos: number, sin: number): number {
+  const steps = Math.max(1, Math.round(VALLEY_SHELTER_REACH / cell)), here = h[z * n + x]
+  let rise = 0
+  for (let k = 1; k <= steps; k++) {
+    const ux = (((Math.round(x - cos * k) % n) + n) % n), uz = (((Math.round(z - sin * k) % n) + n) % n)
+    rise = Math.max(rise, (h[uz * n + ux] - here) * (1 - (k - 1) / steps))
+  }
+  return smooth(0, VALLEY_SHELTER_HEIGHT, rise)
+}
+
 /** Banks are cleared round each spawn pad: none within the first distance, full past the second (m). */
 export const SPAWN_CLEAR = { from: 80, to: 220 }
 
@@ -241,10 +254,13 @@ export function buildFogMap(
     lake: { x: number; z: number; radius: number; surface: number }
     arrivals: ReadonlyArray<{ x: number; z: number }>
   },
+  /** The wind's heading (radians, 0 toward +x): a hollow open to it holds less fog (#954). Absent, wind is not counted. */
+  heading?: number,
 ): FogMap {
   const n = cells, size = ground.size, half = size * 0.5, cell = size / n
   const h = new Float32Array(n * n), water = new Uint8Array(n * n), land = new Uint8Array(n * n)
   const lavaCoast = fogLavaCoast.value
+  const windy = heading !== undefined && Number.isFinite(heading), cos = windy ? Math.cos(heading) : 1, sin = windy ? Math.sin(heading) : 0
   for (let z = 0; z < n; z++) {
     const wz = -half + (z + 0.5) * cell, row = z * n
     for (let x = 0; x < n; x++) {
@@ -293,7 +309,8 @@ export function buildFogMap(
       const coast = broken === 0 ? 0 : water[i] ? (toLand[i] >= 1e8 ? 0 : Math.exp(toLand[i] * inv700)) : land[i] ? (toWater[i] >= 1e8 ? 0 : Math.exp(toWater[i] * inv250)) : 0
       // Valleys: ground lying below its surroundings by 4 to 35 m holds fog; none over liquid.
       const diff = around[i] - h[i]
-      const valley = broken === 0 || !land[i] || diff <= 4 ? 0 : smooth(4, 35, diff)
+      const hollow = broken === 0 || !land[i] || diff <= 4 ? 0 : smooth(4, 35, diff)
+      const valley = windy && hollow > 0 ? hollow * (VALLEY_OPEN_KEEP + (1 - VALLEY_OPEN_KEEP) * shelterAt(h, n, cell, x, z, cos, sin)) : hollow
       const o = i * 4
       data[o] = Math.min(1, coast * broken)
       data[o + 1] = Math.min(1, valley * broken)
