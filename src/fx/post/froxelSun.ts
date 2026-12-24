@@ -50,6 +50,14 @@ export function keptGlow(slabs: readonly { lit: number; shade: number }[], open:
   return lit * beamShare(shade / Math.max(lit + shade, 1e-6), open)
 }
 
+/**
+ * How much of a cell's shade counts as a beam's edge, from its own and the mean of the eight cells round
+ * it in its slab. A shaft or a rock's shadow is wider than one cell, and even its edge has company. One
+ * cell alone is a stray answer from the shadow maps: it lifted a single sight line to full glow and hung a
+ * pale disc on the rock behind it (#890).
+ */
+export const sharedShade = (own: number, around: number): number => Math.min(own, 2 * around)
+
 /** Resources of the injection material only. Live cascade textures remain owned by the renderer. */
 export class FroxelSun {
   readonly mist = uniform(0)

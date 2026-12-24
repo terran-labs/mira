@@ -3,7 +3,7 @@ import { Color, GLSLNodeBuilder, Matrix4, PerspectiveCamera, QuadMesh, Scene, Ve
 import { float } from 'three/tsl'
 import { FroxelFogNode } from '../../src/fx/post/froxelFog'
 import { froxelGrid } from '../../src/fx/post/froxelGrid'
-import { FroxelSun, froxelTurnCut, keptGlow, weatherExtinctionSlope, type FroxelSunInputs } from '../../src/fx/post/froxelSun'
+import { FroxelSun, froxelTurnCut, keptGlow, sharedShade, weatherExtinctionSlope, type FroxelSunInputs } from '../../src/fx/post/froxelSun'
 import { cloudShade } from '../../src/world/weather/cloudShadow'
 import { henyeyGreenstein, FOG_HAZE_GLOW, fogSunShaftShare } from '../../src/fx/post/volumetricFog'
 import { SHAFT_LOOKS } from '../../src/world/weather/shaftLooks'
@@ -107,6 +107,15 @@ it('keeps a beam whole and thins an open view, also one that ends on a peak in i
     expect(kept).toBeGreaterThanOrEqual(lit * open - 1e-9)
     expect(kept).toBeLessThanOrEqual(lit + 1e-9)
   }
+})
+
+it('takes no shade that a single cell has to itself for a beam, and leaves a shaft its edges (#890)', () => {
+  const ring = (cells: number) => cells / 8
+  expect(sharedShade(1, ring(0))).toBe(0) // a pale disc on the rock behind it, before
+  expect(sharedShade(1, ring(5))).toBe(1) // along a straight edge, the cell on it is whole
+  expect(sharedShade(1, ring(8))).toBe(1)
+  expect(sharedShade(0.2, ring(8))).toBe(0.2) // and shade never spreads to a neighbour
+  expect(sharedShade(0, ring(8))).toBe(0)
 })
 
 it('keeps sun, diffuse fill and headlights distinct in the slab transfer equation', () => {

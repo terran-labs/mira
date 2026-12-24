@@ -445,6 +445,9 @@ export class FroxelFogNode extends Node {
    */
   private gatherComputeGraph(): N {
     const g = this.grid
+    // Between them these four linear reads weigh the eight cells round one alike (`sharedShade`).
+    // Only here: the fragment pass serves WebGL 2, whose shadow maps prove no shade (cascadeLight.ts).
+    const ring = [[1, 0.5], [-0.5, 1], [-1, -0.5], [0.5, -1]].map(([dx, dy]) => vec2(dx / g.width, dy / g.height))
     const stepRatio = Math.exp(LOG_SPAN / g.slices)
     const halfRatio = Math.exp(LOG_SPAN / (2 * g.slices))
     const depthScale = stepRatio - 1
@@ -476,7 +479,12 @@ export class FroxelFogNode extends Node {
             const length = extinction.mul(depth).lessThan(0.001).select(depth, transmit.oneMinus().div(extinction.max(1e-8)))
             const seen = through.mul(length).toVar()
             gatheredLight.addAssign(cell.rgb.mul(seen))
-            this.sun!.gather(glow, this.glowNode.load(ivec2(px, py)).level(0).xy.mul(seen).toVar())
+            const cellGlow = this.glowNode.load(ivec2(px, py)).level(0).xy.toVar()
+            If(cellGlow.y.greaterThan(0), () => {
+              const around = ring.map(off => this.glowNode.sample(this.atlasAt(view.add(off), float(i))).level(float(0)).y).reduce((a: N, b: N) => a.add(b))
+              cellGlow.y.assign(min(cellGlow.y, around.mul(2 / ring.length)))
+            })
+            this.sun!.gather(glow, cellGlow.mul(seen).toVar())
             through.mulAssign(transmit)
           } else {
             gatheredLight.addAssign(cell.rgb.mul(through).mul(depth))
