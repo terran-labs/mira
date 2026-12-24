@@ -1944,7 +1944,10 @@ export class Game {
     progress('Preparing visible surfaces')
     await frame()
     signal.throwIfAborted()
-    const batch = CoveredPipelines.forRenderer(this.renderer, this.scene, () => { this.manualProgressAt = performance.now() })
+    const batch = CoveredPipelines.forRenderer(this.renderer, this.scene, () => {
+      // A preparation already given up must not keep the next one waiting.
+      if (!signal.aborted) this.manualProgressAt = performance.now()
+    })
     // Where the backend has a batch, everything the level needs is requested first and waited for
     // once, below. One wait after each part left the compiler idle behind the slowest shader: on a
     // Pixel 11 Pro the terrain alone held the first wait for about 10 s while the reduced picture
