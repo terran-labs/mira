@@ -46,6 +46,13 @@ export const RAILHEAD_LOOKOUT_RADIUS = 8.8
 /** Clear height (m) kept between the causeway surface and the inside of every hoop. */
 export const RAILHEAD_HOOP_CLEARANCE = 7.5
 
+/**
+ * Segments round each hoop at the nearest level of detail. At the default 24 a driver passing
+ * under one saw a dozen straight facets (frames of 24 December 2026); at 64 each turns under 3 degrees.
+ * Costs 320 triangles a hoop, at that level only.
+ */
+export const RAILHEAD_HOOP_SEGMENTS = 64
+
 export interface RailheadSize {
   /** Horizontal run of the climb (m). */
   readonly run: number
@@ -128,7 +135,7 @@ export function buildAresRailhead(
     primitives.push({
       kind: 'arch', x: 0, y: 0, z, yaw: 0, halfSpan,
       height: (roadY + RAILHEAD_HOOP_CLEARANCE) / inside,
-      thickness: 1.3 + i * 0.12, sweep, glowSpine: true,
+      thickness: 1.3 + i * 0.12, sweep, glowSpine: true, arcSegments: RAILHEAD_HOOP_SEGMENTS,
     })
   }
 
