@@ -197,21 +197,27 @@ function relief(data: TerrainData, x: number, z: number, y: number): number {
  * ((R + h) sin(d / R), (R + h) cos(d / R) - R).
  */
 function hidden(data: TerrainData, eye: number): string | null {
-  const m = data.monument, pad = data.layout.spawns[0]
-  if (!m || !pad) return null
+  const m = data.monument
+  return m ? unseen(data, eye, m.x, m.z, m.y + (ARCHETYPE_MAX_HEIGHT[m.kind] ?? 48) * m.scale, m.radius) : null
+}
+
+/** The same ray to any point `ty` high, stopping `short` metres before it: null where it is seen. */
+function unseen(data: TerrainData, eye: number, tx: number, tz: number, ty: number, short: number): string | null {
+  const pad = data.layout.spawns[0]
+  if (!pad) return null
   const size = data.size, R = size / (2 * Math.sqrt(Math.PI) * CURVE)
-  const dx = wrapDelta(pad.x, m.x, size), dz = wrapDelta(pad.z, m.z, size)
+  const dx = wrapDelta(pad.x, tx, size), dz = wrapDelta(pad.z, tz, size)
   const dist = Math.hypot(dx, dz)
   if (dist < 8) return null
-  if (dist / R >= Math.PI / 2) return 'round the planet'
+  if (dist / R >= Math.PI / 2) return 'the planet itself: it stands over a quarter of the way round'
   const at = (d: number, h: number) => ({ u: (R + h) * Math.sin(d / R), v: (R + h) * Math.cos(d / R) - R })
   const ground = (d: number) => read(data, data.heights, wrapCoord(pad.x + dx / dist * d, size), wrapCoord(pad.z + dz / dist * d, size))
   const from = at(0, ground(0) + eye)
-  const to = at(dist, m.y + (ARCHETYPE_MAX_HEIGHT[m.kind] ?? 48) * m.scale)
+  const to = at(dist, ty)
   const over = (p: { u: number; v: number }) => p.v - (from.v + (to.v - from.v) * (p.u - from.u) / (to.u - from.u))
   // The ground that stands highest over the ray, and whether a bare planet would hide the top alone.
   let worst = 0, where = 0, height = 0, curve = false
-  for (let d = 4; d < dist - m.radius; d += 4) {
+  for (let d = 4; d < dist - short; d += 4) {
     const h = ground(d), by = over(at(d, h))
     if (by > worst) { worst = by; where = d; height = h }
     if (over(at(d, 0)) > 0) curve = true
@@ -220,10 +226,26 @@ function hidden(data: TerrainData, eye: number): string | null {
   return `ground ${round(where)} m out at ${round(height)} m, ${round(worst)} m over the ray${curve ? ', and the planet\'s curve alone' : ''}`
 }
 
-interface Row { kind: string; rule: string; worlds: number; monuments: number; keepClassicSite: number; meanMoveM: number; meanReliefM: number; meanHeightM: number; meanPadM: number; topSeenFromPad: number; topSeenByCamera: number; roads: number; noRoad: number; meanLengthM: number; overLimit: number; deepestCutM: number; deepestFillM: number; worstStepDeg: number; mostHairpins: number; flatsMoved: number; classicSiteRefusedFor: string }
+/**
+ * The stretch of a road nearest the pad that a driver's eye there can see: its road surface a
+ * metre up, three points running. As an aim for tools/road-arrival-shots.mjs, or null.
+ */
+function firstSeen(data: TerrainData, road: Road | null): { x: number; z: number; out: number } | null {
+  const pad = data.layout.spawns[0]
+  if (!road || !pad) return null
+  let best: { x: number; z: number; out: number } | null = null
+  for (let i = 0; i + 2 < road.points.length; i++) {
+    if ([0, 1, 2].some(k => unseen(data, EYE, road.points[i + k].x, road.points[i + k].z, road.points[i + k].y + 1, 4))) continue
+    const p = road.points[i + 1], out = Math.hypot(wrapDelta(pad.x, p.x, data.size), wrapDelta(pad.z, p.z, data.size))
+    if (!best || out < best.out) best = { x: p.x, z: p.z, out }
+  }
+  return best
+}
+
+interface Row { kind: string; rule: string; worlds: number; monuments: number; keepClassicSite: number; meanMoveM: number; meanReliefM: number; meanHeightM: number; meanPadM: number; topSeenFromPad: number; topSeenByCamera: number; roadSeenFromPad: number; roads: number; noRoad: number; meanLengthM: number; overLimit: number; deepestCutM: number; deepestFillM: number; worstStepDeg: number; mostHairpins: number; flatsMoved: number; classicSiteRefusedFor: string }
 const table: Row[] = []
 for (const kind of kinds) {
-  const blank = (rule: string): Row & { moved: number; refused: Record<string, number> } => ({ kind, rule, worlds: 0, monuments: 0, keepClassicSite: 0, meanMoveM: 0, meanReliefM: 0, meanHeightM: 0, meanPadM: 0, topSeenFromPad: 0, topSeenByCamera: 0, roads: 0, noRoad: 0, meanLengthM: 0, overLimit: 0, deepestCutM: 0, deepestFillM: 0, worstStepDeg: 0, mostHairpins: 0, flatsMoved: 0, classicSiteRefusedFor: '', moved: 0, refused: {} })
+  const blank = (rule: string): Row & { moved: number; refused: Record<string, number> } => ({ kind, rule, worlds: 0, monuments: 0, keepClassicSite: 0, meanMoveM: 0, meanReliefM: 0, meanHeightM: 0, meanPadM: 0, topSeenFromPad: 0, topSeenByCamera: 0, roadSeenFromPad: 0, roads: 0, noRoad: 0, meanLengthM: 0, overLimit: 0, deepestCutM: 0, deepestFillM: 0, worstStepDeg: 0, mostHairpins: 0, flatsMoved: 0, classicSiteRefusedFor: '', moved: 0, refused: {} })
   const rows = [blank('classic'), blank(ARRIVE)]
   const tally = (row: (typeof rows)[number], b: Built, f: RoadFigures | null) => {
     row.worlds++
@@ -239,6 +261,7 @@ for (const kind of kinds) {
     }
     if (!f) return
     row.roads++
+    if (firstSeen(b.data, b.road)) row.roadSeenFromPad++
     row.meanLengthM += f.length
     if (f.cut > LIMIT || f.fill > LIMIT) row.overLimit++
     row.deepestCutM = Math.max(row.deepestCutM, f.cut)
@@ -252,8 +275,12 @@ for (const kind of kinds) {
     if (!m) return 'NO MONUMENT'
     const pad = data.layout.spawns[0]
     const eye = hidden(data, EYE), camera = hidden(data, CAMERA)
-    const seen = !eye ? 'its top SEEN from the pad' : `its top HIDDEN from the pad by ${eye}${camera ? '' : ' (seen from the camera 6 m up)'}`
+    const seen = !eye ? 'its top SEEN from the pad' : `its top HIDDEN from the pad, as the placer intends, by ${eye}${camera ? '' : ' (seen from the camera 6 m up)'}`
     return `relief ${round(relief(data, m.x, m.z, m.y))} m, at ${round(m.y)} m, ${round(Math.hypot(m.x - pad.x, m.z - pad.z))} m from the pad, ${seen}`
+  }
+  const seenOf = (b: Built): string => {
+    const seen = firstSeen(b.data, b.road)
+    return seen ? `, first seen from the pad ${round(seen.out)} m out (aim --toward=${round(seen.x)},${round(seen.z)})` : ', none of it seen from the pad'
   }
   const roadOf = (f: RoadFigures | null): string => f
     ? `road ${f.length} m, cut ${f.cut.toFixed(1)} fill ${f.fill.toFixed(1)} m${f.cut > LIMIT || f.fill > LIMIT ? ' OVER THE LIMIT' : ''}, steepest ${f.step.toFixed(1)} degrees, winding ${f.winding.toFixed(2)}, hairpins ${f.hairpins}${f.flats ? `, FLATS MOVED ${f.flats}` : ''}`
@@ -267,7 +294,7 @@ for (const kind of kinds) {
     const fa = measure(classic)
     tally(rows[0], classic, fa)
     if (a) rows[0].keepClassicSite++
-    let line = `${kind} seed ${seed} | classic: ${a ? `x ${round(a.x)} z ${round(a.z)}, ` : ''}${place(classic.data)}, ${roadOf(fa)}`
+    let line = `${kind} seed ${seed} | classic: ${a ? `x ${round(a.x)} z ${round(a.z)}, ` : ''}${place(classic.data)}, ${roadOf(fa)}${fa ? seenOf(classic) : ''}`
     const steps = [`classic ${fa ? fa.stepAt : 'no road'}`]
     const tries: string[] = []
     const routed = build(seed, true)
@@ -286,7 +313,7 @@ for (const kind of kinds) {
         const tried = a ? note.tries.find(t => Math.hypot(t.x - a.x, t.z - a.z) < 1) : undefined
         const fate = !a ? '' : moved <= 1 && b ? '' : tried ? `; classic site (tier ${tried.tier} rank ${tried.rank}) refused: ${tried.why}` : '; classic site never tried'
         if (tried && moved > 1) row.refused[tried.why] = (row.refused[tried.why] ?? 0) + 1
-        line += ` | ${ARRIVE}: ${note.road < 0 ? 'NO ROAD, ' : ''}${!b ? 'NO MONUMENT' : moved > 1 ? `MOVED ${round(moved)} m to tier ${note.tier} rank ${note.rank}, ${place(routed.data)}` : 'the classic site'}, ${roadOf(fb)}${fate}`
+        line += ` | ${ARRIVE}: ${note.road < 0 ? 'NO ROAD, ' : ''}${!b ? 'NO MONUMENT' : moved > 1 ? `MOVED ${round(moved)} m to tier ${note.tier} rank ${note.rank}, ${place(routed.data)}` : 'the classic site'}, ${roadOf(fb)}${fb ? seenOf(routed) : ''}${fate}`
         steps.push(`${ARRIVE} ${fb ? fb.stepAt : 'no road'}`)
         tries.push(`${note.passed} sites passed over${note.passed ? ' (' + Object.entries(note.why).map(([reason, count]) => `${count} ${reason}`).join(', ') + ')' : ''}`)
       }
@@ -309,5 +336,5 @@ for (const kind of kinds) {
   }
 }
 console.log(`\nSeeds: ${seeds.join(', ')}${sets.length ? '. Settings: ' + sets.map(([id, v]) => `${id} ${v}`).join(', ') : ''}`)
-console.log(`One row a build. keepClassicSite: worlds whose monument stands where the classic placer put it. meanMoveM: over the worlds where it moved. meanReliefM, meanHeightM and meanPadM: the relief round the site as the placer scores it, its height and its distance from the arrival pad, mean over the worlds with a monument: a routed row markedly lower on relief than the classic row is what the move costs in setting. topSeenFromPad and topSeenByCamera: worlds where a ray from 2 m and from 6 m over the arrival pad reaches the monument's top over the ground and the planet's curve (the placer hides the monument over the horizon from the first pad on purpose where it can, so a low count is its intent). noRoad: no candidate site had a road within the limits, so the monument stands without one. overLimit: roads the monument pass cut or filled over ${LIMIT} m on their own centre line. classicSiteRefusedFor: on the worlds where the monument moved, why the classic site had no road ("no road within the grade and side slope limits reaches it" is ground no road of any length climbs to; "longer than a monument road may be" is the length limit alone). The placer's score is remoteness from the pads (up to 3.0), relief (up to 1.1), height (up to 0.75, falling off over 140 m), the outer island (0.55) and flatness (up to 0.9), so the sites outside the preferred band, tried by score, can put a far, flat site ahead of a dramatic one.`)
+console.log(`One row a build. keepClassicSite: worlds whose monument stands where the classic placer put it. meanMoveM: over the worlds where it moved. meanReliefM, meanHeightM and meanPadM: the relief round the site as the placer scores it, its height and its distance from the arrival pad, mean over the worlds with a monument: a routed row markedly lower on relief than the classic row is what the move costs in setting. topSeenFromPad and topSeenByCamera: worlds where a ray from 2 m and from 6 m over the arrival pad reaches the monument's top over the ground and the planet's curve (the placer hides the monument over the horizon from the first pad on purpose where it can, so HIDDEN and a low count are its intent, not a fault). roadSeenFromPad: worlds where some 12 m of the monument's own road can be seen from 2 m over the pad; each world's line gives the nearest such stretch as an aim for the pad frame (tools/road-arrival-shots.mjs --toward=x,z), and where there is none the pad frame's subject is the road that leaves the pad. noRoad: no candidate site had a road within the limits, so the monument stands without one. overLimit: roads the monument pass cut or filled over ${LIMIT} m on their own centre line. classicSiteRefusedFor: on the worlds where the monument moved, why the classic site had no road ("no road within the grade and side slope limits reaches it" is ground no road of any length climbs to; "longer than a monument road may be" is the length limit alone). The placer's score is remoteness from the pads (up to 3.0), relief (up to 1.1), height (up to 0.75, falling off over 140 m), the outer island (0.55) and flatness (up to 0.9), so the sites outside the preferred band, tried by score, can put a far, flat site ahead of a dramatic one.`)
 console.table(table)

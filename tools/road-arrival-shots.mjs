@@ -4,7 +4,7 @@
  * monument and of the road from the arrival pad. A capture, not a check.
  *
  *   node tools/road-arrival-shots.mjs /tmp/out [links] [shots] [--desktop|--phone] [--webgl|--webgpu]
- *     [--set=terrain.roadArrivals=1] [--tag=name] [--at=x,z] [--pose=shot:ex,ey,ez,lx,ly,lz]
+ *     [--set=terrain.roadArrivals=1] [--tag=name] [--at=x,z] [--toward=x,z] [--pose=shot:ex,ey,ez,lx,ly,lz]
  *
  * `links` is a list of world links as the game takes them after `?world=`, joined with `+` (a
  * link has commas of its own). Default: one of each kind on seed 349433. An Alpine link must
@@ -15,12 +15,18 @@
  * is skipped with a line saying so.
  *
  * The pad shots stand 10 m out from the first arrival pad, so the parked vehicle is behind the
- * camera, a driver's 2 m over the ground. `pad-monument` looks along the bearing to the monument,
- * at the place its middle is drawn on the round planet (its row gives the distance and how far
- * the planet's curve draws it below its true height); where that is under the ground ahead the
- * frame shows the ground, which is the answer. `pad-road` looks along the road nearest the pad,
- * in the direction that leads toward the monument's road. tools/monument-road-sites.ts prints the
- * same question as a ray over the height field for every world.
+ * camera, a driver's 2 m over the ground. `pad-monument` looks level along the bearing to the
+ * monument, so the horizon runs across the frame and the monument is in it if it can be seen at
+ * all (its row gives the distance and how far round the planet that is: the placer keeps the
+ * monument over the horizon from the first pad where it can). `pad-road` looks along the road
+ * nearest the pad, in the direction that leads toward the monument's road. --toward=x,z aims
+ * both level at that point instead: tools/monument-road-sites.ts prints, for every world, the
+ * nearest stretch of the monument's road that can be seen from the pad as such a value.
+ *
+ * The camera aims a far look target at where the round planet draws it (ChaseCamera.ts), so
+ * every pose here gives the flat point and none corrects for the curve itself. A target several
+ * hundred metres off is drawn well below the level, which is why the pad shots look level at a
+ * near point on the bearing and the road's air shot stands over the road's middle.
  *
  * --at=x,z frames the turnout nearest that point in the arrival shots, in place of the one
  * farthest from the pads (the surveyed Alpine valley's arrival point is --at=186,92.8, on a link
@@ -53,6 +59,8 @@ const names = shotList === 'all' ? SHOTS : shotList.split(',')
 for (const n of names) if (!SHOTS.includes(n)) { console.log(`unknown shot ${n}; known: ${SHOTS.join(', ')}`); process.exit(1) }
 const at = value('at')?.split(',').map(Number) ?? null
 if (at && (at.length !== 2 || at.some(n => !Number.isFinite(n)))) { console.log('--at wants x,z'); process.exit(1) }
+const toward = value('toward')?.split(',').map(Number) ?? null
+if (toward && (toward.length !== 2 || toward.some(n => !Number.isFinite(n)))) { console.log('--toward wants x,z'); process.exit(1) }
 const pins = {}
 for (const f of flags.filter(f => f.startsWith('--pose='))) {
   const [name, numbers = ''] = f.slice(7).split(':')
@@ -79,7 +87,7 @@ const ticks = async (page, n) => {
 }
 
 /** Runs in the page: the pose for one shot, or a string saying why the world has none. */
-const pose = ({ name, pin, at }) => {
+const pose = ({ name, pin, at, toward }) => {
   const s = window.mira, t = s.terrain, data = t.data, V = s.game.camera.position.constructor
   const set = (eye, look, fov) => {
     s.camera.setCinematicPose(new V(eye[0], eye[1], eye[2]), new V(look[0], look[1], look[2]), fov)
@@ -146,22 +154,25 @@ const pose = ({ name, pin, at }) => {
     const wrap = v => v - size * Math.floor(v / size + 0.5)
     const curve = s.params.get('world.curve')?.value ?? 0.75
     const R = curve > 0 ? size / (2 * Math.sqrt(Math.PI) * curve) : Infinity
-    /** Where a point is drawn for a camera at `eye`: the round planet's mapping (src/world/curve.ts). */
-    const drawn = (eye, x, y, z) => {
-      const dx = wrap(x - eye[0]), dz = wrap(z - eye[2]), d = Math.hypot(dx, dz)
-      if (!Number.isFinite(R) || d < 1e-6) return [eye[0] + dx, y, eye[2] + dz]
-      const a = Math.min(d / R, Math.PI), u = (R + y) * Math.sin(a) / d
-      return [eye[0] + dx * u, (R + y) * Math.cos(a) - R, eye[2] + dz * u]
-    }
+    /** 10 m out from the pad toward a point, a driver's eye over the ground. */
     const stand = (tx, tz) => {
       const dx = wrap(tx - pad.x), dz = wrap(tz - pad.z), d = Math.hypot(dx, dz) || 1
       const x = pad.x + dx / d * 10, z = pad.z + dz / d * 10
       return [x, t.heightAt(x, z) + 2, z]
     }
+    /** Level along the bearing to a point: the horizon across the frame. */
+    const level = (tx, tz) => {
+      const eye = stand(tx, tz)
+      const dx = wrap(tx - eye[0]), dz = wrap(tz - eye[2]), d = Math.hypot(dx, dz) || 1
+      return { eye, look: [eye[0] + dx / d * 80, eye[1], eye[2] + dz / d * 80], distance: d }
+    }
+    if (toward) {
+      const aim = level(toward[0], toward[1])
+      return { ...set(aim.eye, aim.look, 62), toward: toward.join(','), distance: Math.round(aim.distance) }
+    }
     if (name === 'pad-monument') {
-      const eye = stand(m.x, m.z), look = drawn(eye, m.x, m.y + 14, m.z)
-      const distance = Math.hypot(wrap(m.x - eye[0]), wrap(m.z - eye[2]))
-      return { ...set(eye, look, 62), distance: Math.round(distance), drawnBelowTrueHeightM: Math.round(m.y + 14 - look[1]), monument: { x: Math.round(m.x), y: Math.round(m.y), z: Math.round(m.z) } }
+      const aim = level(m.x, m.z)
+      return { ...set(aim.eye, aim.look, 62), distance: Math.round(aim.distance), roundThePlanetDeg: Number.isFinite(R) ? Math.round(aim.distance / R * 180 / Math.PI) : 0, monument: { x: Math.round(m.x), y: Math.round(m.y), z: Math.round(m.z) } }
     }
     // The road nearest the pad, and the way along it that leads toward the monument's road.
     const goal = road ? road.points[0] : m
@@ -182,7 +193,7 @@ const pose = ({ name, pin, at }) => {
     const ways = [along(1), along(-1)].filter(w => w.gone >= 30).sort((a, b) => a.toGoal - b.toGoal)
     if (!ways.length) return `the road nearest the pad (${Math.round(best.d)} m away) is too short to look along`
     const eye = stand(ways[0].p.x, ways[0].p.z)
-    return { ...set(eye, drawn(eye, ways[0].p.x, ways[0].p.y + 1, ways[0].p.z), 62), roadFromPadM: Math.round(best.d), roadKind: best.r.kind, monumentRoad: road ? 'laid' : 'none' }
+    return { ...set(eye, [ways[0].p.x, ways[0].p.y + 1, ways[0].p.z], 62), roadFromPadM: Math.round(best.d), roadKind: best.r.kind, monumentRoad: road ? 'laid' : 'none' }
   }
   if (!road) return data.monument ? 'the monument stands without a road' : 'no monument on this world'
   const pts = road.points, origin = pts[0], end = pts[pts.length - 1], mid = pts[pts.length >> 1]
@@ -193,10 +204,11 @@ const pose = ({ name, pin, at }) => {
     const ex = origin.x - dx * 26, ez = origin.z - dz * 26
     return { ...set([ex, t.heightAt(ex, ez) + 2.4, ez], [origin.x + dx * 14, origin.y + 0.6, origin.z + dz * 14], 62), length: (pts.length - 1) * 4 }
   }
-  // The whole road from the air, from behind its junction toward the monument.
+  // The whole road from the air: from over its middle, a little back toward the junction, so
+  // neither end is far enough round the planet to drop out of sight.
   const dist = Math.hypot(end.x - origin.x, end.z - origin.z) || 1, dx = (end.x - origin.x) / dist, dz = (end.z - origin.z) / dist
-  const back = Math.max(60, dist * 0.5), up = Math.max(70, dist * 0.6)
-  return { ...set([origin.x - dx * back, Math.max(origin.y, mid.y, end.y) + up, origin.z - dz * back], [mid.x, mid.y, mid.z], 60), length: (pts.length - 1) * 4 }
+  const back = Math.max(30, dist * 0.25), up = Math.max(70, dist * 0.7)
+  return { ...set([mid.x - dx * back, Math.max(origin.y, mid.y, end.y) + up, mid.z - dz * back], [mid.x, mid.y, mid.z], 60), length: (pts.length - 1) * 4 }
 }
 
 const report = []
@@ -225,7 +237,7 @@ try {
         for (const el of document.body.querySelectorAll('*')) if (!el.contains(canvas) && el !== canvas) el.style.visibility = 'hidden'
       })
       for (const name of names) {
-        const posed = await page.evaluate(pose, { name, pin: pins[name] ?? null, at })
+        const posed = await page.evaluate(pose, { name, pin: pins[name] ?? null, at, toward })
         if (typeof posed === 'string') { console.log(`${world} ${name}: skipped, ${posed}`); report.push({ world, shot: name, skipped: posed }); continue }
         // The camera eases to its pose, the ground refines round it and the exposure settles.
         await ticks(page, 240)
