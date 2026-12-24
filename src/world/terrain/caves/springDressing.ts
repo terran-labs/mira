@@ -12,13 +12,7 @@ import type { HeightSampler } from '../sampler'
 import { centreline, floorAt, toWorld, type CavernPlacement } from './cavernShape'
 import type { CavernVolume } from './cavernVolume'
 import { terrainSurfaceAt } from './realHoles'
-
-interface Stone {
-  pose: Matrix4
-  ground: number
-  water: number
-  light: number
-}
+import { springBrow, type SpringStone as Stone } from './springBrow'
 
 // Look down from inside the slot. The uncut heightfield may be the roof many metres above
 // the bed. Use the actual triangle under the stone, including the seam with the open hill.
@@ -60,7 +54,7 @@ function addBlocks(collider: CavernVolume['collider'], shape: BufferGeometry, bl
   collider.indices = indices
 }
 
-/** Built with the spring under cover of world entry. Only the three fallen blocks persist at distance. */
+/** Built with the spring under cover of world entry. Only solid rock persists at distance. */
 export function dressSpring(c: CavernPlacement, sampler: HeightSampler, volume: CavernVolume, near: Mesh, far: Mesh) {
   const survey = c.springSurvey!
   const { data } = sampler
@@ -69,7 +63,7 @@ export function dressSpring(c: CavernPlacement, sampler: HeightSampler, volume: 
   const { jointing, along, across } = survey
   const ice = data.settings.look === LOOK_GLACIAL
   const form = jointing < 0.55 ? 6 : 7
-  const large = weatheredGranite(form, 3), distant = weatheredGranite(form, 0)
+  const large = weatheredGranite(form, 1), distant = weatheredGranite(form, 0)
   // Granite forms are scaled by their longest radius. Use the actual joint extents for
   // fallen beds so that thickness is independent of span. Both levels use the same box.
   large.computeBoundingBox()
@@ -120,7 +114,7 @@ export function dressSpring(c: CavernPlacement, sampler: HeightSampler, volume: 
       if (!Number.isFinite(ground)) ground = hill
       if (ground > ceiling) continue
       const water = lavaSurfaceAt(data.lava, x, z, -1e6)
-      const depth = (high - low) * (block ? 0.44 : 0.48)
+      const depth = (high - low) * (block ? 0.37 : 0.48)
       if (cobble && ground - low - depth + high < water) return
       pose.setPosition(lx, ground - low - depth, lz)
       // Match the cut's shade below the old hillside (cavernVolume). Instance colour
@@ -173,6 +167,7 @@ export function dressSpring(c: CavernPlacement, sampler: HeightSampler, volume: 
     }
   }
 
+  blocks.push(...springBrow(c, volume.rock, large, distant))
   addBlocks(volume.collider, distant, blocks)
   const line = ice ? -1e6 : terrainSnowHeight(data)
   const material = graniteMaterial(true, () => line)

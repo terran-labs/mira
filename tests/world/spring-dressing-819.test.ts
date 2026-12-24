@@ -5,7 +5,8 @@ import { applyPlanet } from '../../src/world/planets'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { centreline, toLocal } from '../../src/world/terrain/caves/cavernShape'
+import { MIN_SPRING_CAVE_ARCH_HEIGHT } from '../../src/world/terrain/springCaveLayout'
+import { centreline, floorAt, toLocal } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { dressSpring } from '../../src/world/terrain/caves/springDressing'
@@ -29,11 +30,14 @@ for (const [planet, seed] of [['ice', 7], ['alpine', 894493], ['archipelago', 85
       const near = new Mesh(), far = new Mesh()
       dressSpring(c, sampler, volume, near, far)
       const pose = new Matrix4(), point = new Vector3()
-      let clearance = Infinity
+      let clearance = Infinity, headroom = Infinity
       function check(p: Vector3) {
         const { s, t } = toLocal(c, p.x + c.centreX, p.z + c.centreZ, { s: 0, t: 0 })
         if (!Number.isFinite(p.x + p.y + p.z)) throw new Error('Non-finite spring stone')
-        clearance = Math.min(clearance, Math.abs(t - centreline(c, s)))
+        const distance = Math.abs(t - centreline(c, s))
+        const height = p.y - floorAt(c, s)
+        if (distance < 3.4) headroom = Math.min(headroom, height)
+        if (height < MIN_SPRING_CAVE_ARCH_HEIGHT) clearance = Math.min(clearance, distance)
       }
       for (let i = start; i < collider.vertices.length; i += 3) check(point.fromArray(collider.vertices, i))
       function measure(level: Mesh) {
@@ -53,13 +57,14 @@ for (const [planet, seed] of [['ice', 7], ['alpine', 894493], ['archipelago', 85
       }
       const close = measure(near), distant = measure(far)
       const solid = (collider.indices.length - initial) / 3
-      console.info(planet, seed, c.seed, { close, distant, solid, clearance })
+      console.info(planet, seed, c.seed, { close, distant, solid, clearance, headroom })
       expect(clearance).toBeGreaterThanOrEqual(3.4)
-      expect(close.tris).toBeLessThanOrEqual(2400)
+      expect(headroom).toBeGreaterThanOrEqual(MIN_SPRING_CAVE_ARCH_HEIGHT)
+      expect(close.tris).toBeLessThanOrEqual(2860)
       expect(close.draws).toBeLessThanOrEqual(3)
-      expect(distant.tris).toBeLessThanOrEqual(480)
+      expect(distant.tris).toBeLessThanOrEqual(880)
       expect(distant.draws).toBeLessThanOrEqual(1)
-      expect(solid).toBeLessThanOrEqual(240)
+      expect(solid).toBeLessThanOrEqual(880)
     }
   }, 60_000)
 }
