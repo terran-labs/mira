@@ -8,9 +8,13 @@
  *
  * So shade found in a map is checked. The map's depth says how far off the thing casting it stands.
  * The place on the flat world whose flat line meets, at that distance, what the drawn line from here
- * meets there is looked up instead (`drawnPlace`). If that is lit, so is the mist. The check only
- * runs where a map says shade, only takes shade away, and fades out over the last metres above the
- * land, where mist lies in the shadow the ground wears.
+ * meets there is looked up instead (`drawnPlace`). If that is lit, so is the mist. If it is shaded by
+ * something at the same distance, the shade is real. If the looks run out while each still finds
+ * another thing at another distance, none was shown to stand on the drawn line, and the mist is lit:
+ * in open air under a far summit that is what happens, and the scraps of false shade there each
+ * counted as a beam's edge (froxelSun.ts `keptGlow`) and drew white patches. The check only runs
+ * where a map says shade, only takes shade away, and fades out over the last metres above the land,
+ * where mist lies in the shadow the ground wears.
  *
  * WebGL 2 cannot read the depth of a map it compares against, so there the map's answer stands.
  */
@@ -27,6 +31,8 @@ const EDGE = 0.01
 const LOOKS = 3
 /** Something nearer than this along the light, metres, casts the same shadow drawn or flat. */
 const NEAR = 8
+/** Two looks this close together, metres, met the same thing: the shade is real. */
+const SAME = 6
 
 export interface CascadeSlot {
   readonly map: N
@@ -57,6 +63,22 @@ export function drawnPlace(p: P3, light: P3, far: number, cam: { x: number; z: n
   const arc = R * Math.acos(Math.min(1, Math.max(-1, qy / length))) / across
   return { x: cam.x + qx * arc - light.x * far, y: length - R - light.y * far, z: cam.z + qz * arc - light.z * far }
 }
+/**
+ * `cascadeLight`'s looks, for one place: `far` is the metres from a place to what a map says shades
+ * it, or null where the map says lit.
+ */
+export function holdsShade(p: P3, light: P3, far: (at: P3) => number | null, cam: { x: number; z: number }, R: number): boolean {
+  let at = p
+  for (let i = 0; i < LOOKS; i++) {
+    const t = far(at)
+    if (t === null) return false
+    if (t < NEAR) return true
+    const next = drawnPlace(p, light, t, cam, R)
+    if (Math.hypot(next.x - at.x, next.y - at.y, next.z - at.z) < SAME) return true
+    at = next
+  }
+  return false
+}
 const drawnPlaceNode = (p: N, light: N, far: N): N => {
   const R = curveRadiusNode as N, cam = (curveStateNode as N).xy
   const flat = p.xz.sub(cam).toVar()
@@ -78,7 +100,7 @@ export function cascadeLight(
   options: { reversedDepth: boolean; webgpu: boolean; hasCompare: boolean; land?: () => N },
 ): N {
   const { reversedDepth, webgpu, hasCompare, land } = options
-  const place = vec3(world).toVar(), lit = float(0).toVar()
+  const place = vec3(world).toVar(), lit = float(0).toVar(), looked = float(0).toVar()
   Loop(webgpu ? LOOKS : 1, () => {
     const found = float(0).toVar(), hit = float(1).toVar(), far = float(0).toVar(), light = vec3(0, 1, 0).toVar()
     slots.forEach((slot, i) => {
@@ -107,9 +129,14 @@ export function cascadeLight(
     if (webgpu) {
       If(lit.greaterThanEqual(0.99).or(far.lessThan(NEAR)).or((curveStateNode as N).z.lessThanEqual(0)), () => { Break() })
       const drawn = drawnPlaceNode(world, light, far)
-      place.assign(land ? mix(world, drawn, land()) : drawn)
+      const next = (land ? mix(world, drawn, land()) : drawn).toVar()
+      If(next.distance(place).lessThan(SAME), () => { Break() })
+      place.assign(next)
+      looked.addAssign(1)
     }
   })
+  // The looks ran out with nothing shown to stand on the drawn line (`holdsShade`).
+  if (webgpu) lit.assign(max(lit, step(LOOKS - 0.5, looked)))
   return lit
 }
 

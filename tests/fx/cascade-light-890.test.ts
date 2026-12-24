@@ -2,11 +2,12 @@
  * #890: sun shadow maps read for mist on the round world.
  *
  * Bug caught: the maps' light runs straight across the flat world, so a rock on a far summit drew a
- * hard edge through mist in open sky beside a visible sun.
+ * hard edge through mist in open sky beside a visible sun. And scraps of that shade, where the looks
+ * at the maps ran out before they agreed, drew white patches on and beside the summit.
  */
 import { describe, expect, it } from 'vitest'
 import { Matrix4, OrthographicCamera, Vector3, Vector4, WebGPUCoordinateSystem } from 'three/webgpu'
-import { cascadeAxis, drawnPlace } from '../../src/fx/post/cascadeLight'
+import { cascadeAxis, drawnPlace, holdsShade } from '../../src/fx/post/cascadeLight'
 import { curveRadius } from '../../src/world/curve'
 
 const R = curveRadius(2048, 0.75), CAM = { x: 470, z: -280 }
@@ -37,6 +38,16 @@ describe('sun shadow maps in drawn mist (#890)', () => {
     expect(drawnPlace(mist, sun, 300, CAM, R).y - mist.y).toBeGreaterThan(40)
     const near = drawnPlace(new Vector3(CAM.x + 5, 70, CAM.z), sun, 10, CAM, R)
     expect(Math.hypot(near.x - CAM.x - 5, near.y - 70, near.z - CAM.z)).toBeLessThan(1)
+  })
+
+  it('counts shade only where the looks agree on what casts it', () => {
+    const sun = light(34, 0), mist = new Vector3(CAM.x + 200, 110, CAM.z)
+    // What the real maps held over the summit: a caster at another distance at every look.
+    const seen = [239, 355, 443]
+    expect(holdsShade(mist, sun, () => seen.shift() ?? 500, CAM, R)).toBe(false)
+    expect(holdsShade(mist, sun, () => 120, CAM, R)).toBe(true) // the same thing, wherever it looks
+    expect(holdsShade(mist, sun, () => 4, CAM, R)).toBe(true) // a rock beside it
+    expect(holdsShade(mist, sun, () => null, CAM, R)).toBe(false)
   })
 
   it('reads the distance to what casts a shadow from the map, in both depth directions', () => {

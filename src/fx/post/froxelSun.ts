@@ -143,7 +143,8 @@ export class FroxelSun {
   /**
    * A cell's glow in the sun, before the sun's colour and the angle to it, which are the same all along
    * a sight line: x what the sun reaches, y what land or an object keeps from it. A cloud's shade is
-   * broad and soft and draws no beam, so it dims x and leaves y. Kept apart from the cell's other light
+   * broad and soft and draws no beam, so it dims x and leaves y; nor does the shadow the ground wears,
+   * which reaches into the last metres of mist over it. Kept apart from the cell's other light
    * because how much of it is drawn depends on the whole sight line (`kept`).
    */
   glow(world: N, carrier: N, extra: N, slabDepth: N): N {
@@ -176,8 +177,10 @@ export class FroxelSun {
           if (this.inputs.cloudVisibility) clouds.assign(this.inputs.cloudVisibility(world))
         })
         const direct = (share: N) => share.oneMinus().mul(this.shadeDepth).oneMinus().clamp(0, 1)
+        const edge = direct(visibility).oneMinus().toVar()
+        if (air) If(edge.greaterThan(0), () => { edge.mulAssign(overLand(world.y.sub(air.land(world)), MIST_GROUND)) })
         const all = extra.mul(this.shafts).add(carrier.mul(FOG_HAZE_GLOW)).toVar()
-        glow.assign(all.mul(vec2(direct(visibility.mul(clouds)), direct(visibility).oneMinus())))
+        glow.assign(all.mul(vec2(direct(visibility.mul(clouds)), edge)))
       })
       return glow
     })()
