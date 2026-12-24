@@ -99,7 +99,11 @@ On a phone the lighter score costs about 19% of one core. Measured on a Pixel 11
 158, 24 December 2026, beta v26.12.2400, Medium, driving on Alpine, thermal status 1 to 4): the
 audio thread worked 295 ms a second with the music on and 107 with it muted, the engine and wind
 still going. The same sound rose from about 230 to 290 ms as the phone heated and its processor
-slowed. The full score has not been measured on a phone.
+slowed. The full score costs the same phone nearly twice as much: 536 ms a second against 299,
+three and six blocks of 15 s, sound effects included, thermal status 1 to 3. Hot, it also
+dropped buffers by itself (up to 8 in a block, the lighter score none) and stepped down after
+about a minute. The lighter figure is high rather than low: that beta still ran the full
+score's worklets, unheard, after each change back (`tests/audio/score-worklets-end.test.ts`).
 
 Why it costs what it does:
 - **The graph runs whether or not it is heard.** About two thirds of the cost is a hundred
