@@ -38,6 +38,7 @@ const tune = Object.fromEntries((args.find(a => a.startsWith('--tune='))?.slice(
  * green reached below it, yellow standable but not reached, then tan, grey and dark by steepness;
  * the horn's disc is tinted red and the lakes are blue. */
 const mapDir = args.find(a => a.startsWith('--map='))?.slice(6)
+const zoom = args.find(a => a.startsWith('--zoom='))?.slice(7).split(',').map(Number)
 const sets = (args.find(a => a.startsWith('--set='))?.slice(6) ?? '').split(',').filter(Boolean)
   .map(kv => { const [id, v] = kv.split(':'); return [id, Number(v)] as const })
 
@@ -141,6 +142,34 @@ async function report(seed: number) {
 
   const deg = (t: number) => Math.atan(t) * 180 / Math.PI
   if (rgb && mapDir) await sharp(Buffer.from(rgb), { raw: { width: m, height: m, channels: 3 } }).png().toFile(`${mapDir}/reach-seed${seed}.png`)
+  // --zoom=x,z,half: the ground within `half` metres of a point at 4 pixels a cell, to see what
+  // stops the flood. Grass green by slope up to the climb, then yellow (to 19 degrees), orange (to
+  // 30), red (to 45) and black; ground the flood reached is tinted blue; a contour every 5 m.
+  if (zoom && mapDir) {
+    const [zx, zz, zh] = zoom
+    const ci = Math.round((zx + half) / c), cj = Math.round((zz + half) / c), r = Math.round(zh / c), w = 2 * r + 1, S = 4
+    const img = new Uint8Array(w * S * w * S * 3)
+    for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {
+      const i = wrap(ci + di), j = wrap(cj + dj), k = j * m + i, t = slope[k], y = at(i, j)
+      let R = 60, G = 150 - 200 * t, B = 60
+      if (t > 1) { R = 20; G = 20; B = 20 } else if (t > 0.577) { R = 200; G = 40; B = 40 } else if (t > 0.344) { R = 235; G = 140; B = 40 } else if (t > CLIMB) { R = 235; G = 215; B = 70 }
+      if (seenNoRoad[k]) { B = 230; R = R * 0.6 }
+      else if (seen[k]) { B = 150; R = R * 0.8 }
+      const line = Math.floor(y / 5) !== Math.floor(at(i + 1, j) / 5) || Math.floor(y / 5) !== Math.floor(at(i, j + 1) / 5)
+      for (let b = 0; b < S; b++) for (let a = 0; a < S; a++) {
+        const o = (((dj + r) * S + b) * w * S + (di + r) * S + a) * 3
+        const dark = line && (a === S - 1 || b === S - 1) ? 0.45 : 1
+        img[o] = R * dark; img[o + 1] = G * dark; img[o + 2] = B * dark
+      }
+    }
+    await sharp(Buffer.from(img), { raw: { width: w * S, height: w * S, channels: 3 } }).png().toFile(`${mapDir}/zoom-seed${seed}.png`)
+    const row: string[] = []
+    for (let di = -r; di <= r; di += 2) row.push(at(wrap(ci + di), wrap(cj)).toFixed(0))
+    console.error(`zoom row west to east through z ${zz}, every ${2 * c} m: ${row.join(' ')}`)
+    const col: string[] = []
+    for (let dj = -r; dj <= r; dj += 2) col.push(at(wrap(ci), wrap(cj + dj)).toFixed(0))
+    console.error(`zoom column north to south through x ${zx}, every ${2 * c} m: ${col.join(' ')}`)
+  }
   const total = m * m
   const rows = perBand.map((band, b) => {
     // Numeric sort of a typed copy: used only for this report's percentile.

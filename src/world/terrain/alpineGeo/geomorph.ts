@@ -30,7 +30,7 @@
  * Deterministic across engines: arithmetic, square roots and fixed iteration orders only, no
  * Math.pow, no sorts. Periodic on the tile, so the wrap seam stays exact. No renderer imports.
  */
-import { pperlin, smoothstep, subSeed } from '../noise'
+import { hash2, pperlin, smoothstep, subSeed } from '../noise'
 import { troughLedges } from './wallRelief'
 
 /** What the pass needs from the terrain: plain data, so tests and tools can call it directly. */
@@ -263,6 +263,33 @@ export const GEOMORPH = {
    * cover passes massLevel. */
   massClose: 32,
   massLevel: 0.5,
+  /**
+   * A mountain on either hand of every arrival pad: its radius, metres (0 none). The crag field
+   * knows nothing of where a player starts, and on the planet the game draws (770 m in radius) a
+   * mountain is seen over the trees only from close under it, so the range a player sees is the one
+   * within 300 m of the pad or none. Two bodies are added to the range homeSpread radians either
+   * side of the way out from the meadow, their walls a pad's clearing away, with the valley between
+   * them kept open; within homeWall metres of a pad the range's edge is wall whatever the gap noise
+   * says, so the faces a player starts under are not ramps.
+   */
+  homePeak: 0,
+  homeSpread: 1.1,
+  homeWall: 0,
+  homeValley: 45,
+  /**
+   * The valley floors (tangent, 0: the ground between the ranges is left as the crag world had it).
+   * Between separate mountains the old ground was level pockets at whatever height the crag field's
+   * hollows stood, each shut from the next by a bank: from the pad of seed 349433 a Buggy reached
+   * none of the ground over 15 m. So the floors are drawn: every valley is joined to the ring meadow
+   * (a pocket with no way out is given a pass valePass metres to either side of the shortest line
+   * to ground that has one, or filled into the range if it is under valeMinCells lattice cells), and
+   * a floor rises at this grade with the distance along the valleys from the meadow, easing off
+   * toward valeMax metres. The mountains stand on the floor of the valley nearest them.
+   */
+  valeGrade: 0,
+  valeMax: 50,
+  valePass: 36,
+  valeMinCells: 40,
 } as const
 
 /**
@@ -277,14 +304,25 @@ export const GLACIATED = {
   summit: 170,
   massive: 0.55,
   footEase: 0.5,
-  // 220, not 160: at 160 seed 894493's range near the pad was split into humps too narrow to carry
-  // a face (rock in sight on 10 of 72 bearings from its pad, 8.8 percent reached; at 220, 31 and 22).
-  massClose: 220,
+  // Separate mountains. At 220 every valley of the crag field was closed and the world outside the
+  // ring meadow was ONE massif: its crest 600 to 700 m from the meadow, a grass tableland 300 m wide
+  // for an alp, and the rock peaks in the far corners of the tile, over the horizon from anywhere a
+  // player starts (seed 349433, pictured in relief). At 80 the field's own valleys stay and the range
+  // is a dozen mountains a few hundred metres across, each with its peak a short way in. (The 220
+  // was chosen on sight lines measured over a flat tile, which the round planet voids.)
+  massClose: 80,
   // The peaks keep the crag world's towers from a third of the way up: lower, measured, it took
   // four points off the ground a Buggy stands on; from the pad the far range reads as peaks, not domes.
   crag: 1,
   cragFrom: 0.3,
-  massLevel: 0.3,
+  massLevel: 0.5,
+  // Measured from the pad of seed 349433 over the round planet: at 180 m and 1.1 radians rock over
+  // the trees on 22 of 72 bearings; at 200 and 1.3, 28 (the ground that ships: 28), the south and
+  // west both faces 190 m tall within 400 m.
+  homePeak: 200,
+  homeSpread: 1.3,
+  homeWall: 360,
+  valeGrade: 0.05,
   peakSteep: 0.7,
   faceTalus: 1.3,
   lowWear: 0.25,
@@ -323,20 +361,24 @@ export const GLACIATED = {
   troughRamp: 0.03,
   troughGapCells: 2,
   troughGapFine: 0.1,
-  // And one side valley beside every pad, whatever the noise did (see padGate).
-  padGate: 250,
-  keepGates: 6,
+  // No gates cut through the wall: with the range in separate mountains the valleys between them
+  // are the ways in, and the pad has its own between its two mountains (homePeak).
+  padGate: 0,
+  keepGates: 0,
   arete: 0.3,
   trough: 70,
   // A hanging alp: the wall at its own height at the valley's edge, the side valleys climbing to
   // bowls the shelf rises away from. From the pad of seed 349433, along sight lines over the round
   // planet, rock over the trees on 0 of 72 bearings became 17 with the walls alone.
-  troughShare: 0.45,
+  troughShare: 0.6,
   shelfGrade: 0.19,
   rampGrade: 0.15,
   troughFoot: 10,
-  troughLedge: 8,
-  troughSpur: 26,
+  // The wall's beds and spurs are off while the range is rebuilt as separate mountains: on the new
+  // walls they cut flats 100 m wide at the bed's height with a one-cell needle left standing in
+  // them (seed 349433, the row west of the pad through z 100). Back on when that is mended.
+  troughLedge: 0,
+  troughSpur: 0,
   screeTalus: 0.7,
   cliffTalus: 2.2,
   bandHeight: 52,
@@ -1259,6 +1301,9 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
   const cirques: { i: number; j: number; floor: number; radius: number }[] = []
   /** The glaciated range's side valleys through its trough wall: where each leaves the open ground, the way it runs in, and how far. */
   const sideValleys: { x: number; z: number; ux: number; uz: number; length: number; halfWidth: number }[] = []
+  /** The glaciated range's drawn valley floors: height over valeLevel at each 8 m cell, under the mountains too. */
+  let valeBase: Float64Array | null = null
+  let valeLevel = 0
   /** The trough wall's height (m) at each cell that stands on its face or its lip, 0 elsewhere; 8 m lattice. */
   const wallHigh = new Float32Array(T.glaciate && T.trough > 0 ? fineCount : 0)
   // The ranges keep the crag field's footprint, dilated a little for their aprons: the meadows,
@@ -1281,6 +1326,49 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     // massClose are closed: the range is fewer, wider bodies, and the valleys that remain are the
     // broad ones.
     const mass = blur(inside, fineN, Math.max(1, Math.round(T.massClose / fineCell)), 2)
+    if (T.homePeak > 0) {
+      const hSeed = subSeed(options.seed, 1019)
+      for (let p = 0; p < options.pads.length; p++) {
+        const pad = options.pads[p]
+        // The way out: away from the kept disc the pad stands beside, so the mountains stand behind
+        // the pad and the meadow in front of it stays open.
+        let ox = 1, oz = 0, near = Infinity
+        for (const o of options.keep ?? []) {
+          let dx = pad.x - o.x, dz = pad.z - o.z
+          dx -= size * Math.round(dx / size); dz -= size * Math.round(dz / size)
+          const d = Math.hypot(dx, dz)
+          if (d < near && d > 1) { near = d; ox = dx / d; oz = dz / d }
+        }
+        const out = Math.atan2(oz, ox)
+        const clear = options.padClear + 24 + 12
+        const stamp = (cx: number, cz: number, r: number, value: number, warped: number) => {
+          const ci = Math.round((cx + size / 2) / fineCell), cj = Math.round((cz + size / 2) / fineCell)
+          const reach = Math.ceil(r * (1 + warped) / fineCell)
+          for (let dj = -reach; dj <= reach; dj++) {
+            const j = wrapIndex(cj + dj, fineN)
+            for (let di = -reach; di <= reach; di++) {
+              const i = wrapIndex(ci + di, fineN)
+              // A warped outline: a mountain's foot is bays and buttresses, not a circle.
+              const edge = r * (1 + warped * pperlin((i * fineCell / size) * 9, (j * fineCell / size) * 9, hSeed + 3, 9, 9))
+              if (Math.hypot(di, dj) * fineCell <= edge) mass[j * fineN + i] = value
+            }
+          }
+        }
+        let longest = 0
+        for (let side = -1; side <= 1; side += 2) {
+          const u1 = hash2(p * 2 + side, 1, hSeed) / 4294967296, u2 = hash2(p * 2 + side, 2, hSeed) / 4294967296
+          const a = out + side * (T.homeSpread + 0.2 * (u1 - 0.5))
+          const r = T.homePeak * (0.9 + 0.25 * u2)
+          if (r > longest) longest = r
+          stamp(pad.x + Math.cos(a) * (clear + r), pad.z + Math.sin(a) * (clear + r), r, 1, 0.3)
+        }
+        // The valley between them, from the pad to their far side.
+        if (T.homeValley > 0) {
+          const run = clear + 2 * longest
+          for (let s = 0; s <= run; s += fineCell) stamp(pad.x + ox * s, pad.z + oz * s, T.homeValley, 0, 0.25)
+        }
+      }
+    }
     for (let k = 0; k < fineCount; k++) if (mass[k] > T.massLevel && footprint[k] < 1) footprint[k] = 1
     const dist = new Float64Array(fineCount)
     const FAR = 1e9
@@ -1288,6 +1376,8 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     // Ground this pass leaves alone is valley floor to the range: the horn's kept disc and the
     // arrival pads. A massif rises away from their edge by its footslope. Without this the range
     // stood at shoulder height right round the horn's disc, a wall that shut the arrival meadow in.
+    /** Ground this pass leaves alone: the ring meadow and the pads' clearings. */
+    const meadow = new Uint8Array(fineCount)
     const openGround = [
       ...(options.keep ?? []).map(o => ({ x: o.x, z: o.z, radius: o.radius + 80 })),
       ...options.pads.map(o => ({ x: o.x, z: o.z, radius: options.padClear + 24 })),
@@ -1298,38 +1388,134 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
       for (let dj = -reach; dj <= reach; dj++) {
         const row = wrapIndex(cj + dj, fineN) * fineN
         for (let di = -reach; di <= reach; di++) {
-          if ((di * di + dj * dj) * fineCell * fineCell <= o.radius * o.radius) dist[row + wrapIndex(ci + di, fineN)] = 0
+          if ((di * di + dj * dj) * fineCell * fineCell <= o.radius * o.radius) { const q = row + wrapIndex(ci + di, fineN); dist[q] = 0; meadow[q] = 1 }
         }
       }
     }
     const dD = fineCell * SQRT2
     const nM1 = fineN - 1
+    if (T.valeGrade > 0) {
+      const DI = [1, -1, 0, 0, 1, 1, -1, -1], DJ = [0, 0, 1, -1, 1, -1, 1, -1]
+      const queue = new Int32Array(fineCount), queued = new Uint8Array(fineCount)
+      // Distances from the cells of `out` that hold 0, through the cells `pass` allows.
+      const spread = (out: Float32Array, pass: (k: number) => boolean) => {
+        let head = 0, tail = 0, count = 0
+        for (let k = 0; k < fineCount; k++) if (out[k] === 0) { queue[tail] = k; tail = (tail + 1) % fineCount; queued[k] = 1; count++ }
+        while (count > 0) {
+          const k = queue[head]; head = (head + 1) % fineCount; count--; queued[k] = 0
+          const i = k % fineN, j = (k - i) / fineN, d = out[k]
+          for (let n = 0; n < 8; n++) {
+            const q = wrapIndex(j + DJ[n], fineN) * fineN + wrapIndex(i + DI[n], fineN)
+            if (!pass(q)) continue
+            const c = d + (n < 4 ? fineCell : dD)
+            if (c < out[q]) { out[q] = c; if (!queued[q]) { queue[tail] = q; tail = (tail + 1) % fineCount; queued[q] = 1; count++ } }
+          }
+        }
+      }
+      const isOpen = (k: number) => dist[k] === 0
+      const always = () => true
+      const geo = new Float32Array(fineCount), toJoined = new Float32Array(fineCount)
+      const pocket: number[] = []
+      const inPocket = new Uint8Array(fineCount)
+      const passCells = Math.ceil(T.valePass / fineCell)
+      for (let round = 0; round < 40; round++) {
+        for (let k = 0; k < fineCount; k++) geo[k] = meadow[k] ? 0 : Infinity
+        spread(geo, isOpen)
+        for (let k = 0; k < fineCount; k++) toJoined[k] = dist[k] === 0 && geo[k] < Infinity ? 0 : Infinity
+        spread(toJoined, always)
+        // The pocket of open ground nearest to ground that is joined.
+        let best = -1, bestD = Infinity
+        for (let k = 0; k < fineCount; k++) if (dist[k] === 0 && geo[k] === Infinity && toJoined[k] < bestD) { bestD = toJoined[k]; best = k }
+        if (best < 0) break
+        pocket.length = 0
+        pocket.push(best); inPocket[best] = 1
+        for (let at = 0; at < pocket.length; at++) {
+          const k = pocket[at], i = k % fineN, j = (k - i) / fineN
+          for (let n = 0; n < 4; n++) {
+            const q = wrapIndex(j + DJ[n], fineN) * fineN + wrapIndex(i + DI[n], fineN)
+            if (dist[q] === 0 && geo[q] === Infinity && !inPocket[q]) { inPocket[q] = 1; pocket.push(q) }
+          }
+        }
+        for (const k of pocket) inPocket[k] = 0
+        if (pocket.length < T.valeMinCells) { for (const k of pocket) dist[k] = FAR; continue }
+        // A pass: down the distance to joined ground, opened to either side.
+        let k = best
+        for (let guard = 0; guard < 2 * fineN && toJoined[k] > 0; guard++) {
+          const i = k % fineN, j = (k - i) / fineN
+          for (let dj = -passCells; dj <= passCells; dj++) for (let di = -passCells; di <= passCells; di++) {
+            if ((di * di + dj * dj) * fineCell * fineCell <= T.valePass * T.valePass) dist[wrapIndex(j + dj, fineN) * fineN + wrapIndex(i + di, fineN)] = 0
+          }
+          let next = k, low = toJoined[k]
+          for (let n = 0; n < 8; n++) {
+            const q = wrapIndex(j + DJ[n], fineN) * fineN + wrapIndex(i + DI[n], fineN)
+            if (toJoined[q] < low) { low = toJoined[q]; next = q }
+          }
+          if (next === k) break
+          k = next
+        }
+      }
+      valeBase = new Float64Array(fineCount)
+      for (let k = 0; k < fineCount; k++) if (dist[k] === 0 && geo[k] < Infinity) valeBase[k] = T.valeMax * (1 - Math.exp(-T.valeGrade * geo[k] / T.valeMax))
+      // The meadow's own level: the low end of the ground along the rim of the ring and the pads'
+      // clearings, where the valleys leave it. (The floor field over the whole kept disc stood 15 m
+      // higher on seed 349433, the horn's hills lifting it, and the valleys met the meadow at a bank.)
+      const levels: number[] = []
+      for (let k = 0; k < fineCount; k++) {
+        if (!meadow[k]) continue
+        const i = k % fineN, j = (k - i) / fineN
+        let rim = false
+        for (let n = 0; n < 4; n++) if (!meadow[wrapIndex(j + DJ[n], fineN) * fineN + wrapIndex(i + DI[n], fineN)]) rim = true
+        if (rim) levels.push(source[k])
+      }
+      levels.sort((a, b) => a - b)
+      valeLevel = levels.length ? levels[Math.floor(levels.length * 0.2)] : 0
+      // A pad stands on the meadow by construction, and it is where a player measures from: with
+      // pads, the valleys leave at the lowest pad's own ground. (The rim's low end still stood 11 m
+      // over the pad of seed 349433, where crags abut the ring: a bank across every valley mouth.)
+      let padLevel = Infinity
+      for (const pad of options.pads) {
+        const k = wrapIndex(Math.round((pad.z + size / 2) / fineCell), fineN) * fineN + wrapIndex(Math.round((pad.x + size / 2) / fineCell), fineN)
+        if (source[k] < padLevel) padLevel = source[k]
+      }
+      if (padLevel < valeLevel) valeLevel = padLevel
+    }
+    const carry = valeBase
+    const relax = (k: number, q: number, step: number) => {
+      const c = dist[q] + step
+      if (c < dist[k]) { dist[k] = c; if (carry) carry[k] = carry[q] }
+    }
     // Chamfer distance, forward then back, twice so it settles across the tile's wrap.
     for (let round = 0; round < 2; round++) {
       for (let j = 0; j < fineN; j++) {
         const row = j * fineN, up = (j === 0 ? nM1 : j - 1) * fineN
         for (let i = 0; i < fineN; i++) {
           const l = i === 0 ? nM1 : i - 1, r = i === nM1 ? 0 : i + 1
-          let d = dist[row + i]
-          let c = dist[row + l] + fineCell; if (c < d) d = c
-          c = dist[up + i] + fineCell; if (c < d) d = c
-          c = dist[up + l] + dD; if (c < d) d = c
-          c = dist[up + r] + dD; if (c < d) d = c
-          dist[row + i] = d
+          relax(row + i, row + l, fineCell)
+          relax(row + i, up + i, fineCell)
+          relax(row + i, up + l, dD)
+          relax(row + i, up + r, dD)
         }
       }
       for (let j = nM1; j >= 0; j--) {
         const row = j * fineN, dn = (j === nM1 ? 0 : j + 1) * fineN
         for (let i = nM1; i >= 0; i--) {
           const l = i === 0 ? nM1 : i - 1, r = i === nM1 ? 0 : i + 1
-          let d = dist[row + i]
-          let c = dist[row + r] + fineCell; if (c < d) d = c
-          c = dist[dn + i] + fineCell; if (c < d) d = c
-          c = dist[dn + l] + dD; if (c < d) d = c
-          c = dist[dn + r] + dD; if (c < d) d = c
-          dist[row + i] = d
+          relax(row + i, row + r, fineCell)
+          relax(row + i, dn + i, fineCell)
+          relax(row + i, dn + l, dD)
+          relax(row + i, dn + r, dD)
         }
       }
+    }
+    if (valeBase) {
+      // Under a mountain the floor is its nearest valley's at the foot and an average further in,
+      // so two valleys at different heights leave no step along the crest between them.
+      const smooth = blur(valeBase, fineN, 6, 2)
+      for (let k = 0; k < fineCount; k++) {
+        const d = dist[k] >= FAR ? 0 : dist[k]
+        valeBase[k] += (smooth[k] - valeBase[k]) * smoothstep(0, 80, d)
+      }
+      valeBase.set(blur(valeBase, fineN, 2, 2))
     }
     // How wide is the massif each cell stands in: the distance at its crest, carried down its
     // flanks.
@@ -1455,6 +1641,12 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
             const off = Math.hypot(dx - run * g.ux, dz - run * g.uz)
             const shut = smoothstep(T.padGateWidth, T.padGateWidth + 40, off)
             if (shut < walled) walled = shut
+          }
+          if (T.homeWall > 0) for (const pad of options.pads) {
+            let dx = i * fineCell - size / 2 - pad.x, dz = j * fineCell - size / 2 - pad.z
+            dx -= size * Math.round(dx / size); dz -= size * Math.round(dz / size)
+            const home = 1 - smoothstep(T.homeWall, T.homeWall + 80, Math.hypot(dx, dz))
+            if (home > walled) walled = home
           }
         }
         let t3 = T.alpShare * (1 + 0.3 * wide) + T.gapReach * (1 - walled) * (T.trough > 0 ? 1 : 0)
@@ -1823,6 +2015,8 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
   const apronMask = fineScratch
   for (let k = 0; k < fineCount; k++) apronMask[k] = smoothstep(0.5, 3, apron[k])
   const apronUp = upsample(apronMask, fineN, upsampleRows)
+  // With drawn valley floors the pass shapes all the ground outside the meadow and the pads.
+  if (valeBase) footprint.fill(1)
   const footprintUp = upsample(footprint, fineN, upsampleRows)
 
   const padClear = options.padClear
@@ -1904,6 +2098,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
   const floorUp = upsample(floor, fineN, upsampleRows)
   const sourceUp = upsample(source, fineN, upsampleRows)
   const excessUp = upsample(excess, fineN, upsampleRows)
+  const baseUp = valeBase ? upsample(valeBase, fineN, upsampleRows) : null
 
   for (let j = 0; j < span; j++) {
     const z = j * cell - half
@@ -1924,7 +2119,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
       if (!composeNeed[u]) continue
       const exU = excessUp[u], relU = reliefUp[u]
       const peak = exU > relU ? exU : relU
-      if (peak <= 1) continue
+      if (!baseUp && peak <= 1) continue
       const foot = smoothstep(0.02, 0.2, footprintUp[u])
       const apr = apronUp[u]
       const maskW = foot > apr ? foot : apr
@@ -1961,10 +2156,11 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
       const original = heights[k]
       const fineRelief = original - sourceUp[u]
       const posRel = relU > 0 ? relU : 0
-      let carved = floorUp[u] + posRel + T.detail * fineRelief * smoothstep(4, 40, relU)
-      const weight = pad * smoothstep(1, 10, peak) * maskW
+      const ground = baseUp ? valeLevel + baseUp[u] : floorUp[u]
+      let carved = ground + posRel + T.detail * fineRelief * smoothstep(4, 40, relU)
+      const weight = baseUp ? pad : pad * smoothstep(1, 10, peak) * maskW
       if (weight <= 0) continue
-      if (ledges) carved = ledges.shape(i, j, floorUp[u], carved, reliefUp, original, weight)
+      if (ledges) carved = ledges.shape(i, j, ground, carved, reliefUp, original, weight)
       heights[k] = Math.fround(original + (carved - original) * weight)
     }
   }
