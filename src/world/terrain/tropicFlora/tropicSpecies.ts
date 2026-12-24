@@ -140,21 +140,30 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
     const along = tile ? q(4, 3, 1) : q(13, 7, 3)
     const farFig = lod === 2 && tile === 1
     const ridge = farFig && (tier === 0 || tier === 3 || tier >= 12)
+    const upper = farFig && tier >= 12
     const blade: Point = (u, t) => {
       const x = u * 2 - 1
+      // Spread each fig spray at the base where it takes the place of its neighbours.
+      // The coarser lower fern fronds fill more of their cards. Taper them to the same tips.
+      let span = x * width
+      if (farFig && t === 0) span *= 1.35
+      if (lod === 2 && !tile && tier < 12 && t < 1) span *= 0.94
       const p = o
         .clone()
         .add(radial(a, t * len, t * rise - t * t * fall - width * x * x * (0.15 + 0.25 * t)))
-        .add(radial(a + PI / 2, x * width, 0.14 * x * sin(t * 5)))
+        .add(radial(a + PI / 2, span, 0.14 * x * sin(t * 5)))
       // Three straight sections would drop the fern's crest between samples.
-      if (lod === 2 && !tile && t > 0 && t < 1) p.y += fall / 48
+      if (lod === 2 && !tile && t > 0 && t < 1) p.y += 0.12
       if (farFig) {
-        // A chord between the two ends would run under the entire arch.
-        // Carry the crest on the inner edge, except at the foot of each tuft.
-        if (t === 0) p.y += tier === 0 ? width * 0.15 : tier < 4 ? 1 : 1.4
+        // Keep the lowest spray anchored to the bough. The bright fans arch up
+        // from a lower base than the inner sprays, leaving valleys between clumps.
+        if (t === 0) p.y += tier === 0 ? width * 0.15 : tier < 4 ? 0.55 : upper ? 0.75 : 1.4
+        else if (upper && x === 0) p.add(radial(a, -0.18 * len, 0.28))
         else if (!ridge && x < 0) p.y += fall / 4
       }
-      return [p, new C(color).multiplyScalar(0.38 + t * 0.85)]
+      // The broad upper fans include more of the sunlit part of the leaf.
+      const shade = upper && t === 0 ? 0.53 : 0.38 + t * 0.85
+      return [p, new C(color).multiplyScalar(shade)]
     }
     if (ridge) s.ribbedTip(tile, blade)
     else s.patch(across, along, tile, blade)
@@ -164,7 +173,11 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
     const stem = (t: number) => new V(1.8 * t * t, 10 * t - 0.3, sin(t * 4) * 0.56)
     // From a distance the rings of old leaf scars read as part of the trunk.
     const girth = lod === 2 ? 0.37 : 0.33
-    s.tube(q(16, 9, 6), q(24, 12, 8), stem, (t) => girth + 0.43 * (1 - t) ** 6 + 0.19 * t ** 9, 0xc58852)
+    s.tube(
+      q(16, 9, 6), q(24, 12, 8), stem,
+      (t) => girth + 0.43 * (1 - t) ** 6 + 0.19 * t ** 9,
+      lod === 2 ? 0xc3804c : 0xc58852,
+    )
     // The bark bands and croziers below are sculpted ring by ring: leave them as sampled.
     s.fit = false
     // The whole stack of scars stays in register up to the crown (#1015).
@@ -194,6 +207,7 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
         1.02 - 0.36 * t,
         [0x21855b, 0x41aa51, 0x8cce38, 0xc9df3a][Math.floor(4 * t)],
         0,
+        i,
       )
     }
     // A young frond starts as a tightly wound crozier.
@@ -228,7 +242,10 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
         r = 4 + rng() * 1.7,
         h = 5.4 + rng() * 1.6
       const branch = (t: number) => radial(a, t * r, 3.1 + (h - 3.1) * t + sin(t * PI) * 0.67)
-      s.tube(q(8, 5, 1), q(7, 4, 2), branch, (t) => 0.58 - 0.48 * t, bark, 0, 2, lod === 2 ? new V(0, 1, 0) : undefined)
+      s.tube(
+        q(8, 5, 1), q(7, 4, 2), branch, (t) => 0.58 - 0.48 * t,
+        bark, 0, 2, lod === 2 ? new V(0, 1, 0) : undefined,
+      )
       // Every level spends the random stream exactly as the hero does and only skips the
       // parts it leaves out, so one tree's boughs and roots stand in the same place at
       // every distance (#1013). Keep each draw outside the patch callbacks.
