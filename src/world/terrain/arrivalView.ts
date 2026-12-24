@@ -19,8 +19,12 @@
  * 3. The designed bearing stands wherever it passes both: the world chose it for its lake or its
  *    mountain. Where it fails, the rest compete: nearness to the designed bearing, a long view,
  *    water seen across from a distance, a landmark and a road leading away each add to a
- *    bearing's score, and the best one wins. A bearing only competes if its neighbours across
- *    the camera's view are open too.
+ *    bearing's score. A bearing only competes if its neighbours across the camera's view are
+ *    open too.
+ * 4. Among those that compete, the one standing in the widest run of open bearings wins, and the
+ *    score only settles which bearing of that run. A corridor between two rock faces is open by
+ *    rule 1 and still hems the player in when a meadow twice as wide lies behind them (the
+ *    coordinator's ruling of 24 December 2026, from the #1009 range on Alpine seed 7).
  *
  * It is a pure function of the generated world, the pad and world-scoped settings the room
  * already shares: no clock, device, graphics level or drawn object. Two players on one pad get
@@ -76,6 +80,8 @@ export interface ArrivalBearing {
   waterNear: boolean
   /** This bearing and its neighbours across the view cone are all open. */
   coneOpen: boolean
+  /** How wide the unbroken run of open bearings this one stands in is, degrees. 0 when closed, 360 when nothing is closed. */
+  openRun: number
   score: number
 }
 
@@ -168,7 +174,7 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
     }
     far[i] = clear / farReach
     across[i] = seen > 0 ? seenWater / Math.max(seen, 8) : 0
-    ring.push({ heading, wall, closed: false, waterNear: wet, coneOpen: false, score: 0 })
+    ring.push({ heading, wall, closed: false, waterNear: wet, coneOpen: false, openRun: 0, score: 0 })
   }
 
   // Structures: a disc raises the skyline of every bearing it stands across.
@@ -188,6 +194,17 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
     let open = true
     for (let k = -cone; k <= cone && open; k++) open = !ring[(i + k + ARRIVAL_RING) % ARRIVAL_RING].closed
     ring[i].coneOpen = open
+  }
+  // The width of each run of open bearings, written to every bearing in it.
+  const firstClosed = ring.findIndex(b => b.closed)
+  if (firstClosed < 0) for (const b of ring) b.openRun = 360
+  else {
+    for (let k = 1, start = -1; k <= ARRIVAL_RING; k++) {
+      const i = (firstClosed + k) % ARRIVAL_RING
+      if (!ring[i].closed) { if (start < 0) start = k; continue }
+      if (start >= 0) for (let j = start; j < k; j++) ring[(firstClosed + j) % ARRIVAL_RING].openRun = (k - start) * 360 / ARRIVAL_RING
+      start = -1
+    }
   }
 
   const wDesigned = arrivalWeightDesigned.value, wFar = arrivalWeightFar.value, wWater = arrivalWeightWater.value
@@ -220,8 +237,12 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
   const designedClosed = ring[nearest].closed
   const pick = (ok: (b: ArrivalBearing) => boolean): number => {
     let best = -1
-    // Ties go to the lower index, so the answer never depends on the order of anything else.
-    for (let i = 0; i < ARRIVAL_RING; i++) if (ok(ring[i]) && (best < 0 || ring[i].score > ring[best].score + 1e-9)) best = i
+    // The wider open run first, then the score. Ties go to the lower index, so the answer never depends on the order of anything else.
+    for (let i = 0; i < ARRIVAL_RING; i++) {
+      const b = ring[i]
+      if (!ok(b)) continue
+      if (best < 0 || b.openRun > ring[best].openRun || (b.openRun === ring[best].openRun && b.score > ring[best].score + 1e-9)) best = i
+    }
     return best
   }
   let tier: ArrivalView['tier'] = 1

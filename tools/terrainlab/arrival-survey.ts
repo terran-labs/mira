@@ -28,7 +28,7 @@ const only = process.env.ONLY
 for (const planet of PLANETS) {
   if (only && planet.id !== only) continue
   const seeds = [...new Set(only ? asked : [canonicalSeed(planet.id), ...(planet.id === 'alpine' ? [894493] : []), ...asked])].filter(s => Number.isFinite(s) && s > 0)
-  const tally = { worlds: 0, designedClosed: 0, designedWet: 0, turned: 0, lane: 0, laneClosed: 0, hemmed: 0, facesClosed: 0 }
+  const tally = { worlds: 0, designedClosed: 0, designedWet: 0, turned: 0, lane: 0, laneClosed: 0, hemmed: 0, facesClosed: 0, widened: 0 }
   for (const seed of seeds) {
     applyPlanet(planet.id, seed, { fresh: true, resetWorld: true, nameSeed: 0, source: 'preset' })
     const data = generateTerrain(seed, currentTerrainSettings())
@@ -49,15 +49,22 @@ for (const planet of PLANETS) {
     if (view.hemmed) tally.hemmed++
     if (now.closed) tally.facesClosed++
     const open = view.ring.filter(b => !b.closed).length
+    // What the score alone picked before the widest open run came first: how far that ruling moves this arrival.
+    let scored = -1
+    if (!lane && !view.kept && view.tier === 1) {
+      view.ring.forEach((b, i) => { if (b.coneOpen && !b.waterNear && (scored < 0 || b.score > view.ring[scored].score + 1e-9)) scored = i })
+      const moved = Math.abs(Math.atan2(Math.sin(view.ring[scored].heading - actual), Math.cos(view.ring[scored].heading - actual))) * 180 / Math.PI
+      if (moved > 0.01) { tally.widened++; console.log(`  WIDER ${planet.id} ${seed}: score alone picked ${deg(view.ring[scored].heading).toFixed(0)} deg in a run ${view.ring[scored].openRun.toFixed(0)} deg wide; arrives ${deg(actual).toFixed(0)} deg in a run ${now.openRun.toFixed(0)} deg wide; moved ${moved.toFixed(1)} deg`) }
+    }
     // RING=1: every bearing's skyline in degrees, `~` where water is near, `#` where closed.
     if (process.env.RING) console.log('  ring ' + view.ring.map(b => `${b.wall.toFixed(0)}${b.closed ? '#' : ''}${b.waterNear ? '~' : ''}`).join(' ') + `\n  pad ${d.x.toFixed(0)},${d.z.toFixed(0)} at ${sampler.heightAt(d.x, d.z).toFixed(1)} m; lakes ${(data.inlandLakes ?? []).map(l => `${l.primary ? 'P' : ''}(${l.x.toFixed(0)},${l.z.toFixed(0)} r${l.radius.toFixed(0)})`).join(' ')}; scores ${view.ring.map(b => b.score.toFixed(1)).join(' ')}`)
     console.log(`${planet.id.padEnd(11)} seed ${String(seed).padStart(6)} size ${data.size} rule ${d.rule.padEnd(8)} `
       + `designed ${deg(d.heading).toFixed(0).padStart(3)} deg, skyline ${was.wall.toFixed(1).padStart(5)} deg${was.closed ? ' CLOSED' : ''}${was.waterNear ? ' WATER-NEAR' : ''}; `
       + `arrives ${deg(actual).toFixed(0).padStart(3)} deg, skyline ${now.wall.toFixed(1).padStart(5)} deg${now.closed ? ' CLOSED' : ''}${now.waterNear ? ' WATER-NEAR' : ''}; `
-      + `welcome would pick ${deg(view.heading).toFixed(0).padStart(3)} deg tier ${view.tier}; open bearings ${open}/${view.ring.length}${view.hemmed ? ' HEMMED' : ''}`)
+      + `welcome would pick ${deg(view.heading).toFixed(0).padStart(3)} deg tier ${view.tier}; open bearings ${open}/${view.ring.length}, run ${now.openRun.toFixed(0)} deg${view.hemmed ? ' HEMMED' : ''}`)
   }
   console.log(`TABLE ${planet.id}: worlds ${tally.worlds}, designed closed ${tally.designedClosed}, designed water-near ${tally.designedWet}, `
-    + `on a lane ${tally.lane} (closed ${tally.laneClosed}), turned by welcome ${tally.turned}, arrives closed ${tally.facesClosed}, hemmed ${tally.hemmed}`)
+    + `on a lane ${tally.lane} (closed ${tally.laneClosed}), turned by welcome ${tally.turned}, moved by the widest-run rule ${tally.widened}, arrives closed ${tally.facesClosed}, hemmed ${tally.hemmed}`)
 }
 times.sort((a, b) => a - b)
 console.log(`TIME one ring read, second call per world, Node ${process.version}: median ${times[times.length >> 1].toFixed(3)} ms, worst ${times[times.length - 1].toFixed(3)} ms over ${times.length} worlds`)
