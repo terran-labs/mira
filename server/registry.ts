@@ -313,8 +313,11 @@ export class RoomRegistry {
   presence(now: number): PresenceSnapshot {
     this.totals(now) // Prune only after the longer status TTL.
     const groups = new Map<RecipeId | null, PresenceSnapshot['byRecipe'][number]>()
-    for (const e of this.entries.values()) {
+    for (const [room, e] of this.entries) {
       if (now - e.at >= PRESENCE_TTL_MS || e.at > now || e.players <= 0) continue
+      // The lobby shows who can be joined. A room of another release cannot be, from the release
+      // this deployment serves (#893). totals() still counts it: a deploy disconnects those players.
+      if (isReleaseRoom(room)) continue
       const id = cleanRecipeId(e.recipeId)
       const g = groups.get(id) ?? { recipeId: id, rooms: 0, players: 0, active: 0, oldestReportAt: e.at }
       g.rooms++; g.players += e.players; g.active = (g.active ?? 0) + (e.active ?? e.players); g.oldestReportAt = Math.min(g.oldestReportAt, e.at)
@@ -549,6 +552,8 @@ export const RELEASE_HEADER = 'x-mira-release'
 /** The release a client is taken to be on when it names none. No real release has this number. */
 export const UNNAMED_RELEASE = '0.0.0'
 export function releaseRoomId(name: string, release: string): string { return `${name}@${release}` }
+/** True for a key made by releaseRoomId. A room name never holds an @ (roomName, server/util.ts). */
+export function isReleaseRoom(room: string): boolean { return room.includes('@') }
 /** A seat handed out is held for its arrival this long, ms. */
 export const RESERVE_MS = 10_000
 /** Counts older than this are not trusted for seating, ms (rooms with traffic refresh every 30 s). */
