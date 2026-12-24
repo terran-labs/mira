@@ -31,8 +31,9 @@ const SCAN_STEP = 24
 const PRIMARY_NEAR = 160, PRIMARY_FAR = 460
 /** Clearances, metres: from a road's centre line past its half width, from the pad, between lakes. */
 const ROAD_CLEAR = 14, PAD_CLEAR = 70, LAKE_GAP = 140
-/** On the glaciated Alpine range, the dry ground kept between a lake's rim and the nearest mountain's foot, metres. */
-const LAKE_SHORE = 24
+/** On the glaciated Alpine range (#1009): how far outside a lake's rim its ring is walked, metres, the ring's
+ * samples, and the samples of open ground (45 degrees) that part one mountain from the next. */
+const LAKE_SHORE = 24, SHORE_RING = 48, SHORE_GAP = 6
 /** Rim samples. */
 const RIM_SAMPLES = 32
 const RIM_COS = new Float64Array(RIM_SAMPLES)
@@ -144,8 +145,32 @@ export function planInlandLakes(data: TerrainData, seed = subSeed(data.seed, 0x1
   const water: { x: number; z: number; r: number }[] = []
   if (data.lava.lake) water.push({ x: data.lava.lake.x, z: data.lava.lake.z, r: data.lava.lake.radius })
   for (const p of data.lava.pools) water.push({ x: p.x, z: p.z, r: p.radius })
+  // The glaciated Alpine range (#1009): a lake may lie under one mountain's foot but never across a
+  // valley from wall to wall. Walk a ring LAKE_SHORE outside its water: mountain met in two separate
+  // stretches means the lake would close the valley's floor. The pad's own lake did exactly that,
+  // dug into the mouth of the valley out of the arrival meadow, and nothing beyond it was reached on
+  // foot or wheel (seeds 7, 349433 and 271828).
   const shore = data.alpineLandforms?.shore
   const shoreIndex = (v: number) => shore ? ((Math.round((v + half) / (size / shore.n)) % shore.n) + shore.n) % shore.n : 0
+  const ringRock = new Uint8Array(SHORE_RING)
+  const closesValley = (x: number, z: number, radius: number): boolean => {
+    if (!shore) return false
+    const ring = radius + LAKE_SHORE
+    for (let k = 0; k < SHORE_RING; k++) {
+      const a = k * (Math.PI * 2 / SHORE_RING)
+      ringRock[k] = shore.room[shoreIndex(z + Math.sin(a) * ring) * shore.n + shoreIndex(x + Math.cos(a) * ring)] === 0 ? 1 : 0
+    }
+    // Stretches of mountain with at least SHORE_GAP samples of open ground between them: one foot
+    // that wanders in and out of the ring is still one mountain.
+    let stretches = 0
+    for (let k = 0; k < SHORE_RING; k++) {
+      if (!ringRock[k]) continue
+      let open = 0
+      while (open < SHORE_GAP && !ringRock[(k + 1 + open) % SHORE_RING]) open++
+      if (open === SHORE_GAP) stretches++
+    }
+    return stretches > 1
+  }
   const gridAligned = Math.abs(SCAN_STEP * invCell - Math.round(SCAN_STEP * invCell)) < 1e-6
   const candidates: Candidate[] = []
   for (let z = -half; z < half; z += SCAN_STEP) {
@@ -157,12 +182,7 @@ export function planInlandLakes(data: TerrainData, seed = subSeed(data.seed, 0x1
       const minRimExact = ground + 2.3 // rimMin - 0.8 - ground >= 1.5
       // Conservative slack for nearest-grid 8-sample pre-screen so exact candidates are never dropped.
       const minRimCoarse = minRimExact - 3.5
-      // The glaciated Alpine range (#1009): a lake on a valley floor leaves a shore to drive between
-      // its water and the mountain's foot. Without it a lake filled the valley out of the arrival
-      // meadow from wall to wall and nothing beyond was reached (seeds 7, 349433 and 271828).
-      const room = shore ? shore.room[shoreIndex(z) * shore.n + shoreIndex(x)] : 0
       for (const radius of LAKE_RADII) {
-        if (room > 0 && room < radius + LAKE_SHORE) continue
         // Clear of the pad and the world's own water (cheap), then a basin (the rim), then of roads.
         if (pad) {
           const padR = radius + PAD_CLEAR
@@ -175,6 +195,7 @@ export function planInlandLakes(data: TerrainData, seed = subSeed(data.seed, 0x1
           if (distSq(x, z, w.x, w.z) < wr * wr) { nearWater = true; break }
         }
         if (nearWater) continue
+        if (closesValley(x, z, radius)) continue
         const maxSpanExact = radius * 1.1
         const maxSpanCoarse = maxSpanExact + 7.0
         // Coarse 8-sample rim pre-screen via direct heights[iz * n + ix] indexing.
@@ -230,7 +251,7 @@ export function planInlandLakes(data: TerrainData, seed = subSeed(data.seed, 0x1
   // The primary lake, beside the pad (#762): a lake on the pad's own valley floor, the nearest that
   // fits, which the arrival's descent faces and a player reaches by driving off the pad; failing one,
   // the best basin at a middle distance.
-  const primary = (pad && valleyLake(data, s, pad, nearRoad, water, seed))
+  const primary = (pad && valleyLake(data, s, pad, nearRoad, closesValley, water, seed))
     ?? candidates.find(c => c.padDistance >= PRIMARY_NEAR + c.radius && c.padDistance <= PRIMARY_FAR + c.radius)
   if (primary) chosen.push(primary)
   for (const c of candidates) {
@@ -324,6 +345,7 @@ function valleyLakeHasWater(s: HeightSampler, c: Candidate, seed: number): boole
 function valleyLake(
   data: TerrainData, s: HeightSampler, pad: { x: number; z: number },
   nearRoad: (x: number, z: number, r: number, roadClear?: number) => boolean,
+  closesValley: (x: number, z: number, r: number) => boolean,
   water: { x: number; z: number; r: number }[],
   seed: number,
 ): Candidate | undefined {
@@ -351,6 +373,7 @@ function valleyLake(
         }
         if (nearWater) continue
         if (nearRoad(x, z, radius)) continue
+        if (closesValley(x, z, radius)) continue
         let rimMin = Infinity
         for (let k = 0; k < RIM_SAMPLES; k++) {
           const h = s.heightAt(x + RIM_COS[k] * radius, z + RIM_SIN[k] * radius)
@@ -413,6 +436,7 @@ function valleyLake(
         }
         if (nearWater) continue
         if (nearRoad(x, z, radius, TIER2_ROAD_CLEAR)) continue
+        if (closesValley(x, z, radius)) continue
         let rimMin = Infinity
         for (let k = 0; k < RIM_SAMPLES; k++) {
           const h = s.heightAt(x + RIM_COS[k] * radius, z + RIM_SIN[k] * radius)
