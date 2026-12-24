@@ -90,7 +90,8 @@ describe('what you drive on and where the water is agree', () => {
         // A cross through the capsule's middle, out past its edge: open water, shelf and solid ice.
         const mx = (ax + bx) / 2, mz = (az + bz) / 2
         for (let k = -24; k <= 24; k++) {
-          const x = mx + k * (r + 12) / 24, z = mz + (k % 3) * 1.7
+          // On the tile: a wide basin by its edge reaches past the window the test's colliders cover.
+          const x = wrap(mx + k * (r + 12) / 24, data.size), z = wrap(mz + (k % 3) * 1.7, data.size)
           const ray = new RAPIER.Ray({ x, y: sea + 50, z }, { x: 0, y: -1, z: 0 })
           const hit = world.castRay(ray, 200, true)
           expect(hit).not.toBeNull()
@@ -192,26 +193,28 @@ describe('what is drawn open is what the physics calls water', () => {
 
   it('the shelf mesh never lies on the bed: clear above it, or sunk under the ground', () => {
     // The bug: shelf and ground on one plane cut through each other in grey and pale triangles.
-    for (const seed of SEEDS) {
+    // At the default grade no lead on these worlds is wide enough to reach the floor, so one world
+    // also has the steepest shelf the slider allows, where the broad basins do.
+    let floor = 0
+    for (const [seed, grade] of [...SEEDS.map(s => [s, seaLeadShelf.value]), [4242, 6]]) {
       const { data, sea } = glacial(seed)
-      const plan = planLeads(data, sea, options())
+      const plan = planLeads(data, sea, { ...options(), shelf: grade })
       const shelf = shelfGeometry(data, plan, iceTopGrid(data, plan))
       expect(shelf).not.toBeNull()
       const p = shelf!.positions, n = data.resolution, half = data.size / 2
-      let floor = 0
       for (let v = 0; v < p.length; v += 3) {
         const i = Math.round((p[v + 2] + half) / data.cell) * n + Math.round((p[v] + half) / data.cell)
         const above = p[v + 1] - data.heights[i]
         if (above < 0) { expect(above).toBeCloseTo(-SHELF_UNDER_BED, 5); floor++ } else expect(above).toBeGreaterThan(SHELF_BED_CLEAR - 1e-4)
         expect(p[v + 1]).toBeLessThan(sea)
       }
-      expect(floor).toBeGreaterThan(0)
     }
+    expect(floor).toBeGreaterThan(0)
   })
 
   it('with no leads planned, nothing is cut and there is no shelf', () => {
     const { data, sea } = glacial(373048)
-    const plan = planLeads(data, sea, { ...options(), leads: 0, pools: 0 })
+    const plan = planLeads(data, sea, { ...options(), leads: 0, pools: 0, great: 0, basins: 0 })
     expect(plan.count).toBe(0)
     updateSeaLeadSlots(plan.caps, plan.shapes, plan.shelf, data.size, 0, 0, sea, plan)
     expect(seaLeadEdgeFromSlots(0, 0)).toBeGreaterThan(0)

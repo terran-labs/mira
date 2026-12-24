@@ -176,7 +176,7 @@ export function planLeads(data: TerrainData, sea: number, o: LeadOptions): LeadP
   const sites: number[] = []
   for (const p of data.layout.spawns) sites.push(p.x, p.z)
   for (const p of data.layout.routeAnchors) sites.push(p.x, p.z)
-  for (const r of data.roads) for (let i = 0; i < r.points.length; i += 2) sites.push(r.points[i].x, r.points[i].z)
+  for (const r of data.roads) for (const p of r.points) sites.push(p.x, p.z)
   for (const b of data.spaceBases ?? []) sites.push(b.x, b.z)
   const clearOfSites = (x: number, z: number, r: number): boolean => {
     const keep = (r + LEAD_SITE_CLEAR) * (r + LEAD_SITE_CLEAR)
@@ -575,7 +575,7 @@ export const WALL_LIP_MAX = 0.32
 /** How far the face's normal tips up from level. */
 const WALL_FACE_TIP = 0.25
 /** How far from the camera a wall tile's centre may be and still be drawn, metres, by quality profile. */
-export const WALL_RANGE = { desktop: 400, mobile: 250 } as const
+export const WALL_RANGE = { desktop: 400, mobile: 220 } as const
 
 export interface WallTile {
   /** Tile centre on the tile, metres (positions are in tile metres too). */

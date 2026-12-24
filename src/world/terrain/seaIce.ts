@@ -199,8 +199,8 @@ const raggedNode = (p: N): N => {
   for (let k = 0; k < RAGGED_OCTAVES.length; k++) {
     const n = cells[k], ni = n.toInt(), s = seeds[k].toUint()
     const g = w.add(size.mul(0.5)).div(size.div(n)).toVar()
-    const f0 = floor(g).toVar()
-    const u = g.sub(f0).toVar()
+    const f0: N = floor(g).toVar()
+    const u: N = g.sub(f0).toVar()
     const sm = u.mul(u).mul(float(3).sub(u.mul(2))).toVar()
     const i0 = f0.x.toInt().mod(ni).toVar(), j0 = f0.y.toInt().mod(ni).toVar()
     const i1 = i0.add(1).mod(ni).toUint(), j1 = j0.add(1).mod(ni).toUint()
