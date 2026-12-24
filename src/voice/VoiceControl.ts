@@ -102,6 +102,11 @@ export class VoiceControl {
   private starting = false
   /** The player turned voice on in this room and has not turned it off (#853). */
   private wanted = false
+  // What a return keeps (#853): the player's mute and their channel. A return must never open a
+  // microphone the player had muted, nor move them off the channel they chose. Both start afresh
+  // when the player turns voice on themselves.
+  private keptMute = false
+  private keptChannel: VoiceChannel = DEFAULT_VOICE_CHANNEL
   private wantedRoom = ''
   /** The room the socket is in now, as the welcome named it. */
   private roomName = ''
@@ -200,8 +205,12 @@ export class VoiceControl {
     const epoch = ++this.epoch
     this.starting = true
     this.message = ''
+    // A return (the choice is still standing) keeps the mute and the channel; a fresh tap does not.
+    const returning = this.wanted
+    if (!returning) { this.keptMute = false; this.keptChannel = DEFAULT_VOICE_CHANNEL }
     try {
       const session = this.session = new VoiceSession({
+        muted: this.keptMute,
         listenOnly: this.host.switches.listenOnly,
         echoCancellation: this.host.switches.echoCancellation,
         relayOnly: this.host.switches.relayOnly,
@@ -241,6 +250,8 @@ export class VoiceControl {
       this.liveSince = performance.now()
       this.sentMutes = ''
       this.sendMutes()
+      // The room starts everyone on the default channel: ask for the one the player had.
+      if (returning && this.keptChannel !== DEFAULT_VOICE_CHANNEL && !this.host.switches.listenOnly) this.host.send({ type: 'voice-channel', channel: this.keptChannel })
       try {
         await unlockPromise
         if (epoch !== this.epoch) return
@@ -283,7 +294,7 @@ export class VoiceControl {
         return
       case 'voice-channel':
         if (!this.session) return
-        if (msg.from === this.self) this.channel = msg.channel
+        if (msg.from === this.self) this.channel = this.keptChannel = msg.channel
         else if (this.members.has(msg.from)) this.remoteChannels.set(msg.from, msg.channel)
         this.positionSpeakers()
         this.render()
@@ -337,6 +348,7 @@ export class VoiceControl {
     const s = this.session
     if (!s || s.state.status !== 'live' || this.host.switches.listenOnly) return
     s.setMuted(!s.state.muted)
+    this.keptMute = s.state.muted
   }
 
   private sendMutes(): void {
