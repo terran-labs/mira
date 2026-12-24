@@ -1477,6 +1477,10 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         const k = wrapIndex(Math.round((pad.z + size / 2) / fineCell), fineN) * fineN + wrapIndex(Math.round((pad.x + size / 2) / fineCell), fineN)
         if (source[k] < padLevel) padLevel = source[k]
       }
+      if (T.troughReport) {
+        const pk = wrapIndex(Math.round((T.troughProbeZ + size / 2) / fineCell), fineN) * fineN + wrapIndex(Math.round((T.troughProbeX + size / 2) / fineCell), fineN)
+        console.error(`vale: rim low end ${valeLevel.toFixed(1)}, lowest pad ${padLevel.toFixed(1)}; at the probe: open ${dist[pk] === 0}, along the valleys ${geo[pk].toFixed(0)} m, floor over the level ${valeBase[pk].toFixed(1)}, old ground ${source[pk].toFixed(1)}, floor field ${floor[pk].toFixed(1)}`)
+      }
       if (padLevel < valeLevel) valeLevel = padLevel
     }
     const carry = valeBase
