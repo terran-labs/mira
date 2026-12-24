@@ -3191,8 +3191,22 @@ export class Room {
     }
   }
 
+  /**
+   * A private room with a person connected to it, however quiet: paused, in a background tab
+   * or in the lobby. The owner, 23 December 2026, asked whether a room should ever reset its
+   * world while a person is still connected: "Never in private rooms" (#965). A held place is
+   * not a connection, and a public room keeps its idle reset.
+   */
+  private privatelyOccupied(): boolean {
+    if (this.kind() === 'public') return false
+    for (const p of this.players.values()) if (!p.heldUntil) return true
+    return false
+  }
+
   private tickIdle(now: number): void {
-    if (this.anyActive(now)) {
+    // A connected person in a private room keeps its world exactly as an active player does,
+    // so the idle limit runs from when the last of them disconnects, never under them.
+    if (this.anyActive(now) || this.privatelyOccupied()) {
       this.activeAt = now
       this.activeLeft = false
       this.vacant = false
