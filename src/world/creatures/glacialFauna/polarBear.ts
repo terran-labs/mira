@@ -6,7 +6,7 @@ import type { CreatureGround, CreaturePose } from '../pose'
 import { padTurn, solveLimb, type CreatureRig } from '../rig'
 import { Chain, mouthToGround, placeOf } from '../chain'
 import { color, mix, Sculpt, sides, smooth, type Coat, type Socket } from '../worldFauna/sculpt'
-import { groom } from '../worldFauna/groom'
+import { groom, type Groom } from '../worldFauna/groom'
 import { fixed, strand, type Hold } from '../worldFauna/skin'
 import { polarBearSkeleton, type BearSkeleton } from './polarBearSkeleton'
 
@@ -217,7 +217,7 @@ function growLeg(body: Sculpt, root: THREE.Group, b: Build, limb: ReturnType<typ
     const light = .39 + .39 * f * side + .15 * h
     const fur = mix(mix(b.shade, b.coat, light + .22), b.deep, .38 * (1 - light) + .32 * smooth(t, .84, 1))
     return mix(skin, fur, smooth(p.y, .014, .033))
-  }, { rings: 10, nearRings: 12, steps: 2, fixedUp: [1, 0, 0] })
+  }, { rings: 10, nearRings: 11, steps: 2, fixedUp: [1, 0, 0] })
 
   // Five rounded toes break the fore edge. Only the tips of the claws are hard.
   for (let i = -2; i <= 2; i++) {
@@ -227,7 +227,7 @@ function growLeg(body: Sculpt, root: THREE.Group, b: Build, limb: ReturnType<typ
       [tip - .044 * paw, .046, center, .045, .032 * wide],
       [tip - .014 * paw, .035, center, .03, .023 * wide],
       [tip, .029, center, .012, .009 * wide]],
-    (p, h) => mix(skin, mix(b.deep, b.coat, .78 * smooth(h, -.82, .75)), smooth(p.y, .006, .02)), { rings: 6, steps: 1, near: true })
+    (p, h) => mix(skin, mix(b.deep, b.coat, .78 * smooth(h, -.82, .75)), smooth(p.y, .006, .02)), { rings: 5, steps: 1, near: true })
   }
   body.over(fixed(root, foot))
   for (let i = -2; i <= 2; i++) {
@@ -280,56 +280,86 @@ function softenRoots(surface: THREE.BufferGeometry, cub: boolean) {
   }
 }
 
+// The shared brush varies the whole strand from dark to light. In pale fur
+// that leaves a dark dot at each root. Keep the interpolated skin colour
+// through both root vertices and let only the tips catch more light.
+function ivoryGroom(ctx: Coat, style: Omit<Groom, 'root' | 'tip'>) {
+  const roots = new Float32Array(3 * style.hairs[ctx.mobile ? 1 : 0])
+  let used = 0
+  const comb = groom(ctx, {
+    ...style, root: 1, tip: 1,
+    lie(p, n, random, along, hair) {
+      hair.shade.toArray(roots, used)
+      used += 3
+      return style.lie(p, n, random, along, hair)
+    },
+  })
+  return (surface: THREE.BufferGeometry, level: number) => {
+    const start = surface.attributes.position.count
+    used = 0
+    comb(surface, level)
+    const { color, uv } = surface.attributes
+    for (let i = 0; i < used; i += 3) {
+      const j = start + i, r = roots[i], g = roots[i + 1], b = roots[i + 2]
+      const tip = 1.04 + .1 * uv.getX(j)
+      color.setXYZ(j, r, g, b)
+      color.setXYZ(j + 1, r, g, b)
+      color.setXYZ(j + 2, r * tip, g * tip, b * tip)
+    }
+  }
+}
+
 // One grain field in the bind pose. The graft duplicates rim points for the
 // limb, so use their positions on both sides of it, including over the belly.
 // Close spacing lets the shared fur map filter to soft ivory at walking distance.
 function bearCoat(ctx: Coat, b: Build, poll: THREE.Vector3) {
   const brisket = b.cub ? .55 : .68
-  const length = .079 * b.shag
-  return groom(ctx, {
-    hairs: [2032, 336, 0, 0], length, root: .96, tip: 1.31,
+  const length = .064 * b.shag
+  return ivoryGroom(ctx, {
+    hairs: [2392, 364, 0, 0], length,
     under(p, uv, _normal, shade, level) {
       const { x, y } = p, z = Math.abs(p.z)
-      const cheek = Math.max(0, x - poll.x + .09), paw = Math.max(0, .28 - y)
+      const cheek = Math.max(0, x - poll.x + .02), paw = Math.max(0, .19 - y)
       const flank = Math.max(0, y - .36)
       const curl = Math.sin(16 * x + 24 * y + 9 * z)
       const wave = Math.sin(51 * x - 22 * y + 27 * z + 2 * curl)
       const tuft = Math.sin(119 * x - 43 * y + 54 * z + 2.4 * wave)
       // Let the undercoat show between the locks. Keep fine, low contrast
       // strokes over the face and shorten them again over the paws.
-      const down = -3.2 * y - 2.3 * x + 2.5 * z + 12 * paw - 14 * cheek
+      const down = -2.34 * y - 1.69 * x + 2.08 * z + 6 * paw - 7 * cheek
       const across = x - .31 * y - .89 * flank * flank + .49 * z + .019 * curl + .009 * wave
-      uv.set(down + .06 * wave, 6.2 * across + .028 * tuft)
-      const fur = smooth(y, .11, .29) * (1 - smooth(x, poll.x - .19, poll.x + .01))
-      shade.multiplyScalar(1 + (level ? .046 : .13) * fur * (.64 * wave + .36 * tuft))
+      uv.set(down + .06 * wave, 4.95 * across + .041 * tuft)
+      const fur = smooth(y, .037, .21) * (1 - smooth(x, poll.x - .09, poll.x + .17))
+      shade.multiplyScalar(1 + (level ? .046 : .078) * fur * (.64 * wave + .36 * tuft))
     },
     thick(p, n) {
-      const mask = smooth(p.y, .14, .3) * (1 - smooth(p.x, poll.x - .12, poll.x + .06))
-      const edge = .35 + .89 * Math.abs(n.y) + .76 * Math.abs(n.x)
-      return mask * (ctx.mobile ? edge * edge : edge)
+      const mask = smooth(p.y, .045, .19) * (1 - smooth(p.x, poll.x, poll.x + .125))
+      // Spend the close coat where it breaks the outline in profile.
+      const edge = smooth(Math.abs(n.z), .18, .94)
+      return mask * (.08 + (1 - edge) ** 2)
     },
     lie(p, n, random, along, hair) {
       const crown = smooth(n.y, .36, .92)
-      const head = smooth(p.x, poll.x - .22, poll.x + .035)
+      const head = smooth(p.x, poll.x - .275, poll.x + .118)
       const ruff = smooth(p.x, brisket - .23, brisket) * (1 - head)
       const lower = 1 - smooth(p.y, brisket - .18, brisket + .12)
       const fore = smooth(p.x, .12, .32)
       const trailing = lower * smooth(-n.x, .09, .82)
       const belly = smooth(-n.y, .27, .92)
-      const wave = Math.sin(31 * p.x + 19 * p.y + 7 * Math.sin(11 * p.z))
-      along.set(-.71 - .27 * crown + .41 * lower + .18 * wave + .21 * (random() - .5),
-        -.96 - .27 * lower, .42 * crown * n.z + .23 * (random() - .5))
+      const rump = smooth(-p.x, .64, .93)
+      const fringe = Math.max(trailing, belly, rump, .62 * ruff)
+      // A shared lean over each palm-sized patch gathers adjacent tips.
+      const wave = Math.sin(23 * p.x + 16 * p.y + 2 * Math.sin(11 * p.z))
+      const curl = Math.sin(22 * p.z - 14 * p.y + 1.6 * wave)
+      along.set(-.83 - .22 * crown + .49 * lower + .24 * wave + .14 * (random() - .5),
+        -.89 - .36 * lower, .37 * crown * n.z + .28 * curl + .14 * (random() - .5))
       along.addScaledVector(n, -along.dot(n)).normalize()
-      // Broad roots overlap. A few longer tips stand clear of the rump,
-      // trailing elbows and belly while the muzzle and toes stay close.
-      hair.spread = ctx.mobile ? 1.34 : 1.72
-      hair.flare = .14 + .21 * crown + .14 * belly + .1 * trailing
-      hair.lift = 1.06
-      hair.shade.z *= 1.04
-      const fall = 1 + lower * (.21 + .32 * fore) + .25 * trailing + .26 * belly + .26 * b.ruff * ruff
-      const short = smooth(p.y, .13, .285) * (1 - .83 * head)
-      const variation = random()
-      return Math.min(.093 + .021 * variation, length * fall * (.68 + .11 * wave + .43 * variation)) * short
+      hair.spread = (ctx.mobile ? .74 : .86) * (1 - .17 * fringe)
+      hair.flare = .13 * fringe
+      hair.lift = (.81 + .13 * fringe) * (1 - .21 * head)
+      const fall = 1 + lower * (.12 + .21 * fore) + .37 * fringe + .22 * b.ruff * ruff
+      const short = (.14 + .86 * smooth(p.y, .06, .32)) * (1 - .82 * head)
+      return Math.min(.134, length * fall * (.67 + .66 * random())) * short
     },
   })
 }
@@ -398,18 +428,27 @@ function bearFace(ctx: Coat, root: THREE.Group, bones: BearSkeleton, b: Build) {
       [x(.349), -.047, s * .029, .009], [x(.35), -.061, s * .014, .002]],
     0x060506, { rings: 6, steps: 2, near: 'only' })
     chin.tube([[x(.147), -.113, s * .096, .001], [x(.204), -.128, s * .088, .0034],
-      [x(.265), -.135, s * .078, .0034], [x(.312), -.125, s * .05, .002]], skin, 5, 2)
+      [x(.265), -.135, s * .078, .0034], [x(.312), -.125, s * .05, .002]], mix(skin, b.shade, .45), 5, 2)
 
     const ear = ears[s === -1 ? 0 : 1], r = b.ear
     const pinna = new Sculpt(ctx, ear, 'Ear', false, strand(root, head, [
       { bone: ear, at: position(ear, root), way: V(-.3, 1, s * .72), soft: .066 },
     ]))
     pinna.loft([[.008, -.041, -s * .028, .038, .049], [0, .007, 0, .044 * r, .061 * r],
-      [-.008, .049 * r, s * .022, .036 * r, .057 * r], [-.013, .081 * r, s * .024, .025 * r, .044 * r],
-      [-.015, .095 * r, s * .023, .008, .016]],
+      [.004, .049 * r, s * .022, .036 * r, .057 * r], [.009, .081 * r, s * .024, .025 * r, .044 * r],
+      [.012, .095 * r, s * .023, .008, .016]],
     (p, h, f, t) => mix(b.light, earSkin, smooth(-h, .16, .83) * smooth(t, .11, .4) * (1 - smooth(t, .69, .94))),
     { rings: 9, nearRings: 14, steps: 2, grain: 4 })
-    pinna.finish()
+    pinna.finish(true, ivoryGroom(ctx, {
+      hairs: [32, 16, 0, 0], length: .014,
+      thick: (p, n) => smooth(p.y, .02, .072) * (1 - Math.abs(n.x)),
+      lie(p, n, random, along, hair) {
+        along.set(.28, 1, s * (.32 + .35 * random()))
+        along.addScaledVector(n, -along.dot(n)).normalize()
+        hair.lift = 1.2
+        return .01 + .008 * random()
+      },
+    }))
   }
   muzzle.finish()
   chin.finish()
@@ -428,7 +467,9 @@ function bearFace(ctx: Coat, root: THREE.Group, bones: BearSkeleton, b: Build) {
   }
   hood.finish()
   glass.finish()
-  return V(x(.344), -.087)
+  // When the bear lowers its head the chin reaches the snow before
+  // the nose pad. Aim from the lower lip between them.
+  return V(x(.318), -.147)
 }
 const clamp01 = (x: number) => x > 0 ? (x < 1 ? x : 1) : 0
 const ease = (x: number) => { const c = clamp01(x); return c * c * (3 - 2 * c) }
@@ -566,8 +607,10 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
     desired.setFromEuler(angles)
     if (w.roll) desired.premultiply(lean.setFromAxisAngle(ahead.set(1, 0, 0), roll))
     desired.premultiply(turn.invert())
-    const noseDown = smooth(sniff, .58, 1)
-    mouthToGround(neck, head, nose, desired, 1.18, rig.tread ?? flat, noseDown, .028 + .006 * Math.sin(t * 4))
+    // Uphill the chin crosses the snow before the neck finishes bending.
+    // Let the terrain take over early and guide the last part of the dip.
+    const noseDown = smooth(sniff, .38, .9)
+    mouthToGround(neck, head, nose, desired, 1.18, rig.tread ?? flat, noseDown, .034 + .005 * Math.sin(t * 4))
     if (!far) flag.trail(t, .11, (time, trail) => {
       trail.y = .12 * pace * Math.sin(cycle - .82) + .11 * Math.sin(time * 1.19 + quirk) + .45 * w.sit
       trail.z = -.39 * lying - .3 * w.sit + .05 * Math.sin(time * 2.3 + quirk)
