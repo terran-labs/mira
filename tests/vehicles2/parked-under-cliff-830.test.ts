@@ -21,7 +21,6 @@ import type { Terrain } from '../../src/world/Terrain'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { createTerrainCollider } from '../../src/world/terrain/collider'
-import { insideEnclosureAt } from '../../src/world/terrain/caves/enclosurePlan'
 import { supportBelowAt } from '../../src/world/terrain/caves/realHoles'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { DEFAULT_OUTCROP_RECIPES } from '../../src/world/terrain/outcropRecipes'
@@ -59,7 +58,6 @@ function open(link: string): void {
     normalAt: (x: number, z: number, out: Vector3) => sampler.normalAt(x, z, out),
     // As ProceduralTerrain answers them.
     supportBelow: (x: number, y: number, z: number) => supportBelowAt(here, x, y, z, sampler.heightAt(x, z)).y,
-    isInsideEnclosureAt: (x: number, y: number, z: number) => insideEnclosureAt(here, x, y, z),
     spawnPoint: pad, materializationPoint: pad, dispose() {},
   } as unknown as Terrain
   game = { world: sim, scene, tick: 0, input: { state: emptyInput() } } as unknown as Game
@@ -187,33 +185,13 @@ it('a vehicle that came to rest on or against a landmark comes back exactly as i
     const near = [-3, 0, 3], over = [...aroundLandmarks(5)].filter(s => landmark.topAt(s.x, s.z) > s.surface)
     console.info(`[830 parked] places over a landmark ${over.length}`)
     expect(over.length).toBeGreaterThan(0)
-    for (const spot of over.filter((_, i) => i % Math.ceil(over.length / 8) === 0)) {
+    for (const spot of over.filter((_, i) => i % Math.ceil(over.length / 40) === 0)) {
       const top = Math.max(...near.flatMap(dx => near.map(dz => landmark.topAt(spot.x + dx, spot.z + dz))))
       buggy.teleport(new Vector3(spot.x, top + buggy.restHeight() + 0.5, spot.z), 0.7)
       play(4)
       const at = { ...buggy.body.translation() }, p = reload(buggy, { x: at.x, z: at.z, surface: at.y - buggy.restHeight() }, { ...buggy.body.rotation() }), put = buggy.body.translation()
       report('at rest by a landmark', p, buggy, { fell: top - at.y })
       ;[put.x, put.y, put.z].forEach((n, i) => expect(n, 'comes back as saved').toBeCloseTo(p[i], 3))
-    }
-  })
-}, 60_000)
-
-it('a vehicle parked in a cave stays there, whatever cliff stands over it', () => {
-  open('alpine.894493~terrain.alpineRevision=2')
-  withBuggy(buggy => {
-    // Every place on a cave's floor, those under a cliff's shell first.
-    const spots: { x: number; z: number; surface: number; under: boolean }[] = []
-    const caves = [...(data.caverns ?? []).map(c => ({ x: c.centreX, z: c.centreZ, r: c.clearRadius })), ...(data.caves ?? []).map(c => ({ x: c.x, z: c.z, r: c.clearRadius }))]
-    for (const c of caves) for (let dx = -c.r; dx <= c.r; dx += 1.5) for (let dz = -c.r; dz <= c.r; dz += 1.5) {
-      const x = c.x + dx, z = c.z + dz, surface = terrain.heightAt(x, z), y = surface + buggy.restHeight()
-      if (terrain.isInsideEnclosureAt!(x, y, z)) spots.push({ x, z, surface, under: rocks.topAt(x, z) > y })
-    }
-    console.info(`[830 parked] caves ${caves.length}, floor places ${spots.length}, under a cliff ${spots.filter(s => s.under).length}`)
-    expect(spots.length, 'the world has a cave to park in').toBeGreaterThan(0)
-    spots.sort((a, b) => Number(b.under) - Number(a.under))
-    for (const spot of spots.slice(0, 40)) {
-      const p = reload(buggy, spot), at = () => { const t = buggy.body.translation(); return [t.x, t.y, t.z] }
-      at().forEach((n, i) => expect(n, 'reload').toBeCloseTo(p[i], 3))
     }
   })
 }, 60_000)

@@ -29,7 +29,7 @@ type Point = { x: number; y: number; z: number }
 type Turn = { x: number; y: number; z: number; w: number }
 type Ground = Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'isInsideEnclosureAt' | 'rocks'>
 const UP = new Vector3(0, 1, 0)
-const corner = new Vector3(), pose = new Quaternion()
+const corner = new Vector3()
 
 /**
  * The corners of a body's own solid shapes in its frame, each drawn in by `TOUCHING`. Its shapes and
@@ -52,9 +52,9 @@ function outlineOf(body: RAPIER.RigidBody): Vector3[] {
       for (let k = 0; k < 8 && box; k++) corners.push(new Vector3((k & 1 ? 1 : -1) * box.x, (k & 2 ? 1 : -1) * box.y, (k & 4 ? 1 : -1) * box.z))
       for (const side of box ? [] : [-1, 1]) corners.push(new Vector3(side * r, 0, 0), new Vector3(0, side * tall, 0), new Vector3(0, 0, side * r))
     }
-    pose.set(turn.x, turn.y, turn.z, turn.w)
+    const set = new Quaternion(turn.x, turn.y, turn.z, turn.w)
     for (const p of corners) {
-      p.setLength(Math.max(0, p.length() - TOUCHING)).applyQuaternion(pose)
+      p.setLength(Math.max(0, p.length() - TOUCHING)).applyQuaternion(set)
       points.push(p.set(p.x + at.x, p.y + at.y, p.z + at.z))
     }
   }
@@ -75,7 +75,7 @@ export function onTopOfCliffs(vehicle: Pick<Vehicle, 'body' | 'restHeight'>, ter
   if (!rocks || !Number.isFinite(at.x + at.y + at.z + heading)) return null
   // A cave under a cliff is not cut out of the cliff's shell: whoever is parked in one is in the open.
   if (terrain.isInsideEnclosureAt?.(at.x, at.y, at.z)) return null
-  pose.copy(turn ? new Quaternion(turn.x, turn.y, turn.z, turn.w) : uprightAt(heading))
+  const pose = turn ? new Quaternion(turn.x, turn.y, turn.z, turn.w) : uprightAt(heading)
   let buried = rocks.inside(at.x, at.y, at.z)
   for (const point of outlineOf(vehicle.body)) {
     if (buried) break
