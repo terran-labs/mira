@@ -17,6 +17,7 @@ import { lodFadeValue } from '../../src/world/lod/lodFadeNode'
 // Importing a system registers its kinds.
 import '../../src/world/terrain/tropicFlora/TropicFlora'
 import '../../src/world/terrain/biomeFlora/BiomeFloraSystem'
+import '../../src/world/terrain/starBloom/StarBlooms'
 
 const FRAME = 1 / 60
 

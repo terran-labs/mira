@@ -504,7 +504,7 @@ export class ProceduralTerrain implements Terrain {
         if (!this.cameraLed) this.followCamera()
         ensureStarBlooms()
         this.starBlooms?.update(dt, game.camera.position, this.seam?.player.body.translation(),
-          Math.max(0, Math.min(1, this.sunDirScratch.y * 5)))
+          Math.max(0, Math.min(1, this.sunDirScratch.y * 5)), game.camera.fov)
         if (this.fireFlora && game.isPreEntry?.()) {
           this.fireFlora.dispose()
           this.fireFlora = undefined

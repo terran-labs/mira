@@ -1,7 +1,9 @@
 import * as T from 'three/webgpu'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { nearestImage, wrapCoord, wrapDistance } from '../../../../shared/wrap'
-import { qualityLevel, resolvedQualityProfile } from '../../../core/quality'
+import { qualityBudget, qualityLevel, resolvedQualityProfile } from '../../../core/quality'
+import { LOD_FADE_SHOWN, lodFadeValue } from '../../lod/lodFadeNode'
+import { LOD_REFERENCE_FOV, lodEdge, LodField, lodViewFactor, registerLodKind, solidMask } from '../../lod/lodTransitions'
 import { forestOccupancy } from '../forest'
 import { rng } from '../noise'
 import type { HeightSampler, Vec3Like } from '../sampler'
@@ -58,6 +60,12 @@ export function bloomSites(sampler: HeightSampler, water: WaterLevel, grottos: r
 }
 
 const levels = ['hero', 'mid', 'far'] as const
+/** Reaches in metres at full detail (issue 1015). Phones, and desktops at Medium and below, draw nearer. */
+const view = { detail: 1, small: false }
+export const STAR_BLOOM_LOD = registerLodKind({
+  id: 'mire.starBloom', levels, transition: 'dither', shadow: 'none',
+  reaches: () => [(view.small ? 16 : 30) * view.detail, (view.small ? 54 : 90) * view.detail],
+})
 
 /** Construct only on world entry. All tiers share one shader, atlas and clock. */
 export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: WaterLevel,
@@ -66,11 +74,15 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
   if (!sites.length) return null
   const size = sampler.data.size
   const atlas = paint(802)
-  const surface = bloomSurface(atlas)
+  const masked = solidMask(resolvedQualityProfile() === 'mobile')
+  const surface = bloomSurface(atlas, masked)
+  const field = new LodField(STAR_BLOOM_LOD, sites.length)
   const tiers = levels.map(level => {
     const geometry = bloomGeometry(level)
     const pose = new T.InstancedBufferAttribute(new Float32Array(sites.length * 4), 4)
     geometry.setAttribute('bloomPose', pose)
+    const fade = new T.InstancedBufferAttribute(new Float32Array(sites.length).fill(LOD_FADE_SHOWN), 1)
+    if (masked) geometry.setAttribute('lodFade', fade)
     const mesh = new T.InstancedMesh(geometry, surface.material, sites.length)
     mesh.name = 'Mire star-bloom ' + level
     mesh.receiveShadow = true
@@ -79,7 +91,7 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
     mesh.visible = false
     mesh.count = 0
     scene.add(mesh)
-    return { mesh, pose, count: 0, moved: false, changed: false }
+    return { mesh, pose, fade, count: 0, moved: false, changed: false, faded: false }
   })
   const translation = new T.Matrix4()
   const warmPos = new T.Vector3()
@@ -104,11 +116,14 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
         yield tier.mesh
       }
     },
-    update(dt: number, eye: Vec3Like, player: Vec3Like | undefined, daylight: number) {
+    update(dt: number, eye: Vec3Like, player: Vec3Like | undefined, daylight: number, fov = LOD_REFERENCE_FOV) {
       if (!Number.isFinite(eye.x + eye.y + eye.z)) return
       const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
       const small = resolvedQualityProfile() === 'mobile' || qualityLevel.value <= 2
-      const hero = small ? 13 : 30, mid = small ? 43 : 90, far = small ? 105 : 220
+      const far = small ? 105 : 220
+      view.small = small
+      view.detail = qualityBudget(resolvedQualityProfile()).detail
+      const reaches = STAR_BLOOM_LOD.reaches(), zoom = lodViewFactor(fov)
       if (safeDt > 0) {
         surface.seconds.value += safeDt
         if (Number.isFinite(daylight)) surface.daylight.value = daylight
@@ -116,9 +131,10 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
       const validPlayer = player && Number.isFinite(player.x + player.y + player.z) ? player : undefined
       for (const tier of tiers) {
         tier.count = 0
-        tier.moved = tier.changed = false
+        tier.moved = tier.changed = tier.faded = false
       }
-      for (const p of sites) {
+      field.begin()
+      for (const [index, p] of sites.entries()) {
         const x = nearestImage(p.x, eye.x, size), z = nearestImage(p.z, eye.z, size)
         const d = Math.hypot(x - eye.x, p.y + 2 - eye.y, z - eye.z)
         if (safeDt > 0) {
@@ -128,25 +144,36 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
           if (Math.abs(p.response - target) < .0001) p.response = target
         }
         if (d > far) continue
-        const tier = tiers[d < hero ? 0 : d < mid ? 1 : 2]
-        const { mesh, pose } = tier
-        const i = tier.count++
-        if (pose.getZ(i) !== Math.fround(p.phase) || pose.getY(i) === 0 ||
-            mesh.instanceMatrix.array[i * 16 + 12] !== Math.fround(x) ||
-            mesh.instanceMatrix.array[i * 16 + 14] !== Math.fround(z)) {
-          mesh.setMatrixAt(i, translation.makeTranslation(x, p.y, z))
-          tier.moved = true
-        }
-        if (tier.moved || pose.getW(i) !== Math.fround(p.response)) {
-          pose.setXYZW(i, p.yaw, p.scale, p.phase, p.response)
-          tier.changed = true
+        const level = field.step(index, d * zoom / p.scale, safeDt, reaches), mix = field.mix[index]
+        // The last stretch before the end of the reach shrinks a plant into the ground.
+        const scale = p.scale * lodEdge(d, far)
+        for (const leaving of masked && mix < 1 ? [false, true] : [false]) {
+          const tier = tiers[leaving ? field.from[index] : level]
+          const { mesh, pose, fade } = tier
+          const i = tier.count++
+          if (pose.getZ(i) !== Math.fround(p.phase) || pose.getY(i) !== Math.fround(scale) ||
+              mesh.instanceMatrix.array[i * 16 + 12] !== Math.fround(x) ||
+              mesh.instanceMatrix.array[i * 16 + 14] !== Math.fround(z)) {
+            mesh.setMatrixAt(i, translation.makeTranslation(x, p.y, z))
+            tier.moved = true
+          }
+          if (tier.moved || pose.getW(i) !== Math.fround(p.response)) {
+            pose.setXYZW(i, p.yaw, scale, p.phase, p.response)
+            tier.changed = true
+          }
+          const share = masked ? lodFadeValue(mix, leaving) : LOD_FADE_SHOWN
+          if (fade.array[i] !== Math.fround(share)) {
+            fade.array[i] = share
+            tier.faded = true
+          }
         }
       }
-      for (const { mesh, pose, count, moved, changed } of tiers) {
+      for (const { mesh, pose, fade, count, moved, changed, faded } of tiers) {
         mesh.visible = count > 0
         mesh.count = count
         if (moved) mesh.instanceMatrix.needsUpdate = true
         if (changed) pose.needsUpdate = true
+        if (faded) fade.needsUpdate = true
       }
     },
     dispose() {
