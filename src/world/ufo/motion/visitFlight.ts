@@ -1,5 +1,6 @@
 import { headingOf } from './forward'
 import { terrainCeiling, type FlightPoint, type VisitObstacle, type VisitTerrain } from './visitClearance'
+import type { VisitFlight, VisitLeg } from '../../../../shared/ufoVisits'
 
 export const VISIT_APPROACH_S = 14
 export const VISIT_PAUSE_S = 7
@@ -289,4 +290,32 @@ export function visitPresence(presence: number, distance: number, reach: number,
 export function visitFollowTarget(displacement: number): number {
   if (!Number.isFinite(displacement)) return 0
   return FOLLOW_METRES * Math.tanh(displacement / 34)
+}
+
+/**
+ * A plan as the numbers a room record carries (shared/ufoVisits.ts, #1006): everything the
+ * sampler reads, nothing the planner alone used.
+ */
+export function visitFlightOf(plan: OpalVisitPlan): VisitFlight {
+  const point = (p: FlightPoint) => ({ x: p.x, z: p.z })
+  const leg = (l: Leg): VisitLeg => ({
+    start: point(l.start), control: point(l.control), end: point(l.end), drift: point(l.drift),
+    duration: l.duration, heights: [...l.heights], reachFrom: l.reachFrom, reachTo: l.reachTo,
+    ...(l.exitControl ? { exitControl: point(l.exitControl) } : {}),
+    ...(l.entrySlope === undefined ? {} : { entrySlope: l.entrySlope }),
+  })
+  return {
+    inbound: leg(plan.inbound), greeting: leg(plan.greeting), outbound: leg(plan.outbound),
+    hover: { x: plan.hover.x, y: plan.hover.y, z: plan.hover.z, yaw: plan.hover.yaw },
+    approach: plan.approach, pause: plan.pause, depart: plan.depart, continued: plan.continued === true,
+  }
+}
+
+/** The plan a record's numbers describe, for `sampleVisitFlight`. Every client builds the same one. */
+export function visitPlanOf(f: VisitFlight): OpalVisitPlan {
+  return {
+    inbound: f.inbound, greeting: f.greeting, outbound: f.outbound, hover: f.hover,
+    approach: f.approach, pause: f.pause, depart: f.depart, total: f.approach + f.pause + f.depart,
+    ...(f.continued ? { continued: true as const } : {}),
+  }
 }

@@ -25,6 +25,10 @@ import '../shared/previewParams'
 import '../shared/mapParams'
 import '../shared/omegaParams'
 import '../shared/whaleSharkParams'
+import {
+  UFO_VISIT_CALL_COOLDOWN, UFO_VISIT_REACH, decodeUfoVisit, encodeUfoVisit, ufoVisits, ufoVisitGapMax, ufoVisitGapMin,
+  visitEnd, visitFollows, visitGaps, visitIsDue, type UfoVisit,
+} from '../shared/ufoVisits'
 import '../src/vehicles/cyber/params'
 import '../src/vehicles/effects/materializeHoldParam'
 import '../src/vehicles/rey/params'
@@ -256,6 +260,8 @@ interface Player {
   /** At most one active Portal Gun A/B pair per connected player (#37), bounded by room player count. */
   portals: [PortalEntryWire | null, PortalEntryWire | null]
   lastPortalAt: number
+  /** Room seconds until which this player may not call another UFO visit (Phone home). */
+  ufoQuietUntil?: number
   /** The secret this player may rejoin with, when it sent a valid one. */
   token: string | null
   /** The page load that holds this place (hello `page`): its own reconnect takes it back at once. */
@@ -486,6 +492,13 @@ export class Room {
    * second (`cooledAt`, room seconds) and read as absent until then.
    */
   private readonly cooldowns = new Map<number, { who: number; until: number }>()
+  /**
+   * The world's one UFO visit (shared/ufoVisits.ts, #1006), until its end. Kept in memory only:
+   * a room that slept wakes with none, so a record never outlives a sleep.
+   */
+  private ufoVisit: UfoVisit | null = null
+  /** The schedule index of the last scheduled visit taken, so one index is never visited twice. */
+  private ufoLastK = 0
   private cooledAt = -Infinity
   private readonly values = new Map<string, ParamWireValue>()
   private unknownCount = 0
@@ -853,6 +866,9 @@ export class Room {
       }
       case 'creature':
         this.onCreature(player, msg.e)
+        break
+      case 'ufo':
+        this.onUfoVisit(player, msg.v)
         break
       case 'voice-join':
         this.voice.join(peer, player, msg.listen)
@@ -1657,6 +1673,7 @@ export class Room {
       botRams: true,
       chargeAim: true,
       creatures: this.liveCreatures(),
+      ufo: this.liveUfoVisit(),
       portalSync: true,
       portals: this.livePortals(),
       roomKind: this.kind(),
@@ -1673,6 +1690,7 @@ export class Room {
       // Only current clients read animals' trips, and they all take the large welcome.
       const savedPortals = welcome.portals ?? []
       delete welcome.creatures
+      delete welcome.ufo
       delete welcome.portals
       const others = welcome.players.filter(p => p.id !== welcome.id)
       welcome.players = [player.info]
@@ -2485,6 +2503,64 @@ export class Room {
     return gap <= limits.reach + speed * limits.reachSeconds
   }
 
+  /**
+   * A UFO visit (shared/ufoVisits.ts, #1006): a scheduled arrival or a Phone home call, proposed
+   * by the client of the player it comes to. The room keeps one per world. Accepted only from
+   * that player while they are reporting, with known craft, a start near the room's clock and a
+   * flight that begins near where they are; a first flight only when no visit is live, a
+   * scheduled one only for the index the room's own schedule holds now, a call only after the
+   * caller's cool-down; a replan only from the live visit's own player. Then relayed to
+   * everyone, the sender included. Anything else is dropped without a word: the sender is
+   * already being shown whichever visit is live.
+   */
+  private onUfoVisit(player: Player, raw: unknown): void {
+    const v = decodeUfoVisit(raw)
+    if (!v || player.heldUntil || v.who !== player.info.id || player.info.bot) return
+    const st = player.lastState
+    if (!st || st.paused || this.now() - player.lastStateAt > RESPONDING_MS) return
+    // The Moon stays lifeless.
+    if (recipeIdForLook(this.values.get('terrain.look')) === 'moon') return
+    const now = this.now() / 1000
+    const live = this.liveUfoVisitRecord(now)
+    if (!visitFollows(live, v, now)) return
+    if (v.rev === 0) {
+      if (v.k === 0) {
+        if (now < (player.ufoQuietUntil ?? -Infinity)) return
+      } else {
+        const value = (id: string, fallback: number) => {
+          const stored = this.values.get(id)
+          return typeof stored === 'number' && Number.isFinite(stored) ? stored : fallback
+        }
+        if (!value(ufoVisits.def.id, ufoVisits.def.default)) return
+        const gaps = visitGaps(value(ufoVisitGapMin.def.id, ufoVisitGapMin.def.default), value(ufoVisitGapMax.def.id, ufoVisitGapMax.def.default))
+        if (v.k === this.ufoLastK || !visitIsDue(v, value('world.seed', 1), now, gaps)) return
+      }
+    }
+    // Self-reported, so held to the room's trusted speed, as for an animal's trip.
+    const speed = Math.min(TRUSTED_SPEED, Math.hypot(st.v[0], st.v[2]))
+    const size = this.wrapSize()
+    const gap = (ax: number, az: number, bx: number, bz: number) => size > 0 ? wrapDistance(ax, az, bx, bz, size) : Math.hypot(ax - bx, az - bz)
+    if (gap(v.anchor.x, v.anchor.z, st.p[0], st.p[2]) > 30 + speed * 4) return
+    const f = v.flight
+    if (gap(f.hover.x, f.hover.z, v.anchor.x, v.anchor.z) > UFO_VISIT_REACH) return
+    if (!f.continued && gap(f.inbound.start.x, f.inbound.start.z, v.anchor.x, v.anchor.z) > UFO_VISIT_REACH) return
+    this.ufoVisit = v
+    if (v.k) this.ufoLastK = v.k
+    else player.ufoQuietUntil = visitEnd(v) + UFO_VISIT_CALL_COOLDOWN
+    this.broadcast({ type: 'ufo', v: encodeUfoVisit(v) })
+  }
+
+  private liveUfoVisitRecord(now: number): UfoVisit | null {
+    if (this.ufoVisit && visitEnd(this.ufoVisit) <= now) this.ufoVisit = null
+    return this.ufoVisit
+  }
+
+  /** The visit still playing, for a newcomer's welcome: null when there is none. */
+  private liveUfoVisit() {
+    const live = this.liveUfoVisitRecord(this.now() / 1000)
+    return live ? encodeUfoVisit(live) : null
+  }
+
   /** Trips still playing, for a newcomer's welcome. */
   private liveCreatures() {
     const now = this.now() / 1000
@@ -3280,6 +3356,8 @@ export class Room {
     this.resetRound()
     // A new world has other animals on other routes: no trip from the old one carries over.
     this.creatures.clear()
+    // Nor does a craft from the old world: its flight was planned over that ground.
+    this.ufoVisit = null
     this.clearAllPortals(false)
     this.cooldowns.clear()
     this.koth.zone = null

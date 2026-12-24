@@ -15,6 +15,7 @@ import type { ReportReasonId, ReportStatus } from './report'
 import { MAX_VOICE_JSON_BYTES, VOICE_SDP_MESSAGES, type VoiceChannel, type VoiceEndReason, type VoiceIceServer } from './voice'
 import { wrapDistance } from './wrap'
 import type { CreatureEventWire } from './creatureEvents'
+import type { UfoVisitWire } from './ufoVisits'
 
 export { MAX_WORLD_VEHICLES }
 
@@ -691,6 +692,11 @@ export type ClientMessage =
    * room counts the type as malformed.
    */
   | { type: 'creature'; e: CreatureEventWire }
+  /**
+   * A UFO visit to the sender, scheduled or called by Phone home, or its replan
+   * (shared/ufoVisits.ts, #1006). Sent only to a room whose welcome carries `ufo`.
+   */
+  | { type: 'ufo'; v: UfoVisitWire }
 
 export type TagEvent =
   | 'default' | 'ram' | 'laser' | 'score' | 'leave' | 'lock' | 'host' | 'mute' | 'eject'
@@ -742,6 +748,11 @@ export type ServerMessage =
        * else sees. Present, even empty, only from a room that accepts `creature` records.
        */
       creatures?: CreatureEventWire[]
+      /**
+       * The UFO visit still playing, or null (shared/ufoVisits.ts, #1006), so a newcomer sees the
+       * craft where everyone else does. Present only from a room that accepts `ufo` records.
+       */
+      ufo?: UfoVisitWire | null
       /** This room relays shared Portal Gun pairs (`portal`, #37). Absent from older rooms. */
       portalSync?: true
       /** Active portals currently open in this room, replayed to late joiners (#37). */
@@ -813,6 +824,8 @@ export type ServerMessage =
   | { type: 'report-result'; id: number; ok: boolean; status: ReportStatus; wait?: number }
   /** An animal's trip the room accepted, to everyone, its sender included. Older clients ignore it. */
   | { type: 'creature'; e: CreatureEventWire }
+  /** A UFO visit the room accepted, to everyone, its sender included. Older clients ignore it. */
+  | { type: 'ufo'; v: UfoVisitWire }
 
 export const MAX_JSON_BYTES = 8192
 // The room retains its registered world settings and up to 256 additional ids. A 64-character id, finite number and JSON punctuation
