@@ -944,9 +944,9 @@ export class ProceduralTerrain implements Terrain {
    */
   roadDistanceAt(x: number, z: number): number {
     // surfaceAt fills the shared query; frozen ground returns before it reads the road grid.
-    q.roadDist = 1e6
+    this.surfaceQuery.roadDist = 1e6
     this.surfaceAt(x, z)
-    return q.roadDist
+    return this.surfaceQuery.roadDist
   }
 
   surfaceAt(x: number, z: number): SurfaceKind {
