@@ -47,7 +47,7 @@ function goatHead(ctx: Coat, root: THREE.Group, bones: GoatSkeleton, build: Goat
   // Shorten only the part in front of the orbit. The kid retains a round forehead.
   const { muzzle, beard } = build
   const kid = build === BUILDS.kid
-  const eye = kid ? 1.24 : 1
+  const eye = kid ? 1.15 : 1
   const snout = (points: number[][]) => points.map(([x, y, z, h, w = h]) => {
     const t = smooth(x, .055, .19)
     return [x + (muzzle - 1) * Math.max(0, x - .055), y - (muzzle - 1) * .154 * t, z, h, w]
@@ -82,20 +82,10 @@ function goatHead(ctx: Coat, root: THREE.Group, bones: GoatSkeleton, build: Goat
       [.243, -.171, s * .029, .006], [.244, -.183, s * .015, .002]]), 0x050404, 6, 1)
     face.tube(snout([[.149, -.16, s * .042, .001], [.179, -.186, s * .043, .003],
       [.215, -.198, s * .035, .0028], [.236, -.193, s * .006, .0015]]), soot, 5, 1)
-    // Bury the back of each lid in the cheek. The upper rim overhangs
-    // the cornea even when the far eye is seen against the sky.
-    const lid = (rows: number[][], top: number) => face.loft(
-      rows.map(([x, y, z, h, w]) => [.047 + eye * (x - .047), .002 + eye * y, s * z, eye * h, w]),
-      (p, h) => mix(soot, top > 0 ? wool : oat, smooth(h * top, -.84, .65)),
-      { rings: 6, steps: 2, fixedUp: [0, 1, 0], near: true })
-    lid([[.014, .004, .073, .006, .009], [.026, .003, .074, .012, .024],
-      [.041, .018, .073, .011, .021], [.06, .014, .071, .008, .019],
-      [.07, -.003, .068, .007, .016]], 1)
-    lid([[.021, .001, .074, .007, .019], [.04, -.015, .074, .008, .017],
-      [.056, -.015, .071, .007, .017], [.069, -.004, .066, .006, .016]], -1)
-    glass.oval([0, 0, s * .072], [.022 * eye, .0175 * eye, .014], 0x362318, -.12, 10)
-    glass.oval([.003, 0, s * .081], [.015 * eye, .0064 * eye, .0058], 0x080708, 0, 8)
-    glass.oval([.007, .005, s * .084], [.0032 * eye, .0026 * eye, .002], 0xe5f4ff, 0, 5)
+    // The pupil and highlight sit forward on the dark brown cornea.
+    glass.oval([.003, 0, s * .078], [.024 * eye, .019 * eye, .016], 0x301d13, -.09, 10)
+    glass.oval([.009, 0, s * .088], [.015 * eye, .0064 * eye, .006], 0x080708, 0, 8)
+    glass.oval([.013, .005, s * .0915], [.0032 * eye, .0026 * eye, .002], 0xe5f4ff, 0, 5)
 
     // A thick, ringed root holds nearly vertical. The last third turns back and out.
     const l = build.horn, w = build.hornWidth
@@ -265,6 +255,11 @@ function goatBody(ctx: Coat, root: THREE.Group, b: GoatSkeleton, build: GoatBuil
     return { at: V(hipX + (fore ? -.018 : .018), kid ? .705 : .633, (kid ? .133 : .15) * side),
       way: V(0, -.77, .64 * side), along: fore ? .163 : .183, across: kid ? .132 : fore ? .158 : .145 }
   })
+  const eye = kid ? 1.15 : 1
+  const orbits = sides.map(s => ({
+    at: V(.64 + .047 * size, y + .165 + .002 * size, s * .079 * size),
+    way: V(.3, 0, s), along: .055 * size, across: .046 * size,
+  }))
   body.loft(sections, (p, h, f, t) => {
     const x = (p.x - .64) / size, v = (p.y - y - .165) / size
     const orbit = ((x - .047) / .04) ** 2 + ((v - .002) / .036) ** 2
@@ -275,8 +270,28 @@ function goatBody(ctx: Coat, root: THREE.Group, b: GoatSkeleton, build: GoatBuil
     const ridge = mix(wool, ivory, smooth(h, .1, .91))
     const crease = Math.exp(-(((p.x + .17 - h * .088) / .069) ** 2)) * (1 - smooth(h, .1, .8))
     return mix(mix(mix(ridge, oat, under + .17 * crease), umber, .62 * under * under), face, smooth(t, .49, .7))
-  }, { rings, steps: 2, fixedUp: [0, 1, 0], sockets })
+  }, { rings, steps: 2, fixedUp: [0, 1, 0], sockets: [...sockets, ...orbits] })
   legs.forEach((spec, i) => goatLeg(ctx, root, spec, b.limbs[i], body.over(skin.legs[i]), sockets[i], kid))
+  // The orbit grows out of the skull. The first ring carries the brow,
+  // the next falls away into the cheek, and the last two form the bare rim.
+  for (const [i, orbit] of orbits.entries()) {
+    const s = sides[i]
+    const way = V(.36, 0, s)
+    const ring = (z: number, height: number, width: number) => [
+      .64 + size * (.047 + .36 * (z - .077)), y + size * .002 + .165, s * size * z,
+      size * eye * height, size * eye * width,
+    ]
+    const lid = strand(root, head, [
+      { bone: b.eyes, at: new THREE.Vector3().fromArray(ring(.086, 0, 0)), way, soft: size * .007 },
+    ])
+    body.over(lid).limb(orbit, [
+      ring(.079, .034, .041), ring(.084, .025, .031),
+      ring(.087, .019, .025), ring(.088, .016, .022),
+    ], (p, h, f, t) => {
+      const cheek = mix(oat, wool, .62 + .38 * h)
+      return mix(cheek, soot, smooth(t, .45, .73))
+    }, { rings: 14, steps: 1, fixedUp: [0, 1, 0], near: true })
+  }
   body.finish(true, comb(ctx, 'back', shag, kid))
   const flag = new Sculpt(ctx, tail, 'Stub tail', false, strand(root, pelvis, [
     { bone: tail, at: V(-.53, .828), way: V(-1, -.2), soft: .036 },
@@ -342,11 +357,11 @@ export function mountainGoat(ctx: Coat, root: THREE.Group, kind: GoatKind, legs:
     const nod = bound ? -.12 * pace - .069 * extend : pace * (.048 * Math.sin(2 * cycle - .5) - .12)
     const carry = .018 * breath + .145 * alert + .13 * play - .17 * easy + nod
     const reach = .54 * (lookAt ? tracking * lookAt.neck : still * watch(t - .21) + alert * look.turn)
-    // The trunk has already tipped down the slope. Keep the reach relative
-    // to gravity and the muzzle relative to the grass, or the poll hits its
-    // stop and each bite drives the nose further into the hill.
+    // Going down, the trunk supplies part of the bend. Going up, the
+    // grass rises to meet the goat. In both directions shorten the arc
+    // before the last part of the bite, when the lips follow the ground.
     const slope = trunk.rotation.z
-    neck.spread((1 - dip) * reach, (carry - .2 * slope) * (1 - dip) - (1.69 + slope) * dip)
+    neck.spread((1 - dip) * reach, (carry - .2 * slope) * (1 - dip) - (1.69 - Math.abs(slope)) * dip)
     placeOf(chest, root, place, turn)
     aim.set((.22 * play * Math.sin(t * 2) + still * .045 * glance(t)) * (1 - dip),
       gaze + dip * .083 * Math.sin(2.2 * t),
@@ -378,8 +393,10 @@ export function mountainGoat(ctx: Coat, root: THREE.Group, kind: GoatKind, legs:
     const lead = lookAt ? lookAt.eyes - lookAt.head : watch(t) - watch(t - .2)
     eyes.rotation.y = .039 * Math.tanh(lead * 3) * (1 - dip)
     const blink = smooth(Math.cos(t * 1.17 + .28 * Math.sin(t * .63)), .991, .9999)
-    // At full closure the highlight and pupil disappear under the lids.
-    eyes.scale.set(1, (1 - .9 * blink) * (1 - .14 * easy), 1 - .28 * blink)
+    // The upper rim travels further than the lower one as they meet.
+    eyes.position.y = .002 - .005 * blink
+    eyes.scale.y = (1 - .997 * blink) * (1 - .14 * easy)
+    eyes.scale.z = 1 - .35 * blink
     for (let i = 0; i < 2; i++) {
       const flick = Math.max(0, Math.cos(t * 1.71 + 2.6 * i + .7 * Math.sin(t * .6))) ** 42
       ears[i].rotation.x = sides[i] * (.095 * Math.sin(t * .7 + i) + .45 * flick + (i ? 0 : .28 * dip * Math.max(0, Math.cos(bite * .43)) ** 22) - .19 * alert + .24 * easy)

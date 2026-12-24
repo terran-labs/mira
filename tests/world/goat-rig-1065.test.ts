@@ -43,6 +43,64 @@ function checkSkin(mesh: THREE.SkinnedMesh) {
   }
 }
 
+// A lid can touch the cheek and still blind the goat. Look down the nose
+// and across it on a 2 mm grid in the head's frame. Exclude the catchlight
+// and the dark skin around the eye from the visible area.
+function checkEyes(root: THREE.Object3D, skin: THREE.SkinnedMesh, eyes: THREE.SkinnedMesh) {
+  const head = root.getObjectByName('Poll')!.matrixWorld.clone().invert()
+  const ray = new THREE.Ray(new THREE.Vector3(), new THREE.Vector3(-1, 0, 0))
+  const hit = new THREE.Vector3()
+  for (const degrees of [0, 25]) {
+    const view = new THREE.Matrix4().makeRotationY(THREE.MathUtils.degToRad(degrees)).multiply(head)
+    const width = 160, height = 32
+    const depth = new Float32Array(width * height).fill(-Infinity)
+    const cornea = new Uint8Array(depth.length), darkEye = cornea.slice(), paleSkin = cornea.slice()
+    for (const mesh of [eyes, skin]) {
+      const at = skinPlacer(mesh, view)
+      const { position, color } = mesh.geometry.attributes
+      const points = Array.from({ length: position.count }, (_, i) => at(i, new THREE.Vector3()).multiplyScalar(500))
+      const index = mesh.geometry.index!.array
+      for (let i = 0; i < index.length; i += 3) {
+        const a = points[index[i]], b = points[index[i + 1]], c = points[index[i + 2]]
+        const y0 = Math.max(-height / 2, Math.ceil(Math.min(a.y, b.y, c.y)))
+        const y1 = Math.min(height / 2 - 1, Math.floor(Math.max(a.y, b.y, c.y)))
+        if (y1 < y0 || Math.max(a.x, b.x, c.x) < -40) continue
+        const z0 = Math.max(-width / 2, Math.ceil(Math.min(a.z, b.z, c.z)))
+        const z1 = Math.min(width / 2 - 1, Math.floor(Math.max(a.z, b.z, c.z)))
+        const dark = color.getY(index[i]) < .2
+        for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) {
+          ray.origin.set(200, y, z)
+          if (!ray.intersectTriangle(a, b, c, false, hit)) continue
+          const k = (y + height / 2) * width + z + width / 2
+          if (mesh === eyes) cornea[k] = 1
+          if (hit.x <= depth[k]) continue
+          depth[k] = hit.x
+          darkEye[k] = Number(mesh === eyes && dark)
+          paleSkin[k] = Number(mesh === skin && !dark)
+        }
+      }
+    }
+    for (const side of [0, width / 2]) {
+      let exposed = 0, whole = 0, blocked = 0
+      for (let row = side; row < depth.length; row += width) {
+        let first = -1, last = -1
+        for (let k = row; k < row + width / 2; k++) {
+          whole += cornea[k]
+          if (!darkEye[k]) continue
+          if (first < 0) first = k
+          last = k
+          exposed++
+        }
+        for (let k = first + 1; k < last; k++) blocked += paleSkin[k]
+      }
+      const label = `${root.name}, ${degrees} degrees, ${side ? 'right' : 'left'} eye`
+      // Even on the far side, a dark curve must remain clear of the lid.
+      expect(exposed, label).toBeGreaterThan(whole / 10)
+      expect(blocked, label).toBe(0)
+    }
+  }
+}
+
 describe.each([false, true])('Goat family, mobile %s', mobile => {
   it('bends through the neck and limb roots and keeps the planted soles fixed', () => {
     const palette = materials(mobile), batch = new FaunaBatch(), top = new THREE.Group()
@@ -70,6 +128,8 @@ describe.each([false, true])('Goat family, mobile %s', mobile => {
         ground = plane
         const { scale, species } = member.spec
         const skin = meshes.find(m => m.name === rig.root.name + ', near coat')!
+        const eyes = meshes.find(m => m.name === rig.root.name + ', near eyes and nose')!
+        checkEyes(rig.root, skin, eyes)
         const rest = skinPlacer(skin, new THREE.Matrix4())
         const { position, skinIndex, skinWeight } = skin.geometry.attributes
         // The top of each socket must move with the limb. A blend entirely
@@ -172,28 +232,30 @@ describe.each([false, true])('Goat family, mobile %s', mobile => {
           }
         }
 
-        // At the steepest stop on the route the poll used to hit its limit
-        // and push the nose through the hill. Sample the skin through a bite.
-        ground = descent
-        rig.tread = descent
-        const grazing = newCreaturePose(4)
-        standPose(member, { x: 0, z: 0, hx: 1, hz: 0 }, ground, grazing)
-        settlePose(member, ground, grazing)
-        let lowest = Infinity
-        for (const t of [5, 5.34, 5.68]) {
-          applyCreaturePose(rig, member, grazing)
-          animate(t, { feed: 1, alert: 0, turn: 0, pace: 0, stride: 0, rest: 0 })
-          applyCreatureLegs(rig, member, grazing)
-          top.updateMatrixWorld(true)
-          const draw = skinPlacer(skin, new THREE.Matrix4())
-          for (let i = 0; i < position.count; i++) {
-            if (uses[i] < 2 || !/Poll|Mandible/.test(skin.skeleton.bones[skinIndex.getX(i)].name)) continue
-            draw(i, vertex)
-            lowest = Math.min(lowest, vertex.y - descent(vertex.x))
+        // Downhill the poll could hit its stop at full reach. Uphill the
+        // nose could cross the ground on the way down and on the way up.
+        for (const uphill of [false, true]) {
+          ground = uphill ? (x: number) => -descent(x) : descent
+          rig.tread = ground
+          const grazing = newCreaturePose(4)
+          standPose(member, { x: 0, z: 0, hx: 1, hz: 0 }, ground, grazing)
+          settlePose(member, ground, grazing)
+          let lowest = Infinity
+          for (const [i, feed] of [.65, .8, .9, 1, 1, 1, .9, .8, .65].entries()) {
+            applyCreaturePose(rig, member, grazing)
+            animate(5 + (i - 3) * .34, { feed, alert: 0, turn: 0, pace: 0, stride: 0, rest: 0 })
+            applyCreatureLegs(rig, member, grazing)
+            top.updateMatrixWorld(true)
+            const draw = skinPlacer(skin, new THREE.Matrix4())
+            for (let i = 0; i < position.count; i++) {
+              if (uses[i] < 2 || !/Poll|Mandible/.test(skin.skeleton.bones[skinIndex.getX(i)].name)) continue
+              draw(i, vertex)
+              lowest = Math.min(lowest, vertex.y - ground(vertex.x, vertex.z))
+            }
           }
+          expect(Number.isFinite(lowest)).toBe(true)
+          expect(lowest, `${skin.name} grazing ${uphill ? 'uphill' : 'downhill'}`).toBeGreaterThan(-.02)
         }
-        expect(Number.isFinite(lowest)).toBe(true)
-        expect(lowest, `${skin.name} grazing downhill`).toBeGreaterThan(-.02)
       }
     } finally {
       batch.dispose()
