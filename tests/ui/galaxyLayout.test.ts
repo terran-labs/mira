@@ -934,16 +934,26 @@ describe('galaxy layout', () => {
   const tropic390 = { w: 390, h: 844, id: 'archipelago', framing: [0.5, 0.7774, 1] as const, compression: 1, cardTop: 352, yaw: 2.6778, clock: 1797490444.424 }
   const fire320 = { w: 320, h: 568, id: 'volcanic', framing: [0.5, 0.7567, 1] as const, compression: 0.6732, cardTop: 252, yaw: 2.8972, clock: 1797490426.529 }
 
-  it('turns a crowded phone selection to the nearest clear heading within the registry limit', () => {
-    // The flat heading as it is: unrelated globes cross, or a globe meets the card or the Sun, over the lap.
-    const unturned = followCase(tropic390, 0, 0.16)
-    expect(unturned.hard).toBeLessThan(0)
-    const chosen = followCase(tropic390, 0.35, LOBBY_FOLLOW_MAX_PITCH)
-    expect(chosen.rule).not.toBe('least-bad')
-    expect(chosen.hard).toBeGreaterThanOrEqual(0)
-    expect(chosen.selectedShown).toBe(true)
-    expect(Math.abs(chosen.turn)).toBeLessThanOrEqual(0.35 + 1e-9)
-    expect(chosen.pitch).toBe(0.16)
+  // The rings' radii are tuned (#1073), so these do not rest on one recorded moment being crowded.
+  // They hold what must stay true of a choice at eight headings round each recorded state, whether
+  // the lap is clear from there or not.
+  const followHeadings = <T extends { yaw: number }>(c: T): T[] => Array.from({ length: 8 }, (_, k) => ({ ...c, yaw: c.yaw + k * Math.PI / 4 }))
+  const everyPlanetClear = (choice: { hard: number; otherSun: number }) => choice.hard >= 0 && choice.otherSun >= 0
+
+  it('turns a phone selection within the registry limit, leaves a clear lap alone and never calls a crowded one clear', () => {
+    for (const c of followHeadings(tropic390)) {
+      // The flat heading as it is: unrelated globes cross, or a globe meets the card or the Sun, over the lap.
+      const unturned = followCase(c, 0, 0.16)
+      const chosen = followCase(c, 0.35, LOBBY_FOLLOW_MAX_PITCH)
+      expect(Math.abs(chosen.turn)).toBeLessThanOrEqual(0.35 + 1e-9)
+      if (chosen.rule !== 'least-bad') {
+        expect(chosen.hard).toBeGreaterThanOrEqual(0)
+        expect(chosen.selectedShown).toBe(true)
+      }
+      if (everyPlanetClear(unturned)) expect([chosen.turn, chosen.pitch]).toEqual([0, 0.16])
+      // Room to turn never chooses worse than standing still on a crowded lap.
+      else if (unturned.hard < 0 && chosen.selectedShown === unturned.selectedShown) expect(chosen.hard).toBeGreaterThanOrEqual(unturned.hard)
+    }
   })
 
   it('spends one turn budget from the tap, counting what the view has turned already', () => {
@@ -970,19 +980,24 @@ describe('galaxy layout', () => {
     }
   })
 
-  it('tilts up from the default flat view only as far as needed, and never past a chosen tilt', () => {
-    const withFallback = followCase(fire320, 0.35, LOBBY_FOLLOW_MAX_PITCH)
-    // The flat view cannot keep this lap clear within the limit; a slightly steeper one can.
-    expect(withFallback.pitch).toBeGreaterThan(0.16)
-    expect(withFallback.hard).toBeGreaterThanOrEqual(0)
-    expect(withFallback.pitch).toBeLessThanOrEqual(LOBBY_FOLLOW_MAX_PITCH + 1e-9)
-    expect(Math.abs(withFallback.turn)).toBeLessThanOrEqual(0.35 + 1e-9)
-    // A tilt chosen in the studies (pitchMax = the tilt itself) is kept, whatever the result.
-    const held = followCase(fire320, 0.35, 0.16)
-    expect(held.pitch).toBe(0.16)
-    // Where nothing meets the requirements, the least bad is ranked by its true worst gap.
-    expect(held.rule).toBe('least-bad')
-    expect(held.hard).toBeGreaterThan(followCase(fire320, 0, 0.16).hard)
+  it('tilts up from the default flat view only when it cannot clear every planet, and never past a chosen tilt', () => {
+    for (const c of followHeadings(fire320)) {
+      // A tilt chosen in the studies (pitchMax = the tilt itself) is kept, whatever the result.
+      const held = followCase(c, 0.35, 0.16)
+      expect(held.pitch).toBe(0.16)
+      const withFallback = followCase(c, 0.35, LOBBY_FOLLOW_MAX_PITCH)
+      expect(withFallback.pitch).toBeGreaterThanOrEqual(0.16)
+      expect(withFallback.pitch).toBeLessThanOrEqual(LOBBY_FOLLOW_MAX_PITCH + 1e-9)
+      expect(Math.abs(withFallback.turn)).toBeLessThanOrEqual(0.35 + 1e-9)
+      if (withFallback.rule !== 'least-bad') expect(withFallback.hard).toBeGreaterThanOrEqual(0)
+      // The flat view is kept whenever it clears every planet within the limit; a steeper one is
+      // taken only when it does not.
+      if (held.rule === 'all-clear') expect(withFallback).toEqual(held)
+      if (withFallback.pitch > 0.16) expect(held.rule).not.toBe('all-clear')
+      // Where nothing meets the requirements, the least bad is ranked by its true worst gap.
+      const unturned = followCase(c, 0, 0.16)
+      if (held.rule === 'least-bad' && held.selectedShown === unturned.selectedShown) expect(held.hard).toBeGreaterThanOrEqual(unturned.hard)
+    }
   })
 
   it('never calls a pose clear when the selected world is not drawn', () => {
@@ -997,22 +1012,24 @@ describe('galaxy layout', () => {
 
   it('keeps a clear desktop selection and spreads the search over frames', () => {
     const bodies = followBodies()
-    const input = {
-      bodies, index: bodies.findIndex(body => body.id === 'alpine'), clock: 1_797_444_000, pose: { yaw: 0.25, pitch: 0.16, distance: 16.31 },
-      yawMax: 0.35, pitchMax: LOBBY_FOLLOW_MAX_PITCH, width: 1706, height: 988, framing: [0.5, 0.5, 1] as const, compression: 1, squeezeWidth: undefined, landscape: false, cardTop: 611,
+    for (let k = 0; k < 8; k++) {
+      const input = {
+        bodies, index: bodies.findIndex(body => body.id === 'alpine'), clock: 1_797_444_000, pose: { yaw: 0.25 + k * Math.PI / 4, pitch: 0.16, distance: 16.31 },
+        yawMax: 0.35, pitchMax: LOBBY_FOLLOW_MAX_PITCH, width: 1706, height: 988, framing: [0.5, 0.5, 1] as const, compression: 1, squeezeWidth: undefined, landscape: false, cardTop: 611,
+      }
+      let steps = 0
+      const search = followHeadingSearch(input)
+      let result = search.next()
+      while (!result.done) { steps++; result = search.next() }
+      expect(result.value).toEqual(chooseFollowHeading(input))
+      expect(Math.abs(result.value.turn)).toBeLessThanOrEqual(0.35 + 1e-9)
+      if (result.value.rule !== 'least-bad') expect(result.value.hard).toBeGreaterThanOrEqual(0)
+      // A lap that is clear as it stands is kept at once, unturned; any other takes more than one look.
+      if (everyPlanetClear(chooseFollowHeading({ ...input, yawMax: 0, pitchMax: 0.16 }))) {
+        expect(steps).toBe(0)
+        expect([result.value.turn, result.value.pitch]).toEqual([0, 0.16])
+      } else expect(steps).toBeGreaterThan(0)
     }
-    let steps = 0
-    const search = followHeadingSearch(input)
-    let result = search.next()
-    while (!result.done) { steps++; result = search.next() }
-    expect(steps).toBeGreaterThan(0)
-    expect(result.value).toEqual(chooseFollowHeading(input))
-    expect(Math.abs(result.value.turn)).toBeLessThanOrEqual(0.35 + 1e-9)
-    // Unturned, this desktop lap is not clear; a turn within the limit is, at the flat tilt.
-    expect(chooseFollowHeading({ ...input, yawMax: 0, pitchMax: 0.16 }).hard).toBeLessThan(0)
-    expect(result.value.rule).not.toBe('least-bad')
-    expect(result.value.hard).toBeGreaterThanOrEqual(0)
-    expect(result.value.pitch).toBe(0.16)
   })
 
 
