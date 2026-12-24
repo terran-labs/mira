@@ -110,6 +110,10 @@ export interface ShelfOptions {
    * not enough to keep a cut off a road's shoulder.
    */
   roadClear?: Float32Array
+  /** Per grid cell, 1 where no shelf may lie or cut: rivers, lakes, caves, structures. */
+  protect?: Uint8Array
+  /** Per grid cell, 1 on open water, where no vehicle drives (the reach flood stops there). */
+  water?: Uint8Array
   /** Where vehicles start: the drivable ground joined to them is what an approach must reach. */
   pads?: readonly { x: number; z: number }[]
   /** Arrival pads and designed landforms left untouched, each with a radius. */
@@ -196,7 +200,7 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
       for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
         if (!di && !dj) continue
         const ii = (i + di + span) % span, jj = (j + dj + span) % span
-        if (out[jj * n + ii] || Math.abs(heights[jj * n + ii] - y) > T.climb * cell * (di && dj ? Math.SQRT2 : 1) || !gentleCell(ii, jj)) continue
+        if (out[jj * n + ii] || options.water?.[jj * n + ii] || Math.abs(heights[jj * n + ii] - y) > T.climb * cell * (di && dj ? Math.SQRT2 : 1) || !gentleCell(ii, jj)) continue
         out[jj * n + ii] = 1; queue[tail++] = jj * span + ii
       }
     }
@@ -264,6 +268,19 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
     }
     return false
   }
+  /** Does a bench centred at (x, z) with half width `halfW` reach protected ground? */
+  const protectedNear = (x: number, z: number, halfW: number) => {
+    const mask = options.protect
+    if (!mask) return false
+    const r = halfW + 4
+    const i0 = Math.floor((x - r + half) / cell), i1 = Math.ceil((x + r + half) / cell)
+    const j0 = Math.floor((z - r + half) / cell), j1 = Math.ceil((z + r + half) / cell)
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      if (Math.hypot(i * cell - half - x, j * cell - half - z) > r) continue
+      if (mask[(((j % span) + span) % span) * n + ((i % span) + span) % span]) return true
+    }
+    return false
+  }
 
   /**
    * Follow the hill from (x, z) along the contour (grade 0) or descending across it (grade > 0),
@@ -294,6 +311,8 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
       if (roadAt(cx, cz) < (grade > 0 ? ROAD_FLAT_HALF + 2 : ROAD_ENVELOPE + width / 2)) return stop(grade, 'road', pts)
       // Never through a floor already carved, nor so close that this cut lowers it.
       if (clashes(cx, cz, width / 2, floor)) return stop(grade, 'claimed', pts)
+      // Clear of rivers, lakes, caves and structures, floor and the first of the cut wall.
+      if (protectedNear(cx, cz, width / 2)) return stop(grade, 'protected', pts)
       // The cut must not bite too deep into the hill at the inner edge.
       if (height(x + ux * width, z + uz * width) - floor > T.maxCut) return stop(grade, 'deepCut', pts)
       if (kept(x, z, width)) return stop(grade, 'kept', pts)
@@ -358,6 +377,7 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
       // Never change ground inside a road's envelope, nor a floor another shelf carved.
       if (options.roadClear && options.roadClear[k] < ROAD_ENVELOPE) continue
       if (claimed[k] === claimed[k]) continue
+      if (options.protect?.[k]) continue
       // Cut down to the bench, and fill shallow dips in its floor level.
       if (b.target < heights[k] || (b.floorBand && b.target - heights[k] <= T.maxFill)) {
         cells.push(k); before.push(heights[k])

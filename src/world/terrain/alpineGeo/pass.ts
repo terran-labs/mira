@@ -2,6 +2,8 @@ import type { TerrainPass } from '../generate'
 import { alpineRevision, KIND_ALPINE } from '../settings'
 import { alpineGeomorph } from './geomorph'
 import { carveGraniteShelves, ROAD_ENVELOPE } from './shelves'
+import { visitNearPolyline } from '../raster'
+import type { TerrainData } from '../generate'
 import { alpineRoadClearance } from '../alpineLandform'
 
 /** Clear ground round each arrival pad, metres: the pad and its flat. The shape pass already keeps crags 70 to 150 m off it. */
@@ -24,9 +26,10 @@ export const alpineGeomorphPass: TerrainPass = {
 const SHELF_PAD_CLEAR = 90
 
 /**
- * Granite shelves (#820), after the roads are laid (shelves keep off them, approaches may end on
- * them) and before lakes, caves and the forest, which are planned on the carved ground. Fresh Alpine worlds only (terrain.alpineShelves, stamped at
- * creation), so a saved world keeps its ground.
+ * Granite shelves (#820), the last pass to carve the ground, just before the forest: roads, rivers,
+ * lakes, caves and structures are all in place, so nothing cuts a shelf afterwards and the shelves
+ * keep clear of all of them. Fresh Alpine worlds only (terrain.alpineShelves, stamped at creation),
+ * so a saved world keeps its ground.
  */
 export const graniteShelvesPass: TerrainPass = {
   name: 'graniteShelves',
@@ -41,8 +44,44 @@ export const graniteShelvesPass: TerrainPass = {
     // True distance to every road out to 40 m: data.roadDist reads a sentinel past 21.5 m.
     const n = data.resolution
     const roadClear = alpineRoadClearance(data, { firstX: 1, lastX: n - 2, firstZ: 1, lastZ: n - 2 }, ROAD_ENVELOPE + 16)
-    const { shelves, clear } = carveGraniteShelves(data, { seed: data.seed, keep, roadClear, pads: data.layout.spawns, timings: data.timings })
+    const { protect, water } = shelfKeepOuts(data)
+    const { shelves, clear } = carveGraniteShelves(data, { seed: data.seed, keep, roadClear, protect, water, pads: data.layout.spawns, timings: data.timings })
     data.graniteShelves = shelves
     data.graniteShelfClear = clear
   },
+}
+
+/**
+ * What shelves keep clear of, as grid masks: `protect` where no shelf may lie or cut (rivers and their
+ * banks, lakes and pools, caves and caverns, structures), and `water` where no vehicle drives (open
+ * water), which the reach flood treats as impassable.
+ */
+function shelfKeepOuts(data: TerrainData): { protect: Uint8Array; water: Uint8Array } {
+  const n = data.resolution, span = n - 1, cell = data.cell, half = data.size / 2
+  const protect = new Uint8Array(n * n), water = new Uint8Array(n * n)
+  const disc = (mask: Uint8Array, x: number, z: number, r: number, below?: number) => {
+    if (!(r > 0) || !Number.isFinite(x) || !Number.isFinite(z)) return
+    const i0 = Math.floor((x - r + half) / cell), i1 = Math.ceil((x + r + half) / cell)
+    const j0 = Math.floor((z - r + half) / cell), j1 = Math.ceil((z + r + half) / cell)
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const dx = i * cell - half - x, dz = j * cell - half - z
+      if (dx * dx + dz * dz > r * r) continue
+      const k = (((j % span) + span) % span) * n + ((i % span) + span) % span
+      if (below === undefined || data.heights[k] < below) mask[k] = 1
+    }
+  }
+  const lakes = [...(data.inlandLakes ?? []), ...data.lava.pools, ...(data.lava.lake ? [data.lava.lake] : [])]
+  for (const l of lakes) { disc(protect, l.x, l.z, l.radius + 12); disc(water, l.x, l.z, l.radius, l.surface + 0.3) }
+  for (const r of data.lava.rivers) {
+    visitNearPolyline(data, r.points, false, r.width / 2 + 8, (k, d) => { protect[k] = 1; if (d <= r.width / 2) water[k] = 1 })
+    if (r.source) disc(protect, r.source.x, r.source.z, r.source.radius + 10)
+    disc(protect, r.pool.x, r.pool.z, r.pool.radius + 10)
+  }
+  for (const c of data.caves ?? []) disc(protect, c.x, c.z, c.clearRadius + 6)
+  for (const c of data.caverns ?? []) disc(protect, c.centreX, c.centreZ, c.clearRadius + 6)
+  if (data.monument) disc(protect, data.monument.x, data.monument.z, data.monument.radius * data.monument.scale + 10)
+  for (const a of data.arches ?? []) disc(protect, a.x, a.z, a.halfSpan + 2 * a.pierRadius + 8)
+  for (const a of data.architectures ?? []) disc(protect, a.x, a.z, a.radius * a.scale + 8)
+  for (const b of data.spaceBases ?? []) disc(protect, b.x, b.z, Math.max(b.gradeRadius ?? 0, b.plinthRadius, b.footprintRadius) + 8)
+  return { protect, water }
 }
