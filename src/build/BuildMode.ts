@@ -26,6 +26,7 @@ import { ARCH_PALETTES } from '../world/architecture/grammar'
 import type { SpaceBasePlacement } from '../world/architecture/spaceBaseLayout'
 import { MAX_BRUSH, MAX_STAMPS, MIN_BRUSH, SCULPT, type SculptKind, type SculptStamp } from '../world/terrain/sculpt'
 import { landFor, saveLand } from './landStore'
+import { CourseRun, courseTime, gatesOf, type Gate } from './course'
 import './build-mode.css'
 import {
   EMPTY_SAVE, MAX_PIECES, PIECE_GROUPS, PIECE_KINDS, PlacementCache, clampScale, parseSave, pieceCenter, pieceKind, pieceRadius, pieceTops,
@@ -142,6 +143,10 @@ export class BuildMode {
   private readonly ndc = new THREE.Vector2()
   private readonly abort = new AbortController()
 
+  private readonly course = new CourseRun()
+  private gates: Gate[] = []
+  private courseShown = 0
+  private readonly courseChip = el('div', 'mira-course')
   private readonly chip = el('button', 'mira-build-chip')
   private readonly dock = el('div', 'mira-build-dock')
   private readonly tabs = el('div', 'mb-tabs')
@@ -179,6 +184,7 @@ export class BuildMode {
     cancelAnimationFrame(this.frame)
     this.chip.remove()
     this.dock.remove()
+    this.courseChip.remove()
   }
 
   // -------------------------------------------------------------------------------------------
@@ -207,6 +213,9 @@ export class BuildMode {
 
   private apply(store = true): void {
     this.host.setPlayerBases(this.solo ? this.cache.placements(this.save, this.world()) : [])
+    this.gates = this.solo ? gatesOf(this.save.pieces) : []
+    this.course.reset()
+    this.course.best = this.bestTime()
     if (store) {
       try {
         if (this.save.pieces.length) localStorage.setItem(STORE + this.key, serializeSave(this.save))
@@ -464,6 +473,7 @@ export class BuildMode {
       this.apply(false)
       if (this.land.length) this.host.reshape?.()
     }
+    this.runCourse(playing)
     if (!this.active) return
     if (!playing) { this.close(); return }
     if (this.host.worldKey() !== this.key) this.loadWorld()
@@ -490,6 +500,38 @@ export class BuildMode {
       this.showPreview(this.candidate)
     }
     this.renderHint(hit)
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // The course: gates timed in the order they were placed
+
+  private bestKey(): string { return `mira.course.v1:${this.key}:${this.gates.map(g => `${Math.round(g.x)},${Math.round(g.z)}`).join(';')}` }
+
+  private bestTime(): number {
+    if (this.gates.length < 2) return Infinity
+    try { const v = Number(localStorage.getItem(this.bestKey())); return v > 0 ? v : Infinity } catch { return Infinity }
+  }
+
+  private say(text: string, hold = 0): void {
+    this.courseChip.textContent = text
+    this.courseChip.hidden = !text
+    this.courseShown = hold ? performance.now() + hold : 0
+  }
+
+  private runCourse(playing: boolean): void {
+    const v = playing && !this.active && this.gates.length >= 2 ? this.host.vehicle?.() : null
+    if (!v) {
+      if (this.course.running || !this.courseChip.hidden) { this.course.reset(); this.say('') }
+      return
+    }
+    const now = performance.now()
+    const event = this.course.step(this.gates, v.x, v.y, v.z, now)
+    if (event?.kind === 'finish') {
+      if (event.record) { try { localStorage.setItem(this.bestKey(), String(event.seconds)) } catch { /* The time is still shown. */ } }
+      this.say(event.record ? `Course ${courseTime(event.seconds)}. A new best.` : `Course ${courseTime(event.seconds)}. Best ${courseTime(event.best)}.`, 7000)
+    } else if (this.course.running) {
+      this.say(`Gate ${this.course.taken} of ${this.gates.length}  ${courseTime(this.course.seconds(now))}`)
+    } else if (this.courseShown && now > this.courseShown) this.say('')
   }
 
   private showPreview(piece: BuildPiece | null): void {
@@ -787,7 +829,9 @@ export class BuildMode {
       this.dock.addEventListener(name, e => e.stopPropagation())
       this.chip.addEventListener(name, e => e.stopPropagation())
     }
-    document.body.append(this.chip, this.dock)
+    this.courseChip.hidden = true
+    this.courseChip.setAttribute('role', 'status')
+    document.body.append(this.chip, this.dock, this.courseChip)
     this.renderShelf()
     this.renderState()
   }
