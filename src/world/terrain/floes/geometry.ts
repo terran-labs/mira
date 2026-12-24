@@ -71,8 +71,8 @@ export function buildFloeGeometry(shape: number, lod: number): FloeMeshData {
       // The ledge below it projects again, then splits into partly submerged blocks.
       const section = [
         [0.997 - 0.003 * chip, 0],
-        [0.993 - 0.02 * chip, 0.05 + 0.13 * lip],
-        [0.991 - 0.022 * chip, 0.2 + 0.1 * lip],
+        [1 - 0.033 * chip, 0.065 + 0.19 * lip],
+        [0.997 - 0.039 * chip, 0.26 + 0.065 * ledge],
         [0.99 - 0.029 * cut, W - 0.17 + 0.07 * lip],
         [shelf, W - 0.065 + 0.1 * ledge],
         [shelf - 0.003, W + 0.1 + 0.08 * cut],
@@ -114,6 +114,17 @@ export function buildFloeGeometry(shape: number, lod: number): FloeMeshData {
   for (let i = 1; i <= n; i++) {
     normals[3 * i] = normals[3 * i + 2] = 0
     normals[3 * i + 1] = 1
+  }
+  // The snow rounds over the chipped shoulder. Keep that narrow bevel facing
+  // the sky even where the cut below it recedes sharply under the snow.
+  if (rings[1] === 1) for (let i = n + 1; i <= n * 2; i++) {
+    const v = i * 3
+    const x = normals[v], z = normals[v + 2]
+    const y = Math.max(normals[v + 1], 0.025)
+    const length = Math.hypot(x, y, z)
+    normals[v] = x / length
+    normals[v + 1] = y / length
+    normals[v + 2] = z / length
   }
   return { positions, normals, bands, indices }
 }

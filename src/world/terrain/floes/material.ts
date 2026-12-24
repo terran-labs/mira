@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { Fn, If, attribute, color, float, max, min, mix, normalView, positionGeometry, positionView, smoothstep, vec3 } from 'three/tsl'
+import { Fn, If, attribute, color, float, max, min, mix, normalView, positionGeometry, positionView, referenceAttribute, smoothstep, vec3, vec4 } from 'three/tsl'
 import { fastNoise3 } from '../../../core/shaderF16'
 import { applyCurve } from '../../curve'
 import { SHORE_ROUGHNESS, SHORE_SNOW } from '../iceShore'
@@ -14,12 +14,21 @@ export function floeMaterial(): THREE.MeshStandardNodeMaterial {
   const band = attribute('floeBand', 'vec2').toVarying('vFloeBand')
   const seed = band.x, rim = band.y
   const g = positionGeometry.xz, depth = positionGeometry.y.negate()
+  // The instance scales both horizontal axes by the radius. Read one column
+  // at the vertex so the same outline can carry more snow on a giant slab.
+  const matrix = referenceAttribute('instanceMatrix', 'mat4')
+  const scourWidth = Fn((_: unknown[], builder: THREE.NodeBuilder) => {
+    const columns = matrix.setup(builder) as THREE.Node<'mat4'> & { nodes?: THREE.Node<'vec4'>[] }
+    const axis = columns.nodes?.[0] ?? columns.mul(vec4(1, 0, 0, 0))
+    return smoothstep(10, 40, axis.xyz.length()).mul(0.04)
+  })().toVarying('vFloeScour')
   const snow = vec3(...SHORE_SNOW), blue = color(SEA_ICE.scour), deep = color(SEA_ICE.crack)
 
   // Three scales shared by the snow, the seams and the exposed face. The fine one fades
   // with its pixel footprint. Skip it altogether once a pixel covers half a cell.
   const broad = fastNoise3(vec3(g.x.mul(8), seed.add(7.3), g.y.mul(10))).toVar()
-  const drift = fastNoise3(vec3(g.x.mul(36), depth.mul(3).add(21.1), g.y.add(g.x.mul(0.28)).mul(92))).toVar()
+  const wind = g.y.add(g.x.mul(0.28))
+  const drift = fastNoise3(vec3(g.x.mul(21), depth.mul(4).add(21.1), wind.mul(65))).toVar()
   const fineAt = vec3(g.x.mul(180), depth.mul(11).add(40.7), g.y.mul(210))
   const span = fineAt.fwidth()
   const resolve = smoothstep(0.13, 0.5, max(max(span.x, span.y), span.z)).oneMinus()
@@ -39,12 +48,18 @@ export function floeMaterial(): THREE.MeshStandardNodeMaterial {
   const width = max(0, broad.mul(0.006).add(drift.mul(0.003)).add(grain.mul(0.002)).add(0.003))
   const split = smoothstep(0, gap.fwidth().add(0.0015), width.sub(gap))
 
-  // The same snow as the shore. Wind cuts a sharp lee edge on short drifts.
-  // Windows of older ice open preferentially at fractures and the outer rim.
-  const bank = smoothstep(-0.2, 0.44, drift).sub(smoothstep(0.44, 0.54, drift))
-  const near = smoothstep(0, 0.12, gap).oneMinus()
-  const bare = smoothstep(0.45, 0.72, broad.add(rim.mul(0.19)).add(near.mul(0.29)).add(grain.mul(0.19)))
-  const crust = mix(snow, blue, bare).mul(bank.mul(0.11).add(grain.mul(0.085)).add(0.92))
+  // Ramp up gently to an abrupt lee edge. Vary its strength along the crest
+  // instead of tracing a closed contour around a noise peak.
+  const phase = wind.mul(37).add(broad.mul(0.55)).fract()
+  const bank = phase.sub(smoothstep(0.8, 1, phase)).mul(max(0, drift.add(0.43)))
+  // Scour runs out over opposite edges. A shorter streak tapers at both ends.
+  const across = wind.add(seed.mul(0.038)).add(broad.mul(0.054)).add(drift.mul(0.026)).add(grain.mul(0.017))
+  const left = across.sub(0.38).abs().add(g.x.add(0.56).abs().mul(0.13))
+  const right = across.add(0.31).abs().add(g.x.sub(0.62).abs().mul(0.19))
+  const middle = across.abs().add(g.x.sub(0.04).abs().mul(0.23)).add(0.058)
+  const cut = min(left, min(right, middle)).add(scourWidth).sub(rim.mul(0.022))
+  const bare = smoothstep(0.081, 0.173, cut).oneMinus()
+  const crust = mix(snow, blue, bare).mul(bank.mul(0.19).add(grain.mul(0.12)).add(0.94))
   const top = mix(crust, deep, split)
 
   // Air bubbles near the surface give way to clear ice. Thin beds in the
@@ -54,7 +69,7 @@ export function floeMaterial(): THREE.MeshStandardNodeMaterial {
   const shelf = smoothstep(0.01, 0.12, bed.sub(FLOE_FREEBOARD).abs()).oneMinus()
   const layer = smoothstep(0.79, 1, bed.mul(24).sin())
   const face = mix(snow, vec3(0.13, 0.39, 0.55), smoothstep(0.23, 0.84, bed))
-  const flank = mix(face, snow, layer.mul(0.28)).mul(grain.mul(0.2).sub(shelf.mul(0.22)).add(1))
+  const flank = mix(face, snow, layer.mul(0.2)).mul(grain.mul(0.28).add(drift.mul(0.12)).sub(shelf.mul(0.22)).add(1.03))
   mat.colorNode = mix(flank, top, cap)
   // A few exposed crystals catch glancing sunlight. All light comes from the scene.
   const frost = smoothstep(0.62, 0.74, grain)
@@ -62,9 +77,9 @@ export function floeMaterial(): THREE.MeshStandardNodeMaterial {
 
   // Surface gradient in metres. One lip sits a centimetre above the other.
   // Use the geometric normal only on the sheared planes below the shelf.
-  const height = bank.mul(0.008).add(smoothstep(-0.004, 0.004, fault).mul(0.012)).mul(cap)
+  const height = bank.mul(0.014).add(smoothstep(-0.004, 0.004, fault).mul(0.012)).mul(cap)
   const dx = positionView.dFdx(), dy = positionView.dFdy()
-  const normal = mix(normalView, dx.cross(dy).normalize(), smoothstep(0.61, 0.84, depth))
+  const normal = mix(normalView, dx.cross(dy).normalize(), smoothstep(0.61, 0.84, depth).mul(0.83))
   const r = dy.cross(normal), s = normal.cross(dx)
   const det = dx.dot(r)
   const grainScale = resolve.mul(0.0014)
