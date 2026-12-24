@@ -35,24 +35,50 @@ const impact = Fn(([uv, width, count, seed]: [GroundNode, GroundNode, GroundNode
 /** A facet's lean from its cell id (a hash, no noise). */
 const facetTilt = (id: GroundNode) => vec3(id.mul(31.2).fract().sub(0.5), 0, id.mul(17.9).fract().sub(0.5)).mul(0.94)
 
+// The four functions below are the ground's broad colour, at any place and in either shader stage. The
+// terrain paints itself with them and a plant's foot asks them for the ground it stands in (#1067), so
+// a change to the ground moves the feet with it.
+
+/** Where the glacier lies: x its share of the ground, y the bare share, z and w the phases of its flow. */
+export const glacialSignals = (uv: GroundNode, phases: GroundNode, land: GroundNode): GroundNode => Fn(() => {
+  const field = GLACIAL_FIELD
+  const { x: u, y: v } = uv
+  const diagonal = u.add(v).mul(field.tau).add(phases.x).toVar()
+  const across = u.sub(v).mul(field.tau).add(phases.y).toVar()
+  const flow = diagonal.sin().toVar()
+  const basin = across.add(flow.mul(field.flowBend)).cos().toVar()
+  const tongue = u.mul(2).add(v).mul(field.tau).add(phases.z).add(basin.mul(field.tongueBend)).sin().toVar()
+  const occupation = smoothstep(field.edgeStart, field.edgeEnd,
+    float(basin.add(tongue.mul(field.tongueWeight)).add(flow.mul(field.flowWeight)))).toVar()
+  const ice = occupation.mul(float(land)).toVar()
+  return vec4(ice, land.sub(ice), across.add(flow.mul(field.flowBend)), diagonal)
+})()
+
+/** The slow swing between deeper and paler ice, -1 to 1, along the glacier's flow. */
+export const glacialInhomogeneity = (signals: GroundNode): GroundNode => signals.z.mul(4).add(signals.w.mul(3)).cos()
+
+/** The ice before its glints, facets and cracks: its depth colour milked with pearl. */
+export const glacialMilkyIce = (inhomogeneity: GroundNode): GroundNode =>
+  mix(color(GLACIAL_GROUND.depth), color(GLACIAL_GROUND.pearl), inhomogeneity.mul(0.24).add(GLACIAL_GROUND.milk))
+
+/** What bare ground makes of the palette under it: `tint` its darkening, `balance` its warmth, `ash` its powder. */
+export function glacialBareGround(bare: GroundNode, regolith: GroundNode, distance: GroundNode) {
+  const ash = smoothstep(-0.54, 0.53, regolith.x.mul(0.85).add(regolith.y.mul(0.85))).toVar()
+  // About the former mean tone (ash near 0.5, fine noise near 0), with a quarter of its broad blotches
+  // and a quarter of its grain relief: the Moon palette's own variation and the craters carry the rest.
+  const dryTone = ash.sub(0.5).mul(0.30).add(regolith.y.mul(0.12)).mul(0.25).add(GLACIAL_GROUND.dryTone)
+  const near = float(1).sub(smoothstep(20, 100, distance))
+  const mineralBalance = mix(vec3(...GLACIAL_GROUND.balanceFar), vec3(...GLACIAL_GROUND.balanceNear), near)
+  return { ash, tint: float(1).add(bare.mul(dryTone.sub(1))), balance: mix(vec3(1), mineralBalance, bare) }
+}
+
 /** Glacial's terrain-only finish. The mask follows the CPU atlas sampler, including across wraps. */
 export function glacialSurface(
   uv: GroundNode, phases: GroundNode, normal: GroundNode, toEye: GroundNode,
   sun: GroundNode, land: GroundNode, regolith: GroundNode, distance: GroundNode, lean: boolean,
 ) {
   const field = GLACIAL_FIELD
-  const signals = Fn(() => {
-    const { x: u, y: v } = uv
-    const diagonal = u.add(v).mul(field.tau).add(phases.x).toVar()
-    const across = u.sub(v).mul(field.tau).add(phases.y).toVar()
-    const flow = diagonal.sin().toVar()
-    const basin = across.add(flow.mul(field.flowBend)).cos().toVar()
-    const tongue = u.mul(2).add(v).mul(field.tau).add(phases.z).add(basin.mul(field.tongueBend)).sin().toVar()
-    const occupation = smoothstep(field.edgeStart, field.edgeEnd,
-      float(basin.add(tongue.mul(field.tongueWeight)).add(flow.mul(field.flowWeight)))).toVar()
-    const ice = occupation.mul(float(land)).toVar()
-    return vec4(ice, land.sub(ice), across.add(flow.mul(field.flowBend)), diagonal)
-  })().toVar()
+  const signals = glacialSignals(uv, phases, land).toVar()
 
   const layers = Fn(() => {
     const flow = signals.w.mul(7).add(signals.z.mul(5)).toVar()
@@ -95,7 +121,7 @@ export function glacialSurface(
   })().toVar()
 
   const pearl = color(GLACIAL_GROUND.pearl)
-  const inhomogeneity = signals.z.mul(4).add(signals.w.mul(3)).cos().toVar()
+  const inhomogeneity = glacialInhomogeneity(signals).toVar()
   const view = toEye.normalize().toVar()
   const n = normal.normalize().toVar()
   const cosView = n.dot(view).clamp(0, 1).toVar()
@@ -130,9 +156,7 @@ export function glacialSurface(
   })().toVar()
 
   const iceColour = Fn(() => {
-    const depth = color(GLACIAL_GROUND.depth)
-    const milky = mix(depth, pearl, inhomogeneity.mul(0.24).add(GLACIAL_GROUND.milk))
-    const out = vec3(milky).toVar()
+    const out = vec3(glacialMilkyIce(inhomogeneity)).toVar()
     If(signals.x.greaterThan(0), () => {
       const cool = color(0x72e5cd), violet = color(0xbc99fb)
       const grazing = float(1).sub(smoothstep(0.04, 0.78, cosView))
@@ -160,21 +184,16 @@ export function glacialSurface(
   // The Moon palette still supplies the rock's base. Powder and darker exposed material vary
   // through the shared terrain noise, with a restrained warm albedo bias under the cold sky.
   const bare = signals.y
-  const ash = smoothstep(-0.54, 0.53, regolith.x.mul(0.85).add(regolith.y.mul(0.85))).toVar()
-  // About the former mean tone (ash near 0.5, fine noise near 0), with a quarter of its broad blotches
-  // and a quarter of its grain relief: the Moon palette's own variation and the craters carry the rest.
-  const dryTone = ash.sub(0.5).mul(0.30).add(regolith.y.mul(0.12)).mul(0.25).add(GLACIAL_GROUND.dryTone)
+  const tone = glacialBareGround(bare, regolith, distance)
   const grainHeight = regolith.x.mul(0.18).add(regolith.y.mul(0.13)).mul(bare).mul(0.25)
-  const near = float(1).sub(smoothstep(20, 100, distance))
-  const mineralBalance = mix(vec3(...GLACIAL_GROUND.balanceFar), vec3(...GLACIAL_GROUND.balanceNear), near)
   return {
     ice: signals.x,
     iceColour,
     relief: rock.x.add(grainHeight).add(layers.z.mul(signals.x)),
-    rockTint: float(1).add(bare.mul(dryTone.sub(1))).add(rock.y),
-    rockBalance: mix(vec3(1), mineralBalance, bare),
+    rockTint: tone.tint.add(rock.y),
+    rockBalance: tone.balance,
     rockCoverage: bare,
-    rockRoughness: float(0.84).add(ash.mul(0.11)),
+    rockRoughness: float(0.84).add(tone.ash.mul(0.11)),
     iceRoughness: float(0.46).add(layers.x.mul(0.11)),
     /** The lit shard, 0 to 1: its roughness follows it (material.ts). */
     facet: facets.y,
