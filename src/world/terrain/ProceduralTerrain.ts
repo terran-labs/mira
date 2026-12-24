@@ -606,6 +606,11 @@ export class ProceduralTerrain implements Terrain {
       game.world,
       true,
     ), 'Lava and sea')
+    // The first open leads of a visit build their shaders behind the settings veil, never in view (#1019).
+    this.volcanics.veil = (label, apply) => {
+      if (game.quality) game.quality.preparePostChange(label, apply)
+      else apply()
+    }
     if (this.volcanics.banksWanted) { this.look.setLavaBanks(); this.clip?.look.setLavaBanks() }
     // Slice the field build across the boot world's first frames.
     if (this.needsWaterLevelMap()) this.ensureWaterLevelMap()

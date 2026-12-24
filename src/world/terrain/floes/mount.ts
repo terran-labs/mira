@@ -143,7 +143,11 @@ export function mountFloes(game: Game, hooks: FloeGameHooks): System & { floes: 
       await yieldFrame('ice floes')
       refresh()
     },
+    // The slabs' one shader is made here, at the mount, and prepared under the entry cover on every
+    // world, with or without floes: the first floes of a visit build nothing. A change of graphics
+    // level prepares it again behind its veil, shown or not.
     precompileMeshes: () => floes.precompileMeshes(),
+    precompileQualityMeshes: () => floes.precompileMeshes(),
     fixedUpdate: (dt: number) => { if (!game.isPaused) floes.fixedUpdate(dt) },
     renderUpdate: () => { floes.update() },
     dispose: () => {
