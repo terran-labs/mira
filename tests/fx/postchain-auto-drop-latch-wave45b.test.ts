@@ -145,6 +145,16 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
       : 1
   }
 
+  /** Draw frames a sixtieth of a second apart until the cloud handover has run to its end (#954). */
+  const finishCloudHandover = (chain: PostChain, draw: () => void) => {
+    let now = performance.now()
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    try {
+      for (let i = 0; i < 600 && chain.cloudHandover.fading; i++) { now += 1000 / 60; draw() }
+    } finally { clock.mockRestore() }
+    expect(chain.cloudHandover.fading).toBe(false)
+  }
+
   afterEach(() => {
     for (const [id, value] of savedParams) params.set(id, value)
     savedParams.clear()
@@ -152,6 +162,8 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
   })
 
   it('produces 0 graphKey changes and 0 rebuilds on Desktop 4 -> 3 -> 2 -> 1 while sleeping every disabled RTT pass', () => {
+    // The cloud fade is a preview and off by default: this test holds what a step does with it on (#954).
+    setParam('post.cloudHandover', 0.6)
     const renderer = makeRenderer(1280, 720)
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera(60, 1280 / 720, 0.1, 2000)
@@ -240,6 +252,15 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
       expect(chain.builds).toBe(1)
       expect(priv.built).toBe(cinBuilt)
       expect(chain.activeGraphKey).toBe(cinKey)
+      // The clouds do not sleep on the step frame: the march fades out over the dome's clouds (#954), and
+      // until that fade ends its passes are still drawn. Then they sleep, on the same graph.
+      expect(volumetricCloudsActive).toBe(true)
+      expect(cinBuilt.clouds).toBe(true)
+      for (const pass of cinBuilt.cloudPasses) expect(pass.autoUpdate).toBe(true)
+      finishCloudHandover(chain, () => chain.render(renderer, scene, camera))
+      expect(chain.builds).toBe(1)
+      expect(priv.built).toBe(cinBuilt)
+      expect(chain.cloudHandoverCuts).toBe(0)
       expect(volumetricCloudsActive).toBe(false)
       expect(priv.u.cloudActive.value).toBe(0)
       expect(cinBuilt.clouds).toBe(false)
@@ -284,6 +305,8 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
   })
 
   it('produces 0 graphKey changes and 0 rebuilds on Mobile 4 -> 3 -> 2 -> 1 and Mobile 3 -> 2 -> 1 with live TAAU scaling and full RTT sleep', () => {
+    // As on desktop: the cloud fade on, which is off by default while it is a preview (#954).
+    setParam('post.cloudHandover', 0.6)
     const renderer = makeRenderer(551, 1144)
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera(60, 551 / 1144, 0.1, 2000)
@@ -331,6 +354,13 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
       chain4.render(renderer, scene, camera)
       expect(chain4.builds).toBe(1)
       expect(chain4.activeGraphKey).toBe(startKey)
+      // As on desktop: still drawn on the step frame, asleep once the handover has run (#954).
+      expect(volumetricCloudsActive).toBe(true)
+      for (const pass of startBuilt.cloudPasses) expect(pass.autoUpdate).toBe(true)
+      finishCloudHandover(chain4, () => chain4.render(renderer, scene, camera))
+      expect(chain4.builds).toBe(1)
+      expect(chain4.activeGraphKey).toBe(startKey)
+      expect(chain4.cloudHandoverCuts).toBe(0)
       expect(volumetricCloudsActive).toBe(false)
       expect(priv4.u.cloudActive.value).toBe(0)
       for (const pass of startBuilt.cloudPasses) expect(pass.autoUpdate).toBe(false)

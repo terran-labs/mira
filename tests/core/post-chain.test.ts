@@ -577,10 +577,21 @@ describe('covered post graphs', () => {
       [P.postOn, true], [P.postDebug, 0], [P.postAAMode, 0], [P.postTemporal, true], [P.postContact, 1],
       [P.postClouds, 1], [P.postCloudLook, 1], [P.postCloudTemporal, temporal],
       [P.postFroxelFog, 1], [P.postFroxelSlices, 48],
+      // The cloud fade is a preview and off by default: this test holds the passes through it (#954).
+      [P.postCloudHandover, 0.6],
     ]
     const saved = settings.map(([p]) => p.value)
     const seed = params.get('world.seed')!.value
-    const draw = () => chain.render(renderer, scene, camera)
+    // One clock for the whole test, a sixtieth of a second a frame: the cloud handover (#954) runs on frame
+    // time, and a clock that jumped back between draws would hold a fade where it stood.
+    let now = performance.now()
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const draw = () => { now += 1000 / 60; chain.render(renderer, scene, camera) }
+    /** Draw frames until the cloud handover has run to its end (#954). */
+    const finishHandover = () => {
+      for (let i = 0; i < 600 && chain.cloudHandover.fading; i++) draw()
+      expect(chain.cloudHandover.fading).toBe(false)
+    }
     const render = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
     try {
       settings.forEach(([p, v]) => { p.value = v })
@@ -634,7 +645,10 @@ describe('covered post graphs', () => {
         Object.assign(clouds, { coverage, density })
         draw()
         expect(graph.clouds).toBe(coverage > 0 && density > 0)
-        expect(resetAA).toHaveBeenCalledOnce()
+        // Cloud that leaves the world takes every history with it. Cloud that returns is drawn unseen first
+        // and fades in over the dome's (#954): only its own history starts again, and the picture never blinks.
+        if (coverage > 0 && density > 0) expect(resetAA).not.toHaveBeenCalled()
+        else expect(resetAA).toHaveBeenCalledOnce()
         if (resetCloud) expect(resetCloud).toHaveBeenCalledOnce()
       }
       // Leave the sunny valley with the same graph and a fresh volume history.
@@ -643,6 +657,8 @@ describe('covered post graphs', () => {
         clouds.fairDomeShare = domeShare
         expect(chain.needsLiveBuild()).toBe(false)
         draw()
+        // A dome share of 1 fades the march out and anything less fades it back: the passes sleep once the fade ends.
+        finishHandover()
         expect(chain['built']).toBe(graph)
         expect(chain['u'].cloudActive.value).toBe(1 - domeShare)
         expect(graph.clouds).toBe(domeShare < 1)
@@ -657,6 +673,7 @@ describe('covered post graphs', () => {
       settings.forEach(([p], i) => { p.value = saved[i] })
       params.set('world.seed', seed)
       render.mockRestore()
+      clock.mockRestore()
     }
   })
 
