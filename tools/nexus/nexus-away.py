@@ -43,10 +43,15 @@ def queue(*words):
     return on_nexus('python3 -I mira-runner/nexus-queue.py ' + shlex.join(words))
 
 
-def idle():
-    """The lower of two looks at how idle the processors are, in percent. The first sample of top is since boot."""
-    text = subprocess.run(['top', '-l', '3', '-n', '0', '-s', str(LOOK_S)], capture_output=True, text=True).stdout
-    seen = [float(v) for v in re.findall(r'CPU usage:.*?([\d.]+)% idle', text)][1:]
+def look():
+    """Start measuring how idle the processors are. It takes two times LOOK_S, and a capture that ends meanwhile is
+    sent back meanwhile."""
+    return subprocess.Popen(['top', '-l', '3', '-n', '0', '-s', str(LOOK_S)], stdout=subprocess.PIPE, text=True)
+
+
+def idle(top):
+    """The lower of the two looks, in percent. The first sample of top is since boot."""
+    seen = [float(v) for v in re.findall(r'CPU usage:.*?([\d.]+)% idle', top.stdout.read())][1:]
     return min(seen) if seen else 0.0
 
 
@@ -99,6 +104,13 @@ def clean(job):
 
 def send(job, code, log):
     """Send the log and the pictures, then report the end. False while Nexus cannot be reached."""
+    still, _ = on_nexus(f"test -e mira-queue/running/{shlex.quote(job['id'])}.json")
+    if still == 1:  # Nexus had no word from here for too long, took the job back and makes it itself
+        say(f"{job['id']} was taken back meanwhile, its result is dropped")
+        clean(job)
+        return True
+    if still:
+        return False
     pictures = HOME / 'mira-out' / job['args'][1]
     if pictures.is_dir():
         tar = subprocess.run(['tar', '-C', str(pictures.parent), '-cf', '-', pictures.name], capture_output=True)
@@ -115,7 +127,7 @@ def send(job, code, log):
 
 def main(host, hours):
     PLACE.mkdir(exist_ok=True)
-    stopping, live, unsent, told, empty = [], {}, [], 0, 0
+    stopping, live, unsent, told, empty, top, words = [], {}, [], 0, 0, None, 'ready'
     for s in (signal.SIGTERM, signal.SIGINT):
         signal.signal(s, lambda sig, _f: stopping.append(sig))
     until = time.time() + hours * 3600
@@ -137,33 +149,37 @@ def main(host, hours):
             break
         if ending and not live and not unsent:
             break
-        words = f'{len(live)} running'
         timing = (PLACE / 'timing').exists() and time.time() - (PLACE / 'timing').stat().st_mtime < TIMING_S
-        if timing:
-            words += ', nothing starts beside a timing run'
-        if not ending and not timing and len(live) < len(IDLE) and time.time() > empty and not unsent:
-            seen, need = idle(), IDLE[len(live)]
-            words += f', {seen:.0f} percent idle' + ('' if seen >= need else f', the next one starts at {need}')
-            if seen >= need:
-                code, text = queue('lend', host)
-                line = next((l for l in reversed(text.splitlines()) if l.startswith('{')), None)
-                if line:
-                    job = json.loads(line)
-                    try:
-                        live[job['id']] = (job, *start(job))
-                        words = f'{len(live)} running'
-                    except Exception as e:  # a commit or a file did not come: Nexus makes this one itself
-                        say(f"{job['id']} goes back: {e}")
-                        queue('returned', job['id'], 'again')
-                        clean(job)
-                else:
-                    empty = time.time() + EMPTY_S
-                    say('cannot reach Nexus' if code else 'nothing to take')
-        else:
-            time.sleep(min(5, EMPTY_S))
+        may = not ending and not timing and len(live) < len(IDLE) and time.time() > empty and not unsent
+        if timing or ending:
+            words = f"{len(live)} running, {'nothing starts beside a timing run' if timing else 'it takes no more'}"
+        if top is None and may:
+            top = look()
+        elif top is not None and top.poll() is not None:
+            seen, top = idle(top), None
+            if may:  # still, now that the look has ended
+                need = IDLE[len(live)]
+                words = f'{len(live)} running, {seen:.0f} percent idle' + ('' if seen >= need else f', the next one starts at {need}')
+                if seen >= need:
+                    code, text = queue('lend', host)
+                    line = next((l for l in reversed(text.splitlines()) if l.startswith('{')), None)
+                    if line:
+                        job = json.loads(line)
+                        try:
+                            live[job['id']] = (job, *start(job))
+                            words = f'{len(live)} running'
+                        except Exception as e:  # a commit or a file did not come: Nexus makes this one itself
+                            say(f"{job['id']} goes back: {e}")
+                            queue('returned', job['id'], 'again')
+                            clean(job)
+                    else:
+                        empty = time.time() + EMPTY_S
+                        words += ', nothing to take' if not code else ''
+                        say('cannot reach Nexus' if code else 'nothing to take')
+        time.sleep(min(2, EMPTY_S))
         if time.time() - told > 30:
             queue('beat', host, words)
-            told = time.time()
+            told = time.time()  # also when it did not arrive: the next one is soon enough
     (PLACE / 'drain').unlink(missing_ok=True)
     queue('beat', host, 'its worker has ended')
     say('ended')

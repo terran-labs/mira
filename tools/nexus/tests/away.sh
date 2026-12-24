@@ -41,15 +41,17 @@ echo 20 > "$B/idle"; echo 90 > "$B/cores"; until_ '[ "$(has done "$O")" = 1 ]'; 
 echo 45 > "$B/idle"; until_ '[ "$(has done "$A2")" = 1 ]'; echo 85 > "$B/idle"
 T1=$(Q add capture "$C" 906-a -- 4 | tail -1); echo 5 > "$B/cores"; until_ 'grep -q "906-a started" "$M/away.log"'; T2=$(Q add capture "$C" 906-b -- 4 | tail -1)
 until_ 'grep -q "906-b started" "$M/away.log"'; ls "$N/mira-queue/running" > "$N/running-two.txt"; until_ '[ "$(has done "$T2")" = 1 ]'
+# Nexus cannot be reached when a job ends there: the result waits and arrives afterwards.
+K=$(Q add capture "$C" 908-cut -- 2 | tail -1); until_ 'grep -q "908-cut started" "$M/away.log"'; touch "$B/cut"; sleep 4; has done "$K" > "$N/cut.txt"; rm "$B/cut"; until_ '[ "$(has done "$K")" = 1 ]'
 # The other Mac dies in the middle of a job.
 L=$(Q add capture "$C" 907-lost -- 6 | tail -1); until_ 'grep -q "907-lost started" "$M/away.log"'; kill -9 "$AWAY"; wait "$AWAY" 2>/dev/null
 until_ '[ "$(has waiting "$L")" = 1 ]'; Q list > "$N/list-lost.txt"; echo 90 > "$B/cores"; until_ '[ "$(has done "$L")" = 1 ]'
 Q drain; wait $W; Q wait "$A" > "$N/told.txt"; tar -tzf "$N/mira-queue/results/$A.tgz" > "$N/tgz.txt"
 echo "== the other Mac"; cat "$M/away.log"; echo "== the worker here"; cut -c1-150 "$N/work.log"; echo "== lists"; grep -hE '^(running|M5)' "$N"/list-*.txt; echo "== told"; cat "$N/told.txt"; echo "== checks"
-python3 -I - "$N" "$M" "$A" "$A2" "$O" "$T1" "$T2" "$L" <<'PY'
+python3 -I - "$N" "$M" "$A" "$A2" "$O" "$T1" "$T2" "$L" "$K" <<'PY'
 import json, re, sys
 from pathlib import Path
-n, m = Path(sys.argv[1]), Path(sys.argv[2]); a, a2, other, t1, t2, lost = sys.argv[3:]
+n, m = Path(sys.argv[1]), Path(sys.argv[2]); a, a2, other, t1, t2, lost, cut = sys.argv[3:]
 read = lambda p: Path(p).read_text()
 done = {p.stem: json.loads(p.read_text()) for p in (n / 'mira-queue/done').glob('*.json')}
 name = {j['name']: j for j in done.values()}
@@ -65,6 +67,7 @@ checks = {
     'its result is where any other would be, pictures included': done[a]['rc'] == 0 and 'NEXUS CAPTURE DONE' in read(n / 'told.txt') and 'out/900-one.png' in read(n / 'tgz.txt'),
     'and says where it was made': 'made on the M5 and not on Nexus' in read(n / 'told.txt') and f'out={n}/mira-out/900-one' in read(n / 'told.txt'),
     'nothing of it is left on the other Mac': not (m / 'mira-out/900-one').exists() and not (m / f'mira-lent/{a}').exists() and not (m / f'mira-lent/{a}.log').exists(),
+    'a result waits there while Nexus cannot be reached': read(n / 'cut.txt').strip() == '0' and done.get(cut, {}).get('host') == 'm5' and done[cut]['rc'] == 0,
     'a job whose Mac went silent comes back and is made here': 'was lost from the M5 and waits here again' in work and done.get(lost, {}).get('rc') == 0 and 'host' not in done[lost] and done[lost].get('here') is True,
 }
 for k, ok in checks.items():
