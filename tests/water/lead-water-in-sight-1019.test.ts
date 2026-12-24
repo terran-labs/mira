@@ -4,6 +4,8 @@
  * Bugs these catch: a crack that shows an empty trench because its water was put away while in view; the
  * water drawn over solid ice everywhere, which copies the whole picture twice in every frame; and the walls,
  * the shelf or the water left out of the covered draw, so their shaders are built in view at the first crack.
+ * And a camera low over solid ice taken for one at the water's surface: the open sea's swell, which a frozen
+ * sea does not have and nobody draws, rose over the lens and turned the whole sky the green of deep water.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -15,6 +17,7 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { setSeaLeads } from '../../src/world/terrain/seaIce'
 import { leadEdgeAt, leadWallTiles, shelfGeometry } from '../../src/world/terrain/seaLeads'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { lensCoverNow, setLensCamera } from '../../src/world/water/drawnSurface'
 import { Volcanics } from '../../src/world/terrain/volcanics'
 import { sharedTerrain } from '../world/sharedTerrain'
 
@@ -39,7 +42,7 @@ function glacial() {
     inside.place()
     return inside.leadClip.group.visible
   }
-  return { data, plan, scene, volcanics, look }
+  return { data, plan, scene, camera, volcanics, look }
 }
 
 describe('the water in the open leads', () => {
@@ -78,5 +81,34 @@ describe('the water in the open leads', () => {
       scene.traverseVisible(o => { if (parts(o)) drawn.add(o.name) })
       expect([...drawn].sort().join(', ')).toBe('Sea lead shelf, Sea lead wall, sea-lead-water')
     } finally { volcanics.dispose() }
+  })
+
+  /** Forty places `fits` holds for, and where the picture lies against the water with the camera level, `up` metres over the sea there. */
+  function lensAt(fits: (edge: number) => boolean, check: (cover: (up: number) => ReturnType<typeof lensCoverNow>, where: string) => void): void {
+    const { data, plan, camera, volcanics } = glacial()
+    setLensCamera(camera)
+    try {
+      let found = 0
+      for (let k = 0; k < 4000 && found < 40; k++) {
+        const x = (((k * 0.6180339887) % 1) - 0.5) * data.size, z = (((k * 0.7548776662) % 1) - 0.5) * data.size
+        if (!fits(leadEdgeAt(plan, x, z))) continue
+        found++
+        check(up => {
+          camera.position.set(x, seaLevel() + up, z)
+          camera.updateMatrixWorld(true)
+          volcanics.afterCamera()
+          return lensCoverNow(camera)
+        }, `(${x.toFixed(0)}, ${z.toFixed(0)})`)
+      }
+      expect(found).toBe(40)
+    } finally { setLensCamera(null); volcanics.dispose() }
+  }
+
+  it('is never at the lens over solid ice, however low the camera', () => {
+    lensAt(edge => edge > 5, (cover, where) => { for (const up of [0.3, 0.6, 1.2]) expect(cover(up), `${up} m over the ice at ${where}`).toBeNull() })
+  })
+
+  it('is calm at the lens inside a lead: half a metre is clear of it, either way', () => {
+    lensAt(edge => edge < -12, (cover, where) => { expect(cover(0.5), where).toBe('above'); expect(cover(-0.5), where).toBe('under') })
   })
 })
