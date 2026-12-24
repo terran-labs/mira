@@ -1003,7 +1003,11 @@ export class NetClient implements System {
     this.onDisconnect(false)
     this.players.clear()
     this.unsentWorld.clear()
+    // A closing page writes its saved spot after this (core/resume.ts), and what it saves is only
+    // brought back for a host: who was host stays readable until then (lastKnownHost, #1071).
+    const host = resetMode ? 0 : this.game.host
     this.resetLocalMatchState(resetMode)
+    this.game.host = host
   }
 
   returnToWorld(spawn = false): void {
@@ -2727,6 +2731,8 @@ export class NetClient implements System {
       ;(v as VehicleExtras).setColors?.(body, accent, info.trim ?? DEFAULT_TRIM)
       // Still waiting its turn to be shown: the new vehicle waits in its place, unseen.
       if (this.arrivals?.replace(info.id, v)) return
+      // Its body is still on its way: it waits parked and is revealed once mounted (#1025).
+      if (this.arrivals?.admitForBody(info.id, v, !isBotId(info.id))) return
       try {
         this.ctx.onRemoteVehicleChanged?.(v)
       } catch (err) {
@@ -3418,7 +3424,7 @@ export class NetClient implements System {
     }
     const a = msg.actor ? this.nameOf(msg.actor) : ''
     const b = msg.target ? this.nameOf(msg.target) : ''
-    const is = (name: string) => (name === 'You' ? 'are' : 'is')
+    const is = (name: string) => (name === 'You' ? 'are' : 'is'), was = (name: string) => (name === 'You' ? 'were' : 'was')
     switch (msg.event) {
       case 'ram': this.event(`${a} rammed ${b} and ${is(a)} it`); break
       case 'laser': this.event(`${a} tagged ${b} with a beam and ${is(a)} it`); break
@@ -3439,9 +3445,9 @@ export class NetClient implements System {
         if (msg.actor === this.id) this.applyHostBotOverrides()
         break
       }
-      case 'mute': this.event(msg.muted ? `${b} was muted for everyone` : `${b} can be heard again`); break
+      case 'mute': this.event(msg.muted ? `${b} ${was(b)} muted for everyone` : `${b} can be heard again`); break
       case 'eject':
-        this.event(`${b} was ejected from this world`)
+        this.event(`${b} ${was(b)} ejected from this world`)
         // The host's simulation drops that very bot (the room has already lowered the count).
         if (msg.target !== undefined && isBotId(msg.target) && this.isHost) this.bots?.ejectBot?.(msg.target - BOT_ID_BASE)
         break
