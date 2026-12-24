@@ -432,22 +432,28 @@ export class NextJet {
     const mesh = (g: THREE.BufferGeometry, m: THREE.Material, parent: THREE.Object3D) => { const o = new THREE.Mesh(this.own(g), m); o.castShadow = false; o.receiveShadow = m !== this.materials.glow && m !== this.materials.glass; parent.add(o); return o }
     // Small fittings need few sides even in the close view; keep their articulation.
     const radial = Math.max(4, Math.round(8 * Math.min(1, this.detail)))
+    // The remote gear silhouette keeps the strut, oleo and skid. Small joints,
+    // braces and doors disappear together on the middle model.
+    const fittings = this.detail >= .4
     const latitude = Math.max(2, Math.round(4 * Math.min(1, this.detail)))
     // Faired upper strut, a knuckle at the hinge and a drag brace.
     mesh(new THREE.CylinderGeometry(.07, .055, upper, radial).translate(0, -upper / 2, 0), paint, pivot).scale.set(1, 1, 1.5)
-    mesh(new THREE.SphereGeometry(.085, radial, latitude), chrome, pivot)
-    const brace = mesh(new THREE.CylinderGeometry(.018, .018, upper * .8, radial).translate(0, -upper * .4, 0), chrome, pivot)
+    if (fittings) mesh(new THREE.SphereGeometry(.085, radial, latitude), chrome, pivot)
     const along = spec.fold === 'in' ? 'x' : 'z', back = spec.fold === 'fore' ? -1 : spec.fold === 'aft' ? 1 : -Math.sign(hx)
-    brace.position[along] = back * upper * .42; brace.rotation[along === 'x' ? 'z' : 'x'] = (along === 'x' ? -1 : 1) * back * .55
+    if (fittings) {
+      const brace = mesh(new THREE.CylinderGeometry(.018, .018, upper * .8, radial).translate(0, -upper * .4, 0), chrome, pivot)
+      brace.position[along] = back * upper * .42
+      brace.rotation[along === 'x' ? 'z' : 'x'] = (along === 'x' ? -1 : 1) * back * .55
+    }
     // Chrome oleo that telescopes out of the strut, carrying a skid that stays level.
     const piston = new THREE.Group(); pivot.add(piston)
     mesh(new THREE.CylinderGeometry(.03, .03, travel + .06, radial).translate(0, -(travel - .06) / 2, 0), chrome, piston)
     const foot = new THREE.Group(); foot.position.y = -travel; piston.add(foot)
     const skid = mesh(new THREE.CapsuleGeometry(.06, .34, latitude, radial).rotateX(Math.PI / 2), dark, foot); skid.scale.set(1.7, .7, 1)
-    mesh(new THREE.SphereGeometry(.05, radial, latitude), chrome, foot).position.y = .03
+    if (fittings) mesh(new THREE.SphereGeometry(.05, radial, latitude), chrome, foot).position.y = .03
     // Two doors that open like a clamshell along the stowed strut.
     const doors: BuiltLeg['doors'] = [], length = upper + .3, half = .15
-    for (const side of [1, -1]) {
+    if (fittings) for (const side of [1, -1]) {
       const group = new THREE.Group(); this.gear.add(group)
       if (along === 'z') {
         group.position.set(hx + side * half, hy - .1, hz + back * (length / 2 - .12))
