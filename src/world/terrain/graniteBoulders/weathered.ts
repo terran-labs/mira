@@ -61,7 +61,7 @@ export interface GraniteShape {
   spalls: { at: Vector3; size: number; depth: number }[]
   crack: { normal: Vector3; offset: number; depth: number; width: number }
   /** Talus: the joint planes of the block (outward normal, distance from the centre). Empty otherwise. */
-  cuts: { normal: Vector3; offset: number }[]
+  cuts: { normal: Vector3; offset: number; spall?: { dir: Vector3; at: number; depth: number } }[]
   rough: number
   seed: number
   // Joint frame for the shader's painted veins (surface.ts reads aStoneJoint.xy).
@@ -132,8 +132,50 @@ export function graniteShape(form: GraniteForm, debris: Debris = false): Granite
     }
     // A wedge's thick butt end breaks off along a joint that dips back from its crown.
     if (wedge) add(-1, 0.7, (q() - 0.5) * 0.4, long * 0.88)
+    // Large blocks only (chips keep their shape): break up the broad faces so no single plane
+    // spans a whole side (#821 follow-up). Drawn after every earlier value, so nothing above moves.
+    if (!debris) blockFaces(shape, q, wedge)
   }
   return shape
+}
+
+/** Which macro relief breaks a large talus block's faces (#821 follow-up, three variants for review). */
+export const TALUS_FACES: 'a' | 'b' | 'c' = 'a'
+
+function blockFaces(shape: GraniteShape, q: () => number, wedge: boolean) {
+  const { height, long } = shape
+  const add = (n: Vector3, o: number) => { shape.cuts.push({ normal: n.normalize(), offset: o }) }
+  if (TALUS_FACES === 'a') {
+    // Knocked-off corners: two deep corner breaks and one vertical edge, so a face's outline is
+    // never a rectangle.
+    for (let i = 0; i < 3; i++) {
+      const sx = q() < 0.5 ? -1 : 1, sz = q() < 0.5 ? -1 : 1, up = i < 2 ? 0.55 + q() * 0.4 : (q() - 0.5) * 0.3
+      const corner = new Vector3(sx * long * 0.95, i < 2 ? height : 0.1, sz * 0.92)
+      const n = new Vector3(sx * (0.7 + q() * 0.6), up, sz * (0.7 + q() * 0.6)).normalize()
+      add(n, corner.dot(n) * (0.8 + q() * 0.07))
+    }
+  } else if (TALUS_FACES === 'b') {
+    // Stepped spalls: each side and the crown break across one ragged riser into a sheet set back
+    // by a few percent of the block.
+    for (const c of shape.cuts) {
+      if (c.normal.y < -0.5) continue
+      const t = Math.abs(c.normal.y) > 0.7 ? new Vector3(1, 0, 0) : new Vector3(0, 1, 0)
+      const dir = t.addScaledVector(c.normal, -t.dot(c.normal)).normalize()
+        .applyAxisAngle(c.normal, (q() - 0.5) * 2.4)
+      c.spall = { dir, at: 0.12 + q() * 0.3, depth: 0.045 + q() * 0.03 }
+    }
+  } else {
+    // A second joint set: each long side becomes two planes meeting along a softened ridge.
+    const sides = shape.cuts.slice(2, 6)
+    for (const c of sides) {
+      const axis = new Vector3(0, 1, 0).applyAxisAngle(c.normal, (q() - 0.5) * 1.2)
+      const tilt = 0.14 + q() * 0.08
+      const a = c.normal.clone().applyAxisAngle(axis, tilt), b = c.normal.clone().applyAxisAngle(axis, -tilt)
+      c.normal.copy(a)
+      add(b, c.offset * (0.97 + q() * 0.05))
+    }
+  }
+  void wedge
 }
 
 // Seeded 3D gradient noise, about -1 to 1. Small and self-contained: the module builds its
@@ -230,7 +272,12 @@ function blockAt(shape: GraniteShape, noise: (x: number, y: number, z: number) =
     const bow = rough * 5 * facing * facing * (0.7 + 0.3 * noise(x * 1.1 + i * 2.1, y * 1.1, z * 1.1 + 7))
     const step = rough * (1.2 * smoothstep(-0.2, 0.2, noise(x * 2.2 + i * 5.3, y * 2.2 + 41, z * 2.2 - i * 3.1))
       + 0.8 * smoothstep(-0.16, 0.16, noise(x * 3.4 - i * 2.9, y * 3.4, z * 3.4 + 43)))
-    const ri = base + bow - step
+    let ri = base + bow - step
+    if (c.spall) {
+      // A spall: past a ragged riser across the face the rock stands one sheet lower.
+      const u = x * c.spall.dir.x + y * c.spall.dir.y + z * c.spall.dir.z - c.spall.at
+      ri -= c.spall.depth * smoothstep(-0.05, 0.05, u + 0.12 * noise(x * 1.7 + i, y * 1.7 - 9, z * 1.7 + 3))
+    }
     if (r === Infinity) { r = ri; return }
     const h = Math.max(0, Math.min(1, 0.5 + 0.5 * (ri - r) / BEVEL))
     r = ri * (1 - h) + r * h - BEVEL * h * (1 - h)
