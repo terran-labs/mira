@@ -48,6 +48,7 @@ import { springCavePoolSurfaceAt, worldSpringCaves } from './springCaveLayout'
 import { cavernMagmaPoolSurfaceAt } from './caves/cavernShape'
 import { SpringCaves } from './SpringCaves'
 import { Caverns } from './caves/Caverns'
+import { CaveGlowWorms } from './caves/glowWorms/CaveGlowWorms'
 import { RtinTerrain } from './rtin/RtinTerrain'
 import { levelsDownTo } from './rtin/rtinMesh'
 import { rtinFinest as rtinFinest_, rtinOn } from './rtin/rtinParams'
@@ -329,6 +330,8 @@ export class ProceduralTerrain implements Terrain {
   private readonly arches: NaturalArches
   /** The prototype cavern (#288). Builds nothing unless the world has one (terrain.caves). */
   readonly caverns: Caverns
+  /** Glow worm colonies on the damp roofs of this world's caves (#1003). */
+  readonly glowWorms: CaveGlowWorms
   /** Far terrain as static error-bounded chunks (#762, rtin/), drawn beyond the clipmap's exact rings. */
   readonly rtin: RtinTerrain
   private readonly cascadeFerns: ArchipelagoFerns
@@ -616,6 +619,8 @@ export class ProceduralTerrain implements Terrain {
     this.caves = game.add(new SpringCaves(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, true, true), 'Spring caves')
     this.arches = game.add(new NaturalArches(game.scene, game.world, this.sampler, game.camera, this.look), 'Natural arches')
     this.caverns = game.add(new Caverns(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, Boolean(game.camera), true, () => this.clip?.look.material ?? null), 'Caverns')
+    this.glowWorms = game.add(new CaveGlowWorms(game.scene, this.sampler, game.camera, (x, z) => this.liquidLevelAt(x, z),
+      () => game.renderer.toneMappingExposure / Math.max(1e-3, dayExposure())), 'Cave glow worms')
     this.rtin = game.add(new RtinTerrain(game.scene, this.sampler, game.camera as THREE.PerspectiveCamera | undefined,
       () => this.clip?.look.material ?? null, () => this.clip?.field.farReach.value ?? 0,
       () => game.renderer?.domElement?.height ?? 900, () => this.terrainWorker()), 'Far terrain')
@@ -1367,6 +1372,7 @@ export class ProceduralTerrain implements Terrain {
       this.caves.rebuild()
       this.arches.rebuild()
       this.caverns.rebuild()
+      this.glowWorms.rebuild()
       this.rtin.rebuild()
       this.buildSkyAccess()
       this.cascadeFerns.rebuild()
@@ -2457,6 +2463,7 @@ export class ProceduralTerrain implements Terrain {
     this.game.remove(this.caves)
     this.game.remove(this.arches)
     this.game.remove(this.caverns)
+    this.game.remove(this.glowWorms)
     this.game.remove(this.rtin)
     setSkyAccessGrids([], 0)
     this.game.remove(this.cascadeFerns)

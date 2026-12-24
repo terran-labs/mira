@@ -1,0 +1,363 @@
+/**
+ * Cave glow worms (#1003): the colonies on the damp roofs of a world's caves.
+ *
+ * The owner, 24 December 2026: "Our caves should contain glow worms, but the glow worm should
+ * look photorealistic. It looks like you removed them after I complained about the previous ones,
+ * but the issue was their implementation, not their existence." His complaint about the previous
+ * ones (#817, 23 December 2026): "Real and breathtaking, or nothing."
+ *
+ * plan.ts says where they live, material.ts how they are drawn. This system owns the meshes:
+ *
+ *  - One material for the world, built with it and warmed under the entry cover through a one
+ *    instance mesh of the same layout, so the first colony to appear compiles nothing.
+ *  - A cavern's colony is planned a couple of milliseconds a frame while the player is still a
+ *    long way off, and its buffers are made when the plan is done. At most COLONY_CAP are kept.
+ *  - Cost is set by the level through three registry rows (core/quality.ts): the share of the
+ *    lights drawn, whether silk is drawn, whether reflections are. Never by the level's number.
+ *    A phone draws a thinner sky, and no silk until Cinematic; it is never without glow worms.
+ *  - Every mesh is transparent and above the water, and says so to the water's draw order.
+ */
+import * as THREE from 'three/webgpu'
+import { defineParam } from '../../../../../shared/params'
+import { wrapDelta } from '../../../../../shared/wrap'
+import { retire } from '../../../../core/retire'
+import type { System } from '../../../../core/Game'
+import { headlightBrightness, headlightsEnabled } from '../../../../vehicles/effects/headlights'
+import { markStaticCurveTree } from '../../../curve'
+import { registerAcrossWater, unregisterAcrossWater } from '../../../water/acrossSurface'
+import type { HeightSampler } from '../../sampler'
+import type { CavernPlacement } from '../cavernShape'
+import {
+  GLOW_WORM_LOOKS, GLOW_WORM_REACH, KIND_LIGHT, KIND_MIRROR, KIND_SILK, KIND_WASH,
+  applyGlowWormLook, createGlowWormMaterial, glowWormQuad, glowWormUniforms,
+} from './material'
+import { type GlowWormColony, cavernHostsGlowWorms, planGlowWormSteps } from './plan'
+
+const P = { group: 'Caves', scope: 'client' } as const
+/** The one setting: which glow worms a cave holds. The same default on beta and production. */
+export const caveGlowWorms = defineParam({
+  ...P, id: 'caves.glowWorms', label: 'Cave glow worms (0 none, 1 Night Sky, 2 Long Exposure, 3 Silk Curtains)',
+  default: 1, min: 0, max: 3, step: 1,
+})
+export const caveGlowWormBrightness = defineParam({
+  ...P, id: 'caves.glowWormBrightness', label: 'Cave glow worms: brightness', default: 1, min: 0, max: 3, step: 0.05,
+})
+/** Set by the level (core/quality.ts): share of a colony's lights drawn, silk, reflections. */
+export const glowWormShare = defineParam({
+  ...P, id: 'gfx.glowWormShare', label: 'Cave glow worms: share of lights drawn', default: 1, min: 0.05, max: 1, step: 0.05,
+})
+export const glowWormSilk = defineParam({
+  ...P, id: 'gfx.glowWormSilk', label: 'Cave glow worms: silk threads', default: 1, min: 0, max: 1, step: 1,
+})
+export const glowWormMirror = defineParam({
+  ...P, id: 'gfx.glowWormMirror', label: 'Cave glow worms: reflections in water', default: 1, min: 0, max: 1, step: 1,
+})
+
+/** Colonies kept built at once. */
+export const COLONY_CAP = 3
+/** A cavern's colony is planned once the camera is within this of its edge (m). */
+const PLAN_AHEAD = GLOW_WORM_REACH + 60
+/** Milliseconds a frame spent planning. */
+const PLAN_BUDGET_MS = 2
+/** Lights nearest the camera that get silk: the brightest share of a colony carry it. */
+const SILK_SHARE = 0.45
+/** Seconds for a colony to go dim under a disturbance, and to come back. */
+const DIM_SECONDS = 3.5
+const RETURN_SECONDS = 45
+
+interface Colony {
+  cavern: CavernPlacement
+  group: THREE.Group
+  lights: THREE.Mesh
+  washes: THREE.Mesh | null
+  silk: THREE.Mesh | null
+  mirrors: THREE.Mesh | null
+  count: number
+  lastSeen: number
+}
+
+function instanced(material: THREE.Material, name: string, n: number, fill: (i: number, pos: Float32Array, nrm: Float32Array, dat: Float32Array) => void): THREE.Mesh {
+  const quad = glowWormQuad()
+  const g = new THREE.InstancedBufferGeometry()
+  g.name = name
+  g.setAttribute('position', new THREE.BufferAttribute(quad.position, 3))
+  g.setAttribute('uv', new THREE.BufferAttribute(quad.uv, 2))
+  g.setIndex(new THREE.BufferAttribute(quad.index, 1))
+  const pos = new Float32Array(n * 3), nrm = new Float32Array(n * 3), dat = new Float32Array(n * 4)
+  for (let i = 0; i < n; i++) fill(i, pos, nrm, dat)
+  g.setAttribute('gwPos', new THREE.InstancedBufferAttribute(pos, 3))
+  g.setAttribute('gwNrm', new THREE.InstancedBufferAttribute(nrm, 3))
+  g.setAttribute('gwData', new THREE.InstancedBufferAttribute(dat, 4))
+  g.instanceCount = n
+  const mesh = new THREE.Mesh(g, material)
+  mesh.name = name
+  mesh.castShadow = false
+  mesh.receiveShadow = false
+  // Its quads are placed in the vertex stage, some of them on the water far from the roof.
+  mesh.frustumCulled = false
+  mesh.matrixAutoUpdate = false
+  return mesh
+}
+
+export class CaveGlowWorms implements System {
+  private readonly group = new THREE.Group()
+  private material: THREE.MeshBasicNodeMaterial | null = null
+  private warm: THREE.Mesh | null = null
+  private hosts: CavernPlacement[] = []
+  private readonly colonies = new Map<CavernPlacement, Colony>()
+  private readonly empty = new Set<CavernPlacement>()
+  private planning: { cavern: CavernPlacement; look: number; steps: Generator<undefined, GlowWormColony | null, unknown> } | null = null
+  private builtLook = -1
+  private frame = 0
+  private level = 0
+  private readonly spot = new THREE.Vector3(NaN, NaN, NaN)
+  private readonly ahead = new THREE.Vector3()
+  private readonly lastCam = new THREE.Vector3(NaN, NaN, NaN)
+
+  constructor(
+    private readonly scene: THREE.Scene,
+    private readonly sampler: HeightSampler,
+    private readonly camera: THREE.Camera | undefined,
+    /** Resting water level at a world point, or -Infinity. */
+    private readonly waterAt: (x: number, z: number) => number = () => -Infinity,
+    /** How many times its daytime value the camera's exposure is now. */
+    private readonly exposureOver: () => number = () => 1,
+  ) {
+    this.group.name = 'cave-glow-worms'
+    this.group.matrixAutoUpdate = false
+    scene.add(this.group)
+    this.rebuild()
+  }
+
+  /** Colonies built now, for diagnostics, tools and tests. */
+  get built(): readonly { cavern: CavernPlacement; lights: number; drawn: number; silk: number; mirrors: number; washes: number }[] {
+    return [...this.colonies.values()].map(c => ({
+      cavern: c.cavern, lights: c.count,
+      drawn: (c.lights.geometry as THREE.InstancedBufferGeometry).instanceCount,
+      silk: c.silk && c.silk.visible ? (c.silk.geometry as THREE.InstancedBufferGeometry).instanceCount : 0,
+      mirrors: c.mirrors && c.mirrors.visible ? (c.mirrors.geometry as THREE.InstancedBufferGeometry).instanceCount : 0,
+      washes: c.washes ? (c.washes.geometry as THREE.InstancedBufferGeometry).instanceCount : 0,
+    }))
+  }
+
+  /** Caverns of this world that can hold a colony. */
+  get hostCount(): number { return this.hosts.length }
+
+  rebuild(): void {
+    this.clear()
+    const data = this.sampler.data
+    this.hosts = (data.caverns ?? []).filter(c => cavernHostsGlowWorms(data, c))
+    // The material exists from the world's first moment on any world that can use it, so the
+    // covered warm-up compiles it; a world with no host builds nothing at all.
+    if (this.hosts.length && !this.material) this.material = createGlowWormMaterial()
+  }
+
+  private clear(): void {
+    this.planning = null
+    for (const colony of this.colonies.values()) this.drop(colony)
+    this.colonies.clear()
+    this.empty.clear()
+    this.hosts = []
+    this.builtLook = -1
+  }
+
+  private drop(colony: Colony): void {
+    for (const mesh of [colony.lights, colony.washes, colony.silk, colony.mirrors]) {
+      if (!mesh) continue
+      unregisterAcrossWater(mesh)
+      mesh.geometry.dispose()
+    }
+    this.group.remove(colony.group)
+    retire(colony.group)
+  }
+
+  /** A one-instance mesh with the colonies' exact layout, for the covered warm-up. */
+  *precompileMeshes(): Iterable<THREE.Mesh> {
+    if (!this.material) return
+    if (!this.warm) {
+      this.warm = instanced(this.material, 'cave-glow-worms-warm', 1, (_i, _p, nrm) => { nrm[1] = -1 })
+      this.warm.visible = false
+    }
+    if (this.warm.parent !== this.group) this.group.add(this.warm)
+    yield this.warm
+  }
+
+  precompileQualityMeshes(): Iterable<THREE.Mesh> {
+    return this.precompileMeshes()
+  }
+
+  update(dt = 0): void {
+    const cam = this.camera?.position
+    const lookId = Math.round(Number(caveGlowWorms.value))
+    const look = GLOW_WORM_LOOKS[lookId as 1 | 2 | 3]
+    this.group.visible = Boolean(look && this.material && this.hosts.length)
+    if (!look || !this.material || !this.hosts.length || !cam || !Number.isFinite(cam.x + cam.y + cam.z)) return
+    this.frame++
+    if (lookId !== this.builtLook) {
+      // Another look places its colonies differently: plan them again.
+      this.planning = null
+      for (const colony of this.colonies.values()) this.drop(colony)
+      this.colonies.clear()
+      this.empty.clear()
+      this.builtLook = lookId
+    }
+    applyGlowWormLook(look, caveGlowWormBrightness.value)
+    glowWormUniforms.exposure.value = 1 / Math.max(1, this.exposureOver()) ** 0.7
+
+    const size = this.sampler.data.size
+    let nearest: CavernPlacement | null = null, nearestD = Infinity
+    for (const c of this.hosts) {
+      const dx = size > 0 ? wrapDelta(cam.x, c.centreX, size) : c.centreX - cam.x
+      const dz = size > 0 ? wrapDelta(cam.z, c.centreZ, size) : c.centreZ - cam.z
+      const d = Math.hypot(dx, dz) - c.clearRadius
+      const colony = this.colonies.get(c)
+      if (colony) {
+        const show = d < GLOW_WORM_REACH
+        colony.group.visible = show
+        if (show) {
+          colony.lastSeen = this.frame
+          const x = cam.x + dx, z = cam.z + dz
+          if (colony.group.position.x !== x || colony.group.position.z !== z) {
+            colony.group.position.set(x, 0, z)
+            colony.group.updateMatrix()
+            colony.group.updateMatrixWorld(true)
+          }
+          this.applyLevel(colony)
+        }
+      } else if (d < PLAN_AHEAD && d < nearestD && !this.empty.has(c)) {
+        nearest = c
+        nearestD = d
+      }
+    }
+    this.plan(nearest, lookId)
+    this.disturb(dt, cam)
+  }
+
+  /** The level's rows, applied to a colony: counts and visibility only, nothing is rebuilt. */
+  private applyLevel(colony: Colony): void {
+    const share = Math.min(1, Math.max(0.05, Number(glowWormShare.value)))
+    const drawn = Math.max(1, Math.round(colony.count * share))
+    const lights = colony.lights.geometry as THREE.InstancedBufferGeometry
+    if (lights.instanceCount !== drawn) lights.instanceCount = drawn
+    if (colony.silk) colony.silk.visible = Number(glowWormSilk.value) > 0.5
+    if (colony.mirrors) colony.mirrors.visible = Number(glowWormMirror.value) > 0.5
+  }
+
+  private plan(nearest: CavernPlacement | null, lookId: number): void {
+    if (this.planning && (this.planning.look !== lookId || !this.hosts.includes(this.planning.cavern))) this.planning = null
+    if (!this.planning && nearest) {
+      this.planning = { cavern: nearest, look: lookId, steps: planGlowWormSteps(this.sampler.data, nearest, GLOW_WORM_LOOKS[lookId as 1 | 2 | 3], this.waterAt) }
+    }
+    const job = this.planning
+    if (!job) return
+    const until = performance.now() + PLAN_BUDGET_MS
+    for (;;) {
+      const step = job.steps.next()
+      if (step.done) {
+        this.planning = null
+        if (step.value) this.attach(job.cavern, step.value)
+        else this.empty.add(job.cavern)
+        return
+      }
+      if (performance.now() >= until) return
+    }
+  }
+
+  private attach(cavern: CavernPlacement, plan: GlowWormColony): void {
+    const material = this.material!
+    const group = new THREE.Group()
+    group.name = 'cave-glow-worm-colony'
+    group.matrixAutoUpdate = false
+    const copy = (kind: number, aux: (i: number) => number) => (to: number, pos: Float32Array, nrm: Float32Array, dat: Float32Array, from = to): void => {
+      pos.set(plan.positions.subarray(from * 3, from * 3 + 3), to * 3)
+      nrm.set(plan.normals.subarray(from * 3, from * 3 + 3), to * 3)
+      dat[to * 4] = plan.data[from * 4]
+      dat[to * 4 + 1] = plan.data[from * 4 + 1]
+      dat[to * 4 + 2] = kind
+      dat[to * 4 + 3] = aux(from)
+    }
+    const lights = instanced(material, 'cave-glow-worm-lights', plan.count, copy(KIND_LIGHT, () => 0))
+    let washes: THREE.Mesh | null = null
+    if (plan.washCount > 0) {
+      washes = instanced(material, 'cave-glow-worm-wash', plan.washCount, (i, pos, nrm, dat) => {
+        const w = plan.washes, o = i * 8
+        pos[i * 3] = w[o]; pos[i * 3 + 1] = w[o + 1]; pos[i * 3 + 2] = w[o + 2]
+        nrm[i * 3] = w[o + 3]; nrm[i * 3 + 1] = w[o + 4]; nrm[i * 3 + 2] = w[o + 5]
+        dat[i * 4] = (i * 0.6180339) % 1; dat[i * 4 + 1] = w[o + 7]; dat[i * 4 + 2] = KIND_WASH; dat[i * 4 + 3] = w[o + 6]
+      })
+    }
+    // Silk for the brighter lights: the shuffle already made any prefix an even sample.
+    const silkCount = Math.round(plan.count * SILK_SHARE)
+    const silkCopy = copy(KIND_SILK, i => plan.data[i * 4 + 2])
+    const silk = silkCount > 0 ? instanced(material, 'cave-glow-worm-silk', silkCount, silkCopy) : null
+    const mirrorCopy = copy(KIND_MIRROR, i => plan.data[i * 4 + 3])
+    const mirrors = plan.overWater.length > 0
+      ? instanced(material, 'cave-glow-worm-mirrors', plan.overWater.length, (i, pos, nrm, dat) => mirrorCopy(i, pos, nrm, dat, plan.overWater[i]))
+      : null
+    // The wash lies on the rock and is drawn first; the lights and their silk over it.
+    if (washes) washes.renderOrder = 1
+    lights.renderOrder = 2
+    if (silk) silk.renderOrder = 2
+    if (mirrors) mirrors.renderOrder = 2
+    for (const mesh of [washes, lights, silk, mirrors]) {
+      if (!mesh) continue
+      group.add(mesh)
+      registerAcrossWater(mesh, 'above')
+    }
+    group.position.set(cavern.centreX, 0, cavern.centreZ)
+    group.updateMatrix()
+    this.group.add(group)
+    group.updateMatrixWorld(true)
+    markStaticCurveTree(this.group)
+    this.colonies.set(cavern, { cavern, group, lights, washes, silk, mirrors, count: plan.count, lastSeen: this.frame })
+    if (this.colonies.size > COLONY_CAP) {
+      let oldest: Colony | null = null
+      for (const c of this.colonies.values()) if (c.cavern !== cavern && (!oldest || c.lastSeen < oldest.lastSeen)) oldest = c
+      if (oldest) { this.drop(oldest); this.colonies.delete(oldest.cavern) }
+    }
+  }
+
+  /**
+   * Light and noise near a colony dim it; quiet and dark bring it back. The camera rides with the
+   * vehicle, so its place is where the disturbance is and its speed stands for the engine.
+   */
+  private disturb(dt: number, cam: THREE.Vector3): void {
+    const step = Number.isFinite(dt) ? Math.max(0, Math.min(0.25, dt)) : 0
+    const moved = Number.isFinite(this.lastCam.x) && step > 0 ? this.lastCam.distanceTo(cam) / step : 0
+    this.lastCam.copy(cam)
+    // Deep in a cave the lamps are on at any hour (art guide, #715), unless the player has none.
+    const lamps = headlightsEnabled.value && headlightBrightness.value > 0 ? 1 : 0
+    // A jump (a teleport, a camera cut) is not an engine.
+    const noise = moved > 120 ? 0 : Math.min(1, moved / 14)
+    const rate = noise > this.level ? 1 / DIM_SECONDS : 1 / RETURN_SECONDS
+    this.level += (noise - this.level) * Math.min(1, step * rate * 3)
+    // Where it is follows the camera at once while it grows, and lags as it fades, so the roof
+    // behind a passing vehicle stays dim a while.
+    if (!Number.isFinite(this.spot.x) || noise >= this.level) this.spot.copy(cam)
+    else this.spot.lerp(cam, Math.min(1, step * 0.5))
+    glowWormUniforms.disturb.value.set(this.spot.x, this.spot.y, this.spot.z, this.level)
+    // The beam turns with the view over the ground, and the roof answers it slowly: a quick look
+    // round does not put a colony out.
+    const beam = glowWormUniforms.beam.value
+    this.camera!.getWorldDirection(this.ahead)
+    const flat = Math.hypot(this.ahead.x, this.ahead.z)
+    if (flat > 0.05) {
+      const k = Math.min(1, step * 0.4)
+      const bx = beam.x + (this.ahead.x / flat - beam.x) * k, bz = beam.y + (this.ahead.z / flat - beam.y) * k
+      const bl = Math.hypot(bx, bz) || 1
+      beam.x = bx / bl
+      beam.y = bz / bl
+    }
+    beam.z += (lamps * 0.75 - beam.z) * Math.min(1, step / DIM_SECONDS * 3)
+    glowWormUniforms.extra.value.w = lamps
+  }
+
+  dispose(): void {
+    this.clear()
+    if (this.warm) { this.warm.geometry.dispose(); retire(this.warm) }
+    this.material?.dispose()
+    this.material = null
+    this.warm = null
+    this.scene.remove(this.group)
+  }
+}
