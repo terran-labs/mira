@@ -15,6 +15,7 @@ import type { TerrainData } from '../../terrain/generate'
 import type { School } from '../swim/plan'
 import { newSwimPose, nightShare, schoolCentreAt, schoolFishPose, type SwimPose } from '../swim/pose'
 import { createSandRays, createSilverSchools } from './desert'
+import { swimWhereabouts } from '../meet'
 import { fromEye2, levelAt, mountSeaFamily, nearX, nearZ, type SeaCast, type SeaFamilyContext, type SeaFamilyHandle, type SeaFrame, type SeaStage } from './family'
 import { shellDrifterJoints, shellDrifterSkin, type ShellDrifterJoints } from './models'
 import { placeRoot } from './rigs'
@@ -72,6 +73,13 @@ function build(stage: SeaStage, plan: BadlandsSeaPlan): SeaCast<BadlandsSeaPlan>
   const silver = createSilverSchools(stage, plan.silver)
 
   return {
+    whereabouts(animal, t, p) {
+      const school = p.drifters.schools[0]
+      if (animal !== 'shell-drifter' || !school) return undefined
+      const at = { x: 0, z: 0 }
+      schoolCentreAt(school, t, at)
+      return swimWhereabouts({ x: at.x, y: p.sea.sea, z: at.z, hx: 1, hz: 0 })
+    },
     hide(): void {
       for (const d of drifters) d.root.visible = false
       rays.hide(); silver.hide()

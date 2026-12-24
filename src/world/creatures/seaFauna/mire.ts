@@ -25,6 +25,7 @@ import {
   fryGeometry, mireWalkerJoints, mireWalkerSkin, mudHopperJoints, mudHopperSkin,
   type MireWalkerJoints, type MudHopperJoints,
 } from './models'
+import { swimWhereabouts } from '../meet'
 import { fromEye2, levelAt, mountSeaFamily, nearX, nearZ, type SeaCast, type SeaFamilyContext, type SeaFamilyHandle, type SeaFrame, type SeaStage } from './family'
 import { placeRoot } from './rigs'
 import { ReefSchools, createReefFishMaterial, type ReefFishModel } from './schools'
@@ -118,6 +119,10 @@ function build(stage: SeaStage, plan: MireSeaPlan): SeaCast<MireSeaPlan> {
   let fryOf = plan
 
   return {
+    whereabouts(animal, t, p) {
+      const first = p.walkers.dwellers[0]
+      return animal === 'mire-walker' && first ? swimWhereabouts(dwellerPose(first, p.bed, WALKER_HOVER, t, newSwimPose())) : undefined
+    },
     hide(): void {
       for (const w of walkers) w.root.visible = false
       for (const h of hoppers) h.root.visible = false

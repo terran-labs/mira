@@ -52,6 +52,14 @@ export interface SpawnPoint {
 /** A start beside an animal, and where that animal was when it was chosen. */
 export interface MeetStart extends SpawnPoint {
   animal: { x: number; y: number; z: number }
+  /** Why the start is not 20 to 40 m off on level ground, when it is not: for the console line. */
+  note?: string
+}
+
+/** An animal that is in the world with nowhere round it to start, and why: for the console line. */
+export interface MeetRefusal {
+  animal: { x: number; y: number; z: number }
+  refused: string
 }
 
 /** One road centreline. Points are about 4 m apart; y is the road surface height. */
@@ -165,8 +173,9 @@ export interface Terrain {
   /**
    * A start on open ground beside one of the world's animals, facing it (`?meet=`, creatures/meet.ts).
    * For an animal of the water it is on the water, and only for a vehicle that `floats`.
+   * Undefined when no such animal lives here; a refusal when one does and nowhere near it will do.
    */
-  meetStart?(animal: string, floats?: boolean): MeetStart | undefined
+  meetStart?(animal: string, floats?: boolean): MeetStart | MeetRefusal | undefined
   /**
    * Height of the lava (or sea) surface at a world position, or -Infinity where there is
    * none. Vehicles use it for buoyancy. `y`, when given, is the height of the point asking:

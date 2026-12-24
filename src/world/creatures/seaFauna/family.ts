@@ -29,6 +29,7 @@ import type { SwimBody } from '../swim/pose'
 import { FaunaBatch } from '../worldFauna/batch'
 import { randomStream, type Coat } from '../worldFauna/sculpt'
 import { seaSkin } from './skin'
+import type { Whereabouts } from '../meet'
 
 export interface SeaFamilyContext { data: TerrainData; game: Game }
 
@@ -139,6 +140,8 @@ export interface SeaCast<P> {
   update(frame: SeaFrame, plan: P): void
   /** Nothing is drawn (fauna.range is 0). */
   hide(): void
+  /** Where one of its animals of that name is at room time `t`, for a visit that starts beside it (`meet.ts`). */
+  whereabouts?(animal: string, t: number, plan: P): Whereabouts | undefined
   /** Each drawn animal bots and gear should keep clear of. */
   visit?(visit: WildlifeVisitor): void
   /** Instanced meshes of its own, for the covered warm-up draw. */
@@ -150,6 +153,7 @@ export interface SeaFamilyHandle<P> {
   update(seconds: number): void
   dispose(): void
   plan(): P
+  whereabouts?(animal: string, t: number): Whereabouts | undefined
   /** Triangles in the skinned animals at the near, middle and far levels. */
   triangles(): readonly number[]
 }
@@ -261,6 +265,7 @@ export function mountSeaFamily<P>(
   const handle: SeaFamilyHandle<P> = {
     update,
     plan: current,
+    whereabouts: (animal, t) => cast.whereabouts?.(animal, t, current()),
     triangles: () => batch.triangles,
     dispose(): void {
       if (active === entry) active = null

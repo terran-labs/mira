@@ -42,6 +42,7 @@ import { rustTumbler } from './models/rustTumbler'
 import type { SkimmerModel, SkimmerPose, TumblerModel, TumblerPose } from './models/types'
 import { planAres, SKIMMERS, TUMBLERS, type AresPlan, type AresWorld } from './plan'
 import { newSkimmerState, newTumblerState, nightShare, skimmerPose, tumblerPose, type SkimmerState, type TumblerState } from './pose'
+import { poseWhereabouts, type Whereabouts } from '../meet'
 
 /** How far from a pad, a road's edge, a base and a monolith the animals' ground must lie, metres. */
 export const ARES_KEEP = { pad: 34, road: 9, base: 8, monolith: 6 } as const
@@ -98,6 +99,8 @@ export interface AresFaunaHandle {
   dispose(): void
   /** The playground and timetable, for tools and tests; absent where no open desert lies near the pad. */
   plan?: AresPlan
+  /** Where the first tumbler or skimmer is at room time `t`, for a visit that starts beside it (`meet.ts`). */
+  whereabouts?(animal: string, t: number): Whereabouts | undefined
   /** Triangles of one animal of each kind in its near, middle and far levels. */
   triangles: { tumbler: readonly number[]; skimmer: readonly number[] }
 }
@@ -498,7 +501,11 @@ export function createAresFauna(ctx: WorldFaunaContext): AresFaunaHandle {
     }
   }
   update(0)
-  const handle: AresFaunaHandle = { update, dispose, plan, triangles }
+  const whereabouts = (animal: string, t: number) =>
+    animal === 'rust-tumbler' && tumblers.length ? poseWhereabouts(tumblerPose(plan!, 0, t, land, scratchTumbler))
+      : animal === 'dust-skimmer' && skimmers.length ? poseWhereabouts(skimmerPose(plan!, 0, t, hourWhere(site.x, wrapSize, t), land, scratchSkimmer))
+        : undefined
+  const handle: AresFaunaHandle = { update, dispose, plan, triangles, whereabouts }
   // Capture tools and the lab find the plan here; the cast keeps only update and dispose.
   top.userData.fauna = handle
   return handle

@@ -24,6 +24,7 @@ import {
   SILVER_FISH_LENGTH, sandGrazerJoints, sandGrazerSkin, sandRayJoints, sandRaySkin, silverFishGeometry,
   type SandGrazerJoints, type SandRayJoints,
 } from './models'
+import { swimWhereabouts } from '../meet'
 import { fromEye2, levelAt, mountSeaFamily, nearX, nearZ, newShielded, type SeaCast, type SeaFamilyContext, type SeaFamilyHandle, type SeaFrame, type SeaStage, type Shielded } from './family'
 import { placeRoot } from './rigs'
 import { strokePhase, swimWave } from './swimBody'
@@ -231,6 +232,11 @@ function build(stage: SeaStage, plan: DesertSeaPlan): SeaCast<DesertSeaPlan> {
   const silver = createSilverSchools(stage, plan.silver)
 
   return {
+    whereabouts(animal, t, p) {
+      if (animal === 'sand-grazer' && p.grazers.members[0]) return swimWhereabouts(podPose(p.grazers, p.sea, 0, t, newSwimPose()))
+      if (animal === 'sand-ray' && p.rays.dwellers[0]) return swimWhereabouts(dwellerPose(p.rays.dwellers[0], p.bed, RAY_HOVER, t, newSwimPose()))
+      return undefined
+    },
     hide(): void {
       for (const g of grazers) { g.root.visible = false; fields.release(g) }
       rays.hide(); silver.hide()

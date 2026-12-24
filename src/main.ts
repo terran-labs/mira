@@ -78,6 +78,7 @@ import { setVehicleDeflector, setWorldPeople, setWorldVehicles, worldPeople, typ
 import { setActiveShots } from './world/disturbance'
 import { setCreatureRoom } from './world/creatures/events'
 import { MEET_ANIMALS, MEET_BOAT, MEET_PLACES, meetAfloat, meetAnimal } from './world/creatures/meet'
+import { wrapDistance } from '../shared/wrap'
 import type { TerrainData } from './world/terrain/generate'
 import { BOT_ID_BASE, DEFAULT_TRIM, isBotId } from '../shared/protocol'
 import { ChatCard } from './ui/chat/ChatCard'
@@ -145,11 +146,19 @@ async function main(): Promise<void> {
     meetWanted = undefined
     const kind = slot.current.kind
     const start = terrain.meetStart?.(animal, kind === 'hovercraft' || kind === 'jet')
-    if (!start) console.info(`[meet] no ${animal} in this world, or nowhere beside it that a ${kind} can start; starting at the pad`)
-    else {
-      const { position: p, animal: a } = start
-      console.info(`[meet] ${animal} at ${a.x.toFixed(0)}, ${a.z.toFixed(0)}; starting ${Math.hypot(p.x - a.x, p.z - a.z).toFixed(0)} m from it at ${p.x.toFixed(0)}, ${p.z.toFixed(0)}`)
+    if (!start) {
+      console.info(`[meet] no ${animal} lives in this world; starting at the pad`)
+      return undefined
     }
+    const a = start.animal, where = `${animal} at ${a.x.toFixed(0)}, ${a.z.toFixed(0)}, ${a.y.toFixed(0)} m up`
+    if (!('position' in start)) {
+      console.info(`[meet] ${where}; nowhere within reach of it that a ${kind} can start (${start.refused}); starting at the pad`)
+      return undefined
+    }
+    const p = start.position
+    const off = wrapDistance(a.x, a.z, p.x, p.z, terrain.wrapSize ?? 0)
+    const above = p.y - a.y > 3 ? `, ${(p.y - a.y).toFixed(0)} m above it` : ''
+    console.info(`[meet] ${where}; starting ${off.toFixed(0)} m from it at ${p.x.toFixed(0)}, ${p.z.toFixed(0)}${above}${start.note ? ` (${start.note})` : ''}`)
     return start
   }
   // UFO Studies' "See on a world" (#630): a one-shot ?ufo= switch, taken out of this query and the

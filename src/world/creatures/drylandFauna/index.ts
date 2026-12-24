@@ -26,6 +26,7 @@ import type { DrylandModel } from './models/types'
 import { buildMounds, moundGround } from './mounds'
 import { matchesDrylands, planDrylands, type DrylandPlan } from './plan'
 import { drylandPose, newFrame, SAND, TOWN, type Frame, type Moment, type Role } from './pose'
+import { poseWhereabouts, type Whereabouts } from '../meet'
 
 const watch = defineParam({
   id: 'fauna.drylands.watch', label: 'Drylands curiosity distance (m)', group: 'World: Animals',
@@ -42,6 +43,8 @@ const speciesIds: Record<Role, string> = {
 
 export interface DrylandsHandle {
   site?: DrylandPlan
+  /** Where one of the town or the sand's animals is, as last posed: all are posed each frame (`meet.ts`). */
+  whereabouts?(animal: string): Whereabouts | undefined
   animals: readonly { role: Role; frame: Frame; root: T.Group; nose: T.Object3D }[]
   update(seconds: number): void
   dispose(): void
@@ -210,7 +213,12 @@ function create(ctx: WorldFaunaContext): DrylandsHandle {
     animals.length = 0
   }
   update(0)
-  const handle = { site, animals, update, dispose }
+  const meetRole: Record<string, Role> = { 'prairie-dog': 'sentinel', 'burrowing-owl': 'owl', 'fennec-fox': 'fox', jerboa: 'jerboa' }
+  const whereabouts = (animal: string) => {
+    const frame = animals.find(a => a.role === meetRole[animal])?.frame
+    return frame && poseWhereabouts({ x: frame.x, y: frame.y, z: frame.z, hx: Math.cos(frame.yaw), hz: -Math.sin(frame.yaw) })
+  }
+  const handle = { site, animals, update, dispose, whereabouts }
   top.userData.fauna = handle
   return handle
 }

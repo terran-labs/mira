@@ -97,6 +97,8 @@ export interface FlashSwitches {
   capture: boolean
   /** Not flash switches, but named in the same report line so every switch that is on is named. */
   gfx: number | undefined
+  /** ?meet=<animal> (world/creatures/meet.ts): the visit starts beside it. As typed; main.ts checks the name. */
+  meet?: string
   diag: boolean
   webgl: boolean
 }
@@ -153,6 +155,7 @@ export function readFlashSwitches(search: string): FlashSwitches {
     pbrRocks0: on(q, 'pbrRocks', '0'),
     capture: on(q, 'capture'),
     gfx: graphicsOverride(search),
+    meet: q.get('meet') || undefined,
     diag: on(q, 'diag'),
     // Game.ts starts WebGL 2 on any ?webgl, whatever its value.
     webgl: q.has('webgl'),
@@ -201,6 +204,7 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   if (s.pbrRocks0) out.push('pbrRocks=0')
   if (s.capture) out.push('capture=1')
   if (s.gfx !== undefined) out.push('gfx=' + s.gfx)
+  if (s.meet !== undefined) out.push('meet=' + s.meet)
   if (s.diag) out.push('diag=1')
   if (s.webgl) out.push('webgl=1')
   return out

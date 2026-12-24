@@ -44,6 +44,7 @@ import { leadDepthAt, narwhalAt, planNarwhals, type NarwhalPod } from './narwhal
 import { currentSeaLeads, seaLeadRevision } from '../../terrain/seaIce'
 import { leadEdgeAt, type LeadPlan } from '../../terrain/seaLeads'
 import { seaLevel } from '../../seaLevel'
+import type { Whereabouts } from '../meet'
 import { buildFox, buildNarwhal, buildPenguin, buildSeal, type FoxPose, type IceModel, type PenguinPose, type SealPose, type WhalePose } from './models'
 import { FOXES, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, planIce, type IcePlan, type IceWorld } from './plan'
 import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, newWhalePose, penguinAt, sealAt, type IceBody } from './pose'
@@ -60,6 +61,8 @@ export interface IceFaunaHandle {
   dispose(): void
   /** The plan as it stands, for tools, the lab and tests. */
   plan(): IcePlan
+  /** Where one penguin, seal, fox or narwhal is at room time `t`, for a visit that starts beside it (`meet.ts`). */
+  whereabouts?(animal: string, t: number): Whereabouts | undefined
   /** Triangles in the batched animals at the near, middle and far levels. */
   triangles(): readonly number[]
   /** Every animal as last drawn: name, what it is doing, where, and whether it is shown. For tools and capture scripts. */
@@ -447,6 +450,18 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
   const handle: IceFaunaHandle = {
     update,
     plan: current,
+    // The first of each kind, placed by the same pose functions that draw it, at any room time.
+    whereabouts(animal, t) {
+      const p = current(), body = newBody()
+      if (animal === 'penguin' && p.files[0]) penguinAt(p.files[0], 0, world, t, body, newPenguinPose())
+      else if (animal === 'seal' && p.seals[0]) sealAt(p.seals[0], 0, world, t, body, newSealPose())
+      else if (animal === 'arctic-fox' && p.foxes[0] && p.files[p.foxes[0].file]) foxAt(p.foxes[0], p.files[p.foxes[0].file], 0, world, t, body, newFoxPose())
+      else if (animal === 'narwhal' && pod?.members[0] && leadsNow) narwhalAt(pod, 0, leadsNow, world, data.cell, t, body, newWhalePose())
+      else return undefined
+      if (!Number.isFinite(body.x) || !Number.isFinite(body.y) || !Number.isFinite(body.z)) return undefined
+      // rotation.y turns local +X onto the heading, as for every animal here.
+      return { x: body.x, y: body.y, z: body.z, hx: Math.cos(body.yaw), hz: -Math.sin(body.yaw), afloat: animal === 'narwhal' }
+    },
     triangles: () => smoothBatch.triangles.map((t, i) => t + furBatch.triangles[i]),
     animals: () => [...penguins.flat(), ...crossers.flat(), ...narwhals, ...seals, ...foxes].map(a => ({ name: a.root.name, act: a.body.act, x: a.x, y: a.body.y, z: a.z, shown: a.root.visible })),
     dispose(): void {
