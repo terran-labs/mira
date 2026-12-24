@@ -175,7 +175,9 @@ export class HostBanter implements System {
     // People's lines reach the director; it decides whether the bots answer or act.
     this.unsubscribe = net.chat.onHear((line) => {
       if (line.bot || line.system || !this.syncHost()) return
-      if (this.play?.hear(line.from, line.text) || this.solarCampfire?.hear(line.from, line.text)) return
+      // A stop during a rescue ends it; a play with the same person hears it as well.
+      const rescued = this.rescue?.hear(line.from, line.text) ?? false
+      if (this.play?.hear(line.from, line.text) || rescued || this.solarCampfire?.hear(line.from, line.text)) return
       if (this.director && this.botViews.length) this.director.hear(line.from, line.text)
       else if (!this.director || [...net.players.values()].some(p => p.bot)) {
         (this.waiting ??= new WeakSet()).add(line)
@@ -271,7 +273,7 @@ export class HostBanter implements System {
         say: (bot, text, exempt) => this.director?.announce(bot, text, exempt) ?? false,
         distance: (a, b) => { const p = a.body.translation(), q = b.body.translation(), w = this.terrain.wrapSize; if (w) return wrapDistance(p.x, p.z, q.x, q.z, w); const dx = p.x - q.x, dz = p.z - q.z; return Math.sqrt(dx * dx + dz * dz) },
       }, `${this.net.id}:${Date.now()}`)
-      net.onBotUnhooked = (by, bot) => { this.play?.unhooked(by, bot); this.solarCampfire?.unhooked(by, bot) }
+      net.onBotUnhooked = (by, bot) => { this.rescue?.unhooked(by, bot); this.play?.unhooked(by, bot); this.solarCampfire?.unhooked(by, bot) }
     }
     this.play.update()
     const humans = this.humanVehicles
@@ -549,7 +551,7 @@ export class HostBanter implements System {
       allows: (what: 'follow' | 'drive') => canDrive.value && topThrottle.value > 0 && (what === 'drive' || followYou.value > 0),
       tagOn: () => this.net.mode === MODE_TAG,
       direct: (bot: number, d: Directive | null) => this.direct(bot, d),
-      helpPlayer: (player: number) => this.rescue?.helpPlayer(player) ?? false,
+      helpPlayer: (player: number, asked?: boolean) => this.rescue?.helpPlayer(player, asked) ?? false,
     }
   }
 

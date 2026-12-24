@@ -8,6 +8,7 @@
 export const RESCUE_ESSENTIAL: ReadonlySet<string> = new Set([
   'stuck.call', 'rescue.start', 'rescue.handoff', 'rescue.player.ask', 'rescue.player.hooked', 'rescue.player.drive',
   'rescue.success.thanks', 'rescue.success.ingrate', 'rescue.selffree', 'rescue.calloff', 'rescue.giveup', 'rescue.giveup.tried', 'rescue.player.thanks',
+  'rescue.player.calloff', 'rescue.player.dismissed',
 ])
 
 /** Seconds between colour lines (anything not essential) within one rescue. */

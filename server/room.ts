@@ -2217,7 +2217,7 @@ export class Room {
    */
   private onCord(peer: Peer, player: Player, raw: unknown): void {
     if (!this.paramBool(bungeeAllowed.def)) return
-    const cord = cleanCord(raw)
+    const cord = cleanCord(raw, player.info.bot === true)
     if (!cord) return
     const st = player.lastState
     const reach = this.paramNumber(bungeeLength.def) * this.paramNumber(bungeeSnap.def) + 10
@@ -3612,8 +3612,8 @@ function isWorldVec3(v: unknown): v is [number, number, number] {
   return isVec3(v) && Math.abs(v[0]) <= MAX_WORLD_COORD && Math.abs(v[1]) <= MAX_WORLD_COORD && Math.abs(v[2]) <= MAX_WORLD_COORD
 }
 
-/** A well formed cord message, rebuilt from only the fields it should have; null otherwise. */
-function cleanCord(c: unknown): CordWire | null {
+/** A well formed cord message, rebuilt from only the fields it should have; null otherwise. Only a bot's cord may right a vehicle. */
+function cleanCord(c: unknown, bot: boolean): CordWire | null {
   if (!c || typeof c !== 'object') return null
   const o = c as Record<string, unknown>
   const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
@@ -3630,6 +3630,7 @@ function cleanCord(c: unknown): CordWire | null {
         to: o.to,
         ...(o.e === 'nose' ? { e: 'nose' as const } : {}),
         ...(o.oe === 'nose' ? { oe: 'nose' as const } : {}),
+        ...(bot && o.up === 1 ? { up: 1 as const } : {}),
         r: o.r,
       }
     }

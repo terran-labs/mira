@@ -12,9 +12,9 @@
  *   wedged, high-centred, stuck  back out along the way it came in (`entry`)
  *   bogged in lava or water      towards the nearest dry ground (`shore`)
  *   flipped                      across its roll axis, a little uphill, so the line rolls it over
- * Flipped is the hard case: the grapple pulls at the body's centre, which slides a vehicle but
- * cannot turn it. While the cord is tight on an upside-down vehicle, this adds the turning
- * effect the same pull would have if the hook sat on its roof (see `rightingTorque`).
+ * Flipped is the hard case: the grapple pulls low on the body, which slides a vehicle but cannot
+ * turn it. The cord of a flipped rescue carries the turning effect the same pull would have if
+ * the hook sat on its roof, applied by whichever client owns the stuck vehicle (Bungee.rightFar).
  */
 import { Vector3 } from 'three/webgpu'
 import { wrapDelta } from '../../../shared/wrap'
@@ -78,7 +78,7 @@ const EASE_S = 1
 const MIN_SPAN = 9
 /** Never stand closer than this to see over a lip: nearer, the pull drags the rescuer in too. */
 const SIGHT_MIN = 7
-/** The roof hitch a hook would grip, metres above the centre, for the righting effect. */
+/** The roof the hook is aimed to see, metres above the centre. */
 const HITCH_UP = 0.9
 const CHOOSE_REACHES = [10, 16, 24] as const
 const RING8_COS = Float64Array.from({ length: 8 }, (_, k) => Math.cos(k * (Math.PI * 0.25)))
@@ -103,7 +103,6 @@ export class TowRescue {
   private readonly candPt: NavPoint = { x: 0, z: 0 }
   private readonly bestPt: NavPoint = { x: 0, z: 0 }
   private readonly routePt: NavPoint = { x: 0, z: 0 }
-  private readonly torqueOut = { x: 0, y: 0, z: 0 }
   private freedFor = 0
   private checkAt = 0
   private checkAlong = 0
@@ -263,13 +262,13 @@ export class TowRescue {
         a.x = here.x + this.deltaX(here.x, a.x); a.z = here.z + this.deltaZ(here.z, a.z)
         if (this.rescuer.kind === 'hovercraft') this.drive(input, dt, a.x + this.pull.x * 40, a.z + this.pull.z * 40, 24, undefined, true)
         else this.drive(input, dt, a.x + this.pull.x * 30, a.z + this.pull.z * 30, 6)
-        if (this.options.kind === 'flipped') this.rightingTorque(dt)
         if (this.free(dt)) { this.gear.release(this.stuck); return this.set('ease') }
         // Keep pulling while it is coming: every few seconds of real progress along the pull
         // line buys another pull, up to a ceiling. A slow drag out of deep water is not a failure.
+        // Sliding an overturned vehicle along on its roof is: only turning it over counts there.
         const along = this.deltaX(this.start.x, s.x) * this.pull.x + this.deltaZ(this.start.z, s.z) * this.pull.z
         if (this.inPhase - this.checkAt > PROGRESS_S) {
-          if (along - this.checkAlong > PROGRESS_M && this.inPhase < PULL_MAX_S) this.pullUntil = this.inPhase + PULL_S
+          if (this.options.kind !== 'flipped' && along - this.checkAlong > PROGRESS_M && this.inPhase < PULL_MAX_S) this.pullUntil = this.inPhase + PULL_S
           this.checkAt = this.inPhase; this.checkAlong = along
         }
         if (this.options.partnerComing?.() && this.inPhase < PULL_MAX_S) this.pullUntil = Math.max(this.pullUntil, this.inPhase + 1)
@@ -422,35 +421,6 @@ export class TowRescue {
     this.pull = { x: this.pull.x * c - this.pull.z * s, z: this.pull.x * s + this.pull.z * c }
     this.anchorDistance = this.inSight(this.anchorDistance)
     return this.set('approach')
-  }
-
-  /**
-   * The pull of a hook on the upper side of a capsized hull, not the centre: torque = hitch
-   * offset x pull. Only the turning part is added; the cord's own pull at the centre is already
-   * applied by the grapple. Applied by whoever owns the stuck vehicle's body (the host, for a
-   * bot), and stops once upright (`uy >= 0.75`) so the vehicle settles onto its wheels.
-   */
-  private rightingTorque(dt: number): void {
-    if (!(dt > 0) || !Number.isFinite(dt)) return
-    const q = this.stuck.body.rotation()
-    const uy = 1 - 2 * (q.x * q.x + q.z * q.z)
-    if (uy >= 0.75) return
-    const s = this.stuck.body.translation(), r = this.rescuer.body.translation()
-    let dx = this.deltaX(s.x, r.x), dy = r.y - s.y, dz = this.deltaZ(s.z, r.z)
-    const lenSq = dx * dx + dy * dy + dz * dz
-    if (!Number.isFinite(lenSq) || lenSq <= 0) return
-    const invLen = 1 / Math.sqrt(lenSq)
-    dx *= invLen; dy *= invLen; dz *= invLen
-    // Roughly the grapple's own pull on this body: two g, shared with the rescuer.
-    // Hitch offset sits at the top of the capsized hull (+Y world, opposite ground contact) so
-    // torque = (0, HITCH_UP, 0) x d rolls the top toward the rescuer with ground friction.
-    const forceDt = this.stuck.body.mass() * 19.62 * dt
-    if (!Number.isFinite(forceDt)) return
-    const imp = this.torqueOut
-    imp.x = HITCH_UP * dz * forceDt
-    imp.y = 0
-    imp.z = -HITCH_UP * dx * forceDt
-    this.stuck.body.applyTorqueImpulse(imp, true)
   }
 
   private drive(input: InputState, dt: number, x: number, z: number, speed: number, stopWithin?: number, noReverse?: boolean): void {

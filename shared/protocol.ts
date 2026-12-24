@@ -481,7 +481,9 @@ export type CordWire =
   // oe: 'nose' when leaving the puller's front grapple point (#657); absent, its rear tow receiver.
   // sh, sn: tied to a moving creature (a whale shark, #717): its key and the hook point in its own
   // frame. `at` is then where that point was as sent, so the room checks reach as for the ground.
-  | { s: 'on'; to?: number; e?: 'nose'; oe?: 'nose'; at?: [number, number, number]; n?: [number, number, number]; sh?: number; sn?: [number, number, number]; r: number }
+  // up: a bot's rescue of an overturned vehicle (#969): the pull also turns `to` onto its wheels.
+  // Kept by the room only on a bot's cord to a vehicle, and applied by `to`'s own client.
+  | { s: 'on'; to?: number; e?: 'nose'; oe?: 'nose'; at?: [number, number, number]; n?: [number, number, number]; sh?: number; sn?: [number, number, number]; up?: 1; r: number }
   | { s: 'off' }
 
 /**

@@ -39,6 +39,7 @@ import type { Navigator } from '../pilot/types'
 import { VOICES, voiceFor } from '../banter/voices'
 import { bungeeAllowed, bungeeVehicles } from '../../gear/bungee/params'
 import { TowRescue, type StuckKind, type TowGear, type TowPhase } from './TowRescue'
+import { isCallOff } from '../play/consent'
 import { MAX_RESCUERS, MishapSchedule, botMishaps, chooseRescuers, pullDirection, rescueAfter, rescuePatience, stuckKind, torn, type Candidate } from './rules'
 
 const DECIDE = 0.5
@@ -56,6 +57,11 @@ const WAITING_S = 35
 const PERSON_WAIT_S = 45
 /** A person within this many metres can be asked for a hand. */
 const ASK_RANGE = 70
+/**
+ * Pulls that did not turn an overturned person over before the bots stop trying: two rescuers'
+ * worth. A person can press Flip upright; being dragged about on their roof is no help.
+ */
+const PERSON_FLIP_PULLS = 6
 /** Ask any one person for a hand at most this often, seconds, so it is never a nag. */
 const ASK_PERSON_S = 300
 /**
@@ -98,6 +104,8 @@ export type RescueEvent =
   | { kind: 'freed'; stuck: number; by: number[]; players: number[]; count: number }
   | { kind: 'giveup'; stuck: number }
   | { kind: 'calloff'; bot: number; stuck: number }
+  /** The person being rescued said stop, or broke the cord: everyone lets go. */
+  | { kind: 'dismissed'; bot: number; stuck: number }
   | { kind: 'player.came'; player: number; stuck: number }
   | { kind: 'player.ask'; player: number; stuck: number }
   | { kind: 'player.hooked'; player: number; stuck: number }
@@ -167,6 +175,8 @@ export class HostRescue {
   private readonly count = new Map<number, number>()
   /** Seconds each rescuer has itself been bogged or upside down. */
   private readonly troubleOf = new Map<number, number>()
+  /** People who called the bots off: nobody comes for them again until they ask for help. */
+  private readonly dismissed = new Set<number>()
   /** When each person was last asked for a hand. */
   private readonly askedAt = new Map<number, number>()
   /**
@@ -221,8 +231,13 @@ export class HostRescue {
     this.misbehave()
   }
 
-  /** A player's vehicle is stuck: send rescuers, if anyone can. True if someone goes. */
-  helpPlayer(player: number): boolean {
+  /**
+   * A player's vehicle is stuck: send rescuers, if anyone can. True if someone goes. `asked`:
+   * they asked for it themselves. A person who called the bots off gets no help they did not ask for.
+   */
+  helpPlayer(player: number, asked = true): boolean {
+    if (asked) this.dismissed.delete(player)
+    else if (this.dismissed.has(player)) return false
     if (!botRescue.value || !bungeeAllowed.value || this.rescues.has(player)) return this.rescues.has(player)
     const v = this.net.vehicleOf(player)
     if (!v || !v.body.isValid()) return false
@@ -235,6 +250,26 @@ export class HostRescue {
     this.rescues.set(player, r)
     this.recruit(r)
     if (!r.rescuers.size) { this.rescues.delete(player); return false }
+    return true
+  }
+
+  /** A person's chat line: asked to stop, everyone rescuing them lets go for good. True when it did. */
+  hear(person: number, text: string): boolean {
+    return this.rescues.get(person)?.person === true && isCallOff(text) && this.dismiss(person)
+  }
+
+  /** Person `person` broke free of bot `bot`'s cord themselves: the same as saying stop. */
+  unhooked(person: number, bot: number): void {
+    if (this.rescues.get(person)?.rescuers.has(bot)) this.dismiss(person, bot)
+  }
+
+  private dismiss(person: number, bot?: number): boolean {
+    const r = this.rescues.get(person)
+    if (!r?.person) return false
+    this.dismissed.add(person)
+    const speaker = bot ?? r.rescuers.keys().next().value
+    this.end(r)
+    if (speaker !== undefined) this.onEvent({ kind: 'dismissed', bot: speaker, stuck: person })
     return true
   }
 
@@ -390,11 +425,12 @@ export class HostRescue {
     const elapsed = this.time - r.since
     // Did it get out on its own (or did someone else's pull do it)?
     if (!r.person && !r.rescuers.size && !stuckKind(brain?.trouble ?? ZERO_TROUBLE)) { this.finish(r, true); return }
-    // Progress: the stuck vehicle got farther from where it was stuck than ever before.
+    // Progress: the stuck vehicle got farther from where it was stuck than ever before. Not for an
+    // overturned one: sliding along on its roof is no nearer to being the right way up.
     const s = stuckVehicle.body.translation()
     const mdx = this.deltaX(r.from.x, s.x), mdz = this.deltaZ(r.from.z, s.z)
     const moved = Math.sqrt(mdx * mdx + mdz * mdz)
-    if (moved > r.best + PROGRESS_M) { r.best = moved; r.progressAt = this.time }
+    if (r.kind !== 'flipped' && moved > r.best + PROGRESS_M) { r.best = moved; r.progressAt = this.time }
     // Out, judged here when no bot's tow is judging it (a person pulled it, or it crawled out
     // or self-righted while rescuers were on their way or resting): upright, out of the liquid, off the spot.
     let judging = false
@@ -408,9 +444,11 @@ export class HostRescue {
       r.freeFor = upY > 0.75 && !wet && (r.kind === 'flipped' || moved > 3.5) ? r.freeFor + DECIDE : 0
       if (r.freeFor >= 1) { this.finish(r, true); return }
     }
-    // The backstop: minutes of real attempts and no progress at all.
+    // The backstop: minutes of real attempts and no progress at all, or a person still on their
+    // roof after a fair number of pulls.
     const patience = rescuePatience.value
-    if (patience > 0 && this.time - r.progressAt > patience * 60 && r.attempts > 0) {
+    const spent = r.person && r.kind === 'flipped' && r.attempts >= PERSON_FLIP_PULLS
+    if (spent || (patience > 0 && this.time - r.progressAt > patience * 60 && r.attempts > 0)) {
       const caller = r.rescuers.keys().next().value
       if (caller !== undefined) this.onEvent({ kind: 'calloff', bot: caller, stuck: r.stuck })
       this.stats.calledOff++
@@ -558,7 +596,7 @@ export class HostRescue {
     // later rescuers turn further round, a new idea each time.
     const k = r.rescuers.size + r.attempts
     if (k) { const a = (k % 2 ? 1 : -1) * 0.52 * Math.ceil(k / 2), c = Math.cos(a), sn = Math.sin(a); pull = { x: pull.x * c - pull.z * sn, z: pull.x * sn + pull.z * c } }
-    const gear = this.gearFor(id, v)
+    const gear = this.gearFor(id, v, r.kind === 'flipped')
     const tow = new TowRescue(v, stuckVehicle, this.terrain, gear, pilot, {
       kind: r.kind, pull, navigator: this.navigator ?? undefined,
       partnerComing: () => { for (const o of r.rescuers.values()) if (o !== tow && !o.finished && o.phase !== 'tow') return true; return false },
@@ -611,11 +649,14 @@ export class HostRescue {
     return this.gearFor(id, v)
   }
 
-  /** The grapple through the bots' gear hooks: the same gear, limits and network as a player's. */
-  private gearFor(id: number, v: Vehicle): TowGear {
+  /**
+   * The grapple through the bots' gear hooks: the same gear, limits and network as a player's.
+   * `righting`: the pull also turns an overturned vehicle onto its wheels, wherever it is simulated.
+   */
+  private gearFor(id: number, v: Vehicle, righting = false): TowGear {
     const hooks = this.net.botGearHooks
     const act = (target: Vehicle, phase: 'press' | 'hold' | 'release', reel = true, slack = false) =>
-      hooks.act(v, { gear: 'bungee', target, phase, aimUp: botGrappleAimUp(target), reel, slack })
+      hooks.act(v, { gear: 'bungee', target, phase, aimUp: botGrappleAimUp(target), reel, slack, righting })
     return {
       fire: (t) => act(t, 'press'),
       reel: (t) => act(t, 'hold'),

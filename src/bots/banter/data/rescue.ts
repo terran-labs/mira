@@ -944,6 +944,26 @@ export const RESCUE: Pools = {
       "That is the {count} rescue! I am learning so much! Mostly by watching!",
     ],
   },
+  // Said to a person the bots could not turn over: they stop pulling, and Flip upright is theirs to press.
+  'rescue.player.calloff': {
+    any: [
+      "I cannot turn you over, {player}. Try Flip upright. It is better at this than I am.",
+      "That is every angle I know, {player}. Letting go. Flip upright should do it.",
+      "Letting go, {player}. All I am doing is moving you about. Try Flip upright.",
+    ],
+    clerk: ["Rescue of {player} closed, unresolved. Please apply to Flip upright."],
+    marshal: ["Letting go, {player}. Use Flip upright."],
+  },
+  // The person being rescued said stop, or broke the cord. Said once; the bots stay away until asked.
+  'rescue.player.dismissed': {
+    any: [
+      "Letting go, {player}. Say help if you want us back.",
+      "Okay, {player}. Cord is off. Shout help and we will come.",
+      "Understood, {player}. Hands off. Say help any time.",
+    ],
+    clerk: ["Rescue withdrawn at the request of {player}. Say help to reopen it."],
+    marshal: ["Letting go. Say help if you need us, {player}."],
+  },
   // Said by a rescuer to a person it has just hooked: what to do, briefly. Shown in chat.
   'rescue.player.drive': {
     any: [

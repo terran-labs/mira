@@ -23,6 +23,8 @@ export interface BotGearAction {
   reel?: boolean
   /** Bungee 'hold' only: true keeps enough slack so the tether exerts zero pull (solar campfire charging). */
   slack?: boolean
+  /** Bungee only: a rescue of an overturned vehicle, whose pull also turns it onto its wheels (Bungee.setRighting). */
+  righting?: boolean
 }
 export interface BotGearHooks {
   available(vehicle: Vehicle): readonly BotGearOption[]

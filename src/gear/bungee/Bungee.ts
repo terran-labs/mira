@@ -186,6 +186,8 @@ interface Cord {
    * cords (always front nose), a towing Jet (centre of mass), and a Zorbed puller (outer shell).
    */
   fromEnd: 'hitch' | 'nose'
+  /** A bot's rescue of an overturned vehicle (#969): the pull also turns the far vehicle onto its wheels. */
+  righting: boolean
   /** Ground anchor, canonical, and its surface normal. */
   at: THREE.Vector3 | null
   /** Optional springy flora body handle and rest-frame attachment offset when grappled to a plant. */
@@ -293,6 +295,9 @@ export const BUNGEE_MUZZLE_AHEAD = 1.2
 const LIFT = 0.12
 const UP = new THREE.Vector3(0, 1, 0)
 const DOUBLE_TAP = 0.35
+/** The roof hitch a rescue's hook would grip, metres above the centre, and how upright (up.y) counts as righted. */
+const RIGHTING_HITCH_UP = 0.9
+const RIGHTED_UP = 0.75
 const RESEND = 2
 const SEND_GAP = 0.1
 
@@ -398,6 +403,7 @@ export class Bungee implements System {
   private sentAt = -Infinity
   private sentRest = 0
   private keepSlack = false
+  private righting = false
   private readonly unbind: (() => void)[] = []
   /** Reel held from a button (see setReel): -1 reels in, 1 lets out, 0 does neither. */
   reel: -1 | 0 | 1 = 0
@@ -485,6 +491,11 @@ export class Bungee implements System {
   /** Hold attached vehicle cords with gentle positive slack (zero pull, e.g. solar campfire charging). */
   setSlack(on: boolean): void {
     this.keepSlack = on
+  }
+
+  /** The next vehicle this cord catches is an overturned one being rescued: turn it over too (see rightFar). */
+  setRighting(on: boolean): void {
+    this.righting = on
   }
 
   private readonly tuningScratch: CordTuning = { omega: 0, zeta: 0, maxAccel: 0 }
@@ -605,6 +616,7 @@ export class Bungee implements System {
   cancel(): void {
     this.letGo()
     this.keepSlack = false
+    this.righting = false
     this.fireWas = false; this.trigger.clear(); this.waiting = false
     this.lastPress = -Infinity
   }
@@ -622,6 +634,7 @@ export class Bungee implements System {
     this.dropLoose()
     if (had) this.hooks.send?.({ s: 'off' })
     this.keepSlack = false
+    this.righting = false
     this.fireWas = false; this.trigger.clear(); this.waiting = false
     this.lastPress = -Infinity
     this.readyAt = 0
@@ -679,6 +692,7 @@ export class Bungee implements System {
     c.to = wire.to ?? null
     c.toEnd = wire.e === 'nose' ? 'nose' : 'hitch'
     c.fromEnd = wire.to !== undefined ? (wire.oe === 'nose' ? 'nose' : 'hitch') : 'nose'
+    c.righting = wire.to !== undefined && wire.up === 1
     c.at = wire.at ? new THREE.Vector3(...wire.at) : null
     const wasMover = c.mover?.key
     c.mover = wire.to === undefined && wire.sh !== undefined && wire.sn ? { key: wire.sh, local: [wire.sn[0], wire.sn[1], wire.sn[2]] } : undefined
@@ -932,7 +946,7 @@ export class Bungee implements System {
     this.remove(owner)
     const ownerVehicle = this.hooks.vehicleOf(owner)
     const c: Cord = {
-      owner, hook: null, to: null, toEnd: 'hitch', fromEnd: 'hitch', at: null, normal: new THREE.Vector3(0, 1, 0), rest: 0, since: this.game.time,
+      owner, hook: null, to: null, toEnd: 'hitch', fromEnd: 'hitch', righting: false, at: null, normal: new THREE.Vector3(0, 1, 0), rest: 0, since: this.game.time,
       pull: 0, mass: 1, twang: 0, flow: 1, phase: 0, paint: { body: '', accent: '', rgb: [...TAUT_RGB] }, slot: this.look.takeCord(),
       drawn: null, drawnRgb: [...SLACK_RGB],
       maglevA: createZorbMaglevState(),
@@ -1022,6 +1036,7 @@ export class Bungee implements System {
     c.targetTeleportSeq = targetVehicle?.teleportSeq ?? 0
     c.toEnd = targetVehicle ? this.endFacing(targetVehicle, owner) : 'hitch'
     c.fromEnd = targetVehicle ? this.endFacing(owner, targetVehicle) : 'nose'
+    c.righting = targetVehicle !== undefined && this.righting
     c.at = victim === null ? this.canonical3(h.pos) : null
     c.mover = undefined
     c.floraHandle = undefined
@@ -1273,6 +1288,7 @@ export class Bungee implements System {
       if (Number.isFinite(this.impulseScratch.x + this.impulseScratch.y + this.impulseScratch.z + pt.x + pt.y + pt.z)) {
         other.body.applyImpulseAtPoint(this.impulseScratch, pt, true)
       }
+      if (c.righting && !other.zorbed) this.rightFar(other, dir, dt)
     } else if (c.to === null && c.floraHandle !== undefined) {
       // Continuously bend a grappled mushroom or shrub along the cord's tension vector.
       const floraPush = Math.min(4.5, (j / Math.max(10, e.ma)) * 2.4)
@@ -1280,6 +1296,24 @@ export class Bungee implements System {
         c.floraHandle, -dir.x * floraPush, -dir.y * floraPush, -dir.z * floraPush, e.b.y,
       )
     }
+  }
+
+  /**
+   * A rescue's taut cord on an overturned vehicle also turns it over (#969), as a hook on the
+   * upper side of the capsized hull would: torque = hitch offset x pull, the top of the hull
+   * rolling toward the puller. Only the turning part is added; the pull itself is applied above.
+   * It runs here, on whichever client owns the vehicle, because a torque applied to another
+   * client's stand-in is overwritten by that vehicle's next state. It stops once the vehicle is
+   * upright, so it settles onto its wheels. `dir` points from the puller to the vehicle.
+   */
+  private rightFar(vehicle: BungeeVehicle, dir: THREE.Vector3, dt: number): void {
+    const q = vehicle.body.rotation()
+    if (!(1 - 2 * (q.x * q.x + q.z * q.z) < RIGHTED_UP)) return
+    // Roughly the grapple's own pull on this body: two g, shared with the rescuer.
+    const j = RIGHTING_HITCH_UP * massOf(vehicle.body) * 19.62 * dt
+    const imp = this.impulseScratch
+    imp.x = -dir.z * j; imp.y = 0; imp.z = dir.x * j
+    if (Number.isFinite(imp.x + imp.z)) vehicle.body.applyTorqueImpulse(imp, true)
   }
 
   /** Apply smooth maglev leveling + centrifugal turn banking to a Zorbed vehicle on a tether (#515). */
@@ -1368,6 +1402,7 @@ export class Bungee implements System {
           to: c.to,
           ...(c.toEnd === 'nose' ? { e: 'nose' as const } : {}),
           ...(c.fromEnd === 'nose' ? { oe: 'nose' as const } : {}),
+          ...(c.righting ? { up: 1 as const } : {}),
           r: round(c.rest),
         }
       : {

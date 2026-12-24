@@ -108,8 +108,8 @@ export interface BanterHooks {
   allows(what: 'follow' | 'drive'): boolean
   /** True while a game of Tag is on. */
   tagOn?(): boolean
-  /** Ask the rescue system to send a rescuer to a stuck player (stage 3). */
-  helpPlayer?(player: number): boolean
+  /** Ask the rescue system to send a rescuer to a stuck player (stage 3); `asked` false when they did not ask. */
+  helpPlayer?(player: number, asked?: boolean): boolean
 }
 
 /** Timings per chatter level: quiet, normal, chatty. Seconds. */
@@ -585,7 +585,7 @@ export class BanterDirector {
       const o = someone(speaker)
       if (o && e.key === 'player.jump' && this.r() < 0.4) this.speak(o, 'idle.reply', { you: speaker.short })
       if (e.key === 'player.flipped' && player && this.hooks.helpPlayer && this.r() < 0.6) {
-        if (this.hooks.helpPlayer(player.id)) this.speak(speaker, 'req.help.player', { player: name, you: name })
+        if (this.hooks.helpPlayer(player.id, false)) this.speak(speaker, 'req.help.player', { player: name, you: name })
       }
       return true
     }
@@ -1026,9 +1026,18 @@ export class BanterDirector {
         return
       }
       case 'calloff': {
-        const b = bot(e.bot), s = bot(e.stuck)
-        if (b) say(b, 'rescue.calloff', { subj: s?.short ?? 'you', you: s?.short ?? 'you' })
+        const b = bot(e.bot), s = bot(e.stuck), person = this.players.get(e.stuck)
+        if (b && person) say(b, 'rescue.player.calloff', { player: person.name, you: person.name })
+        else if (b) say(b, 'rescue.calloff', { subj: s?.short ?? 'you', you: s?.short ?? 'you' })
         if (s) this.triedFor.add(s.id)
+        return
+      }
+      case 'dismissed': {
+        const b = bot(e.bot), person = this.players.get(e.stuck)
+        this.endRescueLines(e.stuck)
+        // Anything about coming to help that has not been said yet is out of date.
+        for (const o of this.bots.values()) this.dropQueued(o.id)
+        if (b && person) say(b, 'rescue.player.dismissed', { player: person.name, you: person.name })
         return
       }
       case 'player.ask': {

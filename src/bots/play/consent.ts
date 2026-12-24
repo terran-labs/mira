@@ -78,6 +78,21 @@ export function isStopRequest(text: string, inPlayWindow = false): boolean {
   return false
 }
 
+/** "Don't leave me", "don't give up": the opposite of calling a rescue off. */
+const KEEP_GOING = /\b(don'?t|do not|never) (leave|go|give up)\b/
+
+/**
+ * True when someone being rescued calls it off: any plain request to stop ("stop", "let go",
+ * "enough", a bare "no"). Unlike a play, grumbling does not count ("ugh, I am stuck"): being
+ * stuck is what they are unhappy about.
+ */
+export function isCallOff(text: string): boolean {
+  const t = normalize(text)
+  if (!t || KEEP_GOING.test(t)) return false
+  if (BARE_REFUSAL.test(t.replace(/[^a-z' ]/g, '').trim())) return true
+  return IN_WINDOW.test(NOT_A_STOP.test(t) ? t.replace(NOT_A_STOP_GLOBAL, ' ') : t)
+}
+
 /** Asking the bots to play again after a stop: "you can play again", "ok you can grab me", "grab me". */
 const PLAY_AGAIN = /\b(you can (play|grab me|grab|hook me)( with me)?( again)?|ok(ay)? (you can )?grab me|grab me( again)?|play with me( again)?|you can play again|i'?m ok with it|it'?s ok,? (you can )?(play|grab))\b/
 

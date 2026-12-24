@@ -94,6 +94,7 @@ export class BotGear {
     this.aimUp = action.aimUp ?? 0
     this.slack = action.gear === 'bungee' && action.phase !== 'release' && Boolean(action.slack)
     this.bungee.setSlack(this.slack)
+    this.bungee.setRighting(action.gear === 'bungee' && Boolean(action.righting))
     this.aim()
     if (action.phase !== 'release' && !this.shotClearOfWildlife()) {
       this.cancel()
