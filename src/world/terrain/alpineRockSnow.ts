@@ -1,6 +1,6 @@
 /**
  * Snow on Alpine's granite outcroppings and cliff-wall meshes (#807, track 4). Pure TSL math, no
- * texture, used by the Hero Cliff Kit's surface (`heroCliffKit.ts`).
+ * texture, used by the outcrop surface (`pbrOutcropSurface` in `pbrTerrainPacks.ts`).
  *
  * What it replaces: a flat elevation line times `smoothstep(0.54, 0.84, normal.y)`. On meshes
  * whose facets are a few metres across that threshold follows the triangles exactly, so snow

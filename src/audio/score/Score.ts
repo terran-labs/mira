@@ -168,7 +168,8 @@ export function scoreReportLine(score: Score | undefined): string {
   const tier = score.synth.lite ? 'lighter' : 'full'
   const why = score.liteReason
   const underruns = score.underruns === null ? 'underruns not reported' : `${score.underruns} underrun events`
-  return `Music: ${tier} score${why}; ${underruns}`
+  const title = score.worldTitle
+  return `Music: ${tier} score${why}; ${underruns}${title ? `; playing "${title}"` : ''}`
 }
 
 export class Score {
@@ -274,6 +275,22 @@ export class Score {
   get tempo(): number { return this.bpm }
   get mode(): string { return this.composer.mode }
   get soundscape(): SoundscapeProfile | null { return this.activeProfile }
+  /** The title of the world composition now playing (#848), or null in the lobby, on an unthemed world or while inactive. */
+  get worldTitle(): string | null { return this.active ? worldThemeFor(this.activeProfile)?.title ?? null : null }
+  /**
+   * The pitch a horn should sound to be in key (#847): the current chord's root, moved by
+   * octaves into the octave from middle C. Null while no music is playing.
+   */
+  get hornHz(): number | null {
+    if (!this.active) return null
+    let hz = this.synth.root
+    if (!(hz > 0)) return null
+    while (hz < 261.6) hz *= 2
+    while (hz >= 523.3) hz /= 2
+    return hz
+  }
+  /** Whether the current chord is minor: the horn's upper note follows it. */
+  get hornMinor(): boolean { return this.active && this.synth.minor }
   /** The Lab's last phrase boundary reached on the audio clock, excluding lookahead. */
   get worldPhrase(): WorldPhrase | null {
     if (!this.active || this.synth.descending || this.context.state !== 'running') return null
