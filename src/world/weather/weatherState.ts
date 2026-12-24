@@ -39,7 +39,8 @@
  *
  * WHAT A MAP COSTS THE FRAME IT LANDS ON, however slowly it was built: its own upload, the fog map's, and
  * every reader keyed to `revision` doing its work over (cloudStrata.ts columnExtremes reads the whole map).
- * While systems travel that is the price of every showing.
+ * While systems travel that is the price of every showing, so a reader that only needs to bound the columns
+ * reads `weatherMap.moving.columns` instead, once for each `leg` (movingWeather.ts).
  *
  * SYSTEMS TRAVEL with `weather.systemSpeed` over 0 (movingWeather.ts): lows, highs, fronts and storm cells go
  * downwind as a closed form of the clock, and cap cloud, windward banks and rain shadows stay on their land.

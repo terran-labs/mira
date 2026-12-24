@@ -33,7 +33,7 @@ const SLOW_SHOWS = 4
 /** Drying times of rain looked back over, and the most layouts that may take. */
 const LOOK_BACK = 3, SOAK_MOST = 96
 /** Slices a key is made in, at least as many as it takes, and the share of the way by which it is due. */
-const KEY_SLICES = 400, KEY_DUE = 0.8
+const KEY_SLICES = 460, KEY_DUE = 0.8
 /** Cells of the soak worked between two chances to stop. */
 const SOAK_SLICE = 128
 /** A clock this far ahead of what is shown, or behind it, is another moment and not a slow frame (s). */
@@ -62,7 +62,26 @@ const mixBytes = (p: number, q: number, s: number): number => p === q ? p : (
 
 const words = (bytes: Uint8Array) => new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength >> 2)
 
-interface Key { data: Uint8Array; mist: Float32Array | null }
+/**
+ * Which columns of cloud one layout holds, for whoever has to bound them (cloudStrata.ts): the least and most
+ * lift byte over the cells of each pair of kind and moisture bytes, at (kind << 8) | moisture. A pair no cell
+ * holds has least 255 over most 0. Of the map alone: no player's setting is in it.
+ */
+export interface ColumnTable { readonly least: Uint8Array; readonly most: Uint8Array }
+/** Cells read into a table between two chances to stop. */
+const TABLE_SLICE = 1024
+
+function* tableSteps(data: Uint8Array, { least, most }: ColumnTable): Generator<void, void> {
+  least.fill(255); most.fill(0)
+  for (let o = 0; o < data.length; o += 4) {
+    const pair = data[o + 1] << 8 | data[o + 2], lift = data[o + 3]
+    if (lift < least[pair]) least[pair] = lift
+    if (lift > most[pair]) most[pair] = lift
+    if ((o >> 2) % TABLE_SLICE === TABLE_SLICE - 1) yield
+  }
+}
+
+interface Key { data: Uint8Array; columns: ColumnTable; mist: Float32Array | null }
 /** What has to be there before the systems go on from one key to the next. */
 interface Leg { ahead: Key; soak: Uint8Array | null }
 
@@ -73,6 +92,15 @@ export interface MovingWeather {
   /** The mist over the fog's cells, null with none, and how often it has changed. */
   readonly mist: Float32Array | null
   readonly mistRevision: number
+  /**
+   * The columns of the layout behind and the one ahead. Every cell shown lies between the two, so together they
+   * bound all that is shown until `leg` changes, but for the little a mix of two columns can pass them both
+   * (cloudColumns.ts EXTREME_MARGIN holds it). The arrays are used again: read them, and keep `leg` and the
+   * object they came from.
+   */
+  readonly columns: readonly [ColumnTable, ColumnTable]
+  /** Which pair of layouts is in use. It changes on the call that first shows another pair. */
+  readonly leg: number
   /** The ground's memory of rain, 0 to 255 in the first of four bytes. Shares the mist's revision. */
   readonly soak: WeatherMapData
   /**
@@ -105,13 +133,18 @@ export function* movingSteps(layers: WeatherLayers, track: WeatherTrack, feeder:
     layers.compose(iz, ix, ix + 1, carried.x, carried.z, out, o)
     feeder?.cell(out, o, -half + (ix + 0.5) * cell, -half + (iz + 0.5) * cell)
   }
-  function* keySteps(key: number, data: Uint8Array = new Uint8Array(n * n * 4)): Generator<void, Key> {
+  /** One key, into the arrays of a `spare` one nobody reads any more. */
+  function* keySteps(key: number, spare?: Key): Generator<void, Key> {
+    const data = spare?.data ?? new Uint8Array(n * n * 4), columns = spare?.columns ?? { least: new Uint8Array(65536), most: new Uint8Array(65536) }
     const { x: ox, z: oz } = carriedAt(track, size, key)
     for (let z = 0; z < n; z++) {
       layers.compose(z, 0, n, ox, oz, data, z * n * 4)
       if (z % SLICE_ROWS === SLICE_ROWS - 1) yield
     }
-    return { data, mist: feeder ? yield* feeder.map({ data, cells: n, size }) : null }
+    const mist = feeder ? yield* feeder.map({ data, cells: n, size }) : null
+    // Last, when the fog's share is in the bytes.
+    yield* tableSteps(data, columns)
+    return { data, columns, mist }
   }
 
   // The ground's memory of rain.
@@ -140,8 +173,8 @@ export function* movingSteps(layers: WeatherLayers, track: WeatherTrack, feeder:
     for (let i = 0; i < soak.length; i++) { soak[i] = remember(k => past[k - at + back][i], at); if (i % SOAK_SLICE === SOAK_SLICE - 1) yield }
     return soak
   }
-  function* legSteps(leg: number, data?: Uint8Array): Generator<void, Leg> {
-    const ahead = yield* keySteps(leg + 1, data)
+  function* legSteps(leg: number, spare?: Key): Generator<void, Leg> {
+    const ahead = yield* keySteps(leg + 1, spare)
     return { ahead, soak: leg % SOAK_KEYS === 0 ? yield* soakSteps(leg / SOAK_KEYS + 1) : null }
   }
 
@@ -188,6 +221,8 @@ export function* movingSteps(layers: WeatherLayers, track: WeatherTrack, feeder:
     shows: t => Math.abs(t - last) < SHOW_SECONDS,
     get mist() { return mist },
     get mistRevision() { return mistRevision },
+    get columns(): [ColumnTable, ColumnTable] { return [behind.columns, ahead.columns] },
+    get leg() { return leg },
     soak,
     show,
     advance(now, budgetMs, out) {
@@ -198,7 +233,7 @@ export function* movingSteps(layers: WeatherLayers, track: WeatherTrack, feeder:
       if (now > at) at = now - at <= 2 * passed ? now : at + 2 * passed
       while (timeOf(at) >= (leg + 1) * span) {
         if (!made) { at = (leg + 1) * span; break }
-        const spare = behind.data
+        const spare = behind
         behind = ahead; ahead = made.ahead; leg++
         if (made.soak) { soakA = soakB; soakB = made.soak; soakFrom++ }
         made = null; begun = tally.slices; making = legSteps(leg + 1, spare)

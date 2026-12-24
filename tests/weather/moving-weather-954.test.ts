@@ -10,10 +10,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
 import { weatherSynoptic } from '../../shared/previewParams'
+import { EXTREME_MARGIN, columnExtremes } from '../../src/fx/post/cloudColumns'
 import { postCloudFogBridge } from '../../src/fx/post/params'
 import { createFogCloudBridge } from '../../src/world/weather/fogBridge'
 import { type FogMap, buildFogMap } from '../../src/world/weather/fogMap'
-import { type MovingWeather, movingSteps } from '../../src/world/weather/movingWeather'
+import { type ColumnTable, type MovingWeather, movingSteps } from '../../src/world/weather/movingWeather'
 import { weatherSystemSpeed } from '../../src/world/weather/params'
 import { runSteps } from '../../src/world/weather/steps'
 import { placeSystems, sampleSystems } from '../../src/world/weather/synoptic'
@@ -84,6 +85,31 @@ describe('travelling systems', () => {
       worked += did; renewals += Number(renewed)
     }
     expect(worked).toBeGreaterThan(0); expect(renewals).toBeGreaterThan(0)
+  })
+
+  it('hand over tables that bound every column shown, so no cloud is cut off at its base or top', () => {
+    /** The slab of the pairs in these tables, each pair as two cells: its least lift and its most. */
+    const slab = (tables: readonly ColumnTable[], spread: number, weather: number) => {
+      const cells: number[] = []
+      for (const { least, most } of tables) for (let p = 0; p < 65536; p++) if (least[p] <= most[p]) cells.push(0, p >> 8, p & 255, least[p], 0, p >> 8, p & 255, most[p])
+      return columnExtremes(cells, spread, 0.5, weather)
+    }
+    for (const look of [0, 3, 6]) for (const speed of [4, 8]) {
+      const { m, data } = join(T0, look, speed)
+      let leg = -1, legs = 0
+      const bounds: [number, number][] = []
+      for (let t = T0; t < T0 + 24; t += 0.125) {
+        if (m.advance(t, Infinity, data) !== 'shown') continue
+        const sliders = [[1, 1], [0.4, 0.6]] as const
+        if (m.leg !== leg) { leg = m.leg; legs++; sliders.forEach(([spread, weather], i) => { bounds[i] = slab(m.columns, spread, weather) }) }
+        sliders.forEach(([spread, weather], i) => {
+          const [low, high] = columnExtremes(data, spread, 0.5, weather)
+          expect(low + EXTREME_MARGIN, `base, look ${look} at ${speed} m/s`).toBeGreaterThanOrEqual(bounds[i][0])
+          expect(high - EXTREME_MARGIN, `top, look ${look} at ${speed} m/s`).toBeLessThanOrEqual(bounds[i][1])
+        })
+      }
+      expect(legs).toBeGreaterThan(5)
+    }
   })
 
   it('are carried whole, and leave a plume on its peak', () => {
