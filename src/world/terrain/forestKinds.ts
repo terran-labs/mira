@@ -51,7 +51,7 @@ export const GROVE_LEAST_TREES = 14
 export const CLONE_LEAST_STEMS = 14
 export const GROVES_MOST = 3
 /** The fullest site grows into a forest: this nominal radius, reaching about 170 m on ground that suits it. */
-export const FOREST_RADIUS = 150
+export const FOREST_RADIUS = 165
 /** The pad's grove holds at least this many redwoods, young ones filling in where giants are few. */
 export const PAD_GROVE_LEAST_TREES = 40
 /** An old stump at a ring's heart, and the clear ground between it and any trunk: a buggy passes. */
@@ -269,10 +269,10 @@ function surveyForestKinds(data: TerrainData): ForestKinds {
     lowFlat[c] = low * gentle
     even[c] = (1 - smoothstep(0.08, 0.26, slope)) * (1 - rough)
     // Fir and hemlock are the cool wood: full on north faces and up the mountain, thin on low sunny
-    // ground. Level ground keeps two thirds of its wood: the redwoods, parks and clones are new
+    // ground. Level ground keeps three fifths of its wood: the redwoods, parks and clones are new
     // planted ground, and the world's planted share may grow by a tenth and no more.
     const high = smoothstep(0.08, 0.2, e)
-    fir[c] = Math.min(FIR_PULL_MOST, Math.max(0.35, 0.68 + 0.6 * shady + 0.3 * high - 0.4 * sunny * (1 - 0.6 * high)))
+    fir[c] = Math.min(FIR_PULL_MOST, Math.max(0.35, 0.6 + 0.6 * shady + 0.3 * high - 0.4 * sunny * (1 - 0.6 * high)))
     redwood[c] = clamp01(low * gentle * Math.max(wet, 0.7 * valley, 0.45 * hollow) * (0.82 + 0.3 * driftA))
     // Pine wants it dry and bright: a south face, or a rib the wind keeps open.
     const dry = 1 - smoothstep(0.12, 0.5, moist)
