@@ -191,6 +191,8 @@ export class VoiceSession {
     if (generation !== this.generation) { stop(); return false }
     const old = this.stream
     this.stream = next
+    // A mute tapped while the switch was in flight reached only the old track: apply it to this one.
+    track.enabled = !this.current.muted
     this.watch(next)
     for (const t of old?.getTracks() ?? []) t.stop()
     this.stopMeter?.()
