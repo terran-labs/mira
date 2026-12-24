@@ -105,7 +105,7 @@ describe('a muted player\'s horn', () => {
   it('is not played to a player who muted them, and is to one who did not', () => {
     const remoteHorn = vi.fn(), muted = new Set<number>()
     const client = Object.assign(Object.create(NetClient.prototype), {
-      id: 1, chat: { muted }, ctx: { audio: { remoteHorn } },
+      id: 1, players: new Map(), chat: { muted }, ctx: { audio: { remoteHorn } },
       remotes: new Map([[2, { vehicle: { object: { position: { x: 5, y: 0, z: 0 } } } }]]),
     }) as { onMessage(msg: unknown): void }
     client.onMessage({ type: 'horn', from: 2, hz: 392 })
