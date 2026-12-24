@@ -1,5 +1,6 @@
 /**
- * World-scoped Portal settings (#37). Registered with identical defaults on beta and production
+ * Portal settings (#37). `portal.allowed` and `portal.range` are the room's; `gear.gatewayGun` is
+ * each player's own (#1038). Registered with identical defaults on beta and production
  * (#680) and clean non-violence labels (tests/ui/wording.test.ts).
  */
 import { defineParam } from '../../../shared/params'
@@ -26,4 +27,19 @@ export const portalRange = defineParam<number>({
   min: 20,
   max: 400,
   step: 10,
+})
+
+/**
+ * Whether this player's gear offers the gateway gun (#1038). Off by default on the owner's word,
+ * 24 December 2026. Personal on purpose: the room's `portal.allowed` closes every pair and refuses
+ * every placement when it is off, while this one only takes the tool out of this player's hands
+ * and closes the pair they had open. Pairs other players open are still drawn here and still
+ * carry this player. The label uses the word the tool list and the help already use.
+ */
+export const gatewayGunOffered = defineParam<boolean>({
+  id: 'gear.gatewayGun',
+  label: 'Portals in my gear',
+  group: 'Input',
+  scope: 'client',
+  default: false,
 })

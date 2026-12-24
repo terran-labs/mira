@@ -16,7 +16,7 @@ import { initPhysics, RAPIER } from '../../src/core/physics'
 import { onRescue } from '../../src/core/rescueLog'
 import { params } from '../../shared/params'
 import { GEAR_LABELS, GearRack } from '../../src/gear/Gear'
-import { portalAllowed, portalRange } from '../../src/gear/portal/params'
+import { gatewayGunOffered, portalAllowed, portalRange } from '../../src/gear/portal/params'
 import {
   PORTAL_COOLDOWN_S,
   PORTAL_EXIT_SPEED_CAP,
@@ -29,6 +29,7 @@ import {
 } from '../../src/gear/portal/portalMath'
 import { buildPortalGeometry, createPortalMaterial } from '../../src/gear/portal/portalMesh'
 import { PortalGun, type PortalVehicle } from '../../src/gear/portal/PortalGun'
+import { persistGatewayGun } from '../../src/gear/portal/preference'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import type { Terrain } from '../../src/world/Terrain'
 import { GROUP_ALL, GROUP_TERRAIN, groups } from '../../src/core/physics'
@@ -178,6 +179,7 @@ describe('Portal Gun live physics, cooldown, tileshift, shader, and GearRack (#3
   afterEach(() => {
     params.set(portalAllowed.def.id, savedAllowed)
     params.set(portalRange.def.id, savedRange)
+    params.set(gatewayGunOffered.def.id, false)
   })
 
   it('transits a real Buggy across a short (<25 m) portal with zero reportRescue(underground), cooldown anti-ping-pong, tileshift, and pause-freeze safety', async () => {
@@ -321,6 +323,7 @@ describe('Portal Gun live physics, cooldown, tileshift, shader, and GearRack (#3
     const fakeGame = { input: { state: { fire: false }, external: { fire: false }, suspended: false } } as unknown as Game
     const fakeWindow = { addEventListener() {}, removeEventListener() {} } as unknown as Window
     const rack = new GearRack(fakeGame, fakeWindow)
+    params.set(gatewayGunOffered.def.id, true)
     expect(rack.list()).toContain('portal')
     rack.select('portal')
     expect(rack.current).toBe('portal')
@@ -371,6 +374,83 @@ describe('Portal Gun live physics, cooldown, tileshift, shader, and GearRack (#3
     off()
     expect(changes.length).toBe(1)
     expect(rack.current).not.toBe('portal')
+  })
+
+  it('is off by default for this player only: no rack place, digit, step or key, while another player\'s pair still carries them (#1038)', async () => {
+    await initPhysics()
+    expect(gatewayGunOffered.def).toMatchObject({ scope: 'client', default: false })
+    const world = new RAPIER.World({ x: 0, y: 0, z: 0 })
+    const winEvents = new EventTarget()
+    vi.stubGlobal('window', winEvents)
+    const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, 1.2, 2))
+    world.createCollider(RAPIER.ColliderDesc.ball(0.8), body)
+    const vehicle = { body, object: new THREE.Object3D(), bottomOffset: 0.9, teleportPose: vi.fn() }
+    let time = 10, transits = 0
+    const game = {
+      world, scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), canvas: new EventTarget(),
+      input: { state: { fire: false }, external: { fire: false }, suspended: false }, get time() { return time }, invalidatePostHistory() {},
+    } as unknown as Game
+    const rack = new GearRack(game, winEvents as unknown as Window)
+    const sent: unknown[] = []
+    const gun = new PortalGun(game, {
+      self: () => 1, localVehicle: () => vehicle as unknown as PortalVehicle, terrain: () => ({ size: 512, heightAt: () => 0 }) as unknown as Terrain,
+      wrapSize: () => 512, inHand: () => rack.current === 'portal', send: w => sent.push(w), onTransit: () => { transits++ },
+    })
+    const press = (code: string) => winEvents.dispatchEvent(Object.assign(new Event('keydown'), { code, repeat: false }))
+    try {
+      expect(rack.list()).toEqual(['beam', 'red', 'pester', 'bungee', 'yoink'])
+      for (let i = 0; i < 6; i++) { rack.next(); expect(rack.current).not.toBe('portal') }
+      press('Digit5')
+      press('Digit6')
+      expect(rack.current).toBe('yoink')
+      rack.select('portal')
+      expect(rack.current).toBe('beam')
+      const place = vi.spyOn(gun, 'placeFromAim')
+      press('KeyE'); rack.tap(); gun.fixedUpdate(1 / 60)
+      expect(place).not.toHaveBeenCalled()
+
+      gun.applyRemote(2, { slot: 0, p: [0, 2.6, 0], n: [0, 0, 1], up: [0, 1, 0] })
+      gun.applyRemote(2, { slot: 1, p: [40, 2.6, 0], n: [1, 0, 0], up: [0, 1, 0] })
+      expect(gun.activeCount).toBe(2)
+      body.setLinvel({ x: 0, y: 0, z: -18 }, true)
+      gun.fixedUpdate(1 / 60)
+      time += 1 / 60
+      body.setTranslation({ x: 0, y: 1.2, z: -0.2 }, true)
+      gun.fixedUpdate(1 / 60)
+      expect(transits).toBe(1)
+
+      // Putting the tool away closes this player's own pair, for the room too, and nobody else's.
+      params.set(gatewayGunOffered.def.id, true)
+      expect(rack.list()).toContain('portal')
+      expect(gun.placeLocalPose(0, { p: [80, 2.6, 0], n: [0, 0, 1], up: [0, 1, 0] })).toBe(true)
+      params.set(gatewayGunOffered.def.id, false)
+      expect(rack.current).toBe('beam')
+      expect(gun.getPair(1)).toEqual({ a: null, b: null })
+      expect(gun.activeCount).toBe(2)
+      expect(sent).toHaveLength(2)
+      expect(sent.at(-1)).toEqual({ slot: 'clear' })
+    } finally {
+      rack.dispose(); gun.dispose(); world.free(); vi.unstubAllGlobals()
+    }
+  })
+
+  it('remembers the choice on this device, and starts without storage (#1038)', () => {
+    const kept = new Map<string, string>()
+    vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, v) } })
+    try {
+      let stop = persistGatewayGun()
+      expect(gatewayGunOffered.value).toBe(false)
+      params.set(gatewayGunOffered.def.id, true)
+      stop()
+      params.set(gatewayGunOffered.def.id, false)
+      stop = persistGatewayGun()
+      expect(gatewayGunOffered.value).toBe(true)
+      stop()
+      vi.stubGlobal('localStorage', { getItem() { throw new Error('blocked') }, setItem() { throw new Error('blocked') } })
+      stop = persistGatewayGun()
+      expect(() => params.set(gatewayGunOffered.def.id, false)).not.toThrow()
+      stop()
+    } finally { vi.unstubAllGlobals() }
   })
 
   it('places and transits portals inside #705 real-cut caverns without clamping onto the hill roof, handles +/-half wrap seams, and reuses warmed materials', async () => {
@@ -549,6 +629,7 @@ describe('Portal Gun live physics, cooldown, tileshift, shader, and GearRack (#3
       teleportPose: vi.fn(),
     }
 
+    params.set(gatewayGunOffered.def.id, true)
     const rack = new GearRack(game, winEvents as unknown as Window)
     rack.select('portal')
     const gun = new PortalGun(game, {
