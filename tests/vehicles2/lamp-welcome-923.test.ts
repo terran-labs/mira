@@ -3,7 +3,8 @@
  *
  * What must stay true for a player:
  *  - after the sweep a truck's lamps are exactly what they would have been without it, in day,
- *    night, braking and reversing (a lamp left dim, bright or dark is a visible fault);
+ *    night, braking and reversing (a lamp left dim, bright or dark is a visible fault), and a
+ *    lit brake lamp is never dimmed or flashed by it: the brake ends the welcome at once;
  *  - the sweep is light only: it adds no mesh and no material and asks for no material rebuild
  *    (a build in view is a hitch, and fails a release);
  *  - with prefers-reduced-motion, or a length of 0, the lamps are simply on.
@@ -95,9 +96,15 @@ describe('lamp welcome sweep (#923)', () => {
         welcomeLamps(swept, new Promise<void>(resolve => { release = resolve }))
         expect(swept.lampWelcome.active, `${state}: armed`).toBe(true)
         frame()
-        const dark = lampsOf(swept)
-        expect(dark.head.emissive.toArray(), `${state}: dark while arriving`).toEqual([0, 0, 0])
-        expect(dark.tail.emissive.toArray(), `${state}: dark while arriving`).toEqual([0, 0, 0])
+        if (input.brakes) {
+          // The brake lamp always reads true: a held brake ends the welcome and the lamps are normal.
+          expect(swept.lampWelcome.active, `${state}: the brake ends it`).toBe(false)
+          expect(glow(lampsOf(swept)), `${state}: normal under the brake`).toEqual(glow(lampsOf(plain)))
+        } else {
+          const dark = lampsOf(swept)
+          expect(dark.head.emissive.toArray(), `${state}: dark while arriving`).toEqual([0, 0, 0])
+          expect(dark.tail.emissive.toArray(), `${state}: dark while arriving`).toEqual([0, 0, 0])
+        }
         release()
         await Promise.resolve()
         let lit = false
@@ -107,9 +114,10 @@ describe('lamp welcome sweep (#923)', () => {
           const now = glow(lampsOf(swept))
           expect(now.every(Number.isFinite), `${state}: finite at frame ${i}`).toBe(true)
           if (swept.lampWelcome.active && now.some(v => v > 0)) lit = true
+          if (input.brakes) expect(now, `${state}: normal under the brake at frame ${i}`).toEqual(glow(lampsOf(plain)))
           expect(drawn(swept), `${state}: nothing added or rebuilt at frame ${i}`).toEqual(before)
         }
-        expect(lit, `${state}: the sweep lit a lamp while it played`).toBe(true)
+        expect(lit, `${state}: the sweep plays unless the brake is held`).toBe(!input.brakes)
         expect(swept.lampWelcome.active, `${state}: over`).toBe(false)
         expect(glow(lampsOf(swept)), `${state}: the normal state after the sweep`).toEqual(glow(lampsOf(plain)))
 

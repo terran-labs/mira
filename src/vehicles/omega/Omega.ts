@@ -1312,6 +1312,8 @@ export class Omega extends Vehicle {
     const brakes = this.input.brakes, headOn = !this.zorbed, night = headlightLevel(this.game.scene), drl = headlightDrl.value
     const headLevel = sampleBodyHeadlight(this.object, dt) ?? night
     // The welcome sweep writes every frame while it plays, and once more, plainly, as it ends.
+    // A lit brake lamp ends it at once: the brake, and anything that flashes it, always reads true.
+    if (brakes) this.lampWelcome.cancel()
     const welcome = this.lampWelcome.step(dt)
     if (welcome || brakes !== this.lastBrakes || headOn !== this.lastHeadOn || headLevel !== this.lastHeadLevel || night !== this.lastNight || drl !== this.lastHeadDrl) {
       this.lastBrakes = brakes; this.lastHeadOn = headOn; this.lastHeadLevel = headLevel; this.lastNight = night; this.lastHeadDrl = drl
