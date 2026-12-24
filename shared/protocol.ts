@@ -306,7 +306,8 @@ export interface PlayerInfo {
   /**
    * "Bots may play with me" (the person's own setting): false asks the host's bots never to
    * grab them for fun. Absent means yes, which is what an older client that never sends it gets;
-   * the stop words in chat still work for everyone.
+   * the stop words in chat still work for everyone. It never means the person is away or in the
+   * lobby: the room reads presence from `race-ready` and from states (#944).
    */
   play?: boolean
   /**
@@ -675,7 +676,13 @@ export type ClientMessage =
    * to a room whose welcome says `chargeAim`: an older room counts the type as malformed.
    */
   | { type: 'charge'; c: number; bot?: number }
-  /** A human announces their own driving state; lobby spectators default to ineligible. */
+  /**
+   * A human announces their own driving state; lobby spectators default to ineligible for races.
+   * This is also the room's only word on presence in play (#944): after `driving: false` the
+   * sender cannot hold the hill, keep "it" or be preferred as host until it says true again.
+   * A client that never sends it counts as playing. Not to be confused with `PlayerInfo.play`,
+   * the bots preference, which says nothing about presence.
+   */
   | { type: 'race-ready'; driving: boolean }
   | { type: 'race'; race: RaceUpdate }
   /** A participant withdraws themselves, never another vehicle. */

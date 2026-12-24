@@ -1694,7 +1694,33 @@ describe('Tag and KotH away/leave reassignment edge cases', () => {
     expect(b.peer.last('game')).toMatchObject({ event: 'leave', game: { it: b.id } })
   })
 
-  it('excludes lobby spectators (play=false) from holding the KotH hill immediately', () => {
+  // #944: "Bots may play with me: no" is a preference about bots. It never makes a player away.
+  it('a player who said no to bots still holds the hill and keeps the room and its world alive', () => {
+    const a = join('Shy', { 'game.mode': 1 }, { play: false })
+    send(a.peer, { type: 'param', id: 'sun.timeOfDay', value: 23 })
+    send(a.peer, { type: 'zone', zone: { x: 0, z: 0, inner: 0, outer: 20, yMin: -10, yMax: 20 } })
+    for (let i = 0; i < 3; i++) { clock += 1000; room.receive(a.peer, here()) }
+    expect(a.peer.last('game')?.game.koth.holder).toBe(a.id)
+    // Alone and driving for longer than the idle limit: the world is never reset under them.
+    for (let i = 0; i < 400; i++) { clock += 1000; room.receive(a.peer, here()) }
+    expect(a.peer.all('reset')).toEqual([])
+    expect(room.snapshot().params['sun.timeOfDay']).toBe(23)
+  })
+
+  it('a player who says no to bots while "it" in Tag keeps "it"', () => {
+    const a = join('Shy', { 'game.mode': 0 }, { play: false })
+    const b = join('B')
+    // Well past IT_ABSENT_MS (8 s), both driving: nothing takes "it" from its first holder.
+    for (let s = 0; s < 30; s++) {
+      clock += 1000
+      room.receive(a.peer, here())
+      room.receive(b.peer, here())
+    }
+    expect(b.peer.all('game').filter((m) => m.event === 'leave')).toEqual([])
+    expect(join('Probe').peer.last('welcome')!.game.it).toBe(a.id)
+  })
+
+  it('excludes a player in the lobby (race-ready, not driving) from holding the KotH hill immediately', () => {
     const a = join('LobbyHill', { 'game.mode': 1 })
     send(a.peer, { type: 'zone', zone: { x: 0, z: 0, inner: 0, outer: 20, yMin: -10, yMax: 20 } })
     clock += 1000
@@ -1703,10 +1729,15 @@ describe('Tag and KotH away/leave reassignment edge cases', () => {
     room.receive(a.peer, here())
     expect(a.peer.last('game')?.game.koth.holder).toBe(a.id)
 
-    // Player switches to lobby (play=false): next tick must clear hill holder without waiting for state expiry.
-    send(a.peer, { type: 'profile', kind: 'buggy', colors: ['#ff0000', '#00ff00'], name: 'LobbyHill', play: false })
+    // Exit world opens the lobby over a running game: the client says it is not driving, and the
+    // next tick must clear the hill holder without waiting for state expiry.
+    send(a.peer, { type: 'race-ready', driving: false })
     clock += 500
     room.tick()
     expect(a.peer.last('game')?.game.koth.holder).toBe(0)
+    // Back in the world, the hill is theirs to take again.
+    send(a.peer, { type: 'race-ready', driving: true })
+    for (let i = 0; i < 2; i++) { clock += 1000; room.receive(a.peer, here()) }
+    expect(a.peer.last('game')?.game.koth.holder).toBe(a.id)
   })
 })

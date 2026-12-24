@@ -219,6 +219,13 @@ interface Player {
   shareLocation?: boolean
   /** Explicit local driving state, independent of hidden-tab heartbeats. */
   raceDriving: boolean
+  /**
+   * The client said it is not driving (race-ready, driving false): the person is in the lobby
+   * with the world still running behind it. Such a player cannot hold the hill, keep "it" or be
+   * preferred as host (#944). False until told, so a client that never says counts as playing.
+   * This is presence in play and nothing else: `info.play` is the bots preference, a separate fact.
+   */
+  inLobby: boolean
   /** Launch analytics: this player's session (server/analytics.ts), or null for none. */
   session?: SessionRecord | null
   /** Bumped when the session's pause or vehicle changes, for a transport keeping a copy. */
@@ -739,6 +746,7 @@ export class Room {
       case 'race-ready':
         if (typeof msg.driving === 'boolean') {
           player.raceDriving = msg.driving
+          player.inLobby = !msg.driving
           if (!msg.driving) this.withdrawRace(player.info.id)
         }
         break
@@ -2102,7 +2110,7 @@ export class Room {
       const st = p.lastState
       const fresh = now - p.lastStateAt <= (p.info.bot ? BOT_EXPIRY_MS : HILL_FRESH_MS)
       const counts = !p.info.bot || (st !== null && Math.hypot(...st.v) > BOT_CONTEST_SPEED)
-      if (!p.heldUntil && p.info.play !== false && st && fresh && !st.paused && !k.out[p.info.id] && inZone(zone, st.p, this.wrapSize()) && counts) inside.push(p)
+      if (!p.heldUntil && !p.inLobby && st && fresh && !st.paused && !k.out[p.info.id] && inZone(zone, st.p, this.wrapSize()) && counts) inside.push(p)
     }
     const holder = inside.length === 1 && !inside[0].info.bot ? inside[0].info.id : 0
     const contested = inside.length >= 2
@@ -2990,7 +2998,7 @@ export class Room {
     const now = this.now()
     return {
       info, lastState: null, lastStateAt: 0, lastHeardAt: now, fast: 0, fastAt: 0, shoved: new Map(), cordOn: false, cordTo: null, carry: null, yoinkAt: -Infinity, portals: [null, null], lastPortalAt: -Infinity, gusted: new Map(), token: null, page: null, heldUntil: 0, lastFireAt: -Infinity, lastRedAt: -Infinity, pesters: new Map(), pesterTargets: new Map(), lastPesterAt: -Infinity, shots: new Map(), reds: new Map(), lastTag: now,
-      windowStart: now, stateCount: 0, jsonCount: 0, joinedAt: now, raceDriving: false, chat: null, voiceChannel: DEFAULT_VOICE_CHANNEL, voiceBudget: null,
+      windowStart: now, stateCount: 0, jsonCount: 0, joinedAt: now, raceDriving: false, inLobby: false, chat: null, voiceChannel: DEFAULT_VOICE_CHANNEL, voiceBudget: null,
     }
   }
 
@@ -2999,24 +3007,34 @@ export class Room {
   // -------------------------------------------------------------------------------------
 
   private nextHost(now: number): Player | undefined {
-    for (const p of this.players.values()) if (this.isActive(p, now)) return p
-    for (const p of this.players.values()) if (!p.heldUntil && p.info.play !== false) return p
+    for (const p of this.players.values()) if (this.inPlay(p, now)) return p
+    for (const p of this.players.values()) if (!p.heldUntil && !p.inLobby) return p
     for (const p of this.players.values()) if (!p.heldUntil) return p
     return this.players.values().next().value as Player | undefined
   }
 
   private nextItHolder(now: number): number {
-    for (const p of this.players.values()) if (this.isActive(p, now)) return p.info.id
-    for (const p of this.players.values()) if (!p.heldUntil && p.info.play !== false) return p.info.id
+    for (const p of this.players.values()) if (this.inPlay(p, now)) return p.info.id
+    for (const p of this.players.values()) if (!p.heldUntil && !p.inLobby) return p.info.id
     const first = this.players.values().next().value as Player | undefined
     return first ? first.info.id : 0
   }
 
+  /**
+   * Connected, not paused and heard from lately. This is what keeps a room's world alive
+   * (tickIdle): a person in the lobby of a running world still counts, and so does one who
+   * told the bots to leave them alone (#944: `info.play` is never read as absence).
+   */
   private isActive(p: Player, now: number): boolean {
-    if (p.heldUntil || p.info.play === false) return false
+    if (p.heldUntil) return false
     if (p.lastState?.paused) return false
     if (now - p.joinedAt < JOIN_GRACE_MS) return true
     return Boolean(p.lastState && now - p.lastStateAt < ACTIVE_STATE_MS)
+  }
+
+  /** Active and driving, not in the lobby: who may keep "it" and is preferred as host. */
+  private inPlay(p: Player, now: number): boolean {
+    return !p.inLobby && this.isActive(p, now)
   }
 
   private anyActive(now: number): boolean {
@@ -3128,7 +3146,7 @@ export class Room {
     if (now - since <= (st.paused && st.userPaused ? HOST_USER_PAUSE_MS : HOST_AWAY_MS)) return
     let next: Player | undefined
     for (const p of this.players.values()) {
-      if (p === host || p.heldUntil || p.info.bot || p.info.play === false) continue
+      if (p === host || p.heldUntil || p.info.bot || p.inLobby) continue
       if (p.lastState && !p.lastState.paused && now - p.lastStateAt <= RESPONDING_MS) { next = p; break }
     }
     if (!next) return
@@ -3157,7 +3175,7 @@ export class Room {
       if (nextIt) this.setIt(nextIt, 'leave')
       return
     }
-    if (holder.info.bot || this.isActive(holder, now)) {
+    if (holder.info.bot || this.inPlay(holder, now)) {
       this.itAwaySince = 0
       return
     }
@@ -3165,7 +3183,7 @@ export class Room {
     if (now - this.itAwaySince < IT_ABSENT_MS) return
     // Players are kept in join order: the longest present active player takes over.
     for (const p of this.players.values()) {
-      if (p === holder || !this.isActive(p, now)) continue
+      if (p === holder || !this.inPlay(p, now)) continue
       this.itAwaySince = 0
       p.lastTag = now
       this.setIt(p.info.id, 'leave')
