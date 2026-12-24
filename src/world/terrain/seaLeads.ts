@@ -527,14 +527,32 @@ export const SHELF_UNDER_BED = 0.8
  */
 export const SHELF_SKIN = 0.15
 
+/** A shelf tile's side, metres (rounded to whole grid cells). */
+export const SHELF_TILE = 256
+
+export interface ShelfTile {
+  /** Tile centre in tile metres, and the ground circle that contains it. */
+  cx: number; cz: number; radius: number
+  /** Its lowest point, metres. Its highest is under the sea's surface. */
+  bottom: number
+  /** Its run of the shelf's `indices`. */
+  start: number; count: number
+}
+
+export interface LeadShelf { positions: Float32Array; indices: Uint32Array; tiles: ShelfTile[] }
+
 /**
  * The submerged shelf as a mesh: every grid cell the hole reaches where the ice top is clear of the bed,
  * level ice beside the edge included, on the same triangles as the ice collider (HeightSampler's split), so the ramp a
  * player sees under the lead's water is exactly the ramp they drive up. Where the ramp reaches the
  * floor, the ground draws it (the floor the collider has there is the bed) and the shelf dips under
  * the ground. Positions are in world metres on the tile; `null` when there is no shelf.
+ *
+ * Cut into square tiles, each a run of `indices` over the shared positions. Each is drawn at its own image
+ * nearest the camera: as one mesh, the shelf of a lead just across the world's seam was a whole world away, and
+ * its edge showed deep water over solid ice. Tiles over the horizon or behind the camera are not drawn.
  */
-export function shelfGeometry(data: TerrainData, plan: LeadPlan, tops: Float32Array): { positions: Float32Array; indices: Uint32Array } | null {
+export function shelfGeometry(data: TerrainData, plan: LeadPlan, tops: Float32Array, tile = SHELF_TILE): LeadShelf | null {
   const n = data.resolution, cell = data.cell, half = data.size / 2, sea = plan.sea, h = data.heights
   // Drawn ice stops at the lead's edge. A cell whose corners are all further than a cell from the edge has none in it.
   const wet = (i: number, x: number, z: number) => tops[i] > h[i] + SHELF_BED_CLEAR && (tops[i] < sea - LEAD_WATER_EPS || leadEdgeAt(plan, x, z) < cell)
@@ -553,15 +571,22 @@ export function shelfGeometry(data: TerrainData, plan: LeadPlan, tops: Float32Ar
     }
     return index[i]
   }
-  for (let iz = 0; iz < n - 1; iz++) for (let ix = 0; ix < n - 1; ix++) {
-    const i = iz * n + ix
-    if (!open[i] && !open[i + 1] && !open[i + n] && !open[i + n + 1]) continue
-    const a = vertex(i), b = vertex(i + 1), c = vertex(i + n), d = vertex(i + n + 1)
-    // Wound to face up (+Y), split as the collider is: (00, 10, 01) and (11, 01, 10).
-    idx.push(a, c, b, d, b, c)
+  const tiles: ShelfTile[] = [], across = Math.max(1, Math.round(tile / cell)), wide = across * cell
+  for (let tz = 0; tz < n - 1; tz += across) for (let tx = 0; tx < n - 1; tx += across) {
+    const start = idx.length
+    let bottom = sea
+    for (let iz = tz; iz < Math.min(n - 1, tz + across); iz++) for (let ix = tx; ix < Math.min(n - 1, tx + across); ix++) {
+      const i = iz * n + ix
+      if (!open[i] && !open[i + 1] && !open[i + n] && !open[i + n + 1]) continue
+      const a = vertex(i), b = vertex(i + 1), c = vertex(i + n), d = vertex(i + n + 1)
+      bottom = Math.min(bottom, pos[a * 3 + 1], pos[b * 3 + 1], pos[c * 3 + 1], pos[d * 3 + 1])
+      // Wound to face up (+Y), split as the collider is: (00, 10, 01) and (11, 01, 10).
+      idx.push(a, c, b, d, b, c)
+    }
+    if (idx.length > start) tiles.push({ cx: -half + tx * cell + wide / 2, cz: -half + tz * cell + wide / 2, radius: wide * Math.SQRT1_2, bottom, start, count: idx.length - start })
   }
   if (!idx.length) return null
-  return { positions: Float32Array.from(pos), indices: Uint32Array.from(idx) }
+  return { positions: Float32Array.from(pos), indices: Uint32Array.from(idx), tiles }
 }
 
 /**

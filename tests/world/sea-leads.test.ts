@@ -239,6 +239,22 @@ describe('what is drawn open is what the physics calls water', () => {
     expect(beside).toBeGreaterThan(100)
   })
 
+  it.each(SEEDS)('seed %i: the shelf tiles hold every triangle once, each inside its own circle', seed => {
+    // The bug: a tile hidden as over the horizon or behind the camera while ice of its own is in view.
+    const { data, sea } = glacial(seed)
+    const plan = planLeads(data, sea, options()), { positions: p, indices, tiles } = shelfGeometry(data, plan, iceTopGrid(data, plan))!
+    let next = 0
+    for (const t of tiles) {
+      expect(t.start).toBe(next)
+      next += t.count
+      for (let i = t.start; i < next; i++) {
+        const v = indices[i] * 3
+        if (Math.hypot(p[v] - t.cx, p[v + 2] - t.cz) > t.radius + 1e-3 || p[v + 1] < t.bottom - 1e-4) throw new Error(`a point of the tile at ${t.cx}, ${t.cz} lies outside it`)
+      }
+    }
+    expect(next).toBe(indices.length)
+  })
+
   it('with no leads planned, nothing is cut and there is no shelf', () => {
     const { data, sea } = glacial(373048)
     const plan = planLeads(data, sea, { ...options(), leads: 0, pools: 0, great: 0, basins: 0 })

@@ -17,7 +17,7 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { COLLIDER_MARGIN, createGridCollider } from './collider'
 import type { TerrainData } from './generate'
 import { SEA_ICE } from './palettes'
-import { RAGGED_AMP, RAGGED_OCTAVES, raggedNoise, type LeadPlan, type WallTile } from './seaLeads'
+import { RAGGED_AMP, RAGGED_OCTAVES, raggedNoise, type LeadPlan, type LeadShelf, type WallTile } from './seaLeads'
 import { clipmapNodes } from '../water/clipmap'
 import { ICE_SHARE, SNOW_TINT, useSubsurfaceLighting } from './surfaceLook'
 import { SHORE_REACH, SHORE_ROUGHNESS, SHORE_SNOW } from './iceShore'
@@ -291,7 +291,7 @@ let leadEdgeCpu: (x: number, z: number) => number = () => Infinity
  * sea draw and the shelf exist only then) and the exact signed edge distance (seaLeads.ts leadEdgeAt).
  */
 export function setSeaLeads(present: boolean, edgeAt: (x: number, z: number) => number,
-  shelf: { positions: Float32Array; indices: Uint32Array } | null, plan: LeadPlan | null = null, walls: readonly WallTile[] = []): void {
+  shelf: LeadShelf | null, plan: LeadPlan | null = null, walls: readonly WallTile[] = []): void {
   leadsPresent = present; leadEdgeCpu = edgeAt; leadShelfMesh = shelf; leadRevision++
   currentPlan = present ? plan : null
   leadWalls = present ? walls : []
@@ -316,10 +316,10 @@ export function createLeadWallMaterial(): THREE.MeshStandardNodeMaterial {
 let currentPlan: LeadPlan | null = null
 /** The current world's lead plan (seaLeads.ts), or null: for the animals that live in and beside the leads. */
 export function currentSeaLeads(): LeadPlan | null { return currentPlan }
-let leadShelfMesh: { positions: Float32Array; indices: Uint32Array } | null = null
+let leadShelfMesh: LeadShelf | null = null
 let leadRevision = 0
 /** The submerged shelf's mesh data (seaLeads.ts shelfGeometry), or null. */
-export function seaLeadShelf(): { positions: Float32Array; indices: Uint32Array } | null { return leadsPresent ? leadShelfMesh : null }
+export function seaLeadShelf(): LeadShelf | null { return leadsPresent ? leadShelfMesh : null }
 /** Bumped whenever the leads are planned again, so the sea knows to rebuild its lead water and shelf. */
 export function seaLeadRevision(): number { return leadRevision }
 export function seaLeadsPresent(): boolean { return leadsPresent }
