@@ -47,6 +47,8 @@ export function createWaftStudy(seed: number, detail: Detail) {
     const { task, root: body } = gardener
     body.position.set(.1 * Math.sin(t * Math.PI / 14), cap.y + MathUtils.lerp(REST_HEIGHT, WORK_HEIGHT, work) + .036 * Math.sin(seconds * .94), 0)
     const toward = visitor ? Math.atan2(visitor.x - body.position.x, visitor.z) : .51
+    task.descent = t - 4
+    task.duration = 5
     task.tending = work
     task.look = toward * watch + .085 * Math.sin(seconds * .72)
     task.turn = 1.3

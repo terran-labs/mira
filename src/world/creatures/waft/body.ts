@@ -1,5 +1,5 @@
 import { MeshStandardNodeMaterial, SkinnedMesh, Vector3 } from 'three/webgpu'
-import { attribute, dot, float, normalView, positionGeometry, positionViewDirection, sin, smoothstep, uniform, uv, vec3 } from 'three/tsl'
+import { atan, attribute, dot, float, normalView, positionGeometry, positionViewDirection, sin, smoothstep, uniform, uv, vec3 } from 'three/tsl'
 import { applyCurve } from '../../curve'
 import { nightVisNode } from '../../terrain/bioGlow'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
@@ -26,15 +26,25 @@ export function createBody(seed: number, levels: readonly Detail[], stand = fals
   flesh.emissiveNode = light.mul(uv().x)
   flesh.roughnessNode = uv().y.mul(.55)
   const rim = float(1).sub(dot(normalView, positionViewDirection).abs()).pow(2)
-  // Thin branching veins and flecks in rest space, so the pattern bows
-  // and breathes with the tissue. No texture lookups.
+  // Follow the folds in bind space. Integer frequencies meet at the back
+  // seam. Fade the ribs before they become smaller than a pixel.
   const p = positionGeometry
-  const grain = sin(p.x.mul(47).add(sin(p.y.mul(9)))).mul(sin(p.z.mul(37).add(p.y.mul(4))))
-  const vein = smoothstep(.82, .99, grain.abs())
-  const fleck = smoothstep(.88, .99, grain.mul(sin(p.y.mul(36))))
-  tissue.colorNode = attribute('color', 'vec3').mul(vein.mul(-.18).add(1)).add(fleck.mul(.25)).add(rim.mul(.055))
-  tissue.opacityNode = uv().y.mul(rim.mul(.34).add(1)).min(.975)
-  tissue.emissiveNode = light.mul(uv().x).mul(vein.mul(-.23).add(1)).add(light.mul(fleck).mul(.15))
+  const angle = atan(p.x.add(p.y.mul(p.y).mul(.023)), p.z.add(.00001))
+  const path = angle.mul(7).add(sin(angle.mul(3).add(p.y.mul(3))).mul(.36)).sub(p.y.mul(.39))
+  const fibre = path.mul(6).add(sin(path.mul(2).sub(p.y.mul(5))).mul(.75))
+  const clarity = smoothstep(.65, 2.6, fibre.fwidth()).oneMinus()
+  const rib = smoothstep(.37, .99, sin(fibre)).mul(clarity)
+  const edge = smoothstep(.59, .76, p.xz.length()).mul(smoothstep(.1, .3, p.y).oneMinus())
+  const down = edge.mul(rim).mul(sin(fibre.mul(3)).mul(clarity).mul(.23).add(.77))
+  const grain = sin(p.y.mul(64).add(sin(angle.mul(19)).mul(3)))
+  const pore = smoothstep(.9, .998, grain.mul(sin(fibre.mul(1.5)))).mul(clarity)
+    .mul(smoothstep(1.25, 2.4, uv().x))
+  const damp = smoothstep(-.25, .9, sin(path.add(p.y.mul(6)))).mul(edge.oneMinus())
+  const tone = attribute('color', 'vec3').mul(rib.mul(-.24).add(1))
+  tissue.colorNode = tone.add(vec3(1, .88, .54).mul(down.mul(.22).add(pore.mul(.18)))).add(rim.mul(.04))
+  tissue.roughnessNode = damp.mul(-.29).add(.69).add(rib.mul(.08)).add(down.mul(.12))
+  tissue.opacityNode = uv().y.mul(rim.mul(.28).add(1)).sub(down.mul(.12)).min(.975)
+  tissue.emissiveNode = light.mul(uv().x.mul(rib.mul(-.115).add(1)).add(pore.mul(.58)).add(down.mul(.15)))
   if (!stand) { applyCurve(flesh); applyCurve(tissue) }
   const inner = new SkinnedMesh(shapes[0].inner, flesh)
   const mantle = new SkinnedMesh(shapes[0].mantle, tissue)

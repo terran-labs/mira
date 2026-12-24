@@ -77,6 +77,7 @@ export function createGardener(ctx: WorldFaunaContext) {
       task.look = now.look
       task.turn = now.turn
       task.tending = now.tending
+      task.descent = now.descent
       root.rotation.y = now.yaw
       const distance = Math.hypot(nearestImage(point.x, eye.x, data.size) - eye.x, point.y - eye.y,
         nearestImage(point.z, eye.z, data.size) - eye.z)

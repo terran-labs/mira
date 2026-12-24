@@ -88,6 +88,87 @@ export function waftShape(rig: WaftRig, detail: Detail) {
     if (j) shell.join(lines[j - 1], line, i => j >= 2 && centres.some(c => i >= c - span && i < c + span))
     lines.push(line)
   }
+  // Both sleeves sit behind the lip. Draw them first on the same
+  // transparent surface so the lining cannot show through the face.
+  for (const [k, side] of SIDES.entries()) {
+    const c = centres[k], lo = c - span, hi = c + span
+    const opening = [...lines[1].slice(lo, hi + 1), lines[2][hi], ...lines[3].slice(lo, hi + 1).reverse(), lines[2][lo]]
+    const { run, fingers } = rig.arms[k]
+    const path = new CatmullRomCurve3(sleeve(side), false, 'catmullrom', .48)
+    let last = opening
+    for (let i = 1; i <= d.along; i++) {
+      const t = i / d.along, along = t * 7.04, centre = path.getPoint(along / 8)
+      const tangent = path.getTangent(along / 8)
+      const root = 1 - smooth(t, .02, .31)
+      const width = new V(-side * tangent.y, side * tangent.x * (1 - root), 0).normalize()
+      centre.y -= .128 * root
+      const radius = .149 - .087 * smooth(t, .09, .97) + .012 * sin(PI * t)
+      const index = Math.min(5, Math.floor(along - .5))
+      const aBone = index < 0 ? rig.hem : run[index], bBone = run[index + 1]
+      const row = ring(d.arm, angle => {
+        const a = angle - PI * .75
+        const rib = exp(-38 * sin(a) ** 2)
+        const flute = .5 + .5 * cos(6 * a + .75 * t)
+        const p = centre.clone().addScaledVector(width, sin(a) * radius)
+        p.z -= side * cos(a) * (radius * .285 + .011 * rib + .007 * flute + .035 * root)
+        const edge = smooth(t, .84, 1)
+        p.y -= edge * (.027 * sin(a) + .009 * flute)
+        const paint = reed.clone().lerp(sage, .34 + .28 * flute).lerp(wax, .86 * root + edge * .65)
+        const light = (.51 + .27 * flute + 1.15 * root + .23 * edge) * (1 - .21 * rib)
+        return shell.point(p, paint, light, .72 + .1 * rib + .04 * flute - .42 * root,
+          aBone, bBone, smooth(along, index + .5, index + 1.5))
+      })
+      shell.join(last, row)
+      last = row
+    }
+    // Turn the cloth inward to a shadowed cuff, with the hand set inside it.
+    const wrist = path.getPoint(6.25 / 8)
+    shell.join(last, [shell.point(wrist, shade, .08, .87, run[6])])
+    // A flattened palm overlaps the inside of the cuff. The pad of the
+    // middle finger stays centred on the point the arm reaches for.
+    for (const [j, [drop, width, depth]] of [
+      [-.124, .036, .017], [-.058, .061, .032], [.002, .078, .037], [.042, .067, .029], [.068, .006, .005],
+    ].entries()) {
+      const row = ring(d.arm, a => {
+        const p = new V(side * .485 + sin(a) * width, -1.19 * SLEEVE_SCALE - drop, .006 + cos(a) * depth)
+        return skin.point(p, sage.clone().lerp(wax, .48 + j * .13), .45 + j * .084, 1,
+          run[6], run[7], smooth(drop, -.12, .005))
+      })
+      if (j) skin.join(row, last)
+      last = row
+    }
+    for (const f of [-1, 0, 1]) {
+      const finger = f === 0 ? run[7] : fingers[f > 0 ? 1 : 0]
+      for (const [j, [drop, radius]] of [[.012, .024], [.043, .023], [.088, .017], [.128, .021], [.15, .018], [.16, .002]].entries()) {
+        const row = ring(d.finger, a => {
+          const p = new V(side * (.485 - .005 * drop / .16) + f * (.04 + drop * .038) + sin(a) * radius,
+            (-1.19 - drop + .018 * Math.abs(f)) * SLEEVE_SCALE, .009 * sin(PI * drop / .16) + cos(a) * radius)
+          return skin.point(p, wax, .61 + drop, 1, run[7], finger, smooth(drop, .012, .072))
+        })
+        if (j) skin.join(row, last)
+        last = row
+      }
+    }
+
+    // Concentric rings form the lid, iris, pupil and a wet glint on the dome.
+    const eye = rig.eyes[k]
+    const rows = [
+      [.15, -.023, 0x827653], [.141, .018, 0x46573d], [.127, .044, 0x152b26],
+      [.107, .062, 0x344d3c], [.084, .071, 0x182e2a], [.061, .075, 0x061816], [.001, .079, 0x061112],
+    ]
+    for (const [j, [r, z, paint]] of rows.entries()) {
+      const row = ring(d.eye, a => {
+        const focus = smooth(j, 2, 5)
+        const p = new V(side * (.226 - .032 * focus) + cos(a) * r,
+          .39 + sin(a) * r * (sin(a) < 0 ? .71 : .82) - .017 * focus, .345 + z)
+        const shine = (j === 4 || j === 5) && cos(a) < -.14 && cos(a) > -.78 && sin(a) > .52
+        return skin.point(p, new Color(shine ? 0xffedce : paint), shine ? 1.65 : .02, .24, eye)
+      })
+      if (j) skin.join(last, row)
+      last = row
+    }
+  }
+
   let last = lines[3]
 
   // One sheet from hem to crown. The heart is the light transmitted by
@@ -122,7 +203,19 @@ export function waftShape(rig: WaftRig, detail: Detail) {
         .lerp(shade, .72 * (1 - warmth))
       tissue.multiplyScalar(.85 + .08 * cos(a * 11 - t * 9) + .07 * sin(a * 4 + t * 8))
       const light = .012 + .64 * lip + warmth * (.68 + .58 * heart + 1.19 * (1 - fold))
-      return bodyPoint(shell, p, tissue, light, .72 + .16 * fold + .07 * top - .06 * lip)
+      const v = bodyPoint(shell, p, tissue, light, .74 + .16 * fold + .07 * top + .075 * lip)
+      const swing = smooth(t, 0, .17) * (1 - smooth(t, .28, .4)) * (1 - .85 * cheek)
+      if (swing > 0) {
+        const sector = MathUtils.euclideanModulo((4 * a + .26 - PI) / tau, 4)
+        const i = Math.floor(sector), share = smooth(sector - i, 0, 1)
+        for (let h = 0; h < 2; h++) {
+          const at = v * 4 + h
+          shell.weights[at] *= 1 - swing
+          shell.ids[at + 2] = rig.skeleton.bones.indexOf(rig.petals[(i + h) % 4].joint)
+          shell.weights[at + 2] = swing * (h ? share : 1 - share)
+        }
+      }
+      return v
     })
     shell.join(last, row)
     last = row
@@ -131,69 +224,5 @@ export function waftShape(rig: WaftRig, detail: Detail) {
     1.355, .107 * cos(a)), reed, .025, .94))
   shell.join(last, throat)
   shell.join(throat, [bodyPoint(shell, new V(-.053, 1.30, 0), shade, .012)])
-  for (const [k, side] of SIDES.entries()) {
-    const c = centres[k], lo = c - span, hi = c + span
-    const opening = [...lines[1].slice(lo, hi + 1), lines[2][hi], ...lines[3].slice(lo, hi + 1).reverse(), lines[2][lo]]
-    const { run } = rig.arms[k]
-    const path = new CatmullRomCurve3(sleeve(side), false, 'catmullrom', .48)
-    last = opening
-    for (let i = 1; i <= d.along; i++) {
-      const t = i / d.along, along = t * 7.04, centre = path.getPoint(along / 8)
-      const tangent = path.getTangent(along / 8)
-      const root = 1 - smooth(t, .02, .31)
-      const width = new V(-side * tangent.y, side * tangent.x * (1 - root), 0).normalize()
-      centre.y -= .114 * root
-      const radius = .166 - .081 * smooth(t, .06, .97)
-      const index = Math.min(5, Math.floor(along - .5))
-      const aBone = index < 0 ? rig.hem : run[index], bBone = run[index + 1]
-      const row = ring(d.arm, angle => {
-        const a = angle - PI * .75
-        const rib = exp(-38 * sin(a) ** 2)
-        const flute = .5 + .5 * cos(6 * a + .75 * t)
-        const p = centre.clone().addScaledVector(width, sin(a) * radius)
-        p.z -= side * cos(a) * (radius * .285 + .011 * rib + .007 * flute + .035 * root)
-        const edge = smooth(t, .84, 1)
-        p.y -= edge * (.027 * sin(a) + .009 * flute)
-        const paint = reed.clone().lerp(sage, .34 + .28 * flute).lerp(wax, .43 * root + edge * .65)
-        const light = (.51 + .27 * flute + .55 * root + .23 * edge) * (1 - .21 * rib)
-        return shell.point(p, paint, light, .72 + .1 * rib + .04 * flute,
-          aBone, bBone, smooth(along, index + .5, index + 1.5))
-      })
-      shell.join(last, row)
-      last = row
-    }
-    // Turn the cloth inward to a shadowed cuff, with the hand set inside it.
-    const wrist = path.getPoint(6.25 / 8)
-    shell.join(last, [shell.point(wrist, shade, .08, .87, run[6])])
-    for (const f of [-1, 0, 1]) {
-      for (const [j, [drop, radius]] of [[-.116, .031], [0, .024], [.087, .018], [.128, .022], [.15, .018], [.16, .003]].entries()) {
-        const row = ring(d.finger, a => {
-          const p = new V(side * .485 + f * (.033 + drop * .162) + sin(a) * radius,
-            (-1.19 - drop + .022 * Math.abs(f)) * SLEEVE_SCALE, .009 + cos(a) * radius)
-          return skin.point(p, wax, .58 + drop, 1, run[6], run[7], smooth(drop, 0, .086))
-        })
-        if (j) skin.join(row, last)
-        last = row
-      }
-    }
-
-    // Concentric rings form the lid, iris, pupil and a wet glint on the dome.
-    const eye = rig.eyes[k]
-    const rows = [
-      [.15, -.023, 0x827653], [.141, .018, 0x46573d], [.127, .044, 0x152b26],
-      [.107, .062, 0x344d3c], [.084, .071, 0x182e2a], [.061, .075, 0x061816], [.001, .079, 0x061112],
-    ]
-    for (const [j, [r, z, paint]] of rows.entries()) {
-      const row = ring(d.eye, a => {
-        const focus = smooth(j, 2, 5)
-        const p = new V(side * (.226 - .032 * focus) + cos(a) * r,
-          .39 + sin(a) * r * (sin(a) < 0 ? .71 : .82) - .017 * focus, .345 + z)
-        const shine = (j === 4 || j === 5) && cos(a) < -.14 && cos(a) > -.78 && sin(a) > .52
-        return skin.point(p, new Color(shine ? 0xffedce : paint), shine ? 1.65 : .02, .24, eye)
-      })
-      if (j) skin.join(last, row)
-      last = row
-    }
-  }
   return { inner: skin.finish(), mantle: shell.finish() }
 }
