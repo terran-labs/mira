@@ -86,7 +86,9 @@ export function multiLakeFaunaFrame(data: TerrainData, sampler: HeightSampler): 
 
 /** A group's home: its frame-local centre carried into the world, radius unchanged. */
 export function homeIn(frame: FaunaFrame, spec: GroupSpec): GroupSpec {
-  return { ...spec, home: { ...frame.toWorld(spec.home), radius: spec.home.radius } }
+  const placed = { ...spec, home: { ...frame.toWorld(spec.home), radius: spec.home.radius } }
+  if (spec === SIERRA_DEER_FAMILY) placed.shallows = true
+  return placed
 }
 
 // The shoulder pivot sits inside the chest and the hip inside the haunch, so the long bones

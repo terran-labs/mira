@@ -1,6 +1,7 @@
 /** Mule deer in a square stance, in metres. Forward +X, up +Y, right +Z. */
 import * as THREE from 'three/webgpu'
-import { Chain, limitTurn, mouthToGround, placeOf } from '../chain'
+import { Chain, carryHead, limitTurn, mouthToGround, placeOf } from '../chain'
+import { DEER_DRINK_REACH } from '../deerShore'
 import type { LegSpec } from '../plan'
 import { standLeg } from '../rig'
 import type { DeerLook } from './deer'
@@ -66,8 +67,7 @@ export function deerMotion(root: THREE.Group, b: DeerSkeleton, lip: THREE.Vector
   const angles = new THREE.Euler()
   const fawn = kind === 'fawn', buck = kind === 'buck'
   const glance = (t: number) => .38 * Math.tanh(2.7 * Math.sin(t * .47 + .63 * Math.sin(t * .71)))
-  let level = 0
-  const shore = (x: number, z: number) => Math.max(land(x, z), level - .011*root.scale.y)
+  const surface = new THREE.Vector3(), actual = new THREE.Vector3()
   return function animate(t: number, look: DeerLook) {
     const near = !root.userData.level, far = root.userData.level === 2
     const { alert, pace, stride } = look
@@ -103,24 +103,39 @@ export function deerMotion(root: THREE.Group, b: DeerSkeleton, lip: THREE.Vector
     // Keep the base seated between the blades. Only the chest can yield.
     // Settle between the planted forefeet and lean into the bite. Keeping
     // this separate from any extra reach lets the shared solver handle banks.
+    const amount = smooth(dip, .59, 1)
+    let sipping = false
+    if (amount > 0 && (look.drink ?? 0) > 0 && Number.isFinite(look.waterY)) {
+      root.localToWorld(surface.set(DEER_DRINK_REACH, 0, 0))
+      const level = look.waterY!
+      sipping = land(surface.x, surface.z) <= level && Math.abs(surface.y - level) <= .3 * root.scale.y
+      surface.y = level + .001 * root.scale.y
+    }
+    const lean = sipping ? amount : 0
     give.rest.copy(standing)
-    give.rest.x += .023 * dip
-    give.rest.y -= .044 * dip
+    give.rest.x += .023 * dip + .08 * lean
+    give.rest.y -= .044 * dip + .062 * lean
     chest.position.copy(give.rest)
     neck.spread(.61 * lookAt(.17,look.gaze?.neck), (carry - .2 * b.trunk.rotation.z) * (1 - dip) - 2.03 * dip)
     placeOf(chest, root, where, parent)
     const chew = offset + t * (fawn ? 8.4 : 6.15) + .43 * Math.sin(1.43 * t)
-    angles.set(.185 * play * Math.sin(t * 2.3), lookAt(.075,look.gaze?.head) + .057 * dip * Math.sin(t * 1.49),
-      (.42 * carry - .036) * (1 - dip) - dip * (fawn ? .78 : .71), 'YZX')
+    angles.set(.185 * play * Math.sin(t * 2.3), lookAt(.075,look.gaze?.head) + .057 * dip * (1 - lean) * Math.sin(t * 1.49),
+      (.42 * carry - .036) * (1 - dip) - dip * (fawn ? .78 : .71) + .16 * lean, 'YZX')
     wanted.setFromEuler(angles).premultiply(parent.invert())
-    level = (look.drink ?? 0) > 0 && Number.isFinite(look.waterY) ? look.waterY! : -Infinity
-    const amount = smooth(dip, .59, 1)
-    const short = mouthToGround(neck, head, lip, wanted, 1.54, shore, amount, .012, give)
-    // Some shore stops face inland. Chew there instead of sipping dry ground.
-    let sipping = false
-    if (Number.isFinite(level) && amount > 0 && short < .002) {
-      head.localToWorld(where.copy(lip))
-      sipping = land(where.x, where.z) < level
+    if (sipping) {
+      // Grass is everywhere under the head. Water is at one specific point
+      // beyond the toe. Aim the lip there and let the chest take up only the
+      // distance the neck could not cover, in the frame the chest hangs in.
+      carryHead(neck, head, lip, wanted, 1.54)
+      head.localToWorld(where.copy(lip)).lerp(surface, amount)
+      const short = carryHead(neck, head, lip, wanted, 1.54, chest.worldToLocal(where))
+      if (short > .0005) {
+        chest.localToWorld(where)
+        head.localToWorld(actual.copy(lip))
+        chest.position.add(loin.worldToLocal(where).sub(loin.worldToLocal(actual)).clampLength(0, give.most))
+      }
+    } else {
+      mouthToGround(neck, head, lip, wanted, 1.54, land, amount, .012, give)
     }
     // After a mouthful the doe chews on the way up. One ear stays on
     // the sound behind her while the other follows the direction she looks.
