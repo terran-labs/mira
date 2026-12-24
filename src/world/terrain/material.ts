@@ -33,6 +33,7 @@ import { waterBodiesOf } from '../water/waterBody'
 import { alpineIceLine } from './alpineIce'
 import { SHORE_SNOW, SHORE_ROUGHNESS } from './iceShore'
 import type { TerrainData } from './generate'
+import { BENCH_RANGE, bakeBenchGround } from './alpineGeo/benchGround'
 import { wrapDelta } from '../../../shared/wrap'
 import { GRANITE_FRACTURE } from './alpineGranite'
 import { ascentGranite, ascentGraniteColour, ascentRoadWeather, ascentSnow } from './alpineAscentMaterial'
@@ -43,7 +44,7 @@ import {
 } from './pbrTerrainPacks'
 import { zoneGroundColour, zoneIceLine, zoneLedgeSnow, zoneSnow, zoneSnowOn, zoneTalus, zoneTalusAmount, zoneSnowAspect, zoneSnowColour, zoneSnowHold, zoneSnowLine, zoneSnowSoftness, zoneTint, zoneWeights, zoneWindScour } from './elevationZonesShader'
 import { defineParam, params } from '../../../shared/params'
-import { alpineGranite, alpineRoadLook, terrainCliffGeology, terrainMacroNormalsAA, terrainMarsRealism, terrainWetShores } from '../../../shared/previewParams'
+import { alpineGranite, alpineRoadLook, terrainBenchGround, terrainCliffGeology, terrainMacroNormalsAA, terrainMarsRealism, terrainWetShores } from '../../../shared/previewParams'
 import {
   LOOK_MARS, MARS_BASALT_ROUGHNESS, MARS_COLORS, MARS_CROSS, MARS_DUST_ROUGHNESS, MARS_FINE_AMP, MARS_FINE_FREQ,
   MARS_FINE_REACH, MARS_MEGA_AMP, MARS_MEGA_FREQ, MARS_MEGA_REACH, MARS_RIPPLE_SLOPE_HI, MARS_RIPPLE_SLOPE_LO,
@@ -610,6 +611,11 @@ export interface TerrainMaterial {
   setInlandWater(bodies: readonly { x: number; z: number; radius: number; surface: number }[], data?: TerrainData): void
   /** Register road splines and spawn/materialization pad centres for crisp close-up road/pad rendering. */
   setRoads(roads: readonly Road[], worldSize: number, spawns?: readonly { x: number; z: number }[]): void
+  /**
+   * The world's granite shelves and goat ledges (#820): bakes their bench ground (benchGround.ts)
+   * for the Alpine ground colour. A world without them turns the mask off and draws as before.
+   */
+  setBenchGround(data: TerrainData | null): void
   /** Update the rolling high-resolution RoadField around the active camera position. */
   updateRoadCamera(camX: number, camZ: number): void
   groundColour(at: GroundNode, normalY: GroundNode, rockMask: GroundNode, rockOnly?: boolean): GroundNode
@@ -918,6 +924,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const bakedAo: GroundNode = clipmap?.ao ?? float(1)
   const bakedCavity: GroundNode = clipmap?.cavity ?? float(0)
 
+  // Bench ground of shelves and ledges (#820). A 1 by 1 blank until a world with benches sets it.
+  const benchBlank = new THREE.DataTexture(new Uint8Array([255, 0, 0, 0]), 1, 1, THREE.RGBAFormat, THREE.UnsignedByteType)
+  benchBlank.needsUpdate = true
+  let benchTex: THREE.DataTexture | null = null
+  const benchNode = texture(benchBlank)
+  const uBenchHas = uniform(0)
+  const uBenchOn = uniform(terrainBenchGround.value)
+  const uBenchOffset = uniform(1024)
+  const uBenchInv = uniform(1 / 2048)
   const roadField = sharedRoadField ?? new RoadField()
   const roadTexActive = uniform(0).setGroup(renderGroup)
   roadTexActive.onRenderUpdate((frame) => {
@@ -2902,6 +2917,50 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           out.assign(ascentGraniteColour(out, stone))
         })
       }
+      if (granitic) {
+        // Granite shelves and goat ledges (#820, alpineGeo/benchGround.ts). The baked fields are
+        // distances, read through a noise warp, and every edge below is broken by noise well under a
+        // metre, so no colour boundary follows the 4 m mesh or its normals.
+        const benchNatural = float(1).sub(max(paved, max(padMask, padShoulder))).clamp(0, 1)
+        If(uBenchHas.mul(uBenchOn).mul(benchNatural).greaterThan(0.002), () => {
+          const warp = vec2(mx_noise_float(pN.mul(0.35)), mx_noise_float(pN.mul(0.35).add(17.3))).mul(1.5)
+          const bench = vec4(benchNode.sample(vec2(p.x, p.z).add(warp).add(uBenchOffset).mul(uBenchInv)).level(float(0))).toVar()
+          const amount = uBenchOn.mul(benchNatural).toVar()
+          // Metres from the edge of the level tread: negative on it, positive beyond.
+          const edge = bench.x.mul(2 * BENCH_RANGE).sub(BENCH_RANGE).toVar()
+          If(edge.lessThan(BENCH_RANGE - 1).or(bench.y.greaterThan(0.004)), () => {
+            const n1 = mx_noise_float(pN.mul(0.6)).toVar()
+            const n2 = mx_noise_float(pN.mul(2.3).add(5.1)).toVar()
+            const e = edge.add(n1.mul(1.3)).add(n2.mul(0.35)).toVar()
+            // On the tread, how far in: 0 at its edge to 1 four metres in.
+            const depth = smoothstep(0, 4, e.negate()).toVar()
+            const tread = float(1).sub(smoothstep(-0.6, 0.6, e)).toVar()
+            const riser = bench.z.toVar()
+            const granite = mix(color(0x6f6c66), color(0xa39f96), smoothstep(-0.55, 0.55, float(mid).add(n2.mul(0.3))))
+              .mul(float(fine).mul(0.08).add(0.96)).toVar()
+            const soil = mix(color(0x4f4033), color(0x6d5a45), smoothstep(-0.5, 0.5, n2)).toVar()
+            const scree = mix(color(0x6a655d), color(0x948e83), smoothstep(-0.4, 0.4, n2.add(float(fine).mul(0.5)))).toVar()
+            // The tread: soil and grit, grass in tufts that thin toward the edges, granite slab showing through.
+            const ground = vec3(soil).toVar()
+            ground.assign(mix(ground, scree, smoothstep(0.15, 0.7, n2.mul(0.5).add(0.5).add(float(1).sub(depth).mul(0.45)))))
+            const tufts = smoothstep(0.05, 0.3, mx_noise_float(pN.mul(0.9).add(3.7)).add(depth.mul(0.55)).sub(0.4))
+            ground.assign(mix(ground, out, tufts.mul(0.92)))
+            const slab = smoothstep(0.2, 0.34, mx_noise_float(pN.mul(0.18).add(11.1)).add(n1.mul(0.12)))
+            ground.assign(mix(ground, granite, slab))
+            out.assign(mix(out, ground, tread.mul(amount)))
+            // Beyond the edge: talus heaped at the foot of the riser, broken rock and grit over the lip,
+            // a little darker where it turns down into shade.
+            const band = smoothstep(-0.4, 0.4, e).mul(float(1).sub(smoothstep(1.2, 3.6, e.add(n2.mul(0.8))))).toVar()
+            const talus = band.mul(riser).mul(smoothstep(-0.2, 0.25, n1.add(0.25)))
+            const lip = band.mul(float(1).sub(riser)).mul(smoothstep(-0.3, 0.3, n1.add(0.35)))
+            out.assign(mix(out, scree, talus.mul(amount)))
+            out.assign(mix(out, mix(scree, granite, smoothstep(0, 0.4, n2)).mul(0.82), lip.mul(amount)))
+            // Bare crests: gentle ground ringed by steep rock keeps its granite, with grit in the hollows.
+            const crest = smoothstep(0.1, 0.9, bench.y.add(n1.mul(0.35)).add(n2.mul(0.1))).mul(float(1).sub(tread))
+            out.assign(mix(out, mix(granite, scree, smoothstep(0.1, 0.5, n2).mul(0.35)), crest.mul(amount)))
+          })
+        })
+      }
       if (clipmap?.canopy && !pbrAlpine && !(sierra && ascentStone && granitic)) {
         // Core dappled forest-floor canopy shade on every forested planet (#762, zero extra
         // texture bindings: reads atlas channel B). Treeless worlds bake 0 and skip the branch.
@@ -3784,6 +3843,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       if (nextWet !== biomeWetShore) { biomeWetShore = nextWet; rebuild() }
       return
     }
+    if (id === terrainBenchGround.def.id) { uBenchOn.value = terrainBenchGround.value; return }
     if (id === terrainRelief.def.id) { uRelief.value = terrainRelief.value; return }
     if (id === terrainCliffRelief.def.id) { uCliffRelief.value = terrainCliffRelief.value; return }
     if (id === terrainMacroNormalsAA.def.id) { uFarRelief.value = terrainMacroNormalsAA.value > 0 ? 1 : 0; return }
@@ -4024,6 +4084,28 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       if (!sharedRoadField) roadField.setRoads(roads, worldSize)
       roadTexActive.value = roads.length > 0 ? 1 : 0
       if (!sharedRoadField && count > 0) roadField.update(spawns[0].x, spawns[0].z)
+    },
+    setBenchGround(data) {
+      const baked = data ? bakeBenchGround(data) : null
+      if (benchTex) deferTextureDispose(benchTex)
+      benchTex = null
+      if (!baked) {
+        benchNode.value = benchBlank
+        uBenchHas.value = 0
+        return
+      }
+      const t = new THREE.DataTexture(baked.data, baked.n, baked.n, THREE.RGBAFormat, THREE.UnsignedByteType)
+      t.wrapS = t.wrapT = THREE.RepeatWrapping
+      t.magFilter = t.minFilter = THREE.LinearFilter
+      t.generateMipmaps = false
+      t.needsUpdate = true
+      benchTex = t
+      benchNode.value = t
+      // Texel i sits at -size / 2 + i * cell: offset by half a cell to sample texel centres.
+      const size = data!.size, cell = data!.cell
+      uBenchOffset.value = size / 2 + cell / 2
+      uBenchInv.value = 1 / size
+      uBenchHas.value = 1
     },
     updateRoadCamera(camX, camZ) {
       if (roadTexActive.value > 0) roadField.update(camX, camZ)
@@ -4309,6 +4391,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       groundBiomeListeners.clear()
       surfaces.clear()
       if (!sharedRoadField) roadField.dispose()
+      if (benchTex) benchTex.dispose()
+      benchBlank.dispose()
       material.dispose()
     },
   }

@@ -130,9 +130,9 @@ export const GOAT_LEDGES: Partial<Tuning> = {
   traceMaxSlope: 2,
   minLength: 20,
   maxLength: 60,
-  minWidth: 8,
-  maxWidth: 8,
-  maxCut: 18,
+  minWidth: 12,
+  maxWidth: 14,
+  maxCut: 26,
   /** About 72 degrees: steeper than the rock it is cut into (at most 1.8 here). */
   wall: 3,
   wallRun: 12,
