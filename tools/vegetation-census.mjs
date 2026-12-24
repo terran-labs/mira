@@ -60,11 +60,12 @@ const helpers = () => {
       if (PLANT.test(p.name)) label = p.name
     }
     if (!label && PLANT.test(o.material?.name ?? '')) label = o.material.name
-    return label
+    // One system whatever the detail level drawing it.
+    return label?.replace(/ (hero|mid|far|near)$/i, '') ?? null
   }
   const shown = (o) => { for (let p = o; p; p = p.parent) if (!p.visible) return false; return true }
   const boxOf = (g) => { if (!g.boundingBox) g.computeBoundingBox(); return g.boundingBox }
-  const trianglesOf = (g) => (g.index ? g.index.count : g.getAttribute('position')?.count ?? 0) / 3
+  const trianglesOf = (g) => { const n = (g.index ? g.index.count : g.getAttribute('position')?.count ?? 0) / 3; return Number.isFinite(n) ? n : 0 }
   /** Every plant drawn now, except the ground cover: [system, mesh name, x, foot y, z, height]. */
   window.plantsNow = () => {
     const found = []
@@ -120,7 +121,7 @@ const helpers = () => {
       const system = systemOf(o)
       if (!system) return
       const count = o.isInstancedMesh ? o.count : Number.isFinite(o.geometry.instanceCount) ? o.geometry.instanceCount : 1
-      if (!(count > 0)) return
+      if (!(count > 0) || !Number.isFinite(count)) return
       const row = systems[system] ??= { meshes: 0, instances: 0, triangles: 0 }
       row.meshes++; row.instances += count; row.triangles += Math.round(count * trianglesOf(o.geometry))
       plantTriangles += count * trianglesOf(o.geometry)
@@ -146,7 +147,8 @@ const helpers = () => {
   /** The four found views, as plain numbers, from the census so far. */
   window.findViews = () => {
     const home = s.player.body.translation(), all = [...window.census.values()]
-    const dry = all.filter((p) => !wet(p.x, p.z) || p.y + p.h > t.liquidHeightAt(p.x, p.z) + 0.5)
+    // Land plants only: what grows on the bed is the underwater frame's.
+    const dry = all.filter((p) => !/seabed|benthic/i.test(p.system) && (!wet(p.x, p.z) || p.y + p.h > t.liquidHeightAt(p.x, p.z) + 0.5))
     const views = { counted: all.length, bySystem: {} }
     for (const p of all) { const r = views.bySystem[p.system] ??= { plants: 0, tallest: 0 }; r.plants++; r.tallest = Math.max(r.tallest, +p.h.toFixed(1)) }
     // From the side where the ground is nearest the plant's own level and dry.
@@ -203,7 +205,8 @@ const helpers = () => {
     const sh = shores[0]
     if (sh) {
       const tx = -sh.wz, tz = sh.wx, cx = sh.x - sh.wx * 3, cz = sh.z - sh.wz * 3
-      const lx = sh.x + tx * 18 + sh.wx * 6, lz = sh.z + tz * 18 + sh.wz * 6
+      // Mostly out over the liquid, a little along the bank.
+      const lx = sh.x + tx * 9 + sh.wx * 16, lz = sh.z + tz * 9 + sh.wz * 16
       views.shore = { liquid: sh.kind, plantsWithin30m: sh.plants, fromLanding: sh.r, cam: [cx, t.heightAt(cx, cz) + 1.8, cz], look: [lx, Math.max(t.heightAt(lx, lz), wet(lx, lz) ? t.liquidHeightAt(lx, lz) : -Infinity) + 0.6, lz], fov: 60, buggy: [sh.x + tx * 8 - sh.wx * 2, sh.z + tz * 8 - sh.wz * 2] }
     }
     // Off a water shore, the first place five metres deep.
