@@ -2905,8 +2905,8 @@ export class NetClient implements System {
 
   /**
    * Where a player joining other people in a public world starts while its pad is in night: a
-   * road on the day side (#1004, terrain/daySeat.ts). Null, meaning the pad, by day, for an
-   * invited player, in any room that is not public, and where no road is in daylight. Someone
+   * road on the day side, or level ground there (#1004, terrain/daySeat.ts). Null, meaning the pad, by day, for an
+   * invited player, in any room that is not public, and where no dry ground is in daylight. Someone
    * alone at night chose the hour (keepsArrivalHour), so they start at the pad too.
    */
   private daylightSeat(pad: { position: THREE.Vector3 }, invited: boolean): { position: THREE.Vector3; heading: number } | null {
@@ -2914,14 +2914,27 @@ export class NetClient implements System {
     if (this.roomKind !== 'public' || invited || this.otherPeople() === 0 || !terrain.roadPaths) return null
     const planetHour = currentHour()
     if (isDaylight(localHourAt(planetHour, pad.position.x, terrain.size))) return null
+    const obstacles = (terrain.staticObstacles?.() ?? []).filter(o => !o.airOnly), wrap = terrain.wrapSize ?? 0
+    const clear = (x: number, y: number, z: number) => {
+      const at = this.probePlayerMaterialization(x, z)
+      // A road well off its ground is a bridge or a tunnel; in water even a hovercraft is off the road.
+      return at !== null && Math.abs(y - at.surfaceY) < 1.5 && terrain.liquidKindAt?.(x, z) == null
+        && terrain.isInsideCavernAt?.(x, y + 1, z) !== true
+    }
+    /** Level and dry for the vehicle and the ring round it, with nothing solid standing there. */
+    const open = (x: number, z: number) => {
+      const y = terrain.heightAt(x, z)
+      if (!clear(x, y, z)) return false
+      for (const [ox, oz] of [[6, 0], [-6, 0], [0, 6], [0, -6]]) {
+        if (Math.abs(terrain.heightAt(x + ox, z + oz) - y) > 1 || !clear(x + ox, terrain.heightAt(x + ox, z + oz), z + oz)) return false
+      }
+      if (obstacles.some(o => flatDistXZ(x, z, o.x, o.z, wrap) < o.radius + 8)) return false
+      let solid = false
+      terrain.forEachSolidObstacleNear?.(x, z, 8, () => { solid = true })
+      return !solid
+    }
     const seat = daySideSeat({
-      roads: terrain.roadPaths(), pad: pad.position, planetHour, size: terrain.size, wrap: terrain.wrapSize ?? 0,
-      clear: (x, y, z) => {
-        const at = this.probePlayerMaterialization(x, z)
-        // A road well off its ground is a bridge or a tunnel; in water even a hovercraft is off the road.
-        return at !== null && Math.abs(y - at.surfaceY) < 1.5 && terrain.liquidKindAt?.(x, z) == null
-          && terrain.isInsideCavernAt?.(x, y + 1, z) !== true
-      },
+      roads: terrain.roadPaths(), pad: pad.position, planetHour, size: terrain.size, wrap, clear, open,
     })
     return seat && { position: new THREE.Vector3(seat.x, terrain.heightAt(seat.x, seat.z), seat.z), heading: seat.heading }
   }
