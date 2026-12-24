@@ -38,14 +38,15 @@ export const CONIFER_FADE = {
 const detailLayer = (uniform(0) as any).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => (object?.userData.coniferDetail ? 1 : 0)) as Node<'float'>
 
 /**
- * A far mesh's own reach, per object (userData.coniferFar, metres; no pipeline of its own): a giant
- * redwood's light mesh is drawn from the level's mesh reach out to this (ConiferForest). `farFrom`
- * is where it fades in, the same band the full mesh fades out over. Every other mesh has neither.
+ * A mesh's own reach, per object (userData.coniferReach, metres; no pipeline of its own): it stays a
+ * mesh out to this where it lies past the level's mesh reach (ConiferForest). A giant redwood's
+ * light mesh has one, and a fallen log, which has no picture at all. `farFrom` is where a light mesh
+ * fades in (userData.coniferFrom): the band its full mesh fades out over. Every other mesh has neither.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const farNear = (uniform(0) as any).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => Number(object?.userData.coniferFar) || 0) as Node<'float'>
+const farNear = (uniform(0) as any).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => Number(object?.userData.coniferReach) || 0) as Node<'float'>
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const farFrom = (uniform(-1e9) as any).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => (object?.userData.coniferFar ? CONIFER_FADE.near.value : -1e9)) as Node<'float'>
+const farFrom = (uniform(-1e9) as any).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => (object?.userData.coniferFrom ? CONIFER_FADE.near.value : -1e9)) as Node<'float'>
 /**
  * 1 for a mesh that leaves late (userData.coniferLate, per object): an upright tree, a redwood.
  * Its two forms are 60 m tall and do not cover the same pixels, so trading them pixel for pixel

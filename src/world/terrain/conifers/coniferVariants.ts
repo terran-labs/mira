@@ -9,9 +9,10 @@ import { alderShrub, alderTree } from './broadleafTree'
 import { krummholzMat } from './krummholz'
 import { riparianTree, type RiparianKind } from './riparianTree'
 import { REDWOOD_SPECIES, redwoodTree, type RedwoodForm } from '../redwoods/redwoodTree'
+import { redwoodLog } from '../redwoods/redwoodLog'
 
 export interface ConiferVariantDef {
-  form: ConiferForm | 'alder' | 'alderShrub' | 'krumMat' | RiparianKind | 'redwood'
+  form: ConiferForm | 'alder' | 'alderShrub' | 'krumMat' | RiparianKind | 'redwood' | 'redwoodLog'
   /** A redwood's age (redwoods/redwoodTree.ts grows it). */
   age?: RedwoodForm
   /**
@@ -26,6 +27,12 @@ export interface ConiferVariantDef {
    * phone's 75 m would be a 64 px picture stretched over the whole screen.
    */
   farReach?: number
+  /**
+   * No picture: it is drawn as its mesh out to this many metres, or the level's mesh reach where
+   * that is farther, and not at all beyond (a fallen log, 2.5 m tall under 60 m trees). It takes no
+   * block in the impostor atlas, so mesh-only variants come last of all in the table.
+   */
+  meshOnly?: number
   stems?: number; seed: number; stem: { radius: number; tip: number; height: number; lean: number }
 }
 
@@ -70,9 +77,11 @@ export const CONIFER_VARIANTS: readonly ConiferVariantDef[] = [
   { form: 'redwood', age: 'giant', upright: true, farReach: REDWOOD_SPECIES.redwood.farReach, seed: 19, stem: REDWOOD_STEM },
   { form: 'redwood', age: 'old', upright: true, farReach: REDWOOD_SPECIES.redwood.farReach, seed: 20, stem: REDWOOD_STEM },
   { form: 'redwood', age: 'young', upright: true, seed: 21, stem: REDWOOD_YOUNG_STEM },
+  // A fallen redwood (#1044): mesh only, last (see `meshOnly`). Its collider is a lying capsule (trees.ts), not a stem.
+  { form: 'redwoodLog', meshOnly: 120, seed: 23, stem: REDWOOD_STEM },
 ]
 /** Index of each variant in CONIFER_VARIANTS. */
-const V = { fir: 0, fir2: 1, old: 2, young: 3, hemlock: 4, alder: 5, alderShrub: 6, krumMat: 7, aspen: 8, cottonwood: 9, willow: 10, sierraPine: 11, redwood: 12, redwoodYoung: 15 } as const
+const V = { fir: 0, fir2: 1, old: 2, young: 3, hemlock: 4, alder: 5, alderShrub: 6, krumMat: 7, aspen: 8, cottonwood: 9, willow: 10, sierraPine: 11, redwood: 12, redwoodYoung: 15, redwoodLog: 16 } as const
 // The pine (coniferTree.ts 'pine') is not grown for Alpine: its tufts still read as
 // paddles. Add it back here once they read as pine.
 
@@ -103,7 +112,8 @@ export function coniferVariant(kind: ConiferKind, scale: number, hash: number, a
  * forestKindsPlanted). The species already says pine, aspen, cottonwood or willow, so nothing is
  * rolled here but which of two firs: the drawn stem is the one the collider was planted for.
  */
-export function plantedConiferVariant(kind: ConiferKind | 'sierraPine' | 'redwood' | 'redwoodYoung', scale: number, hash: number, altitude = 0): number {
+export function plantedConiferVariant(kind: ConiferKind | 'sierraPine' | 'redwood' | 'redwoodYoung' | 'redwoodLog', scale: number, hash: number, altitude = 0): number {
+  if (kind === 'redwoodLog') return V.redwoodLog
   // Which of three grown giants draws a redwood is the one roll: they share a stem and a foot.
   if (kind === 'redwood') return V.redwood + (hash >>> 3) % 3
   if (kind === 'redwoodYoung') return V.redwoodYoung
@@ -123,7 +133,10 @@ export function growVariant(def: ConiferVariantDef, deep: boolean): { base: Buff
   // an additive base and detail like the firs (a dense band of full mats cost 34k
   // triangles on phone Medium).
   let base: BufferGeometry, detail: BufferGeometry | null = null, far: BufferGeometry | undefined
-  if (def.form === 'redwood') {
+  if (def.form === 'redwoodLog') {
+    base = redwoodLog(def.seed, 'mid')
+    detail = redwoodLog(def.seed, 'detail')
+  } else if (def.form === 'redwood') {
     if (def.farReach) far = redwoodTree(def.age ?? 'giant', def.seed, 'far')
     // The trunk and every bough are in the base; detail adds sprays to the same boughs.
     base = redwoodTree(def.age ?? 'giant', def.seed, 'mid')

@@ -49,7 +49,7 @@ import { sierraBasinFrame } from './glacialBasinFrame'
 import { sierraBankThicketSites } from './glacialShore'
 import {
   ASPEN_CROWN_RADIUS, CLONES_MOST, CLONE_LEAST_STEMS, FOREST_RADIUS, GROVES_MOST, GROVE_LEAST_TREES, GROVE_SPREAD,
-  FIR_PULL_MOST, FOREST_LEAST_TREES, PAD_GROVE_LEAST_TREES, PARKS_MOST, PARK_LEAST_PINES, PARK_MOST_PINES, PINE_CROWN_RADIUS, PINE_GAP, REDWOOD_CROWN_RADIUS,
+  FIR_PULL_MOST, FOREST_LEAST_TREES, LOG_HEADINGS, REDWOOD_LOG, logHeading, PAD_GROVE_LEAST_TREES, PARKS_MOST, PARK_LEAST_PINES, PARK_MOST_PINES, PINE_CROWN_RADIUS, PINE_GAP, REDWOOD_CROWN_RADIUS,
   REDWOOD_FLARE_RADIUS, REDWOOD_TRUNK_GAP, REDWOOD_YOUNG_CROWN_RADIUS, REDWOOD_YOUNG_FOOT_RADIUS, STUMP_GAP, STUMP_RADIUS,
   aspenCandidates, forestKindWeights, forestKindsOf, newKindWeights, pineCandidates, redwoodCandidates,
   type KindPatch, type PlannedTree,
@@ -85,6 +85,9 @@ export const SPECIES = {
   aspen: 13,
   cottonwood: 14,
   willow: 15,
+  // A fallen redwood: not a standing tree. It lies along logHeading (forestKinds.ts), shades
+  // nothing, and its collider lies along it (trees.ts).
+  redwoodLog: 16,
 } as const
 export const SPECIES_COUNT = Object.keys(SPECIES).length
 const BANK_SPECIES = { aspen: SPECIES.aspen, cottonwood: SPECIES.cottonwood, willow: SPECIES.willow } as const
@@ -476,7 +479,7 @@ export const forestPass: TerrainPass = {
       } else if (!alpineCanopyClear(data, x, z, crown, true)) return false
       return !occupancy.overlaps(x, z, trunk, SceneryCatalog.tree.clearance)
     }
-    const redwoods: number[] = [], aspens: number[] = [], pines: number[] = []
+    const redwoods: number[] = [], aspens: number[] = [], pines: number[] = [], logs: number[] = []
     // The clear ground round each park pine: no pine of the wood stands inside it.
     const parkGap = new SceneryOccupancy(worldSize)
     if (kinds && grove) {
@@ -622,6 +625,51 @@ export const forestPass: TerrainPass = {
       fillTo(kinds.groves.find(g => g.pad), PAD_GROVE_LEAST_TREES)
       fillTo(kinds.groves.find(g => g.forest), FOREST_LEAST_TREES)
       kinds.stumps = stumps.slice()
+      // Fallen logs: one or two in each grove, lying level on the ground between the trunks, clear
+      // of every foot and stump, and of roads, pads, caves and water by the pass's own clearances.
+      const logSeed = subSeed(seed, 1046)
+      const lying: { x: number; z: number; radius: number }[] = []
+      kinds.groves.forEach((g, k) => {
+        let want = 1 + (hash2(k, 3, logSeed) & 1)
+        const reach = g.radius * 0.6
+        for (let n = 0; n < 240 && want > 0; n++) {
+          const h = hash2(n, k, logSeed), h2 = hash2(k, n, logSeed + 1)
+          // Whole metres: the heading is read back from the place (logHeading).
+          const x = wrapCoord(Math.round(g.x + ((h & 1023) / 511.5 - 1) * reach), worldSize)
+          const z = wrapCoord(Math.round(g.z + (((h >>> 10) & 1023) / 511.5 - 1) * reach), worldSize)
+          const scale = REDWOOD_LOG.scaleMin + (REDWOOD_LOG.scaleMax - REDWOOD_LOG.scaleMin) * ((h2 & 255) / 255)
+          const dir = LOG_HEADINGS[logHeading(x, z, data.seed)]
+          const half = REDWOOD_LOG.half * scale
+          const y0 = s.heightAt(x, z)
+          const ya = s.heightAt(x + dir[0] * half, z + dir[1] * half), yb = s.heightAt(x - dir[0] * half, z - dir[1] * half)
+          // It is drawn level: its ends stand at one height and the ground between neither bridges nor buries it.
+          if (Math.abs(ya - yb) > 0.7 || Math.abs((ya + yb) * 0.5 - y0) > 0.45) continue
+          const along: { x: number; z: number; radius: number }[] = []
+          let clear = true
+          for (let t = -1; t <= 1 && clear; t += 0.25) {
+            const px = wrapCoord(x + dir[0] * half * t, worldSize), pz = wrapCoord(z + dir[1] * half * t, worldSize)
+            const radius = (t < -0.7 ? REDWOOD_LOG.rootRadius : REDWOOD_LOG.radius) * scale
+            if (!kindSiteClear(px, s.heightAt(px, pz), pz, radius, radius + 2, 0.9)) clear = false
+            for (const other of stood) {
+              const dx = wrapDelta(other.x, px, worldSize), dz = wrapDelta(other.z, pz, worldSize), gap = other.foot + radius + 2.5
+              if (dx * dx + dz * dz < gap * gap) clear = false
+            }
+            for (const other of [...stumps, ...lying]) {
+              const dx = wrapDelta(other.x, px, worldSize), dz = wrapDelta(other.z, pz, worldSize), gap = other.radius + radius + 3
+              if (dx * dx + dz * dz < gap * gap) clear = false
+            }
+            along.push({ x: px, z: pz, radius })
+          }
+          if (!clear) continue
+          logs.push(x, (ya + yb + y0) / 3, z, scale, SPECIES.redwoodLog)
+          for (const part of along) {
+            lying.push(part)
+            grove.register({ x: part.x, z: part.z, radius: part.radius + 1.5, clearance: 0, category: 'tree' })
+          }
+          want--
+        }
+      })
+      kinds.logs = logs.length / TREE_STRIDE
       for (const tree of stood) {
         // The wood's own trees stand off the foot.
         grove.register({ x: tree.x, z: tree.z, radius: tree.foot + 1.5, clearance: 0, category: 'tree' })
@@ -1007,6 +1055,7 @@ export const forestPass: TerrainPass = {
     for (let i = 0; i < aspens.length && out.length < MAX_TREES * TREE_STRIDE; i++) out.push(aspens[i])
     for (let i = 0; i < pines.length && out.length < MAX_TREES * TREE_STRIDE; i++) out.push(pines[i])
     for (let i = 0; i < redwoods.length && out.length < MAX_TREES * TREE_STRIDE; i++) out.push(redwoods[i])
+    for (let i = 0; i < logs.length && out.length < MAX_TREES * TREE_STRIDE; i++) out.push(logs[i])
     if (out.length && data.settings.alpineRelief === 2 && alpineLandscapeEnabled(data)) {
       data.treeOriginalSlots = compactAlpineGroves(out, worldSize, L.islandRadius, seed)
     }

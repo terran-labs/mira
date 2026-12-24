@@ -45,6 +45,32 @@ export const REDWOOD_YOUNG_CROWN_RADIUS = 6.5
 /** Radius of a young redwood's foot at scale 1, with the widest girth. */
 export const REDWOOD_YOUNG_FOOT_RADIUS = 1.3
 export const REDWOOD_YOUNG_SCALE_MIN = 0.4
+/**
+ * A fallen redwood at scale 1 (redwoods/redwoodLog.ts): 16 m along its own X from the torn root
+ * plate at -8 to the broken end at +8, its axis `axisY` above its origin. `radius` is the solid
+ * trunk's, `rootRadius` the root plate's, a ball at `rootAt` along the axis. It beds `sink` into
+ * the ground. One or two lie in each grove, carried in the tree list as SPECIES.redwoodLog.
+ */
+export const REDWOOD_LOG = { half: 8, radius: 1.3, rootRadius: 2.3, rootAt: -7.4, axisY: 1.18, sink: 0.25, scaleMin: 0.85, scaleMax: 1.1 } as const
+/**
+ * The sixteen ways a log may lie: where its broken end points from its root, as (x, z). Heading k
+ * is the drawn instance turned k times 22.5 degrees about the vertical, which carries its own +X
+ * to (cos, -sin). Written out, so the planting uses no trigonometry.
+ */
+export const LOG_HEADINGS: readonly (readonly [number, number])[] = [
+  [1, 0], [0.92388, -0.382683], [0.707107, -0.707107], [0.382683, -0.92388],
+  [0, -1], [-0.382683, -0.92388], [-0.707107, -0.707107], [-0.92388, -0.382683],
+  [-1, 0], [-0.92388, 0.382683], [-0.707107, 0.707107], [-0.382683, 0.92388],
+  [0, 1], [0.382683, 0.92388], [0.707107, 0.707107], [0.92388, 0.382683],
+]
+/**
+ * Which way a log planted at (x, z) lies, an index into LOG_HEADINGS: from its place alone, so the
+ * planting, the collider, the bots' grid and the drawing agree without the tree list carrying a
+ * turn. Logs are planted on whole metres, which every reader rounds back to exactly.
+ */
+export function logHeading(x: number, z: number, seed: number): number {
+  return hash2(Math.round(x), Math.round(z), subSeed(seed, 1047)) & 15
+}
 export const REDWOOD_YOUNG_SCALE_MAX = 0.75
 /** A grove is kept when this many giants and ring trees can really stand in it; a clone, this many stems. */
 export const GROVE_LEAST_TREES = 14
@@ -130,6 +156,8 @@ export interface ForestKinds {
   stumps: { x: number; z: number; radius: number }[]
   /** What the forest pass found, for the map tool's report. */
   tally: { clonesAtEdge: number; aspenStems: number }
+  /** Fallen logs laid in the groves, for the report. */
+  logs?: number
 }
 
 export interface KindWeights {

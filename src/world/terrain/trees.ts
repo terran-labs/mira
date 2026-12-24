@@ -25,6 +25,7 @@ import { deferTextureDispose } from '../../core/textureLifecycle'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import type { System } from '../../core/Game'
 import { SPECIES, SPECIES_COUNT, TREE_STRIDE, forestKindsPlanted } from './forest'
+import { LOG_HEADINGS, REDWOOD_LOG, logHeading } from './forestKinds'
 import { shadowQuality } from '../sky/skyParams'
 import { alpineAscentActive, alpineLandscapeEnabled } from './alpineValley'
 import { ALPINE_CROWN_RADIUS } from './alpineCanopy'
@@ -184,9 +185,9 @@ const feet: Record<number, { height: number; radius: number }> = {
 }
 
 /** What draws each species the forest plants by kind (#1044): the species decides, nothing is rolled. */
-const PLANTED_KIND: Record<number, ConiferKind | 'sierraPine' | 'redwood' | 'redwoodYoung'> = {
+const PLANTED_KIND: Record<number, ConiferKind | 'sierraPine' | 'redwood' | 'redwoodYoung' | 'redwoodLog'> = {
   [SPECIES.alpinePine]: 'sierraPine', [SPECIES.aspen]: 'aspen', [SPECIES.cottonwood]: 'cottonwood', [SPECIES.willow]: 'willow',
-  [SPECIES.redwood]: 'redwood', [SPECIES.redwoodYoung]: 'redwoodYoung',
+  [SPECIES.redwood]: 'redwood', [SPECIES.redwoodYoung]: 'redwoodYoung', [SPECIES.redwoodLog]: 'redwoodLog',
 }
 
 /**
@@ -196,7 +197,8 @@ const PLANTED_KIND: Record<number, ConiferKind | 'sierraPine' | 'redwood' | 'red
  */
 export function treeContact(species: number, scale: number, springs: boolean): 'solid' | 'spring' | 'none' {
   if (springs && (species === SPECIES.bush || (species === SPECIES.cactus && scale < 1))) return 'spring'
-  return stems[species] ? 'solid' : 'none'
+  // A fallen log has no stem: a capsule lies along it (syncColliders).
+  return stems[species] || species === SPECIES.redwoodLog ? 'solid' : 'none'
 }
 
 /** A species' drawn shape at unit scale, for tests that measure it. */
@@ -493,6 +495,7 @@ const FOOT_SINK: Record<number, number> = {
   [SPECIES.palm]: 0.3, [SPECIES.snag]: 0.2, [SPECIES.crystal]: 0.1,
   [SPECIES.redwood]: 0.4, [SPECIES.redwoodYoung]: 0.4, [SPECIES.alpinePine]: 0.4,
   [SPECIES.aspen]: 0.4, [SPECIES.cottonwood]: 0.4, [SPECIES.willow]: 0.4,
+  [SPECIES.redwoodLog]: REDWOOD_LOG.sink,
 }
 
 interface CanopyPatch {
@@ -885,7 +888,8 @@ export class Trees implements System {
       const species = trees[base + 4], s = trees[base + 3]
       const h = hash2(data.treeOriginalSlots?.[i] ?? i, 7, data.seed)
       const halfYaw = species === SPECIES.alpineKrum ? krumHalfYaw(h, true) : (h & 255) * Math.PI / 255
-      const girth = s * (0.85 + 0.3 * (((h >>> 8) & 255) / 255))
+      // A log keeps its proportions: its collider is cut to them.
+      const girth = species === SPECIES.redwoodLog ? s : s * (0.85 + 0.3 * (((h >>> 8) & 255) / 255))
       let kind: ConiferKind = species === SPECIES.alpineKrum ? 'krum' : species === SPECIES.alpineHemlock ? 'pine' : species === SPECIES.broadleaf ? 'alder' : 'fir'
       let yaw = halfYaw * 2
       // Riparian broadleaves (Track 1): drawing only, see riparianKindFor.
@@ -893,6 +897,8 @@ export class Trees implements System {
       if (byKind) {
         // A willow leans out over the water it was planted beside.
         if (species === SPECIES.willow) yaw = willowLeanYaw(this.sampler, trees[base], trees[base + 2]) ?? yaw
+        // A log lies the way its place says, the way its collider and the bots' grid read it.
+        if (species === SPECIES.redwoodLog) yaw = logHeading(trees[base], trees[base + 2], data.seed) * Math.PI / 8
         variant = plantedConiferVariant(PLANTED_KIND[species] ?? kind, s, h >>> 20, trees[base + 1])
       } else {
         if (sierra) {
@@ -1102,7 +1108,7 @@ export class Trees implements System {
           const k = i * TREE_STRIDE
           const species = trees[k + 4]
           const stem = stems[species]
-          if (!stem) continue
+          if (!stem && species !== SPECIES.redwoodLog) continue
           let dx = trees[k] - px, dz = trees[k + 2] - pz
           if (dx > half || dx < -half) dx -= size * Math.round(dx * invSize)
           if (dz > half || dz < -half) dz -= size * Math.round(dz * invSize)
@@ -1110,6 +1116,29 @@ export class Trees implements System {
           const x = px + dx, z = pz + dz
           const existing = this.capsules.get(i)
           if (existing && existing.wx === x && existing.wz === z) continue
+          if (!stem) {
+            // A fallen log: a capsule lying along it from behind its root plate to its broken end,
+            // and a ball for the root plate. Level, as it is drawn (forest.ts lays it on level ground).
+            const s = trees[k + 3], dir = LOG_HEADINGS[logHeading(trees[k], trees[k + 2], seed)]
+            const y = trees[k + 1] + (REDWOOD_LOG.axisY - REDWOOD_LOG.sink) * s
+            const from = REDWOOD_LOG.rootAt * s, to = REDWOOD_LOG.half * s, mid = (from + to) * 0.5
+            const centre = { x: x + dir[0] * mid, y, z: z + dir[1] * mid }
+            const root = { x: x + dir[0] * from, y: y + 0.3 * s, z: z + dir[1] * from }
+            if (existing) {
+              existing.wx = x; existing.wz = z
+              existing.collider.setTranslation(centre)
+              existing.foot?.setTranslation(root)
+            } else {
+              const radius = REDWOOD_LOG.radius * s
+              const shape = RAPIER.ColliderDesc.capsule((to - from) * 0.5 - radius, radius)
+                .setRotation(quat.setFromUnitVectors(up, axis.set(dir[0], 0, dir[1])))
+                .setTranslation(centre.x, centre.y, centre.z).setFriction(0.25).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+              const plate = RAPIER.ColliderDesc.ball(REDWOOD_LOG.rootRadius * s)
+                .setTranslation(root.x, root.y, root.z).setFriction(0.25).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+              this.capsules.set(i, { collider: this.world.createCollider(shape), foot: this.world.createCollider(plate), wx: x, wz: z })
+            }
+            continue
+          }
           const scale = trees[k + 3], hash = hash2(treeOriginalSlots?.[i] ?? i, 7, seed)
           const girth = scale * (0.85 + 0.3 * (((hash >>> 8) & 255) * inv255))
           const angle = species === SPECIES.alpineKrum

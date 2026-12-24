@@ -16,7 +16,7 @@
 import { PLANETS, planetById, type PlanetRecipe } from './planetRecipes'
 import { seedName as planetName } from './worldName'
 import { generateTerrain, type TerrainData } from './terrain/generate'
-import { TREE_STRIDE } from './terrain/forest'
+import { SPECIES, TREE_STRIDE } from './terrain/forest'
 import { glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from './terrain/glacialFields'
 import { paletteFor, SEA_ICE } from './terrain/palettes'
 import {
@@ -196,6 +196,8 @@ function overlays(data: TerrainData): Overlays {
   const t = data.trees
   const invCell = 1 / cell
   for (let i = 0; i + TREE_STRIDE - 1 < t.length; i += TREE_STRIDE) {
+    // A fallen log is in the list for its collider; it is not a tree on the map.
+    if (t[i + 4] === SPECIES.redwoodLog) continue
     const ix = Math.round((t[i] + half) * invCell), iz = Math.round((t[i + 2] + half) * invCell)
     if (ix >= 0 && iz >= 0 && ix < n && iz < n) {
       const idx = iz * n + ix

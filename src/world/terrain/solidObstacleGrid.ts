@@ -3,6 +3,7 @@ import type { TerrainStaticObstacle } from '../Terrain'
 import { SPECIES, TREE_STRIDE } from './forest'
 import type { TerrainData } from './generate'
 import { hash2 } from './noise'
+import { LOG_HEADINGS, REDWOOD_LOG, logHeading } from './forestKinds'
 import { SceneryCatalog } from './sceneryCatalog'
 
 const STEMS: Readonly<Record<number, { height: number; radius: number; tip: number; lean: number }>> = {
@@ -23,6 +24,10 @@ const STEMS: Readonly<Record<number, { height: number; radius: number; tip: numb
 }
 
 const INV_255 = 1 / 255
+/** A fallen log for steering, at scale 1: circles along its axis as [metres from its middle, radius], the root plate first. */
+const LOG_CIRCLES: readonly (readonly [number, number])[] = [
+  [REDWOOD_LOG.rootAt, REDWOOD_LOG.rootRadius], [-4.5, 1.6], [-1.5, 1.6], [1.5, 1.6], [4.5, 1.6], [7, 1.6],
+]
 
 /**
  * Ground-level solid collision radius for a planted tree stem, matching `trees.ts`
@@ -178,7 +183,10 @@ export function buildSolidObstacleGrid(
     const list = extraObstacleLists[l]
     if (list) extraCap += list.length
   }
-  const maxCap = treeCount + extraCap
+  // A fallen log is a row of circles along it, not one standing trunk.
+  let logCount = 0
+  for (let i = 0; i < treeCount; i++) if (trees[i * TREE_STRIDE + 4] === SPECIES.redwoodLog) logCount++
+  const maxCap = treeCount + extraCap + logCount * LOG_CIRCLES.length
   const xs = new Float32Array(maxCap)
   const zs = new Float32Array(maxCap)
   const radii = new Float32Array(maxCap)
@@ -188,6 +196,16 @@ export function buildSolidObstacleGrid(
     const k = i * TREE_STRIDE
     const species = trees[k + 4]
     const scale = trees[k + 3]
+    if (species === SPECIES.redwoodLog) {
+      const dir = LOG_HEADINGS[logHeading(trees[k], trees[k + 2], seed)]
+      for (const [at, radius] of LOG_CIRCLES) {
+        xs[n] = trees[k] + dir[0] * at * scale
+        zs[n] = trees[k + 2] + dir[1] * at * scale
+        radii[n] = radius * scale
+        n++
+      }
+      continue
+    }
     const hash = hash2(slots?.[i] ?? i, 7, seed)
     const r = solidTreeStemRadius(species, scale, hash, springs)
     if (r <= 0) continue
