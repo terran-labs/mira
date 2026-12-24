@@ -138,6 +138,8 @@ export interface MeetSpot {
   /** Metres from the animal, and the search that found the place. */
   distance: number
   by: MeetSearch
+  /** False when no place in reach had the animal in view, and this is the best of those that did not. */
+  seen: boolean
 }
 
 /** What the search asks of a world. Nothing is kept: every answer is the terrain's own. */
@@ -156,7 +158,7 @@ export interface MeetGround {
 
 /** Why a place is not fit to start on. */
 export type MeetRule = 'outside the world' | 'no ground' | 'lava' | 'a rock or a tree' | 'water' | 'no open water' | 'too steep' | 'a ledge'
-  | 'another of its herd'
+  | 'another of its herd' | 'out of sight'
 /** Places turned down, counted by the rule that did it. */
 export type MeetTally = Partial<Record<MeetRule, number>>
 
@@ -165,18 +167,49 @@ export type MeetTally = Partial<Record<MeetRule, number>>
  * December 2026: 20 to 40 m is too far for the owner). A big swimmer is given more room. And how far a start
  * keeps from every other member of the herd.
  */
-export const MEET_NEAREST = 8, MEET_SWIMMER = 25, MEET_HERD = 5
+export const MEET_NEAREST = 8, MEET_BIG = 12, MEET_SWIMMER = 25, MEET_HERD = 5
 /** The distances of the second search, to 60 m, and of the last, to 130 m. */
 const WIDE = [16, 19, 22, 26, 30, 34, 38, 44, 50, 56, 60] as const
 const FAR = [75, 90, 110, 130] as const
 const AROUND = 16
 /** The furthest a start is ever put from the animal, metres. */
 export const MEET_FURTHEST = 130
+/**
+ * How far the vehicle is turned off the line to the animal, radians: the animal shows left of the
+ * middle of the picture. Dead ahead, the hull and the arrival beam stand between the chase camera
+ * and the animal, and the right of the screen is under the game's panel.
+ */
+export const MEET_ASIDE = 18 * Math.PI / 180
+/** Where the chase camera sits at a start: metres behind the vehicle and above it. And how high an animal's back is taken to be. */
+export const MEET_CAMERA_BACK = 9, MEET_CAMERA_UP = 3, MEET_BACK = .6
 
-/** The band a start is first looked for in, metres from the animal: 8 to 14, or 25 to 35 for one that wants room. */
+/**
+ * Whether the chase camera of a vehicle started at (x, y, z) on `heading` sees the animal's back
+ * over the ground: a deer behind the crest of a bank is not met. The terrain's heights along the
+ * line are the whole test; trees and rocks are thin enough to look round.
+ */
+export function meetSees(ground: MeetGround, x: number, y: number, z: number, heading: number, animal: Whereabouts): boolean {
+  const size = ground.size
+  // Behind the vehicle: its forward is (-sin, -cos) of the heading.
+  const cx = x + Math.sin(heading) * MEET_CAMERA_BACK, cz = z + Math.cos(heading) * MEET_CAMERA_BACK
+  const under = ground.heightAt(cx, cz)
+  const cy = Math.max(y + MEET_CAMERA_UP, Number.isFinite(under) ? under + 1 : -Infinity)
+  const dx = size ? wrapCoord(animal.x - cx, size) : animal.x - cx, dz = size ? wrapCoord(animal.z - cz, size) : animal.z - cz
+  const dy = animal.y + MEET_BACK - cy, steps = Math.max(2, Math.ceil(Math.hypot(dx, dz)))
+  for (let i = 1; i < steps; i++) {
+    const k = i / steps
+    if (ground.heightAt(cx + dx * k, cz + dz * k) > cy + dy * k) return false
+  }
+  return true
+}
+
+/**
+ * The band a start is first looked for in, metres from the animal: 8 to 14; 12 to 15 for a big
+ * animal (`MEET_BIG`), so the whole of it is in the picture; 25 to 35 for a big swimmer.
+ */
 export function meetBand(animal: Pick<Whereabouts, 'keep'>): [number, number] {
   const from = Math.max(MEET_NEAREST, animal.keep ?? MEET_NEAREST)
-  return [from, from + (from >= 20 ? 10 : 6)]
+  return [from, from + (from >= 20 ? 10 : from >= MEET_BIG ? 3 : 6)]
 }
 /** The least upward part of the normal a start may have, and how far the ground may step within a vehicle's length. */
 export const MEET_LEVEL = .8, MEET_STEP = 1.6
@@ -250,13 +283,17 @@ export interface MeetFound {
  * then out to 60 m by the same rules; then, out to 130 m, the flattest footing a vehicle can
  * stand on at all, because a goat on a ridge has no level bench near it and the visit should
  * still start on its mountain. Lava, water, the inside of a rock or a tree and a place within
- * 5 m of another of the herd are refused by all three.
+ * 5 m of another of the herd are refused by all three. So is a place the animal cannot be seen
+ * from (`meetSees`), unless no place in reach has it in view: then the flattest of the rest.
+ *
+ * The vehicle is turned `MEET_ASIDE` off the line to the animal, so the animal shows left of the
+ * middle of the picture and clear of the hull.
  *
  * An animal of the water is met on the water by a vehicle that `floats`. One that does not
  * float, or finds no open water within 60 m (a narwhal under the sea ice), is offered dry
  * ground or ice by the same three searches. Of the places a start may be, the one most nearly
- * level with the animal wins, so a goat on a ledge is met from the ledge's own bench and not
- * from the foot of its cliff; then one in front of it, where its face is.
+ * level with the animal or a little above it wins, so a goat on a ledge is met from the ledge's
+ * own bench and not from the foot of its cliff; then one in front of it, where its face is.
  *
  * Undefined only when the animal's place is not a finite one.
  */
@@ -272,6 +309,7 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, floats = false
     ?? search(at, ground, near, 'near', false, onWater ? undefined : wanted)
     ?? search(at, ground, wide, 'wide', false, onWater ? undefined : wanted)
     ?? search(at, ground, [...near, ...wide, ...FAR], 'flattest', false, last)
+    ?? search(at, ground, [...near, ...wide, ...FAR], 'flattest', false, undefined, false)
   return { animal: at, spot, refused: spot ? wanted : last }
 }
 
@@ -292,7 +330,7 @@ export function meetRefused(refused: MeetTally): string {
 }
 
 function search(animal: Whereabouts, ground: MeetGround, rings: readonly number[], by: MeetSearch, onWater: boolean,
-  tally: MeetTally | undefined): MeetSpot | undefined {
+  tally: MeetTally | undefined, inView = true): MeetSpot | undefined {
   const facing = Math.atan2(animal.hz, animal.hx), anyFooting = by === 'flattest', size = ground.size
   const herd = animal.herd ?? [], wantedAt = rings[0]
   let best: MeetSpot | undefined, least = Infinity
@@ -313,14 +351,20 @@ function search(animal: Whereabouts, ground: MeetGround, rings: readonly number[
         crowded = dx * dx + dz * dz < MEET_HERD * MEET_HERD
       }
       if (crowded) { refuse(tally, 'another of its herd'); continue }
+      // Back along the way out is the animal; a little off that, so it shows beside the hull.
+      const heading = Math.atan2(ox, oz) - MEET_ASIDE
+      // What swims is looked for on the water, and the water hides nothing of the land.
+      if (inView && !animal.afloat && !meetSees(ground, x, y, z, heading, animal)) { refuse(tally, 'out of sight'); continue }
+      // Level with the animal or a little above it is best; looking up at it from below is worst.
+      const rise = y - animal.y, level = onWater ? 0 : rise < 0 ? -rise * 1.5 : Math.max(0, rise - 3)
       const cost = anyFooting
         // Flat first, then near: ten degrees flatter is worth about sixty metres further off.
         ? (1 - ground.upAt(x, z)) * 200 + radius * .2 + Math.abs(turn) * .5
-        : (onWater ? 0 : Math.abs(y - animal.y)) + Math.abs(turn) * 1.5 + Math.abs(radius - wantedAt) * .15
+        : level + Math.abs(turn) * 1.5 + Math.abs(radius - wantedAt) * .15
       if (cost >= least) continue
       least = cost
-      // The heading looks back along the way out, which holds across the world's seam too.
-      best = { x, y, z, heading: Math.atan2(ox, oz), distance: radius, by }
+      // The heading is taken from the way out, which holds across the world's seam too.
+      best = { x, y, z, heading, distance: radius, by, seen: inView }
     }
   }
   return best
