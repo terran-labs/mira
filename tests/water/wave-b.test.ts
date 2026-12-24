@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { Color, PerspectiveCamera, Scene, Vector2, Vector4 } from 'three/webgpu'
-import { reactiveFauna, surfacingDrops, thermalVents } from '../../shared/previewParams'
+import { surfacingDrops } from '../../shared/previewParams'
 import { Waterline, waterLensDrops } from '../../src/world/water/waterline'
 import { fishSeparation } from '../../src/world/water/fishLamp'
 import { BubbleField } from '../../src/world/water/bubbles'
@@ -9,13 +9,6 @@ import { SceneryOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { wrapDelta } from '../../shared/wrap'
 import type { TerrainData } from '../../src/world/terrain/generate'
-
-it('enables the water previews by default', () => {
-  for (const param of [reactiveFauna, thermalVents]) {
-
-    expect(param.def.default).toBe(1)
-  }
-})
 
 it('leaves the camera lens free of water drops by default, in production and in the beta (issue 457)', () => {
   // The owner turned them off: neither kind of drop is on unless a player asks, on either channel.

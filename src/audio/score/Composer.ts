@@ -347,6 +347,11 @@ export class Composer {
     return this.pitch(this.degree + ARP_TONES[rem < 0 ? rem + ARP_TONES.length : rem]) + base
   }
 
+  /** Where the sixteenth just composed falls in its bar, 0 to 15. */
+  get stepInBar(): number { return (this.position + 15) & 15 }
+  /** A scale degree in the key and mode now sounding, as MIDI, with the tonic in the octave from middle C (issue 1023). */
+  degree60(degree: number): number { return this.pitch(degree) - this.key + 60 + ((this.key % 12) + 12) % 12 }
+
   private pick<T>(list: readonly T[]): T { return list[Math.floor(this.random() * list.length)] }
   /** MIDI pitch of a scale degree in the current mode, counted up from the tonic at octave 0. */
   private pitch(degree: number): number {
