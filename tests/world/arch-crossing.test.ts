@@ -28,8 +28,10 @@ import { HeldScene } from '../../src/world/arch/heldScene'
 import { overDeck } from '../../src/world/arch/ringOver'
 import { type HoldBackend, HoldPipelines } from '../../src/world/arch/holdPipelines'
 import { archDestinations } from '../../src/world/arch/params'
+import { type PassingVehicle, UnseenCars } from '../../src/world/arch/unseenCars'
 import { UnseenSolids } from '../../src/world/arch/unseenSolids'
 import { WorldArch } from '../../src/world/arch/WorldArch'
+import { type ParkableVehicle, RemoteArrivals } from '../../src/net/arrivals'
 import { createWorld, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, groups, initPhysics, RAPIER } from '../../src/core/physics'
 import { monumentColliderDesc } from '../../src/world/terrain/MonumentSystem'
 import { worldSpaceBases } from '../../shared/previewParams'
@@ -775,6 +777,57 @@ describe('what the picture over the screen does not show', () => {
     expect(arch.canDriveOn).toBe(true)
     stone[1].setEnabled(false)
     expect(arch.canDriveOn).toBe(false)
+  })
+})
+
+describe('another player where the driver is as the world is shown', () => {
+  it('is not solid until the driver is clear of them, and as solid as any other from then on', async () => {
+    await initPhysics()
+    const world = createWorld(0), RADIUS = 1
+    let now = 0
+    const make = (x: number) => {
+      const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(x, 0, 0.3).setCanSleep(false))
+      world.createCollider(RAPIER.ColliderDesc.ball(RADIUS).setCollisionGroups(groups(GROUP_VEHICLE, GROUP_ALL)), body)
+      return { body, zorb: { active: false, radius: 0 }, hullPlanRadius: () => RADIUS, setParked: (parked: boolean) => body.setEnabled(!parked) }
+    }
+    const driver = make(0), cars = new UnseenCars(() => driver, () => now), clouds: unknown[] = []
+    const arrivals = new RemoteArrivals(v => { if (!cars.shown(v as unknown as PassingVehicle)) clouds.push(v) }, () => 1, () => cars.wait())
+    const park = (v: ReturnType<typeof make>) => v as unknown as ParkableVehicle
+    const drive = (seconds: number, speed: number) => {
+      driver.body.setLinvel({ x: speed, y: 0, z: 0 }, true)
+      for (let i = 0; i < seconds * 60; i++) { cars.fixedUpdate(); world.step() }
+    }
+
+    cars.cover(true)
+    const first = make(20), there = make(20)
+    arrivals.admit(7, park(first), true)
+    // They change their vehicle while they wait.
+    first.setParked(true)
+    expect(arrivals.replace(7, park(there))).toBe(true)
+    drive(1, 20)
+    arrivals.update(0)
+    expect(there.body.isEnabled()).toBe(false)
+
+    // Shown with the driver inside them, and a ball that opens round them after.
+    cars.cover(false)
+    await Promise.resolve(); await Promise.resolve()
+    arrivals.update(0)
+    expect(there.body.isEnabled()).toBe(true)
+    expect(clouds).toEqual([])
+    world.createCollider(RAPIER.ColliderDesc.ball(RADIUS).setCollisionGroups(groups(GROUP_VEHICLE, GROUP_ALL)), there.body)
+    drive(1, 20)
+    expect(driver.body.linvel().x).toBeCloseTo(20, 3)
+    expect(there.body.translation().x).toBeCloseTo(20, 3)
+    // Clear of them, and back again: this time they meet.
+    drive(2, -20)
+    expect(there.body.translation().x).toBeLessThan(19)
+
+    // One who comes later comes as anybody does.
+    now = 60
+    const late = make(-60)
+    arrivals.admit(8, park(late), true)
+    expect(late.body.isEnabled()).toBe(true)
+    expect(cars.shown(late)).toBe(false)
   })
 })
 

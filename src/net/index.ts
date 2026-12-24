@@ -122,7 +122,7 @@ import { nearestImage, wrapCoord, wrapDelta, wrapDistance } from '../../shared/w
 import { flatDistXZ, HUMAN_CLEAR_RADIUS, resolveMaterializationSpot, type MaterializationOccupant, type MaterializationSurface } from '../world/terrain/spawn'
 import { setWaterClock, waterTime } from '../world/water/seaWaves'
 import { RaceBridge, type RaceBots, type RacePresentation } from './races'
-import { RemoteArrivals } from './arrivals'
+import { arrivalTurn, RemoteArrivals } from './arrivals'
 import { TintTransition, type TintPair } from '../vehicles/tints'
 import { onRescue } from '../core/rescueLog'
 import { helloCreatorField } from '../core/creatorKey'
@@ -234,6 +234,19 @@ export interface NetContext {
    * first sees the vehicle as it leaves the arch, moving.
    */
   arrivalHeld?(): boolean
+  /**
+   * World arch (#993): true while a driver let go drives on over the far ground before the rest of that
+   * world is built. The others there see them move, though the terrain is not `ready`.
+   */
+  arrivalDrivesOn?(): boolean
+  /**
+   * World arch (#993): a new remote vehicle came while a crossing's picture covers the screen. The
+   * promise settles when the world is shown: until then it is parked, neither drawn nor solid. Null at
+   * any other time, and in a world without the arch.
+   */
+  remoteUnseen?(vehicle: Vehicle): Promise<void> | null
+  /** World arch (#993): true for one that waited so, as it is shown. It was there all along: no arrival cloud. */
+  remoteSeen?(vehicle: Vehicle): boolean
   /**
    * World arch (#993): true when a remote vehicle that has just left was driving into this
    * world's arch. It is removed without the departure effect: it went through a door.
@@ -411,8 +424,9 @@ export class NetClient implements System {
   readonly remotes = new Map<number, RemotePlayer>()
   /** New remotes are compiled before they show, people first and bots one at a time (arrivals.ts). */
   readonly arrivals = new RemoteArrivals(vehicle => {
+    if (this.ctx.remoteSeen?.(vehicle as Vehicle)) return
     this.ctx.onRemoteVehicleChanged?.(vehicle as Vehicle)
-  })
+  }, undefined, (vehicle, person) => this.ctx.remoteUnseen?.(vehicle as Vehicle) ?? arrivalTurn(vehicle, person))
   readonly players = new Map<number, PlayerInfo>()
   /** public, universe or private (welcome): who may moderate here (shared/moderation.ts). Unknown before welcome. */
   roomKind: RoomKind | null = null
@@ -1509,7 +1523,7 @@ export class NetClient implements System {
     if (!this.connected) return
     if (this.arrivalSpawnNeeded) {
       // #993: an arch arrival is placed by the arch, on release (ctx.arrivalHeld).
-      if (this.ctx.terrain.ready === false || this.ctx.arrivalHeld?.()) return
+      if ((this.ctx.terrain.ready === false && !this.ctx.arrivalDrivesOn?.()) || this.ctx.arrivalHeld?.()) return
       this.placeArrivalAfterWelcome()
     }
     if (this.pendingPadStack) {
