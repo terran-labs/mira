@@ -107,29 +107,54 @@ function goatHead(ctx: Coat, root: THREE.Group, bones: GoatSkeleton, build: Goat
   return V(x, y)
 }
 
-function goatLeg(ctx: Coat, root: THREE.Group, spec: LegSpec, limb: GoatSkeleton['limbs'][number],
-  back: Hold, body: Sculpt, socket: Socket) {
-  const { upper, lower, cannon, foot, blade } = limb
-  const { fore, hipX, hipY, footX, footZ, ankle } = spec
-  const outer = Math.sign(spec.hipZ), z = footZ, x = footX
-  const elbow = V(0, 0), wrist = V(0, 0)
-  placeOf(lower, root, elbow)
-  placeOf(cannon, root, wrist)
+/** The same weights on both sides of a socket. The blade and upper arm
+ * carry the flank above the opening, fading towards spine and belly. */
+function goatSkin(root: THREE.Group, b: GoatSkeleton, legs: readonly LegSpec[], back: Hold): Hold {
   const down = V(0, -1)
-  const support = blade ? strand(root, back, [
-    { bone: blade, at: V(hipX, hipY + .054), way: down, soft: .16 },
-  ]) : back
-  const leg = strand(root, support, [
-    { bone: upper, at: V(hipX, hipY - .053), way: down, soft: .147 },
-    { bone: lower, at: elbow, way: down, soft: .12 },
-    { bone: cannon, at: wrist, way: down, soft: .062 },
-    { bone: foot, at: V(x, ankle), way: down, soft: .039 },
-  ])
+  const limbs = legs.map(({ hipX, hipY, hipZ, footX, ankle }, i) => {
+    const { upper, lower, cannon, foot, blade } = b.limbs[i]
+    const elbow = V(0, 0), wrist = V(0, 0)
+    placeOf(lower, root, elbow)
+    placeOf(cannon, root, wrist)
+    const support = blade ? strand(root, back, [
+      { bone: blade, at: V(hipX, hipY + .062), way: down, soft: .184 },
+    ]) : back
+    const hold = strand(root, support, [
+      { bone: upper, at: V(hipX, hipY - .066), way: down, soft: .177 },
+      { bone: lower, at: elbow, way: down, soft: .134 },
+      { bone: cannon, at: wrist, way: down, soft: .075 },
+      { bone: foot, at: V(footX, ankle), way: down, soft: .05 },
+    ])
+    return { hipX, side: Math.sign(hipZ), hold }
+  })
+  return {
+    root, bones: [...new Set(limbs.flatMap(l => l.hold.bones))],
+    weigh(p, amount, shares) {
+      // The four patches end before either midline. Below the belly, the
+      // inside of the leg belongs to its own joint just as the outside does.
+      const limb = limbs.find(l => p.x * l.hipX > 0 && p.z * l.side > 0)
+      if (!limb) return back.weigh(p, amount, shares)
+      const inner = smooth(Math.abs(p.z), 0, .087)
+      const around = 1 - smooth(Math.abs(p.x - limb.hipX), .093, .262)
+      const share = 1 - smooth(p.y, .368, .554) * (1 - inner * around)
+      back.weigh(p, amount * (1 - share), shares)
+      limb.hold.weigh(p, amount * share, shares)
+    },
+  }
+}
+
+function goatLeg(ctx: Coat, root: THREE.Group, spec: LegSpec, limb: GoatSkeleton['limbs'][number],
+  body: Sculpt, socket: Socket) {
+  const { cannon, foot } = limb
+  const { fore, hipX, footX, footZ, ankle } = spec
+  const outer = Math.sign(spec.hipZ), z = footZ, x = footX
+  const wrist = V(0, 0)
+  placeOf(cannon, root, wrist)
   // The inside of the socket reaches the belly. Start there and flare out
   // towards the blade. Keep the front and back of each section level: a ring
   // square to the bent leg doubles back on its neighbour above the elbow.
   const dx = fore ? -.055 : .061, h = fore ? .129 : .14
-  body.over(leg).limb(socket, [
+  body.limb(socket, [
     [hipX + .58 * dx, .522, .76 * z, h, .095],
     [hipX + .87 * dx, .481, .87 * z, h * .93, .092],
     [hipX + dx, .446, .91 * z, h * .84, .084],
@@ -167,7 +192,7 @@ function goatBody(ctx: Coat, root: THREE.Group, b: GoatSkeleton, build: GoatBuil
     { bone: upper, at: V(.537, y + .082), way: V(1, .64), soft: .132 },
     { bone: head, at: V(.586, y + .125), way: V(1, .19), soft: .084 },
   ])
-  const body = new Sculpt(ctx, root, 'Mountain goat', false, back)
+  const body = new Sculpt(ctx, root, 'Mountain goat', false, goatSkin(root, b, legs, back))
   const skull = [
     [-.038, .004, .114, .102], [.022, -.012, .11, .087], [.077, -.045, .09, .076],
     [.122, -.084, .071, .059], [.167, -.128, .056, .048], [.199, -.158, .049, .047],
@@ -200,7 +225,7 @@ function goatBody(ctx: Coat, root: THREE.Group, b: GoatSkeleton, build: GoatBuil
     const crease = Math.exp(-(((p.x + .17 - h * .088) / .069) ** 2)) * (1 - smooth(h, .1, .8))
     return mix(mix(mix(ridge, oat, under + .32 * crease), umber, .62 * under * under), face, smooth(t, .49, .7))
   }, { rings: 22, steps: 2, fixedUp: [0, 1, 0], sockets })
-  legs.forEach((spec, i) => goatLeg(ctx, root, spec, b.limbs[i], back, body, sockets[i]))
+  legs.forEach((spec, i) => goatLeg(ctx, root, spec, b.limbs[i], body, sockets[i]))
   body.finish(true, comb(ctx, 'back', shag))
   const flag = new Sculpt(ctx, tail, 'Stub tail', false, strand(root, pelvis, [
     { bone: tail, at: V(-.53, .828), way: V(-1, -.2), soft: .036 },
@@ -244,7 +269,7 @@ export function mountainGoat(ctx: Coat, root: THREE.Group, kind: GoatKind, legs:
     for (const { blade } of limbs) {
       if (blade) {
         const side = Math.sign(blade.position.z)
-        blade.rotation.z = side * (.112 * step + .067 * dip)
+        blade.rotation.z = side * (-.112 * step + .067 * dip)
         blade.position.y = .12 - .017 * dip * (1 + .63 * side)
       }
     }

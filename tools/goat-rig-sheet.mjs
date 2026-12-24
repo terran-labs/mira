@@ -35,11 +35,12 @@ try {
     const { FaunaBatch } = await import('/src/world/creatures/worldFauna/batch.ts')
     const { joint, materials, randomStream } = await import('/src/world/creatures/worldFauna/sculpt.ts')
     const { applyCreatureLegs, applyCreaturePose, trunkHeight } = await import('/src/world/creatures/rig.ts')
-    const { newCreaturePose } = await import('/src/world/creatures/pose.ts')
+    const { legOn } = await import('/src/world/creatures/plan.ts')
+    const { newCreaturePose, standPose, walkPose, settlePose } = await import('/src/world/creatures/pose.ts')
     const w = 680, h = 450
     const sheet = document.createElement('canvas')
     sheet.width = 2*w
-    sheet.height = 6*h
+    sheet.height = 7*h
     const pen = sheet.getContext('2d')
     const renderer = new T.WebGPURenderer({ forceWebGL: true })
     await renderer.init()
@@ -63,7 +64,17 @@ try {
     batch.build(top, grey, grey, false)
     root.userData.level = 0
     const bones = top.children.find(m => m.isSkinnedMesh).skeleton.bones
-    const lines = ['Standing', 'Grazing', 'Looking back', 'Long stride', 'Foreleg folded', 'Cross slope']
+    const lines = ['Standing', 'Grazing', 'Looking back', 'Long stride', 'Foreleg folded', 'Cross slope', 'Inside the turn']
+    const seat = { x: 0, z: 0, hx: 1, hz: 0 }
+    const n = 101, ds = .08, gait = species.walk
+    const path = { n, ds, length: (n - 1) * ds, x: Array.from({ length: n }, (_, k) => k * ds),
+      z: new Float64Array(n), hx: new Float64Array(n).fill(1), hz: new Float64Array(n), u: new Float64Array(n) }
+    const walk = legOn(path, gait, 1, gait.speed, 0)
+    // The right forefoot has just landed. Take the whole pose at this event,
+    // including the other three legs and the phase of the shoulder blades.
+    const landing = Math.floor(path.u[50]) + gait.phases[0]
+    const k = path.u.findIndex(u => u >= landing)
+    const distance = ds * (k - (path.u[k] - landing) / (path.u[k] - path.u[k-1]))
     // Three advances its skinning uniforms once per animation frame. Capture one pose
     // per renderer frame so the skeleton and the skin are always the same take.
     let i = 0
@@ -72,23 +83,28 @@ try {
       slope = i === 5 ? .39 : 0
       plane.rotation.x = -Math.PI/2 - Math.atan(slope)
       const at = newCreaturePose(4)
-      at.hx = 1
-      at.roll = -Math.atan(slope)
-      for (const [j, leg] of species.legs.entries()) {
-        const foot = at.feet[j]
-        foot.x = leg.footX
-        foot.z = leg.footZ
-        foot.y = land(foot.x, foot.z)
-        foot.hx = 1
-        if (i === 3) foot.x += [1,-1,-1,1][j] * species.fast.stride * species.fast.duty / 2
-        if (i === 4 && j === 0) { foot.swing = .5; foot.y = .31; foot.x -= .07 }
+      // The slope cache belongs to a particular surface, even for a fixed sole.
+      rig.tread = (x, z) => land(x, z)
+      if (i === 3) {
+        walkPose(member, walk, walk.pre + walk.ramp / 2 + distance / gait.speed, seat, land, at)
+        for (const foot of at.feet) foot.x -= at.x
+        at.x = 0
+      } else {
+        standPose(member, seat, land, at)
+        if (i === 4) {
+          at.feet[0].swing = .5
+          at.feet[0].stance = 0
+          at.feet[0].y = .31
+          at.feet[0].x -= .07
+        }
       }
+      settlePose(member, land, at)
       applyCreaturePose(rig, member, at)
-      animate(2.7, { feed: +(i === 1), alert: +(i === 2), turn: 2.4, rest: 0, pace: +(i === 3 || i === 4), stride: .27 })
+      animate(2.7, { feed: +(i === 1), alert: +(i === 2 || i === 6), turn: 2.4, rest: 0, pace: +(i === 3 || i === 4), stride: at.stride })
       applyCreatureLegs(rig, member, at)
       batch.sync()
-      camera.position.set(i === 5 ? 3.95 : i === 2 ? -1.5 : .49, i === 2 ? 2.69 : .98, i === 5 ? 1.5 : 4)
-      camera.lookAt(.11, i === 2 ? .74 : .65, 0)
+      camera.position.set(i === 5 ? 3.95 : i === 2 ? -1.5 : .49, i === 2 ? 2.69 : .98, i === 5 ? -1.5 : i === 6 ? -4 : 4)
+      camera.lookAt(.11, i === 2 || i === 6 ? .74 : .65, 0)
       renderer.render(scene, camera)
       const point = bone => {
         const p = new T.Vector3().setFromMatrixPosition(bone.matrixWorld).project(camera)
