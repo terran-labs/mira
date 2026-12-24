@@ -1,7 +1,7 @@
 /**
  * Blocking invariant tests for #569 First-Principles Waterways Redesign:
  *   Pillar 1: Bank-seated rivers with zero open-air water edges / vertical skirt walls.
- *   Pillar 2: Larger vaulted spring caverns with calm central spring pools and dry drivable perimeter walkways.
+ *   Pillar 2: Calm spring pools. The springs themselves are held by spring-caves-819.test.ts.
  *   Pillar 3: Deterministic watershed routing connecting to ocean mouths, tributaries, or broad natural lakes.
  */
 import { afterEach, describe, expect, it } from 'vitest'
@@ -14,7 +14,6 @@ import { sharedTerrain } from './sharedTerrain'
 import { riverSpeed } from '../../src/world/terrain/lava'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { springCavePoolSurfaceAt } from '../../src/world/terrain/springCaveLayout'
 import { apronGeometry } from '../../src/world/terrain/volcanics'
 import {
   clipRiverAboveLevel,
@@ -27,7 +26,6 @@ import {
 import {
   RIVER_SKIRT,
   buildRiverSurface,
-  buildStillSurface,
   createWaterSurface,
 } from '../../src/world/water/surface'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
@@ -184,73 +182,6 @@ describe('first-principles waterways redesign (#569)', () => {
 
     expect(checkedRivers).toBeGreaterThan(0)
     expect(oceanRivers).toBeGreaterThan(0)
-  })
-
-  it('Pillar 2: carves legacy spring pools with dry drivable perimeter walkways', () => {
-    const worlds: readonly (readonly [string, number])[] = [
-      ['alpine', 373048],
-      ['archipelago', 8526],
-      ['archipelago', 1],
-      ['volcanic', 1],
-      ['swamp', 1],
-    ]
-
-    let checkedCaves = 0
-
-    for (const [planet, seed] of worlds) {
-      applyPlanet(planet, seed)
-      const settings = { ...currentTerrainSettings(), waterwaysV2: 1 }
-      const data = sharedTerrain(seed, settings, { sealed: true })
-      const sampler = new HeightSampler(data)
-      const caves = data.caves ?? []
-
-      for (const [ci, c] of caves.entries()) {
-        const label = `${planet} ${seed} cave ${ci}`
-        checkedCaves++
-
-        // Enlarged vaulted proportions with central pool strictly inside the chamber.
-        expect(c.chamberRadius, `${label} chamberRadius`).toBeGreaterThanOrEqual(13.5)
-        expect(c.chamberHeight, `${label} chamberHeight`).toBeGreaterThanOrEqual(11.0)
-        expect(c.poolRadius, `${label} poolRadius <= 0.62 * chamberRadius`).toBeLessThanOrEqual(c.chamberRadius * 0.62)
-        expect(c.outletHalfWidth, `${label} outletHalfWidth`).toBeDefined()
-        expect(c.outletHalfWidth!, `${label} outletHalfWidth range`).toBeGreaterThanOrEqual(2.5)
-
-        // Central pool core is submerged and returns exact spring liquid surface.
-        expect(sampler.heightAt(c.poolX, c.poolZ), `${label} pool center depth`).toBeLessThan(c.surfaceY - 0.5)
-        expect(springCavePoolSurfaceAt(caves, c.poolX, c.poolZ, -Infinity), `${label} pool center surface`).toBeCloseTo(
-          c.surfaceY,
-          4,
-        )
-
-        // Dry drivable perimeter ring between poolRadius and chamberRadius (excluding the forward outlet sector).
-        const ringR = (c.poolRadius + c.chamberRadius) * 0.5
-        let ringSamples = 0
-        let drySamples = 0
-        for (let k = 0; k < 16; k++) {
-          const ang = (k / 16) * Math.PI * 2
-          const lx = Math.sin(ang) * ringR
-          const cdz = Math.cos(ang) * ringR
-          // Exclude the narrow forward outlet stream throat facing +lz toward the mouth.
-          if (cdz > 0 && Math.abs(lx) <= (c.outletHalfWidth ?? 3.0) + 2.2) continue
-          ringSamples++
-          const lz = -c.poolCenterBack + cdz
-          const wx = c.x + lx * c.dirZ + lz * c.dirX
-          const wz = c.z - lx * c.dirX + lz * c.dirZ
-          if (sampler.heightAt(wx, wz) >= c.surfaceY + 0.15) drySamples++
-          expect(springCavePoolSurfaceAt(caves, wx, wz, -Infinity), `${label} perimeter dry query`).toBe(-Infinity)
-        }
-        expect(drySamples / Math.max(1, ringSamples), `${label} dry perimeter coverage`).toBeGreaterThanOrEqual(0.65)
-
-        // Calm sheltered spring pool mesh encodes churn = -1 for wave damping with zero new pipelines.
-        const stillGeom = buildStillSurface(sampler, c.poolX, c.surfaceY, c.poolZ, c.poolRadius + 0.85, 2, undefined, true)
-        const churnAttr = stillGeom.getAttribute('churn')
-        expect(churnAttr.count).toBeGreaterThan(0)
-        expect(churnAttr.getX(0)).toBe(-1)
-        stillGeom.dispose()
-      }
-    }
-
-    expect(checkedCaves).toBeGreaterThan(0)
   })
 
   it('compiles calm spring pool damping cleanly across Desktop and Mobile WGSL/GLSL with zero scope errors', () => {

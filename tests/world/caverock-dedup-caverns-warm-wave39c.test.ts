@@ -76,7 +76,6 @@ describe('cave-rock mobile receiveShadow dedup + Caverns warmCpuDuringBatch (Wav
     params.set(terrainCaves.def.id, 1)
     const data = generateTerrain(4, currentTerrainSettings())
     sealSeam(data)
-    expect((data.caves ?? []).length).toBeGreaterThanOrEqual(1)
     expect((data.caverns ?? []).length).toBeGreaterThanOrEqual(2)
 
     const sampler = new HeightSampler(data)
