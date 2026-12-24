@@ -47,15 +47,22 @@ function realRecipe(id: string): string {
  * Every other world a public arch can lead to, in the recipes' own order (stable across
  * releases: `RECIPE_IDS` never reorders), each at its canonical public seed.
  *
+ * `home` is the world a player crossed from, when it is not a public one (a private room has
+ * its own seed): the entry of that kind then carries the home world's seed, so the picture in
+ * the opening and the ground prepared for the way back are the world they return to.
+ *
  * The list is the worlds the lobby offers (`LOBBY_ORBIT_HIDDEN` holds the retired and the
  * withheld ones), so an arch never leads somewhere a player could not otherwise choose.
  */
-export function archDestinations(currentRecipe: string | null | undefined): ArchDestination[] {
+export function archDestinations(currentRecipe: string | null | undefined, home?: ArchDestination | null): ArchDestination[] {
   const here = currentRecipe ? realRecipe(currentRecipe) : ''
+  const homeRecipe = home ? realRecipe(home.recipe) : ''
   const out: ArchDestination[] = []
   for (const planet of PLANETS) {
     if (LOBBY_ORBIT_HIDDEN.has(planet.id) || planet.id === here) continue
-    out.push({ recipe: planet.id, seed: canonicalSeed(planet.id) })
+    // The way back shows the world the player left, not the public one of the same kind.
+    const seed = planet.id === homeRecipe && home && Number.isFinite(home.seed) ? home.seed : canonicalSeed(planet.id)
+    out.push({ recipe: planet.id, seed })
   }
   return out
 }

@@ -109,6 +109,11 @@ describe('world arch setting and destinations (#993)', () => {
       expect(list.map(d => d.recipe)).toEqual(offered.filter(o => o !== id))
       for (const d of list) expect(d.seed).toBe(canonicalSeed(d.recipe))
     }
+    // The way back to a private world shows that world: its seed, in the same place in the list.
+    const back = archDestinations('desert', { recipe: 'alpine', seed: 4242 })
+    expect(back.map(d => d.recipe)).toEqual(archDestinations('desert').map(d => d.recipe))
+    expect(back.find(d => d.recipe === 'alpine')?.seed).toBe(4242)
+    expect(back.filter(d => d.recipe !== 'alpine')).toEqual(archDestinations('desert').filter(d => d.recipe !== 'alpine'))
     // The two lava worlds are one world (#690): its arch does not lead to itself.
     expect(archDestinations('obsidian').map(d => d.recipe)).not.toContain('volcanic')
     expect(archDestinations('kalraith').map(d => d.recipe)).not.toContain('volcanic')

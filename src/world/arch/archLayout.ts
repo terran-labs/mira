@@ -11,7 +11,9 @@
  *    new arrival sees the arch; only where the ground ahead has none does the search turn;
  *  - never on the landing, a road, a monument, a space base, a cavern or cave mouth, a natural
  *    arch or a ramp;
- *  - level ground across the plinth, 60 m of clear approach in front and 40 m of run-out behind;
+ *  - ground the plinth and its ramps can take up (the deck is filled down to the ground, and a
+ *    ramp comes down at most 9 m), 60 m of clear approach in front and 40 m of run-out behind;
+ *    among those, the more level the better;
  *  - dry ground on the landing's own land. Where a small island has none, the arch stands in
  *    the shallows with its sill above the surface and `wet` set, so the monolith builds its
  *    causeway. It is never under the surface of water or lava.
@@ -29,14 +31,28 @@ import { HeightSampler } from '../terrain/sampler'
 import { isLandlocked } from '../terrain/settings'
 import { materializationPointOf } from '../terrain/spawn'
 import { ARCH_APPROACH, ARCH_FOOTPRINT_RADIUS, ARCH_RUNOUT } from './archClearing'
-import { ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, type ArchSite } from './contract'
+import { ARCH_OPENING_HEIGHT, type ArchSite } from './contract'
 
 export { ARCH_APPROACH, ARCH_FOOTPRINT_RADIUS, ARCH_RUNOUT }
 
-/** Half the plinth's width across the opening (the opening and a pier each side), metres. */
-export const ARCH_PLINTH_HALF_WIDTH = ARCH_OPENING_WIDTH * 0.5 + 4
-/** Half the plinth's depth through the opening, metres. */
-export const ARCH_PLINTH_HALF_DEPTH = 4
+/**
+ * The deck the monolith stands on, as archShapes.ts builds it (`footing`): level at the sill,
+ * the widest look's half width across the opening, the forecourt in front and the deck behind.
+ * Under the deck the plinth is filled down to the ground however far that is, so uneven ground
+ * under it costs nothing but stone. Kept equal to archShapes.ts by hand: FORECOURT, and the
+ * largest `footing(k, world, halfWidth, back)`.
+ */
+export const ARCH_DECK_HALF_WIDTH = 16.5
+export const ARCH_DECK_FRONT = 15
+export const ARCH_DECK_BACK = 7
+/**
+ * What the ramps off the deck can take up, from archShapes.ts `ramp`: laid no steeper than
+ * RAMP_SLOPE (0.2) and no longer than 45 m, so a ramp meets ground at most 9 m below or above
+ * the deck. That, not a flat pad, is how uneven a site may be.
+ */
+export const ARCH_RAMP_SLOPE = 0.2
+export const ARCH_RAMP_MAX_LENGTH = 45
+export const ARCH_RAMP_MAX_RISE = ARCH_RAMP_SLOPE * ARCH_RAMP_MAX_LENGTH
 /** How far the sill of a wet site stands above the liquid at rest, metres. */
 export const ARCH_WET_FREEBOARD = 1.2
 /** Nearest and farthest a site is wanted from the landing, metres. */
@@ -250,11 +266,12 @@ function consider(
   if (clearance < ARCH_FOOTPRINT_RADIUS) { if (!last) return out_('built'); penalty += 200 + (ARCH_FOOTPRINT_RADIUS - clearance) }
   if (road < roadNeed) { if (!last) return out_('road'); penalty += 120 + (roadNeed - road) }
 
+  // Under the whole deck: the sill is its highest ground, so no ground stands through the deck.
   let hMin = Infinity, hMax = -Infinity, liquid = -Infinity, depth = 0
   for (let iu = -2; iu <= 2; iu++) {
-    const u = iu * ARCH_PLINTH_HALF_WIDTH * 0.5
-    for (let iv = -1; iv <= 1; iv++) {
-      const v = iv * ARCH_PLINTH_HALF_DEPTH
+    const u = iu * ARCH_DECK_HALF_WIDTH * 0.5
+    for (let iv = 0; iv <= 4; iv++) {
+      const v = -ARCH_DECK_BACK + iv * (ARCH_DECK_FRONT + ARCH_DECK_BACK) * 0.25
       const px = x + rx * u + nx * v, pz = z + rz * u + nz * v
       const h = g.heightAt(px, pz)
       if (!Number.isFinite(h)) return Infinity
@@ -267,10 +284,12 @@ function consider(
   }
   const wet = depth > 0
   const relief = hMax - hMin
-  if (pass === 0) { if (wet) return out_('wet'); if (relief > 2) return out_('uneven') }
-  else if (pass === 1) { if (wet || relief > 4) return Infinity }
-  else if (pass === 2) { if (!wet || depth > WET_MAX_DEPTH || relief > 4) return Infinity }
-  else penalty += depth * 6 + Math.max(0, relief - 4) * 4
+  // Uneven ground is the plinth's job. It is too uneven only when the deck would stand higher
+  // over its low side than a ramp can come down from.
+  if (pass === 0) { if (wet) return out_('wet'); if (relief > ARCH_RAMP_MAX_RISE) return out_('uneven') }
+  else if (pass === 1) { if (wet || relief > ARCH_RAMP_MAX_RISE) return Infinity }
+  else if (pass === 2) { if (!wet || depth > WET_MAX_DEPTH || relief > ARCH_RAMP_MAX_RISE) return Infinity }
+  else penalty += depth * 6 + Math.max(0, relief - ARCH_RAMP_MAX_RISE) * 4
   const sill = wet ? Math.max(hMax, liquid + ARCH_WET_FREEBOARD) : hMax
 
   // The approach in front and the run-out behind: no wall, no drop-off, nothing built in the way.
@@ -281,23 +300,30 @@ function consider(
     const sign = side === 0 ? 1 : -1
     const len = side === 0 ? ARCH_APPROACH : ARCH_RUNOUT
     const hard = side === 0 ? frontLen : backLen
-    for (let d = ARCH_PLINTH_HALF_DEPTH + STEP; d <= len; d += STEP) {
+    const edge = side === 0 ? ARCH_DECK_FRONT : ARCH_DECK_BACK
+    // The ramp off this edge of the deck must meet the ground before it runs out of length.
+    let landed = wet
+    for (let d = edge + STEP; d <= len; d += STEP) {
       for (let iu = -1; iu <= 1; iu++) {
         const u = iu * 5
         const px = x + rx * u + nx * d * sign, pz = z + rz * u + nz * d * sign
         const h = g.heightAt(px, pz)
         const rise = h - sill
+        if (iu === 0 && d - edge <= ARCH_RAMP_MAX_LENGTH && -rise <= ARCH_RAMP_SLOPE * (d - edge) + 0.35) landed = true
         const wall = rise > ARCH_WALL_STEP + ARCH_WALL_GRADE * d
-        const drop = !wet && -rise > 3 + 0.5 * d
         const built = g.structureClearance(px, pz) < 2
-        if (wall || drop || built) {
-          if (!last && d <= hard) return out_(wall ? (side === 0 ? 'wallFront' : 'wallBehind') : drop ? 'drop' : 'builtOnApproach')
+        if (wall || built) {
+          if (!last && d <= hard) return out_(wall ? (side === 0 ? 'wallFront' : 'wallBehind') : 'builtOnApproach')
           penalty += wall ? 14 : 6
         }
         rough += Math.abs(rise) / d
         samples++
         if (g.liquidAt(px, pz) - h > WADE) wade++
       }
+    }
+    if (!landed) {
+      if (!last) return out_(side === 0 ? 'rampShortFront' : 'rampShortBehind')
+      penalty += 20
     }
   }
   if (pass === 0 && wade > 0) return out_('wetApproach')

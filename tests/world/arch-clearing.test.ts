@@ -20,6 +20,8 @@ import { LOBBY_ORBIT_HIDDEN, PLANETS } from '../../src/world/planetRecipes'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { TREE_STRIDE } from '../../src/world/terrain/forest'
+import { mireSites } from '../../src/world/terrain/mireFlora/grove'
+import { HeightSampler } from '../../src/world/terrain/sampler'
 import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 import { outsideArchClearing } from '../../src/world/terrain/TerrainOutcroppings'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -78,7 +80,29 @@ describe('world arch clearing (#993)', () => {
     expect(data.worldArch).toBeUndefined()
     const farX = px - nx * 400, farZ = pz - nz * 400
     expect(withArch.overlaps(farX, farZ, 0.5)).toBe(without.overlaps(farX, farZ, 0.5))
-    console.log(`ARCH-CLEAR recipe=${recipe} plantsBefore=${data.trees.length / TREE_STRIDE} plantsRemoved=${data.trees.length / TREE_STRIDE - trees.length / TREE_STRIDE} reservedSamples=${samples} corridorHalfWidth=${ARCH_CORRIDOR_HALF_WIDTH}`)
+    // The forest list holds plants only on a forested world (Alpine). Elsewhere plants come from
+    // their own layouts, which ask the reservation checked above; the Mire's is run here for real.
+    const planted = data.trees.length / TREE_STRIDE
+    let near = 0
+    for (let i = 0; i + TREE_STRIDE <= data.trees.length; i += TREE_STRIDE) {
+      const dx = wrapCoord(data.trees[i] - px, data.size), dz = wrapCoord(data.trees[i + 2] - pz, data.size)
+      if (dx * dx + dz * dz < 40 * 40) near++
+    }
+    let mire = ''
+    if (recipe === 'swamp') {
+      const level = () => sea.level
+      const plain = mireSites(new HeightSampler(data), level, [])
+      const sites = mireSites(new HeightSampler({ ...data, worldArch: site }), level, [])
+      const standing = (list: typeof sites) => list.filter(p => inArchClearing(site, wrapCoord(p.x - px, data.size), wrapCoord(p.z - pz, data.size))).length
+      // The Mire grows something, or this check is looking at an empty world.
+      expect(plain.length).toBeGreaterThan(0)
+      expect(standing(sites)).toBe(0)
+      mire = ` mirePlants=${plain.length} mireInClearingWithoutArch=${standing(plain)} mireInClearingWithArch=${standing(sites)}`
+    }
+    const forest = planted > 0
+      ? `forest=${planted} within40m=${near} removed=${planted - trees.length / TREE_STRIDE}`
+      : 'forest=none'
+    console.log(`ARCH-CLEAR recipe=${recipe} ${forest} reservedSamples=${samples} footprintRadius=${ARCH_FOOTPRINT_RADIUS} corridorHalfWidth=${ARCH_CORRIDOR_HALF_WIDTH}${mire}`)
   }, 60_000)
 })
 

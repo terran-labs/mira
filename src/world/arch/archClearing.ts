@@ -10,8 +10,11 @@
  */
 import type { ArchSite } from './contract'
 
-/** Radius kept clear of every other built, carved or growing thing round the plinth, metres. */
-export const ARCH_FOOTPRINT_RADIUS = 18
+/**
+ * Radius kept clear of every other built, carved or growing thing round the plinth, metres:
+ * past the far corner of the widest deck (archShapes.ts `footing`: 16.5 m to the side, 15 m in front).
+ */
+export const ARCH_FOOTPRINT_RADIUS = 23
 /** Clear approach in front of the arch, metres. */
 export const ARCH_APPROACH = 60
 /** Clear run-out behind the far face, metres. */
