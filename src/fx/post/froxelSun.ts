@@ -1,5 +1,5 @@
 import { DepthTexture, GreaterEqualCompare, LessEqualCompare, Matrix4, Vector2, Vector3, Vector4, type DirectionalLight, type Texture } from 'three/webgpu'
-import { Fn, If, dot, float, inverseSqrt, max, smoothstep, texture, uniform, vec2 } from 'three/tsl'
+import { Fn, If, dot, float, inverseSqrt, max, smoothstep, texture, uniform, vec2, vec3 } from 'three/tsl'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { fogDensity } from '../../world/sky/skyParams'
 import { aerialHeightNow, fogLighting } from '../../world/weather/fog'
@@ -10,7 +10,7 @@ import type { SunSource } from './PostChain'
 import { postVolumetricFogAmbient, postVolumetricFogAnisotropy, postVolumetricFogDensity, postVolumetricFogDistance, postVolumetricFogHeight, postVolumetricFogShafts, postVolumetricFogShade } from './params'
 import { cascadeAxis, cascadeLight, overLand } from './cascadeLight'
 import { FROXEL_FAR } from './froxelGrid'
-import { FOG_CASCADE_SLOTS, FOG_HAZE_GLOW, TERRAIN_SHADE_SOFT, beamShareNode, fogSunShaftShare, usableCascades } from './volumetricFog'
+import { FOG_CASCADE_SLOTS, FOG_HAZE_GLOW, TERRAIN_SHADE_SOFT, beamShare, beamShareNode, fogSunShaftShare, usableCascades } from './volumetricFog'
 
 type N = any // TSL node
 
@@ -30,6 +30,24 @@ export function weatherExtinctionSlope(density: number): number { return 2 * den
 export function froxelTurnCut(world: Matrix4, previousView: Matrix4): boolean {
   const w = world.elements, p = previousView.elements
   return w[8] * p[2] + w[9] * p[6] + w[10] * p[10] < Math.cos(3 * Math.PI / 180)
+}
+
+/**
+ * How much of the sun's glow a sight line shows, from its slabs in order outward. One that crosses shadow
+ * and comes out into sunlit air again keeps all of it, so a beam stands out. One through open sunlit air
+ * keeps only the look's `open` share, so neither the sky nor a peak under the sun is veiled (#890). The
+ * shade a surface itself lies in, with no lit air past it, is no beam's edge: without that, the wedge of
+ * shade on the near face of a summit would bring back the whole veil in front of it.
+ */
+export function keptGlow(slabs: readonly { lit: number; shade: number }[], open: number): number {
+  let lit = 0, shade = 0, waiting = 0
+  for (const slab of slabs) {
+    const share = slab.lit / Math.max(slab.lit + slab.shade, 1e-9)
+    shade += waiting * share
+    waiting = waiting * (1 - share) + slab.shade
+    lit += slab.lit
+  }
+  return lit * beamShare(shade / Math.max(lit + shade, 1e-6), open)
 }
 
 /** Resources of the injection material only. Live cascade textures remain owned by the renderer. */
@@ -124,14 +142,15 @@ export class FroxelSun {
 
   /**
    * A cell's glow in the sun, before the sun's colour and the angle to it, which are the same all along
-   * a sight line: x what the sun reaches, y as if it reached all of it. Kept apart from the cell's other
-   * light because how much of it is drawn depends on the whole sight line (`kept`).
+   * a sight line: x what the sun reaches, y what land or an object keeps from it. A cloud's shade is
+   * broad and soft and draws no beam, so it dims x and leaves y. Kept apart from the cell's other light
+   * because how much of it is drawn depends on the whole sight line (`kept`).
    */
   glow(world: N, carrier: N, extra: N, slabDepth: N): N {
     return Fn((_: unknown[], builder: N) => {
       const isWebGPU = Boolean(builder?.renderer?.backend?.isWebGPUBackend && typeof builder?.enableDirective === 'function')
       const hasCompare = builder?.renderer?.hasCompatibility?.('depthTextureCompare') !== false
-      const glow = vec2(0).toVar()
+      const glow = vec2(0).toVar(), clouds = float(1).toVar()
       If(dot(this.sunlight, this.sunlight).greaterThan(0).and(extra.add(carrier).greaterThan(1e-7)), () => {
         const visibility = float(1).toVar()
         const shade = this.inputs.source.terrainShade, air = this.inputs.source.skyShade
@@ -154,11 +173,11 @@ export class FroxelSun {
             reversedDepth: this.inputs.reversedDepth, webgpu: isWebGPU, hasCompare,
             land: air ? () => overLand(world.y.sub(air.land(world)), MIST_GROUND) : undefined,
           }))
-          if (this.inputs.cloudVisibility) visibility.mulAssign(this.inputs.cloudVisibility(world))
+          if (this.inputs.cloudVisibility) clouds.assign(this.inputs.cloudVisibility(world))
         })
-        const direct = visibility.oneMinus().mul(this.shadeDepth).oneMinus().clamp(0, 1)
+        const direct = (share: N) => share.oneMinus().mul(this.shadeDepth).oneMinus().clamp(0, 1)
         const all = extra.mul(this.shafts).add(carrier.mul(FOG_HAZE_GLOW)).toVar()
-        glow.assign(vec2(all.mul(direct), all))
+        glow.assign(all.mul(vec2(direct(visibility.mul(clouds)), direct(visibility).oneMinus())))
       })
       return glow
     })()
@@ -171,12 +190,14 @@ export class FroxelSun {
     return this.sunlight.mul(this.hgParams.z.mul(inv).mul(inv).mul(inv).min(this.phaseCap))
   }
 
-  /**
-   * The glow drawn, of what was gathered along a sight line. One that also crosses shadow keeps all of
-   * it, so a beam stands out; one through open sunlit air keeps the look's open share, so neither the sky
-   * nor a peak under the sun is veiled (#890). The march has the same rule.
-   */
-  kept(glow: N): N { return glow.x.mul(beamShareNode(glow.x, glow.y, this.open)) }
+  /** Add one slab's glow to a sight line's: `keptGlow` step by step. x lit, y shade with lit air past it, z shade with none yet. */
+  gather(line: N, slab: N): void {
+    const lit = slab.x.div(slab.x.add(slab.y).max(1e-9)).toVar()
+    line.assign(vec3(line.x.add(slab.x), line.y.add(line.z.mul(lit)), line.z.mul(lit.oneMinus()).add(slab.y)))
+  }
+
+  /** The glow drawn, of what was gathered along a sight line (`keptGlow`). */
+  kept(line: N): N { return line.x.mul(beamShareNode(line.x, line.x.add(line.y), this.open)) }
 
   dispose(): void { for (const slot of this.slots) deferTextureDispose(slot.fallback) }
 }

@@ -399,7 +399,7 @@ export class FroxelFogNode extends Node {
         const gatheredLight = vec3(0).toVar(), through = float(1).toVar()
         const extraDepth = this.sun ? float(0).toVar() : undefined
         const ray = this.sun ? this.u.camWorld.mul(vec4(getViewPosition(view, float(1), this.u.projInv).normalize(), 0)).xyz.toVar() : undefined
-        const vertical = ray?.y, glow = this.sun ? vec2(0).toVar() : undefined
+        const vertical = ray?.y, glow = this.sun ? vec3(0).toVar() : undefined
         const sunColor = this.sun?.toward(ray).toVar()
         const horizSq = vertical ? vertical.mul(vertical).oneMinus().max(0).toVar() : undefined
         const last = int(slice)
@@ -424,7 +424,7 @@ export class FroxelFogNode extends Node {
             const length = extinction.mul(depth).lessThan(0.001).select(depth, transmit.oneMinus().div(extinction.max(1e-8)))
             const seen = through.mul(length).toVar()
             gatheredLight.addAssign(cell.rgb.mul(seen))
-            glow!.addAssign(this.glowNode.sample(at).level(float(0)).xy.mul(seen))
+            this.sun!.gather(glow, this.glowNode.sample(at).level(float(0)).xy.mul(seen).toVar())
             through.mulAssign(transmit)
           } else {
             gatheredLight.addAssign(cell.rgb.mul(through).mul(depth))
@@ -456,7 +456,7 @@ export class FroxelFogNode extends Node {
         const extraAlpha = this.sun ? float(0).toVar() : undefined
         const view = vec2(float(x).add(0.5).mul(1 / g.width), float(y).add(0.5).mul(1 / g.height))
         const ray = this.sun ? this.u.camWorld.mul(vec4(getViewPosition(view, float(1), this.u.projInv).normalize(), 0)).xyz.toVar() : undefined
-        const vertical = ray?.y, glow = this.sun ? vec2(0).toVar() : undefined
+        const vertical = ray?.y, glow = this.sun ? vec3(0).toVar() : undefined
         const sunColor = this.sun?.toward(ray).toVar()
         const horizSq = vertical ? vertical.mul(vertical).oneMinus().max(0).toVar() : undefined
         const near = float(FROXEL_NEAR).toVar()
@@ -476,7 +476,7 @@ export class FroxelFogNode extends Node {
             const length = extinction.mul(depth).lessThan(0.001).select(depth, transmit.oneMinus().div(extinction.max(1e-8)))
             const seen = through.mul(length).toVar()
             gatheredLight.addAssign(cell.rgb.mul(seen))
-            glow!.addAssign(this.glowNode.load(ivec2(px, py)).level(0).xy.mul(seen))
+            this.sun!.gather(glow, this.glowNode.load(ivec2(px, py)).level(0).xy.mul(seen).toVar())
             through.mulAssign(transmit)
           } else {
             gatheredLight.addAssign(cell.rgb.mul(through).mul(depth))

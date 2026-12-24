@@ -3,7 +3,7 @@ import { Color, GLSLNodeBuilder, Matrix4, PerspectiveCamera, QuadMesh, Scene, Ve
 import { float } from 'three/tsl'
 import { FroxelFogNode } from '../../src/fx/post/froxelFog'
 import { froxelGrid } from '../../src/fx/post/froxelGrid'
-import { FroxelSun, froxelTurnCut, weatherExtinctionSlope, type FroxelSunInputs } from '../../src/fx/post/froxelSun'
+import { FroxelSun, froxelTurnCut, keptGlow, weatherExtinctionSlope, type FroxelSunInputs } from '../../src/fx/post/froxelSun'
 import { cloudShade } from '../../src/world/weather/cloudShadow'
 import { henyeyGreenstein, FOG_HAZE_GLOW, fogSunShaftShare } from '../../src/fx/post/volumetricFog'
 import { SHAFT_LOOKS } from '../../src/world/weather/shaftLooks'
@@ -92,6 +92,21 @@ it('veils open sunlit air no more than the look in force allows, as the march do
       expect(model['open'].value).toBe(look.open)
     })
   } finally { postVolumetricFogLook.value = before; model.dispose() }
+})
+
+it('keeps a beam whole and thins an open view, also one that ends on a peak in its own shade (#890)', () => {
+  const air = { lit: 1, shade: 0 }, dark = { lit: 0, shade: 1 }, open = 0.4
+  expect(keptGlow([air, air, air, air], open)).toBeCloseTo(4 * open, 9) // open sky
+  expect(keptGlow([air, air, dark, air], open)).toBeGreaterThan(3 * open) // a shaft past a ridge
+  expect(keptGlow([dark, dark, air, air], open)).toBeCloseTo(2, 9) // out of a valley's shade into the sun
+  expect(keptGlow([air, air, dark, dark], open)).toBeCloseTo(2 * open, 9) // onto the shaded face of a peak
+  expect(keptGlow([dark, dark], open)).toBe(0)
+  expect(keptGlow([], open)).toBe(0)
+  for (const slabs of [[air, dark, air], [{ lit: 0.3, shade: 0.7 }, air], [dark, { lit: 0.5, shade: 0.5 }]]) {
+    const lit = slabs.reduce((sum, slab) => sum + slab.lit, 0), kept = keptGlow(slabs, open)
+    expect(kept).toBeGreaterThanOrEqual(lit * open - 1e-9)
+    expect(kept).toBeLessThanOrEqual(lit + 1e-9)
+  }
 })
 
 it('keeps sun, diffuse fill and headlights distinct in the slab transfer equation', () => {
