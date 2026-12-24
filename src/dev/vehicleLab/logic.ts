@@ -99,6 +99,14 @@ export function pickAutoLod(distance: number, levels: number, distances?: number
 export type ViewName = 'Front' | 'Rear' | 'Side' | 'Top' | 'Low' | 'Under'
 export const VIEW_NAMES: ViewName[] = ['Front', 'Rear', 'Side', 'Top', 'Low', 'Under']
 
+/** Keep a fitted stage inside both the orbit limit and the camera's depth range. */
+export function stageFraming(radius: number, halfSpan: number, comparison: boolean, requested?: number) {
+  const fit = radius / Math.sin(Math.atan(halfSpan)) * (comparison ? 1.08 : .95)
+  const distance = requested ?? fit
+  const maxDistance = Math.max(150, distance, fit * 1.25)
+  return { distance, maxDistance, far: Math.max(300, maxDistance + radius * 2) }
+}
+
 /** Camera heights (m above the floor) between which the floor fades in; see floorOpacity(). */
 export const FLOOR_FADE = { clear: .2, solid: 1.4 }
 /**

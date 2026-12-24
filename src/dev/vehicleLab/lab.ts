@@ -21,7 +21,8 @@ import { clearRetired, freeRetired, retire, type RetireRenderer } from '../../co
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { params as gameParams, type ParamDef } from '../../../shared/params'
-import { cloneStressCopy, countStats, FLOOR_NAMES, motorKind, parseLabParams, pickAutoLod, resolveLod, RollingAverage, STRESS_COUNTS, stressGrid, VIEW_NAMES, visibleBounds, type FloorName, type ViewName } from './logic'
+import { cloneStressCopy, countStats, FLOOR_NAMES, motorKind, parseLabParams, pickAutoLod, resolveLod, RollingAverage, stageFraming, STRESS_COUNTS, stressGrid, VIEW_NAMES, visibleBounds, type FloorName, type ViewName } from './logic'
+import { studyStages } from './presentation'
 import { exhibits, failures } from './registry'
 import { Studio } from './studio'
 import { buildTree, resolveSelection, selectionFromSearch, selectionToSearch, vehicleParams, type ListedExhibit, type Selection, type TreeSection, type Wanted } from './tree'
@@ -242,6 +243,10 @@ async function main(): Promise<void> {
   let current = 0
   let side = false
   let lodChoice = -1
+  let detailChosen = params.lod !== undefined
+  let nightChosen = visit.has('night')
+  let floorChosen = params.floor !== undefined
+  const study = () => session && studyStages.get(session.exhibit.id)
   let turntable = false
   let stress = 1
   let paint: [number, number] | null = params.color ? [params.color.body, params.color.accent ?? 0x15171a] : null
@@ -347,6 +352,18 @@ async function main(): Promise<void> {
     if (!next) { status.textContent = 'No vehicles found in src/dev/vehicleLab/exhibits.'; return }
     if (cockpit.on) await setCockpit(false)
     if (!session || session.exhibit.id !== next.vehicle || session.group !== next.group) {
+      const previous = study()
+      const nextStage = studyStages.get(next.vehicle)
+      // Do not carry the field backdrop or close inspection into unrelated exhibits.
+      // Explicit URL, sidebar and capture choices always take precedence.
+      if (!!previous?.dark !== !!nextStage?.dark) {
+        if (!nightChosen) {
+          state.night = !!nextStage?.dark
+          studio.setNight(state.night)
+        }
+        if (!floorChosen) studio.setFloor(nextStage?.dark ? 'Shadow' : 'Gloss')
+      }
+      if (!detailChosen) lodChoice = nextStage ? 0 : -1
       teardown()
       const exhibit = exhibits.find(e => e.id === next.vehicle)!
       const vehicle = tree.flatMap(s => s.vehicles).find(v => v.id === next.vehicle)!
@@ -364,6 +381,7 @@ async function main(): Promise<void> {
     renderTree()
     if (next.design === 'all') {
       side = true
+      if (current >= entries.length) current = 0
       for (const e of entries) {
         if (s.dead || selection !== next) return
         await ensure(s, e)
@@ -741,12 +759,13 @@ async function main(): Promise<void> {
 
   const scratch = { a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(), dir: new THREE.Vector3(), q: new THREE.Quaternion(), box: new THREE.Box3() }
   /** Distance at which a sphere of this radius fills the narrower side of the free area. */
-  const fitDistance = (radius: number) => {
+  const framing = (radius: number, requested?: number) => {
     const [vw, vh] = viewSize()
     const perPixel = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / Math.max(1, vh + coverBottom + coverTop)
     const half = Math.max(1, Math.min(vh - coverBottom - coverTop, vw - coverLeft)) / 2 * perPixel
-    return radius / Math.sin(Math.atan(half)) * .95
+    return stageFraming(radius, half, !!study() && side, requested)
   }
+  const fitDistance = (radius: number) => framing(radius).distance
   /** Centre and radius of what is on stage, in world space. */
   const stageBounds = (centre: THREE.Vector3) => {
     const box = scratch.box.makeEmpty()
@@ -769,15 +788,23 @@ async function main(): Promise<void> {
   }
   function frame(dir = VIEWS[currentView], distance?: number) {
     stage.rotation.y = 0
+    const preset = study()
+    const front = dir === VIEWS.Front
     // A line of designs reads best nearly head on: a three quarter view hides the far ones.
     dir = scratch.dir.copy(dir)
     if ((side || paired) && stress === 1 && Math.abs(dir.x) > .2 && Math.abs(dir.z) > .2) dir.set(Math.sign(dir.x) * .16, paired ? .25 : .42, Math.sign(dir.z))
+    if (front && preset && stress === 1) {
+      const elevation = twoRows() ? 64 : preset.elevation
+      dir.copy(direction(side ? 0 : 32, elevation))
+    }
     // A grid of copies reads best from higher up.
     if (stress > 1 && dir.y < .5) dir.y = .75
     dir.normalize()
     const centre = new THREE.Vector3()
     const radius = stageBounds(centre)
-    const d = distance ?? fitDistance(radius)
+    const { distance: d, maxDistance, far } = framing(radius, distance)
+    controls.maxDistance = maxDistance
+    if (camera.far !== far) { camera.far = far; camera.updateProjectionMatrix() }
     controls.target.copy(centre)
     camera.position.copy(centre).addScaledVector(dir, d)
     studio.fitFog(d)
@@ -879,16 +906,24 @@ async function main(): Promise<void> {
   // Layout: one design, side by side, or stress copies of one design
   // ---------------------------------------------------------------------------------------
 
+  function twoRows() {
+    const [w, h] = viewSize()
+    return side && entries.length === 4 && !!study() && w < h
+  }
   function layout() {
     clearCopies()
     const e = entries[current]
     if (!e) return
-    const spacing = Math.max(...visible().map(x => x.size.x)) + 1.4
     const shown = visible()
+    const width = Math.max(...shown.map(x => x.size.x))
+    const spacing = width + (study() ? Math.min(1.4, width * .5) : 1.4)
+    const grid = twoRows()
+    const depth = grid ? Math.max(...shown.map(x => x.size.z)) * 1.3 : 0
     entries.forEach(x => {
       const index = shown.indexOf(x)
       x.root.visible = index >= 0
-      x.root.position.set(index < 0 ? 0 : ((shown.length - 1) / 2 - index) * spacing, 0, 0)
+      if (grid) x.root.position.set((.5 - index % 2) * spacing, 0, index < 2 ? depth / 2 : -depth / 2)
+      else x.root.position.set(index < 0 ? 0 : ((shown.length - 1) / 2 - index) * spacing, 0, 0)
     })
     if (stress > 1 && e.model) {
       const slots = stressGrid(stress, e.size.x + 1.2, e.size.z + 1.2)
@@ -951,6 +986,7 @@ async function main(): Promise<void> {
       camera.position.fromArray(position); controls.target.fromArray(target); controls.update()
     },
     setNight(on: boolean) {
+      nightChosen = true
       studio.setNight(on); state.night = on
       if (lampStudy()) { saveLampOption('night', on ? '1' : '0'); renderOptions() }
       else state.headlights = on
@@ -979,7 +1015,7 @@ async function main(): Promise<void> {
     setForce(value: number) { if (!Number.isFinite(value)) return; force = Math.min(1, Math.max(0, value)); refresh() },
     /** For checks: bump sounds played so far. */
     get bumps() { return bumps },
-    setFloor(name: FloorName) { studio.setFloor(name); refresh() },
+    setFloor(name: FloorName) { floorChosen = true; studio.setFloor(name); refresh() },
     /** Set one of the exhibit's own controls by id: a toggle (boolean), a cycle (option index) or a slider (number). */
     control(id: string, value: number | boolean) {
       for (const c of entries.flatMap(e => e.model?.controls?.filter(x => x.id === id) ?? [])) {
@@ -996,7 +1032,7 @@ async function main(): Promise<void> {
     /** Sets a game parameter by id, or resets it with no value. */
     param(id: string, value?: number | boolean) { const p = gameParams.get(id); if (p) gameParams.set(id, value ?? p.def.default) },
     /** -1 for Auto, else a level index. */
-    async setLod(index: number) { lodChoice = index; applyLod(true); refresh() },
+    async setLod(index: number) { detailChosen = true; lodChoice = index; applyLod(true); refresh() },
     paint(body: number, accent: number) { paint = [body, accent]; for (const e of entries) e.model?.setColors?.(body, accent); refresh() },
     cockpit: setCockpit,
     async stress(count: number) {
@@ -1159,7 +1195,13 @@ async function main(): Promise<void> {
     }
     for (let i = waiters.length - 1; i >= 0; i--) if (frames >= waiters[i].frame) { waiters[i].resolve(); waiters.splice(i, 1) }
   })
-  addEventListener('resize', () => { const [w, h] = viewSize(); renderer.setSize(w, h); viewport(); refit() }, { signal })
+  addEventListener('resize', () => {
+    const [w, h] = viewSize()
+    renderer.setSize(w, h)
+    viewport()
+    if (side && study()) { layout(); frame() }
+    else refit()
+  }, { signal })
 }
 
 main().catch(error => { $('status').textContent = String(error); console.error(error) })
