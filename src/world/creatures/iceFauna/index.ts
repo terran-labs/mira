@@ -155,9 +155,9 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
   const random = randomStream(data.seed ^ 0x1ce)
   const smooth: Coat = { mobile, batch: smoothBatch, palette: skin, random }
   const furred: Coat = { mobile, batch: furBatch, palette: fur, random }
-  const make = <P>(build: (c: Coat, s: number) => { model: IceModel<P>; root: THREE.Group }, scale: number, name: string, pose: P, coat: Coat = smooth): Animal<P> => {
-    // Penguins, seals and the pod are one shape each, at several sizes; a fox's fur is its own.
-    const { model, root } = coat === smooth ? smoothBatch.alike(build, () => build(coat, scale)) : build(coat, scale)
+  // `shared` for a colony of one shape at several sizes. A fox's fur is its own, and a seal reads its own hide to lie on the ice.
+  const make = <P>(build: (c: Coat, s: number) => { model: IceModel<P>; root: THREE.Group }, scale: number, name: string, pose: P, shared = false, coat: Coat = smooth): Animal<P> => {
+    const { model, root } = shared ? smoothBatch.alike(build, () => build(coat, scale)) : build(coat, scale)
     const holder = new THREE.Group()
     holder.name = name
     holder.visible = false
@@ -168,16 +168,16 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
   // Built once for the most the plan can hold, so a replanned world never builds in view.
   // Built for the most a crossing can hold, so leads planned anew never build in view.
   const crossers: Animal<PenguinPose>[][] = Array.from({ length: LEAD_FILES }, (_, i) =>
-    Array.from({ length: 8 }, (_, k) => make(buildPenguin, crossings[i]?.members[k]?.scale ?? 1, `Lead penguin ${i}.${k}`, newPenguinPose())))
+    Array.from({ length: 8 }, (_, k) => make(buildPenguin, crossings[i]?.members[k]?.scale ?? 1, `Lead penguin ${i}.${k}`, newPenguinPose(), true)))
   // The narwhal pod: three adults and a calf, on the ice skin.
-  const narwhals: Animal<WhalePose>[] = [0, 1, 2, 3].map(m => make(buildNarwhal, pod?.members[m]?.scale ?? (m === 3 ? 0.55 : 1), `Narwhal ${m}`, newWhalePose()))
+  const narwhals: Animal<WhalePose>[] = [0, 1, 2, 3].map(m => make(buildNarwhal, pod?.members[m]?.scale ?? (m === 3 ? 0.55 : 1), `Narwhal ${m}`, newWhalePose(), true))
   // The slope files, seals and foxes likewise: a lead that opens or closes, or a settled sea, can
   // replan more of them than the first plan held (#1019). Sizes come from the first plan where it
   // has the animal; a later plan's own sizes do not rebuild anything. The budget test counts the maximum.
   const penguins: Animal<PenguinPose>[][] = Array.from({ length: PENGUIN_FILES }, (_, i) =>
-    Array.from({ length: PENGUIN_FILE_MOST }, (_, k) => make(buildPenguin, plan.files[i]?.members[k]?.scale ?? 1, `Penguin ${i}.${k}`, newPenguinPose())))
+    Array.from({ length: PENGUIN_FILE_MOST }, (_, k) => make(buildPenguin, plan.files[i]?.members[k]?.scale ?? 1, `Penguin ${i}.${k}`, newPenguinPose(), true)))
   const seals = Array.from({ length: SEALS }, (_, i) => make(buildSeal, plan.seals[i]?.scale ?? 1, `Weddell seal ${i}`, newSealPose()))
-  const foxes = Array.from({ length: FOXES }, (_, i) => [0, 1].map(w => make(buildFox, plan.foxes[i]?.scales[w] ?? 1, `Arctic fox ${i}.${w}`, newFoxPose(), furred))).flat()
+  const foxes = Array.from({ length: FOXES }, (_, i) => [0, 1].map(w => make(buildFox, plan.foxes[i]?.scales[w] ?? 1, `Arctic fox ${i}.${w}`, newFoxPose(), false, furred))).flat()
   const footing = (x: number, z: number) => world.ground(x, z) // read late: the ice is planned anew with the sea
   smoothBatch.build(group, skin.fur, skin.polished, !mobile, footing)
   furBatch.build(group, fur.fur, skin.polished, !mobile, footing)
