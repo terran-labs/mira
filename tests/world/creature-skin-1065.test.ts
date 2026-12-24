@@ -434,7 +434,7 @@ describe('nothing twitches', () => {
     const a = new THREE.Vector3(), b = new THREE.Vector3(), q = new THREE.Quaternion(), lengths = [spec.upper, spec.lower, spec.cannon]
     expect(jump(bones, 3000, f => {
       padTurn(V(.6 * f, 1, .5 * f), V(1, 0, .8 * f), turn)
-      solveLimb(legs, one.root, spec, { at: V(spec.footX + 1.1 * f, .5 * f, spec.footZ + .3 * f), turn, pad: V(.05 * f), pole: V(-1, 0, .3), limit: .9 })
+      solveLimb(legs, one.root, spec, { at: V(spec.footX + 1.1 * f, .5 * f, spec.footZ + .3 * f), turn, pad: V(.05 * f, 0), pole: V(-1, 0, .3), limit: .9 })
       lengths.forEach((length, i) => {
         placeOf(bones[i], one.root, a, q)
         a.add(new THREE.Vector3(0, -length, 0).applyQuaternion(q))
@@ -445,7 +445,7 @@ describe('nothing twitches', () => {
     })).toBeLessThan(.06)
     // A pole along the limb and toes along the surface's own normal say nothing, and break nothing.
     placeOf(legs.upper, one.root, a)
-    expect(solveLimb(legs, one.root, spec, { at: V(a.x + .5, a.y), turn: padTurn(V(0, 0, 1), V(0, 0, 1), turn), pole: V(1) })).toBeLessThan(1e-6)
+    expect(solveLimb(legs, one.root, spec, { at: V(a.x + .5, a.y), turn: padTurn(V(0, 0, 1), V(0, 0, 1), turn), pole: V(1, 0) })).toBeLessThan(1e-6)
     for (const bone of bones) expect(bone.quaternion.length()).toBeCloseTo(1, 6)
   })
 })
