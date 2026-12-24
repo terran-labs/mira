@@ -37,6 +37,16 @@ export const CONIFER_FADE = {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const detailLayer = (uniform(0) as any).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => (object?.userData.coniferDetail ? 1 : 0)) as Node<'float'>
 
+/**
+ * A far mesh's own reach, per object (userData.coniferFar, metres; no pipeline of its own): a giant
+ * redwood's light mesh is drawn from the level's mesh reach out to this (ConiferForest). `farFrom`
+ * is where it fades in, the same band the full mesh fades out over. Every other mesh has neither.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const farNear = (uniform(0) as any).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => Number(object?.userData.coniferFar) || 0) as Node<'float'>
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const farFrom = (uniform(-1e9) as any).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => (object?.userData.coniferFar ? CONIFER_FADE.near.value : -1e9)) as Node<'float'>
+
 export interface ConiferMaterialOptions {
   /** Bark bump strength; 0 leaves the bump out of the shader entirely (phones, shrubs). */
   relief?: number
@@ -70,11 +80,14 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
     const root = Fn((_: unknown[], builder: { object: THREE.Object3D }) =>
       builder.object instanceof THREE.InstancedMesh ? batchCurvePivot('instance') : modelPosition)()
     const distance = length(root.sub(cameraPosition)).toVarying()
-    const toImpostor = distance.sub(CONIFER_FADE.near).div(CONIFER_FADE.band).clamp()
+    const toImpostor = distance.sub(CONIFER_FADE.near.max(farNear)).div(CONIFER_FADE.band).clamp()
+    // 1 for every mesh but a far one, which rises over the band past the mesh reach.
+    const fromMid = distance.sub(farFrom).div(CONIFER_FADE.band).clamp()
     // The detail layer dissolves out from detailNear - detailBand to detailNear.
     const detailOut = distance.sub(CONIFER_FADE.detailNear.sub(CONIFER_FADE.detailBand)).div(CONIFER_FADE.detailBand).clamp()
     const out = toImpostor.max(detailOut.mul(detailLayer))
-    material.opacityNode = out.greaterThan(ditherThreshold()).select(float(0), coverage)
+    const threshold = ditherThreshold()
+    material.opacityNode = out.greaterThan(threshold).or(fromMid.lessThan(threshold)).select(float(0), coverage)
     // Mesh shadows end where the forest stops choosing shadow casters, dissolved over a band
     // in the shadow map so the ground's shadow thins out instead of switching off a tree.
     const fromEye = length(positionWorld.sub(CONIFER_FADE.eye))

@@ -8,7 +8,7 @@ import { coniferGeometry, coniferSpec, growConifer, type ConiferForm } from './c
 import { alderShrub, alderTree } from './broadleafTree'
 import { krummholzMat } from './krummholz'
 import { riparianTree, type RiparianKind } from './riparianTree'
-import { redwoodTree, type RedwoodForm } from '../redwoods/redwoodTree'
+import { REDWOOD_SPECIES, redwoodTree, type RedwoodForm } from '../redwoods/redwoodTree'
 
 export interface ConiferVariantDef {
   form: ConiferForm | 'alder' | 'alderShrub' | 'krumMat' | RiparianKind | 'redwood'
@@ -20,6 +20,12 @@ export interface ConiferVariantDef {
    * same twelve as before them (ConiferForest).
    */
   upright?: true
+  /**
+   * Metres out to which this variant stays a mesh whatever the level's mesh reach: past that reach
+   * it draws its light far mesh (growVariant's `far`), and its impostor starts here. A giant at a
+   * phone's 75 m would be a 64 px picture stretched over the whole screen.
+   */
+  farReach?: number
   stems?: number; seed: number; stem: { radius: number; tip: number; height: number; lean: number }
 }
 
@@ -60,9 +66,9 @@ export const CONIFER_VARIANTS: readonly ConiferVariantDef[] = [
   { form: 'sierraPine', seed: 17, stem: FIR_STEM },
   // Coast redwoods (#1044), 62 m at unit scale: a giant with a broken top and a second leader, a
   // giant with a torn side, an old tree and a slim young one. Upright, and last (see `upright`).
-  { form: 'redwood', age: 'giant', upright: true, seed: 18, stem: REDWOOD_STEM },
-  { form: 'redwood', age: 'giant', upright: true, seed: 19, stem: REDWOOD_STEM },
-  { form: 'redwood', age: 'old', upright: true, seed: 20, stem: REDWOOD_STEM },
+  { form: 'redwood', age: 'giant', upright: true, farReach: REDWOOD_SPECIES.redwood.farReach, seed: 18, stem: REDWOOD_STEM },
+  { form: 'redwood', age: 'giant', upright: true, farReach: REDWOOD_SPECIES.redwood.farReach, seed: 19, stem: REDWOOD_STEM },
+  { form: 'redwood', age: 'old', upright: true, farReach: REDWOOD_SPECIES.redwood.farReach, seed: 20, stem: REDWOOD_STEM },
   { form: 'redwood', age: 'young', upright: true, seed: 21, stem: REDWOOD_YOUNG_STEM },
 ]
 /** Index of each variant in CONIFER_VARIANTS. */
@@ -109,15 +115,16 @@ export function plantedConiferVariant(kind: ConiferKind | 'sierraPine' | 'redwoo
   return (hash >>> 3) & 1 ? V.fir2 : V.fir
 }
 
-/** One variant's base and detail meshes, grown. */
-export function growVariant(def: ConiferVariantDef, deep: boolean): { base: BufferGeometry; detail: BufferGeometry | null } {
+/** One variant's base and detail meshes, grown, and its far mesh where it has a reach of its own. */
+export function growVariant(def: ConiferVariantDef, deep: boolean): { base: BufferGeometry; detail: BufferGeometry | null; far?: BufferGeometry } {
   const limit = 6 / 1.15
   // Alders and thickets are cheap and their near and far meshes are not additive, so they
   // draw their full mesh at every mesh distance: nothing to pop. Krummholz mats split into
   // an additive base and detail like the firs (a dense band of full mats cost 34k
   // triangles on phone Medium).
-  let base: BufferGeometry, detail: BufferGeometry | null = null
+  let base: BufferGeometry, detail: BufferGeometry | null = null, far: BufferGeometry | undefined
   if (def.form === 'redwood') {
+    if (def.farReach) far = redwoodTree(def.age ?? 'giant', def.seed, 'far')
     // The trunk and every bough are in the base; detail adds sprays to the same boughs.
     base = redwoodTree(def.age ?? 'giant', def.seed, 'mid')
     detail = redwoodTree(def.age ?? 'giant', def.seed, 'detail')
@@ -135,5 +142,5 @@ export function growVariant(def: ConiferVariantDef, deep: boolean): { base: Buff
     base = coniferGeometry(skeleton, 'mid')
     detail = coniferGeometry(skeleton, 'detail', deep)
   }
-  return { base, detail }
+  return { base, detail, far }
 }

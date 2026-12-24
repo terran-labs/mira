@@ -18,12 +18,12 @@ self.onmessage = (event: MessageEvent<{ deep: boolean }>) => {
   const levels = coniferAtlasLevels(1)
   const t1 = performance.now()
   const variants = CONIFER_VARIANTS.map(def => {
-    const { base, detail } = growVariant(def, deep)
-    return { base: base as unknown as RawMesh, detail: detail as unknown as RawMesh | null }
+    const { base, detail, far } = growVariant(def, deep)
+    return { base: base as unknown as RawMesh, detail: detail as unknown as RawMesh | null, far: (far ?? null) as unknown as RawMesh | null }
   })
   const t2 = performance.now()
   const transfer: ArrayBuffer[] = levels.map(l => l.data.buffer as ArrayBuffer)
-  for (const v of variants) for (const m of [v.base, v.detail]) if (m) {
+  for (const v of variants) for (const m of [v.base, v.detail, v.far]) if (m) {
     for (const a of [m.position, m.normal, m.color, m.uv, m.leaf, m.index]) transfer.push(a.buffer as ArrayBuffer)
   }
   ;(self as unknown as Worker).postMessage({ deep, levels, variants, paintMs: t1 - t0, growMs: t2 - t1 }, transfer)
