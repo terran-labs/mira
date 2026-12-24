@@ -24,6 +24,7 @@ export function newFrame() {
       yaw: 0, pitch: 0, blink: 0, stride: 0, trot: 0, sit: 0, dig: 0, curl: 0, earLeft: 0, earRight: 0,
       hop: 0, phase: 0, upright: 0, groom: 0, bob: 0, flight: 0, flap: 0, stretchLeft: 0, stretchRight: 0,
       walk: 0, stand: 0, yip: 0, greet: 0,
+      travel: 0, strides: 0, distance: 0, arc: 0, turn: 0, spring: 0, slopeX: 0, slopeZ: 0,
     } satisfies FennecPose & JerboaPose & OwlPose & PrairieDogPose,
   }
 }
@@ -61,19 +62,33 @@ function bounce(site: DrylandPlan, t: number, awake: number, out: Frame) {
   out.y += .125*p.hop*(1-Math.cos(TAU*hop))*.5
 }
 
+function route(out: Frame, count: number, progress: number, distance = 0, arc = 0, turn = 0) {
+  const p = out.look
+  p.strides = count
+  p.travel = count*progress
+  p.distance = distance
+  p.arc = arc
+  p.turn = turn
+}
+
 function fox(site: DrylandPlan, t: number, awake: number, out: Frame) {
   const p = out.look
   const run = ease((t-3)/4), spring = ease((t-7)/.8), home = ease((t-21)/5)
   const jump = Math.sin(PI*spring)
   const trip = 2.7*run + 1.4*spring - 4.1*home
-  locate(site,-2.25+awake*trip,1.45+.45*awake*Math.sin(PI*run),out)
+  locate(site,-2.25+awake*trip,1.45+.45*awake*Math.sin(PI*run)**2,out)
   out.y += awake*.32*jump
-  out.yaw -= awake*(PI*(ease((t-18)/2)-ease((t-28)/2)) + .46*Math.cos(PI*run)*interval(t,3,7,.8))
+  out.yaw -= awake*PI*(ease((t-18)/2)-ease((t-28)/2)) + Math.atan(PI/6*Math.sin(TAU*run))*awake
+  p.spring = jump*awake
+  if (awake && t>=3 && t<7) route(out,12,run,270*awake,45*awake)
+  if (awake && t>=18 && t<20) route(out,6,ease((t-18)/2),0,0,-PI*awake)
+  if (awake && t>=21 && t<26) route(out,18,home,410*awake)
+  if (awake && t>=28 && t<30) route(out,6,ease((t-28)/2),0,0,PI*awake)
   p.trot = awake*(interval(t,3,7.8,.6)+interval(t,21,26,.7))
   p.dig = awake*interval(t,9,13,.7)
   p.sit = awake*(interval(t,.1,2.9,.7)+interval(t,13.5,18,.9))
   p.curl = 1-awake
-  p.stride = TAU*(10*run+spring+14*home+9*ease((t-9)/4))
+  p.stride = TAU*(12*run+spring+18*home+9*ease((t-9)/4))
   p.pitch = awake*(.18*p.sit + .29*Math.sin(TAU*spring) - .08*p.dig)
 }
 
@@ -122,11 +137,17 @@ export function drylandPose(site: DrylandPlan, role: Role, now: Moment, out: Fra
   const beat = t*TAU/CYCLE
   const p = out.look
   out.y = out.tilt = p.pitch = 0
+  route(out,0,0)
   out.yaw = Math.atan2(site.dx,site.dz)
   if (role === 'fox') fox(site,t,awake,out)
   else if (role === 'jerboa') bounce(site,t,awake,out)
   else town(site,role,t,now,out)
   out.y += now.ground(out.x,out.z)
+  if (role === 'fox' || role === 'west' || role === 'east') {
+    const x = .1*Math.cos(out.yaw), z = -.1*Math.sin(out.yaw)
+    p.slopeX = (now.ground(out.x+x,out.z+z)-now.ground(out.x-x,out.z-z))*5
+    p.slopeZ = (now.ground(out.x-z,out.z+x)-now.ground(out.x+z,out.z-x))*5
+  }
 
   let best = Infinity, id = Infinity, sideways = 0, front = 0
   for (const v of now.visitors) {
