@@ -569,9 +569,10 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         // Short chop, as on desktop (surface.ts): without it the bank and the sky mirror as blots.
         const chopKeep = resolved(0.4).toConst()
         If(chopKeep.greaterThan(0.01), () => {
-          const chop = vec3(riverUv.x.mul(3.6), riverUv.y.sub(time.mul(2.4)).mul(2.6), time.mul(1.5).add(4)).toConst()
-          rxR.addAssign(waterNoise3DFn(chop).mul(chopKeep).mul(0.75))
-          rzR.addAssign(waterNoise3DFn(chop.add(vec3(31.7, 11.9, 0))).mul(chopKeep).mul(0.75))
+          // One sample, turned by the broad ripple under it, stands in for two.
+          const chop = waterNoise3DFn(q.mul(vec3(2.3, 2.6, 1.7))).mul(chopKeep).toConst()
+          rzR.addAssign(chop.mul(rxR).mul(1.6))
+          rxR.addAssign(chop.mul(0.75))
         })
       })
       riverRipple.assign(rxR)
@@ -701,11 +702,14 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         envSpec.assign(envSpec.mul(land.w.mul(calm.skyGlare)).add(land.rgb.mul(envIntensityU)))
       }
       // Roughness-attenuated Schlick Fresnel (dielectric f0 = 0.04, keeps foam matte).
-      const f1 = float(1).sub(NdotV).toConst()
+      // Ripple faces turned away from the eye are hidden behind the next crest on a real stream.
+      // Drawn, they mirrored the horizon at full strength as thin white curls.
+      const seen = viewDir.y.mul(stream).mul(0.65).toConst()
+      const f1 = float(1).sub(max(NdotV, seen)).toConst()
       const f2 = f1.mul(f1).toConst()
       const f90 = max(float(1).sub(reflectionRough), float(0.04))
       const fresnel = (calm
-        ? calm.fresnel(lakeNormal.dot(viewDir), depth, f90)
+        ? calm.fresnel(max(lakeNormal.dot(viewDir), seen), depth, f90)
         : float(0.04).add(f90.sub(0.04).mul(f2.mul(f2).mul(f1)))).toConst()
 
       // Direct sun diffuse + analytic GGX specular + sun-path shimmer + low-sun crest SSS.
