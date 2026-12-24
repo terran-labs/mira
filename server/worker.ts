@@ -16,7 +16,7 @@ import { legalPage } from './legalPages'
 import { CLOSE_BUSY, CLOSE_ROOM_UNAVAILABLE, MAX_ROOM_PLAYERS, PROTOCOL_VERSION, parseJson, releaseOf, type PlayerInfo } from '../shared/protocol'
 import {
   ASSIGN_PATIENCE_MS, ASSIGN_SLOW_MS, type AssignRequest, FLAG_TRUST_MS,
-  isAnyPublicRoom, isPublicBase, isPublicRoom, OFF_CACHE_MS, PUBLIC_BASE, PUBLIC_ROOM_HEADER, RELEASE_HEADER, releaseRoomId,
+  isAnyPublicRoom, isPublicBase, isPublicRoom, OFF_CACHE_MS, PUBLIC_BASE, PUBLIC_ROOM_HEADER, RELEASE_HEADER, releaseRoomId, UNNAMED_RELEASE,
   PRESENCE_TTL_MS, RoomRegistry, type RegistryEntry, STALE_MS,
 } from './registry'
 import {
@@ -325,9 +325,14 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     // (#836). This comes before every public-room rule: seats, overflow and created public
     // worlds belong to the current release, and an off-release room is its release's only one.
     headers.delete(RELEASE_HEADER)
-    const theirs = releaseOf(url.searchParams.get('rel'))
-    const current = theirs ? await ownVersion(req, env) : null
-    if (theirs && current && theirs !== current) {
+    // A client that names no release is a build from before this rule: a tab left open since,
+    // or an old pinned page. It is on some other release by definition, so it is seated with
+    // its own kind (UNNAMED_RELEASE) and never with the current release. A deployment that
+    // does not know its own release (a development server) has nothing to compare and seats
+    // everyone together.
+    const current = await ownVersion(req, env)
+    const theirs = releaseOf(url.searchParams.get('rel')) ?? UNNAMED_RELEASE
+    if (current && theirs !== current) {
       headers.set(RELEASE_HEADER, `${theirs} ${current}`)
       return env.ROOMS.get(env.ROOMS.idFromName(releaseRoomId(roomName(asked), theirs))).fetch(new Request(req, { headers }))
     }
@@ -846,7 +851,8 @@ async function frozenVersions(req: Request, env: Env): Promise<string[]> {
 /** This deployment's version, from its own build.json, read once per isolate (a failure is retried). */
 let own: Promise<string | null> | undefined
 function ownVersion(req: Request, env: Env): Promise<string | null> {
-  own ??= env.ASSETS.fetch(new Request(new URL('/build.json', req.url)))
+  // Every room socket asks now (#836), so a deployment with no assets at all must answer null, not throw.
+  own ??= Promise.resolve().then(() => env.ASSETS.fetch(new Request(new URL('/build.json', req.url))))
     .then(async (r) => (r.ok ? versionOf(((await r.json()) as { version?: string }).version ?? null) : null))
     .catch(() => null)
     .then((v) => { if (v === null) own = undefined; return v })
