@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { float } from 'three/tsl'
 import {
-  CloudJitterClock, CLOUD_INSIDE_REACH, CLOUD_NEAR_FROM, CLOUD_NEAR_KEEP, CLOUD_NEAR_TO, CLOUD_NO_HIT,
+  CloudJitterClock, CLOUD_INSIDE_REACH, cloudHistorySurvivesResize, CLOUD_NEAR_FROM, CLOUD_NEAR_KEEP, CLOUD_NEAR_TO, CLOUD_NO_HIT,
   clipCloudHistory, cloudJitterPhase, cloudJitterTemporalOffset, cloudReprojectDistanceCpu, compatibleCloudDepth, sameSkyHistory,
 } from '../../src/fx/post/cloudTemporal'
 import { postCloudFarSkyKeep, postCloudTemporalBlend } from '../../src/fx/post/params'
@@ -221,4 +221,14 @@ it('always fades a cloud trail on far open sky, whatever the two settings are tu
   expect(postCloudFarSkyKeep.def.min).toBe(0)
   // Three seconds at 60 fps at the slowest fade the sliders allow leaves under 1 percent.
   expect(Math.pow(postCloudTemporalBlend.def.max! * postCloudFarSkyKeep.def.max!, 180)).toBeLessThan(0.01)
+})
+
+it('never reads a cloud history that does not exist, and keeps one across a render-scale step (#824)', () => {
+  // The first sizing has no history: reading it would show whatever the new target holds.
+  expect(cloudHistorySurvivesResize(1, 1, 640, 360, false, 1)).toBe(false)
+  // A step of the render scale keeps it, so the sky does not blink each time the governor moves.
+  expect(cloudHistorySurvivesResize(640, 360, 576, 324, true, 1)).toBe(true)
+  // The setting at 0 is the behaviour before this change.
+  expect(cloudHistorySurvivesResize(640, 360, 576, 324, true, 0)).toBe(false)
+  expect(cloudHistorySurvivesResize(640, 360, 640, 360, true, 0)).toBe(true)
 })
