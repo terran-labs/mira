@@ -481,7 +481,7 @@ export function applyBubbleRide(ride: BubbleRide, member: CreatureMember, land: 
     if (hoof.step < 1) { foot.stance = 0; foot.swing = Math.max(foot.swing, hoof.step) }
   }
   settlePose(member, ground, pose)
-  keepOffRock(member, ground, pose)
+  keepOffRock(member, ground, pose, Math.min(1, Math.hypot(ride.x, ride.z) / .1 + ride.lift / LIFT))
   if (!ride.lift) return
   pose.y += ride.lift
   for (const foot of pose.feet) { foot.y += ride.lift; if (ride.lift > .02) foot.stance = 0 }
@@ -491,8 +491,9 @@ const hip = { x: 0, y: 0, z: 0 }
 /**
  * On broken ground a hoof that is still down in a dip would draw the body after it until the belly met the rock.
  * There the body stays up, and the hoof that no longer reaches comes off the ground, as it would on its next step.
+ * `share` brings that in over the first steps from its place, where it stands as it always does, or it would hop.
  */
-function keepOffRock(member: CreatureMember, ground: CreatureGround, pose: CreaturePose): void {
+function keepOffRock(member: CreatureMember, ground: CreatureGround, pose: CreaturePose, share: number): void {
   const { scale, species: { legs } } = member.spec, mid = legs.reduce((sum, leg) => sum + leg.hipY, 0) / legs.length
   const cp = Math.cos(pose.pitch), sp = Math.sin(pose.pitch), cr = Math.cos(pose.roll), sr = Math.sin(pose.roll)
   let up = 0
@@ -502,6 +503,7 @@ function keepOffRock(member: CreatureMember, ground: CreatureGround, pose: Creat
     const rock = ground(pose.x + on * pose.hx - out * pose.hz, pose.z + on * pose.hz + out * pose.hx)
     up = Math.max(up, rock + CLEAR * scale - pose.y - (mid + rise * cr - side * sr) * scale)
   }
+  up *= share
   if (!(up > 0)) return
   pose.y += up
   for (const [i, leg] of legs.entries()) {
