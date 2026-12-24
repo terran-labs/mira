@@ -809,8 +809,9 @@ export function cloudVolumeStrata(
    * deep in a fold between heads it lies (0 open, 1 the bottom).
    */
   const makeSampleDensityAtlas = (coarse: boolean) => Fn(([point, softness]: N[], builder: N) => {
-    // With relief a sun tap is given a pair: the blur, and the softness of the edge it looks at.
-    const blur: N = relief && coarse ? softness.x : softness
+    // With relief both take a pair. The eye's: how soft the edge is, and the blur the cells fade by. A sun tap's: the
+    // blur the cells fade by, and the softness of the edge it looks at.
+    const blur: N = relief ? softness.x : softness, cellBlur: N = relief ? coarse ? softness.x : softness.y : null
     const radial = point.sub(centre).toVar()
     const invDist = float(1).toVar()
     const xz2 = float(0).toVar()
@@ -864,8 +865,8 @@ export function cloudVolumeStrata(
         const place = vec3(placeXZ.x, lift.mul(tileScale).mul(upward).add(evShape), placeXZ.y).toVar()
         const shape = shapeNode.sample(place).level(float(0)).toVar()
         let need: N = needed
-        // The cells, each size flattened to its middle as a step outgrows it: for the eye and the sun taps alike.
-        const steady: N = lumpy || fold ? mix(vec3(CELL_MIDDLE), shape.gba, vec3(1).sub(clamp(blur.mul(vec3(...CELL_FADE)), 0, 1))).toVar() : null
+        // The cells, each size flattened to its middle as a pixel outgrows it: for the eye and the sun taps alike.
+        const steady: N = lumpy || fold ? mix(vec3(CELL_MIDDLE), shape.gba, vec3(1).sub(clamp(cellBlur.mul(vec3(...CELL_FADE)), 0, 1))).toVar() : null
         if (domed) {
           // Domed heads over a flat base, and lumps on them, from the cell sizes this read already holds. Only ever
           // carved away, so a clear sky stays clear, and by a share of the room this column has, so thin cloud is
@@ -1231,9 +1232,12 @@ export function cloudVolumeStrata(
             const point = origin.add(direction.mul(distance)).toVar()
             // Fade erosion as the pixel grows across the fine wisps. The larger
             // of the two widths wins so grazing rays aren't softened twice.
-            const across = clamp(distance.mul(pixelAngle).sub(4).mul(1 / 60), 0, 0.2).mul(footprint)
-            const blurHere: N = relief ? max(stepBlur, across).toVar() : max(stepBlur, across)
-            const sample: N = sampleDensityFull(point, blurHere).toVar()
+            const pixel: N = clamp(distance.mul(pixelAngle).sub(4).mul(1 / 60), 0, 0.2)
+            // Heads, lumps and folds go by the pixel alone, on every level (cloudRelief.ts CELL_FADE).
+            const cells: N = relief ? pixel.toVar() : null
+            const across = (cells ?? pixel).mul(footprint)
+            const blurHere = max(stepBlur, across)
+            const sample: N = sampleDensityFull(point, relief ? vec2(blurHere, cells).toVar() : blurHere).toVar()
             const rho = sample.x
             If(rho.greaterThan(0.001), () => {
               const h = sample.y
@@ -1241,7 +1245,7 @@ export function cloudVolumeStrata(
               const solid: N = relief ? smoothstep(SOLID_FROM, SOLID_TO, rho).toVar() : null
               const deepHere: N = relief ? deepShade.mul(solid).toVar() : null
               // To a sun tap: the blur its cells fade by, and how soft a body's edge is, so shade deepens into it.
-              const tapBlur: N = relief ? vec2(blurHere, selfShadow.mul(solid).mul(SHADE_SOFT)).toVar() : float(0)
+              const tapBlur: N = relief ? vec2(cells, selfShadow.mul(solid).mul(SHADE_SOFT)).toVar() : float(0)
               // Tops open to the zenith, bases to the horizon's glow and the ground.
               const lower = float(1).sub(h).toVar()
               // Look 2: a base under thin cloud is open to the ground's light and the horizon's;
