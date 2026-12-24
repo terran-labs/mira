@@ -38,7 +38,8 @@ never change).
    Worker, checks it there (settle, frozen versions, full two-player smoke) and at
    https://beta.mira.cc/ (certificate, socket, short public check), and records it in
    `release-notes/betas.tsv` (version, milestone, commit, time, frozen id; commit it with the
-   beta's record). Production is
+   beta's record). Last, it checks room voice between two players on the live beta. A failure
+   there prints `VOICE CHECK FAILED` and leaves the beta up: pass it on with the version. Production is
    not touched and no production tag is made. The Orchestrator tells the Foreman the version and
    the frozen id; the Foreman tells the owner.
 2. **Promote.** Before asking for the owner's words, the coordinator runs

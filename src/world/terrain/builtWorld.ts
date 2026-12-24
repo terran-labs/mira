@@ -36,6 +36,8 @@ export function builtWorldTransfers(built: BuiltWorld): Transferable[] {
   const { data, rtin, realHoles } = built
   const transfer: Transferable[] = [data.heights.buffer, data.volcanic.buffer, data.roadDist.buffer, data.trees.buffer]
   if (data.treeOriginalSlots) transfer.push(data.treeOriginalSlots.buffer)
+  // The tree plan (#917) travels with the ground, and is kept with it (worldStore.ts).
+  if (data.treePlan) transfer.push(data.treePlan.buffer)
   if (realHoles) transfer.push(...realHoleTransfers(realHoles))
   if (rtin) transfer.push(...rtinTransfers(rtin))
   return transfer

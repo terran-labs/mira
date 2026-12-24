@@ -84,6 +84,8 @@ import {
   sampleCraftWake,
 } from './wakeboarding'
 
+/** How long one wave lasts, seconds (#889). */
+const REY_WAVE_SECONDS = 1.7
 const REY_MASS = 14
 const REY_INERTIA_X = 6.5
 const REY_INERTIA_Y = 4.0
@@ -155,6 +157,8 @@ export class Rey extends Vehicle {
 
   // Live state for animation, wakeboarding, gliding, shield & tests
   private boardActive = false
+  /** Seconds of the local rider's wave still to run (#889). */
+  private waveTimer = 0
   private autoBoardTimer = 0
   private jumpCooldown = 0
   private prevJumpHeld = false
@@ -484,6 +488,13 @@ export class Rey extends Vehicle {
     if (this.autoBoardTimer > 0) this.autoBoardTimer = Math.max(0, this.autoBoardTimer - dt)
     if (this.wasGlidingTimer > 0) this.wasGlidingTimer = Math.max(0, this.wasGlidingTimer - dt)
     if (this.crouchPulse > 0) this.crouchPulse = Math.max(0, this.crouchPulse - dt * 3.5)
+    // A wave (#889): the player's own key or tap starts it and it runs out by itself. Only the
+    // pose reads it; nothing here touches the body. Other screens get `waving` from the wire.
+    if (this.isLocal) {
+      if (this.game.input.takeWave?.() && !this.zorbed) this.waveTimer = REY_WAVE_SECONDS
+      else if (this.waveTimer > 0) this.waveTimer = Math.max(0, this.waveTimer - dt)
+      this.waving = this.waveTimer > 0 && !this.zorbed
+    }
 
     // Manual toggle (`Space` -> input.special) OR temporary auto-deploy for maglev cliff landings.
     const wantBoard = this.input.special || this.autoBoardTimer > 0
@@ -1079,6 +1090,7 @@ export class Rey extends Vehicle {
       glideBlend: this.glideBlend,
       towed: this.towTimer > 0,
       towDirection: this.towDir,
+      waving: this.waving && !this.zorbed,
       crouch: this.crouchPulse,
       boardActive: showBoard,
       physicalBank: true,
