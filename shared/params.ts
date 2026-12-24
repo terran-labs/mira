@@ -154,19 +154,20 @@ export const voiceDuck = defineParam<number>({
  * approach, not durations: the dip is about 95 percent done after three of them (150 ms at the
  * default) and the return about 1.35 s after the hold ends. The hold is how long the dip stays
  * after the last loud moment of speech, so the game does not surge back between phrases. The
- * same values apply to Nearby and Everyone voices.
+ * same values apply to Nearby and Everyone voices. Hidden: the player's Audio panel has one
+ * control for the dip, its depth; these three are tuned through the registry and the link.
  */
 export const voiceDuckAttack = defineParam<number>({
   id: 'audio.voiceDuckAttack', label: 'Voice dip: fade down (ms)', group: 'Audio', scope: 'client',
-  default: 50, min: 10, max: 500, step: 5,
+  default: 50, min: 10, max: 500, step: 5, hidden: true,
 })
 export const voiceDuckRelease = defineParam<number>({
   id: 'audio.voiceDuckRelease', label: 'Voice dip: fade back (ms)', group: 'Audio', scope: 'client',
-  default: 450, min: 50, max: 2000, step: 10,
+  default: 450, min: 50, max: 2000, step: 10, hidden: true,
 })
 export const voiceDuckHold = defineParam<number>({
   id: 'audio.voiceDuckHold', label: 'Voice dip: hold after speech (ms)', group: 'Audio', scope: 'client',
-  default: 600, min: 100, max: 2000, step: 10,
+  default: 600, min: 100, max: 2000, step: 10, hidden: true,
 })
 export const voiceRange = defineParam<number>({
   id: 'audio.voiceRange', label: 'Spatial voice range (m)', group: 'Audio', scope: 'client',
