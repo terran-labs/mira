@@ -13,6 +13,10 @@ afterEach(() => {
 // welded. Cast each edge against non-incident faces of the same rock.
 function checkShell(g: BufferGeometry, vent: boolean) {
   const position = g.getAttribute('position'), normal = g.getAttribute('normal')
+  const wear = g.getAttribute('marsWear')
+  expect(wear.count).toBe(position.count)
+  expect(wear.itemSize).toBe(2)
+  expect(wear.array.every(Number.isFinite)).toBe(true)
   const points = Array.from({ length: position.count }, (_, i) => new Vector3().fromBufferAttribute(position, i))
   const indices = g.index!.array
   const edges = new Set<number>()
@@ -23,7 +27,11 @@ function checkShell(g: BufferGeometry, vent: boolean) {
     const face = ab.subVectors(b, a).cross(ac.subVectors(c, a))
     expect(face.lengthSq()).toBeGreaterThan(0)
     volume += a.dot(face) / 6
-    if (Math.min(a.y, b.y, c.y) > 0.24 && face.y < 0) undercut = true
+    if (Math.min(a.y, b.y, c.y) > 0.24 && face.y < 0) {
+      // A continuous undercut makes a flat cap appear to hover on a stand.
+      if (vent) expect(a.x + b.x + c.x).toBeLessThan(0)
+      undercut = true
+    }
     for (let j = 0; j < 3; j++) {
       const from = indices[i + j], to = indices[i + (j + 1) % 3]
       edges.add(from * points.length + to)
@@ -60,6 +68,9 @@ for (const kind of [0, 1] as const) for (const detail of [3, 1] as const) {
     const control = controls[kind].def.id
     const original = buildMarsRockGeometry(kind, detail)
     const budget = original.index!.count
+    // One of the two kinds can still use the original while the other
+    // needs the wind attribute on the same shared material.
+    expect(original.getAttribute('marsWear').array.every(value => value === 0)).toBe(true)
     original.dispose()
     const shapes = new Set<string>()
     for (const look of [1, 2, 3]) {
