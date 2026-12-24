@@ -345,7 +345,7 @@ export function archSiteSearch(ground: ArchGround, recipe: string, seed: number)
 
   const trial: Candidate = { x: 0, z: 0, nx: 0, nz: 1, dist: 0, sill: 0, groundY: 0, wet: false, score: Infinity }
   const best: Candidate = { ...trial }
-  let found: 0 | 1 | 2 | 3 | -1 = -1
+  let found = -1
   for (let pass = 0; pass < 4 && found < 0; pass++) {
     const reachCells = Math.ceil(PASS_RANGE[pass][1] / LATTICE) + 1
     for (let iz = -reachCells; iz <= reachCells; iz++) {
@@ -356,7 +356,7 @@ export function archSiteSearch(ground: ArchGround, recipe: string, seed: number)
         if (score < best.score) Object.assign(best, trial)
       }
     }
-    if (best.score < Infinity) found = pass as 0 | 1 | 2 | 3
+    if (best.score < Infinity) found = pass
   }
   if (found < 0) {
     // No finite ground anywhere in reach (a broken world): stand it ahead of the landing.
@@ -379,7 +379,7 @@ export function archSiteSearch(ground: ArchGround, recipe: string, seed: number)
     groundY: best.groundY,
     wet: best.wet,
   }
-  return { site, pass: found, distance: best.dist, dirX: -best.nx, dirZ: -best.nz }
+  return { site, pass: found as 0 | 1 | 2 | 3, distance: best.dist, dirX: -best.nx, dirZ: -best.nz }
 }
 
 /** Where this world's arch stands. See `archSiteSearch`. */

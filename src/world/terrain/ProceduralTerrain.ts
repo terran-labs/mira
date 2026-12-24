@@ -9,7 +9,7 @@ import { shaderF16Enabled } from '../../core/shaderF16'
 import { type TerrainSnowQuery, evalTerrainSnowCover } from './snowCover'
 import { publishLandHulls } from './landParting'
 import * as THREE from 'three/webgpu'
-import { params, worldSeed } from '../../../shared/params'
+import { params, worldLavaAltitude, worldSeed } from '../../../shared/params'
 import { onSeaSettled, seaLevel, seaLevelSpeed, seaSettled, snapSeaLevel } from '../seaLevel'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { captureFarObjects, effectiveFarObjectCap } from '../../core/captureLimits'
@@ -25,6 +25,10 @@ import { curveParam, syncCurveObject, updateCurve } from '../curve'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import type { FloraPick, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
 import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
+import { recipeIdForLook } from '../../../shared/recipes'
+import { archGroundOf, archHeading, archSite } from '../arch/archLayout'
+import type { ArchSite } from '../arch/contract'
+import { worldArch } from '../arch/params'
 import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
 import { createTerrainColliders, recenterTerrainColliders } from './collider'
 import { adoptRealHoleState, applyRealHoleOpenings, realHoleState, realHoleTrial, supportBelowAt } from './caves/realHoles'
@@ -373,6 +377,11 @@ export class ProceduralTerrain implements Terrain {
   private landmarksArchs = false
   private landmarksGrottosRef: readonly unknown[] | null = null
   private landmarksSunkenRef: readonly unknown[] | null = null
+  private landmarksWorldArch: ArchSite | null = null
+  private worldArchCache: ArchSite | null = null
+  private worldArchVer = -1
+  private worldArchSea = NaN
+  private worldArchFrozen = false
 
   constructor(private readonly game: Game, private seed: number) {
     // Single player: waves follow simulated time. Networking may swap in the server clock.
@@ -2026,7 +2035,28 @@ export class ProceduralTerrain implements Terrain {
     return grottoEasterEggPlacement(cave)
   }
 
+  /**
+   * Where this world's arch stands (#993), or null while `world.arch` is off. A pure function of
+   * the generated ground, the recipe, the seed and the room's sea setting (its level and whether
+   * it is frozen), so every client finds the same site. Found once per world and sea setting.
+   */
+  worldArchSite(): ArchSite | null {
+    if (!worldArch.value) return null
+    // The setting, not the eased level: the site must not wander while the sea glides to it.
+    const sea = worldLavaAltitude.value as number
+    const frozen = seaFrozen() && (worldSeaKind.value as number) === 1
+    if (!this.worldArchCache || this.worldArchVer !== this.version || this.worldArchSea !== sea || this.worldArchFrozen !== frozen) {
+      const recipe = recipeIdForLook(Math.round(this.data.settings.look)) ?? 'volcanic'
+      this.worldArchCache = archSite(archGroundOf(this.data, { level: sea, frozen }), recipe, this.data.seed)
+      this.worldArchVer = this.version
+      this.worldArchSea = sea
+      this.worldArchFrozen = frozen
+    }
+    return this.worldArchCache
+  }
+
   landmarks(): readonly TerrainLandmark[] {
+    const worldArchAt = this.worldArchSite()
     const archesOn = Boolean(worldArches.value)
     const cavesOn = Boolean(worldSpringCaves.value)
     const archsOn = Boolean(worldArchitecture.value)
@@ -2039,6 +2069,7 @@ export class ProceduralTerrain implements Terrain {
       && archsOn === this.landmarksArchs
       && sunkenSites === this.landmarksSunkenRef
       && grottoSites === this.landmarksGrottosRef
+      && worldArchAt === this.landmarksWorldArch
     ) return this.landmarksCache
     const out: TerrainLandmark[] = []
     // Tier 1: Major Space Bases and Arabian Nights Desert Sanctuaries.
@@ -2054,6 +2085,10 @@ export class ProceduralTerrain implements Terrain {
     if (m) out.push({ x: m.x, z: m.z, kind: 'monument', color: LANDMARK_DEFAULT_COLORS.monument })
     if (archesOn && this.data.arches) {
       for (const a of this.data.arches) out.push({ x: a.x, z: a.z, kind: 'monument', feature: 'arch', color: '#f0c96e' })
+    }
+    if (worldArchAt) {
+      const p = worldArchAt.pose.p
+      out.push({ x: p[0], z: p[2], kind: 'worldArch', heading: archHeading(worldArchAt), color: LANDMARK_DEFAULT_COLORS.worldArch })
     }
     for (const s of sunkenSites) out.push(s)
     for (const g of grottoSites) {
@@ -2098,6 +2133,7 @@ export class ProceduralTerrain implements Terrain {
     this.landmarksArchs = archsOn
     this.landmarksSunkenRef = sunkenSites
     this.landmarksGrottosRef = grottoSites
+    this.landmarksWorldArch = worldArchAt
     return out
   }
 
