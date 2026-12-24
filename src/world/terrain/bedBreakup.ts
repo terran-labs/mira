@@ -78,8 +78,8 @@ export const BED_BREAK = {
   lean: 0.4, wanderK: 0.11, wanderX: 0.083, wander: 1.8,
   /** The crack: half its width in metres where it is widest, and the share of that where it pinches, on a zigzag of so many turns a metre. It opens where it moves the beds by `crackFrom` metres and is full by `crackTo`. */
   crack: 0.95, crackPinch: 0.4, crackPinchK: 0.23, crackFrom: 0.25, crackTo: 2.5,
-  /** Ground that lies along the fault plane would show the crack smeared out, so there it closes: how steeply the ground cuts the fault, metres across it per metre walked. */
-  grazeFrom: 0.35, grazeTo: 0.7,
+  /** Ground that lies along the fault plane would show the crack and the jump in the beds as a scribble, so there the crack closes and the beds fold: how squarely the ground cuts the fault, metres across it per metre walked. */
+  grazeFrom: 0.6, grazeTo: 0.95,
   /** Where a block's joints stand, in cells to either side of its fault: `jointOff` and up to `jointSpan` more, by hash. */
   jointOff: 0.08, jointSpan: 0.18,
   /** The rock seen from afar is the same beds: how a massive bed or a run of thin ones stands out. Few do (`strongLo` to `strongHi` of the hash), each a lens that swells and ends along the face. */
@@ -177,10 +177,10 @@ export function bedMove(x: number, z: number, style: BedBreakStyle, y = 0, foot 
   const side = (h: number, into: number): number => (h * 2 - 1) * style.throwMetres * (1 + (fr(h * 91.7) * 2 - 1) * B.tilt * into)
   const s0 = side(cellHash(k.cell, style.seed), k.into), s1 = side(cellHash(k.cell + 1, style.seed), k.into - 1)
   const off = k.into - k.fault, over = (ramp: number): number => smooth(-ramp / 2, ramp / 2, off)
-  const cut = faultCut(n, k.climb), open = smooth(B.crackFrom, B.crackTo, Math.abs(s1 - s0) * k.sharp) * smooth(B.grazeFrom, B.grazeTo, cut)
+  const cut = faultCut(n, k.climb), sharp = k.sharp * smooth(B.grazeFrom, B.grazeTo, cut), open = smooth(B.crackFrom, B.crackTo, Math.abs(s1 - s0) * sharp)
   const rim = Math.max(B.crack * k.pinch * open, foot, 0.02)
   return {
-    shift: s0 + (s1 - s0) * (over(B.rampFold) + (over(B.rampSharp) - over(B.rampFold)) * k.sharp) + (x * B.dipX + z * B.dipZ) * style.slope,
+    shift: s0 + (s1 - s0) * (over(B.rampFold) + (over(B.rampSharp) - over(B.rampFold)) * sharp) + (x * B.dipX + z * B.dipZ) * style.slope,
     crack: smooth(0, 0.15, open) * (1 - smooth(rim * 0.2, rim, Math.abs(off) * blockOf(style) / Math.max(cut, 0.2))),
   }
 }
@@ -354,14 +354,15 @@ export const bedRockFn = Fn(([pos, style, rock, wave, normal]: [any, any, any, a
     h.mul(2).sub(1).mul(style.y).mul(float(1).add(fract(h.mul(91.7)).mul(2).sub(1).mul(B.tilt).mul(into)))
   const s0: any = side(hashOf(k.cell, style.w).toVar(), k.into).toVar(), s1: any = side(hashOf(k.cell.add(1), style.w).toVar(), k.into.sub(1)).toVar()
   const off: any = k.into.sub(k.fault).toVar(), over = (ramp: number): any => smoothstep(-ramp / 2, ramp / 2, off)
-  const shift: any = mix(s0, s1, mix(over(B.rampFold), over(B.rampSharp), k.sharp)).add(pos.x.mul(B.dipX).add(pos.z.mul(B.dipZ)).mul(style.x)).toVar()
-  const crack: any = float(0).toVar(), whole: any = float(1).toVar(), torn: any = s1.sub(s0).abs().mul(k.sharp).toVar(), aside: any = off.abs().mul(rock.y).toVar()
+  const climb: any = cos(k.phase).mul(B.wander * B.wanderK).add(B.lean).toVar()
+  const through: any = normal.x.mul(B.strikeX).add(normal.z.mul(B.strikeZ)).add(normal.y.mul(climb)).toVar()
+  const cut: any = sqrt(max(climb.mul(climb).add(1).sub(through.mul(through)), float(0))).toVar()
+  const sharp: any = k.sharp.mul(smoothstep(B.grazeFrom, B.grazeTo, cut)).toVar()
+  const shift: any = mix(s0, s1, mix(over(B.rampFold), over(B.rampSharp), sharp)).add(pos.x.mul(B.dipX).add(pos.z.mul(B.dipZ)).mul(style.x)).toVar()
+  const crack: any = float(0).toVar(), whole: any = float(1).toVar(), torn: any = s1.sub(s0).abs().mul(sharp).toVar(), aside: any = off.abs().mul(rock.y).toVar()
   // Few points are near a crack, so the rest skip it.
   If(torn.greaterThan(B.crackFrom).and(aside.lessThan(max(rock.z, float(B.crack)).mul(1.5))), () => {
-    const climb: any = cos(k.phase).mul(B.wander * B.wanderK).add(B.lean).toVar()
-    const through: any = normal.x.mul(B.strikeX).add(normal.z.mul(B.strikeZ)).add(normal.y.mul(climb)).toVar()
-    const cut: any = sqrt(max(climb.mul(climb).add(1).sub(through.mul(through)), float(0))).toVar()
-    const open: any = smoothstep(B.crackFrom, B.crackTo, torn).mul(smoothstep(B.grazeFrom, B.grazeTo, cut)).toVar()
+    const open: any = smoothstep(B.crackFrom, B.crackTo, torn).toVar()
     const pinch: any = zigOf(k.up.mul(B.crackPinchK).add(k.pick.mul(3))).mul(0.5).add(0.5).mul(1 - B.crackPinch).add(B.crackPinch)
     const rim: any = max(max(pinch.mul(open).mul(B.crack), rock.z), float(0.02)).toVar()
     crack.assign(smoothstep(0, 0.15, open).mul(float(1).sub(smoothstep(rim.mul(0.2), rim, aside.div(max(cut, float(0.2)))))))
