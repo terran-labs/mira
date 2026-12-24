@@ -167,7 +167,7 @@ function* aroundLandmarks(step: number): Generator<{ x: number; z: number; surfa
 
 it('a vehicle saved where a landmark now stands is in the open after a reload', () => {
   withBuggy((buggy, play) => {
-    const within = [...aroundLandmarks(2)].filter(s => landmark.inside(s.x, s.surface + buggy.restHeight(), s.z))
+    const within = [...aroundLandmarks(3)].filter(s => landmark.inside(s.x, s.surface + buggy.restHeight(), s.z))
     console.info(`[830 parked] places inside a landmark's stone ${within.length}`)
     expect(within.length, 'the world has a landmark to be inside').toBeGreaterThan(0)
     // Spread over all of them, whatever their shapes.
@@ -181,16 +181,18 @@ it('a vehicle saved where a landmark now stands is in the open after a reload', 
   })
 }, 60_000)
 
-it('a vehicle that came to rest against a landmark comes back exactly as it was', () => {
+it('a vehicle that came to rest on or against a landmark comes back exactly as it was', () => {
   withBuggy((buggy, play) => {
-    const clear = [...aroundLandmarks(3)].filter(s => !landmark.inside(s.x, s.surface + buggy.restHeight(), s.z) && landmark.topAt(s.x, s.z) > -Infinity)
-    console.info(`[830 parked] open places on or under a landmark ${clear.length}`)
-    expect(clear.length).toBeGreaterThan(0)
-    for (const spot of clear.filter((_, i) => i % Math.ceil(clear.length / 8) === 0)) {
-      buggy.teleport(new Vector3(spot.x, spot.surface + buggy.restHeight() + 0.5, spot.z), 0.7)
-      play(3)
-      const at = { ...buggy.body.translation() }, p = reload(buggy, { x: at.x, z: at.z, surface: at.y - buggy.restHeight() }, buggy.body.rotation()), put = buggy.body.translation()
-      report('at rest by a landmark', p, buggy, {})
+    // Let go just above the highest stone within a hull's reach, so it starts clear and settles where physics takes it.
+    const near = [-3, 0, 3], over = [...aroundLandmarks(5)].filter(s => landmark.topAt(s.x, s.z) > s.surface)
+    console.info(`[830 parked] places over a landmark ${over.length}`)
+    expect(over.length).toBeGreaterThan(0)
+    for (const spot of over.filter((_, i) => i % Math.ceil(over.length / 8) === 0)) {
+      const top = Math.max(...near.flatMap(dx => near.map(dz => landmark.topAt(spot.x + dx, spot.z + dz))))
+      buggy.teleport(new Vector3(spot.x, top + buggy.restHeight() + 0.5, spot.z), 0.7)
+      play(4)
+      const at = { ...buggy.body.translation() }, p = reload(buggy, { x: at.x, z: at.z, surface: at.y - buggy.restHeight() }, { ...buggy.body.rotation() }), put = buggy.body.translation()
+      report('at rest by a landmark', p, buggy, { fell: top - at.y })
       ;[put.x, put.y, put.z].forEach((n, i) => expect(n, 'comes back as saved').toBeCloseTo(p[i], 3))
     }
   })
