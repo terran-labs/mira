@@ -111,6 +111,9 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
 import { createCast, hasCast, type CastHandle } from '../creatures/cast'
+import { meetSpot } from '../creatures/meet'
+import type { MeetStart } from '../Terrain'
+import { dayNow } from '../sky/dayCycle'
 import { hasGlacialBasin } from './worldTraits'
 import { forestOccupancy } from './forest'
 import { SceneryOccupancy } from './sceneryOccupancy'
@@ -293,6 +296,8 @@ export class ProceduralTerrain implements Terrain {
     this.jointSlots.update(this.game.camera)
   }
   private fauna?: CastHandle
+  /** False where a trunk or a rock fills the disc: what the animals plan round, kept for `meetStart`. */
+  private faunaClear?: (x: number, z: number, radius: number) => boolean
 
   private refreshFauna(): void {
     this.fauna?.dispose()
@@ -312,6 +317,7 @@ export class ProceduralTerrain implements Terrain {
       rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
     }
     const clear = (x: number, z: number, r: number) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r)
+    this.faunaClear = clear
     this.fauna = createCast({
       data: this.data,
       game: this.game,
@@ -2069,6 +2075,29 @@ export class ProceduralTerrain implements Terrain {
   spawnPoint(index: number): SpawnPoint {
     const s = spawnPointAt(this.sampler, index)
     return { position: new THREE.Vector3(s.x, s.y, s.z), heading: s.heading }
+  }
+
+  /**
+   * A start beside one of this world's animals, for `?meet=` (creatures/meet.ts): open ground 20
+   * to 40 m from where it is at this room time, facing it. Undefined when none lives here, or
+   * when nowhere round it is fit to start on.
+   */
+  meetStart(animal: string): MeetStart | undefined {
+    const at = this.fauna?.whereabouts(animal, dayNow())
+    if (!at) return undefined
+    const up = new THREE.Vector3()
+    const spot = meetSpot(at, (x, z) => {
+      const y = this.heightAt(x, z)
+      if (!Number.isFinite(y) || this.liquidKindAt(x, z) === 'lava' || this.liquidHeightAt(x, z) > y + .15) return NaN
+      if (this.normalAt(x, z, up).y < .8) return NaN
+      // Level for a vehicle's length each way, so the start is not on a lip or against a wall.
+      for (let i = 0; i < 4; i++) {
+        const dx = i === 0 ? 3 : i === 1 ? -3 : 0, dz = i === 2 ? 3 : i === 3 ? -3 : 0
+        if (!(Math.abs(this.heightAt(x + dx, z + dz) - y) < 1.6)) return NaN
+      }
+      return this.faunaClear?.(x, z, 4) === false ? NaN : y
+    })
+    return spot && { position: new THREE.Vector3(spot.x, this.heightAt(spot.x, spot.z), spot.z), heading: spot.heading, animal: at }
   }
 
   thermalVentSites() { return this.seabed.sites }

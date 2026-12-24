@@ -43,6 +43,11 @@ export interface SpawnPoint {
   heading: number
 }
 
+/** A start beside an animal, and where that animal was when it was chosen. */
+export interface MeetStart extends SpawnPoint {
+  animal: { x: number; y: number; z: number }
+}
+
 /** One road centreline. Points are about 4 m apart; y is the road surface height. */
 export interface TerrainRoadPath {
   /** 'volcano' climbs to the rim, 'rim' circles the caldera, 'plain' crosses open ground, 'hill' winds through highlands and canyons. */
@@ -149,6 +154,8 @@ export interface Terrain {
   setPadArrivalGlow?(strength: number): void
   /** A safe place to spawn player `index`. Deterministic for a given seed. */
   spawnPoint(index: number): SpawnPoint
+  /** A start on open ground beside one of the world's animals, facing it (`?meet=`, creatures/meet.ts). */
+  meetStart?(animal: string): MeetStart | undefined
   /**
    * Height of the lava (or sea) surface at a world position, or -Infinity where there is
    * none. Vehicles use it for buoyancy.
