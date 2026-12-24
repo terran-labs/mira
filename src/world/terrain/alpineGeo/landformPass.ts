@@ -97,7 +97,9 @@ export function glaciatedTuning(s: RangeSettings) {
   }
 }
 
-export const alpineGlaciatedPass: TerrainPass = {
+/** The glaciated range's pass. `over` replaces tuning values by name: the laboratory tools pass it
+ * so that a trial setting runs the whole pass, with everything it hands the later passes. */
+export const alpineGlaciatedPassWith = (over: Partial<ReturnType<typeof glaciatedTuning>> = {}): TerrainPass => ({
   name: 'alpineGlaciated',
   run(data) {
     const s = data.settings
@@ -106,7 +108,7 @@ export const alpineGlaciatedPass: TerrainPass = {
     // The horn has its own climbing road and ring, planned on its own shape: it is lowered by its
     // height setting (generate.ts terrainGenerationSettings), not carved here.
     const keep = [{ x: volcano.x, z: volcano.z, radius: volcano.radius * 1.15 }]
-    const made = alpineGeomorph(data, { seed: data.seed, pads: data.layout.spawns, padClear: PAD_CLEAR, keep, timings: data.timings }, glaciatedTuning(s))
+    const made = alpineGeomorph(data, { seed: data.seed, pads: data.layout.spawns, padClear: PAD_CLEAR, keep, timings: data.timings }, { ...glaciatedTuning(s), ...over })
     if (!made) return
     // What was built, for the passes and lanes that dress it: each cirque with its floor as the
     // finished ground has it.
@@ -130,4 +132,6 @@ export const alpineGlaciatedPass: TerrainPass = {
       }),
     }
   },
-}
+})
+
+export const alpineGlaciatedPass: TerrainPass = alpineGlaciatedPassWith()

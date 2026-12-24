@@ -19,7 +19,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import sharp from 'sharp'
 import { defaultPasses, generateTerrain } from '../src/world/terrain/generate'
 import { alpineGeomorph } from '../src/world/terrain/alpineGeo/geomorph'
-import { glaciatedTuning } from '../src/world/terrain/alpineGeo/landformPass'
+import { alpineGlaciatedPassWith } from '../src/world/terrain/alpineGeo/landformPass'
 import { applyPlanet } from '../src/world/planets'
 import { params } from '../shared/params'
 import { currentTerrainSettings } from '../src/world/terrain/settings'
@@ -44,13 +44,7 @@ const settings = { ...currentTerrainSettings(), alpineGeomorph: geomorph }
 // gullyDepth:0 the stream-power landscape alone.
 const tune = Object.fromEntries(flag('tune', '').split(',').filter(Boolean).map(kv => { const [k, v] = kv.split(':'); return [k, Number(v)] }))
 // The glaciated range (2) runs its own pass with its own tuning: the stock pass list as it is.
-const passes = geomorph === 2 ? defaultPasses().map(p => p.name !== 'alpineGlaciated' || !Object.keys(tune).length ? p : {
-  name: p.name,
-  run: (d: Parameters<typeof p.run>[0]) => {
-    const { volcano } = d.layout
-    alpineGeomorph(d, { seed: d.seed, pads: d.layout.spawns, padClear: 60, keep: [{ x: volcano.x, z: volcano.z, radius: volcano.radius * 1.15 }], timings: d.timings }, { ...glaciatedTuning(d.settings), ...tune })
-  },
-}) : defaultPasses().map(p => p.name !== 'alpineGeomorph' || !geomorph ? p : {
+const passes = geomorph === 2 ? defaultPasses().map(p => p.name !== 'alpineGlaciated' || !Object.keys(tune).length ? p : alpineGlaciatedPassWith(tune)) : defaultPasses().map(p => p.name !== 'alpineGeomorph' || !geomorph ? p : {
   name: p.name,
   run: (d: Parameters<typeof p.run>[0]) => {
     const { volcano } = d.layout

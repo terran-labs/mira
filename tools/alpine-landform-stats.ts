@@ -18,8 +18,7 @@ import { params } from '../shared/params'
 import sharp from 'sharp'
 import { currentTerrainSettings } from '../src/world/terrain/settings'
 import { defaultPasses, generateTerrain, type TerrainData } from '../src/world/terrain/generate'
-import { alpineGeomorph } from '../src/world/terrain/alpineGeo/geomorph'
-import { glaciatedTuning } from '../src/world/terrain/alpineGeo/landformPass'
+import { alpineGlaciatedPassWith } from '../src/world/terrain/alpineGeo/landformPass'
 
 const CLIMB_DEG = 14
 const CLIMB = Math.tan(CLIMB_DEG * Math.PI / 180)
@@ -46,13 +45,7 @@ function world(seed: number): { data: TerrainData; ms: number } {
   applyPlanet('alpine', seed, { nameSeed: 0, fresh: true })
   for (const [id, value] of sets) params.set(id, value)
   const t0 = performance.now()
-  const passes = !Object.keys(tune).length ? undefined : defaultPasses().map(p => p.name !== 'alpineGlaciated' ? p : {
-    name: p.name,
-    run: (d: TerrainData) => {
-      const { volcano } = d.layout
-      alpineGeomorph(d, { seed: d.seed, pads: d.layout.spawns, padClear: 60, keep: [{ x: volcano.x, z: volcano.z, radius: volcano.radius * 1.15 }], timings: d.timings }, { ...glaciatedTuning(d.settings), ...tune })
-    },
-  })
+  const passes = !Object.keys(tune).length ? undefined : defaultPasses().map(p => p.name !== 'alpineGlaciated' ? p : alpineGlaciatedPassWith(tune))
   const data = generateTerrain(seed, currentTerrainSettings(), passes ? { passes } : {})
   return { data, ms: performance.now() - t0 }
 }
