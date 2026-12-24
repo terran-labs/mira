@@ -127,7 +127,7 @@ def send(job, code, log):
 
 def main(host, hours):
     PLACE.mkdir(exist_ok=True)
-    stopping, live, unsent, told, empty, top, words = [], {}, [], 0, 0, None, 'ready'
+    stopping, live, unsent, told, empty, top, words, sent, heard = [], {}, [], 0, 0, None, 'looking how idle this Mac is', '', ''
     for s in (signal.SIGTERM, signal.SIGINT):
         signal.signal(s, lambda sig, _f: stopping.append(sig))
     until = time.time() + hours * 3600
@@ -167,7 +167,7 @@ def main(host, hours):
                         job = json.loads(line)
                         try:
                             live[job['id']] = (job, *start(job))
-                            words = f'{len(live)} running'
+                            words, heard = f'{len(live)} running', ''
                         except Exception as e:  # a commit or a file did not come: Nexus makes this one itself
                             say(f"{job['id']} goes back: {e}")
                             queue('returned', job['id'], 'again')
@@ -175,11 +175,14 @@ def main(host, hours):
                     else:
                         empty = time.time() + EMPTY_S
                         words += ', nothing to take' if not code else ''
-                        say('cannot reach Nexus' if code else 'nothing to take')
+                        now = 'cannot reach Nexus' if code else 'nothing to take'
+                        if now != heard:  # said once, not every minute
+                            say(now)
+                        heard = now
         time.sleep(min(2, EMPTY_S))
-        if time.time() - told > 30:
+        if words != sent or time.time() - told > 30:
             queue('beat', host, words)
-            told = time.time()  # also when it did not arrive: the next one is soon enough
+            sent, told = words, time.time()  # also when it did not arrive: the next one is soon enough
     (PLACE / 'drain').unlink(missing_ok=True)
     queue('beat', host, 'its worker has ended')
     say('ended')
