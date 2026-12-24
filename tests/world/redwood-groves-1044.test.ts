@@ -18,7 +18,7 @@ import { Trees } from '../../src/world/terrain/trees'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
-import { LOG_HEADINGS, REDWOOD_FLARE_RADIUS, REDWOOD_LOG, REDWOOD_YOUNG_FOOT_RADIUS, logHeading } from '../../src/world/terrain/forestKinds'
+import { LOG_HEADINGS, REDWOOD_FLARE_RADIUS, REDWOOD_LOG, REDWOOD_STUMP, REDWOOD_YOUNG_FOOT_RADIUS, logHeading } from '../../src/world/terrain/forestKinds'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { FERN_STRIDE, GROVE_FERN, groveFernSites } from '../../src/world/terrain/groveFernSites'
 import { PAD_VEGETATION_CLEAR } from '../../src/world/terrain/roadConstants'
@@ -76,7 +76,8 @@ describe('Redwood groves (#1044)', () => {
         expect(Math.hypot(wrapDelta(pad.x, x, data.size), wrapDelta(pad.z, z, data.size))).toBeGreaterThan(PAD_VEGETATION_CLEAR)
       }
       for (let i = 0; i < t.length; i += TREE_STRIDE) {
-        const foot = t[i + 4] === SPECIES.redwood ? REDWOOD_FLARE_RADIUS : t[i + 4] === SPECIES.redwoodYoung ? REDWOOD_YOUNG_FOOT_RADIUS : 0
+        const foot = t[i + 4] === SPECIES.redwood ? REDWOOD_FLARE_RADIUS : t[i + 4] === SPECIES.redwoodYoung ? REDWOOD_YOUNG_FOOT_RADIUS
+          : t[i + 4] === SPECIES.redwoodStump ? REDWOOD_STUMP.most : 0
         if (!foot) continue
         const d = Math.hypot(wrapDelta(t[i], x, data.size), wrapDelta(t[i + 2], z, data.size))
         if (d < foot * t[i + 3]) expect.fail(`fern at ${x.toFixed(1)}, ${z.toFixed(1)} stands inside a trunk`)

@@ -25,7 +25,8 @@ import { deferTextureDispose } from '../../core/textureLifecycle'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import type { System } from '../../core/Game'
 import { SPECIES, SPECIES_COUNT, TREE_STRIDE, forestKindsPlanted } from './forest'
-import { LOG_HEADINGS, REDWOOD_LOG, logHeading } from './forestKinds'
+import { LOG_HEADINGS, REDWOOD_LOG, REDWOOD_STUMP, logHeading } from './forestKinds'
+import { redwoodStumpSize } from './redwoods/redwoodStump'
 import { GroveFerns, groveFernMaterial } from './groveFerns'
 import { groveFernSites } from './groveFernSites'
 import { shadowQuality } from '../sky/skyParams'
@@ -187,9 +188,9 @@ const feet: Record<number, { height: number; radius: number }> = {
 }
 
 /** What draws each species the forest plants by kind (#1044): the species decides, nothing is rolled. */
-const PLANTED_KIND: Record<number, ConiferKind | 'sierraPine' | 'redwood' | 'redwoodYoung' | 'redwoodLog'> = {
+const PLANTED_KIND: Record<number, ConiferKind | 'sierraPine' | 'redwood' | 'redwoodYoung' | 'redwoodLog' | 'redwoodStump'> = {
   [SPECIES.alpinePine]: 'sierraPine', [SPECIES.aspen]: 'aspen', [SPECIES.cottonwood]: 'cottonwood', [SPECIES.willow]: 'willow',
-  [SPECIES.redwood]: 'redwood', [SPECIES.redwoodYoung]: 'redwoodYoung', [SPECIES.redwoodLog]: 'redwoodLog',
+  [SPECIES.redwood]: 'redwood', [SPECIES.redwoodYoung]: 'redwoodYoung', [SPECIES.redwoodLog]: 'redwoodLog', [SPECIES.redwoodStump]: 'redwoodStump',
 }
 
 /**
@@ -199,8 +200,8 @@ const PLANTED_KIND: Record<number, ConiferKind | 'sierraPine' | 'redwood' | 'red
  */
 export function treeContact(species: number, scale: number, springs: boolean): 'solid' | 'spring' | 'none' {
   if (springs && (species === SPECIES.bush || (species === SPECIES.cactus && scale < 1))) return 'spring'
-  // A fallen log has no stem: a capsule lies along it (syncColliders).
-  return stems[species] || species === SPECIES.redwoodLog ? 'solid' : 'none'
+  // A fallen log has no stem: a capsule lies along it (syncColliders). An old stump is a cylinder.
+  return stems[species] || species === SPECIES.redwoodLog || species === SPECIES.redwoodStump ? 'solid' : 'none'
 }
 
 /** A species' drawn shape at unit scale, for tests that measure it. */
@@ -497,7 +498,7 @@ const FOOT_SINK: Record<number, number> = {
   [SPECIES.palm]: 0.3, [SPECIES.snag]: 0.2, [SPECIES.crystal]: 0.1,
   [SPECIES.redwood]: 0.4, [SPECIES.redwoodYoung]: 0.4, [SPECIES.alpinePine]: 0.4,
   [SPECIES.aspen]: 0.4, [SPECIES.cottonwood]: 0.4, [SPECIES.willow]: 0.4,
-  [SPECIES.redwoodLog]: REDWOOD_LOG.sink,
+  [SPECIES.redwoodLog]: REDWOOD_LOG.sink, [SPECIES.redwoodStump]: REDWOOD_STUMP.sink,
 }
 
 interface CanopyPatch {
@@ -895,7 +896,7 @@ export class Trees implements System {
       const h = hash2(data.treeOriginalSlots?.[i] ?? i, 7, data.seed)
       const halfYaw = species === SPECIES.alpineKrum ? krumHalfYaw(h, true) : (h & 255) * Math.PI / 255
       // A log keeps its proportions: its collider is cut to them.
-      const girth = species === SPECIES.redwoodLog ? s : s * (0.85 + 0.3 * (((h >>> 8) & 255) / 255))
+      const girth = species === SPECIES.redwoodLog || species === SPECIES.redwoodStump ? s : s * (0.85 + 0.3 * (((h >>> 8) & 255) / 255))
       let kind: ConiferKind = species === SPECIES.alpineKrum ? 'krum' : species === SPECIES.alpineHemlock ? 'pine' : species === SPECIES.broadleaf ? 'alder' : 'fir'
       let yaw = halfYaw * 2
       // Riparian broadleaves (Track 1): drawing only, see riparianKindFor.
@@ -1130,7 +1131,7 @@ export class Trees implements System {
           const k = i * TREE_STRIDE
           const species = trees[k + 4]
           const stem = stems[species]
-          if (!stem && species !== SPECIES.redwoodLog) continue
+          if (!stem && species !== SPECIES.redwoodLog && species !== SPECIES.redwoodStump) continue
           let dx = trees[k] - px, dz = trees[k + 2] - pz
           if (dx > half || dx < -half) dx -= size * Math.round(dx * invSize)
           if (dz > half || dz < -half) dz -= size * Math.round(dz * invSize)
@@ -1138,6 +1139,21 @@ export class Trees implements System {
           const x = px + dx, z = pz + dz
           const existing = this.capsules.get(i)
           if (existing && existing.wx === x && existing.wz === z) continue
+          if (species === SPECIES.redwoodStump) {
+            // An old stump: the upright cylinder its model is grown inside, from a metre under the ground.
+            const s = trees[k + 3], size = redwoodStumpSize(REDWOOD_STUMP.seed)
+            const top = size.height * s
+            const centre = { x, y: trees[k + 1] - REDWOOD_STUMP.sink * s + (top - 1) * 0.5, z }
+            if (existing) {
+              existing.wx = x; existing.wz = z
+              existing.collider.setTranslation(centre)
+            } else {
+              const shape = RAPIER.ColliderDesc.cylinder((top + 1) * 0.5, size.radius * s)
+                .setTranslation(centre.x, centre.y, centre.z).setFriction(0.25).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+              this.capsules.set(i, { collider: this.world.createCollider(shape), wx: x, wz: z })
+            }
+            continue
+          }
           if (!stem) {
             // A fallen log: a capsule lying along it from behind its root plate to its broken end,
             // and a ball for the root plate. Level, as it is drawn (forest.ts lays it on level ground).

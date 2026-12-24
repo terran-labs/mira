@@ -88,6 +88,9 @@ export const SPECIES = {
   // A fallen redwood: not a standing tree. It lies along logHeading (forestKinds.ts), shades
   // nothing, and its collider lies along it (trees.ts).
   redwoodLog: 16,
+  // The old stump at the heart of a ring of redwoods: an upright cylinder to a vehicle (trees.ts),
+  // no crown, no shade.
+  redwoodStump: 17,
 } as const
 export const SPECIES_COUNT = Object.keys(SPECIES).length
 const BANK_SPECIES = { aspen: SPECIES.aspen, cottonwood: SPECIES.cottonwood, willow: SPECIES.willow } as const
@@ -190,8 +193,8 @@ export function alpineForestFloorSampler(sampler: HeightSampler) {
   for (let i = 0; i < data.trees.length; i += TREE_STRIDE) {
     const species = data.trees[i + 4]
     if (species !== SPECIES.conifer && species !== SPECIES.broadleaf && species < SPECIES.alpineFir) continue
-    // A fallen log has no crown: it shelters and shades nothing.
-    if (species === SPECIES.redwoodLog) continue
+    // A fallen log and an old stump have no crown: they shelter and shade nothing.
+    if (species === SPECIES.redwoodLog || species === SPECIES.redwoodStump) continue
     const redwood = species === SPECIES.redwood || species === SPECIES.redwoodYoung
     const radius = data.trees[i + 3] * (species === SPECIES.redwood ? REDWOOD_CROWN_RADIUS : species === SPECIES.redwoodYoung ? REDWOOD_YOUNG_CROWN_RADIUS
       : species >= SPECIES.alpineFir ? ALPINE_CROWN_RADIUS : 3.3)
@@ -684,6 +687,8 @@ export const forestPass: TerrainPass = {
         }
       })
       kinds.logs = logs.length / TREE_STRIDE
+      // The rings' old stumps, hollow and broken, each where its ring's trees left room for it.
+      for (const stump of stumps) logs.push(stump.x, s.heightAt(stump.x, stump.z), stump.z, 1, SPECIES.redwoodStump)
       for (const tree of stood) {
         // The wood's own trees stand off the foot.
         grove.register({ x: tree.x, z: tree.z, radius: tree.foot + 1.5, clearance: 0, category: 'tree' })

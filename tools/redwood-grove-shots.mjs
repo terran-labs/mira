@@ -96,6 +96,53 @@ const helpers = ([gx, gz]) => {
       const ex = gx - ux * 190, ez = gz - uz * 190
       return { eye: new V(ex, Math.max(h(ex, ez), h(gx, gz)) + 60, ez), look: new V(gx, h(gx, gz) + 22, gz), fov: 55 }
     },
+    // The grove's old stump from the clearest side, with the buggy parked beside it for scale. It is
+    // moved there here and rests, brakes on, through the settle before the frame is taken.
+    stump: () => {
+      const o = nearestOf(17)
+      if (!o) return window.poses.road()
+      const v = clearSide(o.x, o.z, 15)
+      const px = o.x - v.z * 6.5 + v.x * 1.5, pz = o.z + v.x * 6.5 + v.z * 1.5
+      s.player.teleport(new V(px, h(px, pz) + 0.9, pz), Math.atan2(v.z, -v.x))
+      const ex = o.x + v.x * 15, ez = o.z + v.z * 15
+      return { eye: new V(ex, h(ex, ez) + 2.4, ez), look: new V(o.x - v.z * 2.5, h(o.x, o.z) + 2.2, o.z + v.x * 2.5), fov: 55 }
+    },
+    // The grove's fallen log, seen across its length from the clearest side.
+    log: () => {
+      const o = nearestOf(16)
+      if (!o) return window.poses.road()
+      const v = clearSide(o.x, o.z, 17)
+      const ex = o.x + v.x * 17, ez = o.z + v.z * 17
+      return { eye: new V(ex, h(ex, ez) + 2.4, ez), look: new V(o.x, h(o.x, o.z) + 1.2, o.z), fov: 58 }
+    },
+  }
+  /** The tree of a species (forest.ts SPECIES) nearest the grove's centre. */
+  const nearestOf = kind => {
+    let best = null
+    for (let i = 0; i < d.trees.length; i += 5) {
+      if (d.trees[i + 4] !== kind) continue
+      const from = Math.hypot(d.trees[i] - gx, d.trees[i + 2] - gz)
+      if (!best || from < best.from) best = { x: d.trees[i], z: d.trees[i + 2], from }
+    }
+    return best
+  }
+  /** The level direction from (x, z) along which a camera `range` metres off sees it past the fewest trunks. */
+  const clearSide = (x, z, range) => {
+    let best = null
+    for (let k = 0; k < 16; k++) {
+      const vx = Math.cos(k * Math.PI / 8), vz = Math.sin(k * Math.PI / 8)
+      let room = Infinity
+      for (let i = 0; i < d.trees.length; i += 5) {
+        if (d.trees[i + 4] !== 10 && d.trees[i + 4] !== 11) continue
+        for (const t of [0.35, 0.7, 1, 1.25]) {
+          room = Math.min(room, Math.hypot(d.trees[i] - x - vx * range * t, d.trees[i + 2] - z - vz * range * t) - 3.2 * d.trees[i + 3])
+        }
+      }
+      // Level ground between the eye and the subject, too.
+      room -= Math.abs(h(x + vx * range, z + vz * range) - h(x, z))
+      if (!best || room > best.room) best = { x: vx, z: vz, room }
+    }
+    return best
   }
   /** What the frame drew: the game's own counters and each conifer mesh's live count. */
   window.drawn = () => {
@@ -156,7 +203,7 @@ try {
     page.on('pageerror', e => { errors.push(e.message); console.error(e.message) })
     page.on('console', m => {
       if (m.type() === 'error') { errors.push(m.text()); console.error(m.text()) }
-      else if (m.text().startsWith('[conifers]')) notes.push(m.text())
+      else if (m.text().startsWith('[conifers]') || m.text().startsWith('[ferns]')) notes.push(m.text())
     })
     const query = `?world=alpine.${seed}~terrain.alpineRevision=2&autoplay=1&vehicle=buggy&daydream=0&gfx=${gfx}&room=grove1044-${size}-${Date.now().toString(36)}`
     for (let attempt = 0; ; attempt++) {

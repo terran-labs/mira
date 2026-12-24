@@ -57,6 +57,14 @@ export const REDWOOD_LOG = { half: 8, radius: 1.3, rootRadius: 2.3, rootAt: -7.4
  * is the drawn instance turned k times 22.5 degrees about the vertical, which carries its own +X
  * to (cos, -sin). Written out, so the planting uses no trigonometry.
  */
+/**
+ * The old stump at the heart of a ring of redwoods (redwoods/redwoodStump.ts), carried in the tree list
+ * as SPECIES.redwoodStump at scale 1. Not a standing tree: it shades nothing. `seed` grows the one
+ * stump drawn and sizes its collider (redwoodStumpSize); `most` is the widest any seed's stump
+ * reaches with its root folds, for the bots' grid and the ferns, which do not grow the model.
+ */
+export const REDWOOD_STUMP = { seed: 29, most: 3, sink: 0.1 } as const
+
 export const LOG_HEADINGS: readonly (readonly [number, number])[] = [
   [1, 0], [0.92388, -0.382683], [0.707107, -0.707107], [0.382683, -0.92388],
   [0, -1], [-0.382683, -0.92388], [-0.707107, -0.707107], [-0.92388, -0.382683],

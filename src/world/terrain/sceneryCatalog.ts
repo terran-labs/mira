@@ -42,6 +42,11 @@ export const SceneryCatalog = {
   // metre below 1 m. A young redwood is slim and has no foot.
   redwood: { ...feature(1, 0.4, { trunk: solid(), needles: soft }), stem: trunk(30, 2.0, 1.35, 0), foot: { height: 3, radius: 2.6 } },
   redwoodYoung: { ...feature(1, 0.4, { trunk: solid(), needles: soft }), stem: trunk(24, 1.05, 0.7, 0) },
+  // A fallen redwood: solid along its whole length, 15.4 m from behind its root plate to its broken
+  // end (forestKinds.ts REDWOOD_LOG), so its footprint is a circle that holds all of it. An old ring
+  // stump: a solid upright cylinder, at most 3 m out with its root folds (REDWOOD_STUMP).
+  redwoodLog: feature(8.3, 0.4, { trunk: solid(), roots: solid() }),
+  redwoodStump: feature(3, 0.4, { wood: solid() }),
   // The Sierra pine grows on the fir's stem. The bank broadleaves' drawn trunks (riparianTree.ts)
   // cover a straight stem of the fir's girth; the willow leans out only above its collider.
   alpinePine: { ...feature(1, 0.4, { trunk: solid(), needles: soft }), stem: trunk(4.2, 0.52, 0.37, 0.08) },

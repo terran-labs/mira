@@ -10,9 +10,11 @@ import { krummholzMat } from './krummholz'
 import { riparianTree, type RiparianKind } from './riparianTree'
 import { REDWOOD_SPECIES, redwoodTree, type RedwoodForm } from '../redwoods/redwoodTree'
 import { redwoodLog } from '../redwoods/redwoodLog'
+import { redwoodStump } from '../redwoods/redwoodStump'
+import { REDWOOD_STUMP } from '../forestKinds'
 
 export interface ConiferVariantDef {
-  form: ConiferForm | 'alder' | 'alderShrub' | 'krumMat' | RiparianKind | 'redwood' | 'redwoodLog'
+  form: ConiferForm | 'alder' | 'alderShrub' | 'krumMat' | RiparianKind | 'redwood' | 'redwoodLog' | 'redwoodStump'
   /** A redwood's age (redwoods/redwoodTree.ts grows it). */
   age?: RedwoodForm
   /**
@@ -79,9 +81,11 @@ export const CONIFER_VARIANTS: readonly ConiferVariantDef[] = [
   { form: 'redwood', age: 'young', upright: true, seed: 21, stem: REDWOOD_YOUNG_STEM },
   // A fallen redwood (#1044): mesh only, last (see `meshOnly`). Its collider is a lying capsule (trees.ts), not a stem.
   { form: 'redwoodLog', meshOnly: 120, seed: 23, stem: REDWOOD_STEM },
+  // The hollow stump at the heart of a ring (#1044): mesh only too. Its collider is an upright cylinder (trees.ts).
+  { form: 'redwoodStump', meshOnly: 120, seed: REDWOOD_STUMP.seed, stem: REDWOOD_STEM },
 ]
 /** Index of each variant in CONIFER_VARIANTS. */
-const V = { fir: 0, fir2: 1, old: 2, young: 3, hemlock: 4, alder: 5, alderShrub: 6, krumMat: 7, aspen: 8, cottonwood: 9, willow: 10, sierraPine: 11, redwood: 12, redwoodYoung: 15, redwoodLog: 16 } as const
+const V = { fir: 0, fir2: 1, old: 2, young: 3, hemlock: 4, alder: 5, alderShrub: 6, krumMat: 7, aspen: 8, cottonwood: 9, willow: 10, sierraPine: 11, redwood: 12, redwoodYoung: 15, redwoodLog: 16, redwoodStump: 17 } as const
 // The pine (coniferTree.ts 'pine') is not grown for Alpine: its tufts still read as
 // paddles. Add it back here once they read as pine.
 
@@ -112,8 +116,9 @@ export function coniferVariant(kind: ConiferKind, scale: number, hash: number, a
  * forestKindsPlanted). The species already says pine, aspen, cottonwood or willow, so nothing is
  * rolled here but which of two firs: the drawn stem is the one the collider was planted for.
  */
-export function plantedConiferVariant(kind: ConiferKind | 'sierraPine' | 'redwood' | 'redwoodYoung' | 'redwoodLog', scale: number, hash: number, altitude = 0): number {
+export function plantedConiferVariant(kind: ConiferKind | 'sierraPine' | 'redwood' | 'redwoodYoung' | 'redwoodLog' | 'redwoodStump', scale: number, hash: number, altitude = 0): number {
   if (kind === 'redwoodLog') return V.redwoodLog
+  if (kind === 'redwoodStump') return V.redwoodStump
   // Which of three grown giants draws a redwood is the one roll: they share a stem and a foot.
   if (kind === 'redwood') return V.redwood + (hash >>> 3) % 3
   if (kind === 'redwoodYoung') return V.redwoodYoung
@@ -136,6 +141,9 @@ export function growVariant(def: ConiferVariantDef, deep: boolean): { base: Buff
   if (def.form === 'redwoodLog') {
     base = redwoodLog(def.seed, 'mid')
     detail = redwoodLog(def.seed, 'detail')
+  } else if (def.form === 'redwoodStump') {
+    // Its full mesh at every mesh distance, as the alders draw: a world has a handful of stumps.
+    base = redwoodStump(def.seed, 'near')
   } else if (def.form === 'redwood') {
     if (def.farReach) far = redwoodTree(def.age ?? 'giant', def.seed, 'far')
     // The trunk and every bough are in the base; detail adds sprays to the same boughs.

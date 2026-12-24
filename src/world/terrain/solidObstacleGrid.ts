@@ -3,7 +3,7 @@ import type { TerrainStaticObstacle } from '../Terrain'
 import { SPECIES, TREE_STRIDE } from './forest'
 import type { TerrainData } from './generate'
 import { hash2 } from './noise'
-import { LOG_HEADINGS, REDWOOD_LOG, logHeading } from './forestKinds'
+import { LOG_HEADINGS, REDWOOD_LOG, REDWOOD_STUMP, logHeading } from './forestKinds'
 import { SceneryCatalog } from './sceneryCatalog'
 
 const STEMS: Readonly<Record<number, { height: number; radius: number; tip: number; lean: number }>> = {
@@ -196,6 +196,13 @@ export function buildSolidObstacleGrid(
     const k = i * TREE_STRIDE
     const species = trees[k + 4]
     const scale = trees[k + 3]
+    if (species === SPECIES.redwoodStump) {
+      xs[n] = trees[k]
+      zs[n] = trees[k + 2]
+      radii[n] = REDWOOD_STUMP.most * scale
+      n++
+      continue
+    }
     if (species === SPECIES.redwoodLog) {
       const dir = LOG_HEADINGS[logHeading(trees[k], trees[k + 2], seed)]
       for (const [at, radius] of LOG_CIRCLES) {

@@ -12,7 +12,7 @@
 import { wrapDelta } from '../../../shared/wrap'
 import { nearEnclosurePlan } from './caves/enclosurePlan'
 import { SPECIES, TREE_STRIDE, riverEdgeDistance } from './forest'
-import { LOG_HEADINGS, REDWOOD_FLARE_RADIUS, REDWOOD_LOG, REDWOOD_YOUNG_FOOT_RADIUS, logHeading } from './forestKinds'
+import { LOG_HEADINGS, REDWOOD_FLARE_RADIUS, REDWOOD_LOG, REDWOOD_STUMP, REDWOOD_YOUNG_FOOT_RADIUS, logHeading } from './forestKinds'
 import { nearestFreshwaterLake } from './forestLayout'
 import type { TerrainData } from './generate'
 import { hash2, smoothstep, subSeed } from './noise'
@@ -60,12 +60,12 @@ export function groveFernSites(data: TerrainData, ground: FernGround): Float32Ar
   const bucketOf = (x: number, z: number) => (((Math.floor((z + half) / bucket) % nb) + nb) % nb) * nb + (((Math.floor((x + half) / bucket) % nb) + nb) % nb)
   for (let i = 0; i < t.length; i += TREE_STRIDE) {
     const species = t[i + 4]
-    if (species !== SPECIES.redwood && species !== SPECIES.redwoodYoung && species !== SPECIES.redwoodLog) continue
+    if (species !== SPECIES.redwood && species !== SPECIES.redwoodYoung && species !== SPECIES.redwoodLog && species !== SPECIES.redwoodStump) continue
     const key = bucketOf(t[i], t[i + 2])
     let list = solid.get(key)
     if (!list) solid.set(key, list = [])
     list.push(i)
-    if (species === SPECIES.redwoodLog) continue
+    if (species === SPECIES.redwoodLog || species === SPECIES.redwoodStump) continue
     const r = (species === SPECIES.redwood ? GROVE_FERN.crown : GROVE_FERN.crownYoung) * Math.max(0.3, t[i + 3])
     const cx = (t[i] + half) / cell - 0.5, cz = (t[i + 2] + half) / cell - 0.5
     const reach = Math.ceil(r / cell)
@@ -101,7 +101,7 @@ export function groveFernSites(data: TerrainData, ground: FernGround): Float32Ar
           const r = (along < (REDWOOD_LOG.rootAt + 1.5) * s ? REDWOOD_LOG.rootRadius : REDWOOD_LOG.radius) * s + 0.35
           if (ax * ax + az * az < r * r) return true
         } else {
-          const r = (t[i + 4] === SPECIES.redwood ? REDWOOD_FLARE_RADIUS : REDWOOD_YOUNG_FOOT_RADIUS) * s + 0.45
+          const r = (t[i + 4] === SPECIES.redwoodStump ? REDWOOD_STUMP.most : t[i + 4] === SPECIES.redwood ? REDWOOD_FLARE_RADIUS : REDWOOD_YOUNG_FOOT_RADIUS) * s + 0.45
           if (dx * dx + dz * dz < r * r) return true
         }
       }
