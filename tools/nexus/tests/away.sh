@@ -21,7 +21,7 @@ cat > "$M/mira-runner/nexus-capture.sh" <<'SH'
 C="$1" NAME="$2"; O="$HOME/mira-out/$NAME"; mkdir -p "$O"
 git -C "$HOME/mira" cat-file -e "$C^{commit}" && echo "has the commit"
 for a in "$@"; do case "$a" in *.mjs) cat "$a" > "$O/copy.txt" ;; esac; done
-echo $$ >> "$HOME/started"; env | cut -d= -f1 | sort | tr '\n' ' ' > "$HOME/saw.txt"; [ "${@: -1}" != 1.5 ] || { rm -rf "$O"; ln -s "$HOME/keep" "$O"; }; sleep "${@: -1}"; echo "a picture" > "$O/look.png"; echo "NEXUS CAPTURE DONE $C rc=0 wall=1s out=$O"
+echo $$ >> "$HOME/started"; env | cut -d= -f1 | sort | tr '\n' ' ' > "$HOME/saw.txt"; [ "${@: -1}" != 1.5 ] || { rm -rf "$O"; ln -s "$HOME/keep" "$O"; }; sleep "${@: -1}"; echo "a picture" > "$O/look.png"; [ "${@: -1}" != 1.2 ] || chmod 000 "$O/look.png"; echo "NEXUS CAPTURE DONE $C rc=0 wall=1s out=$O"
 SH
 for s in capture run suite; do printf '#!/bin/bash\nO="$HOME/mira-out/$2"; mkdir -p "$O"; echo "a picture from here" > "$O/look.png"; echo "made here"; sleep "$(cat "%s/takes")"; echo "NEXUS CAPTURE DONE $1 rc=0 wall=1s out=$O"\n' "$B" > "$N/mira-runner/nexus-$s.sh"; done; echo 1 > "$B/takes"
 git init -q "$N/mira"; G() { git -C "$N/mira" -c user.name=t -c user.email=t@t "$@"; }
@@ -55,6 +55,15 @@ for name in ('..', '.', '/', '', sys.argv[2], '../keep', '909/../..', '909 b'):
         except ValueError:
             print('refused')
 print('lanes', *(away.fits(['captures', 'runs'], live, seen) for live, seen in ((0, 34), (0, 35), (0, 39), (0, 40), (1, 59), (1, 60), (2, 100))))
+# Whose is a process? Rows are (parent, group, when it began, KiB, percent, state). The job was started as 100.
+def own(collected, seen, **rows):
+    job = away.Job.__new__(away.Job); job.seen = dict(seen); job.child = type('Child', (), {'pid': 100, 'returncode': 0 if collected else None})
+    away.processes = lambda: {int(p[1:]): (*row, 0, 0, 'S') for p, row in rows.items()}
+    return sorted(job.own())
+print('own', own(False, {}, p100=(9, 100, 'a'), p101=(100, 100, 'a'), p102=(101, 102, 'a'), p103=(1, 102, 'b'), p200=(1, 200, 'a')),  # below it, and left in a group of one of its own
+      own(False, {}, p100=(9, 100, 'a'), p104=(1, 100, 'b')),  # left in its group and never seen, and it is not collected yet
+      own(True, {100: 'a', 102: 'a'}, p102=(1, 102, 'z'), p105=(1, 100, 'z'), p106=(1, 102, 'z')),  # the numbers it had are the owner's now
+      own(True, {100: 'a', 101: 'a'}, p101=(1, 100, 'a'), p107=(1, 100, 'b')))  # one that was seen still holds the group's number
 print('made', away.new_mark())  # the first one is there already, and is not this job's
 PY
 has() { ls "$N/mira-queue/$1" 2>/dev/null | grep -c "$2"; }
@@ -79,7 +88,9 @@ D=$(Q add capture "$C" 911-mine -- 1 | tail -1); until_ '[ "$(has done "$D")" = 
 # A commit with a new lockfile: nothing is installed there, the job comes back. And a job that puts a link where its folder was.
 echo '{"new": 1}' > "$N/mira/package-lock.json"; G commit -q -a -m c; C2=$(G rev-parse HEAD); P=$(Q add --base capture "$C2" 913-packages -- 1 | tail -1); until_ 'grep -q "are not installed here" "$M/away.log"'
 Y=$(Q add capture "$C" 914-link -- 1.5 | tail -1); until_ 'grep -q "goes back, nothing sent" "$M/away.log"'
-echo 90 > "$B/cores"; until_ '[ "$(has done "$P")$(has done "$Y")" = 11 ]'; full
+# One whose pictures cannot be read: half a folder must not pass for a whole one.
+U=$(Q add capture "$C" 915-unread -- 1.2 | tail -1); until_ 'grep -q "could not be packed" "$M/away.log"'
+echo 90 > "$B/cores"; until_ '[ "$(has done "$P")$(has done "$Y")$(has done "$U")" = 111 ]'; full
 # Nexus cannot be reached when a job ends there: the result waits and arrives afterwards.
 K=$(Q add capture "$C" 908-cut -- 2 | tail -1); until_ 'grep -q "908-cut started" "$M/away.log"'; touch "$B/cut"; sleep 4; has done "$K" > "$N/cut.txt"; rm "$B/cut"; until_ '[ "$(has done "$K")" = 1 ]'
 # The other Mac sleeps through the end of a job, as a laptop with its lid closed does. Nexus takes the job back and is in
@@ -92,10 +103,10 @@ L=$(Q add capture "$C" 907-lost -- 6 | tail -1); until_ 'grep -q "907-lost start
 until_ '[ "$(has waiting "$L")" = 1 ]'; Q list > "$N/list-lost.txt"; echo 90 > "$B/cores"; until_ '[ "$(has done "$L")" = 1 ]'
 Q drain; wait $W; Q wait "$A" > "$N/told.txt"; tar -tzf "$N/mira-queue/results/$A.tgz" > "$N/tgz.txt"
 echo "== the other Mac"; cat "$M/away.log"; echo "== the worker here"; cut -c1-150 "$N/work.log"; echo "== lists"; grep -hE '^(running|M5)' "$N"/list-*.txt; echo "== told"; cat "$N/told.txt"; echo "== checks"
-python3 -I - "$N" "$M" "$A" "$A2" "$O" "$T1" "$T2" "$L" "$K" "$S" "$P" "$Y" <<'PY'
-import json, re, sys
+python3 -I - "$N" "$M" "$A" "$A2" "$O" "$T1" "$T2" "$L" "$K" "$S" "$P" "$Y" "$U" <<'PY'
+import json, os, re, sys
 from pathlib import Path
-n, m = Path(sys.argv[1]), Path(sys.argv[2]); a, a2, other, t1, t2, lost, cut, late, packages, link = sys.argv[3:]
+n, m = Path(sys.argv[1]), Path(sys.argv[2]); a, a2, other, t1, t2, lost, cut, late, packages, link, unread = sys.argv[3:]
 read = lambda p: Path(p).read_text()
 done = {p.stem: json.loads(p.read_text()) for p in (n / 'mira-queue/done').glob('*.json')}
 name = {j['name']: j for j in done.values()}
@@ -121,9 +132,12 @@ checks = {
     'the lent job had its commit and its file': 'has the commit' in read(n / f'mira-queue/results/{a}.log') and read(n / 'mira-out/900-one/copy.txt').strip() == 'console.log("look 900")',
     'its result is where any other would be, pictures included': done[a]['rc'] == 0 and 'NEXUS CAPTURE DONE' in read(n / 'told.txt') and 'out/look.png' in read(n / 'tgz.txt'),
     'and says where it was made': 'made on the M5 and not on Nexus' in read(n / 'told.txt') and f'out={n}/mira-out/900-one' in read(n / 'told.txt'),
-    'nothing is left on the other Mac but the job it died in and the one with the link': all(len([p for p in (m / f).iterdir() if re.fullmatch(r'\d{4}-\d{6}-\d+', p.name) and not p.name.startswith('1224-130000-')]) == 2 for f in ('mira-lent', 'mira-out')),
+    'nothing is left on the other Mac but the job it died in, the one with the link and the one that could not be packed': all(len([p for p in (m / f).iterdir() if re.fullmatch(r'\d{4}-\d{6}-\d+', p.name) and not p.name.startswith('1224-130000-')]) == 3 for f in ('mira-lent', 'mira-out')),
     'a result waits there while Nexus cannot be reached': read(n / 'cut.txt').strip() == '0' and done.get(cut, {}).get('host') == 'm5' and done[cut]['rc'] == 0,
     'nothing is installed there: a commit with a new lockfile comes back': '913-packages' not in ''.join(re.findall(r'.* started, pid', away)) and 'host' not in done[packages] and done[packages]['rc'] == 0 and len(list((m / 'mira-nm').iterdir())) == 1,
+    'one whose pictures cannot be packed comes back, and what it made there stays': 'host' not in done[unread] and done[unread]['rc'] == 0 and read(n / 'mira-out/915-unread/look.png') == 'a picture from here\n'
+        and len([p for p in (m / 'mira-out').glob('*/look.png') if not os.access(p, os.R_OK)]) == 1,
+    'a process is a job\'s only when that can be proved, never by a number it once had': 'own [100, 101, 102, 103] [100, 104] [] [101, 107]' in there,
     'a job there sees no token of the account': 'PATH' in read(m / 'saw.txt') and 'NEXUS_QUEUE_JOB' in read(m / 'saw.txt') and 'TOKEN' not in read(m / 'saw.txt'),
     'one that puts a link where its folder was comes back, and the place it points to is untouched': 'host' not in done[link] and done[link]['rc'] == 0 and read(m / 'keep/deep/file').strip() == 'safe',
     'a result that comes too late is dropped, and the log and the pictures made here stay as they are': read(n / 'late.txt').strip() == '1' and done.get(late, {}).get('rc') == 0 and 'host' not in done[late]

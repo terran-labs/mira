@@ -65,8 +65,8 @@ def on_nexus(command, data=None, limit=60):
         return 124, ''
 
 
-def queue(*words):
-    return on_nexus('python3 -I mira-runner/nexus-queue.py ' + shlex.join(words))
+def queue(*words, limit=60):
+    return on_nexus('python3 -I mira-runner/nexus-queue.py ' + shlex.join(words), limit=limit)
 
 
 def look():
@@ -182,20 +182,15 @@ def clean(mark):
     shutil.rmtree(pictures, ignore_errors=True)
 
 
-def family(pid):
-    """This process and all below it now: {pid: (when it began, KiB, percent of one core, its group)}. When it began
-    tells it from a later process that got the same number."""
+def processes():
+    """Every process on this Mac now: {pid: (parent, group, when it began, KiB, percent of one core, state)}. When it
+    began tells one from a later process that got the same number. One that ended and was not collected yet is there too,
+    with a state of Z."""
     rows = {}
-    for line in subprocess.run(['ps', '-Ao', 'pid=,ppid=,rss=,pcpu=,pgid=,lstart='], capture_output=True, text=True).stdout.splitlines():
-        p, parent, size, cpu, group, began = line.split(None, 5)
-        rows[int(p)] = int(parent), began.strip(), int(size), float(cpu.replace(',', '.')), int(group)
-    found, new = {}, [pid]
-    while new:
-        p = new.pop()
-        if p in rows and p not in found:
-            found[p] = rows[p][1:]
-            new += [c for c, r in rows.items() if r[0] == p]
-    return found
+    for line in subprocess.run(['ps', '-Ao', 'pid=,ppid=,pgid=,rss=,pcpu=,stat=,lstart='], capture_output=True, text=True, check=True).stdout.splitlines():
+        p, parent, group, size, cpu, state, began = line.split(None, 6)
+        rows[int(p)] = int(parent), int(group), began.strip(), int(size), float(cpu.replace(',', '.')), state
+    return rows
 
 
 class Job:
@@ -203,7 +198,7 @@ class Job:
 
     def __init__(self, job, before):
         self.job, self.id, self.kind, self.mark = job, job['id'], job['type'], new_mark()
-        self.late, self.peak, self.used, self.low, self.seen, self.groups, self.looked, self.wait, self.before = False, 0, 0, None, {}, {}, 0, 0, before
+        self.late, self.keep, self.peak, self.used, self.low, self.seen, self.looked, self.wait, self.before = False, False, 0, 0, None, {}, 0, 0, before
         try:
             args = prepare(job, self.mark)
             self.log = places(self.mark)[0] / 'log.txt'
@@ -219,53 +214,70 @@ class Job:
         say(f"{self.id} {job.get('name', '')} started, pid {self.child.pid}")
 
     def report(self, word):
-        return queue('returned', self.id, word, self.job['host'], repr(self.job['started']))
+        return queue('returned', self.id, word, self.job['host'], repr(self.job['started']), limit=600)  # it moves and packs the pictures
+
+    def over(self):
+        """Whether it has ended, asked without collecting it: until we do, nobody else can get its number or its group's."""
+        if self.child.returncode is not None:
+            return True
+        state = subprocess.run(['ps', '-o', 'stat=', '-p', str(self.child.pid)], capture_output=True, text=True).stdout.strip()
+        return state.startswith('Z') if state else self.child.poll() is not None
+
+    def own(self):
+        """The processes of this job that are there now, as in processes(). Only what can be proved: the one we started,
+        while it is not collected; one that was seen to be the job's before, by its number and when it began; and one
+        whose parent, or a member of whose process group, is the job's in this same listing. A group number alone
+        proves nothing: once the group is empty the number can be given to a program of this Mac's owner."""
+        now = processes()
+        mine = {p for p, row in now.items() if self.seen.get(p) == row[2] or p == self.child.pid and self.child.returncode is None}
+        while True:
+            groups = {now[p][1] for p in mine}
+            more = {p for p, row in now.items() if row[0] in mine or row[1] in groups} - mine
+            if not more:
+                break
+            mine |= more
+        self.seen.update({p: now[p][2] for p in mine})
+        return {p: now[p] for p in mine}
 
     def look(self):
         """Every five seconds: which processes are its own, and how much memory and processor time they take together."""
-        if time.time() - self.looked < 5 or self.child.poll() is not None:
+        if time.time() - self.looked < 5:
             return
         self.looked = time.time()
-        now = family(self.child.pid)
-        self.seen.update({p: began for p, (began, *_) in now.items()})
-        self.groups.update({p: began for p, (began, _, _, group) in now.items() if p == group})
-        self.peak = max(self.peak, sum(size for _, size, _, _ in now.values()) // 1024)
-        self.used = max(self.used, sum(cpu for _, _, cpu, _ in now.values()) / os.cpu_count())
+        rows = self.own().values()
+        self.peak = max(self.peak, sum(row[3] for row in rows) // 1024)
+        self.used = max(self.used, sum(row[4] for row in rows) / os.cpu_count())
 
     def stop(self):
         """Ask it to end, by its own process group, and after 40 seconds make it."""
-        self.looked = 0
-        self.look()
+        self.own()
         for sign, patience in ((signal.SIGTERM, 40), (signal.SIGKILL, 10)):
+            if self.over():
+                break
             try:
                 os.killpg(self.child.pid, sign)
             except (ProcessLookupError, PermissionError):  # macOS says the second of a group that has ended and was not collected yet
                 pass
-            try:
-                self.child.wait(timeout=patience)
-                break
-            except subprocess.TimeoutExpired:
-                pass
+            end = time.time() + patience
+            while not self.over() and time.time() < end:
+                time.sleep(0.2)
         self.sweep()
 
     def sweep(self):
-        """End what the job left running: the processes seen below it while it ran, by number and start time, and those
-        that nobody saw because they came and were left between two looks, by their group. A group is the job's when its
-        first process was, and nothing else on this Mac has that number since."""
-        table = subprocess.run(['ps', '-U', str(os.getuid()), '-o', 'pid=,pgid=,lstart='], capture_output=True, text=True).stdout.splitlines()
-        now = {int(p): (int(group), began.strip()) for p, group, began in (line.split(None, 2) for line in table)}
-        for p, (group, began) in now.items():
-            first = self.groups.get(group)
-            if p != self.child.pid and (self.seen.get(p) == began or first and now.get(group, (0, first))[1] == first):
+        """End what the job left running. What it started between two looks and put in a session of its own is not
+        known to be the job's, so it stays: a process too many is better than ending one of the owner's."""
+        for p, row in self.own().items():
+            if p != self.child.pid and not row[5].startswith('Z'):
                 say(f'{self.id} left process {p} running: ended')
                 try:
                     os.kill(p, signal.SIGKILL)
-                except ProcessLookupError:
+                except (ProcessLookupError, PermissionError):
                     pass
 
     def ended(self):
         self.took = time.time() - self.began
-        self.sweep()
+        self.sweep()  # before it is collected: its number and its group's are still its own
+        self.child.wait(timeout=10)
         self.word = 'slow' if self.late and self.kind == 'run' else str(self.child.returncode)
         after = f'{self.took:.0f} s, at most {self.peak} MiB of memory, {self.before} when it started, load {load_now():.0f} when it ended; '
         after += 'too short for a reading of the idle share' if self.low is None else f'idle fell to {self.low:.0f} percent while it ran'
@@ -289,6 +301,10 @@ class Job:
                 return self.report('again')[0] in (0, NOT_YOURS)
             there = 'mira-queue/back/' + shlex.quote(f"{self.id}-{self.job['started']!r}")
             tar = subprocess.run(['tar', '-C', str(pictures), '-cf', '-', '.'], capture_output=True)
+            if tar.returncode:  # half a folder must not pass for a whole one: Nexus makes this one itself, and what is here stays
+                self.keep = True
+                say(f"{self.id} goes back, its pictures could not be packed and stay in {pictures}: {tar.stderr.decode(errors='replace').strip()[-200:]}")
+                return self.report('again')[0] in (0, NOT_YOURS)
             if on_nexus(f'mkdir -p {there}/pictures && tar -C {there}/pictures -xf -', tar.stdout, 600)[0] or on_nexus(f'cat > {there}/log.txt', self.log.read_bytes(), 120)[0]:
                 return False
         code, text = self.report(self.word)
@@ -297,8 +313,8 @@ class Job:
                 say(f"{self.id}: Nexus did not take the result (exit {code}), sent again later: {text.strip()[-200:]}")
             return False
         clean(self.mark)
-        if code:  # Nexus had no word from here for too long, took the job back and makes it itself
-            say(f'{self.id} is not lent to this Mac any more, its result is dropped')
+        if code:  # Nexus had no word from here for too long and took the job back, or its answer to the last try was lost
+            say(f'{self.id} is not lent to this Mac any more, its result is dropped: Nexus has it already or makes it itself')
             return True
         say(f"{self.id} {'sent back' if self.kind == 'capture' or self.word == '0' else 'goes back to the line'}")
         return True
@@ -326,12 +342,12 @@ def main(host, take, hours, most):
         while True:
             for j in list(live):
                 j.look()
-                if j.child.poll() is None and time.time() - j.began > LIMIT_S[j.kind]:
+                if time.time() - j.began > LIMIT_S[j.kind] and not j.over():
                     j.late = True
                     j.stop()
-                if j.child.poll() is not None:
-                    live.remove(j)
+                if j.over():
                     j.ended()
+                    live.remove(j)
                     unsent.append(j)
                     if j.kind == 'capture' and j.took > 2 * USUAL_S:
                         rest = time.time() + REST_S
@@ -394,11 +410,13 @@ def main(host, take, hours, most):
                 queue('beat', host, words)
                 sent, told = words, time.time()  # also when it did not arrive: the next one is soon enough
     finally:  # SIGTERM, or a fault in this script: no job stays here with nobody watching it
-        for j in live:
+        for j in live + unsent:
             try:
-                j.stop()
+                if j in live:
+                    j.stop()
                 j.report('again')
-                clean(j.mark)
+                if not j.keep:
+                    clean(j.mark)
             except Exception as e:
                 say(f'{j.id}: {e!r}')
     (PLACE / 'drain').unlink(missing_ok=True)

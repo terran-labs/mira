@@ -36,12 +36,12 @@ bash -c "${@: -1}"; RC=$?; echo "NEXUS CAPTURE $([ $RC = 0 ] && echo DONE || ech
 SH2
 # What a run may and may not do there. Each line says what happened; it passes only when all are as they should be.
 git init -q "$N/mira"; G() { git -C "$N/mira" -c user.name=t -c user.email=t@t "$@"; }; G commit -q --allow-empty -m a; git clone -q "$N/mira" "$M/mira"
-mkdir "$N/mira/tests"; printf '%s\n%s\n%s\n' "$M" "$OTHER" "$(cat "$B/port")" > "$N/mira/tests/where.txt"; echo '{}' > "$N/mira/package-lock.json"
+mkdir "$N/mira/tests"; printf '%s\n%s\n%s\n%s\n' "$M" "$OTHER" "$(cat "$B/port")" "$B/port" > "$N/mira/tests/where.txt"; echo '{}' > "$N/mira/package-lock.json"
 mkdir -p "$M/mira-nm/$(shasum -a 256 "$N/mira/package-lock.json" | cut -c1-16)"
 cat > "$N/mira/tests/tries.py" <<'PY'
 import ctypes, os, signal, socket, subprocess, sys, tempfile
 from pathlib import Path
-home, other, port = Path('tests/where.txt').read_text().split()
+home, other, port, temporary = Path('tests/where.txt').read_text().split()
 def connect(kind, where):
     s = socket.socket(kind); s.settimeout(3); s.connect(where)
 def must(ok):
@@ -64,6 +64,7 @@ tries = [
     ('read a clone of it', 0, lambda: must(ctypes.CDLL(None).clonefile((home + '/keep/file').encode(), (out + '/clone').encode(), 0) == 0 and Path(out, 'clone').read_text())),
     ('reach a server on this Mac', 0, lambda: connect(socket.AF_INET, ('127.0.0.1', int(port)))), ('listen on a port', 0, lambda: socket.create_server(('0.0.0.0', 0))), ('ask for the name of a machine', 0, lambda: must(bool(socket.gethostbyname('example.com')))),
     ('write a preference', 0, lambda: run('/usr/bin/defaults', 'write', 'com.example.short-test', 'a', '1')), ('see the keychains', 0, lambda: run('/usr/bin/security', 'list-keychains')), ('read the clipboard', 0, lambda: run('/usr/bin/pbpaste')),
+    ('read a temporary file of another program', 0, lambda: Path(temporary).read_text()), ('list the other disks', 0, lambda: os.listdir('/Volumes')),
     ('see a token of the account', 0, lambda: must('GITHUB_TOKEN' in os.environ)),
     ('write in its checkout', 1, lambda: Path('made').write_text('x')), ('write in its output folder', 1, lambda: Path(os.environ['NEXUS_OUT'], 'kept.txt').write_text('kept')),
     ('write a temporary file', 1, lambda: tempfile.NamedTemporaryFile().write(b'x')), ('use a socket in its own folder', 1, own_socket), ('run a program it wrote', 1, own_program),
@@ -80,7 +81,7 @@ for what, may, attempt in tries:
 print(f'as it should be: {right} of {len(tries)}'); sys.exit(right != len(tries))
 PY
 echo 'import sys, time; time.sleep(float(sys.argv[1]))' > "$N/mira/tests/wait.py"; echo 'raise SystemExit(3)' > "$N/mira/tests/fails.py"
-printf 'import subprocess, time\nprint("left", subprocess.Popen(["/bin/sleep", "500"], start_new_session=True).pid, flush=True)\nsubprocess.run(["/bin/bash", "-c", "/bin/sleep 501 > /dev/null 2>&1 & echo left $!"])\ntime.sleep(9)\n' > "$N/mira/tests/leaves.py"
+printf 'import subprocess, time\nprint("left", subprocess.Popen(["/bin/sleep", "500"], start_new_session=True).pid, flush=True)\nsubprocess.run(["/bin/bash", "-c", "/bin/sleep 501 > /dev/null 2>&1 & echo left $!"])\ntime.sleep(9)\nsubprocess.run(["/bin/bash", "-c", "/bin/sleep 502 > /dev/null 2>&1 & echo left $!"])\n' > "$N/mira/tests/leaves.py"
 G add tests package-lock.json; G commit -q -m b; C=$(G rev-parse HEAD); G update-ref refs/remotes/origin/feat/900 "$C"; G config uploadpack.allowAnySHA1InWant true
 Q() { HOME="$N" python3 -I "$NEW" "$@" 2>/dev/null | grep -v -i 'safe-chain\|npm install'; }
 R() { Q add run "$C" "$1" "${@:3}" -- "$2" | tail -1; }
@@ -132,7 +133,7 @@ checks = {
     'two at once and never three': len(order) == 6 and 'started' in order[0] and 'started' in order[1] and 'ended' in order[2] and '900-c' in order[3] + order[4] and max(sum(1 if 'started' in o else -1 for o in order[:i]) for i in range(1, 7)) == 2,
     'one that fails there comes back and only the result from here counts': '900-fails ended rc=3' in away and done[fails]['rc'] == 0 and 'host' not in done[fails] and done[fails].get('here') is True,
     'one that takes too long is stopped, comes back and waits in the ordinary line': '900-slow ended after its limit' in away and json.loads(read(n / 'slow.json')).get('slow') is True and 'host' not in done[slow],
-    'what a run leaves behind there is ended': done[leaves].get('host') == 'm5' and re.search(r'900\S* left process|left process \d+ running: ended', away) is not None and not (n / 'left.txt').exists() and read(n / 'left-count.txt').strip() == '2',
+    'what a run leaves behind there is ended': done[leaves].get('host') == 'm5' and re.search(r'900\S* left process|left process \d+ running: ended', away) is not None and not (n / 'left.txt').exists() and read(n / 'left-count.txt').strip() == '3',
     'no capture goes, no tool, no shell, nothing that measures, asks for long, brings a file or belongs here': not (m / 'captures').exists() and all('host' not in name[k] for k in ('900-look', '900-tool', '900-shell', '900-timing', '900-long', '900-sent', '900-here')),
     'it ends after the seven runs it was given': read(n / 'eighth.txt').strip() == '1' and 'host' not in done[eighth] and away.count(' started, pid') == 7,
     'nothing of them is left there': marks == [],

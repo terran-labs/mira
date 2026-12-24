@@ -57,8 +57,8 @@ def commands(text):
 
 
 # What macOS holds a short run to on the other Mac (sandbox-exec). It writes in its own checkout, its own output folder
-# and its own temporary folder; in the home folder it reads nothing but those, Node and our copy of the repository, and
-# no link or clone gets round that; it has no network, not even to servers on that Mac, but only sockets in its own
+# and its own temporary folder; in the home folder, on other disks and in the account's temporary folders it reads nothing
+# but those, Node and our copy of the repository, and no link or clone gets round that; it has no network, not even to servers on that Mac, but only sockets in its own
 # folders; it signals no process but its own; and it opens no browser and no app. Of the services of macOS it reaches three, the
 # ones that know users, the time zone and the system log: so no keychain, no clipboard, no preferences, no other app.
 # Checked with node, a typecheck, test files, python3 and git, 24 December 2026. Apple's python3 and git may live inside
@@ -69,7 +69,7 @@ RULES = """(version 1)
 (allow file-write* (subpath (param "TREE")) (subpath (param "OUT")) (subpath (param "TMP")) (subpath "/dev"))
 (deny file-link)
 (allow file-link (subpath (param "TREE")) (subpath (param "OUT")) (subpath (param "TMP")))
-(deny file-read-data (subpath (param "HOME")))
+(deny file-read-data (subpath (param "HOME")) (subpath "/Volumes") (subpath "/private/var/folders"))
 (allow file-read-data (subpath (param "TREE")) (subpath (param "OUT")) (subpath (param "TMP")) (subpath (param "NODE")) (subpath (string-append (param "HOME") "/mira")))
 (deny network*)
 (allow network* (subpath (param "TREE")) (subpath (param "TMP")))

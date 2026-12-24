@@ -190,6 +190,12 @@ The M5 belongs to other work too:
   script names a path in the Nexus home folder. Put what it needs in `--with` and it can go.
 - A name is one plain folder: letters, digits, dots, dashes and underscores. `add` refuses anything else. On the M5
   the worker names a job's folders itself, by the time and a count, and those are all it ever deletes.
+- When a job ends, the worker ends what the job left running, and only what it can prove is the job's: the process it
+  started, one it saw below that before (by number and start time), and one whose parent or whose process group's member
+  is the job's in the same listing. A remembered group number proves nothing, since the number may be an owner's
+  program's by now. What a job hides in a session of its own between two looks stays.
+- If the pictures cannot be packed, the capture comes back and runs on Nexus, and what was made stays on the M5. The
+  worker's log says where.
 - Whoever can add a job to this queue can run something on the owner's laptop. So only our own threads add to it.
 - A job there sees nine plain settings of the account, such as `PATH` and `HOME`, and no token. Its log goes to Nexus.
 - Nothing is installed there by a job. One whose commit has a new `package-lock.json` comes back and runs on Nexus until
@@ -207,7 +213,8 @@ by the time it was lent. To start it, on the M5:
 It says its PID in its first line. SIGTERM to that PID ends it and hands its jobs back at once; `touch
 ~/mira-lent/drain` ends it after its last job. A second copy ends at once. After a crash or a restart of the M5 wait
 ten minutes, or hand the lost jobs back with `nexus-queue.py returned <id> again`, before you start it again. It is
-installed like the runner here, after a `git -C ~/mira fetch nexus:mira <commit>`. Held by `tests/away.sh`.
+installed like the runner here, after a `git -C ~/mira fetch nexus:mira <commit>`, and always after Nexus has that same
+version: an older queue refuses what a newer worker says, and the results wait there. Held by `tests/away.sh`.
 
 **Which short runs go there.** One made only of typechecks and named tests under `tests/`, joined with `&&`, that asks
 for 900 s or less:
@@ -220,7 +227,7 @@ a name or a command that speaks of time or cost. So write a check without a tail
 everything, and `wait` prints its last 40 lines.
 
 A short run there has four test workers and the lowest priority, and macOS holds it to its own folders (the rules
-are in `nexus_short.py`): it cannot write anywhere else, read the rest of the home folder, use the network or a server
+are in `nexus_short.py`): it cannot write anywhere else, read the rest of the home folder, another disk or the account's temporary files, use the network or a server
 on that Mac, reach the keychain or the clipboard, signal somebody else's process or open a browser. After 300 s it is stopped. Only a pass counts: one that fails or
 takes too long there comes back to its place in the line and runs here. Its result says `made on the M5 and not on
 Nexus`, with the time and the memory it took. Held by `tests/short.sh`.
@@ -279,7 +286,7 @@ home folder with stand-in scripts and touch nothing real. On Nexus, from a check
     bash tools/nexus/tests/fast.sh "$PWD/tools/nexus/nexus-queue.py"    # ends FAST TEST PASS 10/10
     bash tools/nexus/tests/stale.sh "$PWD/tools/nexus/nexus-queue.py"   # ends STALE TEST PASS 18/18
     bash tools/nexus/tests/age.sh "$PWD/tools/nexus/nexus-queue.py"     # ends AGE TEST PASS 5/5
-    bash tools/nexus/tests/away.sh "$PWD/tools/nexus/nexus-queue.py"    # ends AWAY TEST PASS 17/17
+    bash tools/nexus/tests/away.sh "$PWD/tools/nexus/nexus-queue.py"    # ends AWAY TEST PASS 28/28
     bash tools/nexus/tests/short.sh "$PWD/tools/nexus/nexus-queue.py"   # ends SHORT TEST PASS 12/12
     bash tools/nexus/tests/fetch.sh "$PWD/tools/nexus/nexus-queue.py"   # ends FETCH TEST PASS 3/3
     bash tools/nexus/tests/strays.sh "$PWD/tools/nexus/nexus-queue.py"  # ends STRAYS TEST PASS
