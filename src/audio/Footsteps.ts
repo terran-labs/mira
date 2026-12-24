@@ -29,15 +29,17 @@ interface Voice {
   tail?: readonly [BiquadFilterType, number, number, number, number, number]
 }
 export const FOOT_VOICES: Record<FootSurface, Voice> = {
-  rock: { thump: [150, 0.05, 0.9], grain: ['bandpass', 2400, 1.2, 0.035, 0.55] },
-  glass: { thump: [190, 0.04, 0.7], grain: ['bandpass', 4200, 3.5, 0.045, 0.6] },
-  ice: { thump: [170, 0.045, 0.75], grain: ['highpass', 3000, 0.8, 0.05, 0.4], tail: ['bandpass', 5200, 5, 0.05, 0.18, 0.03] },
-  soil: { thump: [105, 0.07, 1], grain: ['lowpass', 1300, 0.7, 0.06, 0.45] },
-  dust: { thump: [95, 0.07, 0.85], grain: ['lowpass', 1700, 0.6, 0.09, 0.4], tail: ['lowpass', 900, 0.6, 0.1, 0.14, 0.04] },
-  sand: { thump: [90, 0.06, 0.6], grain: ['bandpass', 2600, 0.6, 0.11, 0.6], tail: ['highpass', 3200, 0.6, 0.09, 0.2, 0.05] },
-  snow: { thump: [80, 0.08, 0.7], grain: ['bandpass', 1500, 1.1, 0.13, 0.75], tail: ['bandpass', 2300, 2.2, 0.07, 0.3, 0.06] },
-  mud: { thump: [75, 0.1, 1], grain: ['lowpass', 650, 1.4, 0.12, 0.6], tail: ['bandpass', 420, 3, 0.07, 0.3, 0.07] },
-  water: { thump: [110, 0.06, 0.4], grain: ['bandpass', 1900, 0.7, 0.16, 0.8], tail: ['highpass', 4200, 0.5, 0.14, 0.3, 0.05] },
+  // Tuned by ear by the Audio lane on 23 December 2026, from offline renders of every voice at a
+  // walk and a run: the first set had bright sprays on ice, sand and water and a boom in mud and soil.
+  rock: { thump: [109, 0.074, 0.65], grain: ['bandpass', 1860, 1.28, 0.052, 0.57], tail: ['bandpass', 800, 1.15, 0.101, 0.51, 0.021] },
+  glass: { thump: [140, 0.06, 0.55], grain: ['bandpass', 3440, 2.65, 0.042, 0.55], tail: ['bandpass', 1390, 3.1, 0.123, 0.49, 0.014] },
+  ice: { thump: [117, 0.068, 0.54], grain: ['bandpass', 2850, 1.45, 0.056, 0.45], tail: ['bandpass', 4090, 3, 0.139, 0.25, 0.031] },
+  soil: { thump: [94, 0.089, 0.48], grain: ['lowpass', 1050, 0.45, 0.112, 0.68], tail: ['bandpass', 1560, 1.01, 0.15, 0.32, 0.025] },
+  dust: { thump: [87, 0.085, 0.41], grain: ['lowpass', 1330, 0.25, 0.108, 0.56], tail: ['bandpass', 2260, 0.74, 0.245, 0.21, 0.012] },
+  sand: { thump: [85, 0.085, 0.39], grain: ['bandpass', 1090, 1.05, 0.15, 0.61], tail: ['bandpass', 2950, 1, 0.26, 0.28, 0.032] },
+  snow: { thump: [77, 0.089, 0.45], grain: ['bandpass', 975, 1.04, 0.19, 0.64], tail: ['bandpass', 1750, 1.5, 0.192, 0.43, 0.047] },
+  mud: { thump: [72, 0.099, 0.5], grain: ['lowpass', 830, 0.55, 0.14, 0.62], tail: ['bandpass', 475, 3.2, 0.156, 0.82, 0.041] },
+  water: { thump: [92, 0.081, 0.42], grain: ['bandpass', 620, 1.3, 0.239, 0.89], tail: ['bandpass', 3150, 1.61, 0.29, 0.42, 0.034] },
 }
 
 /** Overall loudness of a step before the caller's level: quiet beside an engine, clear on foot. */
@@ -48,6 +50,8 @@ export function synthFootstep(context: BaseAudioContext, output: AudioNode, step
   const voice = FOOT_VOICES[step.surface] ?? FOOT_VOICES.rock
   const s = Math.min(1, Math.max(0, Number.isFinite(step.strength) ? step.strength : 0))
   let seed = ((step.seed ?? 1) * 2654435761) >>> 0
+  // Mix the high bits down first: without it, steps 1, 2, 3 climbed steadily in pitch.
+  seed ^= seed >>> 16
   const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296 }
   const now = context.currentTime, tune = 0.9 + 0.2 * random(), long = 0.85 + 0.3 * random()
   const master = context.createGain()
@@ -65,11 +69,16 @@ export function synthFootstep(context: BaseAudioContext, output: AudioNode, step
   osc.connect(body).connect(master); osc.start(now); osc.stop(now + decay * long + 0.02)
   nodes.push(osc, body); sources.push(osc); end = now + decay * long + 0.02; last = osc
 
-  const burst = (type: BiquadFilterType, at: number, freq: number, q: number, seconds: number, gain: number) => {
+  /** `attack` seconds to full; `sweep` moves the filter to that multiple of its frequency over `sweepS` seconds. */
+  const burst = (type: BiquadFilterType, at: number, freq: number, q: number, seconds: number, gain: number, attack = 0.004, sweep = 1, sweepS = 0) => {
     const source = context.createBufferSource(), filter = context.createBiquadFilter(), env = context.createGain()
     source.buffer = whiteNoise(context); source.loop = true
     filter.type = type; filter.Q.value = q; filter.frequency.value = clampAudioHz(context, freq * tune, 1)
-    env.gain.setValueAtTime(0, at); env.gain.linearRampToValueAtTime(Math.max(1e-4, gain * (0.6 + 0.4 * s)), at + 0.004)
+    if (sweep !== 1 && sweepS > 0) {
+      filter.frequency.setValueAtTime(filter.frequency.value, at)
+      filter.frequency.exponentialRampToValueAtTime(clampAudioHz(context, freq * tune * sweep, 1), at + sweepS)
+    }
+    env.gain.setValueAtTime(0, at); env.gain.linearRampToValueAtTime(Math.max(1e-4, gain * (0.6 + 0.4 * s)), at + attack)
     env.gain.exponentialRampToValueAtTime(0.0001, at + seconds * long)
     source.connect(filter).connect(env).connect(master)
     const stopAt = at + seconds * long + 0.02
@@ -78,8 +87,13 @@ export function synthFootstep(context: BaseAudioContext, output: AudioNode, step
     if (stopAt >= end) { end = stopAt; last = source }
   }
   const [type, freq, q, seconds, gain] = voice.grain
-  burst(type, now, freq, q, seconds, gain)
-  if (voice.tail) { const [t, f, tq, sec, g, delay] = voice.tail; burst(t, now + delay, f, tq, sec, g) }
+  // Water spreads as it splashes: its two bands move apart. Mud lets go with a slight upward pull.
+  const wet = step.surface === 'water', mud = step.surface === 'mud'
+  burst(type, now, freq, q, seconds, gain, 0.004, wet ? 1.83 : 1, wet ? 0.052 : 0)
+  if (voice.tail) {
+    const [t, f, tq, sec, g, delay] = voice.tail
+    burst(t, now + delay * long, f, tq, sec, g, wet ? 0.015 : 0.008, wet ? 0.36 : mud ? 1.7 : 1, wet ? 0.052 : mud ? 0.036 : 0)
+  }
 
   let done = false
   const finish = () => {
