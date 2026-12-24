@@ -156,7 +156,7 @@
   mix-blend-mode: screen;
 }
 
-.planet-card .pc-head { position: relative; display: grid; gap: 2px; margin: 0 0 9px; }
+.planet-card .pc-head { position: relative; display: grid; gap: 5px; margin: 0 0 9px; }
 /* A biome heading (biome-glyphs.css) sets the size once for its icon and its name. */
 .planet-card .biome-heading { display: flex; gap: .42em; font-size: 19px; }
 .planet-card .pc-name { font-size: 19px; font-weight: 600; letter-spacing: .01em; line-height: 1.15; color: #fff; }
