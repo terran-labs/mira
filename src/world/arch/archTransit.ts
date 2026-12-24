@@ -5,8 +5,9 @@
  * is held (nothing moves it, and nothing about it is reset: its toggles, modes and Zorb stay as
  * they are), the room and the world change by the same path a change of public world takes, and
  * when the far world's ground and its arch exist, and all it takes to draw them (holdPipelines.ts),
- * the vehicle is put at the far arch with the motion it brought, the camera snaps and the player
- * has control again. There is no tunnel and no effect: the far view fills the screen as the
+ * the vehicle has the motion it brought back and the player has control again. The vehicle and its
+ * camera are moved by one turn (`onCarry`), and the camera stands with the vehicle while it is held,
+ * so neither moves on screen. There is no tunnel and no effect: the far view fills the screen as the
  * vehicle passes the frame, and the time the vehicle is held is the whole cost, recorded in
  * `lastHold` with its parts.
  *
@@ -53,6 +54,8 @@ export interface TransitBody {
   rotation(): QuatLike
   linvel(): Vec3Like
   angvel(): Vec3Like
+  setLinvel(v: Vec3Like, wake: boolean): void
+  setAngvel(v: Vec3Like, wake: boolean): void
   bodyType(): number
   setBodyType(type: number, wake: boolean): void
   isValid?(): boolean
@@ -62,7 +65,8 @@ export interface TransitBody {
 export interface TransitVehicle {
   readonly body: TransitBody
   readonly bottomOffset?: number
-  teleportPose(position: THREE.Vector3, rotation: THREE.Quaternion, linvel: THREE.Vector3, angvel: THREE.Vector3, clearance?: number): void
+  /** Move the body, its velocity and its drawn poses by a rotation and a translation (`Vehicle.carryPose`). */
+  carryPose(turn: THREE.Matrix4): void
 }
 
 /** What the far side offers once its ground is built. */
@@ -110,8 +114,13 @@ export interface ArchTransitHooks {
    * It is only compared with the true arrival for the report: the true site always wins.
    */
   pictureSite?(): PortalPose | null
-  /** The vehicle is out of the far arch: snap the camera behind it. */
-  onArrive?(rotation: THREE.Quaternion, position: THREE.Vector3): void
+  /** The vehicle is held still (true) or let go (false): the camera stands with it, or follows it again. */
+  holdCamera?(on: boolean): void
+  /**
+   * The vehicle has just been moved by `turn`, a rotation and a translation, and stands past `exit`,
+   * the plane it came out of. The camera goes by the same turn, so nothing moves on screen.
+   */
+  onCarry?(turn: THREE.Matrix4, exit: PortalPose): void
   /** A vehicle drove at an arch that could not take it. The arch shows it is shut. */
   onShut?(destination: ArchDestination | null, reason: 'unreachable' | 'refused' | 'no-destination'): void
   /** The body type that holds a vehicle still (RAPIER.RigidBodyType.KinematicPositionBased). */
@@ -175,7 +184,9 @@ const _pos = new THREE.Vector3()
 const _rot = new THREE.Quaternion()
 const _lin = new THREE.Vector3()
 const _ang = new THREE.Vector3()
-const _zero = new THREE.Vector3()
+const _one = new THREE.Vector3(1, 1, 1)
+const _from = new THREE.Matrix4()
+const _turn = new THREE.Matrix4()
 
 const alive = (v: TransitVehicle | undefined): v is TransitVehicle =>
   !!v && (typeof v.body.isValid !== 'function' || v.body.isValid())
@@ -315,6 +326,7 @@ export class ArchTransit {
     if (!begun) { this.shut(destination, 'refused'); return }
     const bodyType = body.bodyType()
     if (bodyType !== this.hooks.heldBodyType) body.setBodyType(this.hooks.heldBodyType, true)
+    this.holdCamera(true)
     let picture: PortalPose | null = null
     try { picture = this.hooks.pictureSite?.() ?? null } catch { /* report only */ }
     this.crossing = { destination, carry, vehicle, bodyType, startedAt: now, prepared, front, swappedAt: 0, swaps: 0, groundAt: 0, drawnAt: 0, roomAt: 0, lookedAt: now, stall: { ms: 0, at: 0 }, claimed: false, picture }
@@ -332,7 +344,8 @@ export class ArchTransit {
     const c = this.crossing
     if (!c) return
     const now = this.hooks.now()
-    if (!alive(c.vehicle)) { this.crossing = null; return }
+    // The vehicle is gone, swapped for another: that one is nobody's to place, and the view is given back.
+    if (!alive(c.vehicle)) { this.cancel(); return }
     const elapsed = now - c.startedAt
     if (now - c.lookedAt > c.stall.ms) c.stall = { ms: now - c.lookedAt, at: c.lookedAt - c.startedAt }
     c.lookedAt = now
@@ -370,21 +383,28 @@ export class ArchTransit {
     let site: ArchArrivalSite | null = null
     try { site = this.hooks.arrivalSite() } catch (error) { console.warn('World arch: no arrival site', error) }
     // Straight on through: in at the front is out at the back, and the reverse.
-    const out = site?.pose ? applyCarry(archExitPose(site.pose, c.front), c.carry, c.vehicle.bottomOffset ?? 0.9, (x, z) => site!.heightAt(x, z)) : null
-    if (!out) {
+    const exit = site?.pose ? archExitPose(site.pose, c.front) : null
+    const out = exit ? applyCarry(exit, c.carry, c.vehicle.bottomOffset ?? 0.9, (x, z) => site!.heightAt(x, z)) : null
+    if (!exit || !out) {
       if (moving) {
         this.unhold(c)
         try { this.hooks.seatAtPad(c.vehicle) } catch (error) { console.warn('World arch: pad seat failed', error) }
       }
       return false
     }
-    _pos.set(out.pos.x, out.pos.y, out.pos.z)
-    _rot.set(out.rot.x, out.rot.y, out.rot.z, out.rot.w)
-    if (!moving) {
-      c.vehicle.teleportPose(_pos, _rot, _zero, _zero, 0)
-      return true
-    }
-    this.unhold(c)
+    // The turn from where it stands to there. The second time, when it is let go, that is no move at all.
+    const body = c.vehicle.body, at = body.translation(), facing = body.rotation()
+    _from.compose(_pos.set(at.x, at.y, at.z), _rot.set(facing.x, facing.y, facing.z, facing.w).normalize(), _one).invert()
+    _turn.compose(_pos.set(out.pos.x, out.pos.y, out.pos.z), _rot.set(out.rot.x, out.rot.y, out.rot.z, out.rot.w), _one).multiply(_from)
+    if (moving) this.unhold(c)
+    // `carryPose` turns the velocities with the rest, so they are handed to it from before the turn.
+    _rot.setFromRotationMatrix(_turn).invert()
+    if (moving) { _lin.set(out.linvel.x, out.linvel.y, out.linvel.z); _ang.set(out.angvel.x, out.angvel.y, out.angvel.z) } else { _lin.set(0, 0, 0); _ang.set(0, 0, 0) }
+    body.setLinvel(_lin.applyQuaternion(_rot), true)
+    body.setAngvel(_ang.applyQuaternion(_rot), true)
+    c.vehicle.carryPose(_turn)
+    try { this.hooks.onCarry?.(_turn, exit) } catch (error) { console.warn('World arch: the camera was not carried', error) }
+    if (!moving) return true
     const truth = site?.pose
     if (c.picture && truth) {
       const dot = Math.max(-1, Math.min(1, c.picture.n[0] * truth.n[0] + c.picture.n[1] * truth.n[1] + c.picture.n[2] * truth.n[2]))
@@ -394,15 +414,15 @@ export class ArchTransit {
         turn: Math.acos(dot) * 180 / Math.PI,
       }
     }
-    _lin.set(out.linvel.x, out.linvel.y, out.linvel.z)
-    _ang.set(out.angvel.x, out.angvel.y, out.angvel.z)
-    // `applyCarry` has set its height, over the deck and the ground both: it is only kept out of the ground.
-    c.vehicle.teleportPose(_pos, _rot, _lin, _ang, 0)
-    try { this.hooks.onArrive?.(_rot, _pos) } catch (error) { console.warn('World arch: camera snap failed', error) }
     return true
   }
 
+  private holdCamera(on: boolean): void {
+    try { this.hooks.holdCamera?.(on) } catch (error) { console.warn('World arch: the camera was not held', error) }
+  }
+
   private unhold(c: Crossing): void {
+    this.holdCamera(false)
     if (!alive(c.vehicle)) return
     if (c.vehicle.body.bodyType() !== c.bodyType) c.vehicle.body.setBodyType(c.bodyType, true)
   }
