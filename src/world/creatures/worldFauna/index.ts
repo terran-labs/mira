@@ -5,7 +5,8 @@ import { retire } from '../../../core/retire'
 import { worldSeed } from '../../../../shared/params'
 import { markStaticCurveTree } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
-import { currentHour, dayNow } from '../../sky/dayCycle'
+import { dayNow } from '../../sky/dayCycle'
+import { hourWhere } from '../../sky/hourWhere'
 import { planCreatures, type CreatureMember, type CreaturePlan } from '../plan'
 import { creaturePose, creatureStanding, newCreaturePose, type CreatureGround, type CreaturePose } from '../pose'
 import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitPlay, visitPose, type CreatureVisit } from '../visit'
@@ -31,7 +32,6 @@ import { hasAlpineFaunaHabitat, hasGlacialBasin, usesGlacialBasinPasses } from '
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { CREATURE_SOUND_HOOVES, CREATURE_SOUND_LOON, LOON_SLOT_SECONDS, emitCreatureSound, loonCalls } from '../../creatureSounds'
-import { localHourOr } from '../../sky/localHour'
 import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import { joint, materials, randomStream, scenery, type Ground } from './sculpt'
 import { FaunaBatch } from './batch'
@@ -947,12 +947,12 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         shown = room
       }
       else shown += dt*(1+Math.max(-.5,Math.min(.5,(room-shown-dt)*.5)))
-      // The loon wails now and then at dusk and dawn, from its home water. The first slot seen
-      // is skipped, so arriving at the lake never sets one off.
+      // The loon wails now and then at dusk and dawn, from its home water, by the sun over that water (not over the
+      // camera, #863). The first slot seen is skipped, so arriving at the lake never sets one off.
       if (freshwater.loonHome) {
         const slot = Math.floor(shown / LOON_SLOT_SECONDS)
         if (slot !== loonSlot) {
-          if (Number.isFinite(loonSlot) && loonCalls(slot, seed, localHourOr(currentHour(shown)))) {
+          if (Number.isFinite(loonSlot) && loonCalls(slot, seed, hourWhere(freshwater.loonHome.x, wrapSize, shown))) {
             emitCreatureSound(CREATURE_SOUND_LOON, freshwater.loonHome.x, lakeWaterY, freshwater.loonHome.z)
           }
           loonSlot = slot
@@ -1005,7 +1005,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     let planning = false
     const stepHerd = (of: Herd) => { for (const [index,deer] of of.animals.entries()) {
       const { member, root, pose, phase } = deer
-      const { plan, key, group } = of
+      const { plan, key, group } = of, unseen = of === goatHerd && index >= goatsDrawn.value
       creaturePose(plan,group,index,shown,land,pose)
       if (!frozen) followCreatureTrip(plan,key,group,index,shown,deer)
       // The fawn is the curious one: it walks over to a person who has waited quietly nearby,
@@ -1014,10 +1014,10 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       if (deer.trip) {
         visiting = visitPose(plan.groups[group],deer.trip,shown,land,pose)
         // Hooves as it steps off, once per trip, and not for a trip joined part way through. A goat that only
-        // stands still for a vehicle takes no step.
+        // stands still for a vehicle takes no step, and one the graphics level leaves out is not heard either.
         if (!frozen && deer.trip !== deer.stepped && shown >= deer.trip.start) {
           deer.stepped = deer.trip
-          if (shown < deer.trip.start + 1.5 && deer.trip.out.path.length > .5) emitCreatureSound(CREATURE_SOUND_HOOVES, pose.x, pose.y, pose.z)
+          if (shown < deer.trip.start + 1.5 && deer.trip.out.path.length > .5 && !unseen) emitCreatureSound(CREATURE_SOUND_HOOVES, pose.x, pose.y, pose.z)
         }
         if (!frozen && shown >= deer.trip.end) { deer.tripEnd = deer.trip.end; deer.trip = undefined }
       } else if (!frozen && !deer.pending && index === of.curious && !pose.moving && pose.since > 2 && shown > (deer.settled ?? 0)) {
@@ -1110,7 +1110,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         if (dodging) applyBubbleRide(ride,member,land,pose)
       }
       const distance = dist2W(eye.x, eye.z, pose.x, pose.z) + (eye.y - pose.y) ** 2
-      root.visible = distance < Math.min(of.most,of.range*reach)**2 && !(of === goatHerd && index >= goatsDrawn.value)
+      root.visible = distance < Math.min(of.most,of.range*reach)**2 && !unseen
       // Far enough off, the plain version of the animal is indistinguishable and far cheaper.
       root.userData.level = distance > (of.mid*reach)**2 ? 2 : distance > (of.near*reach)**2 ? 1 : 0
       if (!root.visible) {

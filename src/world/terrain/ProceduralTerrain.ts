@@ -126,8 +126,8 @@ import { MEET_LATER, meetAtVent, meetBand, meetFind, meetRefused, startNear, typ
 import type { MeetRefusal, MeetStart, StartPlace } from '../Terrain'
 import { dayNow } from '../sky/dayCycle'
 import { hasGlacialBasin } from './worldTraits'
-import { TREE_STRIDE, forestOccupancy, plannedTrees } from './forest'
-import { SceneryOccupancy } from './sceneryOccupancy'
+import { TREE_STRIDE, plannedTrees } from './forest'
+import { openGround } from './openGround'
 import { Volcanics } from './volcanics'
 import { activeVehicles } from '../../vehicles/Vehicle'
 import { groundColour } from '../../vehicles/effects/groundTone'
@@ -337,12 +337,10 @@ export class ProceduralTerrain implements Terrain {
       this.fauna = undefined
       return
     }
-    const forest = forestOccupancy(data)
-    const solid = new SceneryOccupancy(data.size)
-    for (let i = 0; i < rocks.length; i += 3) solid.register({ x: rocks[i], z: rocks[i + 2], radius: rocks[i + 1], clearance: 0, category: 'rock' })
+    const open = openGround(data, [this.marsRocks, this.outcroppings, this.lakeFloor])
     // Every place the animals ask about while they plan is noted, however they ask it.
     const ground = new NotingSampler(data)
-    const clear = (x: number, z: number, r: number) => { ground.note(x, z); return !forest.overlaps(x, z, r) && !solid.overlaps(x, z, r) }
+    const clear = (x: number, z: number, r: number) => { ground.note(x, z); return open(x, z, r) }
     this.faunaClear = clear
     this.fauna = createCast({
       data,

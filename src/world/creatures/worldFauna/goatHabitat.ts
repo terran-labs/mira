@@ -90,6 +90,8 @@ const BENCH_SPACING = 1.4
 export const GOAT_LOWEST = .2
 /** The widest a band's home is, metres from its middle. */
 const GOAT_HOME_MAX = 44
+/** The furthest from one stop to the next, metres: on two benches as far as their home is wide, or the way between would be too long to use. */
+const REACH = 26
 /** The shortest round worth living on, metres. On less than this a goat only shuffles about. */
 const LEAST_ROUND = 28
 /** How near both ends of a way between two benches must be for a band to live on the pair, metres. */
@@ -295,7 +297,7 @@ export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: Goa
       home,
       stops: 6, drinks: false, activities: ON_ROCK,
       linger: [7 * tuning.linger, 17 * tuning.linger],
-      cell: .75, reach: 26, maxSlope: GOAT_MAX_SLOPE, stands: PERCH_SLOPE, sparse: 1.6, contour: 2.2, hurry: clamp01(tuning.scurry),
+      cell: .75, reach: spot.two ? GOAT_HOME_MAX : REACH, maxSlope: GOAT_MAX_SLOPE, stands: PERCH_SLOPE, sparse: 1.6, contour: 2.2, hurry: clamp01(tuning.scurry),
     }
     const near = worldAt(home, ledges)
     // One draw of stops may strand somebody where the next would not. A home made for them is worth another two.
