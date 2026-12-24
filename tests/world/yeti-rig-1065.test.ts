@@ -37,7 +37,7 @@ describe('Yeti skin', () => {
       expect(batch.triangles[2]).toBeLessThanOrEqual(1300)
       let attached = 0
       for (const { geometry, skeleton } of meshes) {
-        const { skinIndex, skinWeight, position } = geometry.attributes
+        const { skinIndex, skinWeight, position, color, uv, normal } = geometry.attributes
         const shared = new Set<THREE.Object3D>()
         const index = geometry.index!
         for (let k = 0; k < index.count; k++) {
@@ -46,6 +46,8 @@ describe('Yeti skin', () => {
         if (position.count > 65535) expect(index.array).toBeInstanceOf(Uint32Array)
         for (let i = 0; i < position.count; i++) {
           if (!Number.isFinite(position.getX(i) + position.getY(i) + position.getZ(i))) throw Error('Broken surface')
+          if (!Number.isFinite(color.getX(i) + color.getY(i) + color.getZ(i)
+              + uv.getX(i) + uv.getY(i) + normal.getX(i) + normal.getY(i) + normal.getZ(i))) throw Error('Broken coat shading')
           let sum = 0
           for (let j = 0; j < 4; j++) {
             const w = skinWeight.getComponent(i, j), bone = skeleton.bones[skinIndex.getComponent(i, j)]
