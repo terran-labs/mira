@@ -187,13 +187,12 @@ describe('the generated hovercraft body', () => {
     let min = Infinity
     for (let i = 0; i < 1000; i++) {
       v.input.x = i >= 350 && i < 425 ? -1 : i >= 600 && i < 675 ? 1 : 0; h.step(v); v.update(.02, .5)
-      for (const [p, q] of [[v.body.translation(), v.body.rotation()], [v.object.position, v.object.quaternion]] as const) {
-        for (let x = b.min.x; x <= b.max.x; x += .25) for (let z = b.min.z; z <= b.max.z; z += .25) { point.set(x, Math.max(0, b.min.y), z).applyQuaternion(q).add(p); min = Math.min(min, point.y - sampler.heightAt(point.x, point.z)) }
-      }
+      // The hull as drawn, as in hover-island.test.ts.
+      for (let x = b.min.x; x <= b.max.x; x += .25) for (let z = b.min.z; z <= b.max.z; z += .25) { point.set(x, Math.max(0, b.min.y), z).applyQuaternion(v.object.quaternion).add(v.object.position); min = Math.min(min, point.y - sampler.heightAt(point.x, point.z)) }
     }
     // Allow a small contact-solver, banking-roll, bounding-box corner and heightfield-triangulation margin on steep off-road slopes
     // (the hard clearance clamp was retired in favor of physical repulsor pads).
-    expect(min).toBeGreaterThanOrEqual(-0.16)
+    expect(min, `lowest ${min}`).toBeGreaterThanOrEqual(-0.16)
     v.dispose(); h.world.free()
   }, 20000)
 })

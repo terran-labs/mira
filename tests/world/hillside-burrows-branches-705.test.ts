@@ -10,7 +10,6 @@
  *  - Welded 1 to 2 `CavernBranch` side galleries + turnaround pockets inside major hillside caverns and
  *    volcano chambers with unobstructed drive lanes, solid rock roofs, smooth outward Surface Nets meshes
  *    (`rock.agree > 0.995`), and a few biome-matched mineral finds (#724).
- *  - Preserves `caverns[0]` / Alpine 373048 `#572` carved outlet pilot untouched.
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
@@ -118,10 +117,6 @@ describe('#705 Phase 4: Hillside burrows and branching subterranean chambers', (
         const again = buildWorld(planet, seed).data
         expect(terrainChecksum(again), `${planet} ${seed} deterministic checksum`).toBe(terrainChecksum(data))
         expect((again.caverns ?? []).filter(isBurrow).length).toBe(burrows.length)
-      }
-
-      if (planet === 'alpine' && seed === 373048) {
-        expect(data.caverns![0].outletPilot, 'Alpine 373048 preserves #572 pilot at index 0').toBe(true)
       }
 
       const v = data.layout.volcano

@@ -19,7 +19,7 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { sharedTerrain } from '../world/sharedTerrain'
-import { lavaSurfaceAt } from '../../src/world/terrain/lava'
+import { lavaSurfaceAt, riverHalfAt } from '../../src/world/terrain/lava'
 import { drapedRivers, receivingWater, riverPieces } from '../../src/world/water/falls'
 import { buildRiverSurface, buildStillSurface } from '../../src/world/water/surface'
 import { waterlinePlane } from '../../src/world/water/waterline'
@@ -200,7 +200,9 @@ describe('physics is the water that is drawn, wherever it is sampled', () => {
         const a = r.points[i], c = r.points[i + 1], prev = r.points[Math.max(0, i - 1)]
         const l = Math.hypot(c.x - a.x, c.z - a.z) || 1, nx = -(c.z - a.z) / l, nz = (c.x - a.x) / l
         const drop = Math.max(Math.abs(a.y - c.y), Math.abs(prev.y - a.y))
-        for (const f of [0, -0.45, 0.45]) points.push([a.x + nx * r.width * f, a.z + nz * r.width * f, f === 0 ? 0.15 : Math.max(0.15, drop * 0.15)])
+        // A stream is narrow at its spring and widens on its way down (#819).
+        const half = riverHalfAt(r, a.x, a.z)
+        for (const f of [0, -0.9, 0.9]) points.push([a.x + nx * half * f, a.z + nz * half * f, f === 0 ? 0.15 : Math.max(0.15, drop * 0.15)])
       }
       for (const b of stillBodies) for (let k = 0; k < 12; k++) points.push([b.x + Math.cos(k) * b.radius * 0.6, b.z + Math.sin(k) * b.radius * 0.6, 0.15])
       let compared = 0, agree = 0
