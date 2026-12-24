@@ -4,21 +4,24 @@
  *
  * Bugs caught: the Hill sending a player in lava back to their pad; the hovercraft's hull
  * guard shooting a sunk craft 59 m up to the surface; a resume refusing a pose in liquid; a
- * same-world rebuild sending the player to a spawn pad; a bot's self-recovery hop moving a
- * vehicle a person drives.
+ * same-world rebuild sending the player to a spawn pad; a reload sending them there because the
+ * ground has risen over the spot where they parked; a bot's self-recovery hop moving a vehicle a
+ * person drives.
  */
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { initPhysics } from '../../src/core/physics'
 import { Input } from '../../src/core/Input'
 import type { Game } from '../../src/core/Game'
-import { params } from '../../shared/params'
+import { params, worldSeed } from '../../shared/params'
 import { createVehicle, VEHICLE_KINDS, type VehicleKind } from '../../src/vehicles'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { LocalRescue } from '../../src/modes/Koth'
 import { BoundsGuard } from '../../src/modes/Tag'
 import { BotBrain } from '../../src/bots/BotBrain'
 import { reseatPosition } from '../../src/core/worldEntry'
+import { onRescue, type RescueCause } from '../../src/core/rescueLog'
+import { ResumeSession, type ResumeSnapshot } from '../../src/core/resume'
 import { harness } from './harness'
 import { jetLiquidFloat } from '../../shared/jetLiquidParams'
 import { seaLeadShelf } from '../../shared/seaLeadParams'
@@ -273,5 +276,47 @@ describe('every vehicle leaves an open lead in sea ice under its own power (#892
     h.step(v, 100)
     const after = v.body.translation()
     expect(Math.hypot(after.x - before.x, after.y - before.y, after.z - before.z)).toBeLessThan(0.02)
+  })
+})
+
+describe('a reload whose ground has risen over the saved spot (#968)', () => {
+  // The harness floor is the new ground, at 0. Each vehicle was saved lying on its side and moving,
+  // on ground that then lay well below it.
+  afterEach(() => { vi.unstubAllGlobals() })
+  for (const liquid of [false, true]) it.each(KINDS)(`%s resumes at the same spot, upright on ${liquid ? 'the liquid now over it' : 'the new surface'}`, (kind) => {
+    vi.stubGlobal('window', new EventTarget()); vi.stubGlobal('document', new EventTarget())
+    const h = harness(), level = liquid ? SURFACE : 0
+    if (liquid) { h.terrain.liquidHeightAt = () => SURFACE; h.terrain.liquidKindAt = () => 'water' }
+    const v = createVehicle(h.game, h.terrain, kind, new THREE.Vector3(0, 2, 0))
+    v.isLocal = true
+    // No pad: from here on, asking for one is the bug.
+    const pad = vi.fn(() => ({ position: new THREE.Vector3(0, 2, 0), heading: 0 }))
+    h.terrain.spawnPoint = pad; h.terrain.materializationPoint = pad
+    const facing = 0.7
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), facing)
+      .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2))
+    const saved: ResumeSnapshot = {
+      version: 1, savedAt: Date.now(), room: 'lobby', seed: worldSeed.value, wasHost: true, world: {}, kind,
+      colors: { body: '#123456', accent: '#abcdef' }, p: [120, -15, -40], q: [q.x, q.y, q.z, q.w], v: [8, 0, 3], w: [0, 1, 0],
+      wingsOpen: false, special: false, cameraMode: 0, timeOfDay: 10,
+    }
+    const session = new ResumeSession({ game: h.game as unknown as Game, terrain: h.terrain, player: v, room: 'lobby', saved, storage: { setItem: () => {} }, toast: () => {} })
+    const rescues: RescueCause[] = [], off = onRescue(cause => rescues.push(cause))
+    try {
+      expect(session.restoreOnEntry(true)).toBe(true)
+      const at = v.body.translation(), up = () => { const r = v.body.rotation(); return 1 - 2 * (r.x * r.x + r.z * r.z) }
+      expect([at.x, at.z]).toEqual([120, -40])
+      expect(at.y - v.restHeight()).toBeCloseTo(level, 3)
+      expect(up()).toBeCloseTo(1, 5)
+      const bounds = new BoundsGuard(v, h.terrain), writes = watchWrites(v)
+      for (let i = 0; i < 150; i++) { h.step(v); bounds.postPhysics() }
+      expect(writes).toEqual([])
+      expect(rescues).toEqual([])
+      expect(pad).not.toHaveBeenCalled()
+      const after = v.body.translation()
+      expect(Math.hypot(after.x - 120, after.z + 40), 'still where it was parked').toBeLessThan(2)
+      expect(up()).toBeGreaterThan(0.9)
+      if (!liquid) expect(v.contactHeight(), 'on the surface').toBeGreaterThan(-0.5)
+    } finally { off(); session.dispose() }
   })
 })

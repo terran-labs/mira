@@ -1,0 +1,104 @@
+import { Bone, Group, MathUtils, Object3D, Skeleton, Vector3 } from 'three/webgpu'
+import { Chain } from '../chain'
+import { followGaze } from '../gaze'
+
+const { sin, cos, PI } = Math
+const V = Vector3
+export const SIDES = [-1, 1] as const
+
+/** Rest centres in the gardener's frame. The shoulder grows out sideways before
+ * the sleeve drops. The hand has its own joint inside the cuff. */
+export function sleeve(side: number) {
+  return [
+    [.4, .51], [.59, .38], [.665, .10], [.69, -.22], [.69, -.55],
+    [.665, -.89], [.63, -1.20], [.61, -1.39], [.6, -1.55],
+  ].map(([x, y]) => new V(x * side, y, 0))
+}
+
+export interface Task {
+  /** Centre of the crown of the cap, relative to the hem in the gardener's frame. */
+  cap: Vector3
+  tending: number
+  look: number
+  turn: number
+}
+
+export function createRig(seed: number) {
+  const root = new Group(), bones: Bone[] = []
+  function bone(parent: Object3D, name: string, at = new V()) {
+    const joint = new Bone()
+    joint.name = name
+    joint.position.copy(at)
+    bones.push(joint)
+    parent.add(joint)
+    return joint
+  }
+  const hem = bone(root, 'Hem')
+  const face = bone(hem, 'Hood', new V(0, .32, 0))
+  const pod = bone(face, 'Husk', new V(0, .46, 0))
+  const crown = bone(pod, 'Crown', new V(0, .59, 0))
+  const eyes = SIDES.map(s => bone(face, s > 0 ? 'Eye' : 'Far eye', new V(.213 * s, .154, .411)))
+  const arms = SIDES.map(side => {
+    const points = sleeve(side)
+    let parent = hem
+    const run = points.slice(0, -1).map((p, i) => {
+      parent = bone(parent, (side > 0 ? 'Right ' : 'Left ') + (i === 7 ? 'hand' : 'sleeve ' + i),
+        i ? p.clone().sub(points[i - 1]) : p)
+      return parent
+    })
+    const tip = new Object3D()
+    tip.position.subVectors(points[8], points[7])
+    parent.add(tip)
+    const chain = new Chain(run, tip, [.61, .78, .82, .86, .86, .9, .92, .52], [.16, .18, .18, .15, .13, .1, .07, .03])
+    return { run, side, chain, tip }
+  })
+  root.updateMatrixWorld(true)
+  const skeleton = new Skeleton(bones)
+  const phase = ((Math.imul(seed, 73856093) >>> 0) / 4294967296) * 2 * PI
+  const reach = new V()
+  const gaze = followGaze(undefined, 0, .55, 0)
+
+  // Replay the short turn from its start. A jump in the stand's clock has
+  // exactly the same effect as watching that moment arrive in real time.
+  function pose(t: number, task: Task) {
+    const { tending, cap } = task
+    const time = t * (.63 + .04 * cos(phase)) + phase
+    const breathe = sin(time)
+    const bow = .065 + tending * .24
+    gaze.eyes = gaze.head = gaze.neck = gaze.chest = 0
+    followGaze(gaze, task.look, .57, task.turn)
+    face.rotation.set(bow + .022 * sin(time), gaze.head * .59, .025 * sin(time * .6))
+    pod.rotation.set(-bow * .32 + .033 * sin(time - .65), gaze.neck * .24, .021 * sin(time - .8))
+    pod.scale.set(1 + breathe * .032, 1 - breathe * .018, 1 + breathe * .032)
+    crown.rotation.set(-.08 + .05 * sin(time - 1.2), gaze.chest * .15, .06 * cos(time - 1.4))
+    crown.scale.set(1 + .13 * sin(time - .85), 1 + .04 * breathe, 1 + .13 * sin(time - .85))
+    const blink = MathUtils.smoothstep(cos(t * .79 + phase), .994, 1)
+    eyes.forEach((eye, i) => {
+      eye.rotation.set(.11 + .26 * tending, SIDES[i] * .32 + gaze.eyes * .36, 0)
+      eye.scale.y = 1 - .94 * blink
+    })
+    for (const { chain, side, run } of arms) {
+      // The last joint slides out of the sleeve only as the fingers unfold.
+      run[7].position.y = -.19 + .13 * (1 - tending)
+      chain.trail(time + side, .26, (a, e) => {
+        e.x = -.17 + .18 * sin(a)
+        e.z = side * (-.21 + .12 * cos(a * .71))
+        e.y = .1 * sin(a + side)
+      })
+      if (tending > 0) {
+        const brush = side > 0 ? .105 * sin(time * 1.64) : .024 * cos(time)
+        reach.copy(cap)
+        reach.x += side * .195 + brush
+        reach.z += side * .075
+        reach.y += .008 + (side > 0 ? .07 * (.5 + .5 * cos(time * 1.64)) : 0)
+        reach.lerp(chain.end, 1 - tending)
+        chain.reach(reach)
+      }
+    }
+    const swell = (.5 + .5 * breathe) * (.5 + .5 * sin(.47 * time + phase))
+    return .46 + .28 * swell * swell + .24 * tending
+  }
+  return { root, skeleton, hem, face, pod, crown, eyes, arms, pose }
+}
+
+export type WaftRig = ReturnType<typeof createRig>

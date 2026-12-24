@@ -225,7 +225,10 @@ export interface Terrain {
    * instead of in one frame. Only for while the world is covered; see `whenReady`.
    */
   staged?: boolean
-  /** False while a staged rebuild is still in progress. */
+  /**
+   * False from the moment a new world's rebuild is queued until it has finished. A place judged
+   * or taken before then belongs to the ground about to be replaced (#968).
+   */
   readonly ready?: boolean
   /** Resolves when the current staged rebuild (if any) has finished. */
   whenReady?(): Promise<void>
