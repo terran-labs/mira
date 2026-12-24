@@ -14,7 +14,7 @@ import { lightTwilightReadability, skyFillSaturation } from '../../shared/previe
 import { horizonSky } from './sky/horizonSky'
 import { localSolarHour } from './sky/localHour'
 import * as THREE from 'three/webgpu'
-import { Fn, If, Loop, array, clamp, floor, ivec2, step, textureLoad, vec4, cameraPosition, context, cos, dot, float, interleavedGradientNoise, max, min, mix, normalWorld, normalize, positionWorld, pow, reference, renderGroup, screenCoordinate, sin, smoothstep as smoothstepNode, texture, uniform, vec2, vec3, wgslFn } from 'three/tsl'
+import { Fn, If, Loop, array, clamp, floor, ivec2, step, textureLoad, vec4, cameraPosition, cameraViewMatrix, context, cos, dot, float, interleavedGradientNoise, max, min, mix, normalViewGeometry, normalWorld, normalize, positionWorld, pow, reference, renderGroup, screenCoordinate, sin, smoothstep as smoothstepNode, texture, uniform, vec2, vec3, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../core/shaderF16'
 import { AMBIENT_HEIGHTS, LIGHT_KEYS, brightestSunHeight, keyHeight, limbClearance, skyGradeHeight, starFrame, terminatorLive, terminatorSpread, duskLiftAtSun } from './sky/terminator'
 import { TerminatorSkyLight, TerminatorSunLight, caveFogFloorAt, fogScaleAt, shadowTrust } from './sky/terminatorNodes'
@@ -698,13 +698,24 @@ export function createEnvironment(
     const airLitLocal = mix(float(1), shade, sunUpVal)
     return mix(airLitLocal, float(1), smoothstepNode(float(400), float(1800), distVal))
   }, { sunUpVal: 'float', distVal: 'float', nWorld: 'vec3', sDir: 'vec3', return: 'float' })
-  const airLitAt = (dist: N, normal: N = normalWorld) => airLitHelper(sunUp as N, dist, normal, fogSunDir as N)
+  // Which way a surface faces, for that test. A material whose shading normal carries fine relief
+  // (a bark bump) sets `userData.fogNormal = 'geometry'` and is tested on the normal the relief was
+  // laid over. Past a few tens of metres a pixel spans many grooves, the relief normal points every
+  // way, and a trunk with its back to a low sun took the sun-ward glow on the share that happened
+  // to face it: pale grey bark over brown roots (the owner, Arriquis Tropic, #1013). Everything
+  // else keeps its shading normal, which for terrain, water and shader-posed creatures is the only
+  // true facing they have.
+  const fogFacing = Fn((_: unknown[], builder: N) =>
+    builder.material?.userData?.fogNormal === 'geometry'
+      ? (normalViewGeometry as N).transformNormalByInverseViewMatrix(cameraViewMatrix)
+      : normalWorld)() as N
+  const airLitAt = (dist: N, normal: N = fogFacing) => airLitHelper(sunUp as N, dist, normal, fogSunDir as N)
   const airLitFn = () => airLitAt(distCam)
   const side = fogSide as N
-  const evalFogColor = (viewDir: N, dist: N, normal: N = normalWorld) => Fn(() => {
+  const evalFogColor = (viewDir: N, dist: N, normal: N = fogFacing) => Fn(() => {
     const out = side.toVar() as N
     const c = vec2(viewDir.x, viewDir.z).dot(fogSunXZ).toVar() as N
-    // For c <= 0.05, c^fogLobe <= 0.05^4 = 6.25e-6; skip pow() and airLit (normalWorld dot + 2 smoothsteps).
+    // For c <= 0.05, c^fogLobe <= 0.05^4 = 6.25e-6; skip pow() and airLit (facing dot + 2 smoothsteps).
     If(c.greaterThan(0.05), () => {
       const lobeW = float(0).toVar() as N
       // During daytime (low == 0), fogLobe is identically 4: two squarings replace exp2/log2 pow().
@@ -720,7 +731,7 @@ export function createEnvironment(
     })
     return out
   })() as N
-  const evalFogBaseCol = (viewDir: N, dist: N, normal: N = normalWorld) => Fn((_: unknown[], builder: N) => {
+  const evalFogBaseCol = (viewDir: N, dist: N, normal: N = fogFacing) => Fn((_: unknown[], builder: N) => {
     if (useShaderF16(builder)) {
       enableF16(builder)
       return fogBaseColF16({

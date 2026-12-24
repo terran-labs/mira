@@ -59,6 +59,8 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
   if (relief > 0) {
     const barkRelief = bumpMap(texture(atlas, uv()).g, float(relief), normalViewGeometry)
     material.normalNode = attribute('leaf', 'float').greaterThan(0.5).select(normalViewGeometry, barkRelief)
+    // The sun-ward haze is judged on the trunk's own facing, not its relief (Environment.ts, #1013).
+    material.userData.fogNormal = 'geometry'
   } else {
     material.normalNode = normalViewGeometry
   }
