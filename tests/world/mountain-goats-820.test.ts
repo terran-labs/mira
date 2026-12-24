@@ -672,7 +672,7 @@ it('are carried clear in their bubble when a Buggy is driven right at them, and 
       expect(flashes, `${name} at ${speed} m/s, flashes`).toBeLessThanOrEqual(names.length)
       // Over the ground, and up or down it: a ledge is steep on both sides.
       expect(fastest, `${name} at ${speed} m/s does not jump`).toBeLessThan(11)
-      expect(climb, `${name} at ${speed} m/s does not shoot up or down`).toBeLessThan(12)
+      expect(climb, `${name} at ${speed} m/s does not shoot up or down`).toBeLessThan(5)
       // Gone, and the goat comes back down on the ground.
       for (let i = 0; i < 120; i++) drive(buggy.x + .5, buggy.z, 10, 0)
       expect(Math.abs(body.position.y - worlds.get(SEEDS[0])!.ground(body.position.x, body.position.z)), `${name} is down again`).toBeLessThan(.45)
