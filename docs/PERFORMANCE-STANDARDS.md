@@ -154,7 +154,7 @@ Resonant orbits (`lobby.resonantOrbits`, issue #421, 8 December 2026; Trojan sph
 
 Orbital stars (issue #437, 8 December 2026) use the sky dome's existing draw. The shader generates the star colours, the Milky Way and its dust rift without reading a texture. Bright daytime ground skips the starfield. On dark sky pixels, only directions near the galactic plane need the detailed band noise, and only clear views in the band need the finest stars. Bright stars have a narrow halo drawn on the dome; the post bloom pass excludes open sky by depth. Set `sky.orbitalStars` to zero to select the shipped starfield.
 
-The organic Milky Way (`sky.milkyWayLook`, beta preview, issue #510, 9 December 2026; `organicBand` in `src/world/sky/galacticSky.ts`) adds no draw, pass, texture or render target, and its settings are uniforms: switching it or dragging a slider builds nothing, because both bands are in the one sky shader behind a uniform branch. Where the band is drawn (within 30 degrees of the galactic plane, on sky pixels that already run the band) it takes 10 lattice noise lookups in place of the shipped band's 3, plus a few exponentials and smoothsteps. Its frame cost has not been measured. The airless shadow floor (`light.airlessFloor`, same issue) is a few multiplies on the CPU each frame into the hemisphere light's existing colours: no shader change.
+The organic Milky Way (`sky.milkyWayLook`, on by default, issue #510, 9 December 2026; `organicBand` in `src/world/sky/galacticSky.ts`) adds no draw, pass, texture or render target, and its settings are uniforms: switching it or dragging a slider builds nothing, because both bands are in the one sky shader behind a uniform branch. Where the band is drawn (within 30 degrees of the galactic plane, on sky pixels that already run the band) it takes 10 lattice noise lookups in place of the shipped band's 3, plus a few exponentials and smoothsteps. Its frame cost has not been measured. The airless shadow floor (`light.airlessFloor`, same issue) is a few multiplies on the CPU each frame into the hemisphere light's existing colours: no shader change.
 
 The sky material opts out of screen-space ambient occlusion. Otherwise Three r187 binds the occlusion map as a fifth texture in the colour-and-velocity pass, even though sky radiance never uses it. Both the AO and global illumination paths must compile the dome with its four sky maps. Surface materials still use occlusion (`tests/sky/sky-lighting-context.test.ts`).
 
@@ -461,7 +461,7 @@ pass (issues #398 and #399, 6 December 2026).
 
 ## 6. Shaders, materials and assets
 
-The `vehicle.wetBounce` preview uses per-vehicle values on shared materials. Water contact supplies the wet line, and the local terrain palette supplies the reflected ground colour. Neither needs a texture lookup in the vehicle shader. Dry vehicles skip the wetness calculations. Ground bounce can still colour a dry underbody close to the ground. The frame-time delta has not been measured (issue #443, 8 December 2026).
+The `vehicle.wetBounce` setting, on by default, uses per-vehicle values on shared materials. Water contact supplies the wet line, and the local terrain palette supplies the reflected ground colour. Neither needs a texture lookup in the vehicle shader. Dry vehicles skip the wetness calculations. Ground bounce can still colour a dry underbody close to the ground. The frame-time delta has not been measured (issue #443, 8 December 2026).
 
 Showroom shaders have a budget of 15 user-defined fragment input locations across all four shading tiers. Double-sided materials also use `front_facing`, which counts toward the WebGPU limit of 16 on the tested device. An extra varying on the Buggy's stators exceeded that limit at tiers 2 and 3 during the stock desktop probe (8 December 2026, #443).
 
@@ -515,9 +515,10 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
 - **Model files shipping now, under owner review (24 December 2026).** The v26.12.2400 build carries
   nine GLB files, 575.7 KiB in all. This records what ships. It is not a standing rule: on
   24 December 2026 the owner said "It feels wrong to bundle GLBs inside the game" and asked for a
-  proposal. None is in the startup files. The game requests a truck's files when it builds an Omega
-  and the cliff files when an Alpine world needs them (`src/vehicles/omega/stockBase.ts`,
-  `src/world/terrain/heroCliffKitLoad.ts`).
+  proposal. None is in the startup files. The game requests the shared Omega file and one body
+  when it builds an Omega (`src/vehicles/omega/stockBase.ts`). Entry preparation covers the standard
+  body. The Behemoth and Leviathan bodies are fetched and mounted the first time one appears in play,
+  outside that preparation, and what the mount costs is unmeasured (#1025).
 
   | File, before its content hash | Size | Source |
   |---|---:|---|
@@ -531,8 +532,13 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   | `assets/terrain/cliffs/alpine-cliff-face-lod1.glb` | 16.3 KiB | #762 |
   | `assets/terrain/cliffs/alpine-cliff-wing-lod1.glb` | 12.4 KiB | #762 |
 
-  With `vehicles.newTrucks` enabled, guests can select Cyber and Omega and see them in shared rooms,
-  and selecting Rey requires authenticated creator access.
+  The owner approved Omega's five files on 19 December 2026 (#783). The four cliff files ship
+  without a recorded approval of their own, and nothing can request them: Alpine cliffs are generated
+  (#807), and that recipe never loads the kit (`src/world/terrain/TerrainOutcroppings.ts`). With their
+  texture, `alpine-cliff-maps.ktx2`, 617,811 bytes of the build are unreachable. #957 removes them.
+
+  With `vehicles.newTrucks` enabled, guests can select Cyber and Omega and see them in shared rooms.
+  Rey is not open to every player yet.
 - **Everything adjustable is on the parameter registry** (`shared/params.ts`). Owner's
   decision (`AGENTS.md`, how the owner wants things built).
 - **PowerVR Tensor G5 mobile shader and culling rules (13 December 2026, `#445`, `#151`):**
@@ -596,9 +602,9 @@ bundle and a bitmap is a separate request and megabytes on a phone. What the bui
   and `vendor` groups, `maxSize` 480,000 bytes), so the loading bar counts files as they
   finish; the game's own code stays one file because its circular imports ran in the wrong
   order when split.
-- **Few binary assets in ordinary play.** Today's exceptions are the nine model files in section 6
-  and three Alpine texture packs (#762): 1.26 MiB for desktops, 477 KiB for phones, and 504 KiB
-  for the cliff faces. The About images load only after a deliberate About entry.
+- **Few binary assets in ordinary play.** Today's exceptions are Omega's five model files in
+  section 6 and two Alpine texture packs (#762), 1.26 MiB for desktops and 477 KiB for phones. The
+  cliff models and their 504 KiB texture also ship but are never requested (section 6). The About images load only after a deliberate About entry.
 
 No byte or first-frame budget is set beyond these. `tools/startup-profile.mjs` measures where
 the time to the first frame goes (cold runs, empty cache, optional CPU and network throttling):
