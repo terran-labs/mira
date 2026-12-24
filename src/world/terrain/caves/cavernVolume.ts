@@ -28,6 +28,7 @@ import {
 } from './cavernShape'
 import { noise3 } from './field'
 import { solvedRockAt } from './springSolve'
+import { daylightAt, daylightIn, openAt } from './daylight'
 import { createSurfaceNetsStepper, fieldGradient, type NetMesh, type SurfaceNetsStepper } from './surfaceNets'
 import { HOLE_SKIN_LIFT, LATTICE, realHoleOwnSurface, realHoleSkinFor, realHoleZoneFor, terrainNormalAt, terrainSurfaceAt } from './realHoles'
 
@@ -65,6 +66,14 @@ export interface CavernRockMesh {
   mouth: Float32Array
   /** Interior volcanic magma-fissure and ember-wall bounce glow (#705 Phase 3; 0 on cold caverns). */
   glow: Float32Array
+  /**
+   * Solved spring caves only (#819), 0 to 1: how far inside a point stands, from the day to 1.5 m
+   * along the way in. The hill's light and ground are right on every face the day falls on, whatever
+   * rock hangs over it in plan. Present, the ground's material is worn by the whole doorway.
+   */
+  own?: Float32Array
+  /** With `own`: the sky the rock round a point leaves it, on top of the hill's own hollows. */
+  shade?: Float32Array
   indices: Uint32Array
 }
 
@@ -85,7 +94,9 @@ const BREACH_REACH = 7
 /** Meshed skin under a grid cell of the same surface sits this far below it, out of its way. */
 const UNDERLAP = 0.08
 /** Metres in from a solved cave's door where its walls begin to turn from the hill's rock to the cave's, and are all cave. */
-const DOOR_FROM = 0.5, DOOR_TO = 11
+const DOOR_FROM = 0.5, DOOR_DARK = 5.5, DOOR_TO = 13
+/** How much of the hill is left in the rock `day` metres in from daylight (#819): all of it at the lip, and the last of it goes in the dark. */
+const hillLeft = (day: number): number => 1 - 0.8 * smoothstep(DOOR_FROM, DOOR_DARK, day) - 0.2 * smoothstep(DOOR_DARK - 1, DOOR_TO, day)
 
 /**
  * Exact local `#428` cavity AO (`cavity.ts`) over a cavern's uncarved hill patch using a 2D prefix
@@ -410,6 +421,8 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
   let vPos!: Float32Array, vNor!: Float32Array
   let vVol!: Float32Array, vSkin!: Float32Array, vOcc!: Float32Array, vAo!: Float32Array, vFill!: Float32Array, vMouth!: Float32Array, vGlow!: Float32Array
   let under!: Uint8Array, floorVertex!: Uint8Array
+  /** Solved caves only (#819): metres in from daylight by sample, and per vertex how far its own light and ground values replace the heightfield's. */
+  let day: Float32Array | null = null, vOwn: Float32Array | null = null, vShade: Float32Array | null = null
   let vCursor = 0
 
   const gNx = g.nx, gNz = g.nz
@@ -571,6 +584,8 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
     vPos = growF(vPos, 3); vNor = growF(vNor, 3)
     vVol = growF(vVol, 1); vSkin = growF(vSkin, 1); vOcc = growF(vOcc, 1); vAo = growF(vAo, 1)
     vFill = growF(vFill, 1); vMouth = growF(vMouth, 1); vGlow = growF(vGlow, 1); vLift = growF(vLift, 1)
+    if (vOwn) vOwn = growF(vOwn, 1)
+    if (vShade) vShade = growF(vShade, 1).fill(1, count)
     under = growB(under); floorVertex = growB(floorVertex); hillV = growB(hillV); closureV = growB(closureV)
     for (let i = 0; i < added.length; i++) {
       const v = count + i, a = added[i]
@@ -700,6 +715,8 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
         vVol = new Float32Array(count); vSkin = new Float32Array(count); vOcc = new Float32Array(count)
         vAo = new Float32Array(count); vFill = new Float32Array(count); vMouth = new Float32Array(count); vGlow = new Float32Array(count)
         under = new Uint8Array(count)
+        vOwn = c.solved && worldFrame ? new Float32Array(count) : null
+        vShade = vOwn ? new Float32Array(count).fill(1) : null
         floorVertex = new Uint8Array(count)
         if (worldFrame) {
           hillV = new Uint8Array(count); closureV = new Uint8Array(count); vLift = new Float32Array(count)
@@ -708,6 +725,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           edgeKey = new Float64Array(count).fill(-1)
           seated.clear()
         }
+        if (c.solved && worldFrame) day = daylightIn(field, nx, ny, nz, groundCol, y0, vox)
         vCursor = 0
         stage = 3
         if (deadline !== Infinity && performance.now() >= deadline) return null
@@ -794,21 +812,21 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           const ground = fieldGround(s, t, original)
           // Deep underground interior vertices (`ground - y > 4.5`) always have `cavity - hill < 0.4`
           // so `rockField(...).skin` is identically 0; skip full SDF evaluation on ~90% of vertices.
-          let hillSkin: number, below = Infinity
+          let hillSkin: number, below = Infinity, deep = 0
           if (c.solved) {
             // How far under the hill a point is, square to its slope: straight down, a cliff's own face
             // reads as metres deep and takes the cave's stone in patches (#819).
             terrainNormalAt(data, world.x, world.z, nScratch, 0)
             below = Math.abs(ground - y) * nScratch[1]
             hillSkin = smoothstep(0.4, 2.2, solvedRockAt(c.solved, world.x, y, world.z) - below)
+            deep = day ? daylightAt(day, nx, ny, nz, gx, gy, gz) : 0
           } else hillSkin = ground - y > 4.5 ? 0 : rockField(c, s, t, y, ground, sample).skin
           const distIn = c.through && c.exitPortal !== undefined
             ? Math.min(s - c.portal, c.exitPortal - s)
             : s - c.portal
           // The doorway of a solved cave is the hill's own rock, beds and all, and gives way to the
           // cave's stone only in the dark inside: no outline where one stops and the other starts.
-          // Rock the weather has only scuffed is the hill's too, wherever it lies.
-          let skin = c.solved ? Math.max(hillSkin, 1 - smoothstep(DOOR_FROM, DOOR_TO, distIn), 1 - smoothstep(0.6, 3, below)) : hillSkin
+          let skin = c.solved ? Math.max(hillSkin, hillLeft(deep)) : hillSkin
           let onFloor = false, underFloor = false
           const sc = s < -c.apron ? -c.apron : s > endS ? endS : s
           const floorY = floorAt(c, sc)
@@ -825,7 +843,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
                   // On real-hole caverns (#705), keep roofed interior floors cave rock while smoothly
                   // handing sunlit exterior apron floor right at the ground transition over to terrain
                   // shading (capped below 0.999 so floor triangles stay watertight).
-                  skin = c.solved ? 0.95 * Math.max(1 - smoothstep(-2, 4, distIn), 1 - smoothstep(1, 3, below)) : real
+                  skin = c.solved ? 0.95 * hillLeft(deep) : real
                     ? 0.95 * (1 - smoothstep(0.2, 0.85, Math.abs(y - original))) * smoothstep(1.5, -2.5, distIn)
                     : 0
                 }
@@ -925,20 +943,33 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           vVol[v] = isVolcano ? Math.max(rawVol, 0.85 * (1 - skin)) : rawVol
           vSkin[v] = skin
           vAo[v] = aoBefore(world.x, world.z)
+          // The rock round a point keeps the sky off it, in either material alike, fading out with
+          // the cave so the mesh ends in the terrain's own light.
+          let shade = 1
+          if (vOwn && vShade) {
+            const near = 1 - smoothstep(4, 9, planDistance(c, s, t))
+            if (near > 0) shade = 1 - 0.75 * near * (1 - openAt(field, nx, ny, nz, vox, gx, gy, gz, nX, nY, nZ))
+            vAo[v] *= shade
+            vShade[v] = shade
+            vOwn[v] = smoothstep(0, 1.5, deep)
+          }
           // A cavern darkens over its first 16 m past the portal; a shallow shelter over most of its roof,
           // and further, so a 10 m overhang reads as a shadowed recess from across a lake (#762).
           const depth = c.shelter ? smoothstep(-2, Math.max(4, (c.length - c.portal) * 0.6), distIn) : smoothstep(-3, 16, distIn)
           const darkest = c.shelter ? 0.8 : 0.62
           let occ = onFloor ? 1 - darkest * depth : 1 - darkest * depth * (1 - skin)
+          if (c.solved) occ = shade * (1 - 0.35 * smoothstep(0, 18, deep) * (1 - skin))
           // The bounce off the sunlit ground in front of each open mouth is strongest at the threshold, so it
           // is full a couple of metres past either portal (#602, #662), not as slowly as the darkening.
           // From the skin as stored (float32): a skin that reads as 1, the hill's own surface, gets none at
           // all, not a float64 remainder such as 2.4e-8 (#705 phase 4 branches put such skins near a mouth).
           const skin32 = Math.fround(skin)
-          vFill[v] = smoothstep(-3, 2, distIn) * (onFloor ? 1 : 1 - skin32)
+          // In a doorway of the hill's own rock the hill beside it gets none, so it starts past where they part.
+          vFill[v] = c.solved ? 0.45 * smoothstep(DOOR_DARK, DOOR_TO + 3, deep) * (1 - skin32) : smoothstep(-3, 2, distIn) * (onFloor ? 1 : 1 - skin32)
           // Keep mouth-sky tinting focused on the recessed portal throat and inner lip rather
           // than staining the sunlit exterior hillside collar (#644, #662, #705).
-          let mouthVal = smoothstep(-4.5, 0.5, distIn) * (1 - smoothstep(0.15, 0.7, skin32))
+          // A solved cave's walls are the hill's, under the hill's own light: the tint would mark where they start.
+          let mouthVal = c.solved ? 0 : smoothstep(-4.5, 0.5, distIn) * (1 - smoothstep(0.15, 0.7, skin32))
           const skyList = c.skylights
           if (skyList && skyList.length > 0 && skin32 < 0.999) {
             let skyGlow = 0
@@ -998,6 +1029,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             return null
           }
         }
+        day = null
         stage = 4
         if (deadline !== Infinity && performance.now() >= deadline) return null
       }
@@ -1115,6 +1147,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           volcanic: new Float32Array(rockCount), skin: new Float32Array(rockCount), occlusion: new Float32Array(rockCount),
           ao: new Float32Array(rockCount), fill: new Float32Array(rockCount), mouth: new Float32Array(rockCount),
           glow: new Float32Array(rockCount), indices: rockPart.indices,
+          own: vOwn ? new Float32Array(rockCount) : undefined, shade: vShade ? new Float32Array(rockCount) : undefined,
         }
         for (let i = 0; i < rockCount; i++) {
           const v = rockPart.order[i], v3 = v * 3, i3 = i * 3
@@ -1125,6 +1158,8 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           rock.normals[i3 + 1] = vNor[v3 + 1]
           rock.normals[i3 + 2] = vNor[v3 + 2]
           rock.volcanic[i] = vVol[v]; rock.skin[i] = vSkin[v]; rock.occlusion[i] = vOcc[v]; rock.ao[i] = vAo[v]; rock.fill[i] = vFill[v]; rock.mouth[i] = vMouth[v]; rock.glow[i] = vGlow[v]
+          if (rock.own && vOwn) rock.own[i] = vOwn[v]
+          if (rock.shade && vShade) rock.shade[i] = vShade[v]
         }
 
         if (real) {

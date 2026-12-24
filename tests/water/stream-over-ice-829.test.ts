@@ -52,26 +52,32 @@ function bareMouth(stream: THREE.BufferGeometry, lake: THREE.BufferGeometry, ice
 function streamOnLake(volcanics: Volcanics, ground: Ground) {
   const view = volcanics as unknown as View
   const of = (material: THREE.Material) => view.meshes.filter(m => m.mesh.material === material).map(m => m.mesh.geometry)
-  const lakes = new AlpineIceGround(), ice = new AlpineIceGround()
-  for (const g of of(view.seaIce)) { lakes.add(g); ice.add(g) }
-  for (const g of of(view.riverIce)) ice.add(g)
+  // A spring's pool thins away over its stream at the cave's door (#819), so it wears the streams'
+  // ice, and the stream runs on under it. Its edge value says which it is (surface.ts buildPoolSheet).
+  const pool = (g: THREE.BufferGeometry): boolean => g.getAttribute('edge').getX(0) <= -1
+  const pools = of(view.riverIce).filter(pool), running = of(view.riverIce).filter(g => !pool(g))
+  const lakes = new AlpineIceGround(), still = new AlpineIceGround(), ice = new AlpineIceGround()
+  for (const g of of(view.seaIce)) { lakes.add(g); still.add(g); ice.add(g) }
+  for (const g of pools) { still.add(g); ice.add(g) }
+  for (const g of running) ice.add(g)
   let streams = 0, joined = 0, level = 0, buried = 0, bare = 0
-  for (const g of of(view.riverIce)) {
+  for (const g of running) {
     streams++
     const p = g.getAttribute('position'), index = g.getIndex()!
     let meets = false
     for (let i = 0; i < index.count; i += 3) {
       const at = [0, 1, 2].map(k => index.getX(i + k))
       // Under its banks a lake's ice runs on below the ground, where the stream is still ashore.
-      const gaps = at.map(v => {
-        const top = lakes.heightAt(p.getX(v), p.getZ(v))
+      const over = (on: AlpineIceGround) => at.map(v => {
+        const top = on.heightAt(p.getX(v), p.getZ(v))
         return ground.heightAt(p.getX(v), p.getZ(v)) > top ? Infinity : p.getY(v) - top
-      })
-      const inside = gaps.filter(Number.isFinite)
+      }).filter(Number.isFinite)
+      const inside = over(still)
       if (inside.length) meets = true
       // Within 0.3 m the stream belongs to the lake. Higher up it is a fall passing over it.
       if (inside.some(gap => gap > -STREAM_TUCK / 2 && gap <= 0.3)) level++
-      if (inside.length === 3 && inside.every(gap => gap <= 0.3)) buried++
+      const onLake = over(lakes)
+      if (onLake.length === 3 && onLake.every(gap => gap <= 0.3)) buried++
     }
     if (meets) joined++
     for (const lake of of(view.seaIce)) {

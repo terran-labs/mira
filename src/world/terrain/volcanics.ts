@@ -14,7 +14,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { deferTextureDispose } from '../../core/textureLifecycle'
-import { Fn, If, attribute, dot, float, fract, inverseSqrt, mix, positionGeometry, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, dot, float, fract, inverseSqrt, mix, positionGeometry, select, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { fastFractalNoise3, fastNoise3 } from '../../core/shaderF16'
 import { createSoftDepthTexture, particleLightingNodes, softParticleDepthFactor } from '../../fx/softDepth'
 import { worldGravity } from '../../../shared/params'
@@ -44,7 +44,7 @@ import type { HeightSampler } from './sampler'
 import { KIND_VOLCANIC, isLandlocked, worldSeaKind } from './settings'
 import { type RiverDrop, lavaSurfaceAt, riverGrown, riverHalfAt, riverSpeed } from './lava'
 import { type CavernPlacement, isSpringOutlet } from './caves/cavernShape'
-import { springPoolBed } from './caves/springCaves'
+import { springPoolBed, springPoolShare } from './caves/springCaves'
 import { nearCavern } from './caves/cavernLayout'
 import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
 import { hasMountainLakeWater } from './worldTraits'
@@ -169,7 +169,9 @@ function geyserHash(i: number): number {
 /** The pool of a solved spring cave (#819), to its own outline in the rock. */
 function springPoolSheet(cavern: CavernPlacement): THREE.BufferGeometry | null {
   const c = cavern.solved!
-  return buildPoolSheet(c.x, c.z, c.nx, c.nz, c.water, (x, z) => springPoolBed(cavern, x, z))
+  const sheet = buildPoolSheet(c.x, c.z, c.nx, c.nz, c.water, (x, z) => springPoolBed(cavern, x, z), (x, z) => springPoolShare(cavern, x, z))
+  if (sheet) sheet.userData.thins = true
+  return sheet
 }
 
 /** GPU-animated magma & ash geyser plume drawn with two reusable instanced sprite batches. */
@@ -428,7 +430,9 @@ function frozenRiverMaterial(): THREE.MeshStandardNodeMaterial {
   const frost = fastNoise3(vec3(uv().mul(0.73), 9)).mul(0.22).add(1)
   const interior = edge.sub(1.25)
   const span = interior.div(interior.add(uv().x.abs()).max(0.4))
-  ice.opacityNode = smoothstep(0.02, 0.48, depth).mul(smoothstep(0, 0.72, span.mul(frost)))
+  // A spring's pool carries how much of it is left as -1 - share (surface.ts buildPoolSheet).
+  const share = edge.add(1).negate()
+  ice.opacityNode = select(edge.lessThan(-0.5), smoothstep(0, 0.8, share.mul(frost)), smoothstep(0.02, 0.48, depth).mul(smoothstep(0, 0.72, span.mul(frost))))
   return ice
 }
 
@@ -1021,6 +1025,10 @@ export class Volcanics implements System {
     const defer = this.deferInland && !qualityOnly && !(Number.isFinite(iceLine) && !hot)
     // The frozen lakes and pools alone. They are all laid before the first stream.
     const lakeIce = new AlpineIceGround()
+    const thins = (x: number, z: number) => (data.caverns ?? []).some(c => {
+      const s = c.solved
+      return !!s && x >= s.x && z >= s.z && x <= s.x + s.nx - 1 && z <= s.z + s.nz - 1 && springPoolShare(c, x, z) < 1
+    })
     const add = (geometry: THREE.BufferGeometry, material: THREE.Material, worldUv: boolean, spacing = stillSpacing, order = 0) => {
       if (!Number.isFinite(iceLine) || hot) {
         this.addMesh(geometry, material, worldUv, spacing, order, hot)
@@ -1047,7 +1055,7 @@ export class Volcanics implements System {
       }
       let laid = !!ice
       if (ice && worldUv) lakeIce.add(ice)
-      else if (ice) laid = tuckStreamIce(ice, lakeIce, ground, IN_STILL)
+      else if (ice) laid = tuckStreamIce(ice, lakeIce, ground, IN_STILL, thins)
       if (ice && !laid) ice.dispose()
       if (ice && laid) {
         bakeIceShore(ice, worldUv ? this.sampler : undefined)
@@ -1061,7 +1069,7 @@ export class Volcanics implements System {
             .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
             .setFriction(SEA_ICE_FRICTION),
         )
-        this.addMesh(ice, worldUv ? this.seaIce : this.riverIce, false, spacing, 0, hot, collider)
+        this.addMesh(ice, worldUv && !ice.userData.thins ? this.seaIce : this.riverIce, false, spacing, 0, hot, collider)
       }
       if (water) this.addMesh(water, material, worldUv, spacing, order, hot)
       if (geometry !== ice && geometry !== water) geometry.dispose()

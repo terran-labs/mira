@@ -42,7 +42,8 @@ it('declares every uniform it reads, in every material built after the first, in
   const terrain = new T.MeshStandardNodeMaterial()
   const field = new ClipmapField()
   terrain.colorNode = vec3(caveSkyAccess(positionWorld))
-  setTerrainSkyHeight(terrain, field.nodes().nativeHeight)
+  const nodes = field.nodes()
+  setTerrainSkyHeight(terrain, nodes.nativeHeight, nodes.doorway)
   mats.push(['terrain', terrain])
   const lines: string[] = []
   // The lookup adds no uniform buffer of its own to a shader: WebGPU allows 12 a stage, and the

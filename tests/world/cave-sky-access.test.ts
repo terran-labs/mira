@@ -44,26 +44,21 @@ function world(planet: string, seed: number) {
 }
 
 describe('the sky access curve', () => {
-  it('does not darken a coarse exterior terrain triangle below the vault crown (#740)', () => {
-    const roof = 12, crown = 10, floor = 2
+  it('does not darken a coarse exterior terrain triangle that dips below a cave roof (#740)', () => {
+    const roof = 12, floor = 2
     const grid: AccessGrid = {
       x: 0, z: 0, dirX: 1, dirZ: 0, s0: 0, t0: 0, baseY: 0,
       ns: 2, nt: 2, centreX: 0.5, centreZ: 0.5, radius: 1,
       d: new Float32Array([0, 20, 0, 20]),
       roof: new Float32Array(4).fill(roof),
-      terrain: { crown: new Float32Array([0, crown, 0, crown]), passage: new Uint8Array([0, 1, 0, 1]) },
     }
     const x = 1, z = 0.5
     expect(gridDistanceAt(grid, x, roof, z, roof)).toBe(0)
-    expect(gridDistanceAt(grid, x, crown - 1, z, roof)).toBe(0)
-    expect(gridDistanceAt(grid, x, crown - 1, z, (roof + crown) / 2)).toBe(0)
-    expect(gridDistanceAt(grid, x, (roof + crown) / 2, z, (roof + crown) / 2)).toBe(0)
+    // The far triangle dips two metres under the roof, but the ground it stands for does not.
+    expect(gridDistanceAt(grid, x, roof - 2, z, roof)).toBe(0)
+    expect(gridDistanceAt(grid, x, roof - 2, z)).toBeGreaterThan(0)
     expect(gridDistanceAt(grid, x, floor, z, floor)).toBeGreaterThan(0)
-    expect(gridDistanceAt(grid, x, crown, z)).toBeGreaterThan(0)
     expect(gridDistanceAt(grid, 0, floor, z, floor)).toBe(0)
-    expect(gridDistanceAt(grid, 0.5, floor, z, floor)).toBe(0)
-    expect(gridDistanceAt(grid, 0.75, crown - 0.5, z, floor)).toBeGreaterThan(0)
-    expect(gridDistanceAt(grid, 0.5, floor, z)).toBeGreaterThan(0)
   })
 
   it('is exactly 1 at or outside an opening and never rises with depth', () => {

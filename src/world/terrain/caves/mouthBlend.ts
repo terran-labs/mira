@@ -101,18 +101,22 @@ export const mouthEarthColour = (ground: N, blend: N): N => {
  * stone (`steep` 0 on level ground, 1 on a wall). Both materials call this with their own ground
  * colour and the same `blend`, so they return the same colour wherever the stone weight is 1 and
  * differ elsewhere only as their ground colours already do.
+ *
+ * Where the cave is its hill's `own` rock (#819) there is no other stone to turn into: walls keep the
+ * hill's rock and its beds all the way in, and only level ground goes to earth.
  */
-export const mouthSurface = (ground: N, blend: N, steep: N): N => {
-  const earth = mix(ground, mouthEarthColour(ground, blend), blend.x)
-  return mix(earth, mouthStoneColour(blend), blend.y).mul(float(1).sub(blend.z.mul(steep).mul(blend.y).mul(0.6)))
+export const mouthSurface = (ground: N, blend: N, steep: N, own: N): N => {
+  const earth = mix(ground, mouthEarthColour(ground, blend), blend.x.mul(float(1).sub(float(own).mul(steep))))
+  return mix(earth, mouthStoneColour(blend), blend.y.mul(float(1).sub(own))).mul(float(1).sub(blend.z.mul(steep).mul(blend.y).mul(0.6)))
 }
 
 /**
  * The share of the sky a point at a mouth still sees: 1 in the open, easing down from 4 m outside to
  * the threshold as the brow and the cut's walls close over it. It goes on the ambient occlusion, so
- * the sun and its shadows are untouched; deeper in, sky access takes over (skyAccess.ts).
+ * the sun and its shadows are untouched; deeper in, sky access takes over (skyAccess.ts). A cave of its
+ * hill's `own` rock carries the rock round each point in its own occlusion (cavernVolume.ts) instead.
  */
-export const mouthSkyShare = (threshold: N): N => float(1).sub(smoothstep(-4, 1, threshold).mul(0.4))
+export const mouthSkyShare = (threshold: N, own: N): N => float(1).sub(smoothstep(-4, 1, threshold).mul(float(1).sub(own)).mul(0.4))
 
 /** 1 where a cave near the camera gives this point a threshold distance, 0 beyond the field's reach. */
 export const mouthFieldNear = (threshold: N): N => smoothstep(-THRESHOLD_OUTSIDE, -THRESHOLD_OUTSIDE + 2, threshold)

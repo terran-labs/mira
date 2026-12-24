@@ -219,7 +219,7 @@ class Rock {
     const set = (x: number, z: number, lean: number, gap: number) => { const l = Math.sqrt(x * x + z * z); return [x / l, z / l, lean, gap] }
     this.a = set(-inZ + inX * turn, inX + inZ * turn, 0.6 * (one(8) - 0.5), 3.5 + 6 * one(10))
     this.b = set(inX - inZ * skew, inZ + inX * skew, 0.8 * (one(9) - 0.5), 4 + 7 * one(11))
-    this.doorway = 2.8 + 3.6 * one(12)
+    this.doorway = 3.2 + 4 * one(12)
     this.pinch = 0.012 + 0.06 * one(42)
     this.rows = [[21, this.a[3]], [22, this.b[3]]].map(([stream, gap]) => {
       const row = new Float64Array(3 * (2 * ROWS + 1))
@@ -286,6 +286,15 @@ class Rock {
     return Math.max(6, Math.min(HARDEST, Math.round(c * (1 - 0.8 * this.opened) + 9 * this.opened)))
   }
 
+  /**
+   * How far the hill gives way round a mouth here, about 0.3 to 1.6: soft beds and open cracks are
+   * eaten well back, strong beds stand forward as ledges, and what must stay as it is does.
+   */
+  gives(i: number): number {
+    const c = this.strength(i) * (1 - this.opened) + 14 * this.opened
+    return (0.3 + 78 / (c + 60)) * Math.max(0, 1 - this.under[(i % N >> 2) + (Math.floor(i / N) % N >> 2) * ACRES] / 40)
+  }
+
   /** The weather has taken this sample. */
   take(i: number): void { this.known[i] = 1; this.cost[i] = 0 }
 
@@ -305,7 +314,7 @@ class Rock {
     // A thin roof is a dry roof, so the hollow comes out to the day by its door: as far along the
     // beds, and as far up the cracks, as this hill lets go, and further wherever a crack leads.
     if (cover < 3.4) {
-      const wide = this.wide / (0.7 + 1.5 * bed), high = py / (0.8 + 1.6 * crack), deep = px * site.inX + pz * site.inZ
+      const wide = this.wide / (0.7 + 0.9 * bed), high = py / (0.8 + 1.6 * crack), deep = px * site.inX + pz * site.inZ
       const out = Math.sqrt(wide * wide + high * high + deep * deep * 0.3) + 2.6 * noise3(x / 3.6, y / 3.1, z / 3.6, seed + 13)
       c *= 1 + (1 - cover / 3.4) * 7 * (1 - 0.75 * opened) * smoothstep(this.doorway, this.doorway + 2.5, out)
     }
@@ -325,10 +334,10 @@ class Rock {
  */
 function weather(rock: Rock, site: SpringSite, x0: number, y0: number, z0: number, base: number): Float32Array {
   const { ground, one } = rock
-  const spent = 1100 + 1100 * one(31), around = 15 + 9 * one(30)
+  const spent = 1100 + 1100 * one(31), around = 14 + 8 * one(30)
   // Seepage follows the rock: far along strong beds, high up open cracks, and further to one hand
   // than the other, so no two worn faces share an outline either.
-  const wide = 0.75 + 1.1 * one(38) * (0.4 + 0.6 * rock.bed), tall = 0.6 + 0.8 * one(39) * rock.crack
+  const wide = 0.7 + 0.75 * one(38) * (0.4 + 0.6 * rock.bed), tall = 0.6 + 0.8 * one(39) * rock.crack
   const hand = 0.75 * (one(40) - 0.5) * 2, climb = 0.9 * (one(41) - 0.5)
   const time = bench().time.fill(NEVER), left = bench().face.fill(3)
   const queue = new TimeQueue(HARDEST * 17 + 2 + Math.ceil(spent))
@@ -668,6 +677,120 @@ function wearEdge(face: Float32Array, before: Float32Array, y0: number): void {
   }
 }
 
+/** How far from a mouth the hill may be worn back into it, metres. */
+const BELL = 17
+/** Widest the turn from the hill's face into a mouth may be, metres. */
+const WIDEST = 11
+
+/** Distance from every sample of a box to the nearest marked one, metres, no more than `cap`. */
+function away(marked: Uint8Array, nx: number, ny: number, nz: number, cap = BELL + 1): Float32Array {
+  const layer = nx * nz, out = new Float32Array(marked.length)
+  for (let row = 0; row < marked.length; row += nx) {
+    for (let k = 0, d = cap; k < nx; k++) { d = marked[row + k] ? 0 : Math.min(cap, d + 1); out[row + k] = d * d }
+    for (let k = nx - 1, d = cap; k >= 0; k--) { d = marked[row + k] ? 0 : Math.min(cap, d + 1); if (d * d < out[row + k]) out[row + k] = d * d }
+  }
+  const line = new Float32Array(Math.max(ny, nz))
+  const sweep = (start: number, step: number, n: number) => {
+    let low = cap * cap
+    for (let k = 0; k < n; k++) { const d = line[k] = out[start + k * step]; if (d < low) low = d }
+    // Most lines pass nothing marked, and no line can better its own best by more than the way there.
+    if (low >= cap * cap) return
+    for (let k = 0; k < n; k++) {
+      let least = line[k]
+      for (let r = 1; r * r + low < least; r++) {
+        const a = k >= r ? line[k - r] : cap * cap, b = k + r < n ? line[k + r] : cap * cap, m = Math.min(a, b) + r * r
+        if (m < least) least = m
+      }
+      out[start + k * step] = least
+    }
+  }
+  for (let iy = 0; iy < ny; iy++) for (let ix = 0; ix < nx; ix++) sweep(iy * layer + ix, nx, nz)
+  for (let c = 0; c < layer; c++) sweep(c, layer, ny)
+  for (let i = 0; i < out.length; i++) out[i] = Math.sqrt(out[i])
+  return out
+}
+
+/** Blur a box of samples by one metre each way, in place. */
+function softenBox(a: Float32Array, nx: number, ny: number, nz: number): void {
+  const from = new Float32Array(a.length)
+  for (const [step, n] of [[1, nx], [nx, nz], [nx * nz, ny]]) {
+    from.set(a)
+    const span = step * n
+    for (let start = 0; start < a.length; start += span) for (let k = 0, i = start; k < n; k++) {
+      const back = k ? step : 0, on = k < n - 1 ? step : 0
+      for (let m = 0; m < step; m++, i++) a[i] = from[i] * 0.5 + (from[i - back] + from[i + on]) * 0.25
+    }
+  }
+}
+
+/**
+ * Wear the hill back into its mouth. The owner: "All your caves are such hard cuts from the normal
+ * outer face of the terrain. Can't you sculpt the terrain into the opening of the cave more?" So
+ * there is no edge for a hollow to be cut through: from up to `BELL` metres out the face turns in, by
+ * the metre each bed and crack allows, until it is the wall, the brow or the sill of the cave. Then
+ * every edge left standing there is rounded as far as its bed lets it be, so none is sharp.
+ */
+function openBell(rock: Rock, field: Float32Array, worn: Float32Array, before: Float32Array, y0: number, base: number, seed: number): void {
+  const { one } = rock
+  // The day comes as far as the weather has taken the hill.
+  const open = (i: number): boolean => { const iy = Math.floor(i / LAYER); return y0 + iy > before[i - iy * LAYER] }
+  const outside = (i: number): boolean => worn[i] < 0 || open(i)
+  // Where the hollow meets the day.
+  const door: number[] = []
+  let ax = N, bx = 0, ay = M, by = 0, az = N, bz = 0
+  for (let iy = base + 1; iy < M - 1; iy++) for (let iz = 2; iz < N - 2; iz++) for (let ix = 2; ix < N - 2; ix++) {
+    const i = (iy * N + iz) * N + ix
+    if (!(field[i] < 0) || outside(i) || !(outside(i + LAYER) || outside(i + 1) || outside(i - 1) || outside(i + N) || outside(i - N))) continue
+    door.push(i)
+    ax = Math.min(ax, ix); bx = Math.max(bx, ix); ay = Math.min(ay, iy); by = Math.max(by, iy); az = Math.min(az, iz); bz = Math.max(bz, iz)
+  }
+  if (!door.length) return
+  ax = Math.max(1, ax - BELL); az = Math.max(1, az - BELL); ay = Math.max(1, ay - 6)
+  bx = Math.min(N - 2, bx + BELL); bz = Math.min(N - 2, bz + BELL); by = Math.min(M - 2, by + BELL)
+  const nx = bx - ax + 1, ny = by - ay + 1, nz = bz - az + 1, layer = nx * nz
+  const at = (i: number): number => { const iy = Math.floor(i / LAYER), c = i - iy * LAYER; return ((iy - ay) * nz + Math.floor(c / N) - az) * nx + c % N - ax }
+  const day = new Uint8Array(layer * ny), hollow = new Uint8Array(layer * ny), mouth = new Uint8Array(layer * ny)
+  for (const i of door) mouth[at(i)] = 1
+  const each = (visit: (i: number, k: number) => void) => {
+    for (let iy = 0, k = 0; iy < ny; iy++) for (let iz = 0; iz < nz; iz++) for (let ix = 0; ix < nx; ix++, k++) visit(((iy + ay) * N + iz + az) * N + ix + ax, k)
+  }
+  each((i, k) => { if (outside(i)) day[k] = 1; else if (field[i] < 0) hollow[k] = 1 })
+  const face = away(day, nx, ny, nz, WIDEST + 1), wall = away(hollow, nx, ny, nz, WIDEST + 1), far = away(mouth, nx, ny, nz)
+  softenBox(face, nx, ny, nz); softenBox(wall, nx, ny, nz)
+  // Some mouths open like a shell and others hardly at all, and one side goes further than the other.
+  const round = 5.5 + 4.5 * one(44), reach = BELL - 4 * one(45)
+  each((i, k) => {
+    // Half a metre of each distance is the way to the surface between two samples.
+    const a = face[k] - 0.5, b = wall[k] - 0.5
+    if (hollow[k] || open(i) || a >= WIDEST || b >= WIDEST || far[k] >= reach) return
+    const c = i % LAYER, x = c % N, z = Math.floor(c / N), y = Math.floor(i / LAYER)
+    const uneven = 1 + 0.55 * noise3((ax + x) / 7, y / 6, (az + z) / 7, seed + 91)
+    const r = Math.min(WIDEST, round * uneven * rock.gives(i) * smoothstep(reach, 0, far[k]))
+    if (r <= 0.5 || a >= r || b >= r) return
+    const v = r - Math.sqrt((r - a) * (r - a) + (r - b) * (r - b))
+    if (v < field[i]) field[i] = Math.max(-3, v)
+  })
+  // Round what still stands sharp: what a ball rolled inside the rock cannot reach is taken off.
+  const ball = 2 + 1.2 * one(46), air = new Uint8Array(layer * ny), core = new Uint8Array(layer * ny)
+  each((i, k) => { if (day[k] || field[i] < 0) air[k] = 1 })
+  const cover = away(air, nx, ny, nz, 5)
+  for (let k = 0; k < core.length; k++) if (cover[k] > ball + 0.5) core[k] = 1
+  const off = away(core, nx, ny, nz, 7)
+  softenBox(off, nx, ny, nz)
+  each((i, k) => {
+    if (air[k]) return
+    const v = ball + 1.35 - 0.6 * Math.min(1, rock.gives(i)) - off[k] + 0.3 * Math.max(0, far[k] - 6)
+    if (v < field[i]) field[i] = Math.max(-3, v)
+  })
+  // Carry it all out into the open air beside it, or the hill keeps a torn rim there (as wearEdge).
+  each(i => {
+    if (!open(i)) return
+    let near = 0
+    for (let n = 0; n < NEAR.length; n++) { const j = i + NEAR[n]; if (field[j] < near && !open(j)) near = field[j] }
+    if (near < 0 && near < field[i]) field[i] = near
+  })
+}
+
 /** The hollow and the worn face as one rock, rounded where they meet. */
 function joinFace(field: Float32Array, face: Float32Array): void {
   for (let i = 0; i < COUNT; i++) field[i] = smoothMin(field[i], face[i], 1.6)
@@ -687,6 +810,28 @@ function slump(floors: Float32Array, lies: readonly number[]): number[] {
     }
   }
   return lies.map(c => cut[c] * 0.8 + fill[c] * 0.2)
+}
+
+/**
+ * The rock that holds the pool in where the hill outside falls below its water: a sill along that
+ * line, sloping away under the water, with the stream's own way out left through it. Below it the
+ * hillside stays as it was.
+ */
+function hold(floors: Float32Array, hill: Float32Array, run: Float32Array, water: number, lip: number): void {
+  const reach = 5
+  for (let iz = 1; iz < N - 1; iz++) for (let ix = 1; ix < N - 1; ix++) {
+    const c = iz * N + ix
+    if (hill[c] >= water - 0.15) continue
+    floors[c] = Math.max(floors[c], Math.min(water + 0.35, lip + 0.4 * Math.max(0, run[c] - 1.5)))
+    // The rest is for the line itself: columns further out have nothing to hold.
+    if (hill[c - 1] < water - 0.15 && hill[c + 1] < water - 0.15 && hill[c - N] < water - 0.15 && hill[c + N] < water - 0.15) continue
+    for (let dz = -reach; dz <= reach; dz++) for (let dx = -reach; dx <= reach; dx++) {
+      if (ix + dx < 0 || iz + dz < 0 || ix + dx >= N || iz + dz >= N) continue
+      const j = c + dz * N + dx
+      const sill = Math.min(water + 0.35 - 0.4 * Math.max(0, Math.sqrt(dx * dx + dz * dz) - 1.5), lip + 0.4 * Math.max(0, run[j] - 1.5))
+      if (sill > floors[j]) floors[j] = sill
+    }
+  }
 }
 
 /** Lay the floor in the hollow and keep the way in clear over it. */
@@ -799,6 +944,7 @@ export function solveSpring(
   wearEdge(face, before, y0)
   soften(face)
   joinFace(field, face)
+  openBell(rock, field, face, before, y0, base, seed)
 
   // Water cuts under any ledge it laps at. What is left is a wall or a floor, never a step at bumper height.
   for (let c = 0; c < LAYER; c++) {
@@ -854,6 +1000,7 @@ export function solveSpring(
   const shore = levels[Math.max(50, Math.floor(levels.length * (0.55 + 0.35 * one(18))))] ?? levels[levels.length - 1]
   const silted = 0.7 + 1.1 * one(20), rise = 0.16 + 0.2 * one(27), basin = 1.9 + 1.6 * one(19), stream = 1 + 1.2 * one(21)
   let poolAt = -1, deepest = Infinity
+  const roofed = (c: number): boolean => { const iy = Math.floor(before[c] - y0) - 1; return iy >= M || (iy > base + 4 && field[iy * LAYER + c] >= 0.5) }
   const floors = new Float32Array(LAYER)
   for (let iz = 0; iz < N; iz++) for (let ix = 0; ix < N; ix++) {
     const c = iz * N + ix, inside = insideOf(c), over = low[c] - shore
@@ -869,7 +1016,8 @@ export function solveSpring(
       if (valley > f && off > 2.4) f = valley
     }
     floors[c] = f
-    if (inside > 5 && depth[c] > 1 && berth[c] < BERTH - 1 && f < deepest) { deepest = f; poolAt = c }
+    // Its middle is under the hill, not out under the worn brow.
+    if (inside > 5 && depth[c] > 1 && berth[c] < BERTH - 1 && f < deepest && roofed(c)) { deepest = f; poolAt = c }
   }
   if (poolAt < 0) return undefined
   // Silt lies no steeper than a truck can climb wherever one may stand: high places slump and low
@@ -891,6 +1039,7 @@ export function solveSpring(
   }
   // Outside the door the ground is the hill's own, and only the stream cuts it.
   for (let c = 0; c < LAYER; c++) if (insideOf(c) < -1.5) floors[c] = Math.max(floors[c], lip)
+  hold(floors, before, run, water, lip)
   layFloor(field, floors, depth, berth, y0, water)
   for (const [bx, by, bz, hx, hy, hz, tilt] of rubble) {
     const reach = Math.ceil(Math.max(hx, hy, hz) * 1.6) + 1
@@ -1053,8 +1202,11 @@ export function solvedFloorAt(c: SolvedCave, x: number, z: number, from: number)
 /** The seed of a river's cave. */
 export const springSeed = (world: number, river: number): number => subSeed(world, 1900 + river)
 
-/** A mouth nearer a plain arch than this is not worth having if the hill offers another place. */
+/** A mouth worth less than this is not worth having if the hill offers another place. */
 export const PLAIN = 0.15
+/** What a mouth is worth: its character, less for a hole too small to fold a hill into and for a slot as long as a shed. */
+const worth = ({ character, half, height }: SolvedCave['mouth']): number =>
+  character - 0.03 * Math.max(0, 8 - half) - 0.03 * Math.max(0, 9 - height) - 0.02 * Math.max(0, half - 16) - 0.03 * Math.max(0, half - 1.6 * height)
 
 /**
  * Places along a river's first reach whose hill can hold a cave, best first and well apart: where
@@ -1106,8 +1258,8 @@ export function openSpring<T extends SpringSite>(sites: readonly T[], shape: (si
   for (const site of sites) {
     const head = shape(site), cave = solveSpring(head.site, head.heightAt, head.keep)
     if (!cave) continue
-    if (!best || cave.mouth.character > best.cave.mouth.character) best = { head, cave }
-    if (best.cave.mouth.character >= PLAIN) break
+    if (!best || worth(cave.mouth) > worth(best.cave.mouth)) best = { head, cave }
+    if (worth(best.cave.mouth) >= PLAIN) break
   }
   return best
 }

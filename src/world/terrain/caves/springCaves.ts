@@ -96,9 +96,19 @@ export function springPoolAt(caverns: readonly CavernPlacement[], x: number, z: 
   return undefined
 }
 
-/** The pool's own water, from the back of the cave to its door, where the stream's begins. */
+/** The bed under the pool's own water, out to its shore and to the door, where the stream's begins. */
 export function springPoolBed(cavern: CavernPlacement, x: number, z: number): number | undefined {
   const c = cavern.solved
-  if (!c || (x - cavern.x) * cavern.dirX + (z - cavern.z) * cavern.dirZ < -0.5) return undefined
-  return solvedRockAt(c, x, c.water - 0.05, z) < 0 ? solvedFloorAt(c, x, z, c.water - 0.05) : undefined
+  if (!c || springPoolShare(cavern, x, z) <= 0 || !(solvedRockAt(c, x, c.water - 0.05, z) < 0)) return undefined
+  return solvedFloorAt(c, x, z, c.water - 0.05)
+}
+
+/**
+ * How much of the pool's water is there to see, 0 to 1. On the stream's way out it thins over the last
+ * few metres as the stream takes it over: cut off whole it would end in the air as a slab. Everywhere
+ * else the rock holds it in (springSolve.ts hold), and it stands to its shore, however far to one side.
+ */
+export function springPoolShare(cavern: CavernPlacement, x: number, z: number): number {
+  const along = (x - cavern.x) * cavern.dirX + (z - cavern.z) * cavern.dirZ, side = Math.abs((z - cavern.z) * cavern.dirX - (x - cavern.x) * cavern.dirZ)
+  return 1 - (1 - smoothstep(-1.4, 2, along)) * smoothstep(7, 4, side)
 }

@@ -48,6 +48,7 @@ const SUN_STEP_COS = Math.cos(Math.PI / 180)
 /** How fast the drawn share eases to a new measurement, per second. */
 const SUN_EASE = 2
 import { freezeMatrix } from '../../staticMatrix'
+import { INSET_OWN_ROCK } from '../clipmapField'
 
 /** Beyond this distance from a cavern the 2 m mesh is drawn. */
 const LOD_DISTANCE = 240
@@ -203,9 +204,12 @@ function* outerOf(rock: THREE.Mesh): Iterable<THREE.Mesh> {
  * normal and the share of the atlas's volcanic, cavity and road to take (1 within 1.5 m of the carved
  * ground the atlas holds, 0 from 3 m over the carved pit, whose values describe the pit, not this
  * surface). Positions are metres from (wx, 0, wz).
+ *
+ * With `inside`, the doorway of a cave of its hill's own rock (#819): it reads the hill's own values
+ * everywhere, `ao` is what its rock takes off them, and w's first part is how far in each point is.
  */
 function insetGeometry(name: string, positions: Float32Array, normals: Float32Array, indices: ArrayLike<number>,
-  sampler: HeightSampler, wx: number, wz: number, ao?: Float32Array): THREE.BufferGeometry {
+  sampler: HeightSampler, wx: number, wz: number, ao?: Float32Array, inside?: Float32Array): THREE.BufferGeometry {
   const count = positions.length / 3
   const frame = new Float32Array(count * 4)
   for (let i = 0; i < count; i++) {
@@ -217,7 +221,7 @@ function insetGeometry(name: string, positions: Float32Array, normals: Float32Ar
     frame[i * 4] = normals[i * 3]; frame[i * 4 + 1] = normals[i * 3 + 1]; frame[i * 4 + 2] = normals[i * 3 + 2]
     // w = share of the atlas + 2 * the vertex's own pre-carve occlusion in 255ths (clipmapField.ts).
     const own = ao ? Math.round(Math.min(1, Math.max(0, ao[i])) * 255) : 255
-    frame[i * 4 + 3] = (1 - t * t * (3 - 2 * t)) + 2 * own
+    frame[i * 4 + 3] = (inside ? inside[i] : 1 - t * t * (3 - 2 * t)) + 2 * own
   }
   const g = new THREE.BufferGeometry()
   g.name = name
@@ -254,7 +258,9 @@ function buildSplitRockGeometries(
   for (let i = 0; i < baseCount; i++) {
     // Downward-facing overhang undersides stay cave rock (in shadow, never lit as open ground).
     const ny = rk.normals[i * 3 + 1]
-    const s = rk.skin[i] * smoothstep(-0.28, 0.08, ny)
+    // A cave cut from its hill's own rock keeps the hill's beds round the whole doorway (#819): split
+    // by which way a face looks, its ceiling was another stone, with a ragged line where they met.
+    const s = rk.own ? rk.skin[i] : rk.skin[i] * smoothstep(-0.28, 0.08, ny)
     outerScore[i] = s
     if (s >= OUTER_ROCK_ISO) anyOuter = true
   }
@@ -281,6 +287,8 @@ function buildSplitRockGeometries(
   const eFill: number[] = []
   const eMouth: number[] = []
   const eGlow: number[] = []
+  const bOwn = rk.own, bShade = rk.shade
+  const eOwn: number[] = [], eShade: number[] = []
 
   const edgeVerts = new Map<number, number>()
   let nextVert = baseCount
@@ -308,6 +316,8 @@ function buildSplitRockGeometries(
     eFill.push(bFill[u] * it + bFill[w] * t)
     eMouth.push(bMouth[u] * it + bMouth[w] * t)
     eGlow.push(bGlow[u] * it + bGlow[w] * t)
+    if (bOwn) eOwn.push(bOwn[u] * it + bOwn[w] * t)
+    if (bShade) eShade.push(bShade[u] * it + bShade[w] * t)
     const id = nextVert++
     edgeVerts.set(key, id)
     return id
@@ -359,6 +369,10 @@ function buildSplitRockGeometries(
   mouthF.set(bMouth, 0); mouthF.set(eMouth, baseCount)
   const glowF = new Float32Array(total)
   glowF.set(bGlow, 0); glowF.set(eGlow, baseCount)
+  const ownF = bOwn ? new Float32Array(total) : undefined
+  if (ownF && bOwn) { ownF.set(bOwn, 0); ownF.set(eOwn, baseCount) }
+  const shadeF = bShade ? new Float32Array(total) : aoF
+  if (bShade) { shadeF.set(bShade, 0); shadeF.set(eShade, baseCount) }
 
   // Inner triangles first, then the outer ones: the outer rock is drawn by the ground's material from
   // its own geometry below, and from this one only in the shadow pass (buildLevelMeshes, #817).
@@ -390,13 +404,15 @@ function buildSplitRockGeometries(
   const oPos = new Float32Array(oCount * 3)
   const oNor = new Float32Array(oCount * 3)
   const oAo = new Float32Array(oCount)
+  const oOwn = ownF ? new Float32Array(oCount) : undefined
   for (let i = 0; i < oCount; i++) {
     const vi = order[i], vi3 = vi * 3, i3 = i * 3
     oPos[i3] = positions[vi3]; oPos[i3 + 1] = positions[vi3 + 1]; oPos[i3 + 2] = positions[vi3 + 2]
     oNor[i3] = normals[vi3]; oNor[i3 + 1] = normals[vi3 + 1]; oNor[i3 + 2] = normals[vi3 + 2]
-    oAo[i] = aoF[vi]
+    oAo[i] = shadeF[vi]
+    if (oOwn && ownF) oOwn[i] = ownF[vi]
   }
-  const outerGeo = insetGeometry('cavern-outer-rock', oPos, oNor, outerIdx, sampler, wx, wz, oAo)
+  const outerGeo = insetGeometry('cavern-outer-rock', oPos, oNor, outerIdx, sampler, wx, wz, oAo, oOwn)
   return { rockGeo, outerGeo }
 }
 
@@ -573,7 +589,7 @@ export class Caverns implements System {
     if (outerGeo && meshGround) {
       const child = new THREE.Mesh(outerGeo, meshGround)
       child.name = `cavern-outer-rock-${voxel}m`
-      child.userData.clipmapInset = 1
+      child.userData.clipmapInset = placement.solved ? INSET_OWN_ROCK : 1
       // Match clipmap & RTIN shadow flags so cavern insets share the single compiled terrain
       // pipeline instead of compiling a duplicate ~225 KB fragment_terrain + 16 KB shadow pass.
       child.castShadow = false

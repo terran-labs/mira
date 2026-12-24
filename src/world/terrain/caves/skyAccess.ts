@@ -28,7 +28,7 @@ import { wrapDelta } from '../../../../shared/wrap'
 import { type CavernPlacement, centreline, chamberCentreS, floorAt, hasChamber, planDistance, toLocal, tunnelEndS } from './cavernShape'
 import { cavernRoofAt } from './cavernVolume'
 import { solvedRockAt } from './springSolve'
-import { ACCESS_CELL, ACCESS_SEALED, MAX_SIDE, ROCK_MARGIN, THRESHOLD_EDGE, THRESHOLD_OUTSIDE, gridDistanceAt, skyAccess, type AccessGrid } from './skyAccessParams'
+import { ACCESS_CELL, ACCESS_SEALED, MAX_SIDE, ROCK_MARGIN, ROOF_SKIN, THRESHOLD_EDGE, THRESHOLD_OUTSIDE, gridDistanceAt, skyAccess, type AccessGrid } from './skyAccessParams'
 export * from './skyAccessParams'
 
 /**
@@ -49,8 +49,8 @@ export interface Enclosure {
   tMax: number
   /** Height the roof values are kept relative to (half floats are finer near 0). */
   baseY: number
-  /** Spring vaults need their actual passage crown for terrain classification on steep banks. */
-  terrainVault?: boolean
+  /** The cave is its hill's own rock (#819): its columns give their `crown`, and its threshold is walked over every cell. */
+  own?: boolean
   /**
    * One plan column at local (s, t), world (wx, wz): whether it is open to the sky (an opening),
    * a passage under cover (air a vehicle or the camera can be in), or rock under cover; and the
@@ -95,7 +95,7 @@ export function* buildEnclosureGridSteps(e: Enclosure, out: { grid?: AccessGrid 
   const { ns, nt, s0, t0 } = f
   const n = ns * nt
   const d = new Float32Array(n), roof = new Float32Array(n)
-  const terrain = e.terrainVault ? { crown: new Float32Array(n), passage: new Uint8Array(n) } : undefined
+  const crown = e.own ? new Float32Array(n).fill(-Infinity) : undefined
   const kind = new Uint8Array(n)
   const col: ColumnSample = { kind: ColumnKind.Open, roof: 0 }
   for (let j = 0; j < nt; j++) {
@@ -107,10 +107,7 @@ export function* buildEnclosureGridSteps(e: Enclosure, out: { grid?: AccessGrid 
       const k = j * ns + i
       kind[k] = col.kind
       roof[k] = col.roof - e.baseY
-      if (terrain && col.kind === ColumnKind.Passage && col.crown !== undefined) {
-        terrain.crown[k] = col.crown - e.baseY
-        terrain.passage[k] = 1
-      }
+      if (crown && col.kind === ColumnKind.Passage && col.crown !== undefined) crown[k] = col.crown - e.baseY
       // A long burrow's row is hundreds of column queries: yield inside it, not only between rows.
       if ((i & (COLUMN_STEP - 1)) === COLUMN_STEP - 1) yield
     }
@@ -145,6 +142,8 @@ export function* buildEnclosureGridSteps(e: Enclosure, out: { grid?: AccessGrid 
   // Outside the threshold (#817): an open cell beside the passage stays 0, as it always was, and the
   // open cells beyond count down a metre a cell to -THRESHOLD_OUTSIDE, walked over open ground only.
   // The mouth's materials read the sign; every sky access reader clamps at 0 and sees no change.
+  // Round a cave of its hill's own rock they are walked over every cell: its walls stand between two
+  // bits of open ground a step apart, and a count that goes round them draws a line up the cliff.
   const away = new Float32Array(n).fill(Infinity)
   for (let k = 0; k < n; k++) {
     if (kind[k] !== ColumnKind.Open) continue
@@ -173,7 +172,7 @@ export function* buildEnclosureGridSteps(e: Enclosure, out: { grid?: AccessGrid 
         const ii = i + di
         if (ii < 0 || ii >= ns) continue
         const q = jj * ns + ii
-        if (kind[q] !== ColumnKind.Open) continue
+        if (kind[q] !== ColumnKind.Open && !e.own) continue
         const na = ak + (di !== 0 && dj !== 0 ? DIAG : ACCESS_CELL)
         if (na < away[q]) { away[q] = na; heap.push(q, na) }
       }
@@ -189,7 +188,8 @@ export function* buildEnclosureGridSteps(e: Enclosure, out: { grid?: AccessGrid 
   // so a wall reads the passage beside it and no light travels through rock.
   let frontier: number[] = []
   const done = new Uint8Array(n)
-  for (let k = 0; k < n; k++) if (kind[k] !== ColumnKind.Rock) { frontier.push(k); done[k] = 1 }
+  for (let k = 0; k < n; k++) if (kind[k] === ColumnKind.Passage || (kind[k] === ColumnKind.Open && !e.own)) { frontier.push(k); done[k] = 1 }
+  if (crown) roofBetween(ns, nt, kind, crown, roof)
   while (frontier.length > 0) {
     const next: number[] = []
     for (const k of frontier) {
@@ -201,7 +201,7 @@ export function* buildEnclosureGridSteps(e: Enclosure, out: { grid?: AccessGrid 
           const ii = i + di
           if (ii < 0 || ii >= ns) continue
           const q = jj * ns + ii
-          if (done[q]) continue
+          if (done[q] || kind[q] !== ColumnKind.Rock) continue
           done[q] = 1
           d[q] = d[k]
           next.push(q)
@@ -213,7 +213,32 @@ export function* buildEnclosureGridSteps(e: Enclosure, out: { grid?: AccessGrid 
   }
   // A grid with no open or passage cell at all: leave it fully lit rather than black.
   for (let k = 0; k < n; k++) if (!Number.isFinite(d[k])) d[k] = 0
-  out.grid = { ...f, d, roof, terrain }
+  let outside: Float32Array | undefined
+  if (e.own) {
+    outside = away
+    for (let k = 0; k < n; k++) if (!(away[k] < THRESHOLD_OUTSIDE)) away[k] = THRESHOLD_OUTSIDE
+  }
+  out.grid = { ...f, d, roof, outside, own: e.own }
+}
+
+/**
+ * Where "under the roof" begins, for a cave of its hill's own rock: half way up through its roof,
+ * not just under the hill. A cliff climbs metres between one cell and the next, so read a hand's
+ * breadth under the hill, patches of its open face counted as inside and were lit as a cave.
+ */
+function roofBetween(ns: number, nt: number, kind: Uint8Array, crown: Float32Array, roof: Float32Array): void {
+  const high = crown.slice()
+  for (let j = 0; j < nt; j++) for (let i = 0; i < ns; i++) {
+    const k = j * ns + i
+    if (kind[k] === ColumnKind.Open) continue
+    for (let dj = -2; dj <= 2; dj++) for (let di = -2; di <= 2; di++) {
+      if (i + di < 0 || j + dj < 0 || i + di >= ns || j + dj >= nt) continue
+      const c = crown[k + dj * ns + di]
+      if (c > high[k]) high[k] = c
+    }
+    const thick = roof[k] - high[k]
+    if (Number.isFinite(thick) && thick > 2 * ROOF_SKIN) roof[k] -= thick / 2 - ROOF_SKIN
+  }
 }
 
 /** Build one enclosure's grid now, in one go (tests and tools). */
@@ -337,7 +362,7 @@ export function cavernEnclosure(data: TerrainData, c: CavernPlacement): Enclosur
   sMin = Math.min(sMin, (Number.isFinite(c.portal) ? c.portal : 0) - outside)
   if (c.through) sMax = Math.max(sMax, (c.exitPortal ?? endS) + outside)
   return {
-    x: c.x, z: c.z, dirX: c.dirX, dirZ: c.dirZ, sMin, sMax, tMin, tMax, baseY: c.y,
+    x: c.x, z: c.z, dirX: c.dirX, dirZ: c.dirZ, sMin, sMax, tMin, tMax, baseY: c.y, own: c.solved !== undefined,
     column(s, t, wx, wz, out) {
       // The hill as it was before the carve: the cavity lies under it.
       const top = cavernRoofAt(data, c, wx, wz)
@@ -346,6 +371,13 @@ export function cavernEnclosure(data: TerrainData, c: CavernPlacement): Enclosur
         const inPlan = planDistance(c, s, t) < 0.5, sky = top < c.y + 1.5 || (inPlan && solvedRockAt(c.solved, wx, top - 0.3, wz) < 0)
         out.kind = sky ? ColumnKind.Open : inPlan ? ColumnKind.Passage : ColumnKind.Rock
         out.roof = top
+        out.crown = undefined
+        if (out.kind === ColumnKind.Passage) {
+          let y = Math.min(top - 0.3, c.solved.top)
+          while (y > c.solved.y && solvedRockAt(c.solved, wx, y, wz) >= 0) y -= 0.5
+          // At the hollow's edge on the map there may be no air at all: no ceiling to go by.
+          if (y > c.solved.y) out.crown = y
+        }
         return
       }
       const sc = s < -c.apron ? -c.apron : s > endS ? endS : s

@@ -204,10 +204,14 @@ export interface AccessGrid {
   d: Float32Array
   /** The hill's height over each cell, relative to `baseY`. */
   roof: Float32Array
-  /** The spring vault's local crown and covered passage footprint, used only by terrain. */
-  terrain?: { crown: Float32Array; passage: Uint8Array }
+  /**
+   * Metres on the map from the threshold, whatever lies between, up to THRESHOLD_OUTSIDE: how far
+   * outside the hill over the cave and beside it counts as. The passage distance where absent.
+   */
+  outside?: Float32Array
+  /** The cave is cut from its hill's own rock (#819): its doorway keeps the hill's stone, and only level ground turns to earth. */
+  own?: boolean
 }
-
 
 /** Bilinear read of a grid layer at fractional cell (fi, fj), clamped to the grid. */
 export function sampleGrid(g: AccessGrid, layer: ArrayLike<number>, fi: number, fj: number): number {
@@ -234,10 +238,7 @@ export function gridDistanceAt(g: AccessGrid, x: number, y: number, z: number, n
   _l.t = -dx * g.dirZ + dz * g.dirX
   const fi = (_l.s - g.s0) / ACCESS_CELL, fj = (_l.t - g.t0) / ACCESS_CELL
   if (fi < 0 || fj < 0 || fi > g.ns - 1 || fj > g.nt - 1) return 0
-  const vault = nativeTerrainY === undefined ? undefined : g.terrain
-  const passage = vault ? sampleGrid(g, vault.passage, fi, fj) : 1
-  if (passage <= 0.5) return 0
-  const roof = g.baseY + (vault ? sampleGrid(g, vault.crown, fi, fj) / passage : sampleGrid(g, g.roof, fi, fj) - ROOF_SKIN)
+  const roof = g.baseY + sampleGrid(g, g.roof, fi, fj) - ROOF_SKIN
   if (Math.max(y, nativeTerrainY ?? y) >= roof) return 0
   // Open cells hold a negative distance (#817, THRESHOLD_OUTSIDE): open sky is 0 here, as the shader clamps it.
   return Math.max(0, sampleGrid(g, g.d, fi, fj))
@@ -247,7 +248,9 @@ export function gridDistanceAt(g: AccessGrid, x: number, y: number, z: number, n
  * Signed distance to a cave's threshold by one grid, as the shader reads it (#817, caveSkyField):
  * positive under cover (the passage distance), negative outside, -THRESHOLD_OUTSIDE at the grid's
  * edge and beyond. On the hill over a cave it is minus the passage distance under it, so the brow
- * reads 0 where it meets the mouth and the hilltop reads far outside. Callers handle world wrap.
+ * reads 0 where it meets the mouth and the hilltop reads far outside. A cave of its hill's own rock
+ * counts the height over its roof too: a cliff that goes straight up from the door is soon far from it.
+ * Callers handle world wrap.
  */
 export function gridThresholdAt(g: AccessGrid, x: number, y: number, z: number, nativeTerrainY?: number): number {
   if (!Number.isFinite(x + y + z) || (nativeTerrainY !== undefined && !Number.isFinite(nativeTerrainY))) return -THRESHOLD_OUTSIDE
@@ -256,12 +259,11 @@ export function gridThresholdAt(g: AccessGrid, x: number, y: number, z: number, 
   const t = -dx * g.dirZ + dz * g.dirX
   const fi = (s - g.s0) / ACCESS_CELL, fj = (t - g.t0) / ACCESS_CELL
   if (fi < 0 || fj < 0 || fi > g.ns - 1 || fj > g.nt - 1) return -THRESHOLD_OUTSIDE
-  const vault = nativeTerrainY === undefined ? undefined : g.terrain
-  const passage = vault ? sampleGrid(g, vault.passage, fi, fj) : 1
-  const roof = g.baseY + (vault ? sampleGrid(g, vault.crown, fi, fj) / Math.max(passage, 0.5) : sampleGrid(g, g.roof, fi, fj) - ROOF_SKIN)
-  const under = passage > 0.5 && Math.max(y, nativeTerrainY ?? y) < roof
+  const roof = g.baseY + sampleGrid(g, g.roof, fi, fj), stands = Math.max(y, nativeTerrainY ?? y)
+  const under = stands < roof - ROOF_SKIN
   const d = sampleGrid(g, g.d, fi, fj)
-  const signed = Math.min(THRESHOLD_OUTSIDE, Math.max(-THRESHOLD_OUTSIDE, under ? d : -Math.abs(d)))
+  const away = g.outside ? sampleGrid(g, g.outside, fi, fj) + (g.own ? Math.max(0, stands - roof) : 0) : Math.abs(d)
+  const signed = Math.min(THRESHOLD_OUTSIDE, Math.max(-THRESHOLD_OUTSIDE, under ? d : -away))
   const edge = Math.min(1, Math.max(0, Math.min(fi, fj, g.ns - 1 - fi, g.nt - 1 - fj) / THRESHOLD_EDGE))
   return -THRESHOLD_OUTSIDE + (signed + THRESHOLD_OUTSIDE) * edge
 }

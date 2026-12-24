@@ -202,7 +202,8 @@ export function surfaceNets(field: Float32Array, nx: number, ny: number, nz: num
   return createSurfaceNetsStepper(field, nx, ny, nz, options).finish()
 }
 
-function sampleField(
+/** Trilinear read of a block of samples at a position in grid units, held to the block (`max` just inside it; `sy`, `sz` the strides). */
+export function sampleField(
   field: Float32Array, nx: number, ny: number,
   maxX: number, maxY: number, maxZ: number, sy: number, sz: number,
   px: number, py: number, pz: number,

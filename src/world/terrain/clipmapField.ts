@@ -1,6 +1,6 @@
 import * as T from 'three/webgpu'
 import { deferTextureDispose } from '../../core/textureLifecycle'
-import { Fn, If, attribute, cameraViewMatrix, clamp, float, mix, modelWorldMatrix, positionGeometry, renderGroup, select, smoothstep, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, cameraViewMatrix, clamp, float, max, mix, modelWorldMatrix, positionGeometry, renderGroup, select, smoothstep, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { nearWeldedRock } from './caves/cavernLayout'
 import { CAVERN_REACH } from './caves/cavernShape'
 import type { TerrainData } from './generate'
@@ -22,6 +22,8 @@ export const SMOOTH_FLAG = NORMAL_RANGE * NORMAL_RANGE
  * point an inset draws itself. The whole word stays below 2^24, exact in a float.
  */
 export const HOLE_FLAG = 2 ** 22
+/** `userData.clipmapInset` of the doorway of a cave cut from its hill's own rock (#819): an inset that keeps the hill's volcanic share and stands under its own roof. */
+export const INSET_OWN_ROCK = 1.25
 /**
  * How far a hidden vertex is sunk (m). Its cells are drawn by the inset over it, and the rim cells
  * keep their outer corners, so this only has to put the hidden grid below anything seen through the
@@ -478,10 +480,12 @@ export class ClipmapField {
     // values describe the pit, not the hill drawn over it) plus their own occlusion for that case. The rings carry a zero frame, so both
     // have one vertex layout and one pipeline. An inset vertex keeps its own position: no morph,
     // no clamp, no atlas height. Its world x and z read the atlas exactly as a ring vertex's do.
-    // 1: a cave inset; 2: a far RTIN chunk (rtin/), which also sinks under the near rings.
+    // 1: a cave inset; 2: a far RTIN chunk (rtin/), which also sinks under the near rings;
+    // INSET_OWN_ROCK: the doorway of a cave cut from its hill's own rock (#819).
     const inset = uniform(0).onObjectUpdate(({ object }) => Number(object?.userData.clipmapInset ?? 0))
     const insetFrame = attribute('insetFrame', 'vec4')
     const isInset = inset.greaterThan(0.5)
+    const isOwnRock = inset.greaterThan(1.1).and(inset.lessThan(1.4))
     const world: GroundNode = Fn(() => {
       const w = initial.toVar()
       If(step.lessThanEqual(this.maxMorphStep).and(deltaMax.greaterThan(this.morphBand.x)).and(isInset.not()), () => {
@@ -675,7 +679,11 @@ export class ClipmapField {
       If(isInset, () => {
         const code = insetFrame.w.mul(0.5).floor()
         const share = insetFrame.w.sub(code.mul(2)).clamp(0, 1)
-        out.assign(mix(vec4(0, code.mul(1 / 255), 0, ROAD_DIST_CAP), out, share))
+        // The doorway of a cave of its hill's own rock is as volcanic as the hill and as dark in its
+        // creases, less the sky its own rock takes. Its share is how far in it stands, carried out
+        // past the road distance's cap: no road comes within reach of one.
+        const doorway = vec4(out.x, out.y.mul(code.mul(1 / 255)), out.z, max(out.w, select(share.greaterThan(0), share.add(1).mul(ROAD_DIST_CAP), float(0))))
+        out.assign(select(isOwnRock, doorway, mix(vec4(0, code.mul(1 / 255), 0, ROAD_DIST_CAP), out, share)))
       })
       return out
     })().toVarying('vClipAttrs')
@@ -742,6 +750,8 @@ export class ClipmapField {
         return corner.mul(float(1).sub(b).sub(c))
           .add(readHeight(vec2(1, 0)).mul(b)).add(readHeight(vec2(0, 1)).mul(c))
       },
+      /** On the doorway of a cave cut from its hill's own rock (#819), 0 to 1: how far inside. Elsewhere -1. */
+      doorway: select(isOwnRock, clipAttrs.w.mul(1 / ROAD_DIST_CAP).sub(1).clamp(0, 1), float(-1)),
       hasMicro: () => this.hasMicro(),
       onMicroEnable: (listener: () => void) => this.onMicroEnable(listener),
     }

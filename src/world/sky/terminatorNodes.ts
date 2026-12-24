@@ -362,6 +362,19 @@ export function caveThresholdAt(world: N): N {
   return nodeObject(new CaveThresholdNode(world))
 }
 
+class CaveOwnRockNode extends ThreeNode {
+  constructor(private readonly world: N) { super() }
+  override getNodeType(): string { return 'float' }
+  override setup(builder: NodeBuilder): ThreeNode {
+    caveAccessHere(builder, this.world)
+    return (accessByBuilder.get(builder)?.own ?? float(0)) as ThreeNode
+  }
+}
+/** 1 near a cave cut from its hill's own rock (#819), else 0; from the same lookup as `caveThresholdAt`, on the same terms. */
+export function caveOwnRockAt(world: N): N {
+  return nodeObject(new CaveOwnRockNode(world))
+}
+
 class CaveFogFloorNode extends ThreeNode {
   constructor(private readonly world: N) { super() }
   override getNodeType(): string { return 'vec3' }
@@ -424,7 +437,7 @@ const litWorld = (builder: NodeBuilder): N => ((builder.context as { positionWor
  * along a cave's passage from its nearest opening. Built once per shader and shared by the sky
  * light, the sky reflection, the night's starlight key and the fog, like the terminator's terms.
  */
-const accessByBuilder = new WeakMap<NodeBuilder, { world: N; access: N; threshold: N | null }>()
+const accessByBuilder = new WeakMap<NodeBuilder, { world: N; access: N; threshold: N | null; own: N | null }>()
 function caveAccessHere(builder: NodeBuilder, world: N): N {
   const cached = accessByBuilder.get(builder)
   if (cached && cached.world === world) return cached.access
@@ -433,12 +446,12 @@ function caveAccessHere(builder: NodeBuilder, world: N): N {
   const wantsThreshold = (builder.material as { userData?: { caveThreshold?: boolean } } | null)?.userData?.caveThreshold === true
   if (wantsThreshold) {
     const field = (caveSkyField(world) as N).toVar()
-    const access = field.x as N, threshold = field.y as N
-    accessByBuilder.set(builder, { world, access, threshold })
+    const access = field.x as N, threshold = field.y as N, own = field.z as N
+    accessByBuilder.set(builder, { world, access, threshold, own })
     return access
   }
   const access = (caveSkyAccess(world) as N).toVar()
-  accessByBuilder.set(builder, { world, access, threshold: null })
+  accessByBuilder.set(builder, { world, access, threshold: null, own: null })
   return access
 }
 
@@ -569,6 +582,8 @@ class TerminatorSunLightNode extends DirectionalLightNode {
  * mirror the camera's day. With the gate off the share is 1 and it is three's HemisphereLight.
  */
 export class TerminatorSkyLight extends HemisphereLight {}
+/** Hue of the light under a cave's roof, which has come off its stone. */
+export const CAVE_LIGHT_HUE = [1.04, 1, 0.94] as const
 class TerminatorSkyLightNode extends HemisphereLightNode {
   static get type() { return 'TerminatorSkyLightNode' }
   private readonly dirVal = new Vector3(0, 1, 0)
@@ -586,7 +601,21 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
     })
   }
   override setup(builder: NodeBuilder) {
+    // Going in at a doorway of the hill's own rock (#819), light has come off stone and not straight from
+    // the sky or the open country: it keeps its strength and eases to the hue the cave's own rock takes
+    // (rockMaterial.ts recolour), so the two agree where one gives way to the other. On the hill, nothing.
+    const self = this as unknown as { colorNode: N; groundColorNode: N }, sky = self.colorNode, country = self.groundColorNode
+    caveAccessHere(builder, litWorld(builder))
+    const cave = accessByBuilder.get(builder)
+    if (cave?.own && cave.threshold && !(builder.material as { userData?: { caveRock?: boolean } }).userData?.caveRock) {
+      const deep = cave.own.mul(smoothstep(0, 6, cave.threshold)).mul(0.9)
+      const offStone = (light: N): N => mix(light, vec3(CAVE_LIGHT_HUE[0], CAVE_LIGHT_HUE[1], CAVE_LIGHT_HUE[2]).mul(light.dot(vec3(0.2126, 0.7152, 0.0722))), deep)
+      self.colorNode = offStone(sky)
+      self.groundColorNode = offStone(country)
+    }
     ;(HemisphereLightNode.prototype.setup as unknown as (this: unknown, builder: NodeBuilder) => void).call(this, builder)
+    self.colorNode = sky
+    self.groundColorNode = country
     const occlusion = (builder.context as { ambientOcclusion?: N }).ambientOcclusion
     // The place's share of the sky light, and inside a cave its sky access (#715): both are on the
     // occlusion, which three multiplies into the sky light and the sky reflection alike.

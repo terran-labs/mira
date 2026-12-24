@@ -26,8 +26,8 @@ import { useAdaptiveRoughEnvironment } from '../vegBlend'
 import type { GroundNode as N, TerrainMaterial } from '../material'
 import { caveBounce, caveBounceGround, caveBounceKnee, caveMouthSky, caveMouthSkyGain } from './caveBounce'
 import { CAVE_MIN_EDGE, caveFillFollowsAccess } from './skyAccessParams'
-import { caveInside, caveMinimumRadiance } from './skyAccessNodes'
-import { caveAccessAt, caveThresholdAt } from '../../sky/terminatorNodes'
+import { caveMinimumRadiance, doorwayInside } from './skyAccessNodes'
+import { CAVE_LIGHT_HUE, caveAccessAt, caveOwnRockAt, caveThresholdAt } from '../../sky/terminatorNodes'
 import { mouthBlendAt, mouthDamp, mouthEarthColour, mouthFieldNear, mouthSkyShare, mouthSurface, setMouthStoneProfile } from './mouthBlend'
 
 /** Skin weight where the clipmap takes over the entire surface. */
@@ -187,6 +187,8 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // One surface across a cave mouth (#817, mouthBlend.ts): the signed distance to the threshold, from
   // the sky light's own cave lookup, and the weights the terrain's ground makes from it too.
   const threshold = caveThresholdAt(p)
+  // 1 in a cave cut from its hill's own rock (#819), whose stone is the hill's, darker and wetter.
+  const own = caveOwnRockAt(p)
   const caveMouth = mouthBlendAt(p, threshold).toVar()
   // Outside the threshold the cut's level rock lies under the same earth as the ground beside it: it
   // takes the ground's surface there and gives way to stone as the terrain does, by the same weight.
@@ -200,6 +202,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   material.name = 'cave-rock'
   // Take the threshold distance with the sky access (terminatorNodes.ts caveAccessHere).
   material.userData.caveThreshold = true
+  material.userData.caveRock = true
   if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'underwater'
   // A cave's walls span the air they are seen through: they keep the per-pixel air (#771).
   material.userData.airVolume = false
@@ -216,7 +219,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     const ny = normalGeometry.y.toVar()
     const steep = smoothstep(0.25, 0.65, float(1).sub(ny))
     const stoneGain = stone.gain.toVar()
-    const rockVol = select(archOn, volcanic, volcanic.max(0.55))
+    const rockVol = select(archOn, volcanic, volcanic.max(float(0.55).mul(own.oneMinus())))
     const outCol = vec3(stone.anchor, stone.anchor, stone.anchor).toVar()
     const wantRock = archOn.or(inside.greaterThan(0.001))
     const wantGround = archOn.not().and(inside.lessThan(0.999))
@@ -238,7 +241,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       // lips match surrounding stratified cliffs and grassy hillsides 1:1 (#662, #705).
       const cliffW = float(1).sub(smoothstep(0.52, 0.84, ny)).mul(0.45).mul(exteriorStoneFade)
       // The hill's skin through the same bare earth and stone as the terrain's ground beside it (#817).
-      const groundShaded = mouthSurface(groundCol.mul(mix(vec3(1), stoneGain, cliffW)), mouth, steep)
+      const groundShaded = mouthSurface(groundCol.mul(mix(vec3(1), stoneGain, cliffW)), mouth, steep, own)
       const rockCol = rockBase.mul(mix(vec3(1), stoneGain, inside)).toVar()
       // Procedural rock stratification, canyon banding, damp moss, mineral veins, and glacial frost (#805).
       If(inside.greaterThan(0.001), () => {
@@ -260,7 +263,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         const grain = chip.mul(2.4).add(1).clamp(0.36, 1.55)
         const value = bandBroad.mul(0.1).add(bandFine.mul(0.07)).add(0.88)
           .add(weather.mul(0.54)).add(shear.mul(0.43)).sub(seams.mul(0.55)).sub(lowWall.mul(biomeB.w).mul(0.25))
-        rockCol.assign(mix(rockCol, base.mul(grain), strength.mul(0.89)).mul(value))
+        rockCol.assign(mix(rockCol, base.mul(grain), strength.mul(mix(float(0.89), float(0.3), own))).mul(value))
         // Layered sandstone and terracotta canyon bands on Desert, Badlands, and Mars.
         const canyonW = biomeA.w.mul(inside).toVar()
         If(canyonW.greaterThan(0.001), () => {
@@ -308,7 +311,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   })(), vec3(0.5))
   material.colorNode = buildColorNode()
   // On the hill's skin the baked cavity light, times the sky the brow leaves it, as the ground has it (#817).
-  material.aoNode = skipInNormalsPrePass(select(archOn, float(1), mix(light.mul(mouthSkyShare(threshold)), float(1), inside)), float(1))
+  material.aoNode = skipInNormalsPrePass(select(archOn, float(1), mix(light.mul(mouthSkyShare(threshold, own)), float(1), inside)), float(1))
   material.customProgramCacheKey = () => `cave-rock${look.groundBiomeKey ?? (look.hasSnow ? '-snow' : '')}`
   const stopBiome = (look.onGroundBiomeChange ?? look.onSnowChange)?.(() => {
     material.colorNode = buildColorNode()
@@ -387,7 +390,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     const reach = mix(float(1), access, fillFollows).mul(mix(float(0.12), float(1), adaptation)).toVar()
     // Keep the passage visible under cover (#715). Faces looking towards the
     // eye receive the strongest fill. This term vanishes in open air.
-    const within = caveInside(access).toVar()
+    const within = doorwayInside(access, threshold, own).toVar()
     If(archOn.not().and(within.greaterThan(0.001)), () => {
       const facing = normalView.dot(positionViewDirection).clamp(0, 1)
       const form = facing.mul(1 - CAVE_MIN_EDGE).add(CAVE_MIN_EDGE)
@@ -453,8 +456,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       // Under the roof, the ground hemisphere is stone. Retain the
       // measured irradiance but lose the green cast from open grassland.
       const bounced = mix(x, mouthUnit.mul(l).mul(mouthGain), w)
-      const neutral = mix(vec3(1), vec3(1.04, 1, 0.94), biomeA.x)
-      return mix(bounced, neutral.mul(l), inside.mul(biomeA.x).mul(0.9))
+      const stony = max(biomeA.x, own)
+      const neutral = mix(vec3(1), vec3(CAVE_LIGHT_HUE[0], CAVE_LIGHT_HUE[1], CAVE_LIGHT_HUE[2]), stony)
+      return mix(bounced, neutral.mul(l), inside.mul(stony).mul(0.9))
     }
     class CaveAmbientLighting extends THREE.PhysicalLightingModel {
       override indirect(builder: THREE.NodeBuilder): void {

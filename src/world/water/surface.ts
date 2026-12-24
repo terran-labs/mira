@@ -818,7 +818,10 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   const settle = vWaterRiverA.z
   const thinAttr = vWaterRiverA.w
   const churn = vWaterRiverB.x
-  const edge = vWaterRiverB.y
+  // A cave's pool carries how much of it is there to see in the same place (buildPoolSheet).
+  const isPoolShare = vWaterRiverB.y.lessThan(-0.5)
+  const edge = select(isPoolShare, float(1e4), vWaterRiverB.y)
+  const poolShare = select(isPoolShare, vWaterRiverB.y.negate().sub(1), float(1))
   const riverUv = vWaterRiverB.zw
   // Thinning an end away only works where sheets blend. Where the water composites what is
   // behind it itself (refraction.ts: WebGPU from Medium up) a sheet replaces the one under it,
@@ -1667,7 +1670,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   })().toVar()
   const shoreClear = shoreFoamState.x
   const foam: Sum = shoreFoamState.y
-  const riverFade: THREE.Node<'float'> = shoreFoamState.z
+  const riverFade: THREE.Node<'float'> = shoreFoamState.z.mul(poolShare)
   // A running stream, 0 at sea, in a lake and where a river has settled into one.
   const running: THREE.Node<'float'> = waterModeU.y.mul(settle.oneMinus())
   const negInvClarity1 = uniform(-CLARITY_TENTH / Math.max(1e-4, waterClarity.value))
@@ -2723,22 +2726,25 @@ export function buildStillSurface(ground: { heightAt(x: number, z: number): numb
 /**
  * Still water with an outline of its own, for a pool in a cave (#819): a level sheet at `y` over
  * every metre cell of the box from (x0, z0) with a wet corner, so its edge lies just inside the rock.
- * `bedAt` is the height of the floor at a metre point, or undefined where there is no water.
+ * `bedAt` is the height of the floor at a metre point, or undefined where there is no water, and
+ * `shareAt` how much of the water is there to see, 0 to 1. The share rides the `edge` attribute, which
+ * is a distance and never negative on any other water, as -1 for none to -2 for all of it.
  */
-export function buildPoolSheet(x0: number, z0: number, nx: number, nz: number, y: number, bedAt: (x: number, z: number) => number | undefined): THREE.BufferGeometry | null {
+export function buildPoolSheet(x0: number, z0: number, nx: number, nz: number, y: number, bedAt: (x: number, z: number) => number | undefined, shareAt: (x: number, z: number) => number = () => 1): THREE.BufferGeometry | null {
   const beds = new Float32Array(nx * nz).fill(NaN), at = new Int32Array(nx * nz).fill(-1)
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) beds[j * nx + i] = bedAt(x0 + i, z0 + j) ?? NaN
-  const positions: number[] = [], uvs: number[] = [], bed: number[] = [], index: number[] = []
+  const positions: number[] = [], uvs: number[] = [], bed: number[] = [], edge: number[] = [], index: number[] = []
   const vertex = (k: number): number => {
     if (at[k] >= 0) return at[k]
-    const x = x0 + k % nx, z = z0 + Math.floor(k / nx)
-    positions.push(x, y, z); uvs.push(x, z); bed.push(Number.isNaN(beds[k]) ? y : beds[k])
+    const x = x0 + k % nx, z = z0 + Math.floor(k / nx), share = shareAt(x, z)
+    positions.push(x, y, z); uvs.push(x, z); bed.push(Number.isNaN(beds[k]) ? y : y + (beds[k] - y) * share); edge.push(-1 - share)
     return at[k] = bed.length - 1
   }
   for (let j = 0; j < nz - 1; j++) for (let i = 0; i < nx - 1; i++) {
     const k = j * nx + i
     if (Number.isNaN(beds[k]) && Number.isNaN(beds[k + 1]) && Number.isNaN(beds[k + nx]) && Number.isNaN(beds[k + nx + 1])) continue
     const a = vertex(k), b = vertex(k + 1), c = vertex(k + nx), d = vertex(k + nx + 1)
+    if (Math.min(edge[a], edge[b], edge[c], edge[d]) === -1) continue
     index.push(a, c, b, b, c, d)
   }
   if (!index.length) return null
@@ -2751,7 +2757,7 @@ export function buildPoolSheet(x0: number, z0: number, nx: number, nz: number, y
   geometry.setAttribute('flowSpeed', still(0))
   geometry.setAttribute('slope', still(0))
   geometry.setAttribute('churn', still(0))
-  geometry.setAttribute('edge', still(1e4))
+  geometry.setAttribute('edge', new THREE.Float32BufferAttribute(edge, 1))
   geometry.setIndex(index)
   geometry.computeBoundingSphere()
   return geometry
