@@ -72,7 +72,7 @@ class Surface {
       }
       load[m] /= diag[m]
       for (let i = m - 1; i >= 0; i--) load[i] = (load[i] - side * load[i + 1]) / diag[i]
-      ring =(t) => Math.max(least, load[Math.round(t * m)])
+      ring = (t) => Math.max(least, load[Math.round(t * m)])
     }
     this.patch(n, m, tile, (u, t) => {
       const d = path(Math.min(1, t + 0.001))

@@ -25,16 +25,21 @@ const VIEW = { desktop: { width: 1440, height: 900 }, phone: { width: 390, heigh
 // The whole job is bounded: a hung page must not hold a heavy slot.
 setTimeout(() => { console.log('fig-far-shots: deadline reached, giving up'); process.exit(2) }, 45 * 60 * 1000).unref()
 
-// The owner's report, 24 December 2026: Buggy and orbit camera. The camera looked about 26
-// degrees below level along -X (the buggy sat two thirds of the way down his frame).
+// The owner's report, 24 December 2026: Buggy and orbit camera, looking along -X. His pitch and
+// field of view are not in the report. In his frame the horizon is 12 per cent down and the buggy
+// 65 per cent down, 41 degrees apart from this eye: a 77 degree view pitched 29 degrees down.
 const PLAYER = { x: 411.2, z: -510.7 }
 const EYE = { x: 418.2, y: 11.7, z: -510.9 }
-const LOOK = { x: -0.899, y: -0.438, z: 0.01 }
+const pitch = Number(flag('pitch', '-29')) * Math.PI / 180
+const LOOK = { x: -Math.cos(pitch), y: Math.sin(pitch), z: 0.01 }
+const FOV = Number(flag('fov', '77'))
 /** What is switched for each held frame at the owner's pose. Every id is restored after its frame. */
 const HOLDS = {
   asplayed: {},
   'shadows-off': { 'gfx.shadowQuality': 0 },
   'aerial-off': { 'weather.aerial': 0 },
+  'banks-off': { 'weather.fogBanks': 0 },
+  'density-off': { 'weather.hazeDensity': 0 },
   'haze-off': { 'weather.aerial': 0, 'weather.hazeDensity': 0, 'weather.fogBanks': 0, 'weather.fogDensity': 0 },
 }
 /** Metres the camera has moved along the ground toward the far group, keeping its height over the ground. */
@@ -58,7 +63,7 @@ const helpers = () => {
     for (const el of document.body.querySelectorAll('*')) if (!el.contains(canvas) && el !== canvas) el.style.visibility = 'hidden'
   }
   window.sunHeight = () => s.game.scene.children.find(o => o.sunDirection?.value)?.sunDirection.value.y ?? null
-  window.look = (eye, dir) => s.camera.setCinematicPose(new V(eye.x, eye.y, eye.z), new V(eye.x + dir.x * 40, eye.y + dir.y * 40, eye.z + dir.z * 40))
+  window.look = (eye, dir, fov) => s.camera.setCinematicPose(new V(eye.x, eye.y, eye.z), new V(eye.x + dir.x * 40, eye.y + dir.y * 40, eye.z + dir.z * 40), fov)
   /** Figs within 20 degrees of the view's centre line on the ground, nearest first. */
   window.figsAhead = (eye, dir) => {
     const len = Math.hypot(dir.x, dir.z), fx = dir.x / len, fz = dir.z / len
@@ -75,6 +80,7 @@ const helpers = () => {
   window.frameFacts = (eye, dir) => ({
     sunY: +(window.sunHeight() ?? NaN).toFixed(3),
     level: s.game.quality.governor.level,
+    player: (p => ({ x: +p.x.toFixed(1), y: +p.y.toFixed(1), z: +p.z.toFixed(1) }))(s.player.object.position),
     flora: s.terrain.tropicFlora.getStats(),
     figs: window.figsAhead(eye, dir),
   })
@@ -125,7 +131,7 @@ try {
       console.log(JSON.stringify({ file, sunY: row.sunY, level: row.level, flora: row.flora, nearest: row.figs.slice(0, 4) }))
     }
     // The owner's pose, held. The camera eases to it, the suspension settles and the exposure adapts.
-    await page.evaluate(({ eye, dir }) => window.look(eye, dir), { eye: EYE, dir: LOOK })
+    await page.evaluate(({ eye, dir, fov }) => window.look(eye, dir, fov), { eye: EYE, dir: LOOK, fov: FOV })
     await ticks(page, 420)
     for (const [name, values] of Object.entries(HOLDS)) {
       const before = await page.evaluate(values => {
@@ -140,14 +146,14 @@ try {
     }
     // The walk in: the same look, the camera moved along the ground toward the far group.
     for (const metres of WALK) {
-      const eye = await page.evaluate(({ EYE, LOOK, PLAYER, metres }) => {
+      const eye = await page.evaluate(({ EYE, LOOK, PLAYER, metres, FOV }) => {
         const t = window.mira.terrain, len = Math.hypot(LOOK.x, LOOK.z)
         const x = EYE.x + (LOOK.x / len) * metres, z = EYE.z + (LOOK.z / len) * metres
         const over = EYE.y - t.heightAt(PLAYER.x, PLAYER.z)
         const eye = { x, y: t.heightAt(x, z) + over, z }
-        window.look(eye, LOOK)
+        window.look(eye, LOOK, FOV)
         return eye
-      }, { EYE, LOOK, PLAYER, metres })
+      }, { EYE, LOOK, PLAYER, metres, FOV })
       await ticks(page, 240)
       await shot(`walk-${String(metres).padStart(2, '0')}m`, eye, { metres })
     }
