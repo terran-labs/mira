@@ -126,3 +126,19 @@ function bake(grid: BenchGrid): BenchGround | null {
   }
   return { n, data }
 }
+
+/**
+ * Metres from the nearest tread edge at (x, z), bilinear like the shader's read (negative on a
+ * tread), and whether it is the riser side. For CPU placement: ground cover thins with it.
+ */
+export function benchEdgeAt(bench: BenchGround, size: number, x: number, z: number): { edge: number; riser: boolean } {
+  const n = bench.n, cell = size / n, d = bench.data
+  const fx = (x + size / 2) / cell, fz = (z + size / 2) / cell
+  const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j
+  const at = (a: number, b: number) => 4 * ((((b % n) + n) % n) * n + (((a % n) + n) % n))
+  const r = (k: number) => d[k] / 255 * 2 * BENCH_RANGE - BENCH_RANGE
+  const k00 = at(i, j), k10 = at(i + 1, j), k01 = at(i, j + 1), k11 = at(i + 1, j + 1)
+  const edge = (r(k00) * (1 - u) + r(k10) * u) * (1 - v) + (r(k01) * (1 - u) + r(k11) * u) * v
+  const riser = ((d[k00 + 2] * (1 - u) + d[k10 + 2] * u) * (1 - v) + (d[k01 + 2] * (1 - u) + d[k11 + 2] * u) * v) > 127
+  return { edge, riser }
+}

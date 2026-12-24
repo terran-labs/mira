@@ -2940,14 +2940,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             const riser = bench.z.toVar()
             const granite = mix(color(0x6f6c66), color(0xa39f96), smoothstep(-0.55, 0.55, float(mid).add(n2.mul(0.3))))
               .mul(float(fine).mul(0.08).add(0.96)).toVar()
-            const soil = mix(color(0x4f4033), color(0x6d5a45), smoothstep(-0.5, 0.5, n2)).toVar()
+            const soil = mix(color(0x5b4d3e), color(0x6e604f), smoothstep(-0.6, 0.6, n2)).toVar()
             const scree = mix(color(0x6a655d), color(0x948e83), smoothstep(-0.4, 0.4, n2.add(float(fine).mul(0.5)))).toVar()
             // The tread: soil and grit, grass in tufts that thin toward the edges, granite slab showing through.
             const ground = vec3(soil).toVar()
             ground.assign(mix(ground, scree, smoothstep(0.15, 0.7, n2.mul(0.5).add(0.5).add(float(1).sub(depth).mul(0.45)))))
-            const tufts = smoothstep(0.05, 0.3, mx_noise_float(pN.mul(0.9).add(3.7)).add(depth.mul(0.55)).sub(0.4))
+            const tufts = smoothstep(0.05, 0.3, mx_noise_float(pN.mul(0.9).add(3.7)).add(depth.mul(0.7)).sub(0.25))
             ground.assign(mix(ground, out, tufts.mul(0.92)))
-            const slab = smoothstep(0.2, 0.34, mx_noise_float(pN.mul(0.18).add(11.1)).add(n1.mul(0.12)))
+            const slab = smoothstep(0.28, 0.42, mx_noise_float(pN.mul(0.18).add(11.1)).add(n1.mul(0.12)))
             ground.assign(mix(ground, granite, slab))
             out.assign(mix(out, ground, tread.mul(amount)))
             // Beyond the edge: talus heaped at the foot of the riser, broken rock and grit over the lip,
@@ -2956,7 +2956,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             const talus = band.mul(riser).mul(smoothstep(-0.2, 0.25, n1.add(0.25)))
             const lip = band.mul(float(1).sub(riser)).mul(smoothstep(-0.3, 0.3, n1.add(0.35)))
             out.assign(mix(out, scree, talus.mul(amount)))
-            out.assign(mix(out, mix(scree, granite, smoothstep(0, 0.4, n2)).mul(0.82), lip.mul(amount)))
+            out.assign(mix(out, mix(scree, granite, smoothstep(0, 0.4, n2)).mul(0.72), lip.mul(amount)))
             // Bare crests: gentle ground ringed by steep rock keeps its granite, with grit in the hollows.
             const crest = smoothstep(0.1, 0.9, bench.y.add(n1.mul(0.35)).add(n2.mul(0.1))).mul(float(1).sub(tread))
             out.assign(mix(out, mix(granite, scree, smoothstep(0.1, 0.5, n2).mul(0.35)), crest.mul(amount)))
