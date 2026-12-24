@@ -4,7 +4,10 @@ import { freeRetired, retire, type RetireRenderer } from '../../core/retire'
 import { paletteFor } from '../../world/terrain/palettes'
 import { cameraInWater, liquidDaylight } from '../../world/water/daylight'
 import { visibleBounds } from '../vehicleLab/logic'
-import type { Exhibit, Model } from './types'
+import type { Exhibit, Model, View } from './types'
+
+/** Where a model is first looked at from, and the lens it is looked at through. */
+const FIRST: View = { yaw: -.68, pitch: .52, lens: 34 }
 
 interface Tile {
   model: Model
@@ -26,8 +29,10 @@ export class Stage {
   private tiles: Tile[] = []
   private version = 0
   private next = 0
-  private yaw = -.68
-  private pitch = .52
+  private yaw = FIRST.yaw
+  private pitch = FIRST.pitch
+  /** The view the model asked for last. */
+  private view: View | undefined
   private zoom = 1
   private corners: THREE.Vector3[] = []
   private readonly direction = new THREE.Vector3()
@@ -105,7 +110,7 @@ export class Stage {
     const framing = new THREE.Box3()
     for (const { look, label } of looks) {
       if (version !== this.version) return
-      const camera = new THREE.PerspectiveCamera(34, 1, .02, 3000)
+      const camera = new THREE.PerspectiveCamera(FIRST.lens, 1, .02, 3000)
       const model = await exhibit.build(look, { renderer: this.renderer, camera })
       if (version !== this.version) {
         const dropped: THREE.Object3D[] = []
@@ -148,6 +153,10 @@ export class Stage {
         // Shader-displaced particle and fauna instances supply their own framing extent.
         box.setFromCenterAndSize(centre, new THREE.Vector3(1.4, 1.4, 1.4).multiplyScalar(radius))
       }
+      if (model.frame) {
+        box.copy(model.frame).getCenter(centre)
+        radius = box.getSize(new THREE.Vector3()).length() / 2
+      }
       key.position.multiplyScalar(radius)
       if (exhibit.category === 'Structures' || exhibit.category === 'Vehicles' || model.dry) {
         key.castShadow = true
@@ -159,7 +168,7 @@ export class Stage {
       const canvas = document.createElement('canvas')
       canvas.setAttribute('aria-label', exhibit.label + ' in ' + label)
       const caption = document.createElement('figcaption')
-      caption.textContent = label
+      caption.textContent = model.caption ?? label
       figure.append(canvas, caption)
       this.grid.append(figure)
       const surface = canvas.getContext('2d', { alpha: false })!
@@ -196,8 +205,14 @@ export class Stage {
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h }
     const backing = this.renderer.domElement
     if (backing.width !== w || backing.height !== h) this.renderer.setSize(w, h, false)
+    const { view } = tile.model
+    if (view !== this.view) {
+      this.view = view;
+      ({ yaw: this.yaw, pitch: this.pitch } = view ?? FIRST)
+      this.zoom = 1
+    }
     camera.aspect = w / h
-    camera.updateProjectionMatrix()
+    camera.fov = (view ?? FIRST).lens
     this.direction.setFromSphericalCoords(1, Math.PI / 2 - this.pitch, this.yaw)
     this.right.crossVectors(camera.up, this.direction).normalize()
     this.up.crossVectors(this.direction, this.right)
@@ -208,6 +223,11 @@ export class Stage {
       const height = Math.abs(corner.dot(this.up))
       distance = Math.max(distance, corner.dot(this.direction) + 1.14 * Math.max(width, height) / tan)
     }
+    // A long lens stands far off: depth is measured from nearer the model, and the haze is what it was.
+    camera.near = view ? .01 * distance : .02
+    camera.far = view ? 4 * distance : 3000
+    ;(tile.scene.fog as THREE.FogExp2).density = .001 * tan / Math.tan(THREE.MathUtils.degToRad(FIRST.lens / 2))
+    camera.updateProjectionMatrix()
     camera.position.copy(this.direction).multiplyScalar(distance * this.zoom).add(centre)
     camera.lookAt(centre)
     const now = performance.now()

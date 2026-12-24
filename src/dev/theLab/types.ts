@@ -1,11 +1,19 @@
 import type * as THREE from 'three/webgpu'
 
 export type Category = 'Structures' | 'Vegetation' | 'Vehicles' | 'NPCs' | 'FX'
+/** Where to look from: round and up, radians, and how wide the lens is, degrees. */
+export interface View { yaw: number; pitch: number; lens: number }
 export interface Model {
   object: THREE.Object3D
   update?(dt: number): void
   dispose?(): void
   radius?: number
+  /** What the picture has to hold, for a model a ball would frame too loosely and whose shader hides its size. */
+  frame?: THREE.Box3
+  /** Looked at from here from the moment it says so, until the visitor turns it. */
+  readonly view?: View
+  /** What to say under it, in place of its name. */
+  caption?: string
   /** Water daylight for an underwater tile, 0 night to 1 noon; unset, the studio's dim 0.15. */
   daylight?: number
   /** A creature that is not under water: it stands in the studio's own light, on a floor of its own, and casts a shadow. */
