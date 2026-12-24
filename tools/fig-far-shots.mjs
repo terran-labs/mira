@@ -22,6 +22,7 @@ const seed = flag('seed', '751482')
 const sunY = Number(flag('sunY', '0.116'))
 const tag = flag('tag', 'tip')
 const VIEW = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } }
+const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
 // The whole job is bounded: a hung page must not hold a heavy slot.
 setTimeout(() => { console.log('fig-far-shots: deadline reached, giving up'); process.exit(2) }, 45 * 60 * 1000).unref()
 
@@ -90,12 +91,15 @@ const report = []
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 try {
   for (const size of sizes) {
-    const page = await browser.newPage({ viewport: VIEW[size], deviceScaleFactor: size === 'phone' ? 2 : 1, isMobile: size === 'phone', hasTouch: size === 'phone' })
+    // A phone-sized window is not a phone page: the game tells a phone by its user agent (src/core/device.ts).
+    const page = await browser.newPage({ viewport: VIEW[size], deviceScaleFactor: size === 'phone' ? 2 : 1, isMobile: size === 'phone', hasTouch: size === 'phone', ...(size === 'phone' ? { userAgent: PHONE_AGENT } : {}) })
     const errors = []
     page.on('pageerror', e => errors.push(e.message))
     page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
     await page.goto(`${base}?planet=archipelago&seed=${seed}&autoplay=1&vehicle=buggy&daydream=0&room=fig1013-${tag}-${size}-${Date.now().toString(36)}`)
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 300000 })
+    const profile = await page.evaluate(async () => (await import('/src/core/quality.ts')).resolvedQualityProfile())
+    if (profile !== (size === 'phone' ? 'mobile' : 'desktop')) throw new Error(`the game runs its ${profile} profile on a ${size} page`)
     await page.evaluate(helpers)
     const world = await page.evaluate(({ PLAYER }) => {
       const { params, game, terrain, player } = window.mira
@@ -126,7 +130,7 @@ try {
       const facts = await page.evaluate(({ eye, dir }) => window.frameFacts(eye, dir), { eye, dir: LOOK })
       const file = `${tag}-${size}-${name}.png`
       await page.screenshot({ path: `${out}/${file}` })
-      const row = { file, tag, size, name, hour: +hour.toFixed(2), eye, ...extra, ...facts, errors: errors.splice(0) }
+      const row = { file, tag, size, profile, name, hour: +hour.toFixed(2), eye, ...extra, ...facts, errors: errors.splice(0) }
       report.push(row)
       console.log(JSON.stringify({ file, sunY: row.sunY, level: row.level, flora: row.flora, nearest: row.figs.slice(0, 4) }))
     }
