@@ -35,7 +35,7 @@ export interface Rammer { id: number; x: number; y: number; z: number; vx: numbe
 const AHEAD = 1.3, FURTHEST = 12
 /** How fast a goat of unit scale steps sideways, and walks back afterwards, metres a second. */
 const PACE = 2.2, BACK = .9
-/** Seconds a hoof is off the ground in a step, and how high it goes, metres. */
+/** Seconds a hoof is off the ground in a step at unit scale, shorter on shorter legs, and how high it goes, metres. */
 const STEP = .14, RISE = .1
 /** The fastest a bubble goes, metres a second. */
 const OUT = 9
@@ -45,6 +45,8 @@ const LIFT = .12, HOVER = .5
 const FLANK = .75
 /** Ground this much higher or lower, metres, is a side to avoid; and the steepest, rise over run, a goat steps onto. */
 const STEEP = 1.3, SLOPE = .86
+/** The furthest it is taken from its place, metres, where there is a choice. */
+const STRAY = 4.5
 /** Slower than this a vehicle has stopped, metres a second. */
 const STOPPED = .3
 
@@ -60,48 +62,54 @@ export function stepBubbleRide(ride: BubbleRide, goat: Rider, vehicles: readonly
   const off = () => ride.lift > 0 || ride.x !== 0 || ride.z !== 0 || hooves.some(hoof => hoof.x !== 0 || hoof.z !== 0)
   if (!(dt > 0) || !Number.isFinite(goat.x + goat.y + goat.z + goat.radius)) return off()
   const pace = PACE * Math.sqrt(goat.scale)
-  let most = 0, tx = 0, tz = 0, moving = false, late = false, wait = false
+  let soonest = Infinity, tx = 0, tz = 0, going = 0, moving = false, late = false, wait = false
   for (const v of vehicles) {
     if (!Number.isFinite(v.x + v.y + v.z + v.vx + v.vz + v.hull) || Math.abs(v.y - goat.y) > 2.5) continue
-    const dx = delta(v.x, goat.x), dz = delta(v.z, goat.z), speed = Math.hypot(v.vx, v.vz), mine = ride.id === v.id
-    const long = v.hull + goat.radius, wide = FLANK * v.hull + goat.radius, lead = Math.min(FURTHEST, Math.max(.6, speed * AHEAD))
-    if (Math.abs(dx) + Math.abs(dz) > 2 * (long + lead)) continue
+    const speed = Math.hypot(v.vx, v.vz), stopped = speed < STOPPED, mine = ride.id === v.id
     // One that has stopped beside it keeps the side it had. One parked before the goat came is not in its way.
-    if (speed < STOPPED && !mine) continue
-    const hx = speed < STOPPED ? ride.hx : v.vx / speed, hz = speed < STOPPED ? ride.hz : v.vz / speed
+    if (stopped && !mine) continue
+    // From where the goat is now, not where it lives: a driver may be following it.
+    const dx = delta(v.x, goat.x) + ride.x, dz = delta(v.z, goat.z) + ride.z
+    const hx = stopped ? ride.hx : v.vx / speed, hz = stopped ? ride.hz : v.vz / speed
+    const long = v.hull + goat.radius, wide = FLANK * v.hull + goat.radius, lead = Math.min(FURTHEST, Math.max(.6, speed * AHEAD))
     const along = dx * hx + dz * hz, beside = hx * dz - hz * dx
     if (along < -long || along > long + lead) continue
-    // Not back into its way while it is here, even if it is no longer headed for the goat's place.
-    if (Math.abs(beside) >= wide) { wait ||= mine; continue }
-    const share = ease((long + lead - along) / lead)
-    if (!(share > most)) continue
-    let side = ride.side
-    if (!mine) {
-      side = beside < 0 ? -1 : 1
-      const steep = (s: number) => Math.abs(rise(-hz * (s * wide - beside), hx * (s * wide - beside))) > STEEP
-      if (steep(side) && !steep(-side)) side = -side
+    if (Math.abs(beside) > wide - .02) {
+      // Clear. It does not walk back into the way of one it has made room for until that has gone.
+      wait ||= mine && Math.abs(beside) < 2 * wide
+      continue
     }
-    const push = side * wide - beside, fx = -hz * push, fz = hx * push, left = Math.hypot(fx - ride.x, fz - ride.z)
-    most = share; tx = fx * share; tz = fz * share; moving = speed >= STOPPED
-    late = moving && left > .2 && (left > .15 + 1.1 * pace * Math.max(0, along - long) / speed || Math.abs(rise(fx, fz)) > .2 + SLOPE * Math.abs(push))
+    const time = stopped ? .5 : Math.max(0, along - long) / speed
+    if (time >= soonest) continue
+    soonest = time
+    const to = (s: number) => { const push = s * wide - beside; return { x: ride.x - hz * push, z: ride.z + hx * push, push: Math.abs(push) } }
+    const poor = (s: number) => { const at = to(s); return Math.abs(rise(at.x, at.z)) > STEEP || Math.hypot(at.x, at.z) > STRAY }
+    let side = mine && Math.abs(beside) < .4 * wide ? ride.side : beside < 0 ? -1 : 1
+    if (poor(side) && !poor(-side)) side = -side
+    const at = to(side)
+    tx = at.x; tz = at.z; moving = !stopped
+    late = moving && (at.push > .15 + 1.1 * pace * time || Math.abs(rise(tx, tz)) > .2 + SLOPE * Math.hypot(tx, tz))
+    // On foot, in good time and no faster than that takes.
+    going = Math.min(pace, Math.max(.4 * pace, 1.3 * at.push / Math.max(.05, time)))
     ride.id = v.id; ride.side = side; ride.hx = hx; ride.hz = hz
   }
-  if (!(most > 0) && wait) { tx = ride.x; tz = ride.z }
+  const pushed = soonest < Infinity
+  if (!pushed && wait) { tx = ride.x; tz = ride.z }
   // Once in the bubble it stays there until the vehicle is past, and over ground too steep to be set down on.
-  ride.carried = late || (ride.carried && (moving || Math.abs(rise(ride.x, ride.z)) > .2 + SLOPE * Math.hypot(ride.x, ride.z)))
+  ride.carried = late || (ride.carried && (moving || wait || Math.abs(rise(ride.x, ride.z)) > .2 + SLOPE * Math.hypot(ride.x, ride.z)))
   const wasX = ride.x, wasZ = ride.z, gx = tx - wasX, gz = tz - wasZ, gap = Math.hypot(gx, gz)
-  const reach = (!(most > 0) ? BACK * Math.sqrt(goat.scale) : ride.carried ? OUT : pace) * dt
+  const reach = (!pushed ? BACK * Math.sqrt(goat.scale) : ride.carried ? Math.min(OUT, 1 + 9 * gap) : going) * dt
   if (gap <= reach) { ride.x = tx; ride.z = tz } else { ride.x += gx / gap * reach; ride.z += gz / gap * reach }
   ride.lift += ((ride.carried ? LIFT : 0) - ride.lift) * Math.min(1, dt * 7)
   if (!ride.carried && ride.lift < .004) ride.lift = 0
-  if (!(most > 0) && !wait && ride.x === 0 && ride.z === 0) ride.id = undefined
+  if (!pushed && !wait && ride.x === 0 && ride.z === 0) ride.id = undefined
   walkHooves(ride, (ride.x - wasX) / dt, (ride.z - wasZ) / dt, goat.scale, dt)
   return off()
 }
 
 /** Keep the hooves under the body: a planted one stays exactly where it is until its turn to step. */
 function walkHooves(ride: BubbleRide, vx: number, vz: number, scale: number, dt: number): void {
-  const { hooves } = ride
+  const { hooves } = ride, time = STEP * Math.sqrt(scale)
   if (ride.lift > .02) {
     // Off the ground they hang under it.
     for (const hoof of hooves) {
@@ -111,11 +119,11 @@ function walkHooves(ride: BubbleRide, vx: number, vz: number, scale: number, dt:
     return
   }
   // A hoof lands ahead of the body by half of what the body will do while it is down.
-  const goalX = ride.x + vx * STEP / 2, goalZ = ride.z + vz * STEP / 2
+  const goalX = ride.x + vx * time / 2, goalZ = ride.z + vz * time / 2
   let stepping = false
   for (const hoof of hooves) {
     if (hoof.step >= 1) continue
-    hoof.step = Math.min(1, hoof.step + dt / STEP)
+    hoof.step = Math.min(1, hoof.step + dt / time)
     const k = ease(hoof.step)
     if (hoof.step === 1) { hoof.x = goalX; hoof.z = goalZ } else {
       hoof.x = hoof.fromX + (goalX - hoof.fromX) * k; hoof.z = hoof.fromZ + (goalZ - hoof.fromZ) * k
