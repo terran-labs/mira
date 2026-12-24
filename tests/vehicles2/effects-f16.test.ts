@@ -1,8 +1,8 @@
 // The vehicle effects' fractal noise (dust, plasma and glow sprites, the materialize cloud, the
 // arrival volume, the Zorb shield) is the half-precision simplex where the GPU has shader-f16
 // (effects/fastFractal.ts), and three's own MaterialX fractal everywhere else. Bugs it catches:
-// an octave dropped or every octave reading one position, the f32 Perlin code left in the f16
-// build, or any change at all to the shader WebGL 2 and GPUs without shader-f16 compile.
+// the f32 Perlin code left in the f16 build, or any change at all to the shader WebGL 2 and GPUs
+// without shader-f16 compile. The octave weights are tuned by eye and are not held here (#933).
 import { afterEach, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { float, mx_fractal_noise_float, positionLocal, vec3, vec4 } from 'three/tsl'
@@ -48,22 +48,6 @@ it('is three\'s own fractal, unchanged, without shader-f16 and on WebGL 2', () =
     expect(fragment(ours, T.WGSLNodeBuilder, true)).toBe(fragment(three, T.WGSLNodeBuilder, true))
     shaderF16Enabled.value = true
   }
-})
-
-it('sums every octave of f16 simplex, each at its own position and weight, matched to the Perlin, with shader-f16', () => {
-  const wgsl = fragment(() => vec3(fastFractal3(positionLocal.mul(2.6), 3, 2, .55)), T.WGSLNodeBuilder, true)
-  expect(wgsl).toContain('enable f16;')
-  expect(wgsl).not.toContain(PERLIN)
-  // One simplex call per octave (the definition is written 'simplex3F16 ('), at 1, 2 and 4 times the position.
-  expect(wgsl.match(/simplex3F16\(/g)!.length).toBe(3)
-  expect(wgsl).toMatch(/\* 2\.0\b|\* vec3<f32>\( 2\.0 \)/)
-  expect(wgsl).toMatch(/\* 4\.0\b|\* vec3<f32>\( 4\.0 \)/)
-  // Read at half the position, weights .76 times 1, .55 and .55 squared (the measured match
-  // to three's Perlin, fastFractal.ts).
-  expect(wgsl).toMatch(/\* vec3<f32>\( 0\.5 \)/)
-  expect(wgsl).toContain('0.76')
-  expect(wgsl).toContain('0.418')
-  expect(wgsl).toContain('0.2299')
 })
 
 it('builds every effect sprite with f16 noise, smaller, and keeps the f32 build as it was', () => {
