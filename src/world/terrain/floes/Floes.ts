@@ -328,6 +328,43 @@ export class Floes {
     s.body.setTranslation({ x: 0, y: -1e4, z: 0 }, false)
   }
 
+  /** The top of the floe over (x, z), metres, as it lies now, or -Infinity where there is none: a place to set a vehicle down. */
+  topAt(x: number, z: number): number {
+    this.sync()
+    const plan = this.plan, t = this.hooks.roomTime()
+    for (let i = 0; i < plan.count; i++) {
+      const reach = plan.radius[i] + plan.amp[i]
+      const hx = wrapDelta(x - plan.homeX[i], plan.size), hz = wrapDelta(z - plan.homeZ[i], plan.size)
+      if (hx * hx + hz * hz > reach * reach) continue
+      floePoseAt(plan, i, t, _pose)
+      if (overFloe(plan, i, _pose, x, z)) return floeTopAt(plan, this.state, i, _pose, x, z)
+    }
+    return -Infinity
+  }
+
+  /**
+   * A start on the widest floe: its middle, facing the nearest part of its rim, so a player who
+   * simply drives on tips it. `y` is the slab's top now; null with no floes. Asked for when the
+   * vehicle is placed and not before, since a floe drifts.
+   */
+  arrival(): { x: number; y: number; z: number; heading: number } | null {
+    this.sync()
+    const plan = this.plan
+    if (plan.count === 0) return null
+    let i = 0
+    for (let j = 1; j < plan.count; j++) if (plan.radius[j] > plan.radius[i]) i = j
+    floePoseAt(plan, i, this.hooks.roomTime(), _pose)
+    const { x, z } = _pose
+    let least = Infinity, heading = 0
+    for (let k = 0; k < 48; k++) {
+      const a = k * Math.PI / 24, dx = -Math.sin(a), dz = -Math.cos(a) // the way a vehicle faces at heading `a`
+      let d = 0
+      while (d < least && overFloe(plan, i, _pose, x + dx * d, z + dz * d)) d += 0.25
+      if (d < least) { least = d; heading = a }
+    }
+    return { x, y: floeTopAt(plan, this.state, i, _pose, x, z), z, heading }
+  }
+
   /**
    * True when (x, y, z) is on a floe's top: a wheel standing there is on ice, whatever the bed far
    * below it is made of (ProceduralTerrain.groundAt, which sets a tyre's grip, marks and sound).

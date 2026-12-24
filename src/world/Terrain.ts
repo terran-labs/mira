@@ -185,6 +185,8 @@ export interface Terrain {
    * `floeOutline(shape)` in terrain/floes/shape.ts, scaled by radius and turned by heading.
    */
   seaFloes?(): FloeView | null
+  /** The top of the ice floe over (x, z) as it lies now, or -Infinity: solid footing that `heightAt` does not count. */
+  floeTopAt?(x: number, z: number): number
   /**
    * What mapColourAt's picture depends on, as a string: it changes exactly when that picture
    * would (a new world or seed, the sea level, the sea's kind, a freeze). Cheap, never bakes.

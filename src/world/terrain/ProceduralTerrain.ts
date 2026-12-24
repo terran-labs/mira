@@ -1600,6 +1600,7 @@ export class ProceduralTerrain implements Terrain {
   seaLeadRevision(): number { return seaLeadRevision() }
   /** The ice floes adrift in that open water (#1019), for maps; null with none (Terrain.seaFloes). */
   seaFloes(): FloeView | null { return this.iceTop > -Infinity ? activeFloeView() : null }
+  floeTopAt(x: number, z: number): number { return this.iceTop > -Infinity ? activeFloes()?.topAt(x, z) ?? -Infinity : -Infinity }
   /** Frozen sea top height, or -Infinity when the sea is not frozen. */
   get iceSurfaceLevel(): number { return this.iceTop }
 
