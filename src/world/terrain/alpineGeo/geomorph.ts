@@ -218,7 +218,10 @@ export const GLACIATED = {
   alpGrade: 0.25,
   alpMax: 70,
   wallGrade: 1.8,
-  troughGaps: 0.25,
+  // Walled nearly all round, with a ramp through it every couple of hundred metres: measured on
+  // seed 349433, 43 of 72 bearings from the pad show rock over the trees (today's crags: 56) and
+  // 18.8 percent of the ground over 15 m is reached. Broad gaps reached more and showed far less.
+  troughRamp: 0.12,
   arete: 0.3,
   trough: 70,
   screeTalus: 0.7,
