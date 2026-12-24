@@ -196,26 +196,6 @@ export const triangle: ClassBuilder = (m, rng, form, _scale, d, family = 0) => {
     const size = delta ? (v === 0 ? .054 : .046) : .024
     iris(m, d, x, y, z, size)
     lights.push(lamp([x, y - .12 * size, z], lightColour, size * .24, .5 + v * .6))
-    if (family) {
-      // A second luminous line peeks through narrow breaks in the trailing rim.
-      // Follow the very same section stations at middle distance.
-      rail('trim', .06, .94, .99, .09, .0026)
-      if (d.level === 0) {
-        for (let j = 0; j < 6; j++) {
-          const v = .1 + .127 * j
-          rail('glow', v, v + .093, 1, -.08, .0016)
-        }
-        // A scalloped reveal runs over the thickest part of each shoulder.
-        // Interpolate on the section between its two actual crown vertices.
-        for (const start of [.05, .37, .69]) {
-          const path = steps(22, t => {
-            const f = Math.sin(PI * t) ** 2
-            return deck(side * (start + t * .29), .34 + .22 * f, 1 - .32 * f)
-          })
-          filament(m, 'trim', path, .0021)
-        }
-      }
-    }
     if (d.level === 0) {
       // Concentric sockets and a break in each quarter of the dial make
       // the underside readable even when the halo faces the observer.
@@ -235,6 +215,26 @@ export const triangle: ClassBuilder = (m, rng, form, _scale, d, family = 0) => {
     rail('trim', 0, .98, .05, .52, .003)
     rail('trim', .09, .99, .84, .28, .002)
     rail('glow', .28, .84, .006, .18, .0017)
+    if (family) {
+      // A second luminous line peeks through narrow breaks in the trailing rim.
+      // Follow the very same section stations at middle distance.
+      rail('trim', .06, .94, .99, .09, .0026)
+      if (d.level === 0) {
+        for (let j = 0; j < 6; j++) {
+          const v = .1 + .127 * j
+          filament(m, 'glow', steps(6, t => deck(side * (v + .093 * t), 1, -.08)), .0016)
+        }
+        // A scalloped reveal runs over the thickest part of each shoulder.
+        // Interpolate on the section between its two actual crown vertices.
+        for (const start of [.05, .37, .69]) {
+          const path = steps(22, t => {
+            const f = Math.sin(PI * t) ** 2
+            return deck(side * (start + t * .29), .34 + .22 * f, 1 - .32 * f)
+          })
+          filament(m, 'trim', path, .0021)
+        }
+      }
+    }
     if (d.level === 0) {
       rail('trim', .07, .89, .19, .89, .0015)
       rail('trim', 0, .85, .10, -.39, .0014)
