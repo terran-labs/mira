@@ -354,6 +354,8 @@ const SHADE_SPACING = 0.8
 const SHADE_REACH = SHADE_N * SHADE_SPACING * 0.5
 
 const UP = new THREE.Vector3()
+/** The tint a plant takes at the snow's edge: dry straw under frost (#834). */
+const FROSTED_R = 0.9, FROSTED_G = 0.88, FROSTED_B = 0.78
 
 /** `g` modulo `n`, never negative. */
 const wrapIndex = (g: number, n: number): number => { const r = g % n; return r < 0 ? r + n : r }
@@ -2164,6 +2166,17 @@ class Layer {
     if (this.rootCover) rootCover = this.rootCover(g, h, p)
     else this.spec.grow(g, h, p)
     if (!(p.scale > 0)) return Math.round(rootCover)
+    // At the snow's edge the cover is already thinned plant by plant (zoneFloorField). What is left
+    // stood full size and summer green on white ground (#834): there it is short, dry and frosted,
+    // more so the deeper into the snow it stands, so the meadow fades out and never ends at a line.
+    if (this.snowEdge) {
+      const free = this.snowEdge()
+      if (free < 1) {
+        const frost = (1 - free) * 0.85
+        p.scale *= 0.45 + 0.55 * free
+        p.r += (FROSTED_R - p.r) * frost; p.g += (FROSTED_G - p.g) * frost; p.b += (FROSTED_B - p.b) * frost
+      }
+    }
     if (apron) p.scale = Math.min(p.scale, 0.44)
     p.scale *= roadScale
     const batch = this.batches[p.shape] ?? this.batches[0]
@@ -2190,6 +2203,9 @@ class Layer {
     this.writeCover(s, Math.round(Math.max(rootCover, 180 * Math.min(1.4, p.scale))))
     return true
   }
+
+  /** Set by GroundCover on zoned worlds: 0..1 how snow-free the ground under the plant just grown is (#834). */
+  snowEdge: (() => number) | null = null
 
   dispose(): void {
     for (const b of this.batches) { b.near.dispose(); b.far?.dispose() }
@@ -3896,6 +3912,8 @@ export class GroundCover implements System {
         },
       }
       const layer = new Layer(plantedSpec, this.sampler, (seed + i * 1013) | 0, m, shading ? this.cover : null, tracks, this.plantedMushrooms, shading ? this.coverDirtyTiles : null, growForestFloor, frame, this.coverOff)
+      // Zoned worlds: the snow share zoneFloor has just read for the plant being grown (#834). The cobbles keep their colour.
+      if (growForestFloor && zoneFloor && zoneSnowOn.value > 0.5 && spec.forestFloor !== 'stone') layer.snowEdge = () => zone.snowFree
       // Lights are transparent: drawn after the ground and the plants, and sorted against the
       // water like every other transparent thing in the world. They fly over dry ground only.
       if (spec.motes) for (const mesh of layer.meshes) { mesh.renderOrder = 2; mesh.name = 'fireflies'; registerAcrossWater(mesh, 'above') }
