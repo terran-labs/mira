@@ -225,6 +225,18 @@ export interface Terrain {
   /** Regenerate the ground in place after the player shaped it by hand (sculpt.ts). */
   reshape?(): void
   /**
+   * True when the regeneration the `onRegenerate` listeners are being told of (or the last one)
+   * was a reshape of the same world: a player's brush, road, river, plants or pieces. It is not
+   * a rebuild of the world: nothing is seated, reset or cleared for it (AGENTS.md, "nothing but
+   * physics moves a player for where they drove").
+   */
+  regeneratedByReshape?(): boolean
+  /**
+   * How far the bare ground at (x, z) rose in that reshape, m (negative where it fell). Known
+   * only while the listeners run; 0 otherwise.
+   */
+  groundRiseAt?(x: number, z: number): number
+  /**
    * While true, a change of world rebuilds in slices across frames (heights from a worker)
    * instead of in one frame. Only for while the world is covered; see `whenReady`.
    */

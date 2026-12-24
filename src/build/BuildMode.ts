@@ -34,6 +34,8 @@ import { MAX_SCATTER, SCATTER, type ScatterKind, type ScatterStamp } from '../wo
 import { PATH_BRUSHES, PathEditor, courseKey, coursePreview, pathHint, worldPoursNothing, type PathBrushKind } from './pathBrushes'
 import type { PlayerPaths } from '../world/terrain/playerPaths'
 import { CourseRun, courseTime, gatesOf, type Gate } from './course'
+import { nearestImage, wrapCoord, wrapDelta } from '../../shared/wrap'
+import { blockedByVehicle, returningBlocked } from './vehicleGuard'
 import './build-mode.css'
 import {
   EMPTY_SAVE, MAX_PIECES, PIECE_GROUPS, PIECE_KINDS, PlacementCache, buildFuse, clampScale, parseSave, pieceCenter, pieceKind, pieceRadius, pieceTops,
@@ -70,6 +72,8 @@ export interface BuildHost {
   scatterKinds?(): readonly ScatterKind[]
   /** Where the player's vehicle is, so nothing is built on top of it. */
   vehicle?(): { x: number; y: number; z: number } | null
+  /** The side of the wrapping world, m, so what is built and brushed is kept inside the tile. Absent: no wrapping. */
+  worldSize?(): number
 }
 
 const STORE = 'mira.build.v1:'
@@ -156,6 +160,12 @@ export class BuildMode {
   private solo = true
   /** True when the piece in hand cannot be built because the player's vehicle is under it. */
   private parkedUnder = false
+  /** Pieces of the save kept out of the world because a vehicle stands where they go (waitForVehicles). */
+  private held = new Set<number>()
+  /** A line the dock shows in place of the tool's hint for a moment: why something was refused. */
+  private notice: { text: string; until: number } | null = null
+  /** The redo steps the last remember() discarded, handed back if that step turns out empty. */
+  private redoBefore: State[] = []
   private readonly ray = new THREE.Raycaster()
   private readonly ndc = new THREE.Vector2()
   private readonly abort = new AbortController()
@@ -183,7 +193,7 @@ export class BuildMode {
     window.addEventListener('pointerdown', e => this.onPointerDown(e), capture)
     window.addEventListener('pointermove', e => this.onPointerMove(e), capture)
     window.addEventListener('pointerup', e => this.onPointerUp(e), capture)
-    window.addEventListener('pointercancel', () => { this.looking = false; this.tap = null }, capture)
+    window.addEventListener('pointercancel', () => { this.looking = false; this.tap = null; if (this.stroke) this.dropEmptyStep(); this.stroke = null }, capture)
     window.addEventListener('wheel', e => this.onWheel(e), { capture: true, passive: false, signal })
     const off = host.onWorldRebuilt(() => { this.shownShape = ''; this.loadWorld(true) })
     signal.addEventListener('abort', off, { once: true })
@@ -200,6 +210,7 @@ export class BuildMode {
 
   dispose(): void {
     this.close()
+    clearTimeout(this.reshapeTimer)
     this.abort.abort()
     cancelAnimationFrame(this.frame)
     this.chip.remove()
@@ -234,8 +245,9 @@ export class BuildMode {
   }
 
   private apply(store = true, arrive?: BaseArrivalCue): void {
-    this.host.setPlayerBases(this.solo ? this.cache.placements(this.save, this.world()) : [], arrive)
-    this.gates = this.solo ? gatesOf(this.save.pieces) : []
+    const shown = this.shownSave()
+    this.host.setPlayerBases(this.solo ? this.cache.placements(shown, this.world()) : [], arrive)
+    this.gates = this.solo ? gatesOf(shown.pieces) : []
     this.course.reset()
     this.course.best = this.bestTime()
     if (store) {
@@ -263,7 +275,29 @@ export class BuildMode {
   private remember(): void {
     this.history.push({ save: this.save, land: this.land, paths: this.paths.paths, scatter: this.scatter })
     if (this.history.length > HISTORY) this.history.shift()
+    this.redoBefore = this.undone
     this.undone = []
+  }
+
+  /** The save as it stands in the world: without the pieces waiting for a vehicle to drive clear. */
+  private shownSave(): BuildSave {
+    return this.held.size ? { ...this.save, pieces: this.save.pieces.filter(p => !this.held.has(p.id)) } : this.save
+  }
+
+  private say(text: string): void {
+    this.notice = { text, until: performance.now() + 4500 }
+  }
+
+  /**
+   * Undo or redo would bring back a piece where a vehicle now stands. The step is refused and kept,
+   * and the dock says why: the piece is not dropped, and the vehicle is not trapped or thrown.
+   */
+  private refused(state: State, verb: 'undo' | 'redo'): boolean {
+    const back = returningBlocked(this.save.pieces, state.save.pieces, this.drivers(), this.size, (x, z) => this.host.heightAt(x, z))
+    if (!back) return false
+    this.say(`Your vehicle is where the ${pieceKind(back.k)?.name.toLowerCase() ?? 'piece'} would come back. Drive it clear, then ${verb} again.`)
+    this.lastHint = ''
+    return true
   }
 
   private restore(state: State): void {
@@ -278,15 +312,17 @@ export class BuildMode {
   }
 
   undo(): void {
-    const previous = this.history.pop()
-    if (!previous) return
+    const previous = this.history[this.history.length - 1]
+    if (!previous || this.refused(previous, 'undo')) return
+    this.history.pop()
     this.undone.push({ save: this.save, land: this.land, paths: this.paths.paths, scatter: this.scatter })
     this.restore(previous)
   }
 
   redo(): void {
-    const next = this.undone.pop()
-    if (!next) return
+    const next = this.undone[this.undone.length - 1]
+    if (!next || this.refused(next, 'redo')) return
+    this.undone.pop()
     this.history.push({ save: this.save, land: this.land, paths: this.paths.paths, scatter: this.scatter })
     this.restore(next)
   }
@@ -313,7 +349,11 @@ export class BuildMode {
   /** A press that changed nothing (the first point of a road) leaves no step to undo. */
   private dropEmptyStep(): void {
     const top = this.history[this.history.length - 1]
-    if (top && top.save === this.save && top.land === this.land && top.paths === this.paths.paths && top.scatter === this.scatter) this.history.pop()
+    if (top && top.save === this.save && top.land === this.land && top.paths === this.paths.paths && top.scatter === this.scatter) {
+      this.history.pop()
+      // Nothing was done, so nothing that could be redone is lost.
+      this.undone = this.redoBefore
+    }
   }
 
   clearAll(): void {
@@ -348,6 +388,9 @@ export class BuildMode {
   close(): void {
     if (!this.active) return
     this.active = false
+    // A brush still pressed is let go: the pointer's release is not seen once build mode is closed.
+    if (this.stroke) this.dropEmptyStep()
+    this.stroke = null
     this.spanStart = null
     this.looking = false
     this.candidate = null
@@ -378,6 +421,7 @@ export class BuildMode {
     this.host.camera.updateMatrixWorld()
     this.ray.setFromCamera(this.ndc, this.host.camera)
     const o = this.ray.ray.origin, d = this.ray.ray.direction
+    const size = this.size
 
     // The ground: march until the ray is under it, then close in.
     let ground = Infinity
@@ -403,19 +447,25 @@ export class BuildMode {
         for (const top of pieceTops(piece)) {
           const t = (top.y - o.y) / d.y
           if (t <= 0 || t >= bestT) continue
-          const x = o.x + d.x * t, z = o.z + d.z * t
-          const away = Math.hypot(x - top.x, z - top.z)
+          // The nearest image of the deck: a piece saved across the tile's edge is still under the cursor.
+          const dx = wrapDelta(top.x, o.x + d.x * t, size), dz = wrapDelta(top.z, o.z + d.z * t, size)
+          const away = Math.hypot(dx, dz)
           if (away > top.r || away < top.inner) continue
           bestT = t
-          best = { x, y: top.y, z, top }
+          best = { x: wrapCoord(top.x + dx, size), y: top.y, z: wrapCoord(top.z + dz, size), top }
         }
       }
     }
     if (best) return best
     if (!Number.isFinite(ground)) return null
-    const x = o.x + d.x * ground, z = o.z + d.z * ground
+    // Into the tile here, once: everything built or brushed from a hit is stored inside the world,
+    // where the ground, the water and the course clock all look for it.
+    const x = wrapCoord(o.x + d.x * ground, size), z = wrapCoord(o.z + d.z * ground, size)
     return { x, y: this.surface(x, z), z }
   }
+
+  /** The side of the wrapping world, or 0 where it does not wrap (shared/wrap.ts treats 0 as no wrap). */
+  private get size(): number { return this.host.worldSize?.() ?? 0 }
 
   /** Height that seats a footprint on the ground without burying its uphill edge. */
   private seat(x: number, z: number, radius: number, whole: boolean): number {
@@ -451,21 +501,38 @@ export class BuildMode {
   /** The piece that would be built where the cursor is, or null when nothing can be. */
   private propose(hit: Hit | null): BuildPiece | null {
     const piece = this.proposeAt(hit)
-    this.parkedUnder = !!piece && this.overVehicle(piece)
+    this.parkedUnder = !!piece && this.blockedByVehicle(piece)
     return this.parkedUnder ? null : piece
   }
 
-  /**
-   * A solid set down around a parked vehicle would trap it or throw it, and the game never moves
-   * a vehicle for where it is (AGENTS.md). So the piece waits until the vehicle is clear of it.
-   * A piece well above the vehicle (a terrace over a plaza it stands on) is no obstacle.
-   */
-  private overVehicle(piece: BuildPiece): boolean {
+  /** Every vehicle a solid must not appear around: the player's own. */
+  private drivers(): { x: number; y: number; z: number }[] {
     const v = this.host.vehicle?.()
-    if (!v || pieceKind(piece.k)?.form === 'span') return false
-    const c = pieceCenter(piece)
-    if (Math.hypot(v.x - c.x, v.z - c.z) > pieceRadius(piece) + 3) return false
-    return piece.g === 1 || Math.abs(piece.y - v.y) < 6
+    return v ? [v] : []
+  }
+
+  /** The one guard for every route that makes solids appear (vehicleGuard.ts). */
+  private blockedByVehicle(piece: BuildPiece): boolean {
+    return blockedByVehicle(piece, this.drivers(), this.size, (x, z) => this.host.heightAt(x, z))
+  }
+
+  /**
+   * Pieces coming back into the world on their own (the solo gate lifting) wait while a vehicle
+   * stands where they go, and arrive once it has driven clear. They stay in the save throughout.
+   */
+  private waitForVehicles(): void {
+    this.held = new Set(this.save.pieces.filter(p => this.blockedByVehicle(p)).map(p => p.id))
+  }
+
+  /** Let waiting pieces in as their ground clears. Returns true when any arrived. */
+  private releaseHeld(): boolean {
+    let arrived = false
+    for (const piece of this.save.pieces) {
+      if (this.held.has(piece.id) && !this.blockedByVehicle(piece)) { this.held.delete(piece.id); arrived = true }
+    }
+    // A piece removed from the save meanwhile no longer waits.
+    for (const id of [...this.held]) if (!this.save.pieces.some(p => p.id === id)) this.held.delete(id)
+    return arrived
   }
 
   private proposeAt(hit: Hit | null): BuildPiece | null {
@@ -474,7 +541,9 @@ export class BuildMode {
     const base = { id: this.save.n, k: kind.id, r: this.yaw, s: kind.fixedSize ? 1 : this.scale, ...(this.finish ? { c: this.finish } : {}) }
     if (kind.form === 'span') {
       if (!this.spanStart) return null
-      const far = this.spanEnd(hit)
+      // The far end's image nearest the start, so a ramp near the tile's edge is not a world long.
+      const end = this.spanEnd(hit)
+      const far = { ...end, x: nearestImage(end.x, this.spanStart.x, this.size), z: nearestImage(end.z, this.spanStart.z, this.size) }
       const a = this.edge(this.spanStart, far), b = this.edge(far, this.spanStart)
       if (!spanAllowed(a.x, a.y, a.z, b.x, b.y, b.z)) return null
       return { ...base, r: 0, x: a.x, y: a.y, z: a.z, g: a.g, x2: b.x, y2: b.y, z2: b.z, g2: b.g }
@@ -505,7 +574,7 @@ export class BuildMode {
     let bestD = Infinity
     for (const piece of this.save.pieces) {
       const c = pieceCenter(piece)
-      const d = Math.hypot(hit.x - c.x, hit.z - c.z)
+      const d = Math.hypot(wrapDelta(c.x, hit.x, this.size), wrapDelta(c.z, hit.z, this.size))
       const r = pieceRadius(piece)
       // The smallest piece under the cursor wins, so a spire on a plaza can be picked off it.
       if (d <= r && r < bestD) { best = piece; bestD = r }
@@ -526,8 +595,14 @@ export class BuildMode {
       this.solo = solo
       this.stroke = null
       this.spanStart = null
+      // Coming back, a piece waits while a vehicle stands where it goes.
+      if (solo) this.waitForVehicles(); else this.held.clear()
       this.apply(false)
-      if (this.land.length || this.paths.any) this.host.reshape?.()
+      if (this.land.length || this.paths.any || this.scatter.length) this.host.reshape?.()
+    }
+    if (this.held.size) {
+      if (this.releaseHeld()) this.apply(false)
+      if (this.held.size && this.active) this.say('Some pieces are waiting for your vehicle to drive clear of where they stand.')
     }
     this.runCourse(playing)
     if (!this.active) return
@@ -683,6 +758,8 @@ export class BuildMode {
   }
 
   private beginStroke(hit: Hit): void {
+    // A full world takes no stroke, so it leaves no empty step to undo.
+    if (!this.brush.path && ('scatter' in this.brush ? this.scatter.length >= MAX_SCATTER : this.land.length >= MAX_STAMPS)) return
     this.remember()
     if (this.brush.path) {
       if (this.paths.press(this.brush.path, hit.x, hit.z)) this.reshapeSoon()
@@ -783,7 +860,11 @@ export class BuildMode {
     else if (e.code === 'Comma') this.liftBy(-1)
     else if (e.code === 'KeyX') { this.tool = this.tool === 'erase' ? 'place' : 'erase'; this.renderState() }
     else if (e.code === 'KeyG') { this.grid = !this.grid; this.renderState() }
-    else if (e.code === 'Enter') this.act()
+    else if (e.code === 'Enter') {
+      // A dock button focused by keyboard is pressed by Enter, as any button is.
+      if (e.target instanceof HTMLElement && this.dock.contains(e.target) && e.target.closest('button')) return
+      this.act()
+    }
     else used = false
     if (used) { e.preventDefault(); e.stopImmediatePropagation() }
   }
@@ -969,7 +1050,7 @@ export class BuildMode {
     t.shuffle.hidden = !placing || this.kind.form !== 'base'
     t.undo.disabled = !this.history.length
     t.redo.disabled = !this.undone.length
-    t.clear.disabled = !this.save.pieces.length && !this.land.length && !this.paths.any
+    t.clear.disabled = !this.save.pieces.length && !this.land.length && !this.paths.any && !this.scatter.length
     for (const b of this.finishRow.children) b.classList.toggle('is-on', ((b as HTMLElement).dataset.finish || undefined) === this.finish)
     for (const card of this.shelf.children) {
       const name = card.querySelector('.mb-name')?.textContent
@@ -1018,6 +1099,10 @@ export class BuildMode {
         ? touch ? 'Press Place to build it here.' : 'Click to build. Wheel turns it. Right drag looks around.'
         : this.parkedUnder ? 'Your vehicle is in the way. Build beside it, or drive it clear first.'
           : touch ? 'Tap the ground, a deck or a roof.' : 'Point at the ground, a deck or a roof.'
+    }
+    if (this.notice) {
+      if (performance.now() < this.notice.until) text = this.notice.text
+      else this.notice = null
     }
     const state = `${text}|${action}|${can}`
     if (state === this.lastHint) return
