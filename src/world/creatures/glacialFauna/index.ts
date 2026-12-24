@@ -456,8 +456,8 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     const huddle = smooth(storm, .55, .8)
     const near2 = residentNear.value ** 2, mid2 = residentMid.value ** 2
     const t = shown % 3600
-    // Two full coats within the preset range. Treat a carrier and rider as a pair.
-    // A small preference for the current pair stops flicker at equal distances.
+    // Each current full coat scores 15% closer by squared distance to avoid
+    // flicker. The carrier and rider take both slots or neither.
     let nearest: Body | undefined, second: Body | undefined
     let firstD = Infinity, secondD = Infinity
     if (offset[0].near) for (const b of bodies) {
