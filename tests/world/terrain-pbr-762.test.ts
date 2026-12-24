@@ -39,7 +39,7 @@ afterAll(() => {
 const coverage = new T.DataTexture(new Uint8Array(4), 1, 1)
 const coverShade = (at: GroundNode, col: GroundNode): GroundNode => col.mul(texture(coverage, at.xz).r)
 
-function buildAlpineGroundWgsl(prof: 1 | 2, level: QualityLevel, pbr: 0 | 1) {
+function buildAlpineGroundWgsl(prof: 1 | 2, level: QualityLevel, pbr: 0 | 1, world: 'alpine' | 'tropic' = 'alpine') {
   noteGrantedSampledTextures({ backend: { isWebGPUBackend: true, device: { limits: { maxSampledTexturesPerShaderStage: GROUND_SAMPLED_TEXTURES } } } })
   params.set(qualityProfile.def.id, prof)
   params.set(qualityLevel.def.id, level)
@@ -53,8 +53,13 @@ function buildAlpineGroundWgsl(prof: 1 | 2, level: QualityLevel, pbr: 0 | 1) {
     const field = new ClipmapField()
     field.setMicroGain(level >= 4 ? 1 : 0)
     const ground = createTerrainMaterial(field.nodes())
-    ground.setLook(2, false, false, 95, false, true, 4)
-    ground.setZoneTop(550)
+    if (world === 'alpine') {
+      ground.setLook(2, false, false, 95, false, true, 4)
+      ground.setZoneTop(550)
+    } else {
+      // Tropic (recipe archipelago): look 3, no snow, no granite landform.
+      ground.setLook(3, false, false, 20000)
+    }
     ground.setRoads([], 2048, [{ x: 0, z: 0 }])
     ground.setCoverShade(coverShade)
     const geo = new T.PlaneGeometry(4, 4, 2, 2)
@@ -116,6 +121,26 @@ describe('biome KTX2 PBR terrain packs (#762)', () => {
       expect(pbr.beside, `${label}: beside cascades`).toBeLessThanOrEqual(GROUND_TEXTURES_BESIDE_CASCADES)
       expect(pbr.totalTex, `${label}: total sampled textures`).toBeLessThanOrEqual(GROUND_SAMPLED_TEXTURES)
       expect(pbr.bytes, `${label}: PBR WGSL smaller than procedural`).toBeLessThan(proc.bytes)
+    }
+  })
+
+  it('lays the Tropic pack on one texture_2d_array inside the #772 budget, and none with the pack off (#926)', () => {
+    // The bug this catches: a second biome's pack pushes the ground past the sampled texture
+    // limit and the ground fails to compile on a phone, or ?pbrRocks=0 still binds the pack.
+    const tiers: [string, 1 | 2, QualityLevel][] = [
+      ['Phone Medium (gfx=2)', 1, 2],
+      ['Phone High (gfx=3)', 1, 3],
+      ['Desktop High (gfx=3)', 2, 3],
+      ['Desktop Ultra (gfx=5)', 2, 5],
+    ]
+    for (const [label, prof, level] of tiers) {
+      const proc = buildAlpineGroundWgsl(prof, level, 0, 'tropic')
+      const pbr = buildAlpineGroundWgsl(prof, level, 1, 'tropic')
+      console.log(`[wgsl-926] Tropic ${label}: generated=${(proc.bytes / 1024).toFixed(1)} KB (${proc.totalTex} tex) -> pack=${(pbr.bytes / 1024).toFixed(1)} KB (${pbr.totalTex} tex, beside=${pbr.beside}, depth=${pbr.depth})`)
+      expect(proc.arrays, `${label}: no pack binding with the pack off`).toBe(0)
+      expect(pbr.arrays, `${label}: strictly 1 texture_2d_array binding`).toBe(1)
+      expect(pbr.beside, `${label}: beside cascades`).toBeLessThanOrEqual(GROUND_TEXTURES_BESIDE_CASCADES)
+      expect(pbr.totalTex, `${label}: total sampled textures`).toBeLessThanOrEqual(GROUND_SAMPLED_TEXTURES)
     }
   })
 

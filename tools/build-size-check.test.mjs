@@ -195,6 +195,27 @@ describe('build-size-check (#476)', () => {
     }
   })
 
+  it('reports the ground packs total without a ceiling and leaves packs out of the build total (#926)', () => {
+    // Five biomes at the per-download ceilings: 10.4 MiB of packs, far over the old 2.5 MiB total.
+    const files = { 'index.html': '<!doctype html><title>Mira</title>' }
+    for (const biome of ['alpine', 'tropic', 'ember', 'dune', 'frost']) {
+      files[`assets/terrain/${biome}-512.a1b2c3d4.ktx2`] = makeKtx2({ width: 512, height: 512, layers: 8, levels: 10, supercomp: 1, totalBytes: LIMITS.maxTerrainKtx2MobileBytes })
+      files[`assets/terrain/${biome}-1k.a1b2c3d4.ktx2`] = makeKtx2({ width: 1024, height: 1024, layers: 8, levels: 11, supercomp: 1, totalBytes: LIMITS.maxTerrainKtx2DesktopBytes })
+    }
+    const dir = makeDist(files)
+    try {
+      const packBytes = 5 * (LIMITS.maxTerrainKtx2MobileBytes + LIMITS.maxTerrainKtx2DesktopBytes)
+      // A build ceiling far below the packs alone still passes: packs are not counted against it.
+      const res = checkBuildSize(dir, { ...LIMITS, maxTotalRawBytes: 64 * 1024, maxTotalGzipBytes: 64 * 1024 })
+      assert.equal(res.ok, true, formatReport(res))
+      assert.equal(res.terrainPacks.raw, packBytes)
+      assert.equal(res.totalRaw - res.gatedRaw, packBytes)
+      assert.match(formatReport(res), /TERRAIN PACKS: 5 packs \(10 files\), 10\.43 MiB total \(reported, no ceiling\) \| largest phone download 600\.0 KiB \(limit 600\.0 KiB\) \| largest desktop download 1\.50 MiB \(limit 1\.50 MiB\)/)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('rejects stray, malformed, or oversized terrain KTX2 packs', () => {
     const dir = makeDist({
       'assets/terrain/alpine-unhashed.ktx2': makeKtx2(),

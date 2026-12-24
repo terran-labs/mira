@@ -1,6 +1,8 @@
 import * as THREE from 'three/webgpu'
 import alpine512Url from '../../assets/terrain/alpine-512.ktx2?url'
 import alpine1kUrl from '../../assets/terrain/alpine-1k.ktx2?url'
+import tropic512Url from '../../assets/terrain/tropic-512.ktx2?url'
+import tropic1kUrl from '../../assets/terrain/tropic-1k.ktx2?url'
 import type { TerrainPbrPackId } from './pbrTerrainPacks'
 import { getSharedKtx2Loader } from './sharedKtx2Loader'
 
@@ -12,12 +14,17 @@ export interface TerrainPbrPackUrls {
 /**
  * Lazy-imported URL table for compiled biome KTX2 PBR packs (#762).
  * Kept in its own dynamic chunk alongside KTX2Loader so the lobby startup bundle and
- * non-PBR biomes pay zero KTX2Loader bytes and zero asset fetches.
+ * non-PBR biomes pay zero KTX2Loader bytes and zero asset fetches. A `?url` import is only an
+ * address: a pack's bytes are fetched when its world is entered, never with this chunk (#926).
  */
 export const TERRAIN_PBR_PACK_URLS: Readonly<Record<TerrainPbrPackId, TerrainPbrPackUrls>> = {
   alpine: {
     mobileUrl: alpine512Url,
     desktopUrl: alpine1kUrl,
+  },
+  tropic: {
+    mobileUrl: tropic512Url,
+    desktopUrl: tropic1kUrl,
   },
 }
 

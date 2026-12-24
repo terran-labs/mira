@@ -39,8 +39,11 @@ import { ascentGranite, ascentGraniteColour, ascentRoadWeather, ascentSnow } fro
 import { graniteFace, graniteGrain, sierraJointInputs, sierraLandColour, sierraShelfSnow, sierraStone } from './graniteRock'
 import {
   ensureTerrainPbrPackLoaded, onPbrRocksReady, onTerrainPbrStateChange, pbrAlpineSurface, pbrPackVersion, pbrRocksActive,
+  setResidentTerrainPbrPack, terrainPbrPackNode,
   type PbrAlpineSurfaceResult,
 } from './pbrTerrainPacks'
+import { TERRAIN_PBR_PACKS, TERRAIN_PBR_PACK_IDS, terrainPbrPackFor, type TerrainPbrPackId } from './pbrTerrainPackRegistry'
+import { pbrLayeredGroundSurface } from './pbrLayeredGround'
 import { zoneGroundColour, zoneIceLine, zoneLedgeSnow, zoneSnow, zoneSnowOn, zoneTalus, zoneTalusAmount, zoneSnowAspect, zoneSnowColour, zoneSnowHold, zoneSnowLine, zoneSnowSoftness, zoneTint, zoneWeights, zoneWindScour } from './elevationZonesShader'
 import { defineParam, params } from '../../../shared/params'
 import { alpineGranite, alpineRoadLook, terrainCliffGeology, terrainMacroNormalsAA, terrainMarsRealism, terrainWetShores } from '../../../shared/previewParams'
@@ -2327,6 +2330,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let biomeSierra = false
   let biomeGranitic = false
   let biomePbrRocks = pbrRocksActive('alpine')
+  // The entered world's ground pack (#926, pbrTerrainPackRegistry.ts), and that pack again when its
+  // four layers are laid over the generated ground and the pack is on (null: generated ground only).
+  let worldPack: TerrainPbrPackId | null = null
+  let biomeLayeredPack: TerrainPbrPackId | null = null
+  const layeredPackOf = (pack: TerrainPbrPackId | null) =>
+    pack && TERRAIN_PBR_PACKS[pack].ground.kind === 'layered' && pbrRocksActive(pack) ? pack : null
   let curAscentGranite: GroundNode | null = null
   let curPbrAlpine: PbrAlpineSurfaceResult | null = null
   // Sierra granite's stains, joints and ledges (#762): colour multiplier xyz, relief metres w.
@@ -2966,7 +2975,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       delete (material as unknown as { __miraSubsurface?: unknown }).__miraSubsurface
     }
   }
-  material.customProgramCacheKey = () => `${useSnowSss() ? 'terrain-sss' : 'terrain'}${clipmap?.hasMicro?.() ? ':micro' : ''}${biomeGranitic && biomePbrRocks ? `:pbr${pbrPackVersion('alpine')}` : ''}`
+  material.customProgramCacheKey = () => `${useSnowSss() ? 'terrain-sss' : 'terrain'}${clipmap?.hasMicro?.() ? ':micro' : ''}${biomeGranitic && biomePbrRocks ? `:pbr${pbrPackVersion('alpine')}` : ''}${biomeLayeredPack ? `:${biomeLayeredPack}${pbrPackVersion(biomeLayeredPack)}` : ''}`
   const stopMicroEnable = clipmap?.onMicroEnable?.(() => { material.needsUpdate = true }) ?? null
   applyLightingModel()
 
@@ -3575,6 +3584,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     | (biomeKalraith ? 131072 : 0) | (biomeBadlands ? 262144 : 0) | (biomeGlacial ? 524288 : 0)
     | (biomeAscent ? 1048576 : 0) | (biomeSierra ? 2097152 : 0) | (biomeGranitic ? 4194304 : 0)
     | (graniteGrainOn ? 8388608 : 0) | (biomePbrRocks ? 16777216 : 0)
+    | (biomeLayeredPack ? 33554432 * (1 + TERRAIN_PBR_PACK_IDS.indexOf(biomeLayeredPack)) : 0)
   const snapshot = () => ({
     base,
     curCloseGrain,
@@ -3734,6 +3744,22 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         material.roughnessNode = mix(float(material.roughnessNode as GroundNode), rock.roughness, amount)
         material.normalNode = shadedNormal = mix(vec3(shadedNormal), rock.normal, amount).normalize()
       }
+      if (biomeLayeredPack) {
+        // The world's ground pack laid over the generated ground (#926, pbrLayeredGround.ts), off roads and pads.
+        const ground = TERRAIN_PBR_PACKS[biomeLayeredPack].ground
+        if (ground.kind === 'layered') {
+          const laid = pbrLayeredGroundSurface(terrainPbrPackNode(biomeLayeredPack), ground.look, {
+            p, pN, dpx: pDx, dpy: pDy, normal: surfaceNormal, aboveWater: aboveSea, big, mid, fine,
+            natural, wet: shoreWet, generated: material.colorNode as GroundNode, rich: rich && !leanMobile,
+          })
+          const nW = vec3(surfaceNormal).normalize()
+          const lean = vec3(laid.normalDelta).mul(laid.weight)
+          const tangent = lean.sub(nW.mul(nW.dot(lean)))
+          material.colorNode = laid.colour
+          material.roughnessNode = mix(float(material.roughnessNode as GroundNode), laid.roughness, laid.weight)
+          material.normalNode = shadedNormal = vec3(shadedNormal).add(cameraViewMatrix.mul(vec4(tangent, 0)).xyz.mul(0.55)).normalize()
+        }
+      }
       applyBank()
       surfaces.set(key, snapshot())
     }
@@ -3745,6 +3771,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   }
   const stopPbrReady = onPbrRocksReady((packId) => {
     if (packId === 'alpine' && biomeGranitic && biomePbrRocks) material.needsUpdate = true
+    if (packId === biomeLayeredPack) material.needsUpdate = true
   })
   const stopPbrState = onTerrainPbrStateChange(() => {
     const nextPbr = pbrRocksActive('alpine')
@@ -3754,6 +3781,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         if (nextPbr) void ensureTerrainPbrPackLoaded('alpine')
         rebuild()
       }
+    }
+    const nextLayered = layeredPackOf(worldPack)
+    if (nextLayered !== biomeLayeredPack) {
+      biomeLayeredPack = nextLayered
+      if (nextLayered) void ensureTerrainPbrPackLoaded(nextLayered)
+      rebuild()
     }
   })
   const stopMaterialSettings = params.onChange((id) => {
@@ -3959,6 +3992,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const nextAlpine = look === LOOK_ALPINE
       const nextAscent = nextAlpine && ascent
       const nextGranitic = ascent && relief === 4
+      // World entry names the world's ground pack; every other pack leaves graphics memory (#926).
+      worldPack = terrainPbrPackFor({ look, ascent, relief })
+      setResidentTerrainPbrPack(worldPack)
+      const nextLayered = layeredPackOf(worldPack)
       const nextSierra = nextGranitic || (ascent && relief === 3)
       const nextRouteLook = hasRoutePalette
       const nextSparkle = c.sparkle > 0
@@ -3980,6 +4017,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         || nextKalraith !== biomeKalraith || nextBadlands !== biomeBadlands || nextGlacial !== biomeGlacial
         || nextTrack !== biomeTrack || nextAccent !== biomeAccent
         || nextVolcanicBands !== biomeVolcanicBands || nextWetShore !== biomeWetShore
+        || nextLayered !== biomeLayeredPack
       ) {
         const snowChanged = nextSnow !== biomeSnow
         const groundBiomeChanged = snowChanged || nextAlpine !== biomeAlpine || nextLava !== biomeLava
@@ -3990,6 +4028,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         biomeAscent = nextAscent
         biomeSierra = nextSierra
         biomeGranitic = nextGranitic
+        biomeLayeredPack = nextLayered
         biomeRouteLook = nextRouteLook
         biomeSparkle = nextSparkle
         biomeMars = nextMars

@@ -250,7 +250,7 @@ export function createHeroCliffMaterial(
     if (pbrRocksActive(spec.pbrPackId)) {
       void ensureTerrainPbrPackLoaded(spec.pbrPackId)
       if (!pbrNodes) {
-        const pbr = pbrOutcropSurface(p, normalWorld, bakedAo, snowLine, zoneTopU)
+        const pbr = pbrOutcropSurface(p, normalWorld, bakedAo, snowLine, zoneTopU, spec.pbrPackId)
         const macroMod = float(0.88).add(macro.mul(0.24))
         const lit = pbr.colour
           .mul(macroMod)

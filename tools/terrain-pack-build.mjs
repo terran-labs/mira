@@ -1,0 +1,218 @@
+#!/usr/bin/env node
+/**
+ * Build a biome ground pack (#762, #926): four surfaces in, two 8-layer KTX2 arrays out.
+ *
+ *   layers 0..3  sRGB albedo of the four roles (wall rock, loose rock, shore or bed, ground cover)
+ *   layers 4..7  linear tangent-space normal XY (OpenGL convention) with roughness in B
+ *
+ * One file per tier: <id>-512.ktx2 for phones and <id>-1k.ktx2 for desktops, Basis Universal
+ * ETC1S with a full mip chain, read at run time by src/world/terrain/pbrTerrainPackLoad.ts and
+ * held to the per-download ceilings in tools/build-size-check.mjs.
+ *
+ * Usage:
+ *   node tools/terrain-pack-build.mjs <sourceDir> --encoder <dir> [--out src/assets/terrain] [--tier mobile|desktop]
+ *
+ * <sourceDir> stays OUTSIDE the repository (a folder under /tmp). It holds the source maps and a
+ * pack.json that names them, so no third-party file name ever enters the repository:
+ *
+ *   {
+ *     "id": "tropic",
+ *     "layers": [
+ *       { "source": "<file prefix>", "roughness": [0.78, 0.94] },   wall rock
+ *       { "source": "<file prefix>", "roughness": [0.55, 0.9] },    loose rock
+ *       { "source": "<file prefix>", "roughness": [0.6, 0.92] },    shore or bed
+ *       { "source": "<file prefix>", "roughness": [0.85, 0.97] }    ground cover
+ *     ],
+ *     "tiers": { "mobile": { "quality": 195 }, "desktop": { "quality": 120 } }   optional
+ *   }
+ *
+ * For each layer it reads <prefix>_diff*.{jpg,png,webp} and <prefix>_nor_gl*.{...}, and
+ * <prefix>_rough*.{...} when present. Sources must tile and must be public domain (CC0); keep
+ * the origin record of each (the site's own info file) beside it in <sourceDir>.
+ *
+ * Encoder: ktx2-encoder 0.6.0 (Basis Universal 2.50), the version every shipped pack was made
+ * with. It is not a dependency of this repository. Install it once anywhere outside the
+ * repository and pass that folder:
+ *
+ *   mkdir -p /tmp/mira-pack-encoder && cd /tmp/mira-pack-encoder && npm init -y && npm install ktx2-encoder@0.6.0
+ *   node tools/terrain-pack-build.mjs /tmp/my-pack-sources --encoder /tmp/mira-pack-encoder
+ *
+ * Image reading uses this repository's own sharp. The run prints each file's bytes and each
+ * albedo layer's mean linear luminance, which goes in the pack's `meanLuma` in
+ * src/world/terrain/pbrTerrainPackRegistry.ts.
+ */
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+const ENCODER_VERSION = '0.6.0'
+const KiB = 1024
+
+/** Tier defaults: the settings Alpine's shipped pack was encoded with. */
+export const TIERS = {
+  mobile: { suffix: '512', size: 512, quality: 195, compression: 2 },
+  desktop: { suffix: '1k', size: 1024, quality: 120, compression: 2 },
+}
+
+function fail(line) {
+  console.error(`terrain-pack-build: ${line}`)
+  process.exit(1)
+}
+
+function parseArgs(argv) {
+  const args = { sourceDir: null, encoder: process.env.MIRA_PACK_ENCODER ?? null, out: 'src/assets/terrain', tier: null }
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    if (a === '--encoder') args.encoder = argv[++i]
+    else if (a === '--out') args.out = argv[++i]
+    else if (a === '--tier') args.tier = argv[++i]
+    else if (!args.sourceDir) args.sourceDir = a
+    else fail(`unexpected argument ${a}`)
+  }
+  return args
+}
+
+/** The file in `dir` that starts with `<prefix>_<kind>` and is an image, or null. */
+function findMap(dir, prefix, kind) {
+  const start = `${prefix}_${kind}`
+  const hit = readdirSync(dir).filter(f => f.startsWith(start) && /\.(jpe?g|png|webp)$/i.test(f)).sort()
+  return hit.length ? join(dir, hit[0]) : null
+}
+
+async function loadEncoder(dir) {
+  const how = `install it with: mkdir -p /tmp/mira-pack-encoder && cd /tmp/mira-pack-encoder && npm init -y && npm install ktx2-encoder@${ENCODER_VERSION}, then pass --encoder /tmp/mira-pack-encoder`
+  if (!dir) fail(`ktx2-encoder ${ENCODER_VERSION} is needed and is not a repository dependency; ${how}`)
+  const root = join(resolve(dir), 'node_modules', 'ktx2-encoder')
+  if (!existsSync(join(root, 'package.json'))) fail(`no ktx2-encoder under ${dir}; ${how}`)
+  const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version
+  if (version !== ENCODER_VERSION) fail(`ktx2-encoder ${version} found under ${dir}, but packs are built with ${ENCODER_VERSION}; ${how}`)
+  const { NodeBasisEncoder } = await import(pathToFileURL(join(root, 'dist', 'node', 'NodeBasisEncoder.js')).href)
+  return new NodeBasisEncoder().init()
+}
+
+async function loadSharp() {
+  try {
+    return (await import('sharp')).default
+  } catch {
+    fail('sharp is missing; run npm ci in the repository first')
+  }
+}
+
+function encodeArray(basis, slices, tier) {
+  const encoder = new basis.BasisEncoder()
+  try {
+    encoder.setCreateKTX2File(true)
+    encoder.setTexType(1) // 2D array
+    encoder.setMipGen(true)
+    encoder.setYFlip(false)
+    // A linear file: the normal and roughness layers must read exact values, and the shader
+    // decodes the albedo layers from sRGB itself.
+    encoder.setPerceptual(false)
+    if (typeof encoder.setKTX2AndBasisSRGBTransferFunc === 'function') encoder.setKTX2AndBasisSRGBTransferFunc(false)
+    else encoder.setKTX2SRGBTransferFunc(false)
+    encoder.setUASTC(false)
+    encoder.setQualityLevel(tier.quality)
+    if (typeof encoder.setETC1SCompressionLevel === 'function') encoder.setETC1SCompressionLevel(tier.compression)
+    else encoder.setCompressionLevel(tier.compression)
+    slices.forEach((s, i) => {
+      if (encoder.setSliceSourceImage(i, s, tier.size, tier.size, 0) === false) throw new Error(`slice ${i} was refused`)
+    })
+    const buf = new Uint8Array(slices.length * tier.size * tier.size * 6 + 262144)
+    const len = encoder.encode(buf)
+    if (!len) throw new Error('the encoder returned nothing')
+    return buf.slice(0, len)
+  } finally {
+    encoder.delete()
+  }
+}
+
+/** Mean linear luminance as the ground shader reads a layer (pow 2.2, then its luma weights). */
+function meanLinearLuma(rgba) {
+  let sum = 0
+  const n = rgba.length / 4
+  for (let i = 0; i < n; i++) {
+    const o = i * 4
+    sum += 0.27 * (rgba[o] / 255) ** 2.2 + 0.54 * (rgba[o + 1] / 255) ** 2.2 + 0.19 * (rgba[o + 2] / 255) ** 2.2
+  }
+  return sum / n
+}
+
+function percentile(sorted, q) {
+  return sorted[Math.min(sorted.length - 1, Math.max(0, Math.round(q * (sorted.length - 1))))]
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2))
+  if (!args.sourceDir) fail('usage: node tools/terrain-pack-build.mjs <sourceDir> --encoder <dir> [--out src/assets/terrain] [--tier mobile|desktop]')
+  const sourceDir = resolve(args.sourceDir)
+  const recipePath = join(sourceDir, 'pack.json')
+  if (!existsSync(recipePath)) fail(`${recipePath} is missing; see the header of this file for its shape`)
+  const recipe = JSON.parse(readFileSync(recipePath, 'utf8'))
+  if (!/^[a-z0-9-]+$/.test(recipe.id ?? '')) fail('pack.json needs an "id" of lower-case letters, digits and dashes')
+  if (!Array.isArray(recipe.layers) || recipe.layers.length !== 4) fail('pack.json needs exactly four layers: wall rock, loose rock, shore or bed, ground cover')
+  const tiers = Object.entries(TIERS)
+    .filter(([name]) => !args.tier || args.tier === name)
+    .map(([name, base]) => ({ name, ...base, ...(recipe.tiers?.[name] ?? {}) }))
+  if (!tiers.length) fail(`unknown tier ${args.tier}`)
+
+  const sharp = await loadSharp()
+  const basis = await loadEncoder(args.encoder)
+  mkdirSync(args.out, { recursive: true })
+
+  const rgba = async (file, size) => new Uint8Array(await sharp(file).resize(size, size, { kernel: 'lanczos3' }).removeAlpha().ensureAlpha().raw().toBuffer())
+
+  for (const tier of tiers) {
+    const albedo = []
+    const relief = []
+    const lumas = []
+    for (const [i, layer] of recipe.layers.entries()) {
+      const diff = findMap(sourceDir, layer.source, 'diff')
+      const nor = findMap(sourceDir, layer.source, 'nor_gl')
+      const rough = findMap(sourceDir, layer.source, 'rough')
+      if (!diff || !nor) fail(`layer ${i} (${layer.source}): needs <prefix>_diff* and <prefix>_nor_gl* images in ${sourceDir}`)
+      const [lo, hi] = layer.roughness ?? [0.75, 0.95]
+      const d = await rgba(diff, tier.size)
+      const n = await rgba(nor, tier.size)
+      const r = rough ? await rgba(rough, tier.size) : null
+      const texels = tier.size * tier.size
+      // A measured roughness map keeps its own pattern, stretched between its 2nd and 98th
+      // percentile onto the layer's range. Without one, roughness is read from the surface:
+      // dark and steep is rough, pale and flat is smoother (how Alpine's layers were made).
+      let r0 = 0, r1 = 255
+      if (r) {
+        const sorted = Uint8Array.from({ length: texels }, (_, k) => r[k * 4]).sort()
+        r0 = percentile(sorted, 0.02)
+        r1 = Math.max(r0 + 1, percentile(sorted, 0.98))
+      }
+      const out = new Uint8Array(texels * 4)
+      for (let k = 0; k < texels; k++) {
+        const o = k * 4
+        let t
+        if (r) {
+          t = Math.max(0, Math.min(1, (r[o] - r0) / (r1 - r0)))
+        } else {
+          const luma = (d[o] * 0.299 + d[o + 1] * 0.587 + d[o + 2] * 0.114) / 255
+          const flat = Math.max(0, Math.min(1, (n[o + 2] - 128) / 127))
+          t = Math.max(0, Math.min(1, 1 - luma * 0.55 - flat * 0.35 + 0.15))
+        }
+        out[o] = n[o]
+        out[o + 1] = n[o + 1]
+        out[o + 2] = Math.round((lo + (hi - lo) * t) * 255)
+        out[o + 3] = 255
+      }
+      albedo.push(d)
+      relief.push(out)
+      lumas.push(meanLinearLuma(d))
+    }
+    const t0 = performance.now()
+    const file = encodeArray(basis, [...albedo, ...relief], tier)
+    const name = `${recipe.id}-${tier.suffix}.ktx2`
+    writeFileSync(join(args.out, name), file)
+    console.log(`TERRAIN PACK ${name}: ${file.length} bytes (${(file.length / KiB).toFixed(1)} KiB), ${tier.size}x${tier.size} x 8 layers, ETC1S quality ${tier.quality}, ${Math.round(performance.now() - t0)} ms`)
+    console.log(`  meanLuma [${lumas.map(v => v.toFixed(3)).join(', ')}]`)
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.url).pathname)) {
+  main().catch(err => fail(String(err?.stack ?? err)))
+}
