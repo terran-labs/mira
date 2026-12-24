@@ -49,7 +49,7 @@ import { cavernMagmaPoolSurfaceAt } from './caves/cavernShape'
 import { SpringCaves } from './SpringCaves'
 import { Caverns } from './caves/Caverns'
 import { RtinTerrain } from './rtin/RtinTerrain'
-import { levelsDownTo } from './rtin/rtinMesh'
+import { type RtinBuild, levelsDownTo } from './rtin/rtinMesh'
 import { rtinFinest as rtinFinest_, rtinOn } from './rtin/rtinParams'
 import { ArchipelagoFerns } from './ArchipelagoFerns'
 import { TropicFlora } from './tropicFlora/TropicFlora'
@@ -72,6 +72,7 @@ import { type GlacialFieldPhases, LOOK_GLACIAL, glacialFieldPhases, sampleGlacia
 import { type SliceStep, drain, runSliced } from '../../core/sliced'
 import type { TerrainSettings } from './settings'
 import { type TerrainResult, requestTerrain } from './terrainWorkerClient'
+import { type BootGround, terrainKey } from './bootTerrain'
 import { type TerrainMaterial, createTerrainMaterial, inlandWaterFor, terrainBlendWidth } from './material'
 import { attachTerrainPbrRenderer } from './pbrTerrainPacks'
 import { LOD_FAR, LOD_NEAR, type TerrainMeshes, type TriangleStats, createTerrainMeshes } from './mesh'
@@ -374,7 +375,11 @@ export class ProceduralTerrain implements Terrain {
   private landmarksGrottosRef: readonly unknown[] | null = null
   private landmarksSunkenRef: readonly unknown[] | null = null
 
-  constructor(private readonly game: Game, private seed: number) {
+  /**
+   * `boot`: this world's ground as the terrain worker generated it while the renderer started
+   * (bootTerrain.ts, #866). Without it, or when it is for other settings, the ground is generated here.
+   */
+  constructor(private readonly game: Game, private seed: number, boot?: BootGround) {
     // Single player: waves follow simulated time. Networking may swap in the server clock.
     setWaterClock(() => game.time)
     attachTerrainPbrRenderer(game.renderer)
@@ -382,11 +387,29 @@ export class ProceduralTerrain implements Terrain {
     // planted at the covered entry, when its result can have arrived (trees.ts plantDeferredConifers).
     if (alpineLandscapeEnabled({ settings: currentTerrainSettings() })) void prefetchConiferPrep(!!coniferDeepCrowns.value)
     resetSeamShift()
-    this.data = this.generate()
+    // Keep the boot worker for later worlds; one that broke is not asked again.
+    if (boot) this.worker = boot.worker
+    const ready = boot?.result && boot.key === ProceduralTerrain.key(seed, currentTerrainSettings()) ? boot.result : null
+    let bootRtin: { build: RtinBuild; finest: number } | null = null
+    if (ready) {
+      this.data = ready.data
+      configureWorldWater(ready.data.size, this.seed)
+      this.syncSurfBreaks(ready.data)
+      this.lastSeamCorrection = ready.seam
+      this.lastGenerateMs = ready.ms
+      // The worker opened the real holes before it built the far chunks; a trial override is
+      // applied here instead and its chunks are not used (as in rebuildSteps).
+      const trialOverride = realHoleTrial()
+      if (!trialOverride && ready.realHoles) adoptRealHoleState(this.data, ready.realHoles)
+      else applyRealHoleOpenings(this.data)
+      if (ready.rtin && !trialOverride) bootRtin = { build: ready.rtin, finest: boot!.rtinFinest }
+    } else {
+      this.data = this.generate()
+      applyRealHoleOpenings(this.data)
+    }
     // Fire replaces the old snags and crystal props, including their tree colliders.
     if (this.data.settings.look === 0) this.data.trees = new Float32Array(0)
-    applyRealHoleOpenings(this.data)
-    recordInitialTerrainGeneration(this.lastGenerateMs)
+    recordInitialTerrainGeneration(this.lastGenerateMs, ready ? 'worker' : 'main')
     this.sampler = new HeightSampler(this.data)
     this.look = createTerrainMaterial()
     this.look.setSummit(this.summitHeight())
@@ -619,6 +642,7 @@ export class ProceduralTerrain implements Terrain {
     this.rtin = game.add(new RtinTerrain(game.scene, this.sampler, game.camera as THREE.PerspectiveCamera | undefined,
       () => this.clip?.look.material ?? null, () => this.clip?.field.farReach.value ?? 0,
       () => game.renderer?.domElement?.height ?? 900, () => this.terrainWorker()), 'Far terrain')
+    if (bootRtin) this.rtin.offer(bootRtin.build, bootRtin.finest, this.data)
     // Sky access in every cavern (#715): built with the world, under the entry cover.
     this.buildSkyAccess()
     this.cascadeFerns = game.add(new ArchipelagoFerns(game.scene, this.sampler, game.camera, game.world), 'Cascade ferns')
@@ -1084,7 +1108,7 @@ export class ProceduralTerrain implements Terrain {
     }
     return this.worker
   }
-  private static key(seed: number, settings: TerrainSettings): string { return `${seed | 0}:${JSON.stringify(settings)}` }
+  private static key(seed: number, settings: TerrainSettings): string { return terrainKey(seed, settings) }
 
   /**
    * Start generating a world off the main thread before it is asked for: the shell calls this
