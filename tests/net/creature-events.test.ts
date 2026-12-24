@@ -343,6 +343,9 @@ describe('creature records in the room', () => {
   // Two drivers meet the same goat. Each client knows where it is only from the trip it was on.
   it('lets a goat break off the trip it is on for another vehicle, but only the trip it is really on', () => {
     const a = join('A'), b = join('B'), c = join('C')
+    // On no trip at all: nobody could build one that follows it.
+    propose(c.peer, goatSteps(c.id, { after: now() - 5 }))
+    expect(heard(c.peer)).toHaveLength(0)
     const first = goatSteps(a.id, { end: now() + 30 })
     propose(a.peer, first)
     clock += 5000
