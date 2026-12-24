@@ -64,3 +64,37 @@ function willowLean(sampler: { heightAt(x: number, z: number): number }, x: numb
   const g = Math.hypot(gx, gz)
   return g < 0.3 ? null : { x: -gx / g, z: -gz / g }
 }
+
+/** The share of bank trees planted as broadleaves in a forestKinds world: riparianShare's default, fixed because planting is collision. */
+const PLANTED_BANK_SHARE = 0.68
+
+/**
+ * Bank trees for worlds made with terrain.forestKinds (#1044): the same choice riparianKindFor makes
+ * when a tree is drawn, made once when it is planted, so the tree's species says what it is and its
+ * collider and drawn stem agree. Lake banks as before, and stream banks too: `streamEdge` is the
+ * distance to the nearest stream's edge in metres (Infinity when none is near). Fixed numbers and
+ * integer hashes only.
+ */
+export function plantedBankKind(data: MultiLakeWorld, ground: { heightAt(x: number, z: number): number },
+  x: number, y: number, z: number, h: number, streamEdge: number): 'aspen' | 'cottonwood' | 'willow' | null {
+  let bank = 0, low = false
+  const hit = nearestFreshwaterLake(data, x, z, 36)
+  if (hit) {
+    const rise = y - hit.lake.elevation
+    if (rise >= 0.32 && rise < 20) {
+      const lowLip = rise >= 0.4 && rise < 3.8 && hit.edgeDist <= 24 ? 0.58 : 0
+      bank = Math.min(1, 1.85 * freshwaterBankCover(data, x, y, z) + lowLip)
+      low = rise < 6.5
+    }
+  }
+  if (streamEdge < 24) {
+    const t = Math.min(1, Math.max(0, (24 - streamEdge) / 16)), stream = 0.85 * t * t * (3 - 2 * t)
+    if (stream > bank) bank = stream
+    low ||= streamEdge < 12
+  }
+  const roll = ((h >>> 4) & 1023) / 1024
+  if (!(bank > 0 && roll < bank * PLANTED_BANK_SHARE)) return null
+  const pick = ((h >>> 14) & 255) / 255
+  if (low && pick < 0.44 && willowLean(ground, x, z)) return 'willow'
+  return pick < 0.74 ? 'aspen' : 'cottonwood'
+}
