@@ -63,6 +63,7 @@ import { KIND_ALPINE } from '../world/terrain/settings'
 import type { BotGearHooks as BotDecisionHooks } from '../bots/gear'
 import { BotGear, botGearOptions } from '../gear/BotGear'
 import { Lasers } from '../gear/Lasers'
+import { noseWorld } from '../gear/nose'
 import { Blast } from '../gear/blast'
 import { beamAimDirection } from '../gear/aim'
 import { laserInterval, lasersAllowed, laserSpeed } from '../gear/params'
@@ -605,6 +606,19 @@ export class NetClient implements System {
         const v = this.vehicleOf(id)
         if (!v) return false
         v.drawnCockpit(alpha, out)
+        return true
+      },
+      poseOf: (id, alpha, at, turn) => {
+        const v = this.vehicleOf(id)
+        if (!v) return false
+        v.drawnCentre(alpha, at); v.drawnQuaternion(alpha, turn)
+        return true
+      },
+      seatedIn: (id) => { const seat = game.camera.userData.seat; return Boolean(seat) && seat === this.vehicleOf(id)?.object },
+      noseOf: (id, out) => {
+        const v = this.vehicleOf(id)
+        if (!v) return false
+        noseWorld(v, out)
         return true
       },
       judgedId: (h) => this.judgedId(h),
@@ -3167,6 +3181,11 @@ export class NetClient implements System {
         }
         break
       }
+      case 'release':
+        // This build is not the release the server runs, so the room holds only players on this
+        // build (#836). The update notice says so and offers the reload (ui/updates/UpdateNotice.ts).
+        if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('mira:off-release', { detail: { current: msg.current } }))
+        break
       case 'error':
         if (msg.message === 'busy' || msg.message === 'room unavailable') break
         if (msg.message === 'room is full') {
