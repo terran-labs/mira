@@ -175,6 +175,23 @@ function seabedDomePrimitives(): ArchPrimitive[] {
   ]
 }
 
+/**
+ * Names of the vehicles that can visit a seabed dome, by the same rule the vehicle swap refuses
+ * by inside one (vehicles/buoyancy.ts canLeaveAirPocket). main.ts supplies it; this module stays
+ * free of the vehicles.
+ */
+let seabedVisitors: () => readonly string[] = () => []
+export function setSeabedVisitors(source: () => readonly string[]): void { seabedVisitors = source }
+
+/** The seabed dome's card line: what it is and who can get in. */
+export function seabedBlurb(): string {
+  const names = seabedVisitors()
+  const who = names.length === 0 ? 'Only vehicles that sink or dive can visit.'
+    : names.length === 1 ? `Only the ${names[0]} can visit: it sinks or dives.`
+    : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} can visit: they sink or dive.`
+  return `A dry glass dome on the sea floor, entered from below. ${who}`
+}
+
 /** How far below the water's rest level the sea floor must be for a seabed dome. */
 export function seabedDepthNeeded(waveHeight: number): number {
   return SEABED.floor + SEABED.domeR + SEABED.clearAbove + Math.max(0, waveHeight)
@@ -236,7 +253,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
   // Structures
   {
     id: 'seabed', name: 'Seabed dome', group: 'Structures', radius: SEABED.deckR, fixedSize: true, seabed: true,
-    blurb: 'A dry glass dome on the sea floor. Climb the ramp up through its moonpool.',
+    get blurb() { return seabedBlurb() },
     icon: 'M4 15a8 8 0 0 1 16 0zM2 15h7M15 15h7M9 15l3 5M2 20h20M2 5c2-1.500 4-1.500 6 0s4 1.500 6 0 4-1.500 6 0',
     make: () => seabedDomePrimitives(),
   },

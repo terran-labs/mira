@@ -84,6 +84,7 @@ import { readVehicleChoice, tintFor } from './ui/VehicleChoice'
 import { type VehicleKind, VEHICLE_KINDS, canonicalVehicleKind, createVehicle } from './vehicles'
 import { canLeaveAirPocket } from './vehicles/buoyancy'
 import { DRY_POCKETS, pocketSurface } from './world/water/dryPocket'
+import { setSeabedVisitors } from './build/playerBase'
 import { PlayerSlot } from './vehicles/PlayerSlot'
 import { capturePlayerSwap, createVehicleSwapper } from './vehicles/swap'
 import { Materialize, worldEntryMaterializeOptions } from './vehicles/effects/Materialize'
@@ -981,6 +982,8 @@ async function main(): Promise<void> {
   ;(shell as unknown as { setVehicleSwap?: (swap: (kind: VehicleKind, config?: number) => Vehicle | null) => void }).setVehicleSwap?.(swapVehicle)
   // In a seabed dome's air pocket the way out is down through the moonpool: a vehicle that floats
   // and cannot dive would be there for good, so the picker does not switch to one (#542).
+  // The seabed dome's card names who can visit by the same rule (playerBase.ts seabedBlurb).
+  setSeabedVisitors(() => VEHICLE_KINDS.filter(v => canLeaveAirPocket(canonicalVehicleKind(v.kind))).map(v => v.name))
   ;(shell as unknown as { setSwapRefusal?: (refuse: (kind: VehicleKind) => string | null) => void }).setSwapRefusal?.(kind => {
     if (!DRY_POCKETS.count) return null
     const p = slot.current.body.translation()

@@ -188,3 +188,35 @@ describe('a vehicle drives in through the moonpool and out again', () => {
     }, 120_000)
   }
 })
+
+/** Turn a vehicle in place, by its own pose, to face along (dx, dz). */
+function face(v: Vehicle, dx: number, dz: number): void {
+  const q = v.body.rotation(), p = v.body.translation()
+  const fx = -(2 * (q.x * q.z + q.w * q.y)), fz = -(1 - 2 * (q.x * q.x + q.y * q.y))
+  v.teleport(new THREE.Vector3(p.x, p.y, p.z), Math.atan2(dx, dz) - Math.atan2(fx, fz))
+}
+
+describe('a vehicle driven into the glass backs off it under its own power', () => {
+  // The glass meets the floor at the dome's rim and curves in over it: driven hard outward, a
+  // vehicle runs its nose under that curve. Reversing must free it; nothing else will.
+  it.each(KINDS)('%s', kind => {
+    const h = seabedWorld()
+    const v = createVehicle(h.game, h.terrain, kind, new THREE.Vector3(12, FLOOR + 1.6, 0))
+    v.isLocal = true
+    face(v, 1, 0)
+    h.step(v, 50)
+    const input = (h.game as unknown as { input: Input }).input
+    input.state.y = 1
+    h.step(v, 250)
+    const pressed = v.body.translation().x
+    input.state.y = -1
+    h.step(v, 250)
+    input.state.y = 0
+    const back = v.body.translation()
+    h.world.free()
+    expect([back.x, back.y, back.z].every(Number.isFinite)).toBe(true)
+    // Still inside the glass, and backed away from where it pressed.
+    expect(Math.hypot(back.x, back.z)).toBeLessThan(SEABED.domeR)
+    expect(pressed - back.x, `pressed at x ${pressed.toFixed(2)}, backed to ${back.x.toFixed(2)}`).toBeGreaterThan(1.5)
+  }, 30_000)
+})
