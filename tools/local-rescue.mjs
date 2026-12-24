@@ -25,7 +25,7 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
-import { setPriority } from 'node:os'
+import { getPriority, setPriority } from 'node:os'
 import { basename, dirname, extname, join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { ledgerFolder, mainCheckout, option, readRecord, run, SSH, writeWhole } from './lib/lost-work.mjs'
@@ -363,7 +363,8 @@ async function backup(rows, main, index, save) {
 }
 
 async function main() {
-  setPriority(10) // behind everything the owner is doing; git, tar and ssh inherit it
+  // Behind everything the owner is doing; git, tar and ssh inherit it. A scheduled job may start lower already, and going up is refused.
+  if (getPriority() < 10) setPriority(10)
   const flag = (f) => process.argv.includes(f), main = await mainCheckout(), folder = ledgerFolder(main), only = option('--only')
   const file = option('--out') ?? join(folder, 'local-rescue.json'), previous = readRecord(file), at = new Date().toISOString()
   // What this tool remembers between runs: when it read each worktree, which held something, and what Nexus has.

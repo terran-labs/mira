@@ -42,7 +42,8 @@ export function stateOf(job, lines) {
 export function resultLine(job, lines) {
   if (job.folder !== 'done') return ''
   if (!lines.length) return `rc=${job.rc}, and the result file is missing`
-  const tests = lines.filter((l) => /^\s*Tests\s/.test(l) && TESTS.test(l)).at(-1)
+  const counts = lines.filter((l) => /^\s*Tests\s/.test(l) && TESTS.test(l))
+  const tests = counts.filter((l) => / failed\b/.test(l)).at(-1) ?? counts.at(-1) // a job may run the tests several times
   const verdict = lines.filter((l) => /^NEXUS (?!SUITE RESULT)/.test(l)).at(-1)
   const masked = job.rc === 0 && stateOf(job, lines) === 'failed' ? 'rc=0, but tests failed' : null
   const text = [masked, tests, verdict, verdict?.includes('rc=') || !job.rc ? null : `rc=${job.rc}`].filter(Boolean).join('; ') || `rc=${job.rc}`
