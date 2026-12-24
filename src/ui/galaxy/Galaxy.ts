@@ -2384,12 +2384,11 @@ void main() {
       // On a marched world the tufts carry the cloud: the flat deck gives way as they come in.
       cloud *= 1.0 - deckFade;
     }
-    // Light: one curve from day to night (#1057, see lobby.twilight). Twilight is as wide as the air is deep.
+    // Light: one curve from day to night, twilight as wide as the air is deep (#1057, see lobby.twilight).
     float facing = dot(shadeN, light), soft = 0.06 * min(airOf.w, 1.5), airShare = min(airOf.w * 4.0, 1.0);
     float band = mix(0.015, 0.04 + 0.1 * min(airOf.w, 1.5), airShare) * uTwilight + 1e-4;
     float sunUp = (facing + soft) / (1.0 + soft);
     float day = sunUp >= band ? sunUp : (sunUp <= -band ? 0.0 : (sunUp + band) * (sunUp + band) / (4.0 * band));
-    // Airless dust holds its brightness until the sun is low, then falls fast: a crisp line (Lommel-Seeliger).
     float seen = max(dot(normal, -ray), 0.2), lit85 = pow(day, 0.85);
     day = airShare < 1.0 ? mix(day * (1.0 + seen) / (day + seen), lit85, airShare) : lit85;
     day *= 1.0 - tuftShadow;
