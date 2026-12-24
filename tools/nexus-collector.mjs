@@ -19,6 +19,8 @@
 //
 // A run that MUST fail, a test without its fix, says so with its own exit code, and prints into the log:
 //     npx vitest run tests/x.test.ts; echo WANT_FAIL=$?
+// A job aimed at 127.0.0.1:9, where nothing ever listens, rehearses a capture script. That it could not
+// load a page from there is no failure, and no pass either (the coordinator, 24 December 2026).
 // Nothing else excuses a failure. `mayBeMeant` quotes words that sound like it, for whoever settles the row.
 import { readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
@@ -26,7 +28,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { ledgerFolder, mainCheckout, option, readRecord, run, SSH, writeWhole } from './lib/lost-work.mjs'
 
 const HOURS = 48
-const FIELDS = 3 // raise it when a row gains a field, and the next run reads all 48 hours again
+const FIELDS = 4 // raise it when a row gains a field or a rule changes, and the next run reads all 48 hours again
 const PARTS = 12 // of about 20 seconds each
 const OVERLAP_S = 120 // read this much again each time, so a job that ended during the last read is not missed
 const READER = fileURLToPath(new URL('./lib/nexus-read-queue.py', import.meta.url))
@@ -133,16 +135,22 @@ function runsIn(lines) {
 /** Did this failed run name every file it counted? */
 const isWhole = (r) => !r.more && (r.node ? r.seen === r.node : r.files > 0 && r.named.size === r.files)
 
-/** Everything a job's logs say. A run that stands in several of them is one run. */
+const NOBODY = /(?<![\d.])127\.0\.0\.1:9(?!\d)/ // the discard port, and no other
+
+/**
+ * Everything a job's logs say. A run that stands in several of them is one run. `rehearsed` when a check
+ * failed only because the job itself was aimed at the discard port; those lines are not among `checks`.
+ */
 function readJob(job) {
-  const lines = (job.evidence ?? []).flat(), runs = [], byId = new Map()
+  const lines = (job.evidence ?? []).flat(), runs = [], byId = new Map(), checks = [...new Set(lines.filter(checkFailed))]
+  const aimed = NOBODY.test((job.args ?? []).join(' ')), expected = (l) => aimed && NOBODY.test(l)
   for (const r of (job.evidence ?? []).flatMap(runsIn)) {
     const known = r.id && byId.get(r.id)
     if (!known) { runs.push(r); if (r.id) byId.set(r.id, r); continue }
     const better = isWhole(r) && !isWhole(known) ? r : known
     Object.assign(known, { ...better, failed: known.failed || r.failed, more: known.more || r.more, passed: known.passed || r.passed, wanted: known.wanted ?? r.wanted })
   }
-  return { lines, runs, failing: runs.filter((r) => r.failed), typecheck: lines.some(typecheckFailed), checks: [...new Set(lines.filter(checkFailed))] }
+  return { lines, runs, failing: runs.filter((r) => r.failed), typecheck: lines.some(typecheckFailed), checks: checks.filter((l) => !expected(l)), rehearsed: checks.some(expected) }
 }
 
 /** The failures that are not tests, quoted: no run of the tests can prove them fixed. */
@@ -211,7 +219,8 @@ const MARKED = /(?:\bvitest run|\bnode --test)\b[^;&|<>()\n]*[;\n]\s*echo\s+["']
  */
 export function meantToFail(job, state) {
   if (state !== 'failed' || job.rc !== 0) return null
-  const command = commandOf(job.args), { runs, failing, typecheck, checks } = readJob(job)
+  const command = commandOf(job.args), { runs, failing, typecheck, checks, rehearsed } = readJob(job)
+  if (rehearsed && !checks.length && !typecheck && !failing.length) return 'rehearsal, aimed at 127.0.0.1:9'
   const marks = command.split('WANT_FAIL').length - 1
   if (!marks || marks !== command.match(MARKED)?.length || runs.length !== testsStarted(command)) return null // fewer: one ended before it could report
   if (typecheck || checks.length || !failing.length || !failing.every((r) => r.id && r.wanted)) return null
