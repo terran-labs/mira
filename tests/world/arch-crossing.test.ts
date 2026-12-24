@@ -21,6 +21,7 @@ import { seatOnStone } from '../../src/world/arch/archStanding'
 import { ARCH_COOLDOWN_MS, ARCH_HOLD_LIMIT_MS, ARCH_ROOM_WAIT_MS, ArchTransit, type ArchTransitHooks, type TransitVehicle } from '../../src/world/arch/archTransit'
 import { ARCH_DECK_FRONT, archFacePose, type ArchLook, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, type ArchDestination, type PortalPose } from '../../src/world/arch/contract'
 import { DrawnOver } from '../../src/world/arch/drawnOver'
+import { ARCH_SHEET_ORDER, ARCH_SHEET_WIPE_ORDER } from '../../src/world/arch/FarView'
 import { type HoldBackend, HoldPipelines } from '../../src/world/arch/holdPipelines'
 import { archDestinations } from '../../src/world/arch/params'
 import { initPhysics, RAPIER } from '../../src/core/physics'
@@ -31,6 +32,8 @@ import { RECIPE_IDS } from '../../shared/recipes'
 import { applyPlanet } from '../../src/world/planets'
 import { sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { AcrossSurface } from '../../src/world/water/acrossSurface'
+import { attachWaterHalf } from '../../src/world/water/sideOfSurface'
 
 /** An arch at the origin facing +Z: a driver approaches from +Z heading -Z. */
 const NEAR: PortalPose = { p: [0, ARCH_OPENING_HEIGHT / 2, 0], n: [0, 0, 1], up: [0, 1, 0] }
@@ -584,31 +587,61 @@ describe('a vehicle on the arch when its ground is rebuilt', () => {
 })
 
 describe('the vehicle over the far view', () => {
-  it('is drawn after the sheet, and in its own order again afterwards', () => {
-    const SHEET = 1000
-    const mesh = (order: number, transparent = false) => {
-      const m = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ transparent }))
-      m.renderOrder = order
-      return m
-    }
-    const vehicle = new THREE.Group(), body = mesh(0), trim = mesh(2), under = mesh(-1), glass = mesh(3, true), other = mesh(0)
-    vehicle.add(body, trim, under, glass)
-    const over = new DrawnOver(SHEET)
+  const mesh = (order: number, transparent = false) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial({ transparent }))
+    m.renderOrder = order
+    return m
+  }
+
+  it('is drawn after the held view, and in its own order again afterwards', () => {
+    const vehicle = new THREE.Group(), body = mesh(0), trim = mesh(2), under = mesh(-1), glass = mesh(3, true), tint = mesh(-1, true)
+    vehicle.add(body, trim, under, glass, tint)
+    const over = new DrawnOver(ARCH_SHEET_ORDER)
     over.raise([vehicle])
     over.raise([vehicle])
-    expect(Math.min(body.renderOrder, trim.renderOrder, under.renderOrder)).toBeGreaterThan(SHEET)
+    expect(Math.min(...[body, trim, under].map(m => m.renderOrder))).toBeGreaterThan(ARCH_SHEET_ORDER)
+    expect(Math.min(glass.renderOrder, tint.renderOrder)).toBeGreaterThan(ARCH_SHEET_WIPE_ORDER)
     expect(under.renderOrder).toBeLessThan(body.renderOrder)
     expect(body.renderOrder).toBeLessThan(trim.renderOrder)
-    // A group's order would carry its glass and flame along; those are drawn later as they are.
-    expect([vehicle.renderOrder, glass.renderOrder, other.renderOrder]).toEqual([0, 3, 0])
-    // A part that leaves the vehicle, one that joins it and one its owner gives a new order.
+    expect(tint.renderOrder).toBeLessThan(glass.renderOrder)
+    // A group's order would sort all that hangs under it.
+    expect(vehicle.renderOrder).toBe(0)
+    // A part that leaves the vehicle, one that joins it, and one its owner gives a new order.
     vehicle.remove(trim)
     const late = mesh(1)
     vehicle.add(late)
     body.renderOrder = 4
+    // Glass that turns solid must clear the sheet too.
+    ;(tint.material as THREE.MeshBasicMaterial).transparent = false
     over.raise([vehicle])
-    expect(Math.min(body.renderOrder, late.renderOrder)).toBeGreaterThan(SHEET)
+    expect(Math.min(...[body, late, tint].map(m => m.renderOrder))).toBeGreaterThan(ARCH_SHEET_ORDER)
     over.restore()
-    expect([body, trim, under, glass, late].map(m => m.renderOrder)).toEqual([4, 2, -1, 3, 1])
+    expect([body, trim, under, glass, tint, late].map(m => m.renderOrder)).toEqual([4, 2, -1, 3, -1, 1])
+  })
+
+  it('keeps its own order through the water\'s sorting, under water and out of it', () => {
+    // The water lowers a part on its far side, and takes an order it did not set as the part's own.
+    const water = new AcrossSurface(), vehicle = new THREE.Group(), glass = mesh(3, true), split = mesh(2, true), beyond = mesh(0, true)
+    vehicle.add(glass, split)
+    const detach = attachWaterHalf(split, beyond, 2)
+    const splitOrders = [split.renderOrder, beyond.renderOrder]
+    const sort = (surface: number) => { vehicle.updateMatrixWorld(true); water.begin(false, () => surface); water.tree(vehicle) }
+    for (const during of [10, -10]) {
+      // Lowered by the water before the crossing; it may surface, or not, while it is held.
+      sort(10)
+      expect(glass.renderOrder).toBeLessThan(0)
+      const over = new DrawnOver(ARCH_SHEET_ORDER)
+      for (let frame = 0; frame < 5; frame++) {
+        over.raise([vehicle])
+        expect(Math.min(...[glass, split, beyond].map(m => m.renderOrder))).toBeGreaterThan(ARCH_SHEET_WIPE_ORDER)
+        sort(during)
+        expect(glass.renderOrder).toBeGreaterThan(ARCH_SHEET_WIPE_ORDER)
+      }
+      over.restore()
+      expect([split.renderOrder, beyond.renderOrder]).toEqual(splitOrders)
+      sort(-10)
+      expect(glass.renderOrder).toBe(3)
+    }
+    detach()
   })
 })
