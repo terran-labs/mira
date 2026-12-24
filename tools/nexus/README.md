@@ -1,0 +1,70 @@
+# The Mira runner on Nexus
+
+This folder is the runner's source. It is installed on Nexus as `~/mira-runner` by
+`install-runner.sh`, from a commit of this repository, so a reinstall cannot bring back an older
+version.
+
+Everything here lives in our home directory. No sudo, no credentials on this machine, and never a
+signal to another user's process. The rules for all three machines are in the repository:
+AGENTS.md and ops/PROTOCOL.md section 4.
+
+## The queue
+
+    python3 ~/mira-runner/nexus-queue.py <command>
+
+| Command | What it does |
+|---|---|
+| `add suite <commit>` | Typecheck, the full Vitest suite and the tool tests |
+| `add run <commit> <name> [--limit S] -- '<command>'` | One command that opens no browser |
+| `add capture <commit> <name> [options] -- '<command>'` | A browser capture; one that names cinema or a clip is a film |
+| `add cost <commit A> <commit B> [name]` | Frame cost of B against A |
+| `add rest <commit>` | A release's local checks on a built commit: the Workers runtime, the two player smoke test and the startup profile |
+| `list` | Every job in the order it will start, its state and its last line |
+| `wait <id>` | Returns when that job is done, with its last lines |
+| `drop <id>` | Withdraws a job that has not started |
+| `first <id>`, `next <id>` | Puts a waiting job with the release, or right behind it |
+| `urgent`, `accept` | The coordinator's lists of branches and issues that go first |
+| `work [--hours H] [--memory GiB]` | Runs jobs for H hours, then finishes what is running |
+| `drain` | The worker starts nothing more and ends with its last job |
+
+A commit must be on Nexus before a job names it: `~/mira-runner/nexus-fetch.sh <bundle>`.
+A job's result is `~/mira-queue/results/<id>.txt`, and `<id>.tgz` holds everything it kept.
+Queue your own job and let `wait <id>` tell you when it ends. Nobody names a slot for you.
+
+## No quiet times
+
+There are no clock-based quiet windows, here or on any machine. On 24 December 2026 a window
+set from 2:00 AM to 6:00 AM held 17 ordinary jobs, about 18 minutes of work, on 32 cores at a
+load of 17, while builders waited. The owner: "Who set that quiet time? Why was there a quiet
+time? Why would there ever be a quiet time?"
+
+A cost run keeps its place in the queue's order like any other job, with release work still
+ahead of it. When its turn comes the worker starts nothing else, lets running jobs finish, runs
+that one cost run alone and then goes on with the queue. Release work that arrives cuts a cost
+run off and puts it back in line.
+
+A cost run's result ends with the one-minute load before and after it:
+
+    NEXUS COST LOAD before=12.0 after=14.5 cores=32: measured
+
+It says UNMEASURED when either load was above the number of cores, or when the run never had the
+machine to itself. An unmeasured cost run is not evidence of anything: run it again.
+
+`quiet off` still works and removes a window left by an older version. `quiet HH:MM HH:MM` is
+refused.
+
+## Changing the runner
+
+Change it here, in `tools/nexus/`, never on Nexus alone. The tests run the queue in a throwaway
+home folder with stand-in scripts and touch nothing real. On Nexus, from a checkout of the commit:
+
+    bash tools/nexus/tests/turn.sh  "$PWD/tools/nexus/nexus-queue.py"   # ends TURN TEST PASS 9/9
+    bash tools/nexus/tests/aside.sh "$PWD/tools/nexus/nexus-queue.py"   # ends ASIDE TEST PASS 5/5
+    bash tools/nexus/tests/all.sh   "$PWD/tools/nexus/nexus-queue.py"   # prints no Error or Traceback line
+
+Then ship the commit to Nexus (`nexus-ship.sh` on the host, `nexus-fetch.sh` there) and install it:
+
+    bash ~/mira-runner/install-runner.sh <commit>
+
+A running worker keeps the code it started with: `drain`, then start a new `work`.
+`heavy.py` here is the Nexus variant of the trunk's `tools/heavy.py`, which runs the release Mac.

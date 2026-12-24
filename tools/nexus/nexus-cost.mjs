@@ -1,0 +1,147 @@
+// Paired frame cost on Nexus, with a control. Every round measures three arms: A, A again (the
+// control) and B, each in a fresh browser, in an order that changes every round so that no arm keeps
+// the first or last place. A result is a paired difference inside a round, never two separate runs.
+// It uses the game's own tools/quality-frame-cost.mjs for the scene and the timing.
+// --from <cost.json> judges a saved run again, without measuring.
+// Exit 0: reported. Exit 3: refused, because the same build disagreed with itself by more than the limit.
+// Exit 4: unmeasured, because the box's load went above its cores. No number is reported then.
+import { execFileSync } from 'node:child_process'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { cpus, homedir, loadavg } from 'node:os'
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+const saved = process.argv[2] === '--from' ? JSON.parse(readFileSync(process.argv[3], 'utf8')) : null
+const [dirA, dirB, ...rest] = saved ? [saved.dirA, saved.dirB, ...process.argv.slice(4)] : process.argv.slice(2)
+const opt = (name, fallback) => { const i = rest.indexOf(`--${name}`); return i < 0 ? fallback : rest[i + 1] }
+const rounds = saved?.rounds ?? Number(opt('rounds', 6)), levels = saved?.levels ?? opt('levels', '2,3').split(',').map(Number), out = opt('out', '.')
+const params = JSON.parse(opt('params', '{}'))
+const smoke = rest.includes('--smoke') // one round, to see that it runs: never a result
+if (!(rounds >= 5) && !smoke) throw new Error('at least five rounds')
+const sky = rest.includes('--sky') || saved?.sky === true, wantPasses = rest.includes('--passes')
+const tools = process.env.NEXUS_TOOLS ?? join(homedir(), 'mira-tools')
+const { measureSnapshot } = saved ? {} : await import(pathToFileURL(join(tools, 'tools/quality-frame-cost.mjs')).href)
+const { passGpuTimes } = wantPasses && !saved ? await import(pathToFileURL(join(tools, 'tools/lib/pass-gpu-time.mjs')).href) : {}
+const { chromium } = saved ? {} : createRequire(join(tools, 'package.json'))('playwright-core')
+// The noise floor measured on this machine for this scene, per level and metric, in percent (nexus-noise.json).
+let noise = {}
+try { noise = JSON.parse(readFileSync(opt('noise', join(homedir(), 'mira-runner/nexus-noise.json')), 'utf8'))[JSON.stringify([sky, saved?.params ?? params])] ?? {} } catch { /* not calibrated yet */ }
+
+const log = (...a) => console.error(...a)
+const report = console.log
+console.log = log // the snapshot's room server talks on stdout
+const median = (v) => { const s = [...v].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2 }
+const sh = (cmd, args) => { try { return execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 1 << 27 }) } catch { return '' } }
+/** GPU time used so far by each process that is not ours, in ns. A spot reading misses work that comes in bursts. */
+const me = sh('id', ['-un']).trim()
+const otherGpu = () => {
+  const owner = Object.fromEntries(sh('ps', ['-Ao', 'pid=,user=']).split('\n').map((l) => l.trim().split(/\s+/))), sums = {}
+  for (const block of sh('ioreg', ['-r', '-c', 'AGXDeviceUserClient', '-l', '-w', '0']).split('+-o ')) {
+    const pid = block.match(/"IOUserClientCreator" = "pid (\d+)/)?.[1]
+    if (pid && owner[pid] !== me) for (const m of block.matchAll(/"accumulatedGPUTime"=(\d+)/g)) sums[pid] = (sums[pid] ?? 0) + Number(m[1])
+  }
+  return { at: performance.now(), sums }
+}
+const otherGpuSince = (a) => { const b = otherGpu(); return +(Object.entries(b.sums).reduce((s, [p, v]) => s + Math.max(0, v - (a.sums[p] ?? 0)), 0) / 1e4 / (b.at - a.at)).toFixed(1) }
+/** What everybody else is using right now: processor cores, and how busy the GPU is before we start. */
+const others = async () => {
+  const cores = sh('ps', ['-Ao', '%cpu']).split('\n').slice(1).reduce((s, l) => s + (Number(l) || 0), 0) / 100
+  const gpu = []
+  for (let i = 0; i < 5; i++) {
+    const m = sh('ioreg', ['-r', '-c', 'IOAccelerator', '-d', '1']).match(/"Device Utilization %"=(\d+)/)
+    if (m) gpu.push(Number(m[1]))
+    await new Promise((r) => setTimeout(r, 200))
+  }
+  return { load: +loadavg()[0].toFixed(1), cores: +cores.toFixed(1), gpuPercent: gpu.length ? median(gpu) : null }
+}
+const METRICS = { gpu: 'gpu', script: 'script', total: 'full' }
+const orders = [['A', 'A2', 'B'], ['B', 'A2', 'A'], ['A2', 'B', 'A'], ['A', 'B', 'A2'], ['B', 'A', 'A2'], ['A2', 'A', 'B']]
+const dirs = { A: dirA, A2: dirA, B: dirB }
+const runs = saved?.runs ?? []
+// A number counts only while the load of the whole box, ours and everybody else's, stays within its cores.
+// Each measurement waits for that, ten minutes in all, and the load is read again when it has ended.
+const cores = saved?.cores ?? cpus().length
+let patience = 600
+const settle = async () => { for (; loadavg()[0] > cores && patience > 0; patience -= 5) await new Promise((r) => setTimeout(r, 5000)) }
+for (let round = 0; round < rounds && !saved; round++) {
+  for (const arm of orders[round % orders.length]) {
+    if (!smoke) await settle()
+    const before = await others(), gpuFrom = otherGpu()
+    const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--enable-webgpu-developer-features', '--use-angle=metal', '--ignore-gpu-blocklist'] })
+    try {
+      const m = await measureSnapshot({ dir: dirs[arm], browser, backends: ['webgpu'], levels, params, sky, ...(passGpuTimes ? { onLevel: (page) => passGpuTimes(page) } : {}) })
+      const row = { round, arm, before, loadAfter: +loadavg()[0].toFixed(1), othersGpu: otherGpuSince(gpuFrom), version: m.browserVersion, levels: Object.fromEntries(m.rows.map((r) => [r.level, { name: r.name, samples: r.raw.gpu.length, raw: r.raw, passes: Object.fromEntries(Object.entries(r.passes ?? {}).map(([k, v]) => [k, median(v)])), ...Object.fromEntries(Object.entries(METRICS).map(([k, raw]) => [k, r.raw[raw].length ? median(r.raw[raw]) : null])) }])) }
+      runs.push(row)
+      log(`round ${round + 1} ${arm}`, JSON.stringify(before), `others' GPU use during it ${row.othersGpu}%`, Object.values(row.levels).map((l) => `${l.name} gpu ${l.gpu?.toFixed(3)} script ${l.script.toFixed(2)} total ${l.total.toFixed(2)} (${l.samples})`).join(' | '))
+    } finally { await browser.close() }
+    writeFileSync(join(out, 'cost.json'), JSON.stringify({ dirA, dirB, cores, rounds, levels, params, sky, cpu: cpus()[0].model, runs }))
+  }
+}
+const at = (round, arm, level, metric) => runs.find((r) => r.round === round && r.arm === arm).levels[level][metric]
+const pct = (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`
+const same = dirA === dirB
+const lines = [`Desktop frame cost on Nexus (${saved?.cpu ?? cpus()[0].model}, not a phone), WebGPU, 1280 x 720. ${same ? `Noise check: ${dirA.split('/').pop()} against itself` : `A is ${dirA.split('/').pop()}, B is ${dirB.split('/').pop()}`}. ${rounds} rounds.${sky ? ' Camera tilted to the sky.' : ''}${Object.keys(saved?.params ?? params).length ? ` Set in both builds: ${JSON.stringify(saved?.params ?? params)}.` : ''}`,
+  `Before each measurement: load ${Math.min(...runs.map((r) => r.before.load))} to ${Math.max(...runs.map((r) => r.before.load))}, ${Math.min(...runs.map((r) => r.before.cores))} to ${Math.max(...runs.map((r) => r.before.cores))} cores in use, GPU ${Math.min(...runs.map((r) => r.before.gpuPercent))} to ${Math.max(...runs.map((r) => r.before.gpuPercent))}% busy. Other people's GPU use during the measurements: ${runs[0].othersGpu === undefined ? 'not recorded' : `${Math.min(...runs.map((r) => r.othersGpu))} to ${Math.max(...runs.map((r) => r.othersGpu))}%`}.`, '',
+  '| Level | Metric | A ms | Control A against A, median (range) | B against A, median (range) | Limit | Verdict |', '|---|---|---:|---:|---:|---:|---|']
+const loads = runs.flatMap((r) => [r.before.load, r.loadAfter ?? r.before.load])
+lines[1] = `Load of the whole box: ${loads[0]} at the start, ${loads.at(-1)} at the end, ${Math.min(...loads)} to ${Math.max(...loads)} over the run, on ${cores} cores. ${lines[1]}`
+const over = loads.filter((l) => l > cores).length
+if (over && !smoke) {
+  const text = [lines[0], lines[1], '', `UNMEASURED: the load was above the ${cores} cores at ${over} of ${loads.length} readings, so this run gives no number. Run it again when the box is quieter.`].join('\n')
+  writeFileSync(join(out, 'cost.md'), text + '\n')
+  report(text)
+  process.exit(4)
+}
+let refused = false
+const summary = {}
+for (const level of levels) for (const metric of Object.keys(METRICS)) {
+  const base = [], control = [], change = []
+  for (let r = 0; r < rounds; r++) {
+    const a = at(r, 'A', level, metric), a2 = at(r, 'A2', level, metric), b = at(r, 'B', level, metric)
+    if (a === null || a2 === null || b === null) continue
+    base.push(a, a2); control.push((a2 / a - 1) * 100); change.push((b / ((a + a2) / 2) - 1) * 100)
+  }
+  const limit = noise[level]?.[metric] ?? null
+  const mc = median(control), mb = median(change)
+  let verdict
+  if (smoke) verdict = 'SMOKE TEST, not a result'
+  else if (control.length < 5) { verdict = 'REFUSED: too few samples'; if (metric === 'gpu') refused = true }
+  else if (limit === null) verdict = 'no limit measured yet for this scene'
+  else if (Math.abs(mc) > limit.control) { verdict = 'REFUSED: control outside the limit'; if (metric === 'gpu') refused = true }
+  else if (Math.abs(mb) <= limit.change) verdict = `no difference larger than ${limit.change}%`
+  else if (change.filter((v) => Math.sign(v) === Math.sign(mb)).length < rounds - 1) verdict = 'not consistent between rounds'
+  else verdict = mb > 0 ? 'B COSTS MORE' : 'B COSTS LESS'
+  const range = (v) => `${pct(median(v))} (${pct(Math.min(...v))} to ${pct(Math.max(...v))})`
+  // A refused row shows its control and hides the comparison: a number on the page gets quoted.
+  lines.push(`| ${runs[0].levels[level].name} | ${metric} | ${median(base).toFixed(3)} | ${control.length ? range(control) : 'n/a'} | ${verdict.startsWith('REFUSED') ? 'withheld' : range(change)} | ${limit === null ? 'n/a' : `${limit.change}% (control ${limit.control}%)`} | ${verdict} |`)
+  summary[`${level}.${metric}`] = { a: median(base), control, change, limit, verdict }
+}
+// One render pass at a time. There is no limit measured beforehand for a pass, so this run's own control
+// sets it: a change counts when it is larger than the most the same build differed from itself in any
+// round, larger than 1% and 0.02 ms, and has the same sign in all rounds but one at most.
+for (const level of levels) {
+  const names = [...new Set(runs.flatMap((r) => Object.keys(r.levels[level].passes ?? {})))]
+  if (!names.length) continue
+  const rows = []
+  for (const name of names) {
+    const base = [], control = [], change = []
+    for (let r = 0; r < rounds; r++) {
+      const [a, a2, b] = ['A', 'A2', 'B'].map((arm) => runs.find((x) => x.round === r && x.arm === arm).levels[level].passes[name] ?? 0)
+      if (a > 0 && a2 > 0) { base.push(a, a2); control.push((a2 / a - 1) * 100); change.push((b / ((a + a2) / 2) - 1) * 100) } else if (b > 0) change.push(Infinity)
+    }
+    const only = !base.length ? 'only in B' : change.every((v) => v === -100) ? 'only in A' : null
+    const limit = Math.max(1, ...control.map(Math.abs)), mb = median(change), ms = base.length ? median(base) : null
+    const steady = change.filter((v) => Math.sign(v) === Math.sign(mb)).length >= rounds - 1
+    const verdict = smoke ? 'SMOKE TEST, not a result' : only ?? (control.length < 5 ? 'too few samples' : Math.abs(mb) <= limit || Math.abs(mb) * ms / 100 < 0.02 ? 'no difference' : !steady ? 'not consistent between rounds' : mb > 0 ? 'B COSTS MORE' : 'B COSTS LESS')
+    rows.push([ms ?? Infinity, `| ${name.replaceAll('|', '/')} | ${ms === null ? 'n/a' : ms.toFixed(3)} | ${control.length ? `${limit.toFixed(1)}%` : 'n/a'} | ${only ? 'n/a' : `${pct(mb)} (${pct(Math.min(...change))} to ${pct(Math.max(...change))})`} | ${verdict} |`])
+    summary[`${level}.pass.${name}`] = { a: ms, control, change, limit, verdict }
+  }
+  lines.push('', `GPU time of each pass, ${runs[0].levels[level].name}. Passes overlap, so they do not add up to the frame.`, '', '| Pass | A ms | Largest control difference | B against A, median (range) | Verdict |', '|---|---:|---:|---:|---|', ...rows.sort((x, y) => y[0] - x[0]).map((r) => r[1]))
+}
+lines.push('', 'gpu is the span from the first pass to the last by GPU timestamp. script and total also carry the processor load of other people on the box: read gpu first.')
+if (refused) lines.push('', 'REFUSED: the same build disagreed with itself on GPU time by more than the measured noise. Run it again when the box is quieter.')
+writeFileSync(join(out, 'cost.md'), lines.join('\n') + '\n')
+writeFileSync(join(out, 'summary.json'), JSON.stringify(summary, null, 1))
+report(lines.join('\n'))
+process.exit(refused ? 3 : 0)
