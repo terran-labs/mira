@@ -26,7 +26,7 @@ import { params } from '../../shared/params'
 import { ARCH_PALETTES } from '../world/architecture/grammar'
 import type { SpaceBasePlacement } from '../world/architecture/spaceBaseLayout'
 import type { BaseArrivalCue } from '../world/architecture/SpaceBaseSystem'
-import { MAX_BRUSH, MAX_STAMPS, MIN_BRUSH, SCULPT, sculptKey, type PondRefusal, type SculptKind, type SculptStamp } from '../world/terrain/sculpt'
+import { MAX_BRUSH, MAX_STAMPS, MIN_BRUSH, MIN_POND, SCULPT, sculptKey, type PondRefusal, type SculptKind, type SculptStamp } from '../world/terrain/sculpt'
 import { landFor, saveLand } from './landStore'
 import { scatterFor, saveScatter } from './scatterStore'
 import { scatterBrushesFor, scatterStamp, strokeSeed, type ScatterBrush } from './scatterBrush'
@@ -173,7 +173,9 @@ export class BuildMode {
   /** Plants painted by hand in this world (#542, scatter.ts). */
   private scatter: readonly ScatterStamp[] = []
   private scatterSeed = 0
-  private brushRadius = 30
+  /** The smallest a pond is poured (MIN_POND). At 30 m hardly any ground in view of an arrival base was
+   * clear enough for one, so a player's first strokes there were refused. The wheel and + widen it. */
+  private brushRadius = MIN_POND
   private brushStrength = 4
   private stroke: { x: number; z: number; level: number } | null = null
   private reshapeTimer: ReturnType<typeof setTimeout> | undefined

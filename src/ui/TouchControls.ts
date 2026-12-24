@@ -176,6 +176,7 @@ export class TouchControls {
     this.input.sampleTouchDrive(0)
     // A throttle latched by a full stroke would keep the vehicle going under nobody's thumb.
     if (target) this.input.cancelThrottle()
+    this.syncHandedness()
   }
   onLook = (dx: number, dy: number): void => { window.dispatchEvent(new CustomEvent('mira:look', { detail: { dx, dy } })) }
   /** Camera zoom in wheel pixels, positive out. ChaseCamera listens for mira:zoom. */
@@ -583,7 +584,7 @@ export class TouchControls {
     const left = touchLeftHanded.value
     this.element.dataset.hand = left ? 'left' : 'right'
     document.documentElement.dataset.touchHand = left ? 'left' : 'right'
-    if (this.stickLabel) this.stickLabel.textContent = `Drag on the ${left ? 'right' : 'left'} to ${this.kind === 'jet' ? 'fly' : 'drive'}`
+    if (this.stickLabel) this.stickLabel.textContent = `Drag on the ${left ? 'right' : 'left'} to ${this.steerTarget ? 'move the view' : this.kind === 'jet' ? 'fly' : 'drive'}`
   }
 
   /** The first-run hint shows in play until this device has driven once. */

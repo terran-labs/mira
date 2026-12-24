@@ -1200,6 +1200,7 @@ async function main(): Promise<void> {
       if (matchMedia('(pointer: coarse)').matches) shell.touch.steerElsewhere((x, y) => camera.roamMove(x, y))
       if (typeof document !== 'undefined' && document.pointerLockElement) document.exitPointerLock?.()
       game.input.mouseFire = false
+      shell.cameraFollows(CAMERA_MODE.roam)
       params.set(camMode.def.id, CAMERA_MODE.roam)
       // Start above and behind the vehicle looking down at the ground around it: from the driving
       // view the cursor reaches only the horizon and whatever is built lands on the camera.
@@ -1218,7 +1219,10 @@ async function main(): Promise<void> {
     leaveFreeCamera: () => {
       shell.touch.steerElsewhere(null)
       camera.roamMove(0, 0)
-      if (cameraBeforeBuild !== null && normalizeCameraMode(camMode.value) === CAMERA_MODE.roam) params.set(camMode.def.id, cameraBeforeBuild)
+      if (cameraBeforeBuild !== null && normalizeCameraMode(camMode.value) === CAMERA_MODE.roam) {
+        shell.cameraFollows(cameraBeforeBuild)
+        params.set(camMode.def.id, cameraBeforeBuild)
+      }
       cameraBeforeBuild = null
     },
   })
