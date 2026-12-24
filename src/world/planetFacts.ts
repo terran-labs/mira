@@ -47,7 +47,11 @@ interface Lore {
   weather: readonly [string, string]
 }
 
-/** Written for each planet by recipe id. Every recipe must have one (tests/world/planet-facts.test.ts). */
+/**
+ * Written for each planet by recipe id. Every recipe must have one (tests/world/planet-facts.test.ts).
+ * 'obsidian' and 'badlands' are regions of the Fire world and Mars (#1093): an old save or link
+ * still opens them, and their text says whose region they are.
+ */
 export const PLANET_LORE: Readonly<Record<string, Lore>> = {
   volcanic: {
     history: 'Carve through rust plains and black obsidian spires toward a live volcano spilling straight into a molten sea. Skim the glowing surf on a hovercraft, or climb the caldera rim and unfold your wings over the heat.',
@@ -70,11 +74,11 @@ export const PLANET_LORE: Readonly<Record<string, Lore>> = {
     temperature: [-140, -45], weather: ['Diamond dust', 'Ice crystals from a clear sky'],
   },
   obsidian: {
-    history: 'A firestorm glazed the whole world in black glass and left without cleaning up. The magenta veins are what still glows underneath, and it has not cooled its temper.',
+    history: 'This is obsidian country, the glass side of the Fire world: a firestorm glazed it black and left without cleaning up. The magenta veins are what still glows underneath, and it has not cooled its temper.',
     temperature: [210, 520], weather: ['Glass rain', 'Fine, sharp and rare'],
   },
   badlands: {
-    history: 'Ancient rivers carved striped clay canyons, pale alkali flats and golden sandstone hoodoos before drying up. Dark basalt caprock still crowns the mesas like the last stubborn lid on the desert.',
+    history: 'These are the Badlands of Mars, where ancient rivers carved striped clay canyons, pale alkali flats and golden sandstone hoodoos before drying up. Dark basalt caprock still crowns the mesas like the last stubborn lid on the desert.',
     temperature: [4, 41], weather: ['Dust storms', 'Ochre, by the hour'],
   },
   moon: {

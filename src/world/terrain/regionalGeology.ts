@@ -210,3 +210,27 @@ export function badlandsProvinces(
   out.hoodoo = hoodooRaw * invSum
   return out
 }
+
+/** The look of the old Obsidian world, kept for saves and links: obsidian country from edge to edge. */
+export const LOOK_OBSIDIAN = 5
+
+/**
+ * Is this place obsidian country, `0` to `1` (#1093)? Obsidian is a region of the Fire world, so
+ * anything that lives on black glass (an animal cast, a sound, an effect) keys on this and never
+ * on a look number alone. On the Fire world it is the glass veins and plateaus
+ * (`kalraithObsidianZone`); on a world saved or linked as the old Obsidian it is everywhere.
+ */
+export function obsidianCountry(look: number, x: number, z: number, size: number): number {
+  if (look === LOOK_OBSIDIAN) return 1
+  return look === LOOK_KALRAITH ? kalraithObsidianZone(x, z, size) : 0
+}
+
+/**
+ * Is this place the Badlands, `0` or `1` (#1093)? The Badlands are a region of Mars. Today their
+ * ground (the four provinces of `badlandsProvinces`) exists only on worlds saved or linked with
+ * the Badlands look; the Mars world's own ground (look 9) has no Badlands provinces yet. Key on
+ * this, so the day Mars grows them one edit here brings every Badlands resident along.
+ */
+export function badlandsCountry(look: number): number {
+  return look === LOOK_BADLANDS ? 1 : 0
+}

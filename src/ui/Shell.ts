@@ -56,7 +56,7 @@ import { BiomeBanner } from './galaxy/BiomeBanner'
 import { mountLobbyTotals } from './galaxy/LobbyTotals'
 import type { LobbyPopulationSnapshot } from '../../shared/lobbyPopulation'
 import { createdPublicRoom, exactPublicRoom, publicRoomAddress, publicRoomId, type PublicRoomRow } from '../../shared/publicRooms'
-import { cleanRecipeId, type RecipeId } from '../../shared/recipes'
+import { BIOME_CHOICE_NAMES, RECIPE_IDS, cleanRecipeId, type RecipeId } from '../../shared/recipes'
 import { lookupPublicWorld, PublicWorldError } from '../net/publicWorlds'
 import { proposeNewWorld, type ClaimedPublicWorld, type createNewWorldForMe, type NewWorldProposal } from './galaxy/newWorldForMe'
 import { publicPlanetIdentity } from '../../shared/publicPlanetNames'
@@ -4307,7 +4307,8 @@ export class Shell implements System {
       const enter = document.createElement('button')
       enter.type = 'button'
       enter.className = 'galaxy-linked-entry'
-      enter.textContent = `Enter ${currentPlanet().label}`
+      // Name the world the player will be in, with its region for a merged world (#1093).
+      enter.textContent = `Enter ${BIOME_CHOICE_NAMES[RECIPE_IDS.indexOf(current as RecipeId)] ?? currentPlanet().label}`
       enter.addEventListener('click', () => this.play(), { signal: this.abort.signal })
       nav.append(enter)
       nav.hidden = false
