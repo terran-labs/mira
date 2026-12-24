@@ -1327,7 +1327,7 @@ export class BuildMode {
       text = !this.live ? 'Building is for solo worlds for now. Your base comes back when you have this world to yourself.'
         : this.host.room?.mayEdit ? 'Fetching what is built in this world.'
           : this.host.room?.builderHere ? 'Only the player who started this world builds here. What they build and shape, you see and drive on.'
-            : 'Only the player who started this world builds here, and they are away. What they built stays.'
+            : 'The player who started this world is away, and only they build here. What they built stays. To build your own, start a new world.'
     } else if (this.tool === 'land' && this.brush.path) {
       action = 'Shape'
       const hint = pathHint(this.brush.path, this.paths.paths, this.paths.drawing, touch)
