@@ -4,7 +4,7 @@
  *
  *   node tools/ground-pack-shots.mjs <out> [--url=http://127.0.0.1:5173/] [--world=archipelago]
  *     [--seed=7] [--sizes=desktop,phone] [--shots=beach,soil,slope,rock,wide]
- *     [--modes=generated,pack] [--variants=file.json] [--set=id=value]
+ *     [--modes=generated,pack] [--variants=file.json] [--set=id=value] [--soil-min=6]
  *
  * With --url it uses a running dev server, otherwise it starts one. Desktop is 1280x720 at gfx 3,
  * phone 390x844 at gfx 2 with a phone's user agent; a phone take fails unless the game itself says
@@ -12,7 +12,8 @@
  * `generated` is `?pbrRocks=0` and fails if a pack is requested. The clock is pinned and every pose
  * comes from the world's own height data, so all modes share eye, target and hour:
  *  - beach: on the shore at the waterline, eye 1.6 m up, looking along the wet edge.
- *  - soil: level ground well inland, eye 1.6 m up, looking down at the ground 6 m ahead.
+ *  - soil: level ground well inland and `--soil-min` metres over the water, eye 1.6 m up, looking
+ *    down at the ground 6 m ahead. Lower it for a flat world such as the Mire.
  *  - slope: a broad hillside seen from about 40 m away.
  *  - rock: a broad face steeper than 55 degrees and more than 20 m up, seen from about 12 m.
  *  - wide: 70 m over the pad, facing the highest ground.
@@ -35,6 +36,7 @@ const flag = (name, fallback) => flags.find(f => f.startsWith(`--${name}=`))?.sl
 const world = flag('world', 'archipelago')
 const seed = flag('seed', '7')
 const sizes = flag('sizes', 'desktop,phone').split(',')
+const soilMin = Number(flag('soil-min', '6'))
 const shotList = flag('shots', 'beach,soil,slope,rock,wide').split(',')
 const sets = flags.filter(f => f.startsWith('--set=')).map(f => { const [k, v] = f.slice(6).split('='); return [k, Number(v)] })
 const variants = flag('variants', null) ? JSON.parse(await readFile(flag('variants', ''), 'utf8')) : []
@@ -72,7 +74,7 @@ const ticks = async (page, n) => {
 }
 
 /** Poses from the height field, so every mode uses the same eyes and targets. */
-const helpers = () => {
+const helpers = soilMin => {
   const s = window.mira, V = s.game.camera.position.constructor, d = s.terrain.data
   window.hideUi = () => {
     const canvas = document.querySelector('canvas')
@@ -133,7 +135,7 @@ const helpers = () => {
       return { eye: new V(ex, h(ex, ez) + EYE, ez), look: new V(lx, Math.max(h(lx, lz), 0), lz), fov: 62, at }
     },
     soil() {
-      const at = search(4, (x, z, y) => (y < 6 || slopeAt(x, z) > 0.12 || slopeAt(x, z, 8) > 0.12 || near(x, z) < 60 ? null : near(x, z)))
+      const at = search(4, (x, z, y) => (y < soilMin || slopeAt(x, z) > 0.12 || slopeAt(x, z, 8) > 0.12 || near(x, z) < 60 ? null : near(x, z)))
       if (!at) return null
       const l = Math.hypot(summit.x - at.x, summit.z - at.z) || 1
       const lx = at.x + ((summit.x - at.x) / l) * 6, lz = at.z + ((summit.z - at.z) / l) * 6
@@ -184,7 +186,7 @@ try {
       await page.waitForFunction(() => window.__miraPbrRocksStats?.ready || window.__miraPbrRocksStats?.failed, null, { timeout: 120000 })
         .catch(() => errors.push('the pack was neither ready nor failed after 120 s'))
     }
-    await page.evaluate(helpers)
+    await page.evaluate(helpers, soilMin)
     await page.evaluate((sets) => {
       const { params, game } = window.mira
       game.quality.setAuto?.(false)
