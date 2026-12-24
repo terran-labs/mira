@@ -2084,9 +2084,12 @@ export class ProceduralTerrain implements Terrain {
       if (!site || !(surface > site.y)) return undefined
       const at = { x: site.x, y: site.y + site.height, z: site.z }
       if (dives) {
-        // At the bed, 8 to 12 m from the vent and clear of every other of its field: each is a mound 3 m wide.
-        const ground = this.meetGround(), clear = this.startClear, size = this.wrapSize, sites = this.seabed.ventSites()
-        const vent = (x: number, z: number, r: number) => sites.some(s =>
+        // At the bed, 8 to 12 m from the vent and clear of every other of its field: each is a mound 3 m wide
+        // under streams of bubbles that rise ten metres. The search keeps what is not clear off the line from
+        // the camera to the vent as well (`meetOpen`), so no other vent's stream stands before the shrimp, which
+        // circle outside this vent's own (the lane lead, 24 December 2026).
+        const ground = this.meetGround(), clear = this.startClear, size = this.wrapSize, others = this.seabed.ventSites().filter(s => s !== site)
+        const vent = (x: number, z: number, r: number) => others.some(s =>
           Math.hypot(size ? wrapDelta(x, s.x, size) : s.x - x, size ? wrapDelta(z, s.z, size) : s.z - z) < r + 3)
         const deep = meetUnder(
           { x: site.x, y: site.y + Math.min(site.height, 1.5), z: site.z, hx: 1, hz: 0, afloat: true, keep: MEET_VENT, reach: MEET_VENT_REACH },
@@ -2140,7 +2143,7 @@ export class ProceduralTerrain implements Terrain {
   private underStart(deep: { animal: Whereabouts; spot: MeetSpot }): MeetStart {
     const { spot, animal: at } = deep
     const down = this.liquidHeightAt(spot.x, spot.z) - spot.y
-    const said = `under the water, ${down.toFixed(0)} m down, where the hovercraft becomes the submarine`
+    const said = `under the water, ${down.toFixed(0)} m down, where the hovercraft becomes the submarine${spot.open ? '' : '; something on the bed may stand before it'}`
     return {
       position: new THREE.Vector3(spot.x, spot.y, spot.z), heading: spot.heading, look: spot.look, arm: spot.arm, animal: { x: at.x, y: at.y, z: at.z }, under: true,
       note: at.note ? `${at.note}; ${said}` : said,

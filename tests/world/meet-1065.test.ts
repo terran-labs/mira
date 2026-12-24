@@ -985,4 +985,17 @@ describe('a start under the water', () => {
     expect(d).toBeLessThanOrEqual(12 + 1e-6)
     expect(spot.y).toBeLessThanOrEqual(-20 + MEET_OFF_BED + 2.5)
   })
+
+  it('keeps what stands on the bed off the line from the camera, as another vent of the field would', () => {
+    const vent: Whereabouts = { x: 0, y: -18.5, z: 0, hx: 1, hz: 0, afloat: true, keep: MEET_VENT, reach: MEET_VENT_REACH }
+    const plain = meetUnder(vent, deep)!.spot
+    // Something a metre across, five metres from the vent on the line the first choice looks along.
+    const ex = plain.x + Math.sin(plain.look) * plain.arm, ez = plain.z + Math.cos(plain.look) * plain.arm, far = Math.hypot(ex, ez)
+    const bx = ex / far * 5, bz = ez / far * 5
+    const field: MeetGround = { ...deep, clear: (x, z, r) => Math.hypot(x - bx, z - bz) >= r + 1 }
+    expect(meetOpen(field, plain.x, plain.y, plain.z, plain.look, vent, plain.arm), 'the first choice looks through it').toBe(false)
+    const spot = meetUnder(vent, field)!.spot
+    expect(spot.open).toBe(true)
+    expect(meetOpen(field, spot.x, spot.y, spot.z, spot.look, vent, spot.arm)).toBe(true)
+  })
 })

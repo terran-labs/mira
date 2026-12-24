@@ -730,7 +730,9 @@ export function meetRank(spot: MeetSpot | undefined): number {
  * (`MEET_OFF_BED`) and well under the surface (`MEET_UNDER`), with the animal `MEET_AT` across
  * the first picture as on land (ahead of the nose and left of it, the camera's line and the
  * vehicle's two things), and the bed neither between the camera and the animal nor in the
- * camera's own room. Undefined where the water round it is too shallow for that or the bed hides it: the
+ * camera's own room. What the world lists as solid (`MeetGround.clear`) is kept off the line
+ * from the camera as on land: a place with something before the animal is taken only where
+ * every other has too. Undefined where the water round it is too shallow for that or the bed hides it: the
  * visit then starts on the surface, as for any vehicle that floats.
  *
  * It chooses a place and a depth and nothing more. The arrival puts a hovercraft there
@@ -765,10 +767,11 @@ export function meetUnder(animal: Whereabouts, ground: MeetGround, aspect: numbe
       const y = Math.min(top - MEET_UNDER, Math.max(bed + MEET_OFF_BED, at.y + .5))
       if (Math.abs(y - at.y) > MEET_DEPTH_APART) continue
       if (!meetCameraRoom(ground, x, y, z, look, arm, true) || !meetSees(ground, x, y, z, look, at, false, arm)) continue
-      const cost = Math.abs(turn) * 1.5 + Math.abs(radius - aparts[0]) * .15 + Math.abs(y - at.y) * .5
+      const hidden = meetOpen(ground, x, y, z, look, at, arm) ? 0 : HIDDEN
+      const cost = Math.abs(turn) * 1.5 + Math.abs(radius - aparts[0]) * .15 + Math.abs(y - at.y) * .5 + hidden
       if (cost >= least) continue
       least = cost
-      best = { x, y, z, heading: look + nose, look, arm, at: across, open: true, distance: radius, by: radius > to + 1e-6 ? 'wide' : 'near', seen: true }
+      best = { x, y, z, heading: look + nose, look, arm, at: across, open: hidden === 0, distance: radius, by: radius > to + 1e-6 ? 'wide' : 'near', seen: true }
     }
   }
   return best && { animal: at, spot: best }
