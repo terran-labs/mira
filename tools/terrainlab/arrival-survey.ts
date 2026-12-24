@@ -1,0 +1,59 @@
+/**
+ * Which way does an arrival face, and is that way closed (#1104)?
+ *
+ * For every planet and each seed: generate the world, read the ring of bearings round its
+ * arrival pad (src/world/terrain/arrivalView.ts) and print one line, then a table per planet:
+ * how many designed bearings are closed, how many meet water at the bumper, how many the welcome
+ * step turns, and how many pads are closed on every side. Measures only; changes nothing.
+ *
+ *   npx tsx tools/terrainlab/arrival-survey.ts [seed,seed,...]
+ *
+ * Each planet's lobby seed is always included, and Alpine 894493 (the coordinator's lead for
+ * the arrival the owner described).
+ */
+import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import { PLANETS, applyPlanet } from '../../src/world/planets'
+import { readArrivalView } from '../../src/world/terrain/arrivalView'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { designedArrival, materializationPointOf } from '../../src/world/terrain/spawn'
+
+const asked = (process.argv[2] ?? '1,7,42,1104,4242,90210,373048,555555').split(',').map(Number).filter(Number.isFinite)
+const deg = (h: number) => ((h * 180 / Math.PI) % 360 + 360) % 360
+const nearest = (ring: { heading: number }[], h: number) => ring[((Math.round(h / (Math.PI * 2 / ring.length)) % ring.length) + ring.length) % ring.length]
+const times: number[] = []
+
+for (const planet of PLANETS) {
+  const seeds = [...new Set([canonicalSeed(planet.id as never), ...(planet.id === 'alpine' ? [894493] : []), ...asked])].filter(s => Number.isFinite(s) && s > 0)
+  const tally = { worlds: 0, designedClosed: 0, designedWet: 0, turned: 0, lane: 0, laneClosed: 0, hemmed: 0, facesClosed: 0 }
+  for (const seed of seeds) {
+    applyPlanet(planet.id, seed, { fresh: true, resetWorld: true, nameSeed: 0, source: 'preset' })
+    const data = generateTerrain(seed, currentTerrainSettings())
+    const sampler = new HeightSampler(data)
+    const d = designedArrival(sampler)
+    readArrivalView(sampler, d.x, d.z, d.heading)
+    const t = performance.now()
+    const view = readArrivalView(sampler, d.x, d.z, d.heading)
+    times.push(performance.now() - t)
+    const actual = materializationPointOf(sampler).heading
+    const was = nearest(view.ring, d.heading), now = nearest(view.ring, actual)
+    const lane = d.rule === 'route' || d.rule === 'base'
+    tally.worlds++
+    if (was.closed) tally.designedClosed++
+    if (was.waterNear) tally.designedWet++
+    if (lane) { tally.lane++; if (was.closed) tally.laneClosed++ }
+    if (actual !== d.heading) tally.turned++
+    if (view.hemmed) tally.hemmed++
+    if (now.closed) tally.facesClosed++
+    const open = view.ring.filter(b => !b.closed).length
+    console.log(`${planet.id.padEnd(11)} seed ${String(seed).padStart(6)} size ${data.size} rule ${d.rule.padEnd(8)} `
+      + `designed ${deg(d.heading).toFixed(0).padStart(3)} deg, skyline ${was.wall.toFixed(1).padStart(5)} deg${was.closed ? ' CLOSED' : ''}${was.waterNear ? ' WATER-NEAR' : ''}; `
+      + `arrives ${deg(actual).toFixed(0).padStart(3)} deg, skyline ${now.wall.toFixed(1).padStart(5)} deg${now.closed ? ' CLOSED' : ''}${now.waterNear ? ' WATER-NEAR' : ''}; `
+      + `welcome would pick ${deg(view.heading).toFixed(0).padStart(3)} deg tier ${view.tier}; open bearings ${open}/${view.ring.length}${view.hemmed ? ' HEMMED' : ''}`)
+  }
+  console.log(`TABLE ${planet.id}: worlds ${tally.worlds}, designed closed ${tally.designedClosed}, designed water-near ${tally.designedWet}, `
+    + `on a lane ${tally.lane} (closed ${tally.laneClosed}), turned by welcome ${tally.turned}, arrives closed ${tally.facesClosed}, hemmed ${tally.hemmed}`)
+}
+times.sort((a, b) => a - b)
+console.log(`TIME one ring read, second call per world, Node ${process.version}: median ${times[times.length >> 1].toFixed(3)} ms, worst ${times[times.length - 1].toFixed(3)} ms over ${times.length} worlds`)

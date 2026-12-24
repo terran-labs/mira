@@ -1,6 +1,7 @@
 /** Vehicle arrival and safe placement around the materialization pad. */
 import { wrapDelta, wrapDistance } from '../../../shared/wrap'
 import { alpineAscentActive, sampleAlpineAscentRoute } from './alpineValley'
+import { welcomeHeading } from './arrivalView'
 import { SPAWN_FLAT_RADIUS } from './generate'
 import { seededBasin, sierraBasinFrame } from './glacialBasinFrame'
 import { hasGlacialLandform, usesGlacialBasinPasses } from './worldTraits'
@@ -286,27 +287,42 @@ export function sierraEntryHeading(data: HeightSampler['data'], x: number, z: nu
   return Math.atan2(-dx, -dz)
 }
 
-/** The arrival pad and the arriving vehicle must agree on both centre and orientation. */
-export function materializationPointOf(sampler: HeightSampler): SpawnSpot {
+/** Which of the world's own rules gave a pad its designed bearing. A 'route' or 'base' pad sits on a built lane. */
+export type ArrivalRule = 'route' | 'base' | 'basin' | 'lake' | 'mountain'
+
+/** The designed bearing at (x, z) on a world without a lane: its basin's lake, its primary lake, else its central mountain. */
+function designedHeading(data: HeightSampler['data'], x: number, z: number): { heading: number; rule: ArrivalRule } {
+  if (usesGlacialBasinPasses(data)) return { heading: sierraEntryHeading(data, x, z), rule: 'basin' }
+  const lake = primaryLakeHeading(data, x, z)
+  if (lake !== null) return { heading: lake, rule: 'lake' }
+  const v = data.layout.volcano
+  // Heading 0 faces -Z; rotating by h about +Y faces (-sin h, -cos h).
+  return { heading: Math.atan2(-wrapDelta(x, v.x, data.size), -wrapDelta(z, v.z, data.size)), rule: 'mountain' }
+}
+
+/**
+ * Where the world's designated arrival is and the bearing the world designed for it, before the
+ * welcome step (#1104, arrivalView.ts) looks at what stands in the way.
+ */
+export function designedArrival(sampler: HeightSampler): { x: number; z: number; heading: number; rule: ArrivalRule } {
   if (sampler.data.alpineAscent && alpineAscentActive(sampler.data)) {
     const start = sampleAlpineAscentRoute(sampler.data, 0)
-    if (start) {
-      const { x, z, heading } = start
-      return { x, y: sampler.heightAt(x, z) + SPAWN_CLEARANCE, z, heading }
-    }
+    if (start) return { x: start.x, z: start.z, heading: start.heading, rule: 'route' }
   }
   const approach = sampler.data.spaceBases?.[0]?.featured
-  if (approach) {
-    const { x, z, heading } = approach
-    return { x, y: sampler.heightAt(x, z) + SPAWN_CLEARANCE, z, heading }
-  }
-  const L = sampler.data.layout
-  const pad = L.spawns[0]
-  const v = L.volcano
-  const size = sampler.data.size
-  const heading = usesGlacialBasinPasses(sampler.data) ? sierraEntryHeading(sampler.data, pad.x, pad.z)
-    : primaryLakeHeading(sampler.data, pad.x, pad.z) ?? Math.atan2(-wrapDelta(pad.x, v.x, size), -wrapDelta(pad.z, v.z, size))
-  return { x: pad.x, y: sampler.heightAt(pad.x, pad.z) + SPAWN_CLEARANCE, z: pad.z, heading }
+  if (approach) return { x: approach.x, z: approach.z, heading: approach.heading, rule: 'base' }
+  const pad = sampler.data.layout.spawns[0]
+  return { x: pad.x, z: pad.z, ...designedHeading(sampler.data, pad.x, pad.z) }
+}
+
+/**
+ * The arrival pad and the arriving vehicle must agree on both centre and orientation. A pad on a
+ * built lane keeps the lane's bearing; any other faces the open view (#1104).
+ */
+export function materializationPointOf(sampler: HeightSampler): SpawnSpot {
+  const { x, z, heading, rule } = designedArrival(sampler)
+  const lane = rule === 'route' || rule === 'base'
+  return { x, y: sampler.heightAt(x, z) + SPAWN_CLEARANCE, z, heading: lane ? heading : welcomeHeading(sampler, x, z, heading) }
 }
 
 /**
@@ -322,15 +338,13 @@ function primaryLakeHeading(data: HeightSampler['data'], x: number, z: number): 
 
 export function spawnPointAt(sampler: HeightSampler, index: number): SpawnSpot {
   const i = Number.isFinite(index) ? Math.max(0, Math.floor(index)) : 0
-  const L = sampler.data.layout
-  const pad = L.spawns[0]
+  const pad = sampler.data.layout.spawns[0]
   const slot = arrivalSlots[i % arrivalSlots.length]
   const x = pad.x + slot.x
   const z = pad.z + slot.z
-  const v = L.volcano
-  const size = sampler.data.size
-  // Heading 0 faces -Z; rotating by h about +Y faces (-sin h, -cos h).
-  const heading = usesGlacialBasinPasses(sampler.data) ? sierraEntryHeading(sampler.data, x, z)
-    : primaryLakeHeading(sampler.data, x, z) ?? Math.atan2(-wrapDelta(x, v.x, size), -wrapDelta(z, v.z, size))
+  // Every slot follows its pad: where the pad keeps its designed bearing each slot keeps its own, as before.
+  const centre = designedHeading(sampler.data, pad.x, pad.z).heading
+  const welcome = welcomeHeading(sampler, pad.x, pad.z, centre)
+  const heading = welcome === centre ? designedHeading(sampler.data, x, z).heading : welcome
   return { x, y: sampler.heightAt(x, z) + SPAWN_CLEARANCE, z, heading }
 }

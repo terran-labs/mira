@@ -1,0 +1,255 @@
+/**
+ * Which way an arrival faces (#1104).
+ *
+ * The owner, 24 December 2026: "I just dropped into an alpine world that had me facing a pond
+ * and then a sheer cliff face. It felt claustrophobic... ensures that the materialization site
+ * is facing in the most interesting direction and that there's no large walls, cliffs, etc.
+ * right in front of it. We want to welcome people into each world."
+ *
+ * Every world already had a designed bearing for its pad (spawn.ts: the lake, the central
+ * mountain, the lane a pad sits on). None of those looked at what stands in the way. This reads
+ * a ring of bearings from the pad and picks one:
+ *
+ * 1. A bearing is CLOSED when the skyline along it, out to a middle distance, stands above the
+ *    eye line by more than a set angle. The skyline is the ground as the planet's bend draws it,
+ *    and the structures the world data lists. A small pond does not open a bearing: the headwall
+ *    behind it is still inside the middle distance.
+ * 2. Water at the bumper is no view. A bearing that meets liquid within a few car lengths is
+ *    passed over while any other open bearing exists.
+ * 3. Among the rest, the designed bearing, a long view, water seen across from a distance, a
+ *    landmark and a road leading away each add to a bearing's score, and the best one wins. A
+ *    bearing only competes if its neighbours across the camera's view are open too.
+ *
+ * It is a pure function of the generated world, the pad and world-scoped settings the room
+ * already shares: no clock, device, graphics level or drawn object. Two players on one pad get
+ * the same answer. It only answers "which way does a fresh arrival face"; nothing here turns or
+ * moves a vehicle, and a reload or a rebuild of the same world never asks it (core/worldEntry.ts).
+ *
+ * What it cannot see: rocks, outcrops and trees placed by the drawing systems. Those keep a
+ * clearing of 36 m or more round the pad of their own accord (the `reserve(pad, ...)` calls in
+ * the flora and rock layouts).
+ */
+import { defineParam, params, worldLavaAltitude } from '../../../shared/params'
+import { wrapDelta } from '../../../shared/wrap'
+import { archPierPositions } from './archLayout'
+import type { TerrainData } from './generate'
+import { lavaSurfaceAt } from './lava'
+import { ARCHETYPE_MAX_HEIGHT } from './monumentLayout'
+import type { HeightSampler } from './sampler'
+
+const group = 'Arrival'
+/** Off: every arrival faces its designed bearing, as before #1104. */
+export const arrivalWelcome = defineParam({ id: 'arrival.welcome', label: 'Face the open view on arrival', group, scope: 'world', default: true as boolean })
+export const arrivalEyeHeight = defineParam({ id: 'arrival.eyeHeight', label: 'Eye line above the pad (m)', group, scope: 'world', default: 3, min: 1, max: 8, step: 0.25 })
+export const arrivalWallReach = defineParam({ id: 'arrival.wallReach', label: 'Wall check: how far (m)', group, scope: 'world', default: 220, min: 40, max: 600, step: 10 })
+export const arrivalWallAngle = defineParam({ id: 'arrival.wallAngle', label: 'Wall check: skyline above the eye (deg)', group, scope: 'world', default: 12, min: 3, max: 40, step: 0.5 })
+export const arrivalWaterNear = defineParam({ id: 'arrival.waterNear', label: 'Water this near is no view (m)', group, scope: 'world', default: 45, min: 0, max: 150, step: 5 })
+export const arrivalViewCone = defineParam({ id: 'arrival.viewCone', label: 'View that must be open, each side (deg)', group, scope: 'world', default: 22, min: 0, max: 60, step: 1 })
+export const arrivalFarReach = defineParam({ id: 'arrival.farReach', label: 'Long view: how far counts (m)', group, scope: 'world', default: 600, min: 100, max: 1500, step: 25 })
+export const arrivalWeightDesigned = defineParam({ id: 'arrival.weightDesigned', label: 'Weight: the designed bearing', group, scope: 'world', default: 1, min: 0, max: 4, step: 0.05 })
+export const arrivalWeightFar = defineParam({ id: 'arrival.weightFar', label: 'Weight: a long view', group, scope: 'world', default: 1, min: 0, max: 4, step: 0.05 })
+export const arrivalWeightWater = defineParam({ id: 'arrival.weightWater', label: 'Weight: water seen across', group, scope: 'world', default: 0.6, min: 0, max: 4, step: 0.05 })
+export const arrivalWeightLandmark = defineParam({ id: 'arrival.weightLandmark', label: 'Weight: a landmark in view', group, scope: 'world', default: 0.8, min: 0, max: 4, step: 0.05 })
+export const arrivalWeightRoad = defineParam({ id: 'arrival.weightRoad', label: 'Weight: a road leading away', group, scope: 'world', default: 0.4, min: 0, max: 4, step: 0.05 })
+
+const TUNABLES = [
+  arrivalWelcome, arrivalEyeHeight, arrivalWallReach, arrivalWallAngle, arrivalWaterNear, arrivalViewCone, arrivalFarReach,
+  arrivalWeightDesigned, arrivalWeightFar, arrivalWeightWater, arrivalWeightLandmark, arrivalWeightRoad, worldLavaAltitude,
+] as const
+
+/** Bearings in the ring: 7.5 degrees apart. Bearing i is heading i * 2 pi / RING. */
+export const ARRIVAL_RING = 48
+const TAU = Math.PI * 2
+const DEG = Math.PI / 180
+/** The march starts beyond the vehicle's own nose. */
+const MARCH_FROM = 6
+
+export interface ArrivalBearing {
+  /** Radians about +Y, 0 faces -Z: the game's heading. */
+  heading: number
+  /** Highest the skyline stands above the eye line within the wall reach, degrees. */
+  wall: number
+  closed: boolean
+  /** Liquid within the near-water distance. */
+  waterNear: boolean
+  /** This bearing and its neighbours across the view cone are all open. */
+  coneOpen: boolean
+  score: number
+}
+
+export interface ArrivalView {
+  /** The heading an arrival faces. */
+  heading: number
+  /** The world's designed bearing for this pad, kept when welcome is off or every bearing is closed. */
+  designed: number
+  /** The designed bearing is closed: what #1104 was filed about. */
+  designedClosed: boolean
+  /** The chosen bearing is closed. Only true together with `hemmed`. */
+  closed: boolean
+  /** Every bearing in the ring is closed: a fault in where the pad is, not in which way it faces. */
+  hemmed: boolean
+  /** 1 open cone and dry, 2 open cone, 3 open bearing, 4 nothing open. */
+  tier: 1 | 2 | 3 | 4
+  ring: ArrivalBearing[]
+}
+
+interface Disc { x: number; z: number; radius: number; topY: number }
+
+/** Structures the world data lists, as discs with a top: the heights the bots' obstacle list uses. */
+function structureDiscs(data: TerrainData): Disc[] {
+  const out: Disc[] = []
+  const m = data.monument
+  if (m) out.push({ x: m.x, z: m.z, radius: m.radius * 0.72, topY: m.y + (ARCHETYPE_MAX_HEIGHT[m.kind] ?? 45) * m.scale })
+  for (const a of data.arches ?? []) {
+    const topY = a.y + a.archHeight + a.crownThick
+    for (const p of archPierPositions(a)) out.push({ x: p.x, z: p.z, radius: a.pierRadius, topY })
+  }
+  for (const a of data.architectures ?? []) out.push({ x: a.x, z: a.z, radius: a.radius * 0.72, topY: a.y + 22 })
+  for (const b of data.spaceBases ?? []) out.push({ x: b.x, z: b.z, radius: b.footprintRadius, topY: b.y + 42 })
+  for (const c of data.caves ?? []) out.push({ x: c.x, z: c.z, radius: c.halfWidth + c.wallThick, topY: c.y + Math.max(c.archHeight, c.chamberHeight) + c.roofThick })
+  return out
+}
+
+/** Things worth facing, with how much each counts. */
+function landmarks(data: TerrainData): { x: number; z: number; weight: number; water?: number }[] {
+  const out: { x: number; z: number; weight: number; water?: number }[] = []
+  const v = data.layout.volcano
+  out.push({ x: v.x, z: v.z, weight: 1 })
+  if (data.monument) out.push({ x: data.monument.x, z: data.monument.z, weight: 0.7 })
+  for (const b of data.spaceBases ?? []) out.push({ x: b.x, z: b.z, weight: 0.7 })
+  for (const l of data.inlandLakes ?? []) if (l.primary) out.push({ x: l.x, z: l.z, weight: 0.5, water: l.radius })
+  return out
+}
+
+/** Smallest angle between two headings, radians. */
+const turn = (a: number, b: number): number => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)))
+
+/**
+ * Read the ring round (x, z) and choose. `designed` is the world's own bearing for the pad.
+ * Not cached: `arrivalView` is the cached entry.
+ */
+export function readArrivalView(sampler: HeightSampler, x: number, z: number, designed: number): ArrivalView {
+  const data = sampler.data, size = data.size
+  const eyeUp = arrivalEyeHeight.value, wallReach = arrivalWallReach.value, wallAngle = arrivalWallAngle.value
+  const waterNear = arrivalWaterNear.value, farReach = Math.max(arrivalFarReach.value, wallReach)
+  const cone = Math.round(arrivalViewCone.value * DEG / (TAU / ARRIVAL_RING))
+  const sea = worldLavaAltitude.value
+  const curve = Number(params.get('world.curve')?.value ?? 0)
+  // 1 / (2 R) for the radius the world is drawn at (world/curve.ts planetRadius): ground d metres off is drawn d * d * bend lower.
+  const bend = curve > 0 && size > 0 ? curve * Math.sqrt(Math.PI) / size : 0
+  const eye = sampler.heightAt(x, z) + eyeUp
+  const discs = structureDiscs(data)
+  const sights = landmarks(data)
+  const ring: ArrivalBearing[] = []
+  const far = new Float64Array(ARRIVAL_RING), across = new Float64Array(ARRIVAL_RING)
+
+  for (let i = 0; i < ARRIVAL_RING; i++) {
+    const heading = i * TAU / ARRIVAL_RING
+    const dx = -Math.sin(heading), dz = -Math.cos(heading)
+    let wall = -90, skyline = -90, wet = false, seen = 0, seenWater = 0, clear = farReach, blocked = false
+    for (let d = MARCH_FROM; d <= farReach; d += Math.max(3, d * 0.06)) {
+      const px = x + dx * d, pz = z + dz * d
+      const ground = sampler.heightAt(px, pz)
+      const liquid = lavaSurfaceAt(data.lava, px, pz, sea)
+      const isWater = liquid > ground
+      const top = (isWater ? liquid : ground) - d * d * bend
+      const angle = Math.atan2(top - eye, d) / DEG
+      if (isWater && d <= waterNear) wet = true
+      if (d <= wallReach && angle > wall) wall = angle
+      // A long view ends where the land first rises above a shallow line from the eye.
+      if (!blocked && angle > 3) { blocked = true; clear = d }
+      // What the eye can see of the ground beyond the near water: anything on or above the skyline so far.
+      if (d > waterNear && angle >= skyline - 0.01 && angle < 0) { seen++; if (isWater) seenWater++ }
+      if (angle > skyline) skyline = angle
+    }
+    far[i] = clear / farReach
+    across[i] = seen > 0 ? seenWater / Math.max(seen, 8) : 0
+    ring.push({ heading, wall, closed: false, waterNear: wet, coneOpen: false, score: 0 })
+  }
+
+  // Structures: a disc raises the skyline of every bearing it stands across.
+  const step = TAU / ARRIVAL_RING
+  for (const disc of discs) {
+    const ox = wrapDelta(x, disc.x, size), oz = wrapDelta(z, disc.z, size)
+    const distance = Math.hypot(ox, oz)
+    if (distance <= disc.radius || distance - disc.radius > wallReach) continue
+    const edge = Math.max(1, distance - disc.radius)
+    const angle = Math.atan2(disc.topY - distance * distance * bend - eye, edge) / DEG
+    const towards = Math.atan2(-ox, -oz), half = Math.asin(Math.min(1, disc.radius / distance)) + step / 2
+    for (const b of ring) if (turn(b.heading, towards) <= half && angle > b.wall) b.wall = angle
+  }
+
+  for (const b of ring) b.closed = b.wall > wallAngle
+  for (let i = 0; i < ARRIVAL_RING; i++) {
+    let open = true
+    for (let k = -cone; k <= cone && open; k++) open = !ring[(i + k + ARRIVAL_RING) % ARRIVAL_RING].closed
+    ring[i].coneOpen = open
+  }
+
+  const wDesigned = arrivalWeightDesigned.value, wFar = arrivalWeightFar.value, wWater = arrivalWeightWater.value
+  const wLandmark = arrivalWeightLandmark.value, wRoad = arrivalWeightRoad.value
+  // A landmark or the designed bearing counts fully dead ahead and not at all a sixth of a turn off.
+  const ahead = (a: number, b: number) => Math.max(0, 1 - turn(a, b) / (60 * DEG))
+  for (let i = 0; i < ARRIVAL_RING; i++) {
+    const b = ring[i]
+    let landmark = 0
+    for (const s of sights) {
+      const ox = wrapDelta(x, s.x, size), oz = wrapDelta(z, s.z, size)
+      // A lake whose shore is at the bumper is not a view of the lake.
+      if (s.water !== undefined && Math.hypot(ox, oz) - s.water < waterNear) continue
+      landmark = Math.max(landmark, s.weight * ahead(b.heading, Math.atan2(-ox, -oz)))
+    }
+    let road = 0
+    for (const r of data.roads) {
+      for (let p = 0; p < r.points.length; p += 4) {
+        const ox = wrapDelta(x, r.points[p].x, size), oz = wrapDelta(z, r.points[p].z, size)
+        const d = Math.hypot(ox, oz)
+        if (d < 30 || d > 160) continue
+        if (turn(b.heading, Math.atan2(-ox, -oz)) < 10 * DEG) { road = 1; break }
+      }
+      if (road) break
+    }
+    b.score = wDesigned * ahead(b.heading, designed) + wFar * far[i] + wWater * across[i] + wLandmark * landmark + wRoad * road
+  }
+
+  const nearest = ((Math.round(designed / step) % ARRIVAL_RING) + ARRIVAL_RING) % ARRIVAL_RING
+  const designedClosed = ring[nearest].closed
+  const pick = (ok: (b: ArrivalBearing) => boolean): number => {
+    let best = -1
+    // Ties go to the lower index, so the answer never depends on the order of anything else.
+    for (let i = 0; i < ARRIVAL_RING; i++) if (ok(ring[i]) && (best < 0 || ring[i].score > ring[best].score + 1e-9)) best = i
+    return best
+  }
+  let tier: ArrivalView['tier'] = 1
+  let chosen = pick(b => b.coneOpen && !b.waterNear)
+  if (chosen < 0) { tier = 2; chosen = pick(b => b.coneOpen) }
+  if (chosen < 0) { tier = 3; chosen = pick(b => !b.closed) }
+  const hemmed = chosen < 0
+  if (hemmed) tier = 4
+  // Where the designed bearing wins, keep it exactly: the pad sits as it always has.
+  const heading = hemmed || chosen === nearest ? designed : ring[chosen].heading
+  return { heading, designed, designedClosed, closed: hemmed && designedClosed, hemmed, tier, ring }
+}
+
+const cache = new WeakMap<TerrainData, Map<string, ArrivalView>>()
+
+/** The arrival view for a pad at (x, z) whose designed bearing is `designed`, cached per world. */
+export function arrivalView(sampler: HeightSampler, x: number, z: number, designed: number): ArrivalView {
+  let key = `${x},${z},${designed},${params.get('world.curve')?.value}`
+  for (const p of TUNABLES) key += `,${p.value}`
+  let views = cache.get(sampler.data)
+  if (!views) cache.set(sampler.data, views = new Map())
+  let view = views.get(key)
+  if (!view) {
+    // A slider being dragged makes a new key each step: keep only the latest few.
+    if (views.size > 8) views.clear()
+    views.set(key, view = readArrivalView(sampler, x, z, designed))
+  }
+  return view
+}
+
+/** The heading a fresh arrival faces at a pad: the designed bearing unless welcome is on and finds a better one. */
+export function welcomeHeading(sampler: HeightSampler, x: number, z: number, designed: number): number {
+  if (!arrivalWelcome.value || !Number.isFinite(designed)) return designed
+  return arrivalView(sampler, x, z, designed).heading
+}
