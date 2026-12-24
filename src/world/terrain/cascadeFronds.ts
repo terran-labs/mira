@@ -11,7 +11,7 @@ function crown() {
     young,
     turns: i === 1 ? 1.17 : i === 4 ? .83 : 0,
     pairs: i === 1 || i === 4 ? 3 : young ? 11 : 14,
-    angle: (i + (random() - .5) * .32) * Math.PI / 4,
+    angle: (i + (random() - .5) * .32) * Math.PI / 4 + (i === 4 ? .53 : 0),
     sweep: (random() - .5) * .46,
     reach: young ? .85 + random() * .37 : 1.89 + random() * .34,
     height: young ? 1.4 + random() * .16 : 1.03 + random() * .3,
@@ -40,12 +40,12 @@ export function buildFernGeometry(detail: FernLevel | boolean): THREE.BufferGeom
         // Turn the last half of the stalk in a tightening spiral with an upright tangent.
         const rise = Math.min(1, t * 2), w = Math.max(0, t * 2 - 1)
         const angle = Math.PI * 2 * f.turns * w, radius = .157 - .119 * w
-        const r = .21 * rise * (2 - rise) + .157 - radius * Math.cos(angle)
+        const r = (f.turns < 1 ? .36 : .16) * rise * (2 - rise) + .157 - radius * Math.cos(angle)
         const y = (f.height - (f.turns < 1 ? .145 : .29)) * rise + radius * Math.sin(angle)
         return new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r)
       }
       const r = f.reach * t * (.72 + .28 * t)
-      const y = f.height * Math.sin(t * f.arc) - .104 * Math.max(0, (t - .89) / .11) ** 2
+      const y = f.height * Math.sin(t * f.arc) - .065 * Math.max(0, (t - .84) / .16) ** 2
       return new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r)
     }
     function frame(t: number) {
@@ -61,6 +61,12 @@ export function buildFernGeometry(detail: FernLevel | boolean): THREE.BufferGeom
     for (let i = 0; i <= steps; i++) {
       const t = f.turns ? (i < 3 ? i / 6 : .5 + .5 * (i - 3) / (steps - 3)) : i / steps
       const p = spine(t)
+      // Bias a chord toward the arc between its two ends. Otherwise a coarse stem
+      // cuts below the fine one by as much as the width of a blade at its foot.
+      if (!f.turns && i > 0 && i < steps) {
+        const chord = spine(t - 1 / steps).lerp(spine(t + 1 / steps), .5)
+        p.lerp(chord, -1 / 6)
+      }
       knots.push(t)
       stem.push(p)
       const halfWidth = frame(t).across.multiplyScalar(f.turns ? .033 - .015 * t : .04 - .036 * t)
@@ -71,13 +77,13 @@ export function buildFernGeometry(detail: FernLevel | boolean): THREE.BufferGeom
 
     for (let i = 0; i < f.pairs; i++) {
       const u = (i + .5) / f.pairs
-      const t = f.turns ? .18 + .29 * u : .098 + .90 * u
+      const t = f.turns ? .18 + .29 * u : .105 + .895 * (1 - (1 - u) ** 1.25)
       const { along, across, up } = frame(t)
       const k = knots.findIndex(v => v > t) - 1
       const foot = stem[k].clone().lerp(stem[k + 1], (t - knots[k]) / (knots[k + 1] - knots[k]))
       const p = spine(t)
       // Longest a third of the way out, falling almost to nothing at the hanging tip.
-      const fan = Math.sqrt(3 * u) * 1.5 * (1 - u)
+      const fan = Math.sqrt(3 * u) * (1.5 * (1 - u)) ** .75
       const span = (f.turns ? .15 : f.young ? .30 : .54) * fan
       const width = (f.turns ? .036 : f.young ? .046 : .066) * Math.sqrt(fan)
       const light = .5 + .52 * t
@@ -87,7 +93,7 @@ export function buildFernGeometry(detail: FernLevel | boolean): THREE.BufferGeom
         function edge(s: number, v: number) {
           const q = p.clone().addScaledVector(across, side * reach * s)
           q.addScaledVector(along, reach * (.24 + .26 * t + .07 * s) * s + width * v)
-          q.addScaledVector(up, reach * s * (.18 - .30 * s))
+          q.addScaledVector(up, reach * s * (.135 - .245 * s + (level === 'far' ? .054 * (1 - s) : 0)))
           return vertex(q, light * (.93 + .12 * s + .03 * Math.abs(v)), f.young)
         }
         function face(a: number, b: number, c: number) {
@@ -96,22 +102,22 @@ export function buildFernGeometry(detail: FernLevel | boolean): THREE.BufferGeom
         }
         const tip = edge(1, 0)
         if (level === 'far') {
-          const back = edge(.44, -1.23), front = edge(.44, 1.23)
+          const back = edge(.46, -1.18), front = edge(.46, 1.18)
           face(base, back, front)
           face(back, tip, front)
           continue
         }
         if (level === 'middle') {
-          const a = edge(.31, -.89), b = edge(.59, -.96)
-          const c = edge(.59, .96), d = edge(.31, .89)
+          const a = edge(.34, -.91), b = edge(.56, -.99)
+          const c = edge(.56, .99), d = edge(.34, .91)
           face(base, a, d)
           face(a, b, d)
           face(d, b, c)
           face(b, tip, c)
           continue
         }
-        const a = edge(.20, -.66), b = edge(.42, -1), c = edge(.71, -.74)
-        const d = edge(.72, .68), e = edge(.43, 1), g = edge(.19, .62)
+        const a = edge(.21, -.60), b = edge(.43, -1), c = edge(.69, -.74)
+        const d = edge(.69, .72), e = edge(.45, 1), g = edge(.21, .6)
         face(base, a, g)
         face(a, b, g)
         face(g, b, e)
