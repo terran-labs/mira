@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { ReyEyes } from './eyes'
 import { frontOf, frontPatch, inlay, loft, oval, piping, plate, plateDepth, splitPlate, type Point, type Section } from './sculptGeometry'
 
 export type SculptLevel = 0 | 1 | 2
@@ -149,7 +150,7 @@ function shadeSkin(add: AddForm, profile: readonly Section[], near: boolean): vo
   })
 }
 
-export function headForms(add: AddForm, level: SculptLevel): void {
+export function headForms(add: AddForm, level: SculptLevel, offset: () => number): ReyEyes | undefined {
   if (level === 2) {
     add('skin', loft([skull[0], skull[2], skull[4], skull[7], skull[11], skull[13], skull[16]], 6))
     return
@@ -162,14 +163,15 @@ export function headForms(add: AddForm, level: SculptLevel): void {
   const smile = [[-.118, .188], [-.086, .175], [-.044, .167], [0, .166],
     [.044, .167], [.086, .175], [.118, .188]] as const
   const profile = level === 0 ? skull : medium
+  const face = (x: number, y: number) => frontOf(profile, x, y)
+  const sides = level === 0 ? 16 : 10
+  const eyes = level === 0 ? new ReyEyes(face, sides, offset) : undefined
   add('mouth', piping(smile.map(([x, y]): Point => [x, y, frontOf(profile, x, y) - .0017]),
     level === 0 ? .0029 : .004, 4, level === 0 ? 16 : 6))
 
   for (const side of [-1, 1]) {
     const near = level === 0
-    const sides = near ? 16 : 10
     const center = [side * .083, .264] as const
-    const face = (x: number, y: number) => frontOf(profile, x, y)
     const eyeBand = (rings: readonly (readonly [number, number, number])[]) =>
       frontPatch(center, rings, face, sides)
     // Contiguous bands share the face curvature. A shallow roll of skin wraps the sclera.
@@ -186,6 +188,7 @@ export function headForms(add: AddForm, level: SculptLevel): void {
       }
     }
     add('skin', lid)
+    if (eyes) add('skin', eyes.lids(center))
     add('sclera', eyeBand([[.042, .044, .004], [.030, .035, .0055]]))
     add('irisRim', eyeBand([[.030, .035, .0055], [.027, .032, .006]]))
     const irisShade = (i: number): Surface =>
@@ -194,10 +197,12 @@ export function headForms(add: AddForm, level: SculptLevel): void {
     add('pupil', eyeBand([[.015, .021, .007], [0, 0, .007]]))
     add('sclera', frontPatch([center[0] - .007, center[1] + .013],
       [[.0065, .007, .008], [0, 0, .0085]], face, near ? 8 : 6))
+    eyes?.endEye()
     if (!near) continue
     const nx = side * .043, ny = .216
     add('mouth', oval([nx, ny, frontOf(skull, nx, ny)], [.007, .0048, .0035], 8, 5, -side * .49))
   }
+  return eyes
 }
 
 const thigh: readonly Section[] = [

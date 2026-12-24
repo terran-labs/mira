@@ -4,7 +4,7 @@ import { DEFAULT_TRIM } from '../../../shared/protocol'
 import type { ReyDetail } from './detail'
 import { ReyDrape } from './drape'
 import { ReyMotion, type ReyMotionInput } from './motion'
-import { pickReyEnergyHex } from './params'
+import { pickReyEnergyHex, reyEyeMotion } from './params'
 import { buildSculpt } from './sculpt'
 
 export interface ReyPoseInput extends ReyMotionInput {
@@ -152,7 +152,7 @@ export class ReyRig {
     this.motion.update(p, this)
     const { sculpt, drape } = this.views[this.level]
     const boardBlend = Number.isFinite(p.boardBlend) ? p.boardBlend : 0
-    sculpt.update(boardBlend)
+    sculpt.update(boardBlend, this.level === 0 && reyEyeMotion.value ? this.motion.eyes : undefined)
     if (this.transferGather > 0 || this.transferTail > 0) {
       // Ease the cloth and tail back to their live shapes after an interrupted exit.
       const dt = Number.isFinite(p.dt) && p.dt > 0 ? p.dt : 0
