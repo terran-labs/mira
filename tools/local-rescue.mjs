@@ -42,9 +42,9 @@
 // Files that git ignores are listed and not copied; build output and caches are only counted. Files
 // named like secrets are listed and never opened. A file that holds something shaped like a key or
 // token, or a binary nobody can search, is left out too, and only its name is ever shown.
-// Some places are never opened, not even to search, and shown by count and size alone: .runtime in the
-// main checkout, which holds private notes, and each path in local-rescue-skip.txt beside the record, one
-// on a line. That list is private like the record. Without it no file is sent.
+// Some places are never opened, not even to search, and shown by count and size alone: .runtime in every
+// worktree, which holds private notes, and each path in local-rescue-skip.txt beside the record, one on a
+// line. That list is private like the record. Without it no file is sent.
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
@@ -126,8 +126,6 @@ export function looksSecret(path, known = false) {
 export function sortFile({ path, size, known }) {
   if (!known && isJunk(path)) return 'buildOutput'
   if (looksSecret(path, known)) return 'secretLike'
-  // Nearly all of it came from Nexus: 48 GB in the main checkout alone on 24 December 2026.
-  if (!known && path.startsWith('.runtime/') && MEDIA.has(extname(path).toLowerCase())) return 'evidence'
   return size > TOO_LARGE ? 'tooLarge' : 'keep'
 }
 
@@ -360,8 +358,9 @@ async function otherRefs(main) {
 }
 
 /**
- * The places whose files are never opened: see the top of this file. Throws when the private list is
- * missing or names a path that is not there, because a typing error must not open what it was meant to close.
+ * The places whose files are never opened, besides .runtime in each worktree: see the top of this file.
+ * The main checkout's own stands here too, for a worktree that lies inside it. Throws when the private list
+ * is missing or names a path that is not there: a typing error must not open what it was meant to close.
  */
 function placesToSkip(main, record) {
   const list = readFileSync(join(dirname(record), 'local-rescue-skip.txt'), 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
@@ -377,24 +376,23 @@ const placeOf = (path, places) => places.find((p) => path === p || path.startsWi
  */
 async function readFiles(path, worktrees, places, leftOut = {}) {
   const status = parseStatus(await git(path, ['-c', 'core.preloadIndex=false', 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all', '--ignored=matching']))
-  // What git ignores is not copied, only named. A folder that is ignored whole is one name.
-  const files = [], skipped = { ignored: status.ignored.filter((p) => !placeOf(join(path, p), places) && !isJunk(p)), places: {}, secretLike: [], sealed: [], tooLarge: [], otherRepositories: [], unreadable: [], evidence: 0, buildOutput: status.ignored.filter(isJunk).length }
+  const closed = (name) => (/^\.runtime(\/|$)/.test(name) ? join(path, '.runtime') : placeOf(join(path, name), places))
+  // What git ignores is not copied, only named. A folder that is ignored whole is one name, and so is a closed place.
+  const files = [], skipped = { ignored: [...new Set(status.ignored.filter((p) => !p.startsWith('.runtime/ledger/') && !isJunk(p)).map((p) => closed(p) ?? p))], places: {}, secretLike: [], sealed: [], tooLarge: [], otherRepositories: [], unreadable: [], buildOutput: status.ignored.filter(isJunk).length }
   let newest = 0
   for (const [list, known] of [[status.changed, true], [status.untracked, false]]) {
     for (const name of list) {
       let s
       try { s = lstatSync(join(path, name)) } catch { continue } // gone since git looked
-      const place = placeOf(join(path, name), places)
+      if (worktrees.has(join(path, name))) continue // one of ours, with a row of its own
+      const place = closed(name)
       if (place) {
         const count = skipped.places[place] ??= { files: 0, bytes: 0 }
         count.files++
         count.bytes += s.size
         continue
       }
-      if (name.endsWith('/')) { // a repository inside this one; a worktree of ours has a row of its own
-        if (!worktrees.has(join(path, name))) skipped.otherRepositories.push(name)
-        continue
-      }
+      if (name.endsWith('/')) { skipped.otherRepositories.push(name); continue } // a repository inside this one
       const file = { path: name, size: s.size, mtime: Math.floor(s.mtimeMs), known, link: s.isSymbolicLink() }
       const before = leftOut[name], kind = before?.size === file.size && before.mtime === file.mtime ? before.why : sortFile(file)
       if (kind === 'keep') files.push(file)
@@ -771,7 +769,7 @@ async function main() {
   if (!flag('--commits')) {
     console.log(`uncommitted files: ${rows.filter((r) => r.files || r.untracked).length} worktrees, ${sum((r) => r.files)} changed, ${sum((r) => r.untracked)} new`)
     console.log(`  a backup would keep ${sum((r) => r.own?.files.length ?? 0)} files, ${Math.round(sum((r) => (r.own?.files ?? []).reduce((n, f) => n + f.size, 0)) / MB)} MB`)
-    console.log(`  left out: ${sum((r) => r.skipped?.secretLike.length ?? 0)} that look like secrets, ${sum((r) => r.skipped?.sealed.length ?? 0)} that cannot be searched, ${sum((r) => r.skipped?.tooLarge.length ?? 0)} over 50 MB, ${sum((r) => r.skipped?.evidence ?? 0)} pictures and archives under .runtime, ${sum((r) => r.skipped?.buildOutput ?? 0)} build files, ${sum((r) => r.skipped?.ignored.length ?? 0)} files or folders that git ignores, ${sum((r) => r.skipped?.otherRepositories.length ?? 0)} other repositories`)
+    console.log(`  left out: ${sum((r) => r.skipped?.secretLike.length ?? 0)} that look like secrets, ${sum((r) => r.skipped?.sealed.length ?? 0)} that cannot be searched, ${sum((r) => r.skipped?.tooLarge.length ?? 0)} over 50 MB, ${sum((r) => Object.values(r.skipped?.places ?? {}).reduce((n, p) => n + p.files, 0))} in places that are never opened, ${sum((r) => r.skipped?.buildOutput ?? 0)} build files, ${sum((r) => r.skipped?.ignored.length ?? 0)} files or folders that git ignores, ${sum((r) => r.skipped?.otherRepositories.length ?? 0)} other repositories`)
   }
   for (const u of unreadable) console.error(`NOT READ  ${u.path}: ${u.why}`)
   for (const l of told.leftOut) console.error(`NOT SAVED  ${l}`)

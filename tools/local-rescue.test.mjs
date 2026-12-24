@@ -31,11 +31,10 @@ test('a secret is known by its shape or by the name before it, and code that han
 })
 
 // Bug: two days of frames filled the disk on Nexus, or an edit to a tracked picture was left out.
-test('build output and the pictures under .runtime are left out; tracked and ordinary files are kept', () => {
+test('build output is left out; tracked and ordinary files are kept', () => {
   const sort = (path, known = false, size = 10) => sortFile({ path, size, known })
   assert.equal(sort('node_modules/x/index.js'), 'buildOutput')
-  assert.equal(sort('.runtime/1008/frame.png'), 'evidence')
-  assert.equal(sort('.runtime/1008/notes.md'), 'keep')
+  assert.equal(sort('docs/plan.md'), 'keep')
   assert.equal(sort('public/about/one.webp', true), 'keep')
   assert.equal(sort('big.json', false, 51 * 1024 * 1024), 'tooLarge')
   assert.equal(sort('.env.local'), 'secretLike')
@@ -563,8 +562,8 @@ test('a place that may not be opened is counted and nothing else', () => {
   const shut = join(at, 'shut'), like = join(at, 'shut-not')
   for (const w of [shut, like]) git('worktree', 'add', '-q', '--detach', w)
   write('.runtime/notes/private.md', `see ${FAKE_TOKEN}\n`); write('.runtime/.env', 'K=1\n'); write('src/open.ts', 'x\n')
-  write('new.ts', 'x\n', shut); write('src/a.ts', 'edited\n', shut); write('new.ts', 'x\n', like)
-  const closed = [join(at, 'repo', '.runtime/notes/private.md'), join(at, 'repo', '.runtime/.env'), join(shut, 'new.ts')]
+  write('new.ts', 'x\n', shut); write('src/a.ts', 'edited\n', shut); write('new.ts', 'x\n', like); write('.runtime/notes.md', 'x\n', like)
+  const closed = [join(at, 'repo', '.runtime/notes/private.md'), join(at, 'repo', '.runtime/.env'), join(shut, 'new.ts'), join(like, '.runtime/notes.md')]
   for (const f of closed) chmodSync(f, 0o000)
   const sent = () => (existsSync(join(nexus, 'mira-rescue')) ? readdirSync(join(nexus, 'mira-rescue'), { recursive: true }).filter((f) => f.endsWith('.tgz')) : [])
 
@@ -582,9 +581,10 @@ test('a place that may not be opened is counted and nothing else', () => {
   const r = tool('--backup', '--files'), row = (path) => r.record.rows.find((x) => x.path === path)
   assert.equal(r.status, 1)
   assert.match(r.stderr, /NOT SAVED {2}2 files, 1 MB, in .*repo\/\.runtime: skipped by rule and never opened/)
+  assert.match(r.stderr, /NOT SAVED {2}1 files, 1 MB, in .*\/shut-not\/\.runtime: skipped by rule and never opened/)
   assert.match(r.stderr, /NOT SAVED {2}2 files, 1 MB, in .*\/shut: skipped by rule and never opened/)
   for (const x of r.record.rows) assert.deepEqual([x.skipped.unreadable, x.skipped.secretLike], [[], []], x.path)
-  assert.ok(!(r.stdout + r.stderr + JSON.stringify(r.record)).includes('private.md'))
+  assert.ok(!(r.stdout + r.stderr + JSON.stringify(r.record)).match(/private\.md|notes\.md/))
   assert.equal(row(shut).copiedAt, null)
   assert.ok(row(like).copiedAt && row(join(at, 'repo')).copiedAt)
   const inside = sent().flatMap((f) => execFileSync('tar', ['-tzf', join(nexus, 'mira-rescue', f)], { encoding: 'utf8' }).trim().split('\n'))
