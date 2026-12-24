@@ -6,10 +6,18 @@ Served by the dev server at /tools/dev/world-arch/farview-cost.html. It runs the
 a world in a room of its own, turns the arch on, and measures the frame with the ring in view at 60, 25 and
 8 m: far view off, painted, low rate and live, each twice in the order off, painted, low rate, live and back,
 so a device that slows down as it warms weighs on all alike. Then it times one full repaint of the painted
-stills. Nothing has to be touched. About two minutes after the world is up the lines are on the page,
-with a button to copy them; a script reads window.farCost ({ done, failed, lines, cases }).
+stills.
 
-Address options: near=alpine far=desert level=3 at=60,25,8 samples=24 (timed frames a block).
+Then the drive on past the ring, while the new world is being built (DRIVE lines): the far world over the whole
+screen, with nothing of the old one drawn, as at a crossing. Four ways: the painted still, the live picture as it
+is, a live picture of 960 x 540 pixels in the screen's shape, and the far scene drawn straight into the frame with
+no picture between. The last is drawn in its packed colours, which look wrong and cost the same. The car is left out.
+
+Nothing has to be touched. About three minutes after the world is up the lines are on the page, with a button
+to copy them; a script reads window.farCost ({ done, failed, lines, cases, drive }).
+
+Address options: near=alpine far=desert level=3 at=60,25,8 samples=24 (timed frames a block), part=ring or
+part=drive for one half alone.
 
 GPU time is the span from the first pass's start to the last one's end, read by timestamp in every fifth
 frame of the running game. The browser's own compositing is not in it. Chrome rounds a timestamp to 0.1 ms
@@ -28,8 +36,8 @@ is not a phone: the WHERE line says which profile, which GPU and what size was m
 <body><button>Copy the lines</button><div id="report"></div>
 <script type="module">
 const q = new URLSearchParams(location.search)
-const opt = { near: q.get('near') ?? 'alpine', far: q.get('far') ?? 'desert', level: Number(q.get('level') ?? 3), at: (q.get('at') ?? '60,25,8').split(',').map(Number), samples: Number(q.get('samples') ?? 24) }
-const report = window.farCost = { done: false, failed: null, lines: [], cases: [], opt }
+const opt = { near: q.get('near') ?? 'alpine', far: q.get('far') ?? 'desert', level: Number(q.get('level') ?? 3), at: (q.get('at') ?? '60,25,8').split(',').map(Number), samples: Number(q.get('samples') ?? 24), part: q.get('part') ?? 'both' }
+const report = window.farCost = { done: false, failed: null, lines: [], cases: [], drive: [], opt }
 const say = line => { report.lines.push(line); console.log(line) }
 const TIERS = ['painted', 'low rate', 'live'], EVERY = 5, EYE_OVER_SILL = 2, PAINTS = 6
 const sleep = ms => new Promise(r => setTimeout(r, ms))
@@ -154,11 +162,12 @@ async function run() {
   const pictureOf = () => (view.plane
     ? { size: `${view.plane.width}x${view.plane.height}`, bytes: view.plane.width * view.plane.height * (4 + (view.plane.samples > 1 ? view.plane.samples * 8 : 4)) }
     : { size: `${view.wide.width}x${view.wide.height} twice`, bytes: (view.wide.width * view.wide.height + view.long.width * view.long.height) * 4 })
-  const block = async tier => {
-    off(tier < 0)
-    if (tier >= 0) params.set('arch.farView', tier)
+  /** Change to a case with `ready` its test, let it settle, and time a block of frames. */
+  const time = async (change, ready, what, still) => {
+    change()
     await frames(30)
-    if (tier >= 0) await until(() => view.tier === tier && view.phase === 'idle' && view.apertureMesh.visible, 30000, `the ${TIERS[tier]} picture`)
+    await until(ready, 30000, what)
+    if (still && window.takeStill) await window.takeStill(still)
     // Whatever the change had built has to be done and gone before a frame counts.
     await sleep(1200)
     await frames(30)
@@ -175,29 +184,119 @@ async function run() {
     sink = null
     const lasted = performance.now() - from
     await quiet()
-    return { got, passed, lasted, redraws: view.stats.renders - renders, paints: view.stats.paints - paints, draws, triangles, own: tier > 0 ? { ...far } : { draws: 0, triangles: 0 }, picture: tier < 0 ? null : pictureOf() }
+    return { got, passed, lasted, redraws: view.stats.renders - renders, paints: view.stats.paints - paints, draws, triangles, own: got.some(f => f.far !== null) ? { ...far } : { draws: 0, triangles: 0 }, picture: pictureOf() }
   }
+  const block = tier => time(
+    () => { off(tier < 0); if (tier >= 0) params.set('arch.farView', tier) },
+    () => tier < 0 || (view.tier === tier && view.phase === 'idle' && view.apertureMesh.visible),
+    tier < 0 ? 'the far view to go' : `the ${TIERS[tier]} picture`,
+  )
+  /** The middle frame. At low rate only some frames redraw the picture, so the two kinds are weighed by how often each comes. */
+  const cost = list => {
+    const all = list.flatMap(b => b.got), share = Math.min(1, list.reduce((n, b) => n + b.redraws, 0) / list.reduce((n, b) => n + b.passed, 0))
+    const drew = all.filter(f => f.far !== null), idle = all.filter(f => f.far === null)
+    const frame = key => (drew.length && idle.length && share > 0 ? middle(drew.map(f => f[key])) * share + middle(idle.map(f => f[key])) * (1 - share) : middle(all.map(f => f[key])))
+    return { gpu: frame('gpu'), cpu: frame('cpu'), low: middle(all.map(f => f.gpu), 0.1), high: middle(all.map(f => f.gpu), 0.9), far: middle(drew.map(f => f.far)), share: drew.length ? share : 0, samples: all.length, ends: list.map(b => middle(b.got.map(f => f.gpu))) }
+  }
+  const fpsOf = list => list.reduce((n, x) => n + x.passed, 0) / list.reduce((n, x) => n + x.lasted, 0) * 1000
+  const tail = (c, list) => `${c.samples} frames, 10% to 90% ${ms(c.low)} to ${ms(c.high)}, first and last block ${c.ends.map(ms).join(' and ')}, ${fpsOf(list).toFixed(0)} fps`
 
-  for (const distance of opt.at) {
+  if (opt.part !== 'drive') for (const distance of opt.at) {
     stand(distance)
     await sleep(2500)
     // For a runner that takes a still of what is about to be measured. Nothing on a phone.
     if (window.takeStill) { off(false); await window.takeStill(`${distance}m`) }
     const blocks = new Map()
     for (const tier of [-1, 0, 1, 2, 2, 1, 0, -1]) blocks.set(tier, [...(blocks.get(tier) ?? []), await block(tier)])
-    /** The middle frame. At low rate only some frames redraw the picture, so the two kinds are weighed by how often each comes. */
-    const cost = list => {
-      const all = list.flatMap(b => b.got), share = Math.min(1, list.reduce((n, b) => n + b.redraws, 0) / list.reduce((n, b) => n + b.passed, 0))
-      const drew = all.filter(f => f.far !== null), idle = all.filter(f => f.far === null)
-      const frame = key => (drew.length && idle.length ? middle(drew.map(f => f[key])) * share + middle(idle.map(f => f[key])) * (1 - share) : middle(all.map(f => f[key])))
-      return { gpu: frame('gpu'), cpu: frame('cpu'), low: middle(all.map(f => f.gpu), 0.1), high: middle(all.map(f => f.gpu), 0.9), far: middle(drew.map(f => f.far)), share: drew.length ? share : 0, samples: all.length, ends: list.map(b => middle(b.got.map(f => f.gpu))) }
-    }
     const base = cost(blocks.get(-1)), bare = blocks.get(-1)[0]
     for (const tier of [-1, 0, 1, 2]) {
       const list = blocks.get(tier), c = cost(list), b = list.at(-1), name = tier < 0 ? 'off' : TIERS[tier]
-      const row = { distance, name, ...c, more: c.gpu - base.gpu, draws: b.draws, triangles: b.triangles, own: b.own, picture: b.picture, fps: list.reduce((n, x) => n + x.passed, 0) / list.reduce((n, x) => n + x.lasted, 0) * 1000, paints: list.reduce((n, x) => n + x.paints, 0) }
+      const row = { distance, name, ...c, more: c.gpu - base.gpu, draws: b.draws, triangles: b.triangles, own: b.own, picture: tier < 0 ? null : b.picture, fps: fpsOf(list), paints: list.reduce((n, x) => n + x.paints, 0) }
       report.cases.push(row)
-      say(`COST ${distance} m, ${name}: GPU ${ms(c.gpu)} ms a frame${tier < 0 ? '' : ` (${row.more >= 0 ? '+' : ''}${ms(row.more)} on off)`}, script ${ms(c.cpu)} ms, ${tier > 0 ? `picture ${b.picture.size} at ${ms(c.far)} ms a redraw, ${c.share.toFixed(2)} redraws a frame, ` : tier === 0 ? `picture ${b.picture.size}, ` : ''}${b.draws} draws${tier < 0 ? '' : ` (${b.draws - bare.draws >= 0 ? '+' : ''}${b.draws - bare.draws}, ${b.own.draws} of them the far scene's)`}, ${b.triangles} triangles${tier < 0 ? '' : ` (${b.own.triangles} in the far scene)`}${b.picture ? `, ${mb(b.picture.bytes)} of picture` : ''}; ${c.samples} frames, 10% to 90% ${ms(c.low)} to ${ms(c.high)}, first and last block ${c.ends.map(ms).join(' and ')}, ${row.fps.toFixed(0)} fps${row.paints ? `; ${row.paints} REPAINTS fell in it` : ''}`)
+      say(`COST ${distance} m, ${name}: GPU ${ms(c.gpu)} ms a frame${tier < 0 ? '' : ` (${row.more >= 0 ? '+' : ''}${ms(row.more)} on off)`}, script ${ms(c.cpu)} ms, ${tier > 0 ? `picture ${b.picture.size} at ${ms(c.far)} ms a redraw, ${c.share.toFixed(2)} redraws a frame, ` : tier === 0 ? `picture ${b.picture.size}, ` : ''}${b.draws} draws${tier < 0 ? '' : ` (${b.draws - bare.draws >= 0 ? '+' : ''}${b.draws - bare.draws}, ${b.own.draws} of them the far scene's)`}, ${b.triangles} triangles${tier < 0 ? '' : ` (${b.own.triangles} in the far scene)`}${tier < 0 ? '' : `, ${mb(b.picture.bytes)} of picture`}; ${tail(c, list)}${row.paints ? `; ${row.paints} REPAINTS fell in it` : ''}`)
+    }
+  }
+
+  if (opt.part !== 'ring') {
+    off(false)
+    stand(8)
+    await sleep(2500)
+    const { HeldScene } = await import('/src/world/arch/heldScene.ts')
+    const parts = [view.dome, view.sheet, view.ground, view.fine, view.deck, view.standing], domeSize = view.dome.scale.x
+    // Nothing of this world is drawn behind the picture but its sky, and not even that where the far scene itself is in the frame.
+    const behind = new HeldScene(game.scene, o => view.owns(o) || arch.onVehicle(o) || o.constructor.name === 'AlienSkyMesh')
+    const instead = new HeldScene(game.scene, o => parts.includes(o))
+    // The far scene lies round the middle of its own world. A set camera pose is moved to the tile the
+    // player is on, so for that case the camera is put there by hand, for the length of the draw.
+    const eye = game.camera, from = new V(), turned = eye.quaternion.clone()
+    let farEye = null
+    const undraw = held => {
+      if (!held) { delete arch.prepareWorldDraw; return }
+      arch.prepareWorldDraw = () => {
+        held.hide('none')
+        const moved = farEye
+        if (moved) {
+          from.copy(eye.position); turned.copy(eye.quaternion)
+          eye.position.copy(moved.at); eye.lookAt(moved.to); eye.updateMatrixWorld(true)
+        }
+        queueMicrotask(() => {
+          held.restore()
+          if (moved) { eye.position.copy(from); eye.quaternion.copy(turned); eye.updateMatrixWorld(true) }
+        })
+      }
+    }
+    /** The far scene's own shapes moved into the game's scene, and drawn from the far sill, three metres up, looking out. Or all of it put back. */
+    const straight = on => {
+      off(on)
+      for (const part of parts) (on ? game.scene : view.scene).add(part)
+      view.dome.scale.setScalar(on ? game.camera.far * 0.5 : domeSize)
+      if (!on) { farEye = null; return }
+      const y = view.site.pose.p[1] - ARCH_OPENING_HEIGHT / 2 + 3, ahead = view.farN
+      view.dome.position.set(0, y, 0)
+      view.sheet.position.x = view.sheet.position.z = 0
+      farEye = { at: new V(0, y, 0), to: new V(ahead.x * 2, y, ahead.z * 2) }
+    }
+    const area = 960 * 540, wide = Math.round(Math.sqrt(area * size.width / size.height)), sharper = [wide, Math.round(area / wide)]
+    const MODES = [
+      { name: 'the usual frame, still in this world, painted picture in the ring', tier: 0 },
+      { name: 'painted still over the screen', tier: 0, held: true },
+      { name: 'live picture over the screen, as it is now', tier: 2, held: true },
+      { name: 'live picture over the screen, sharper', tier: 2, held: true, picture: sharper },
+      { name: 'far scene straight into the frame, no picture', straight: true },
+    ]
+    let was = null, usual = null
+    const into = mode => () => {
+      if (was?.straight) straight(false)
+      was = mode
+      view.fill = mode.held ? 1 : 0
+      undraw(mode.straight ? instead : mode.held ? behind : null)
+      if (mode.straight) straight(true)
+      else params.set('arch.farView', mode.tier)
+    }
+    const there = mode => () => {
+      if (mode.straight) return !view.apertureMesh.visible
+      if (view.tier !== mode.tier || view.phase !== 'idle' || !view.apertureMesh.visible || view.heldMesh.visible !== (mode.held === true)) return false
+      if (!view.plane) return true
+      // The live picture's own size, or the sharper one's.
+      usual ??= [view.plane.width, view.plane.height]
+      const [w, h] = mode.picture ?? usual
+      if (view.plane.width === w && view.plane.height === h) return true
+      view.plane.setSize(w, h)
+      return false
+    }
+    const blocks = MODES.map(() => []), order = [...MODES.keys()]
+    try {
+      for (const [k, i] of [...order, ...order.toReversed()].entries()) blocks[i].push(await time(into(MODES[i]), there(MODES[i]), MODES[i].name, k < order.length ? `drive-${i}` : null))
+    } finally {
+      if (was?.straight) straight(false)
+      view.fill = 0
+      undraw(null)
+    }
+    const today = cost(blocks[0])
+    for (const [i, mode] of MODES.entries()) {
+      const list = blocks[i], c = cost(list), b = list.at(-1)
+      report.drive.push({ ...mode, ...c, more: c.gpu - today.gpu, draws: b.draws, triangles: b.triangles, own: b.own, fps: fpsOf(list), picture: mode.straight ? null : b.picture })
+      say(`DRIVE ${mode.name}: GPU ${ms(c.gpu)} ms a frame${i ? ` (${c.gpu >= today.gpu ? '+' : ''}${ms(c.gpu - today.gpu)} on the usual)` : ''}, script ${ms(c.cpu)} ms, ${mode.straight ? 'no picture' : `picture ${b.picture.size}, ${mb(b.picture.bytes)}`}${Number.isFinite(c.far) ? `, ${ms(c.far)} ms a redraw` : ''}, ${b.draws} draws, ${b.triangles} triangles; ${tail(c, list)}`)
     }
   }
 
