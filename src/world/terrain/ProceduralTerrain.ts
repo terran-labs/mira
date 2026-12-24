@@ -20,7 +20,8 @@ import type { Game, System } from '../../core/Game'
 import type { RAPIER } from '../../core/physics'
 import { scenerySpringPhysics, terrainClipmap } from '../../../shared/previewParams'
 import { createClipmap } from './clipmap'
-import { ClipmapField } from './clipmapField'
+import { ClipmapField, GroundReader } from './clipmapField'
+import { currentFootGround, setFootGround } from './vegBlend'
 import { curveParam, syncCurveObject, updateCurve } from '../curve'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import type { FloraPick, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
@@ -229,8 +230,12 @@ export class ProceduralTerrain implements Terrain {
 
   private makeMeshes(deferCavity = false): TerrainMeshes {
     // The Caverns system below draws every cavern's own ground, so the grid under it is hidden (#762).
-    if (!terrainClipmap.value) return createTerrainMeshes(this.data, this.look.material, insetHoleCells)
+    if (!terrainClipmap.value) {
+      this.groundReader.follow(null)
+      return createTerrainMeshes(this.data, this.look.material, insetHoleCells)
+    }
     const field = new ClipmapField()
+    this.groundReader.follow(field)
     field.setInsetHoles(true)
     const nodes = field.nodes()
     const look = createTerrainMaterial(nodes, this.look.roadField)
@@ -258,6 +263,8 @@ export class ProceduralTerrain implements Terrain {
     this.meshes.updateLod(this.game.camera.position)
     this.game.scene.add(this.meshes.group)
   }
+  /** The drawn ground's height, lean and rock at any place, for the feet of plants (#1067). */
+  private readonly groundReader = new GroundReader()
   /** The terrain's colliders: one heightfield, or chunks with the real-hole trial (caves/realHoles.ts). */
   private colliders: RAPIER.Collider[] = []
   private readonly listeners = new Set<() => void>()
@@ -389,6 +396,7 @@ export class ProceduralTerrain implements Terrain {
     recordInitialTerrainGeneration(this.lastGenerateMs)
     this.sampler = new HeightSampler(this.data)
     this.look = createTerrainMaterial()
+    setFootGround({ reader: this.groundReader, look: this.look })
     this.look.setSummit(this.summitHeight())
     this.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
     this.lightLake()
@@ -2483,6 +2491,8 @@ export class ProceduralTerrain implements Terrain {
     this.meshes.dispose()
     this.clip?.look.dispose()
     this.caveRock.dispose()
+    if (currentFootGround()?.look === this.look) setFootGround(null)
+    this.groundReader.dispose()
     this.look.dispose()
     if (this.colliders) {
       for (const c of this.colliders) this.game.world.removeCollider(c, false)

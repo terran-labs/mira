@@ -31,7 +31,7 @@ import { applyCurve } from '../../curve'
 import { stationaryHistory } from '../chainSlots'
 import { ditherThreshold } from '../conifers/coniferImpostor'
 import { SubsurfaceLighting, subsurfaceU } from '../surfaceLook'
-import { usePlantIrradiance } from '../vegBlend'
+import { rootInGround, usePlantIrradiance } from '../vegBlend'
 import {
   TROPIC_ALPHA_CUTOFF,
   TROPIC_ATLAS_H,
@@ -192,6 +192,7 @@ export function createTropicLandMaterial(atlas: THREE.Texture, mobile: boolean):
     .clamp()
   material.maskShadowNode = shadowOut.lessThanEqual(ditherThreshold())
 
+  rootInGround(material, { layers: { shore: true }, wood: float(1).sub(leaf) })
   material.setupLightingModel = () => new TropicBotanicalLighting(leaf, 0.09)
   ;(material as unknown as { __miraSubsurface?: { grazing: boolean; active: unknown } }).__miraSubsurface = {
     grazing: false,

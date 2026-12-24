@@ -52,12 +52,15 @@ export const WGSL_RESERVED_KEYWORDS: ReadonlySet<string> = new Set([
 
 type Built = { scene: T.Scene; camera: T.Camera; lightsNode: T.LightsNode; build(): void; fragmentShader: string; vertexShader: string }
 
-/** Vertex and fragment source for a mesh's current material, as the WebGPU or WebGL 2 backend would compile it. */
-export function buildStages(mesh: T.Mesh, Builder: typeof T.WGSLNodeBuilder | typeof T.GLSLNodeBuilder): { vertex: string; fragment: string } {
+/**
+ * Vertex and fragment source for a mesh's current material, as the WebGPU or WebGL 2 backend would compile it.
+ * `features` are the device's, for example `shader-f16`.
+ */
+export function buildStages(mesh: T.Mesh, Builder: typeof T.WGSLNodeBuilder | typeof T.GLSLNodeBuilder, features: readonly string[] = []): { vertex: string; fragment: string } {
   const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
   Object.assign(renderer, { _bindings: undefined })
   Object.assign(renderer.backend, { renderer })
-  renderer.hasFeature = () => false
+  renderer.hasFeature = (name: string) => features.includes(name)
   ;(renderer as unknown as { hasCompatibility: () => boolean }).hasCompatibility = () => false
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(), sky = new T.HemisphereLight()
   let top: T.Object3D = mesh

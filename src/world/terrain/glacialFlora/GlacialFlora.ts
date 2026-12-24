@@ -15,7 +15,7 @@ import {
 } from '../astraFloraPhysics'
 import { stationaryHistory } from '../chainSlots'
 import type { HeightSampler } from '../sampler'
-import { usePlantIrradiance } from '../vegBlend'
+import { rootInGround, usePlantIrradiance } from '../vegBlend'
 import { createGlacialFloraAtlas, type GlacialAtlasResult } from './glacialAtlas'
 import { createGlacialFloraMaterial } from './glacialMaterial'
 import { isGlacialWorld, planGlacialFlora, type PlacedGlacialPlant } from './glacialPlacement'
@@ -257,6 +257,7 @@ export class GlacialFlora implements System {
       const mat = this.skin.material
       if (resolvedQualityProfile() === 'mobile') mat.userData.leanFog = 'fx'
       usePlantIrradiance(mat)
+      rootInGround(mat, { layers: { glacial: true }, wood: float(1).sub(attribute('tissue', 'vec4').z.max(0)) })
       Object.assign(mat, { stationaryPositionHistory: stationaryHistory() })
       applyCurve(mat, 'instance')
     }

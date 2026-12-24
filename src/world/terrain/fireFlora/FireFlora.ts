@@ -15,7 +15,7 @@ import { stationaryHistory } from '../chainSlots'
 import { bakeImpostors, impostorGeometry, impostorMaterial } from '../conifers/coniferImpostor'
 import type { BankSources } from '../lavaBanks'
 import type { HeightSampler } from '../sampler'
-import { usePlantIrradiance } from '../vegBlend'
+import { rootInGround, usePlantIrradiance } from '../vegBlend'
 import { fireSites } from './layout'
 import { grow, species, type Level } from './plants'
 import { atlas, fireSurface } from './surface'
@@ -121,6 +121,7 @@ export function createFireFlora(
     Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
     applyCurve(material, batch)
   }
+  rootInGround(surface.material, { layers: { fire: true }, reach: 0.6 })
   prepare(surface.material, 'instance')
   const tiers = species.map((kind) => {
     const levels: Level[] = kind === 'rosette' ? [0, 1, 2] : [0, 1]

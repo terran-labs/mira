@@ -12,7 +12,7 @@ import { rng, subSeed } from './noise'
 import { distanceToPolyline } from './raster'
 import type { HeightSampler } from './sampler'
 import { sampleGrid } from './surface'
-import { useAdaptiveRoughEnvironment } from './vegBlend'
+import { rootInGround, useAdaptiveRoughEnvironment } from './vegBlend'
 import type { RAPIER } from '../../core/physics'
 import { scenerySpringPhysics } from '../../../shared/previewParams'
 import { SpringFlora } from './springFlora'
@@ -192,6 +192,7 @@ export class ArchipelagoFerns implements System {
       useAdaptiveRoughEnvironment(this.material, 0.78)
       // Fronds are laid down under a hull, as grass is, instead of standing in its bodywork (issue 710).
       this.material.positionNode = landPartingPosition('press')
+      rootInGround(this.material, { layers: { shore: true }, reach: 0.3 })
       Object.assign(this.material, { stationaryPositionHistory: stationaryHistory() })
       applyCurve(this.material)
     } else if (mobile) {

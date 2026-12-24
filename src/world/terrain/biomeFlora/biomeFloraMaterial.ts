@@ -2,7 +2,7 @@ import * as T from 'three/webgpu'
 import { attribute, float, normalView, positionViewDirection, texture, uniform, uv, vec3 } from 'three/tsl'
 import { applyCurve } from '../../curve'
 import { stationaryHistory } from '../chainSlots'
-import { usePlantIrradiance } from '../vegBlend'
+import { rootInGround, usePlantIrradiance } from '../vegBlend'
 
 export function desertSurface(atlas: T.Texture, mobile: boolean) {
   const daylight = uniform(1)
@@ -21,6 +21,7 @@ export function desertSurface(atlas: T.Texture, mobile: boolean) {
   mat.name = 'Desert flora'
   if (mobile) mat.userData.leanFog = 'fx'
   usePlantIrradiance(mat)
+  rootInGround(mat, { layers: { shore: true }, reach: 0.6 })
   Object.assign(mat, { stationaryPositionHistory: stationaryHistory() })
   applyCurve(mat, 'instance')
   return { mat, daylight }

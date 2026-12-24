@@ -16,6 +16,8 @@
  *  - A plant standing alone leaves a soft round shade on the ground at its foot (`PuddleField`):
  *    a small map of the ground round the camera that the terrain's own material darkens itself
  *    with. No shadow map is involved, and nothing is drawn over the ground.
+ *  - A trunk is rooted the same way (`rootInGround`, #1067): bark, root flares and the bases of large
+ *    plants are the ground at the foot and climb into their own colour by the same `rootMix`.
  *  - Tips let light through (`PlantLighting`): a blade is lit with the ground's normal so it
  *    is as dark as its slope, which left grass black under a low sun or a headlight that a
  *    standing blade would catch. Tips take a wrapped share of each light, and glow warm when
@@ -25,11 +27,13 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, cameraWorldMatrix, diffuseColor, float, isolate, materialEnvIntensity, mix, normalView, normalWorld, pmremTexture, positionViewDirection, renderGroup, roughness, texture, uniform, vec2, vec3, wgslFn,
+  Fn, If, cameraWorldMatrix, diffuseColor, float, isolate, materialEnvIntensity, materialRoughness, mix, modelWorldMatrix, normalView, normalWorld, pmremTexture, positionGeometry, positionLocal, positionViewDirection, renderGroup, roughness, texture, uniform, varyingProperty, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { deferTextureDispose } from '../../core/textureLifecycle'
-import { vegBacklight, vegBlend, vegContactShade, vegRootBlend, vegSeat } from '../../../shared/previewParams'
+import { vegBacklight, vegBlend, vegContactShade, vegFootHeight, vegRootBlend, vegSeat } from '../../../shared/previewParams'
+import type { GroundReader } from './clipmapField'
+import type { FootLayers, TerrainMaterial } from './material'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -859,3 +863,100 @@ export const bedShareNode = (height: N, band: number): N => Fn(() => {
   })
   return out
 })()
+
+// ---------------------------------------------------------------------------------------
+// Trunks, root flares and the bases of large plants (#1067)
+// ---------------------------------------------------------------------------------------
+
+/** What a foot asks for the ground: where it is and how it leans, and what it is painted there. */
+export interface FootGround { reader: GroundReader; look: Pick<TerrainMaterial, 'footGround'> }
+
+let footGround: FootGround | null = null
+
+/** The terrain whose ground plants take from here on. Set before its plants are made; labs and tests have none. */
+export function setFootGround(ground: FootGround | null): void { footGround = ground }
+export function currentFootGround(): FootGround | null { return footGround }
+
+/** x: 1 while plants blend into the ground, y: how high the ground's colour reaches up a trunk (metres). */
+const footState = new THREE.Vector2(1, 1)
+const footU = uniform(footState).setGroup(renderGroup).onRenderUpdate(() => footState.set(vegBlend.value > 0 ? 1 : 0, Math.max(0.05, vegFootHeight.value)))
+
+export interface FootOptions {
+  /** The world layers this plant can stand in (material.ts). */
+  layers: FootLayers
+  /** This plant's share of `terrain.vegFootHeight`: 1 for a tree, less for a plant a person's height or lower. */
+  reach?: number
+  /** How much of a point is wood or stalk, 0 to 1. Leaves keep their own colour where they touch the ground. */
+  wood?: N
+}
+
+/**
+ * How much of its own colour a trunk shows `height` metres over the ground under it, with the blend
+ * reaching `reach` metres: `rootMix` on the height. For tests.
+ */
+export function footShare(height: number, reach: number, power = 1): number { return rootMix(height / Math.max(1e-3, reach), power) }
+
+/**
+ * Root a plant's bark in the ground it stands in. Call last, once the material's nodes are set.
+ *
+ * The ground is worked out per vertex and only for vertices at the foot; a pixel pays one mix. A vertex
+ * higher up has no ground to give, so what the foot's vertices found is carried weighted by whether they
+ * found it and divided back per pixel: a triangle from the foot to a ring far up the trunk still holds
+ * the foot's own colour, not a fade to black.
+ *
+ * The mix goes into `diffuseColor` after three has applied the atlas, the vertex colours and the
+ * instance's: a ground colour put into `colorNode` would be multiplied by the plant's tint again (#728).
+ * The plant's own light fades out by the same curve, so nothing glows where it meets the ground.
+ */
+export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: FootOptions): void {
+  const from = footGround
+  const m = material as N
+  if (!from || m.rootedIn) return
+  const { layers, reach = 1, wood } = options
+  // An own property, so two materials that differ only here never share a compiled shader.
+  m.rootedIn = `${Object.keys(layers).sort().join('+')}:${reach}`
+  const height = footU.y.mul(reach)
+  /** The ground's colour, and 1 where a vertex found it (0 elsewhere), the colour weighted by it. */
+  const seen: N = varyingProperty('vec4', 'vFootGround')
+  /** x: the ground's height and y: its roughness, both weighted by the same; z: the vertex's own height. */
+  const stand: N = varyingProperty('vec3', 'vFootStand')
+
+  m.setupPosition = function rootedPosition(this: N, builder: unknown) {
+    const local = Object.getPrototypeOf(this).setupPosition.call(this, builder)
+    // Placed, swayed and bent already, and not yet dropped over the planet's curve (curve.ts): the
+    // terrain reads its colour at the same flat place.
+    const at = modelWorldMatrix.mul(vec4(positionLocal, 1)).xyz.toVar()
+    seen.assign(vec4(0))
+    stand.assign(vec3(0, 0, at.y))
+    // A crown's vertices stop here: nothing far up the shape can touch the ground.
+    const low = footU.x.greaterThan(0.5).and(positionGeometry.y.lessThan(height.mul(2).add(1.5)))
+    If(wood ? low.and(float(wood).greaterThan(0.01)) : low, () => {
+      const ground = from.reader.read(at.xz)
+      // With no atlas to read, the ground is taken to pass through the plant's own foot.
+      const floor = mix(at.y.sub(positionGeometry.y), ground.height, from.reader.on).toVar()
+      If(at.y.sub(floor).lessThan(height), () => {
+        const here = from.look.footGround(vec3(at.x, floor, at.z), ground, layers)
+        seen.assign(vec4(here.col, 1))
+        stand.assign(vec3(floor, here.roughness, at.y))
+      })
+    })
+    return local
+  }
+
+  const found = seen.w.max(1e-4)
+  const own: N = Fn(() => {
+    const out = float(1).toVar()
+    If(seen.w.greaterThan(1e-4), () => {
+      out.assign(rootMixNode(stand.z.sub(stand.x.div(found)).div(height).clamp(0, 1)))
+    })
+    return wood ? mix(float(1), out, float(wood).clamp(0, 1)) : out
+  })().toVar('footOwn')
+
+  m.setupDiffuseColor = function rootedDiffuse(this: N, builder: unknown) {
+    Object.getPrototypeOf(this).setupDiffuseColor.call(this, builder)
+    diffuseColor.assign(vec4(mix(seen.xyz.div(found), diffuseColor.rgb, own), diffuseColor.a))
+  }
+  m.roughnessNode = mix(stand.y.div(found), float(m.roughnessNode ?? materialRoughness), own)
+  if (m.emissiveNode) m.emissiveNode = vec3(m.emissiveNode).mul(own)
+  m.needsUpdate = true
+}

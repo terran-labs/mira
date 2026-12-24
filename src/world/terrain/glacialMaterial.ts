@@ -61,7 +61,10 @@ export const glacialInhomogeneity = (signals: GroundNode): GroundNode => signals
 export const glacialMilkyIce = (inhomogeneity: GroundNode): GroundNode =>
   mix(color(GLACIAL_GROUND.depth), color(GLACIAL_GROUND.pearl), inhomogeneity.mul(0.24).add(GLACIAL_GROUND.milk))
 
-/** What bare ground makes of the palette under it: `tint` its darkening, `balance` its warmth, `ash` its powder. */
+/** The ice's roughness where nothing has cracked it. */
+export const GLACIAL_ICE_ROUGHNESS = 0.46
+
+/** What bare ground makes of the palette under it: `tint` its darkening, `balance` its warmth, and its roughness. */
 export function glacialBareGround(bare: GroundNode, regolith: GroundNode, distance: GroundNode) {
   const ash = smoothstep(-0.54, 0.53, regolith.x.mul(0.85).add(regolith.y.mul(0.85))).toVar()
   // About the former mean tone (ash near 0.5, fine noise near 0), with a quarter of its broad blotches
@@ -69,7 +72,11 @@ export function glacialBareGround(bare: GroundNode, regolith: GroundNode, distan
   const dryTone = ash.sub(0.5).mul(0.30).add(regolith.y.mul(0.12)).mul(0.25).add(GLACIAL_GROUND.dryTone)
   const near = float(1).sub(smoothstep(20, 100, distance))
   const mineralBalance = mix(vec3(...GLACIAL_GROUND.balanceFar), vec3(...GLACIAL_GROUND.balanceNear), near)
-  return { ash, tint: float(1).add(bare.mul(dryTone.sub(1))), balance: mix(vec3(1), mineralBalance, bare) }
+  return {
+    tint: float(1).add(bare.mul(dryTone.sub(1))),
+    balance: mix(vec3(1), mineralBalance, bare),
+    roughness: float(0.84).add(ash.mul(0.11)),
+  }
 }
 
 /** Glacial's terrain-only finish. The mask follows the CPU atlas sampler, including across wraps. */
@@ -193,8 +200,8 @@ export function glacialSurface(
     rockTint: tone.tint.add(rock.y),
     rockBalance: tone.balance,
     rockCoverage: bare,
-    rockRoughness: float(0.84).add(tone.ash.mul(0.11)),
-    iceRoughness: float(0.46).add(layers.x.mul(0.11)),
+    rockRoughness: tone.roughness,
+    iceRoughness: float(GLACIAL_ICE_ROUGHNESS).add(layers.x.mul(0.11)),
     /** The lit shard, 0 to 1: its roughness follows it (material.ts). */
     facet: facets.y,
   }

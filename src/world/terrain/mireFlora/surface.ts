@@ -4,6 +4,7 @@ import {
   sin, smoothstep, texture, uniform, vec3,
 } from 'three/tsl'
 import { applyCurve } from '../../curve'
+import { rootInGround } from '../vegBlend'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { rng } from '../noise'
 
@@ -101,6 +102,7 @@ export function surface(atlas: T.Texture) {
   const lamp = light.mul(core.mul(2.6).add(1)).add(vec3(1, .77, .42).mul(core.pow(2)).mul(.76))
   const glow = lamp.add(vein.mul(pearl).mul(.47)).add(vec3(.37, 1, .84).mul(edge).mul(1.3))
   material.emissiveNode = glow.mul(pulse).mul(mix(float(1.32), float(.53), daylight)).add(scatter.mul(mix(float(.48), float(.79), daylight)))
+  rootInGround(material, { layers: { shore: true }, wood: float(1).sub(leaf) })
   applyCurve(material, 'instance')
   return { material, seconds, daylight }
 }
