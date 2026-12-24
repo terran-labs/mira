@@ -85,6 +85,24 @@ export function planGroves(o: GroveOptions): GroveSite[] {
   return out
 }
 
+/**
+ * Share `budget` plants among the groves by their ground and their area. Whole numbers, rounded
+ * down, so the shares never sum past the budget: a biome that plants no more than its grove's
+ * share cannot plant more than it was given, however its numbers are tuned.
+ */
+export function groveQuotas(sites: readonly GroveSite[], budget: number): number[] {
+  let sum = 0
+  const weights: number[] = []
+  for (let i = 0; i < sites.length; i++) {
+    const w = (0.35 + 0.65 * sites[i].vigor) * sites[i].radius * sites[i].radius
+    weights.push(w)
+    sum += w
+  }
+  const out: number[] = []
+  for (let i = 0; i < weights.length; i++) out.push(sum > 0 && budget > 0 ? Math.floor((budget * weights[i]) / sum) : 0)
+  return out
+}
+
 export interface GrovePoint {
   x: number
   z: number
@@ -121,10 +139,10 @@ export function grovePoints(site: GroveSite, o: GrovePointOptions): GrovePoint[]
   const lz: number[] = []
   const lr: number[] = []
   for (let j = 0; j < LOBES; j++) {
-    // A lobe's centre lies within 0.48 of the radius and it reaches at most 0.52 more: inside the rim.
-    lx.push((unit(hash2(j, 1, seed)) * 2 - 1) * 0.34)
-    lz.push((unit(hash2(j, 2, seed)) * 2 - 1) * 0.34)
-    lr.push(0.36 + 0.16 * unit(hash2(j, 3, seed)))
+    // A lobe's centre lies within 0.36 of the radius and it reaches at most 0.64 more: inside the rim.
+    lx.push((unit(hash2(j, 1, seed)) * 2 - 1) * 0.25)
+    lz.push((unit(hash2(j, 2, seed)) * 2 - 1) * 0.25)
+    lr.push(0.5 + 0.14 * unit(hash2(j, 3, seed)))
   }
   const out: GrovePoint[] = []
   const tries = Math.max(0, Math.floor(o.tries))

@@ -1,3 +1,4 @@
+import * as T from 'three/webgpu'
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { glacialGroves } from '../../shared/previewParams'
@@ -17,11 +18,14 @@ import {
   planGlacialFlora,
   type PlacedGlacialPlant,
 } from '../../src/world/terrain/glacialFlora/glacialPlacement'
-import { buildGlacialVariants, CORE_BASE, CORE_SPAN, species } from '../../src/world/terrain/glacialFlora/glacialSpecies'
-import { GroveSpacing, grovePoints, groundHabitat, planGroves, planLoners } from '../../src/world/terrain/groves'
+import { createGlacialFloraAtlas } from '../../src/world/terrain/glacialFlora/glacialAtlas'
+import { createGlacialFloraMaterial, type Take } from '../../src/world/terrain/glacialFlora/glacialMaterial'
+import { buildGlacialVariants, CORE_BASE, CORE_SPAN, species, TIP_FROM } from '../../src/world/terrain/glacialFlora/glacialSpecies'
+import { GroveSpacing, grovePoints, groundHabitat, groveQuotas, planGroves, planLoners } from '../../src/world/terrain/groves'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { buildStages, validateShaderMesh } from '../lib/shaderScope'
 
 /** The owner's world on 24 December 2026, the one his screenshot shows. */
 const OWNER_SEED = 698755
@@ -74,6 +78,13 @@ describe('Groves: plants gather with open ground between (#1056)', () => {
     }
     // The inner half of the radius is a quarter of the area: it must hold far more than a quarter of the plants.
     expect(inner).toBeGreaterThan(outer)
+    // A budget shared among the groves is never overspent, whatever the budget.
+    for (const budget of [0, 1, 7, 500, 1760]) {
+      const quotas = groveQuotas(sites, budget)
+      expect(quotas.length).toBe(sites.length)
+      for (const q of quotas) expect(Number.isInteger(q) && q >= 0).toBe(true)
+      expect(quotas.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(budget)
+    }
     // Open ground: most of the world's cells hold no grove.
     expect(sites.length).toBeLessThan(Math.round(size / 110) ** 2 * 0.5)
     for (const p of planLoners({ size, seed: 3, spacing: 72, share: 0.1 })) {
@@ -113,7 +124,6 @@ describe('Groves: plants gather with open ground between (#1056)', () => {
       const half = size / 2
       for (const kind of species) expect(placed.some((p) => p.kind === kind), `seed ${seed} ${kind}`).toBe(true)
       expect(placed.length, `seed ${seed}`).toBeLessThanOrEqual(GLACIAL_MAX_PLANTS)
-      expect(placed.length, `seed ${seed}`).toBeGreaterThan(100)
       for (const p of placed) {
         const label = `seed ${seed} ${p.kind} (${p.x.toFixed(1)}, ${p.z.toFixed(1)})`
         expect(Math.abs(p.x), label).toBeLessThanOrEqual(half)
@@ -173,8 +183,11 @@ describe('Groves: plants gather with open ground between (#1056)', () => {
         `GROVE-CENSUS seed ${seed} size ${size} | today: ${today.placed.length} (${count(today.placed)}) open ${open(today.placed)} company ${company(today.placed)} plan ${ms(false)} ms` +
           ` | groves: ${placed.length} (${count(placed)}) open ${open(placed)} company ${company(placed)} plan ${ms(true)} ms nearest trees ${nearest.toFixed(1)} m`,
       )
-      // Denser groves pay for themselves with emptier ice: never more plants than today's plan.
+      // Denser groves pay for themselves with emptier ice: never more plants than today's plan,
+      // which is the grove plan's own budget. And never an empty world: gathering the plants
+      // must not lose most of them (the first grove plan kept 72 of 1,760).
       expect(placed.length, `seed ${seed}`).toBeLessThanOrEqual(today.placed.length)
+      expect(placed.length, `seed ${seed}`).toBeGreaterThan(today.placed.length / 2)
     }
   })
 
@@ -199,16 +212,37 @@ describe('Groves: plants gather with open ground between (#1056)', () => {
           expect(Math.floor(packed), label).toBe(species.indexOf(v.kind))
           expect(packed - Math.floor(packed), label).toBeGreaterThanOrEqual(CORE_BASE - 1e-6)
           expect(packed - Math.floor(packed), label).toBeLessThanOrEqual(CORE_BASE + CORE_SPAN + 1e-6)
-          if (tip > 0.5) tips++
+          if (tip > TIP_FROM) tips++
           if (packed - Math.floor(packed) > CORE_BASE + CORE_SPAN * 0.5) cores++
           if (tissue.getW(i) < -0.5) threads++
         }
-        // A far plant keeps a light of each kind, and no kind covers the plant.
+        // A far plant keeps a light of each kind, and no kind covers the plant. A vein's mask
+        // says only how strongly a part's veins shine; the material draws the thin lines.
         for (const [name, lit] of [['tips', tips], ['cores', cores], ['veins', threads]] as const) {
           expect(lit, `${label} ${name}`).toBeGreaterThan(0)
           expect(lit / pigment.count, `${label} ${name}`).toBeLessThan(0.4)
         }
         geo.dispose()
       }
+  })
+
+  it('builds the shader for every take, for the live switch and for the one take left once the owner has chosen', () => {
+    const atlas = createGlacialFloraAtlas()
+    const geo = buildGlacialVariants()[0].far
+    const sizes: string[] = []
+    for (const take of [undefined, 0, 1, 2, 3] as (Take | undefined)[]) {
+      const { material } = createGlacialFloraMaterial(atlas.texture, take)
+      const mesh = new T.InstancedMesh(geo, material, 1)
+      mesh.setMatrixAt(0, new T.Matrix4())
+      mesh.setColorAt(0, new T.Color(1, 1, 1))
+      expect(validateShaderMesh(mesh), `take ${take ?? 'all'}`).toEqual([])
+      const { vertex, fragment } = buildStages(mesh, T.WGSLNodeBuilder)
+      sizes.push(`${take ?? 'all'}: vertex ${vertex.length} fragment ${fragment.length}`)
+      material.dispose()
+    }
+    // Reported, never pinned: WGSL bytes of each look. 0 is the plant as it shipped.
+    console.log(`GLACIAL-SHADER-BYTES ${sizes.join(' | ')}`)
+    geo.dispose()
+    atlas.texture.dispose()
   })
 })

@@ -1,7 +1,6 @@
 import * as T from 'three/webgpu'
 import {
   attribute,
-  cos,
   float,
   fract,
   instanceColor,
@@ -19,14 +18,15 @@ import {
   vec3,
 } from 'three/tsl'
 import { defineParam } from '../../../../shared/params'
-import { CORE_BASE, CORE_SPAN } from './glacialSpecies'
+import { CORE_BASE, CORE_SPAN, TIP_FROM } from './glacialSpecies'
 
 /**
  * Where a Glacial plant's light is (#1056). The owner, 24 December 2026, over the glacier at night:
  * "There should be small glowing sections. The whole surface of every single piece of vegetation
  * shouldn't be omissive." 0 is the plant as it shipped, lit over its whole surface. 1, 2 and 3 keep
  * one dark body, lit by the sky like the ice beside it, and differ only in where its small lights
- * sit: 1 the tips, 2 veins that climb from the root, 3 a core hidden in the buds and trunk hollows.
+ * sit: 1 the tips, 2 veins that climb and fork toward the crown, 3 a core hidden in the buds and
+ * showing through cracks in a trunk's bark.
  * One uniform switches it, so changing it builds no shader.
  */
 export const glacialLight = defineParam<number>({
@@ -38,108 +38,201 @@ export const glacialLightGain = defineParam<number>({
   id: 'flora.glacialLightGain', label: 'Glacial plant light brightness', group: 'Graphics', scope: 'client',
   default: 1, min: 0, max: 3, step: 0.05,
 })
-/** How far the body's colour is drawn to the ice's own tone while the small lights are on. */
+/** How far the body's colour is drawn to the ice's own pale frost at night, while the small lights are on. */
 export const glacialBodyTone = defineParam<number>({
-  id: 'flora.glacialBodyTone', label: 'Glacial plant body drawn to the ice tone', group: 'Graphics', scope: 'client',
-  default: 0.4, min: 0, max: 1, step: 0.05,
+  id: 'flora.glacialBodyTone', label: 'Glacial plant body drawn to the ice tone at night', group: 'Graphics', scope: 'client',
+  default: 0.8, min: 0, max: 1, step: 0.05,
 })
+
+/*
+ * WHEN THE OWNER HAS CHOSEN A TAKE, removal is deletion:
+ *   1. delete `shippedLook` and every use of `Take` 0;
+ *   2. delete the two entries of `TAKES` he did not choose;
+ *   3. delete the `lights` uniform, the `only` argument and the two `mix` lines at the end of
+ *      createGlacialFloraMaterial, leaving `colorNode = small.color` and `emissiveNode = small.emissive`;
+ *   4. delete `flora.glacialLight` above and its line in applyGlacialLight.
+ *   5. delete whichever of `veinLines` and `cracks` the chosen take does not call.
+ * Nothing in `surface`, `smallLook` or the chosen take reads anything the deleted parts make.
+ * `createGlacialFloraMaterial(atlas, take)` already builds exactly that shader for one take, and
+ * tests/world/glacial-groves-1056.test.ts builds all of them and reports their size.
+ */
+
+/** 0 the plant as it shipped, 1 tips, 2 veins, 3 core. */
+export type Take = 0 | 1 | 2 | 3
 
 /** A light the plant holds at rest, as a share of its full swell (the staggered symphony, ART-STYLE section 4). */
 const REST = 0.3
-/** Fine lines hand over to their own mean between these distances, so a far plant neither shimmers nor loses light. */
+/** Fine lines soften and go between these distances; what a far plant keeps is a few points. */
 const LINE_NEAR = 40
 const LINE_FAR = 120
-/** The mean of each fine mask over one rib, measured from its smoothstep below. */
-const THREAD_MEAN = 0.11
-const HOLLOW_MEAN = 0.2
+/** A limb's surface turns this far round its axis along its length (glacialSpecies.ts, `limb`). */
+const TWIST = 3 / (2 * Math.PI)
+/** The pale frost a body is drawn to at night: the ice's own ground colour (palettes.ts, ice). */
+const FROST: [number, number, number] = [0.62, 0.74, 0.86]
 
-// Wrap light around the thin margins and shade a luminous core behind the
-// vessels. Keeping depth writes avoids sorting overlapping transparent instances.
-export function createGlacialFloraMaterial(atlas: T.Texture) {
-  const seconds = uniform(0),
-    dusk = uniform(0)
-  /** x: 1 while the small lights are on. y, z, w: the share of tips, veins and core. */
-  const lights = uniform(new T.Vector4(0, 0, 0, 0))
-  /** x: the small lights' brightness. y: how far the body is drawn to the ice's tone. */
-  const tune = uniform(new T.Vector2(1, 0.4))
-  const material = new T.MeshStandardNodeMaterial({ side: T.DoubleSide })
-  const N = normalViewGeometry
-  const facing = N.dot(positionViewDirection)
-  material.normalNode = N.mul(facing.sign())
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type N = any
+
+/** What every look reads: the mesh's own data and the view. */
+function surface(atlas: T.Texture) {
+  const normal = normalViewGeometry
+  const facing = normal.dot(positionViewDirection)
   const rim = facing.abs().saturate().oneMinus().pow(2.3)
   const coord = attribute('tissue', 'vec4')
   const map = texture(atlas, coord.xy)
   const grain = map.b.sub(0.5)
   const leaf = coord.z.max(0),
     bark = coord.z.negate().max(0)
-  const vein = map.r.mul(leaf),
-    edge = map.g.mul(leaf)
   const shimmer = sin(facing.abs().mul(7).add(coord.y.mul(5)))
     .mul(0.5)
     .add(0.5)
   const pearl = mix(vec3(0.09, 0.93, 1), vec3(0.75, 0.41, 1), shimmer)
   const back = smoothstep(-0.1, 0.4, facing.negate())
-  const pulse = sin(seconds.mul(1.65).add(positionWorld.x.mul(0.43)).add(positionWorld.z.mul(0.36)))
-    .mul(mix(0.035, 0.17, dusk))
-    .add(1)
   // The fourth components carry the small lights (glacialSpecies.ts): pigment.w a tip, glow.w the
   // species and its hidden core. A negative tissue.w is a vein's strength; the shipped look reads
   // only its positive side.
   const pigment4 = attribute('pigment', 'vec4'),
     light4 = attribute('glow', 'vec4')
-  const pigment = pigment4.xyz,
-    light = light4.xyz
-  const shade = pigment.mul(grain.mul(bark.mul(1.25).add(0.15)).add(1))
-  const on = lights.x
-
-  // The body. With the small lights on it is pigment alone, drawn toward the ice's tone, so the
-  // sun, the sky and the night level light it exactly as they light the ground beside it.
-  const ice = vec3(0.6, 0.7, 0.78)
-  const calm = mix(shade, ice.mul(shade.dot(vec3(0.2126, 0.7152, 0.0722))), tune.y)
-  material.colorNode = mix(shade.add(pearl.mul(vein.mul(0.21))), calm, on)
-  // The standard material applies instanceColor once to the diffuse channel.
-  material.roughnessNode = float(0.31).add(bark.mul(0.26)).add(grain.mul(0.17)).sub(vein.mul(0.13))
+  const shade = pigment4.xyz.mul(grain.mul(bark.mul(1.25).add(0.15)).add(1))
+  // Light through a thin margin: wrapped round the rim and through from behind.
   const scatter = pearl.mul(rim.mul(0.31).add(back.mul(0.11)).mul(leaf))
-  const core = facing.abs().pow(3).mul(coord.w.max(0))
-  const lamp = light.mul(core.mul(2.6).add(1)).add(vec3(1, 0.77, 0.42).mul(core.pow(2)).mul(0.76))
-  const glow = lamp.add(vein.mul(pearl).mul(0.28)).add(vec3(0.41, 0.87, 1).mul(edge).mul(1.3))
-  const shipped = glow
-    .mul(pulse)
-    .mul(mix(0.53, 1.32, dusk))
-    .add(scatter.mul(mix(0.79, 0.48, dusk)))
+  return { normal, facing, coord, map, grain, leaf, bark, pearl, pigment4, light4, shade, scatter }
+}
+type Surface = ReturnType<typeof surface>
 
-  // The small lights. Where they are is in the mesh; how fine they are drawn depends on distance.
-  const far = smoothstep(LINE_NEAR, LINE_FAR, positionView.z.negate())
-  const rib = cos(coord.x.mul(10 * Math.PI))
-    .mul(0.5)
-    .add(0.5)
-  const tipMask = pigment4.w
-  const tip = mix(tipMask.mul(tipMask), tipMask, far)
-  // A vein on bark is a thin line along each rib's crest; on a leaf it is the atlas's own vessels,
-  // which its mips already average with distance.
-  const threadLine = mix(smoothstep(0.9, 1, rib), float(THREAD_MEAN), far)
-  const thread = coord.w.negate().max(0).mul(mix(map.r, threadLine, bark))
-  // A core is seen into: through a bud's wall where it faces the eye, dark toward its outline,
-  // and in the grooves between a trunk's ribs.
-  const hollowLine = mix(smoothstep(0.7, 1, rib.oneMinus()), float(HOLLOW_MEAN), far)
-  const hidden = light4.w
-    .fract()
-    .sub(CORE_BASE)
-    .mul(1 / CORE_SPAN)
-    .saturate()
-    .mul(facing.mul(facing))
-    .mul(mix(float(1), hollowLine, bark))
-  const spark = tip.mul(lights.y).mul(3.2).add(thread.mul(lights.z).mul(2.6)).add(hidden.mul(lights.w).mul(2.8))
+/** The plant as it shipped (#802): lit over its whole surface, pulsing in one wave across the world. */
+function shippedLook(s: Surface, seconds: N, dusk: N) {
+  const vein = s.map.r.mul(s.leaf),
+    edge = s.map.g.mul(s.leaf)
+  const pulse = sin(seconds.mul(1.65).add(positionWorld.x.mul(0.43)).add(positionWorld.z.mul(0.36)))
+    .mul(mix(0.035, 0.17, dusk))
+    .add(1)
+  const core = s.facing.abs().pow(3).mul(s.coord.w.max(0))
+  const lamp = s.light4.xyz.mul(core.mul(2.6).add(1)).add(vec3(1, 0.77, 0.42).mul(core.pow(2)).mul(0.76))
+  const glow = lamp.add(vein.mul(s.pearl).mul(0.28)).add(vec3(0.41, 0.87, 1).mul(edge).mul(1.3))
+  return {
+    color: s.shade.add(s.pearl.mul(vein.mul(0.21))),
+    emissive: glow
+      .mul(pulse)
+      .mul(mix(0.53, 1.32, dusk))
+      .add(s.scatter.mul(mix(0.79, 0.48, dusk))),
+  }
+}
+
+/** 0 to 1 eased at both ends: a soft edge with no hard line on either side. */
+const soft = (x: N): N => smoothstep(0, 1, x.saturate())
+/** The distance round a limb between two places on it, in turns. */
+const round = (d: N): N => d.add(0.5).fract().sub(0.5).abs()
+
+/**
+ * Veins on bark: two that climb a limb, wandering, and three that fork off them and run out.
+ * Thin, soft edged and narrowing with height. They run straight up the limb, not round it with
+ * the grain, so a thin stem shows a line along it and never a spiral. `own` turns each plant's
+ * set to a different side.
+ */
+function veinLines(s: Surface, far: N, own: N): N {
+  const t = s.coord.y
+  const at = s.coord.x.add(t.mul(TWIST)).add(own)
+  const width = t.mul(-0.6).add(1).mul(far.mul(2).add(1))
+  const line = (centre: N, wide: number): N => soft(round(at.sub(centre)).div(width.mul(wide)).oneMinus())
+  const wander = (rate: number, phase: number, reach: number, home: number): N => sin(t.mul(rate).add(phase)).mul(reach).add(home)
+  // A fork leaves its vein along it, bends away, and is spent half a limb later.
+  const fork = (vein: N, from: number, side: number): N =>
+    line(vein.add(t.sub(from).max(0).pow(1.5).mul(0.36 * side)), 0.016)
+      .mul(smoothstep(from, from + 0.06, t))
+      .mul(smoothstep(from + 0.3, from + 0.55, t).oneMinus())
+  const one = wander(5.3, 0.4, 0.035, 0.13),
+    two = wander(3.9, 2.1, 0.045, 0.58)
+  return line(one, 0.026)
+    .max(line(two, 0.03))
+    .max(fork(one, 0.22, 1))
+    .max(fork(two, 0.4, -1))
+    .max(fork(two, 0.1, 1))
+}
+
+/**
+ * Heartwood showing through bark: five narrow cracks, each in a groove between two ribs, widest
+ * and brightest at its top where a branch forks off and fading down the trunk. None is longer
+ * than about a quarter of it. From far each shrinks to the fork itself, a point.
+ */
+function cracks(s: Surface, far: N, own: N): N {
+  const t = s.coord.y
+  // The grooves are a fifth of a turn apart, so a plant's set moves by whole grooves.
+  const at = s.coord.x.add(own.mul(5).floor().mul(0.2))
+  const crack = (groove: number, top: number, length: number): N => {
+    const along = smoothstep(far.mul(length * 0.6).add(top - length), top, t).mul(smoothstep(top, top + 0.015, t).oneMinus())
+    const wide = along.mul(0.014).add(0.012).mul(far.mul(5).add(1))
+    return soft(round(at.sub(groove)).div(wide).oneMinus()).mul(along).mul(along)
+  }
+  return crack(0.1, 0.3, 0.2)
+    .max(crack(0.5, 0.44, 0.26))
+    .max(crack(0.7, 0.22, 0.14))
+    .max(crack(0.3, 0.6, 0.22))
+    .max(crack(0.9, 0.74, 0.16))
+}
+
+/**
+ * Where the small lights are, one function a take. Each returns 0 to 1 a pixel. Where they are is
+ * in the mesh; how fine they are drawn depends on `far`, 0 near and 1 from LINE_FAR on. `own` is
+ * 0 to 1 and the plant's alone.
+ */
+const TAKES: Record<1 | 2 | 3, { gain: number; mask: (s: Surface, far: N, own: N) => N }> = {
+  // Tips: the last fifth of a part that ends in a light, fading softly toward its base. A far
+  // tip is brighter for the pixels it has lost.
+  1: {
+    gain: 1.6,
+    mask: (s, far) => {
+      const tip = s.pigment4.w.sub(TIP_FROM).mul(1 / (1 - TIP_FROM)).saturate()
+      return tip.mul(tip).mul(far.mul(1.5).add(1))
+    },
+  },
+  // Veins: on bark the drawn lines, gone by LINE_FAR but for a glow where they gather at the
+  // crown; on a leaf the atlas's own vessels, squared to their fine centres, which its mips
+  // already average with distance.
+  2: {
+    gain: 0.9,
+    mask: (s, far, own) => {
+      const thread = s.coord.w.negate().max(0)
+      const bark = veinLines(s, far, own).mul(far.oneMinus()).add(smoothstep(0.7, 1, thread).mul(far).mul(0.12))
+      return thread.mul(mix(s.map.r.mul(s.map.r).mul(2.8), bark, s.bark))
+    },
+  },
+  // Core: seen into. Through a bud's wall where it faces the eye, dark toward its outline, and
+  // through the cracks in a trunk's bark.
+  3: {
+    gain: 2.8,
+    mask: (s, far, own) =>
+      s.light4.w
+        .fract()
+        .sub(CORE_BASE)
+        .mul(1 / CORE_SPAN)
+        .saturate()
+        .mul(s.facing.mul(s.facing))
+        .mul(mix(float(1), cracks(s, far, own).mul(0.4), s.bark)),
+  },
+}
+
+/**
+ * The plant with small lights (#1056): a body lit only by the scene, and `spark`, the take's mask.
+ * `tune` is x the lights' brightness, y how far the body is drawn to the ice's tone at night.
+ */
+function smallLook(s: Surface, spark: N, own: N, seconds: N, dusk: N, tune: N) {
+  // By day the body is its pigment, as it shipped. That pigment is close to black, because the
+  // shipped plant's brightness was its glow, so at night it is drawn to the ice's own pale
+  // frost: the moon and sky then light it exactly as they light the ground beside it, bright
+  // where that is bright and dark where it is dark. Pale parts stay paler than dark ones and
+  // keep a little of their own colour, so the plant still shows its form.
+  const form = s.shade.dot(vec3(0.2126, 0.7152, 0.0722)).max(0).sqrt().mul(0.5).add(0.62)
+  const color = mix(s.shade, vec3(...FROST).mul(form).add(s.shade.mul(0.5)), tune.y.mul(dusk))
   // One light colour for each kind: ice cyan Bristlecone, amber Sunrose, rose Chimes.
-  const kind = light4.w.floor()
+  const kind = s.light4.w.floor()
   const hue = mix(
     mix(vec3(0.3, 0.86, 1), vec3(1, 0.62, 0.16), step(0.5, kind)),
     vec3(1, 0.36, 0.52),
     step(1.5, kind),
   )
-  // Each plant keeps two slow periods of its own, 35 to 70 s and 80 to 160 s, from the tint it
-  // was planted with. It rests dim and swells now and then, and the swell climbs from its root.
-  const own = instanceColor.x
+  // Each plant keeps two slow periods of its own, 35 to 70 s and 80 to 160 s. It rests dim and
+  // swells now and then, and the swell climbs from its root.
   const a = fract(own.mul(71.37)),
     b = fract(own.mul(193.71))
   const clock = seconds.sub(positionGeometry.y.mul(0.4))
@@ -147,16 +240,53 @@ export function createGlacialFloraMaterial(atlas: T.Texture) {
     .mul(0.6)
     .add(sin(clock.mul(b.mul(0.04).add(0.04)).add(b.mul(69))).mul(0.4))
   const swell = smoothstep(0.2, 0.92, tide)
-  const breath = swell.mul(1 - REST).add(REST)
-  const small = mix(hue, vec3(1, 0.96, 0.9), swell.mul(0.22))
+  const emissive = mix(hue, vec3(1, 0.96, 0.9), swell.mul(0.12))
     .mul(spark)
-    .mul(breath)
+    .mul(swell.mul(1 - REST).add(REST))
+    // Faint by day, alive from dusk.
     .mul(mix(0.06, 1, dusk))
     .mul(tune.x)
     // Light through a thin margin is the sun's: none of it is left at night.
-    .add(scatter.mul(dusk.oneMinus()).mul(0.6))
+    .add(s.scatter.mul(dusk.oneMinus()).mul(0.6))
+  return { color, emissive }
+}
 
-  material.emissiveNode = mix(shipped, small, on)
+/**
+ * One material for every Glacial plant. Keeping depth writes avoids sorting overlapping
+ * transparent instances. With no `only` it holds the shipped look and all three takes and
+ * `flora.glacialLight` moves between them on a uniform, so a switch builds nothing. With `only`
+ * it is that one look and nothing else: the shader left when the owner has chosen.
+ */
+export function createGlacialFloraMaterial(atlas: T.Texture, only?: Take) {
+  const seconds = uniform(0),
+    dusk = uniform(0)
+  /** x: 1 while the small lights are on. y, z, w: the share of tips, veins and core. */
+  const lights = uniform(new T.Vector4(0, 0, 0, 0))
+  /** x: the small lights' brightness. y: how far the body is drawn to the ice's tone at night. */
+  const tune = uniform(new T.Vector2(1, 0.8))
+  const material = new T.MeshStandardNodeMaterial({ side: T.DoubleSide })
+  const s = surface(atlas)
+  material.normalNode = s.normal.mul(s.facing.sign())
+  // The standard material applies instanceColor once to the diffuse channel.
+  material.roughnessNode = float(0.31)
+    .add(s.bark.mul(0.26))
+    .add(s.grain.mul(0.17))
+    .sub(s.map.r.mul(s.leaf).mul(0.13))
+
+  const far = smoothstep(LINE_NEAR, LINE_FAR, positionView.z.negate())
+  // The tint a plant was planted with, spread to a number that is its alone.
+  const own = fract(instanceColor.x.mul(37.7))
+  const lit = (take: 1 | 2 | 3): N => TAKES[take].mask(s, far, own).mul(TAKES[take].gain)
+  const spark: N =
+    only === undefined
+      ? lit(1).mul(lights.y).add(lit(2).mul(lights.z)).add(lit(3).mul(lights.w))
+      : only === 0
+        ? null
+        : lit(only)
+  const small = spark ? smallLook(s, spark, own, seconds, dusk, tune) : null
+  const shipped = only === undefined || only === 0 ? shippedLook(s, seconds, dusk) : null
+  material.colorNode = shipped && small ? mix(shipped.color, small.color, lights.x) : (small ?? shipped)!.color
+  material.emissiveNode = shipped && small ? mix(shipped.emissive, small.emissive, lights.x) : (small ?? shipped)!.emissive
   return { material, seconds, dusk, lights, tune }
 }
 
