@@ -744,16 +744,18 @@ it('come down beside a vehicle that lifted them and then stopped, and do not han
   let lifted = 0
   for (const scale of [1, .5]) for (const hull of [2.2, 3.6]) for (const line of [-1, 0, .8]) for (const stop of [-1.5, 0, 1.5]) {
     const ride = newBubbleRide(), pose = Object.assign(newCreaturePose(4), { hx: 1, hz: 0 }), speed = 16
-    let aloft = 0, up = false
+    let aloft = 0, up = false, rise = 0
     stand(pose, scale)
     for (let k = 0; k < 18 / FRAME; k++) {
-      const x = Math.min(stop, speed * (k * FRAME - 6)), halted = x === stop
+      const x = Math.min(stop, speed * (k * FRAME - 6)), halted = x === stop, was = ride.lift
       stepBubbleRide(ride, pose, { radius: MOUNTAIN_GOAT.radius * scale, scale, ahead: 2.4, pace: 1, least: .5, field: true },
         [{ id: 7, x, y: 0, z: line, vx: halted ? 0 : speed, vz: 0, hull }], FRAME, (a, b) => b - a, () => 0)
       up ||= ride.lift > 0
+      rise = Math.max(rise, (ride.lift - was) / FRAME)
       if (halted && ride.lift > .05) aloft += FRAME
     }
     if (up) lifted++
+    expect(rise, 'm/s, picked up and not shot up').toBeLessThan(1.5)
     expect(aloft, `seconds in the air beside it, a goat of ${scale}, a hull of ${hull} m that stops ${stop} m on, ${line} m off its line`).toBeLessThan(2)
   }
   expect(lifted, 'picked up at all').toBeGreaterThan(5)

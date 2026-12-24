@@ -110,7 +110,9 @@ function goatHead(ctx: Coat, neck: THREE.Group, build: GoatBuild) {
   face.finish()
   glass.finish()
   wet.finish()
-  return { head, earPivots, eyes }
+  // Where it crops from: the tip of the lips, however long the muzzle is.
+  const [lipX, lipY] = snout([[.258, -.128, 0, 0]])[0]
+  return { head, earPivots, eyes, lips: new THREE.Vector3(lipX, lipY, 0) }
 }
 
 // One leg as four rigid parts, as the deer's: each hangs down -Y from its upper joint and overlaps
@@ -165,8 +167,9 @@ export function mountainGoat(ctx: Coat, root: THREE.Group, kind: GoatKind, legs:
   under, { rings: 24, steps: 3, coat: shag })
   // The skirt: wool that hangs below the barrel and hides where the legs begin.
   // Its widest part is inside the barrel, or it would stand out as a ledge and catch the sky.
-  body.loft([[-.42, .62, 0, .012, .04], [-.27, .555, 0, .1, .115], [0, .545, 0, .11, .125], [.22, .55, 0, .11, .115],
-    [.35, .6, 0, .06, .08], [.42, .67, 0, .012, .03]], p => under(p, -.6), { rings: 13, steps: 2, coat: shag * 1.5 })
+  // Deepest at the brisket and tucked up toward the flank, or the belly ends in a straight edge like a table's.
+  body.loft([[-.4, .64, 0, .012, .04], [-.26, .59, 0, .088, .1], [-.02, .562, 0, .104, .118], [.17, .543, 0, .115, .115],
+    [.3, .56, 0, .092, .095], [.42, .65, 0, .012, .03]], (p, h) => under(p, -.55 + .25 * h), { rings: 13, steps: 3, coat: shag * 1.5 })
   // The crest: long guard hair that stands along the withers and thins out down the back.
   if (hump > .03) body.loft([[.46, .85 + hump * .5, 0, .03, .04], [.38, .955 + hump * .68, 0, .085, .08], [.262, 1.0 + hump * .92, 0, .088, .095],
     [.12, .975 + hump * .8, 0, .075, .088], [-.06, .945 + hump * .25, 0, .05, .07], [-.26, .925, 0, .012, .03]],
@@ -189,7 +192,7 @@ export function mountainGoat(ctx: Coat, root: THREE.Group, kind: GoatKind, legs:
     [.152, .17, 0, .15, .105], [.195, .24, 0, .112, .088], [.22, .275, 0, .08, .07]],
   throat, { rings: 20, steps: 3, coat: shag * 1.35 })
   mane.finish(true)
-  const { head, earPivots, eyes } = goatHead(ctx, neck, build)
+  const { head, earPivots, eyes, lips } = goatHead(ctx, neck, build)
   const down = -1.98, noseDown = -1.02
   const nose = new THREE.Vector3(), size = new THREE.Vector3()
   function animate(t: number, look: DeerLook) {
@@ -212,9 +215,9 @@ export function mountainGoat(ctx: Coat, root: THREE.Group, kind: GoatKind, legs:
       // The muzzle comes down to the ground it stands over. The trunk already lies along the
       // slope, so this is a small correction: any more would draw the neck out of the shoulder.
       neck.updateWorldMatrix(true, true)
-      head.localToWorld(nose.set(.24, -.14, 0))
+      head.localToWorld(nose.copy(lips))
       root.getWorldScale(size)
-      const target = land(nose.x, nose.z) + .018 * size.y
+      const target = land(nose.x, nose.z) + .012 * size.y
       if (Number.isFinite(target)) neck.position.y += Math.max(-.24, Math.min(.24, (target - nose.y) / size.y)) * dip
     }
     eyes.scale.y = 1 - .95 * smooth(Math.cos(t * 1.17 + .18 * Math.sin(t * .63)), .992, .9999) - .4 * easy
