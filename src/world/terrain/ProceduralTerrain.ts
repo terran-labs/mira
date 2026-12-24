@@ -27,7 +27,7 @@ import type { FloraPick, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQual
 import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { recipeIdForLook } from '../../../shared/recipes'
 import { withoutArchPlants } from '../arch/archClearing'
-import { archGroundOf, archHeading, archSite } from '../arch/archLayout'
+import { type ArchSea, archGroundOf, archHeading, archSite } from '../arch/archLayout'
 import type { ArchSite } from '../arch/contract'
 import { worldArch } from '../arch/params'
 import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
@@ -379,13 +379,12 @@ export class ProceduralTerrain implements Terrain {
   private landmarksGrottosRef: readonly unknown[] | null = null
   private landmarksSunkenRef: readonly unknown[] | null = null
   private landmarksWorldArch: ArchSite | null = null
-  private worldArchCache: ArchSite | null = null
-  private worldArchFor: TerrainData | null = null
-  /** The forest as generated, before the arch's clearing, and the world it belongs to. */
+  /** This ground's forest as generated, before the arch's clearing. */
   private worldArchTrees: Float32Array | null = null
-  private worldArchTreesFor: TerrainData | null = null
-  private worldArchSea = NaN
-  private worldArchFrozen = false
+  /** The sea the arch was last placed for. */
+  private worldArchSea: ArchSea | null = null
+  /** True while a rebuild stops the sea's glide, on ground about to be replaced. */
+  private replacing = false
 
   constructor(private readonly game: Game, private seed: number) {
     // Single player: waves follow simulated time. Networking may swap in the server clock.
@@ -689,6 +688,8 @@ export class ProceduralTerrain implements Terrain {
         clearWaterLevelMap()
         this.ensureWaterLevelMap()
         this.tropicFlora.rebuild()
+        // After the rest of a preset or a room's settings, which arrive in the same step.
+        queueMicrotask(() => this.reseatWorldArch())
       }
       // The world arch (#993) reserves ground: trees, rocks and ground cover keep off its plinth and
       // the corridor through it, and that is decided when the world is planted. So turning it on or
@@ -696,19 +697,25 @@ export class ProceduralTerrain implements Terrain {
       // arch rose with the forest still standing in its doorway (first drives, 24 December 2026).
       if (!TERRAIN_PARAM_IDS.has(id) && id !== worldArch.def.id) return
       if (id === worldSeed.def.id) this.seed = worldSeed.value
-      // A preset or a late-join snapshot sets several values at once: regenerate once.
-      if (this.pending) return
-      this.pending = true
-      queueMicrotask(() => {
-        this.pending = false
-        if (this.staged) this.regenerateStaged()
-        else this.regenerate()
-      })
+      this.rebuildSoon()
     })
     this.unsubscribeSeaLevel = onSeaSettled(() => {
       this.waterLevelMapVersion = -1
       this.ensureWaterLevelMap()
       this.tropicFlora.syncSeaLevel()
+      this.reseatWorldArch()
+    })
+  }
+
+  /** A preset or a late-join snapshot sets several values at once: regenerate once. */
+  private rebuildSoon(): void {
+    if (this.pending) return
+    this.pending = true
+    queueMicrotask(() => {
+      this.pending = false
+      if (this.disposed) return
+      if (this.staged) this.regenerateStaged()
+      else this.regenerate()
     })
   }
 
@@ -1223,7 +1230,12 @@ export class ProceduralTerrain implements Terrain {
     // later descent's whenReady() would wait on, and reject from, the failed one.
     this.built = runSliced(this.rebuildSteps(token), this.stagedBudgetMs ?? 5)
       .catch(error => { console.warn('Terrain rebuild failed', error) })
-      .finally(() => { if (this.building === token) this.building = 0 })
+      .finally(() => {
+        if (this.building !== token) return
+        this.building = 0
+        // The sea may have moved while the ground was on its way.
+        this.reseatWorldArch()
+      })
     return this.built
   }
   private serial = 0
@@ -1240,7 +1252,8 @@ export class ProceduralTerrain implements Terrain {
       mark = performance.now()
     }
     // New ground under the sea: no glide across it, the sea simply stands at the setting.
-    snapSeaLevel()
+    this.replacing = true
+    try { snapSeaLevel() } finally { this.replacing = false }
     const old = this.data
     const ready = this.prepared.get(key)
     if (ready) {
@@ -2042,27 +2055,44 @@ export class ProceduralTerrain implements Terrain {
   }
 
   /**
-   * Where this world's arch stands (#993), or null while `world.arch` is off. A pure function of
-   * the generated ground, the recipe, the seed and the room's sea setting (its level and whether
-   * it is frozen), so every client finds the same site. Found once per world and sea setting.
+   * Where this world's arch stands (#993), or null while `world.arch` is off: the site this ground
+   * was planted round, so the stone, its mark on the map and the crossing never part.
    */
   worldArchSite(): ArchSite | null {
-    if (!worldArch.value) return null
-    // The setting, not the eased level: the site must not wander while the sea glides to it.
-    const sea = worldLavaAltitude.value as number
-    const frozen = seaFrozen() && (worldSeaKind.value as number) === 1
-    if (!this.worldArchCache || this.worldArchFor !== this.data || this.worldArchSea !== sea || this.worldArchFrozen !== frozen) {
-      const recipe = recipeIdForLook(Math.round(this.data.settings.look)) ?? 'volcanic'
-      // Always from the forest as generated: a client that cleared its trees for the arch and one
-      // that has not must score the same ground, or they could disagree after the sea moves.
-      const trees = this.worldArchTreesFor === this.data && this.worldArchTrees ? this.worldArchTrees : this.data.trees
-      const data = trees === this.data.trees ? this.data : { ...this.data, trees }
-      this.worldArchCache = archSite(archGroundOf(data, { level: sea, frozen }), recipe, this.data.seed)
-      this.worldArchFor = this.data
-      this.worldArchSea = sea
-      this.worldArchFrozen = frozen
-    }
-    return this.worldArchCache
+    return worldArch.value ? this.data.worldArch ?? null : null
+  }
+
+  /** The sea as the arch's search takes it. The setting, not the eased level: the site must not wander while the sea glides to it. */
+  private worldArchSeaNow(): ArchSea {
+    return { level: worldLavaAltitude.value as number, frozen: seaFrozen() && (worldSeaKind.value as number) === 1 }
+  }
+
+  /**
+   * Where the arch belongs on this ground. A pure function of the generated ground, the recipe, the
+   * seed and the room's sea setting, so every client finds the same site.
+   */
+  private findWorldArch(sea: ArchSea): ArchSite {
+    const recipe = recipeIdForLook(Math.round(this.data.settings.look)) ?? 'volcanic'
+    // Always from the forest as generated: a client that cleared its trees for the arch and one
+    // that has not must score the same ground, or they could disagree after the sea moves.
+    const data = this.worldArchTrees && this.worldArchTrees !== this.data.trees ? { ...this.data, trees: this.worldArchTrees } : this.data
+    return archSite(archGroundOf(data, sea), recipe, this.data.seed)
+  }
+
+  /**
+   * The sea has come to rest at another level, frozen or thawed. Where the arch would now stand
+   * somewhere else, rebuild the world with it there: a player who joins later finds it there, and
+   * two players in one world must drive at one arch.
+   */
+  private reseatWorldArch(): void {
+    const stands = this.worldArchSite()
+    // A rebuild on its way seats the arch by the sea it finds.
+    if (!stands || this.disposed || this.pending || this.replacing || this.building !== 0) return
+    const sea = this.worldArchSeaNow(), was = this.worldArchSea
+    if (was && was.level === sea.level && was.frozen === sea.frozen) return
+    this.worldArchSea = sea
+    const site = this.findWorldArch(sea)
+    if (site.wet !== stands.wet || site.pose.p.some((v, i) => v !== stands.pose.p[i]) || site.pose.n.some((v, i) => v !== stands.pose.n[i])) this.rebuildSoon()
   }
 
   /**
@@ -2090,11 +2120,9 @@ export class ProceduralTerrain implements Terrain {
   private seatWorldArch(): void {
     const data = this.data
     this.worldArchTrees = data.trees
-    this.worldArchTreesFor = data
-    this.worldArchCache = null
-    const site = this.worldArchSite()
-    if (!site) return
-    data.worldArch = site
+    if (!worldArch.value) return
+    const sea = this.worldArchSea = this.worldArchSeaNow()
+    const site = data.worldArch = this.findWorldArch(sea)
     const cleared = withoutArchPlants(site, data.trees, data.treeOriginalSlots, TREE_STRIDE, data.size, wrapCoord)
     if (!cleared) return
     data.trees = cleared.trees
