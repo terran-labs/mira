@@ -1,11 +1,41 @@
 import { describe, expect, it } from 'vitest'
-import { Vector3 } from 'three/webgpu'
+import { MeshStandardNodeMaterial, Scene, Vector3 } from 'three/webgpu'
 import { chooseVentDetail, ventField, ventVisitors, type FieldSite } from '../../src/world/terrain/ventField'
 import { lanternMinnow, ventShrimp, ventWorm } from '../../src/world/terrain/ventShapes'
 import { stageVent, buildVentEcosystemLayout } from '../../src/world/terrain/ventFauna'
+import { Chimneys } from '../../src/world/terrain/thermalVents'
 import type { HeightSampler } from '../../src/world/terrain/sampler'
 
 describe('life on the smokers', () => {
+  it('switches the chimney outline during a vertical dive without moving the rock or rebuilding its buffers', () => {
+    const sampler = { data: { size: 2048 }, heightAt: () => -60 } as unknown as HeightSampler
+    const sites = [{ x: 0, y: -60, z: 0, height: 4 }]
+    const stone = new MeshStandardNodeMaterial()
+    const pipes = new Chimneys(new Scene(), stone)
+    const geometry = pipes.mesh.geometry
+    const buffer = geometry.index!
+    const at = (y: number) => {
+      pipes.update(sites, { x: 0, y, z: 0 }, sampler, true)
+      expect(pipes.mesh.visible).toBe(true)
+      expect(geometry.index).toBe(buffer)
+      const { start, count } = geometry.drawRange
+      expect(count).toBeGreaterThan(0)
+      expect(start + count).toBeLessThanOrEqual(buffer.count)
+      return count
+    }
+    try {
+      const distant = at(-10)
+      const uploads = pipes.uploadCount
+      const close = at(-58)
+      expect(close).toBeGreaterThan(distant)
+      expect(at(-10)).toBe(distant)
+      expect(pipes.uploadCount).toBe(uploads)
+    } finally {
+      pipes.dispose()
+      stone.dispose()
+    }
+  })
+
   it('lets the gills reopen beside a parked visitor and keeps them still on a paused clock', () => {
     const reef: FieldSite = { x: 5, y: -9, z: 23, detail: 0, swimmerStart: 0, swimmerCount: 2, wormStart: 0, wormCount: 1 }
     const out = new Float32Array(4)

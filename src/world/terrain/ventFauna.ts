@@ -34,6 +34,7 @@ import {
   smoothstep,
   uniform,
   uniformArray,
+  vec2,
   vec3,
   vec4,
 } from 'three/tsl'
@@ -46,7 +47,7 @@ import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurfa
 import { curveOntoSpring } from './mushroomBendNode'
 import { waterTime } from '../water/seaWaves'
 import { nightVisNode } from './bioGlow'
-import { ventWorm, type VentDetail } from './ventShapes'
+import { minnowEye, shrimpEye, ventWorm, type VentDetail } from './ventShapes'
 import { chooseVentDetail, FIELD_CAPACITY, ventField, ventRow, ventVisitors, type FieldSite } from './ventField'
 import type { TerrainMaterial } from './material'
 import { BED_ROUGHNESS, bedShareNode, blendU } from './vegBlend'
@@ -315,16 +316,23 @@ function buildVentEcosystemFromSelected(
       // Use the smoker's curved centreline and fluted radius at the feeding ledge.
       const yaw = site.height * 3
       const angle = school + (rank % 3 - 1) * .71 + Math.floor(rank / 3) * 2.22
-      const rib = 1 + .09 * Math.cos(7 * (angle + yaw) + height) +
-        .05 * Math.sin(3 * (angle + yaw) - 2 * height)
+      // The head is forward along the tangent. Sample the rock under the eye
+      // and feeding legs, since a ridge there can be a whole head above the flank.
+      let radius = 2.25 + (rank % 3) * .49 + .19 * habit
+      if (shrimp) {
+        const ledge = .49 + (height < .79 ? (.79 - height) * .08 / .23 : (height - .79) * .04 / .16)
+        const offset = .22 * scale
+        const contact = angle + yaw + Math.asin(offset / ledge)
+        const rib = 1 + .09 * Math.cos(7 * contact + height) + .05 * Math.sin(3 * contact - 2 * height)
+        radius = Math.sqrt((ledge * rib) ** 2 - offset ** 2) + scale * .36
+      }
       const bend = .22 * height * height
       creatures.push({
         cx: wx + (shrimp ? Math.cos(yaw) * bend : 0),
         cy: Math.min(sea - 1.42, site.y + (shrimp ? height * site.height :
           site.height + .45 + (rank % 3 - 1) * .37 + .14 * habit)),
         cz: wz + (shrimp ? -Math.sin(yaw) * bend : 0),
-        radius: shrimp ? (.49 + Math.max(0, .79 - height) * .74) * rib + scale * .318 :
-          2.25 + (rank % 3) * .49 + .19 * habit,
+        radius,
         bobAmp: shrimp ? .037 : .21 + .12 * habit,
         scale, speed: shrimp ? .5 + habit * .34 : dir * .37,
         phase: shrimp ? angle : school - dir * (.35 * Math.floor(rank / 3) + .12 * (rank % 3)),
@@ -565,21 +573,26 @@ export class VentFauna {
     const bRad = bParam.z.mul(bGrow).mul(bFadeIn).mul(bFadeOut).mul(bEdgeFade)
     // Realistic oblate-bubble squish oscillation.
     const bSquish = sin(wave(9.5).add(bParam.x.mul(17.0))).mul(0.11)
-    const bLocal = vec3(
-      positionLocal.x.mul(float(1.08).add(bSquish)),
-      positionLocal.y.mul(float(0.86).sub(bSquish)),
-      positionLocal.z.mul(float(1.08).add(bSquish)),
-    ).mul(bRad)
+    const axes = vec3(bSquish.add(1.08), float(.86).sub(bSquish), bSquish.add(1.08))
+    // Keep the 80 triangle hull just outside the moving ellipsoid. The ray
+    // through each pixel finds the round boundary, even between mesh vertices.
+    const hull = attribute('position', 'vec3').mul(1.08)
+    const bLocal = hull.mul(axes).mul(bRad)
     const bWorldCenter = vec3(bOrig.x.add(bOffX), bOrig.y.add(bAscent), bOrig.z.add(bOffZ))
     const bWorldPos = bWorldCenter.add(bLocal)
     this.bubbleMat.positionNode = bWorldPos
-    const bViewDirV = normalize(cameraPosition.sub(bWorldPos)).toVarying('vBubbleView')
-    const bNormV = normalize(attribute('normal', 'vec3')).toVarying('vBubbleNorm')
+    const bViewDirV = cameraPosition.sub(bWorldPos).toVarying('vBubbleView')
+    const bHullV = hull.toVarying('vBubbleHull')
+    const bAxesV = axes.toVarying('vBubbleAxes')
     const bLifeV = bLife.toVarying('vBubbleLife')
-    const bN = normalize(bNormV)
+    const bClear = smoothstep(1.7, 3.8, cameraPosition.sub(bWorldCenter).length()).toVarying('vBubbleClear')
+    const ray = normalize(bViewDirV.div(bAxesV))
+    const closest = bHullV.sub(ray.mul(dot(ray, bHullV)))
+    const depthSq = dot(closest, closest).oneMinus()
+    const bN = normalize(closest.add(ray.mul(depthSq.max(0).sqrt())).div(bAxesV))
     const bV = normalize(bViewDirV)
     const bNdotV = clamp(dot(bN, bV).abs(), float(0.0), float(1.0))
-    const bFresnel = pow(float(1.0).sub(bNdotV), float(1.85))
+    const bFresnel = pow(float(1.0).sub(bNdotV), float(3.6))
     const bLightDir = normalize(vec3(0.28, 0.92, 0.25))
     const bHalf = normalize(bLightDir.add(bV))
     const bSpec = pow(max(dot(bN, bHalf), float(0.0)), float(26.0))
@@ -587,7 +600,8 @@ export class VentFauna {
     const bThroatWarm = float(1.0).sub(smoothstep(float(0.0), float(0.42), bLifeV))
     const bRimTint = mix(vec3(0.74, 0.96, 1.0), vec3(1.0, 0.68, 0.34), bThroatWarm.mul(0.82))
     const bCol = bRimTint.mul(float(0.75).add(bFresnel.mul(1.45))).add(vec3(1.0, 0.99, 0.96).mul(bSpec.mul(1.85)))
-    const bAlpha = clamp(float(0.24).add(bFresnel.mul(0.62)).add(bSpec.mul(0.48)), float(0.0), float(0.92))
+    const bAlpha = clamp(float(.032).add(bFresnel.mul(.59)).add(bSpec.mul(.28)), float(0), float(.72))
+      .mul(smoothstep(0, .035, depthSq)).mul(bClear)
       .mul(smoothstep(float(0.0), float(0.06), bLifeV))
       .mul(float(1.0).sub(smoothstep(float(0.86), float(1.0), bLifeV)))
     this.bubbleMat.colorNode = bCol
@@ -631,7 +645,11 @@ export class VentFauna {
     const living = wPart.z.greaterThanEqual(0).select(1, 0)
     const guest = ventRow(this.visitors, this.worms.vent)
     const nearby = smoothstep(2, 6, guest.xyz.sub(wOrig.xyz).length()).oneMinus()
-    const gillRetraction = guest.w.sub(1).max(0).mul(nearby).mul(plume)
+    const delay = wPose.w.mul(.08)
+    const elapsed = guest.w.sub(1).sub(delay)
+    const returnTime = sin(wPose.w.mul(3)).mul(.41).add(2.47)
+    const gillRetraction = smoothstep(0, .32, elapsed).mul(smoothstep(.71, returnTime, elapsed).oneMinus())
+      .mul(nearby).mul(plume)
     const wCy = cos(wPose.x).toVar()
     const wSy = sin(wPose.x).toVar()
     const uUnitNeck = float(Math.max(0.05, this.wormChainShape.neck))
@@ -692,19 +710,23 @@ export class VentFauna {
     })().toVarying('vVentBed')
     const shell = vec4(wPart.x, wPart.x.mul(wOrig.w).sub(.06), plume, living).toVarying('vVentTube')
     const share = bedShareNode(shell.y, .185)
-    const wGlowV = wPart.y.mul(float(.78).add(sin(wave(1.1).add(wPose.w)).mul(.16)))
-      .mul(gillRetraction.oneMinus()).mul(smoothstep(.2, 1.4, cameraPosition.sub(wOrig.xyz).length())).toVarying('vWormGlow')
+    const breath = wave(.61).add(wPose.w).add(sin(wave(.26).add(wPose.w.mul(3))).mul(.6))
+    const wGlowV = vec2(wPart.y, float(.78).add(sin(breath).mul(.16))
+      .mul(gillRetraction.oneMinus()).mul(smoothstep(.2, 1.4, cameraPosition.sub(wOrig.xyz).length()))).toVarying('vWormGlow')
     // Growth rings in the mineral wall, a thin pearl edge where it meets the gills.
     const ridge = smoothstep(.56, .99, cos(shell.x.mul(183).add(sin(shell.x.mul(37)))))
     const lip = smoothstep(.57, .75, shell.x).mul(shell.w)
     const glaze = mix(bed, wColV, lip.mul(.24).add(.34)).mul(ridge.mul(.16).add(.83))
     const tube = mix(glaze, bed, share)
     const gill = attribute('position', 'vec3')
-    const grain = gill.x.mul(561).add(gill.y.mul(31)).toVarying('vGillGrain')
-    const fibres = wColV.mul(sin(grain).mul(.13).add(.91))
+    // Radiate the fine gill lines from the same narrow throat as the geometry.
+    const grain = gill.x.sub(.015).mul(164).div(gill.y.sub(.58).max(.12))
+      .add(gill.z.mul(114)).toVarying('vGillGrain')
+    const fibres = wColV.mul(sin(grain).mul(.19).add(.89))
     this.wormMat.colorNode = mix(tube, fibres, shell.z)
-    this.wormMat.roughnessNode = mix(float(BED_ROUGHNESS), float(.37), lip)
-    this.wormMat.emissiveNode = vec3(1, .098, .041).mul(wGlowV).mul(nightVisNode.mul(1.28).add(.065))
+    this.wormMat.roughnessNode = mix(mix(float(BED_ROUGHNESS), float(.37), lip), float(.67), shell.z)
+    const tips = smoothstep(.55, .96, wGlowV.x).mul(wGlowV.y)
+    this.wormMat.emissiveNode = vec3(1, .098, .041).mul(tips).mul(nightVisNode.mul(.425).add(.02))
     applyCurve(this.wormMat)
 
     this.wormMesh = new T.Mesh(this.wormGeom, this.wormMat)
@@ -792,16 +814,30 @@ export class VentFauna {
     const normal = normalize(right.mul(n.x).add(up.mul(n.y)).add(forward.mul(n.z)))
     const viewNormal = cameraViewMatrix.mul(vec4(normal, 0)).xyz.toVarying('vCritNorm')
     this.creatureMat.normalNode = normalize(viewNormal)
-    const eye = part.z.equal(-1).select(1, 0)
+    // Map the iris in rest coordinates, so reducing the dome to a single ring
+    // or dropping it altogether leaves the same round pupil on the skin.
+    const eyeCenter = mix(vec2(shrimpEye.y, shrimpEye.z), vec2(minnowEye.y, minnowEye.z), fish)
+    const eyeRadius = mix(float(shrimpEye.r), float(minnowEye.r), fish)
+    const eyeUV = local.yz.sub(eyeCenter).div(eyeRadius).toVarying('vVentEye')
+    const skin = part.z.greaterThanEqual(-1).and(part.z.lessThanEqual(0)).select(1, 0)
     const pigment = attribute('color', 'vec3').mul(traits.x.mul(.23).add(.86)).toVarying('vVentPigment')
-    const surface = vec4(fish, part.y, eye, dot(normal, lookAt.div(range.max(.01))).abs()).toVarying('vVentSkin')
-    const rim = surface.w.oneMinus().clamp(0, 1).pow(3).mul(surface.z.oneMinus())
-    this.creatureMat.colorNode = mix(pigment, vec3(.91, .96, .86), rim.mul(.4))
-    this.creatureMat.roughnessNode = mix(float(.26), float(.095), surface.z)
+    const surface = vec4(fish, part.y, skin, dot(normal, lookAt.div(range.max(.01))).abs()).toVarying('vVentSkin')
+    const d2 = dot(eyeUV, eyeUV)
+    const eye = smoothstep(.94, 1.17, d2).oneMinus().mul(surface.z)
+    const iris = smoothstep(.41, .54, d2).mul(smoothstep(.66, .94, d2).oneMinus())
+    const lens = mix(vec3(.004, .01, .019), vec3(.59, .42, .184), iris)
+    const rim = surface.w.oneMinus().clamp(0, 1).pow(3)
+    this.creatureMat.colorNode = mix(mix(pigment, vec3(.91, .96, .86), rim.mul(.4)), lens, eye)
+    this.creatureMat.roughnessNode = mix(float(.26), float(.095), eye)
     const pulse = sin(cycle.mul(39).add(phase)).mul(.21).add(.7)
       .add(mix(hop, interest, fish).mul(.26)).mul(smoothstep(.18, 1, range)).toVarying('vVentPulse')
     const light = mix(vec3(1, .31, .043), vec3(.17, .84, 1), surface.x)
-    const mask = mix(surface.y, smoothstep(.45, .88, surface.y), surface.x)
+    // Five small photophores between tail and gill. Measure across the curved
+    // flank and along the spine independently of the number of rings drawn.
+    const row = local.z.add(.295).div(.11).toVarying('vVentRow')
+    const spot = vec2(fract(row).sub(.5).mul(5.9), surface.y.sub(.71).mul(7))
+    const lamps = smoothstep(.14, 1, dot(spot, spot)).oneMinus().mul(row.greaterThan(0).and(row.lessThan(5)).select(1, 0))
+    const mask = mix(surface.y, lamps, surface.x)
     this.creatureMat.emissiveNode = light.mul(mask).mul(pulse).mul(nightVisNode.mul(2).add(.14))
     applyCurve(this.creatureMat)
 

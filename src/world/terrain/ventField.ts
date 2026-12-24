@@ -130,7 +130,8 @@ export function chooseVentDetail(sites: FieldSite[], eye: { x: number; y: number
 
 /** One short pause in feeding on approach. Remain out beside a parked vehicle
  * and wait until it has moved clear before the next approach can trigger it.
- * Lane w is zero for no visitor and 1 + the retraction fraction otherwise. */
+ * Lane w is zero for no visitor, one when settled, or one plus seconds since
+ * arrival. Each worm times its own response within the first four seconds. */
 export function ventVisitors(sites: readonly FieldSite[], out: Float32Array, seconds: number,
   vehicles: readonly { x: number; y: number; z: number }[] = shoalTraffic.vehicles) {
   for (let i = 0; i < sites.length; i++) {
@@ -150,10 +151,9 @@ export function ventVisitors(sites: readonly FieldSite[], out: Float32Array, sec
     if (!nearest) { out[j + 3] = 0; continue }
     if (best < 6 * 6) site.enteredAt ??= seconds
     const t = seconds - (site.enteredAt ?? -Infinity)
-    const fold = T.MathUtils.smoothstep(t, 0, .36) * (1 - T.MathUtils.smoothstep(t, .72, 2.65))
     out[j] = nearest.x
     out[j+1] = nearest.y
     out[j+2] = nearest.z
-    out[j+3] = 1 + fold
+    out[j+3] = 1 + (t > 0 && t < 4 ? t : 0)
   }
 }

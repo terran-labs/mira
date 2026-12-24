@@ -54,14 +54,16 @@ const pearl: RGB = [.89, .78, .51]
 const shell: RGB = [.88, .49, .29]
 const teal: RGB = [.048, .27, .31]
 
-/** Domed pupils inside a raised iris. The negative fin channel reserves the glossy eye. */
-function eyes(m: Surface, lod: VentDetail, x: number, y: number, z: number, r: number): void {
+// The fragment shader uses the same centre and radius for the iris on all three skins.
+export const shrimpEye = { x: .077, y: .082, z: .319, r: .036 }
+export const minnowEye = { x: .082, y: .05, z: .287, r: .047 }
+
+function eyes(m: Surface, lod: VentDetail, { x, y, z, r }: typeof shrimpEye): void {
   if (lod === 2) return
   for (const side of [-1, 1]) {
-    m.sweep(lod ? 4 : 8, lod ? 3 : 5, (t, c, s, i) => {
-      const radius = r * (lod ? [0, 1, .74, 0] : [0, .97, 1, .76, .69, 0])[i]
-      return [side * (x + r * (t - .4)), y + c * radius, z + s * radius,
-        i === (lod ? 1 : 3) ? pearl : ink, 0, -1]
+    m.sweep(lod ? 8 : 11, lod ? 2 : 4, (t, c, s) => {
+      const radius = r * Math.sin(t * Math.PI)
+      return [side * (x - .62 * r * Math.cos(t * Math.PI)), y + c * radius, z + s * radius, ink, 0, -1]
     }, side < 0)
   }
 }
@@ -87,13 +89,15 @@ export function ventShrimp(lod: VentDetail): T.BufferGeometry {
     const rim = light * (.81 + .19 * s)
     return [c * r * .89, y + s * r, z, [rim, rim * (.66 - core * .42), rim * (.46 - core * .39)], core]
   })
-  eyes(m, lod, .081, .082, .319, .036)
+  eyes(m, lod, shrimpEye)
   for (const side of [-1, 1]) {
     // Long freely trailing antennae. Negative values below -1 mark flex along a feeler.
     if (lod !== 2) m.sweep(lod ? 3 : 5, lod ? 4 : 8, (t, c, s) => {
       const r = (lod ? .013 : .009) * (1 - .69 * t)
-      return [side * (.048 + t * .24) + c * r, .049 + .116 * Math.sin(t * 3.5) + s * r,
-        .326 + t * .57, pearl, 0, -2 - t]
+      // Both turn out along the face of the smoker after touching the rock.
+      return [side * (.043 + .083 * t) + .443 * t * t + c * r,
+        .049 + .123 * Math.sin(t * 3.5) + side * .113 * t + s * r,
+        .326 + t * (.64 - .24 * t), pearl, 0, -2 - t]
     })
     const legs = [8, 2, 0][lod]
     for (let i = 0; i < legs; i++) {
@@ -132,11 +136,12 @@ export function lanternMinnow(lod: VentDetail): T.BufferGeometry {
     const [z, w, h] = rings[i]
     const back = Math.max(0, Math.min(1, .38 + s * 1.05))
     const stripe = Math.max(0, 1 - Math.abs(s) * 3)
-    const lamp = s < -.48 && s > -.9 && i > 0 && z < .25 && i % 2 ? 1 : 0
+    // Signed distance down the flank. Sampling a row of lights here at the vertices
+    // turned the lights into diamonds and lost alternate lights on the middle skin.
     return [w * c, .016 + h * s - .034 * Math.max(0, (z - .25) / .18), z,
-      [.68 - .661 * back, .85 - .72 * back + .14 * stripe, .83 - .63 * back + .17 * stripe], lamp]
+      [.68 - .661 * back, .85 - .72 * back + .14 * stripe, .83 - .63 * back + .17 * stripe], -s]
   })
-  eyes(m, lod, .084, .05, .287, .047)
+  eyes(m, lod, minnowEye)
   for (const side of [-1, 1]) {
     m.sweep([7, 4, 4][lod], [5, 3, 3][lod], (t, c, s) => {
       const w = Math.sin(Math.PI * t)
@@ -151,8 +156,10 @@ export function lanternMinnow(lod: VentDetail): T.BufferGeometry {
       }, true)
     }
   }
-  if (lod !== 2) m.sweep(lod ? 3 : 7, lod ? 3 : 6, (t, c, s) =>
-    [c * .012, .13 + t * .132, -.012 - .113 * t + s * .108, teal], true)
+  if (lod !== 2) m.sweep(lod ? 3 : 7, lod ? 3 : 6, (t, c, s) => {
+    const sweep = Math.sin(t * Math.PI)
+    return [c * .012 * sweep, .106 + t * .132, .018 - .137 * t + s * .116 * sweep, teal]
+  }, true)
   return m.finish()
 }
 
@@ -188,22 +195,38 @@ export function ventWorm(lod: VentDetail, bed = true): T.BufferGeometry {
     }
   }
 
-  // One folded branchial fan. The two combs share a keel and curl apart along
-  // their free edges. A little variation in length breaks the outline of the feather.
-  const count = [6, 3, 1][lod]
-  for (const side of [-1,1]) for (let i = 0; i < count; i++) {
-    const u = (i + .5) / count * 2 - 1
-    const phase = 1 + i + (side > 0 ? .45 : 0)
-    m.sweep([5, 3, 4][lod], 3, (t, c, s) => {
-      const spread = Math.sin(t * Math.PI * .72)
-      const length = .304 - .066 * u * u + .012 * Math.sin(phase * 7)
-      const x = .015 + u * (.032 + .114 * spread) + .028 * t * t + c * .161 / count
-      const z = side * (.011 + spread * (.029 + .056 * Math.abs(u))) + s * .038
-      const y = .707 + length * t + .008 * c
-      const hue = .86 + .14 * Math.sin(phase * 5)
-      return [x, y, z, [hue * (.35 + .52 * t), .018 + .076 * t, .032 + .029 * t],
-        Math.max(0, (t - .64) / .36) * hue, phase]
+  // Two narrow folds share the throat. Leave water between the tips of the
+  // barbs. At distance the folds merge and the single keel fills their outline.
+  for (const side of lod === 0 ? [-1, 1] : [0]) {
+    const phase = 1.8 + side * .6
+    m.sweep([6, 5, 6][lod], [3, 3, 4][lod], (t, c, s) => {
+      const spread = Math.sin(t * Math.PI * .77)
+      const x = .015 + .034 * t * t + [.043, .077, .142][lod] * spread * c
+      const y = .703 + .282 * t + .009 * c
+      const z = spread * (side * .024 + [.023, .054, .077][lod] * s)
+      return [x, y, z, [.33 + .38 * t, .018 + .033 * t, .026 + .026 * t],
+        lod === 2 && t === 1 ? 1 : 0, phase]
     }, true)
+
+    // The thin ends turn outwards at different heights. Their roots start
+    // inside the fold and the phase follows the comb from the throat up.
+    const barbs = [9, 5, 0][lod]
+    for (const edge of [-1, 1]) for (let i = 0; i < barbs; i++) {
+      const a = (i + .5 + .13 * edge + .09 * side) / barbs
+      const wave = phase + a * 4 + edge * .37
+      const variation = Math.sin(i * 4.1 + edge + phase)
+      const width = .101 + .049 * Math.sin(a * 4.28) + .008 * variation
+      const radius = lod ? .029 : .016
+      m.sweep(3, 2, (t, c, s) => {
+        const u = t === .5 ? .62 : t
+        const x = .015 + .035 * a * a + edge * width * u + c * radius
+        const y = .735 + .19 * a + (.087 + .008 * variation) * u * (1.55 - .55 * u)
+        const fold = side || (i % 2 ? 1 : -1)
+        const z = fold * (.009 + u * u * (.061 + .015 * variation)) + s * radius
+        return [x, y, z, [(.45 + .44 * u) * (1 + .1 * variation), .034 + .081 * u, .041 + .034 * u],
+          t, phase + t * (wave - phase)]
+      }, true)
+    }
   }
   return m.finish()
 }

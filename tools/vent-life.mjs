@@ -1,4 +1,4 @@
-/** High, Archipelago 8526. Film the game with a fixed simulation step.
+/** High, Archipelago 8526. Capture stills at a fixed simulation step.
  * node tools/vent-life.mjs OUTPUT [desktop,phone] [12,0] [reef,shrimp,school]
  * No staging or material overrides. The camera and the shared water clock are the only moving inputs.
  */
@@ -24,7 +24,7 @@ async function install(phone) {
   const site = [...terrain.thermalVentSites()].filter(v => v.height > 3.25).sort((a,b) => b.y - a.y)[0]
   if (!site) throw Error('No vent')
   const { creatures, worms } = buildVentEcosystemLayout([site], site, sea.sampler, 0, phone)
-  const shrimp = creatures[0], fish = creatures[1]
+  const shrimp = creatures[0], fish = creatures[5] // outer lane, clear of the rest of the school
   const V = game.camera.position.constructor
   const axis = a => new V(Math.cos(a), 0, Math.sin(a))
   const center = new V(site.x, site.y, site.z)
@@ -35,6 +35,28 @@ async function install(phone) {
   const canvas = game.renderer.domElement
   for (const el of document.body.querySelectorAll('*')) if (!el.contains(canvas) && el !== canvas) el.style.visibility = 'hidden'
   const fauna = sea.ventFauna
+  const { FIELD_CAPACITY } = await import('/src/world/terrain/ventField.ts')
+  // Count the actual indexed skins in the three prebuilt field slots.
+  const counts = {}
+  for (const [name, field] of [['aCritSurf', fauna.swimmers], ['aWormPart', fauna.worms]]) {
+    const g = field.geometry, part = g.attributes[name]
+    for (const slot of [FIELD_CAPACITY, 0, FIELD_CAPACITY + 1]) {
+      let first = 0
+      while (first < g.index.count && part.getW(g.index.getX(first)) !== slot) first++
+      const stats = {}
+      for (let i = first; i < g.index.count; i++) {
+        const vertex = g.index.getX(i)
+        if (part.getW(vertex) !== slot) break
+        const kind = field === fauna.worms ? 'worm' : part.getX(vertex) ? 'minnow' : 'shrimp'
+        const skin = stats[kind] ??= { vertices: new Set(), indices: 0 }
+        skin.vertices.add(vertex)
+        skin.indices++
+      }
+      for (const [kind, skin] of Object.entries(stats)) {
+        ;(counts[kind] ??= []).push({ vertices: skin.vertices.size, triangles: skin.indices / 3 })
+      }
+    }
+  }
   const select = fauna.detail.bind(fauna)
   let forced
   fauna.detail = (eye, mobile, force) => {
@@ -43,6 +65,7 @@ async function install(phone) {
     // Inspect one site at the specified level. The rest keep the normal distance choice.
     const target = fauna.field.find(v => Math.hypot(v.x - site.x, v.z - site.z) < .1)
     if (target) {
+      if (!forced) for (const site of fauna.field) if (!site.detail) site.detail = 1
       target.detail = forced
       fauna.swimmers.select(fauna.field, mobile)
       fauna.worms.select(fauna.field, mobile)
@@ -50,17 +73,17 @@ async function install(phone) {
   }
   window.frameVent = (name, offset, hour) => {
     const shot = name.replace(/[012]$/, '')
-    forced = shot === name ? null : Number(name.at(-1))
+    forced = shot === 'reef' ? null : shot === name ? 0 : Number(name.at(-1))
     params.set('sun.timeOfDay', hour)
     clock = (shot === 'reef' ? 17 : 6) + offset
     let aim = center.clone().add(new V(0, site.height * .58, 0))
     let eye = aim.clone().addScaledVector(axis(front + .66), 10)
-    let fov = phone ? 61 : 35
+    let fov = phone ? 76 : 35
     if (shot === 'shrimp') {
       const launch = (Math.PI / 2 - shrimp.g + 2 * Math.PI) / (Math.floor(shrimp.speed * 30) * Math.PI * 2 / 256)
       clock = launch - .9 + offset
-      aim = pivot.clone().addScaledVector(axis(front), shrimp.radius + .12)
-      eye = aim.clone().addScaledVector(axis(front + 1.22), 1.65)
+      aim = pivot.clone().addScaledVector(axis(front), shrimp.radius)
+      eye = aim.clone().addScaledVector(axis(front + .87), phone ? 2.25 : 1.65)
       eye.y += .19
       fov = phone ? 60 : 32
     } else if (shot === 'worm') {
@@ -72,16 +95,24 @@ async function install(phone) {
     } else if (shot === 'school') {
       const t = clock * Math.PI * 2 / 256
       const a = fish.phase + Math.sign(fish.speed) * 15 * t + .33 * Math.sin(t * 9 + fish.b)
-      aim = new V(fish.cx, fish.cy + .28, fish.cz).addScaledVector(axis(a), fish.radius + .16)
-      eye = aim.clone().addScaledVector(axis(a + .3 * Math.sign(fish.speed)), 2.42)
+      aim = new V(fish.cx, fish.cy + fish.bobAmp * Math.sin(t * 31 + fish.g), fish.cz)
+        .addScaledVector(axis(a), fish.radius + .09 * Math.sin(t * 22 + fish.g))
+      eye = aim.clone().addScaledVector(axis(a + .3 * Math.sign(fish.speed)), phone ? 3.1 : 2.42)
       eye.y -= .09
-      fov = phone ? 56 : 34
+      fov = phone ? 65 : 34
     }
     camera.setCinematicPose(eye, aim, fov)
+    // Start at the requested pose in the player's wrapped copy. Easing from
+    // the previous shot gave a different crop at each level of detail.
+    const pose = camera.cinematic
+    game.camera.position.copy(pose.position)
+    pose.look.copy(pose.target)
+    game.camera.fov = fov
+    game.camera.updateProjectionMatrix()
     return { eye, aim, clock, visible: sea.ventFauna.creatureMesh.visible, level: game.quality.governor.level }
   }
   window.frameVent('reef', -1, 12)
-  return { site, shrimp, fish, backend: game.backend }
+  return { site, shrimp, fish, counts, backend: game.backend }
 }
 
 const ticks = async (page, n) => {
@@ -138,6 +169,7 @@ try {
           await ticks(page, 4)
           if (f < 0) continue
           if (!frame.visible || frame.level !== 3) throw Error(JSON.stringify(frame))
+          frame.camera = await page.evaluate(() => window.mira.game.camera.position.toArray())
           console.log(name, JSON.stringify(frame), errors.size)
           await writeFile(`${out}/${name}.json`, JSON.stringify(frame))
           await page.screenshot({path: `${out}/${name}.jpg`, type:'jpeg', quality:94})

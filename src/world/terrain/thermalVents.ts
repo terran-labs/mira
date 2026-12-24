@@ -166,18 +166,23 @@ const CHIMNEY_EXIT_DIST_SQ = CHIMNEY_EXIT_DIST * CHIMNEY_EXIT_DIST
 /** A hollow mineral lip and fluted walls, continuous from the foot into the dark throat. */
 export class Chimneys {
   readonly mesh: T.InstancedMesh<T.LatheGeometry, T.MeshStandardNodeMaterial>
+  private readonly fineCount: number
+  private fine = false
   private lastSites?: readonly ThermalVent[]
   private lastEnabled = false
-  private lastEye = new T.Vector2(Infinity, Infinity)
+  private lastEye = new T.Vector3(Infinity, Infinity, Infinity)
   private readonly activeSites = new Set<number>()
   private lastSignature = ''
   private uploads = 0
   private readonly endPrepassSkip: () => void
   constructor(scene: T.Scene, stone: T.MeshStandardNodeMaterial) {
     const profile = [[1.35, -0.25], [1.2, 0.02], [0.77, 0.16], [0.62, 0.36], [0.7, 0.48], [0.57, 0.56], [0.49, 0.79], [0.53, 0.95], [0.47, 1], [0.32, 0.985], [0.26, 0.87], [0.21, 0.65]]
-    const pts: T.Vector2[] = new Array(profile.length)
-    for (let i = 0; i < profile.length; i++) pts[i] = new T.Vector2(profile[i][0], profile[i][1])
-    const g = new T.LatheGeometry(pts, 28)
+    // Keep every coarse vertex. Add a curved midpoint on each meridian,
+    // ring and diagonal for close views of the flutes and mineral lip.
+    const curve = new T.SplineCurve(profile.map(([r, h]) => new T.Vector2(r, h)))
+    const pts = curve.getPoints((profile.length - 1) * 2)
+    const sides = 56, stride = pts.length
+    const g = new T.LatheGeometry(pts, sides)
     const pos = g.attributes.position
     const colors = new Float32Array(pos.count * 3)
     for (let i = 0; i < pos.count; i++) {
@@ -194,6 +199,25 @@ export class Chimneys {
       colors[ci + 2] = mineral * (0.77 - 0.18 * rimCrust)
       pos.setXYZ(i, x * rib + 0.22 * y * y, y + 0.018 * Math.sin(3 * angle), z * rib)
     }
+    // Bound the change of silhouette to 25 mm even on the tallest (5 m)
+    // smoker. The lathe splits each cell from bottom right to top left.
+    const coarse: number[] = []
+    const centre = new T.Vector3(), offset = new T.Vector3()
+    for (let i = 0; i <= sides; i++) for (let j = 0; j < stride; j++) {
+      const k = i * stride + j
+      const step = (i % 2) * stride - (j % 2)
+      if (step) {
+        centre.fromBufferAttribute(pos, k - step).lerp(offset.fromBufferAttribute(pos, k + step), .5)
+        offset.fromBufferAttribute(pos, k).sub(centre)
+        offset.y *= 5
+        offset.clampLength(0, .025)
+        offset.y /= 5
+        pos.setXYZ(k, centre.x + offset.x, centre.y + offset.y, centre.z + offset.z)
+      } else if (i < sides && j < stride - 1) {
+        const b = k + 2 * stride
+        coarse.push(k, b, k + 2, b + 2, k + 2, b)
+      }
+    }
     g.setAttribute('color', new T.BufferAttribute(colors, 3))
     const surf = new Float32Array(pos.count * 2)
     for (let i = 0; i < pos.count; i++) surf[i * 2 + 1] = 1
@@ -202,12 +226,16 @@ export class Chimneys {
     g.computeVertexNormals()
     // The lathe duplicates its first meridian for UVs. Join the lighting across that seam.
     const normals = g.attributes.normal, joined = new T.Vector3(), other = new T.Vector3()
-    for (let i = 0; i < profile.length; i++) {
-      const last = normals.count - profile.length + i
+    for (let i = 0; i < stride; i++) {
+      const last = normals.count - stride + i
       joined.fromBufferAttribute(normals, i).add(other.fromBufferAttribute(normals, last)).normalize()
       normals.setXYZ(i, joined.x, joined.y, joined.z)
       normals.setXYZ(last, joined.x, joined.y, joined.z)
     }
+    // Both ranges upload together under cover and use the same smooth normals.
+    this.fineCount = g.index!.count
+    g.setIndex([...g.index!.array, ...coarse])
+    g.setDrawRange(this.fineCount, coarse.length)
     // Stone material is purely procedural (world-space); drop LatheGeometry's unused uv so
     // hydrothermal chimneys share seabed-cobbles' RenderObject shader build instead of compiling a twin.
     g.deleteAttribute('uv')
@@ -227,13 +255,14 @@ export class Chimneys {
     return this.uploads
   }
 
-  update(sites: readonly ThermalVent[], eye: { x: number; z: number }, sampler: HeightSampler, enabled: boolean) {
+  update(sites: readonly ThermalVent[], eye: { x: number; y?: number; z: number }, sampler: HeightSampler, enabled: boolean) {
     if (!Number.isFinite(eye.x) || !Number.isFinite(eye.z)) return
     const sitesChanged = sites !== this.lastSites
     if (!sitesChanged && enabled === this.lastEnabled) {
       if (!enabled) return
-      const edx = eye.x - this.lastEye.x, edz = eye.z - this.lastEye.y
-      if (edx * edx + edz * edz < 9) return
+      const edx = eye.x - this.lastEye.x, edz = eye.z - this.lastEye.z
+      const edy = (eye.y ?? 0) - this.lastEye.y
+      if (edx * edx + edy * edy + edz * edz < 9) return
     }
     if (sitesChanged) {
       this.activeSites.clear()
@@ -241,7 +270,7 @@ export class Chimneys {
     }
     this.lastSites = sites
     this.lastEnabled = enabled
-    this.lastEye.set(eye.x, eye.z)
+    this.lastEye.set(eye.x, eye.y ?? 0, eye.z)
 
     if (!enabled || sites.length === 0) {
       this.activeSites.clear()
@@ -255,6 +284,8 @@ export class Chimneys {
     const halfSize = size * 0.5
     const invSize = 1 / size
     const chosen: { site: ThermalVent; index: number; wx: number; wz: number; sx: number; sz: number }[] = []
+    const fineRangeSq = this.fine ? 16 ** 2 : 12 ** 2
+    let fine = false
     let sig = ''
     for (let si = 0; si < sites.length; si++) {
       const site = sites[si]
@@ -272,10 +303,17 @@ export class Chimneys {
       const limit = wasActive ? CHIMNEY_EXIT_DIST : CHIMNEY_ENTER_DIST
       const limitSq = wasActive ? CHIMNEY_EXIT_DIST_SQ : CHIMNEY_ENTER_DIST_SQ
       if (dx > limit || dx < -limit || dz > limit || dz < -limit || dx * dx + dz * dz > limitSq) continue
+      const dy = eye.y === undefined ? 0 : eye.y - (site.y + site.height * .6)
+      if (dx * dx + dy * dy + dz * dz < fineRangeSq) fine = true
       chosen.push({ site, index: si, wx: eye.x + dx, wz: eye.z + dz, sx, sz })
       sig += `${si}:${sx}:${sz},`
     }
 
+    if (this.fine !== fine) {
+      this.fine = fine
+      const g = this.mesh.geometry
+      g.setDrawRange(fine ? 0 : this.fineCount, fine ? this.fineCount : g.index!.count - this.fineCount)
+    }
     // Skip rebuilding and re-uploading matrices when the active chimney set and wrap images are unchanged (#704).
     if (!sitesChanged && sig === this.lastSignature) return
     this.activeSites.clear()
