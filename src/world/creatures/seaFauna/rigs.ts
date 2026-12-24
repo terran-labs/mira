@@ -81,7 +81,7 @@ export function poseTurtle(root: THREE.Object3D, j: TurtleJoints, pose: SwimPose
   const a = clamp01(0.25 + pose.speed / 1.1) * (0.3 + 0.7 * glide) * (1 - 0.6 * pose.breath) * (1 - pose.rest)
   const flap = 0.85 * a * Math.sin(w), sweep = 0.5 * a * Math.cos(w), trail = 0.45 * a * Math.sin(w - 0.9)
   // The left blade runs to -Z: its tip goes down on a negative roll, back on a positive yaw.
-  const fold = 0.55 * pose.rest
+  const fold = 0.55 * (pose.rest - 0.7 * pose.afloat)
   j.foreL.rotation.set(-flap, sweep + 0.12 + fold, 0)
   j.foreR.rotation.set(flap, -sweep - 0.12 - fold, 0)
   j.foreBladeL.rotation.set(-trail, 0.2 * a, 0)

@@ -4,9 +4,9 @@ import * as THREE from 'three/webgpu'
 // of how many rings survive. The school can bow from the base without a skeleton.
 export function gardenEelGeometry(level: 0 | 1 | 2) {
   const stations = [
-    [.002, .006, 0], [.053, .008, 0], [.11, .008, 0], [.16, .008, 0], [.21, .008, .001],
-    [.26, .008, .002], [.304, .008, .003], [.343, .008, .005], [.368, .009, .009],
-    [.382, .011, .014], [.39, .011, .021], [.397, .006, .028],
+    [.002,.01,0], [.053,.012,0], [.11,.012,0], [.16,.012,0], [.21,.012,.001],
+    [.26,.012,.003], [.304,.012,.005], [.343,.013,.008], [.362,.014,.013],
+    [.378,.018,.021], [.388,.018,.031], [.396,.012,.038],
   ]
   const rows = [[0,1,2,3,4,5,6,7,8,9,10,11], [0,3,6,8,10,11], [0,4,10]][level]
   const count = [8,6,4][level]
@@ -17,7 +17,7 @@ export function gardenEelGeometry(level: 0 | 1 | 2) {
     uv.push(u,y/.4)
     tint.setHex(hex).toArray(colors, colors.length)
   }
-  vertex(0,0,0,.5,0xa69369)
+  vertex(0,0,0,.5,0xd6c295)
   for (const row of rows) {
     const [height,radius,offset] = stations[row]
     const start = positions.length / 3
@@ -27,16 +27,16 @@ export function gardenEelGeometry(level: 0 | 1 | 2) {
       const eye = row === 10 && Math.abs(side) > .8 && front > -.1
       const mark = (row === 1 || row === 6 || row === 8) && Math.abs(side) > .8
       const speckle = row < 9 && (row * 7 + Math.min(i, count-i) * 3) % 5 === 0
-      const base = front > .5 ? 0xfff3cf : front < -.5 ? 0xc8ac6a : 0xefd69a
+      const base = front > .5 ? 0xfffff3 : front < -.5 ? 0xf9de9b : 0xfff5ce
       vertex(offset + front*radius, height, -side*radius, i/count,
-        eye ? 0x101e2c : mark ? 0x332e37 : speckle ? 0x66564b : base)
+        eye ? 0x101e2c : mark ? 0x79634a : speckle ? 0xc3a883 : base)
       const a = start + i, b = start + (i+1)%count
       if (start === 1) indices.push(0,b,a)
       else indices.push(a-count,b-count,b, a-count,b,a)
     }
   }
   const tip = positions.length/3
-  vertex(.034,.4,0,.5,0xc89655)
+  vertex(.048,.4,0,.5,0xffdf91)
   for (let i = 0; i < count; i++) indices.push(tip,tip-count+i,tip-count+(i+1)%count)
   const mesh = new THREE.BufferGeometry()
   mesh.setAttribute('position',new THREE.Float32BufferAttribute(positions,3))

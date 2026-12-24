@@ -10,7 +10,7 @@
  * allowed higher are a planned leap, a breath and a spy-hop, each reported on the pose so a test
  * (and the splash code) can tell them from a fault.
  */
-import { pathAt, pathVertexAt, type Dweller, type PodEvent, type PodPlan, type School, type SwimPath, type SwimSea } from './plan'
+import { pathAt, pathVertexAt, type Dweller, type Hopper, type PodEvent, type PodPlan, type School, type SwimPath, type SwimSea } from './plan'
 
 export type SwimMood = 'travelling' | 'milling' | 'resting' | 'breathing' | 'leaping' | 'spyhop' | 'schooling' | 'home' | 'outing'
 
@@ -41,11 +41,13 @@ export interface SwimPose {
   away: number
   /** 0 to 1: settled on the bed for a rest. */
   rest: number
+  /** 0 to 1: the share of that rest spent afloat at the surface, where no bed was fit to lie on. */
+  afloat: number
   mood: SwimMood
 }
 
 export function newSwimPose(): SwimPose {
-  return { x: 0, y: 0, z: 0, hx: 1, hz: 0, yaw: 0, pitch: 0, roll: 0, speed: 0, breath: 0, air: 0, spin: 0, upright: 0, away: 0, rest: 0, mood: 'travelling' }
+  return { x: 0, y: 0, z: 0, hx: 1, hz: 0, yaw: 0, pitch: 0, roll: 0, speed: 0, breath: 0, air: 0, spin: 0, upright: 0, away: 0, rest: 0, afloat: 0, mood: 'travelling' }
 }
 
 const TAU = Math.PI * 2
@@ -94,12 +96,18 @@ export function podPassAt(plan: PodPlan, t: number): { from: number; to: number;
   return null
 }
 
-interface Spot { x: number; y: number; z: number; hx: number; hz: number; breath: number; air: number; spin: number; upright: number; rest: number; mood: SwimMood }
+interface Spot { x: number; y: number; z: number; hx: number; hz: number; breath: number; air: number; spin: number; upright: number; rest: number; afloat: number; hold: number; mood: SwimMood }
 
 /** Seconds an animal takes to sink onto the bed for a rest, and to lift off it. */
 export const REST_EASE = 14
+/** Fastest a settling animal sinks, metres a second, where the rest is long enough to allow it. */
+export const REST_SINK = 0.4
 /** How far above the bed a resting body's centre lies. */
 export const REST_CLEAR = 0.3
+/** Seconds over which a member's heading passes to the plan's before a rest, and back after it. */
+export const REST_TURN = 5
+/** How far under the surface line a body sleeping afloat hangs. */
+export const FLOAT_UNDER = 0.1
 const centre = { x: 0, z: 0 }, ahead = { x: 0, z: 0 }, held = { x: 0, z: 0 }
 
 /** Where the pod's middle is at `t`, corners rounded. */
@@ -117,11 +125,23 @@ function podSpot(plan: PodPlan, sea: SwimSea, m: number, t: number, out: Spot): 
   const hl = Math.hypot(hx, hz)
   if (hl > 1e-6) { hx /= hl; hz /= hl } else { hx = 1; hz = 0 }
   const vertex = pathVertexAt(plan.path, t)
+  // How far the plan's heading has taken over from the member's own motion: wholly through a
+  // rest, easing in over the last seconds of the swim up to it and out over the first after.
+  const stretch = Math.min(REST_TURN, (plan.path.at[vertex + 1] - plan.path.at[vertex]) * 0.5)
+  out.hold = plan.resting[vertex] > 0 ? 1
+    : plan.resting[vertex + 1] > 0 ? smooth(1 - (plan.path.at[vertex + 1] - tc) / stretch)
+      : vertex > 0 && plan.resting[vertex - 1] > 0 ? 1 - smooth((tc - plan.path.at[vertex]) / stretch) : 0
   // A rest: how settled it is, by how long it has been on the bed and how long it has left.
   let rest = 0
-  if (plan.resting[vertex] === 1) {
+  const kind = plan.resting[vertex]
+  if (kind > 0) {
     const from = plan.path.at[vertex], to = plan.path.at[vertex + 1]
-    rest = smooth((tc - from) / REST_EASE) * smooth((to - tc) / REST_EASE)
+    // The further down the bed is, the longer the settle takes, so it sinks at a glide's pace
+    // and never dives. The settle takes at most three tenths of the rest, so it always lies still
+    // for a good share of it.
+    const drop = kind === 2 ? 0 : Math.max(0, sea.oceanDepthAt(centre.x, centre.z) - o.cruiseDepth)
+    const ease = Math.min((to - from) * 0.3, Math.max(REST_EASE, drop * 1.5 / REST_SINK))
+    rest = smooth((tc - from) / ease) * smooth((to - tc) / ease)
     // The path stands still here, so the heading comes from the plan: the way it arrived,
     // turning over the rest to the way it will leave. Both meet the moving heading at the ends.
     const xz = plan.path.xz, i = vertex * 2
@@ -151,10 +171,11 @@ function podSpot(plan: PodPlan, sea: SwimSea, m: number, t: number, out: Spot): 
   const beat = t - member.breathLag
   const phase = beat - Math.floor(beat / o.breathEvery) * o.breathEvery
   let breath = 0
-  // No breath is taken from the bed: a resting dive is a long one, and it surfaces after.
-  if (phase < o.breathFor && !(rest > 0)) {
+  // No breath is taken from the bed: a resting dive is a long one, and it surfaces after. The
+  // breath fades as the animal settles, so one under way when the rest begins is not cut short.
+  if (phase < o.breathFor && rest < 1) {
     const s = Math.sin(Math.PI * phase / o.breathFor)
-    breath = s * s
+    breath = s * s * (1 - rest)
     y += (top - y) * breath
     if (breath > 0.5) mood = 'breathing'
   }
@@ -188,16 +209,21 @@ function podSpot(plan: PodPlan, sea: SwimSea, m: number, t: number, out: Spot): 
   // Never below the bed. Only a leap or a head out to look is allowed above the surface line.
   const depth = sea.oceanDepthAt(x, z)
   const floor = Math.min(top, sea.sea - depth + FLOOR_CLEAR)
+  if (y < floor) y = floor
+  // Settling starts from where the swimming animal already is, the bed's clearance included,
+  // so there is no step at the moment the rest begins.
   if (rest > 0) {
-    y += (Math.min(top, sea.sea - depth + REST_CLEAR) - y) * rest
+    // On the bed, or afloat just under the surface line where the plan found no bed to lie on.
+    const lie = kind === 2 ? Math.max(floor, top - FLOAT_UNDER) : Math.min(top, sea.sea - depth + REST_CLEAR)
+    y += (lie - y) * rest
     if (rest > 0.5) mood = 'resting'
-  } else if (y < floor) y = floor
+  }
   if (y > top && !(air > 0) && !(upright > 0)) y = top
-  out.rest = rest
+  out.rest = rest; out.afloat = kind === 2 ? rest : 0
   out.x = x; out.y = y; out.z = z; out.breath = breath; out.air = air; out.spin = spin; out.upright = upright; out.mood = mood
 }
 
-const s0: Spot = { x: 0, y: 0, z: 0, hx: 1, hz: 0, breath: 0, air: 0, spin: 0, upright: 0, rest: 0, mood: 'travelling' }
+const s0: Spot = { x: 0, y: 0, z: 0, hx: 1, hz: 0, breath: 0, air: 0, spin: 0, upright: 0, rest: 0, afloat: 0, hold: 0, mood: 'travelling' }
 const s1: Spot = { ...s0 }, s2: Spot = { ...s0 }
 const STEP = 0.12
 
@@ -227,12 +253,16 @@ export function podPose(plan: PodPlan, sea: SwimSea, m: number, t: number, pose:
   // pose never depends on the frame before it.
   pose.hx = s1.hx; pose.hz = s1.hz
   attitude(pose, s0, s1, s2, STEP)
-  if (s1.rest > 0) {
-    const w = smooth(s1.rest * 6)
+  // The plan's heading takes over in the seconds before a rest, holds through it and hands
+  // back after. A member's own motion is the path plus its slow drift within the pod, and once
+  // the path stands still the drift alone points anywhere: following it swung a turtle's head
+  // a sixth of a turn in a quarter of a second as it came to rest.
+  const w = s1.hold
+  if (w > 0) {
     const mx = pose.hx + (s1.hx - pose.hx) * w, mz = pose.hz + (s1.hz - pose.hz) * w, ml = Math.hypot(mx, mz)
     if (ml > 1e-6) { pose.hx = mx / ml; pose.hz = mz / ml; pose.yaw = Math.atan2(-pose.hz, pose.hx) }
   }
-  pose.breath = s1.breath; pose.air = s1.air; pose.spin = s1.spin; pose.upright = s1.upright; pose.away = 0; pose.rest = s1.rest; pose.mood = s1.mood
+  pose.breath = s1.breath; pose.air = s1.air; pose.spin = s1.spin; pose.upright = s1.upright; pose.away = 0; pose.rest = s1.rest; pose.afloat = s1.afloat; pose.mood = s1.mood
   return pose
 }
 
@@ -270,7 +300,7 @@ export function schoolFishPose(school: School, sea: number, f: number, t: number
   fishSpot(school, sea, f, t, s1)
   pose.x = s1.x; pose.y = s1.y; pose.z = s1.z
   attitude(pose, s0, s1, s2, STEP)
-  pose.breath = 0; pose.air = 0; pose.spin = 0; pose.upright = 0; pose.away = 0; pose.rest = 0; pose.mood = 'schooling'
+  pose.breath = 0; pose.air = 0; pose.spin = 0; pose.upright = 0; pose.away = 0; pose.rest = 0; pose.afloat = 0; pose.mood = 'schooling'
   return pose
 }
 
@@ -334,6 +364,111 @@ export function dwellerPose(d: Dweller, sea: SwimSea, hover: number, t: number, 
   dwellerSpot(d, sea, hover, t, d1)
   pose.x = d1.x; pose.y = d1.y; pose.z = d1.z
   attitude(pose, d0, d1, d2, STEP)
-  pose.breath = 0; pose.air = 0; pose.spin = 0; pose.upright = 0; pose.away = d1.away; pose.rest = 0; pose.mood = d1.mood
+  pose.breath = 0; pose.air = 0; pose.spin = 0; pose.upright = 0; pose.away = d1.away; pose.rest = 0; pose.afloat = 0; pose.mood = d1.mood
   return pose
 }
+
+// ---------------------------------------------------------------------------------------
+// Hoppers at the water's edge
+
+/** Seconds a hop takes, and how high its arc rises, metres. */
+export const HOP_SECONDS = 0.55
+export const HOP_HEIGHT = 0.16
+/** How far under the surface a perched hopper's body sits: its eyes are out, the rest is in. */
+export const PERCH_UNDER = 0.03
+/** Seconds after landing a hopper may hold its back fin up, as one greets another. */
+export const FLAG_SECONDS = 2.6
+
+const perchOf = (h: Hopper, k: number): number => {
+  const n = h.perches.length / 2
+  return ((hashStep(h.seed, k) % n) + n) % n
+}
+// A small integer mix for the perch a hopper is on in slot k: the same on every client.
+function hashStep(seed: number, k: number): number {
+  let x = (seed ^ Math.imul(k | 0, 0x9e3779b1)) | 0
+  x = Math.imul(x ^ (x >>> 15), 0x85ebca6b)
+  x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35)
+  return (x ^ (x >>> 16)) >>> 0
+}
+
+function hopperSpot(h: Hopper, sea: number, t: number, out: Spot): void {
+  const k = Math.floor((t + h.lag) / h.every)
+  const into = t + h.lag - k * h.every
+  const a = perchOf(h, k), b = perchOf(h, k + 1)
+  const ax = h.perches[a * 2], az = h.perches[a * 2 + 1], bx = h.perches[b * 2], bz = h.perches[b * 2 + 1]
+  // Perched: its back just under the surface, or on the mud where the water is thinner than it.
+  const rest = (i: number): number => Math.max(h.beds[i] + 0.025, sea - PERCH_UNDER)
+  const w = (into - (h.every - HOP_SECONDS)) / HOP_SECONDS
+  if (w > 0 && a !== b) {
+    const s = smooth(w)
+    out.x = ax + (bx - ax) * s; out.z = az + (bz - az) * s
+    out.air = Math.sin(Math.PI * w)
+    out.y = rest(a) + (rest(b) - rest(a)) * s + HOP_HEIGHT * out.air
+    out.mood = 'leaping'
+  } else {
+    out.x = ax; out.z = az; out.y = rest(a); out.air = 0
+    out.mood = 'home'
+  }
+  // The way it faces: along the hop it last made, turning to the next one before it goes.
+  const p = perchOf(h, k - 1)
+  let ix = ax - h.perches[p * 2], iz = az - h.perches[p * 2 + 1]
+  let ox = bx - ax, oz = bz - az
+  const il = Math.hypot(ix, iz), ol = Math.hypot(ox, oz)
+  if (il > 1e-6) { ix /= il; iz /= il } else { ix = 1; iz = 0 }
+  if (ol > 1e-6) { ox /= ol; oz /= ol } else { ox = ix; oz = iz }
+  const turn = smooth((into - (h.every - HOP_SECONDS - 1.6)) / 1.4)
+  const mx = ix + (ox - ix) * turn, mz = iz + (oz - iz) * turn, ml = Math.hypot(mx, mz)
+  if (ml > 1e-6) { out.hx = mx / ml; out.hz = mz / ml } else { out.hx = ox; out.hz = oz }
+  // The flag: up for a moment after one landing in three, never during a hop.
+  const flagged = hashStep(h.seed ^ 0x5bd1, k) % 3 === 0 && into < FLAG_SECONDS && out.air === 0
+  out.upright = flagged ? Math.sin(Math.PI * into / FLAG_SECONDS) ** 2 : 0
+  out.breath = 0; out.spin = 0; out.rest = 0
+}
+
+const h1: Spot = { ...s0 }
+
+/**
+ * A hopper at room time `t`. `air` is the arc of a hop (0 on a perch), `upright` how far its
+ * back fin is raised. Its heading is planned, never read from the frame before.
+ */
+export function hopperPose(h: Hopper, sea: number, t: number, pose: SwimPose): SwimPose {
+  if (h.perches.length < 4) return pose
+  hopperSpot(h, sea, t, h1)
+  pose.x = h1.x; pose.y = h1.y; pose.z = h1.z
+  pose.hx = h1.hx; pose.hz = h1.hz
+  pose.yaw = Math.atan2(-pose.hz, pose.hx)
+  // Nose up as it leaves, down as it lands.
+  const k = Math.floor((t + h.lag) / h.every)
+  const w = (t + h.lag - k * h.every - (h.every - HOP_SECONDS)) / HOP_SECONDS
+  pose.pitch = h1.air > 0 ? 0.6 * Math.cos(Math.PI * w) : 0
+  pose.roll = 0
+  pose.speed = h1.air > 0 ? 1 : 0
+  pose.breath = 0; pose.air = h1.air; pose.spin = 0; pose.upright = h1.upright; pose.away = 0; pose.rest = 0; pose.afloat = 0; pose.mood = h1.mood
+  return pose
+}
+
+// ---------------------------------------------------------------------------------------
+// Rhythms shared by more than one animal
+
+/** 0 by day, 1 by night, easing through dusk (17 to 20 h) and dawn (5 to 8 h). `hour` is the sun's, 0 to 24. */
+export function nightShare(hour: number): number {
+  const h = hour - Math.floor(hour / 24) * 24
+  return h >= 12 ? smooth((h - 17) / 3) : 1 - smooth((h - 5) / 3)
+}
+
+/**
+ * A trip to the surface for a gulp of air, and the slow drift back down: 0 on the bed, 1 at
+ * the surface. One trip every `every` seconds on the animal's own offset: `up` seconds rising,
+ * a moment at the top, `down` seconds sinking. Pure in the seed and the clock.
+ */
+export function gulpAt(seed: number, t: number, every: number, up: number, down: number): { share: number; sinking: number } {
+  const lag = ((seed >>> 0) % 4096) / 4096 * every
+  const into = t + lag - Math.floor((t + lag) / every) * every
+  const top = 1.2
+  if (into < up) { gulp.share = smooth(into / up); gulp.sinking = 0 }
+  else if (into < up + top) { gulp.share = 1; gulp.sinking = 0 }
+  else if (into < up + top + down) { const w = (into - up - top) / down; gulp.share = 1 - smooth(w); gulp.sinking = Math.sin(Math.PI * w) }
+  else { gulp.share = 0; gulp.sinking = 0 }
+  return gulp
+}
+const gulp = { share: 0, sinking: 0 }

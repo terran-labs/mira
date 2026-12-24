@@ -17,8 +17,10 @@
 import type { TerrainData } from '../../terrain/generate'
 import { RECIPE_IDS } from '../../../../shared/recipes'
 import { whaleSharkWorldOf, type WhaleSharkSea } from '../../water/whaleSharks/world'
+import { clearSand, seaBedOf } from './bed'
 import {
-  planPod, planSchools, type PodOptions, type PodPlan, type SchoolOptions, type SchoolPlan, type SwimSea,
+  planDwellers, planPod, planSchools,
+  type DwellerOptions, type DwellerPlan, type PodOptions, type PodPlan, type SchoolOptions, type SchoolPlan, type SwimSea,
 } from '../swim/plan'
 
 /** terrain.look of the Tropic world (shared/recipes.ts calls it 'archipelago'). */
@@ -36,29 +38,55 @@ export const TURTLES = 4
  * Green sea turtles: slow glides and long dives. A real active dive runs about three minutes
  * and ends in a bout of several breaths; the dive is kept to two and a half minutes so a
  * player who waits sees one come up, and the bout is long enough for three lifts of the head.
- * At each stop it settles on the bed beside the reef for a while, as a resting turtle does,
- * and takes no breath until it lifts off again.
+ * At each stop it rests for a while and takes no breath until it moves off: on a clear shallow
+ * shelf where the stop has one, and asleep afloat at the surface where the lagoon gives it
+ * none, as green turtles do over deep water.
  */
+/** Deepest bed a turtle settles on, metres under the surface: it rests on a shelf, not in the deep. */
+export const REST_BED = 18
+
 export const TURTLE_ROUND: PodOptions = {
   stream: 10, members: 1, minDepth: 5, cruise: 0.9, mill: 0.32, stops: 3,
-  breathEvery: 150, breathFor: 10, cruiseDepth: 4.5, leaps: 0, spyHops: 0, restFor: 75,
+  breathEvery: 150, breathFor: 10, cruiseDepth: 4.5, leaps: 0, spyHops: 0, restFor: 110, stopDepth: REST_BED,
 }
 
 /** The three reef schools, in the modeller's species order (models/reefFish.ts). */
 export const REEF_SCHOOLS: readonly SchoolOptions[] = [
   // Yellow disc fish: a broad, unhurried school that grazes along the reef.
-  { stream: 0, schools: 3, fish: 36, minDepth: 5, above: 1.3, radius: 12, speed: 0.7, long: 2.4, wide: 1.8, tall: 0.9, prefer: ['reef', 'kelp'] },
+  { stream: 0, schools: 3, fish: 36, minDepth: 5, maxDepth: 15, above: 1.3, radius: 12, speed: 0.7, long: 2.4, wide: 1.8, tall: 0.9, prefer: ['reef', 'kelp'] },
   // Small blue-green fish: a dense cloud that hangs over one coral head and hardly leaves it.
-  { stream: 1, schools: 4, fish: 56, minDepth: 4, above: 0.8, radius: 6, speed: 0.45, long: 1.4, wide: 1.2, tall: 0.8, prefer: ['reef', 'sunken'] },
+  { stream: 1, schools: 4, fish: 56, minDepth: 4, maxDepth: 13, above: 0.8, radius: 6, speed: 0.45, long: 1.4, wide: 1.2, tall: 0.8, prefer: ['reef', 'sunken'] },
   // Tall white and yellow fish: a handful together, ranging further, as butterflyfish keep to pairs and small parties.
-  { stream: 2, schools: 5, fish: 8, minDepth: 5, above: 1.0, radius: 16, speed: 0.6, long: 1.2, wide: 0.7, tall: 0.5, prefer: ['sunken', 'cave', 'reef'] },
+  { stream: 2, schools: 5, fish: 8, minDepth: 5, maxDepth: 16, above: 1.0, radius: 16, speed: 0.6, long: 1.2, wide: 0.7, tall: 0.5, prefer: ['sunken', 'cave', 'reef'] },
 ]
+
+/**
+ * Day octopuses: a den beside a reef or a wreck, and a slow round of the bed from it. A real
+ * day octopus forages by day and keeps a den it returns to; the round is five minutes with
+ * most of it at home, so a den is usually occupied when a player finds it.
+ */
+export const OCTOPUS_DENS: DwellerOptions = {
+  stream: 20, count: 2, minDepth: 4, maxDepth: 14, range: 9, speed: 0.3, cycle: 300, apart: 60, prefer: ['reef', 'sunken', 'cave'],
+}
+/** Garden eel colonies: open sand, where a current brings them their food. Only the place is used. */
+export const EEL_FIELDS: DwellerOptions = {
+  stream: 21, count: 3, minDepth: 4, maxDepth: 12, range: 5, speed: 0.3, cycle: 600, apart: 45, prefer: [],
+}
+/** Pufferfish circles: open sand a little deeper. Only the place is used. */
+export const PUFFER_NESTS: DwellerOptions = {
+  stream: 22, count: 2, minDepth: 5, maxDepth: 16, range: 4, speed: 0.3, cycle: 600, apart: 70, prefer: [],
+}
 
 export interface TropicSeaPlan {
   sea: SwimSea
+  /** The same sea measured to the ground itself, for the animals that live on it. */
+  bed: SwimSea
   dolphins: PodPlan
   turtles: PodPlan[]
   schools: SchoolPlan[]
+  octopuses: DwellerPlan
+  eels: DwellerPlan
+  puffers: DwellerPlan
 }
 
 /** True for a world whose sea this cast belongs in. The sea itself is checked by the plan. */
@@ -69,15 +97,20 @@ export function isTropicSea(data: Pick<TerrainData, 'settings'>): boolean {
 /** Everything in the lagoon, planned. Every list is empty when the sea is not liquid salt water. */
 export function planTropicSea(data: TerrainData, s: WhaleSharkSea): TropicSeaPlan {
   const sea = whaleSharkWorldOf(data, s)
+  const floor = seaBedOf(data, sea)
   const turtles: PodPlan[] = []
   for (let i = 0; i < TURTLES; i++) {
-    const plan = planPod(sea, { ...TURTLE_ROUND, stream: TURTLE_ROUND.stream + i })
+    const plan = planPod(sea, { ...TURTLE_ROUND, stream: TURTLE_ROUND.stream + i }, (x, z) => floor.open(x, z) && floor.bed.oceanDepthAt(x, z) <= REST_BED)
     if (plan.members.length) turtles.push(plan)
   }
   return {
     sea,
+    bed: floor.bed,
     dolphins: planPod(sea, DOLPHIN_POD),
     turtles,
     schools: REEF_SCHOOLS.map(o => planSchools(sea, o)),
+    octopuses: planDwellers(floor.bed, OCTOPUS_DENS, clearSand(floor, 0.3)),
+    eels: planDwellers(floor.bed, EEL_FIELDS, clearSand(floor, 0.25)),
+    puffers: planDwellers(floor.bed, PUFFER_NESTS, clearSand(floor, 0.1)),
   }
 }

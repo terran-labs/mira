@@ -5,6 +5,9 @@ import { materials, randomStream } from '../../src/world/creatures/worldFauna/sc
 import {
   dolphinJoints, dolphinSkin, reefFishGeometry, REEF_FISH_LENGTH, turtleJoints, turtleSkin,
   octopusJoints, octopusSkin, gardenEelGeometry, pufferJoints, pufferSkin,
+  sandGrazerJoints, sandGrazerSkin, sandRayJoints, sandRaySkin, silverFishGeometry, SILVER_FISH_LENGTH,
+  mireWalkerJoints, mireWalkerSkin, mudHopperJoints, mudHopperSkin, fryGeometry,
+  shellDrifterJoints, shellDrifterSkin,
 } from '../../src/world/creatures/seaFauna/models'
 
 type Levels = (THREE.BufferGeometry | undefined)[]
@@ -44,15 +47,15 @@ function check(label: string, batch: Sample, joints: Parts, skin: Parts, names: 
   const totals = [0, 0, 0]
   const geometry = (id: string) => batch.partsByAnchor.get(skin[id])!
   for (const id in skin) {
-    const name = id === 'eyes' ? ('head' in joints ? 'head' : 'body') : id
+    const name = id === 'eyes' ? ('head' in joints ? 'head' : 'hood' in joints ? 'hood' : 'body') : id
     const parent = joints[name]
     expect(parent.name).toBe(name)
     expect(skin[id].parent).toBe(parent)
     geometry(id).forEach((g, i) => {
       if (!g && id === 'eyes' && i > 0) return
       totals[i] += inspect(g!)
-      if (id.endsWith('L')) {
-        const right = id.slice(0, -1) + 'R'
+      if (/L\d*$/.test(id)) {
+        const right = id.replace(/L(\d*)$/, 'R$1')
         const a = g!.attributes.position, b = geometry(right)[i]!.attributes.position
         expect(a.count).toBe(b.count)
         const points = Array.from({ length: b.count }, (_, n) =>
@@ -89,12 +92,14 @@ it.each([false, true])('binds all eight arms and changes only octopus colour (mo
   const names = ['head','mantle']
   for (let k = 0; k < 8; k++) {
     const a = 'arm' + k
-    names.push(a+'a', a+'b', a+'c')
+    const chain = ['a','b','c','d','e'].map(link => a+link)
+    names.push(...chain)
     const parts: Parts = joints
-    expect(parts[a+'b'].parent).toBe(parts[a+'a'])
-    expect(parts[a+'c'].parent).toBe(parts[a+'b'])
-    const reach = parts[a+'c'].localToWorld(new THREE.Vector3(.25,0,0))
-    expect(Math.hypot(reach.x, reach.z)).toBeCloseTo(.8, 5)
+    for (const [i,id] of chain.entries()) {
+      expect(parts[id].parent).toBe(i ? parts[chain[i-1]] : joints.head)
+    }
+    const reach = parts[a+'e'].localToWorld(new THREE.Vector3(.08,0,0))
+    expect(Math.hypot(reach.x, reach.z)).toBeCloseTo(.45, 5)
   }
   const limits = [10000,4500,1000]
   const calm = octopusSkin(ctx, joints, 0)
@@ -107,6 +112,19 @@ it.each([false, true])('binds all eight arms and changes only octopus colour (mo
   for (const id of names) {
     first(id).forEach((a, level) => {
       const b = second(id)[level]!
+      if (id.startsWith('arm')) {
+        // A flipped face disappears from a bent arm under back-face culling.
+        const { position,normal } = b.attributes
+        const idx = b.getIndex()!.array
+        const v = new THREE.Vector3(), u = new THREE.Vector3(), w = new THREE.Vector3()
+        for (let i = 0; i < idx.length; i += 3) {
+          v.fromBufferAttribute(position,idx[i])
+          u.fromBufferAttribute(position,idx[i+1]).sub(v)
+          w.fromBufferAttribute(position,idx[i+2]).sub(v)
+          v.fromBufferAttribute(normal,idx[i])
+          if (u.cross(w).dot(v) <= 0) throw Error('Inside-out surface on ' + id)
+        }
+      }
       for (const attr of ['position','normal','uv']) {
         expect(a!.attributes[attr].array).toEqual(b.attributes[attr].array)
       }
@@ -179,6 +197,77 @@ it('keeps every garden eel bend anchored at the burrow', () => {
     mesh.dispose()
   }
   console.info('Garden eel', totals)
+})
+
+it.each([false,true])('keeps the grazing lip on the head and the paddle on the tail (mobile %s)', mobile => {
+  const ctx = sample(mobile)
+  const j = sandGrazerJoints(new THREE.Group(), .55)
+  expect(j.lip.parent).toBe(j.head)
+  expect(j.fluke.parent).toBe(j.tail2)
+  check('Sand grazer',ctx.batch,j,sandGrazerSkin(ctx,j),
+    ['chest','head','lip','tail1','tail2','fluke','flipperL','flipperR'],[9000,4000,1200])
+  ctx.palette.dispose()
+})
+
+it.each([false,true])('carries both outer ray panels with their inner hinges (mobile %s)', mobile => {
+  const ctx = sample(mobile)
+  const j = sandRayJoints(new THREE.Group())
+  expect(j.wingL2.parent).toBe(j.wingL1)
+  expect(j.wingR2.parent).toBe(j.wingR1)
+  check('Sand ray',ctx.batch,j,sandRaySkin(ctx,j),
+    ['body','wingL1','wingL2','wingR1','wingR2','tail1','tail2'],[8000,3500,900])
+  ctx.palette.dispose()
+})
+
+function schoolMesh(mesh: THREE.BufferGeometry, length: number, budget: number) {
+  const n = inspect(mesh)
+  expect(n).toBeLessThanOrEqual(budget)
+  const {position,uv} = mesh.attributes
+  const u = []
+  for (let i=0;i<position.count;i++) {
+    u.push(uv.getX(i))
+    expect(uv.getX(i)).toBeCloseTo(.5-position.getX(i)/length,6)
+  }
+  expect(Math.min(...u)).toBe(0)
+  expect(Math.max(...u)).toBe(1)
+  mesh.dispose()
+  return n
+}
+
+it('keeps the silver school bend continuous through the fork', () => {
+  const totals = ([0,1,2] as const).map(i => schoolMesh(silverFishGeometry(i),SILVER_FISH_LENGTH,[300,120,40][i]))
+  console.info('Silver fish',totals)
+})
+
+it.each([false,true])('binds the mire walker plumes to the head (mobile %s)',mobile => {
+  const ctx = sample(mobile)
+  const j = mireWalkerJoints(new THREE.Group())
+  expect(j.gillsL.parent).toBe(j.head)
+  expect(j.gillsR.parent).toBe(j.head)
+  check('Mire walker',ctx.batch,j,mireWalkerSkin(ctx,j),
+    ['body','head','tail1','tail2','legFL','legFR','legHL','legHR','gillsL','gillsR'],[6000,1500,400])
+  ctx.palette.dispose()
+})
+
+it.each([false,true])('keeps the hopper eyes and walking fins attached (mobile %s)',mobile => {
+  const ctx = sample(mobile)
+  const j = mudHopperJoints(new THREE.Group())
+  check('Mud hopper',ctx.batch,j,mudHopperSkin(ctx,j),
+    ['body','head','finBack','tail','finL','finR'],[3000,900,300])
+  ctx.palette.dispose()
+})
+
+it('can bend the fry without a separate lighting mesh', () => {
+  const totals = ([0,1] as const).map(i => schoolMesh(fryGeometry(i),.03,[24,8][i]))
+  console.info('Fry',totals)
+})
+
+it.each([false,true])('keeps the drifter feelers with the retracting hood (mobile %s)',mobile => {
+  const ctx = sample(mobile)
+  const j = shellDrifterJoints(new THREE.Group())
+  expect(j.tentacles.parent).toBe(j.hood)
+  check('Shell drifter',ctx.batch,j,shellDrifterSkin(ctx,j),['shell','hood','tentacles'],[5000,1400,400])
+  ctx.palette.dispose()
 })
 
 it.each([false, true])('keeps the turtle skinned, smooth and within budget (mobile %s)', mobile => {

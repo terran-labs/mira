@@ -1,8 +1,12 @@
-import type * as THREE from 'three/webgpu'
+import * as THREE from 'three/webgpu'
 import { Sculpt, color, joint, mix, sides, smooth, type Coat, type Paint } from '../../worldFauna/sculpt'
 
-type Arm = `arm${0|1|2|3|4|5|6|7}${'a'|'b'|'c'}`
-const arm = (k: number, part: 'a'|'b'|'c') => `arm${k}${part}` as Arm
+const links = ['a','b','c','d','e'] as const
+const reach = .08
+const radii = [.044,.034,.027,.021,.015,.009]
+type Link = typeof links[number]
+type Arm = `arm${0|1|2|3|4|5|6|7}${Link}`
+const arm = (k: number, part: Link) => `arm${k}${part}` as Arm
 
 export function octopusJoints(root: THREE.Group, scale = 1) {
   root.scale.setScalar(scale)
@@ -14,8 +18,11 @@ export function octopusJoints(root: THREE.Group, scale = 1) {
     const a = joint(head, arm(k,'a'), .05 * Math.cos(theta), -.03, .05 * Math.sin(theta))
     a.rotation.y = -theta
     arms[arm(k,'a')] = a
-    arms[arm(k,'b')] = joint(a, arm(k,'b'), .25)
-    arms[arm(k,'c')] = joint(arms[arm(k,'b')], arm(k,'c'), .25)
+    let previous = a
+    for (const link of links.slice(1)) {
+      previous = joint(previous, arm(k,link), reach)
+      arms[arm(k,link)] = previous
+    }
   }
   return { head, mantle, ...arms }
 }
@@ -26,29 +33,85 @@ export type OctopusSkin = ReturnType<typeof octopusSkin>
 const rust = color(0xb64c27), cream = color(0xffdeb3), sand = color(0xe6b77e)
 const red = color(0x7c2924), chocolate = color(0x49232b), iris = color(0xffbb4c), pupil = color(0x180e22)
 
+type Skin = (x: number, y: number, z: number, top: number) => THREE.Color
+
+// A smooth tapered sleeve, with a hemisphere centred on each pivot. The
+// angular seam uses the same vertices. Analytic radial normals keep a crease
+// from appearing where the sleeve meets a cap or a neighbouring bone.
+function sleeve(n: number, k: number, level: number, mobile: boolean, paint: Skin) {
+  const count = [mobile ? 10 : 12, 8, 4][level]
+  const steps = [4, 2, 1][level]
+  const r = radii[n], end = radii[n+1]
+  const positions: number[] = [], normals: number[] = [], colors: number[] = [], indices: number[] = []
+  const last = n === links.length-1
+  const d = last ? reach-end : reach
+  const angle = (k+.5)*Math.PI/4
+  const cos = Math.cos(angle), sin = Math.sin(angle)
+  function point(x: number, y: number, z: number, nx: number, ny: number, nz: number, cup: number) {
+    const along = .05 + n*reach + x
+    const shade = paint(along*cos-z*sin, y-.03, along*sin+z*cos, ny)
+    shade.lerp(cream, cup)
+    positions.push(x,y,z)
+    normals.push(nx,ny,nz)
+    shade.multiplyScalar(1.34).toArray(colors,colors.length)
+  }
+  function ring(x: number, radius: number, slope: number, suction: number) {
+    const first = positions.length/3
+    const inv = 1/Math.hypot(slope,1)
+    for (let i=0;i<count;i++) {
+      const a = 2*Math.PI*i/count
+      const y = Math.cos(a), z = Math.sin(a)
+      const cup = y < -.52 && y > -.97 ? suction : 0
+      point(x,radius*y,radius*z,slope*inv,y*inv,z*inv,cup)
+      const u = first+i, v = first+(i+1)%count
+      if (first === 1) indices.push(0,v,u)
+      else indices.push(u-count,v-count,v,u-count,v,u)
+    }
+  }
+  point(-r,0,0,-1,0,0,0)
+  if (level < 2) ring(-r*Math.SQRT1_2,r*Math.SQRT1_2,-1,0)
+  for (let i=0;i<=steps;i++) {
+    const t = i/steps
+    ring(d*t,r+(end-r)*t,(r-end)/d,i%2 ? .92 : .07)
+  }
+  if (level < 2) ring(d+end*Math.SQRT1_2,end*Math.SQRT1_2,1,0)
+  const tip = positions.length/3
+  point(d+end,0,0,1,0,0,0)
+  for (let i=0;i<count;i++) indices.push(tip,tip-count+i,tip-count+(i+1)%count)
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3))
+  g.setAttribute('normal',new THREE.Float32BufferAttribute(normals,3))
+  g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3))
+  // A constant sample avoids stretching the shared hair map along the arms.
+  g.setAttribute('uv',new THREE.BufferAttribute(new Float32Array((tip+1)*2),2))
+  g.setIndex(indices)
+  return g
+}
+
 export function octopusSkin(ctx: Coat, j: OctopusJoints, coat: 0 | 1) {
   const head = new Sculpt(ctx, j.head, 'Octopus hood')
   const mantle = new Sculpt(ctx, j.mantle, 'Mantle')
-  const skin = { grain: .09, rings: 20, steps: 3 }
+  const skin = { grain: .63, rings: 20, steps: 3 }
   // Sample the same chromatophore field on each coat. No randomness or
   // coat-dependent geometry, so a pose can interpolate the colours in place.
   function spots(x: number, y: number, z: number, top: number) {
-    const pattern = Math.cos(83*x + Math.sin(121*z)) * Math.sin(127*y + 65*z) + .32 * Math.sin(263*z + 91*x)
-    const base = coat ? mix(sand, chocolate, smooth(pattern, .12, .58))
-      : mix(mix(red, rust, .6 + .4 * Math.cos(52*z + 42*x)), cream, smooth(pattern, .49, 1))
-    return mix(base, cream, .84 * smooth(-top, .42, .98))
+    const ripple = Math.sin(31*x+9*z) * Math.cos(37*z-12*y)
+    const pattern = ripple + .28*Math.cos(57*y+53*x+17*z)
+    const base = coat ? mix(sand, chocolate, .61*smooth(pattern,-.12,1.16))
+      : mix(mix(red,rust,.7+.23*ripple),cream,.29*smooth(pattern,.11,1.18))
+    return mix(base,cream,.48*smooth(-top,.23,.99))
   }
   const hood: Paint = (p, top) => {
     const bar = 1 - smooth(Math.abs(p.y - .034 - .14 * p.x), .011, .026)
     return mix(spots(p.x,p.y,p.z,top), chocolate, coat * bar)
   }
   mantle.loft([
-    [-.22,.048,0,.009],[-.208,.048,0,.044,.042],[-.17,.046,0,.081,.078],[-.105,.039,0,.093,.092],
-    [-.055,.023,0,.084,.083],[-.015,.009,0,.072,.068],[.017,0,0,.059,.059],[.042,-.003,0,.012],
+    [-.22,.059,0,.009],[-.207,.059,0,.052,.052],[-.169,.057,0,.092,.093],[-.11,.05,0,.111,.108],
+    [-.055,.033,0,.102,.099],[-.015,.014,0,.079,.08],[.017,0,0,.059,.059],[.042,-.003,0,.012],
   ], (p, top) => spots(p.x-.03,p.y+.03,p.z,top), { ...skin, rings: 24 })
   head.loft([
     [-.09,.018,0,.019],[-.059,.008,0,.06,.068],[-.01,0,0,.068,.088],
-    [.043,-.002,0,.066,.089],[.077,-.016,0,.045,.07],[.098,-.027,0,.009,.028],
+    [.038,-.002,0,.075,.095],[.079,-.012,0,.055,.073],[.099,-.019,0,.015,.031],
   ], hood, skin)
   head.loft([
     [-.05,-.016,.057,.023],[-.009,-.024,.078,.018],[.024,-.031,.087,.011],[.036,-.033,.09,.014],
@@ -64,32 +127,15 @@ export function octopusSkin(ctx: Coat, j: OctopusJoints, coat: 0 | 1) {
   }
 
   const arms = {} as Record<Arm, THREE.Object3D>
-  const radii = [.036,.022,.012,.0015]
   for (let k = 0; k < 8; k++) {
-    for (const [n, letter] of (['a','b','c'] as const).entries()) {
-      const key = arm(k, letter)
-      const part = new Sculpt(ctx, j[key], 'Sucker arm ' + key)
-      const r = radii[n], tip = radii[n+1]
-      // Round ends meet at the pivot even when a tip folds under the arm.
-      part.loft([
-        [-r,0,0,.001],[-.7*r,0,0,.714*r],[0,0,0,r],[.125,0,0,(r+tip)/2],
-        [.25,0,0,tip],[.25+.7*tip,0,0,.714*tip],[.25+tip,0,0,.0004],
-      ], (p) => {
-        const x = n*.25 + p.x
-        const h = p.y / Math.max(.0001, Math.hypot(p.y,p.z))
-        const skin = spots(x,p.y,p.z + k*.04,h)
-        return h < -.55 && h > -.99 ? mix(skin, cream, .65 + .35 * Math.cos(25*x)) : skin
-      }, { rings: 8, steps: 1, grain: .08, axis: [0,1,1] })
-      // Sub-3.5 mm cups are omitted by Sculpt beyond the near level.
-      for (let i = 0; i < 3; i++) {
-        const t = (i+.5)/3, x = .25*t, w = r + (tip-r)*t
-        const d = Math.min(.0034, w*.32)
-        for (const s of sides) {
-          const y = -.86*w, z = s*.41*w
-          part.loft([[x-2*d,y,z,.0002],[x,y,z,d],[x+2*d,y,z,.0002]], cream, { rings: 5, steps: 1, grain: .08 })
-        }
-      }
-      arms[key] = part.finish()
+    for (const [n,link] of links.entries()) {
+      const key = arm(k,link)
+      const near = sleeve(n,k,0,ctx.mobile,spots)
+      const anchor = ctx.batch ? new THREE.Object3D() : new THREE.Mesh(near,ctx.palette.fur)
+      anchor.name = 'Sucker arm ' + key
+      j[key].add(anchor)
+      ctx.batch?.add(anchor,false,[near,sleeve(n,k,1,ctx.mobile,spots),sleeve(n,k,2,ctx.mobile,spots)])
+      arms[key] = anchor
     }
   }
   return { head: head.finish(), mantle: mantle.finish(), ...arms, ...(eyes && { eyes: eyes.finish() }) }

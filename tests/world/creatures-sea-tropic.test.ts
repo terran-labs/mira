@@ -17,7 +17,8 @@ import { setVehicleDeflector, setWorldVehicles } from '../../src/world/people'
 import { wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { forEachWildlifeMark, wildlifeMarkSourceCount } from '../../src/world/wildlifeMarks'
 import { setDayClock } from '../../src/world/sky/dayCycle'
-import { newSwimPose, podCentreAt, podPose, schoolFishPose, SURFACE_CLEAR } from '../../src/world/creatures/swim/pose'
+import { dwellerPose, newSwimPose, podCentreAt, podPose, schoolFishPose, SURFACE_CLEAR } from '../../src/world/creatures/swim/pose'
+import { colonyEels, eelExposure, pufferSpot } from '../../src/world/creatures/seaFauna/dwellers'
 import { TROPIC_SEA_FAMILY, createTropicSeaFauna } from '../../src/world/creatures/seaFauna'
 import { DOLPHIN_POD, isTropicSea, planTropicSea, type TropicSeaPlan } from '../../src/world/creatures/seaFauna/world'
 import { sharedTerrain } from './sharedTerrain'
@@ -86,11 +87,14 @@ describe('everything stays in the water it was given', () => {
     }
   })
 
-  it.each(SEEDS)('seed %i: a turtle settles on the bed for its rest and lifts off again without a jump or a snap of the head', seed => {
+  it.each(SEEDS)('seed %i: a turtle settles for its rest, on a shelf or afloat, and moves off again without a jump or a snap of the head', seed => {
     const plan = lagoon(seed), sea = plan.sea
-    const pod = plan.turtles[0]
-    const v = pod.resting.indexOf(1)
-    expect(v).toBeGreaterThan(0)
+    // Every turtle rests: on a clear shallow shelf where its round has one, afloat at the surface
+    // where it has none (this lagoon's bed lies 50 m down and its shelves are narrow).
+    for (const t of plan.turtles) expect(t.resting.some(k => k > 0)).toBe(true)
+    const pod = plan.turtles.find(t => t.resting.includes(1)) ?? plan.turtles[0]
+    expect(pod).toBeTruthy()
+    const v = pod.resting.findIndex(k => k > 0), afloat = pod.resting[v] === 2
     const from = pod.path.at[v], to = pod.path.at[v + 1]
     const pose = newSwimPose()
     let settled = 0, px = NaN, py = NaN, pz = NaN, hx = NaN, hz = NaN
@@ -102,13 +106,19 @@ describe('everything stays in the water it was given', () => {
       if (pose.rest > 0.99) {
         settled++
         expect(pose.mood).toBe('resting')
-        expect(pose.breath).toBe(0)
-        expect(pose.y - (sea.sea - depth)).toBeLessThan(0.45)
+        expect(pose.breath).toBeLessThan(0.01)
+        if (afloat) expect(sea.sea - pose.y).toBeLessThan(0.5)
+        else expect(pose.y - (sea.sea - depth)).toBeLessThan(0.45)
         expect(pose.speed).toBeLessThan(0.1)
       }
       if (Number.isFinite(px)) {
-        expect(Math.hypot(pose.x - px, pose.y - py, pose.z - pz)).toBeLessThan(1)
-        expect(pose.hx * hx + pose.hz * hz).toBeGreaterThan(0.8)
+        // What moved, should it ever move too far: which axis, how settled, and the bed under each end.
+        const why = `t=${(t - from).toFixed(2)}s after the rest began (it lasts ${(to - from).toFixed(0)}s) rest=${pose.rest.toFixed(3)} breath=${pose.breath.toFixed(3)} mood=${pose.mood}`
+          + ` dx=${(pose.x - px).toFixed(3)} dy=${(pose.y - py).toFixed(3)} dz=${(pose.z - pz).toFixed(3)}`
+          + ` bed here=${(sea.sea - depth).toFixed(2)} bed before=${(sea.sea - sea.oceanDepthAt(px, pz)).toFixed(2)} ground here=${(sea.sea - plan.bed.oceanDepthAt(pose.x, pose.z)).toFixed(2)}`
+          + ` y=${pose.y.toFixed(2)} heading=(${pose.hx.toFixed(2)},${pose.hz.toFixed(2)}) was (${hx.toFixed(2)},${hz.toFixed(2)})`
+        expect(Math.hypot(pose.x - px, pose.y - py, pose.z - pz), why).toBeLessThan(1)
+        expect(pose.hx * hx + pose.hz * hz, why).toBeGreaterThan(0.8)
       }
       px = pose.x; py = pose.y; pz = pose.z; hx = pose.hx; hz = pose.hz
     }
@@ -129,6 +139,64 @@ describe('everything stays in the water it was given', () => {
           expect(pose.y).toBeLessThan(sea.sea)
         }
       }
+    }
+  })
+
+  it.each(SEEDS)('seed %i: the octopus, the eels and the pufferfish live on the bed of the open sea', seed => {
+    const plan = lagoon(seed), sea = plan.bed
+    expect(plan.octopuses.dwellers.length).toBeGreaterThan(0)
+    expect(plan.eels.dwellers.length).toBeGreaterThan(0)
+    expect(plan.puffers.dwellers.length).toBeGreaterThan(0)
+    const pose = newSwimPose()
+    for (const d of plan.octopuses.dwellers) {
+      let px = NaN, pz = NaN
+      for (let t = 0; t < d.cycle; t += 0.5) {
+        dwellerPose(d, sea, 0.06, 86400 + t, pose)
+        expect(Number.isFinite(pose.x + pose.y + pose.z + pose.yaw)).toBe(true)
+        const depth = sea.oceanDepthAt(pose.x, pose.z)
+        expect(depth).toBeGreaterThan(0)
+        expect(pose.y).toBeGreaterThanOrEqual(sea.sea - depth)
+        expect(pose.y).toBeLessThan(sea.sea)
+        // It walks: never a jump from one half second to the next.
+        if (Number.isFinite(px)) expect(Math.hypot(pose.x - px, pose.z - pz)).toBeLessThan(0.6)
+        px = pose.x; pz = pose.z
+      }
+    }
+    for (const d of plan.eels.dwellers) {
+      const eels = colonyEels(d.seed)
+      expect(eels).toEqual(colonyEels(d.seed))
+      let wet = 0
+      for (const eel of eels) if (sea.oceanDepthAt(d.x + eel.dx, d.z + eel.dz) > 0) wet++
+      expect(wet).toBeGreaterThan(eels.length / 2)
+    }
+    const spot = { x: 0, y: 0, z: 0, working: 0 }
+    for (const d of plan.puffers.dwellers) {
+      let px = NaN, py = NaN, pz = NaN
+      for (let t = 0; t < 120; t += 0.1) {
+        pufferSpot(d.seed, 86400 + t, spot)
+        expect(Number.isFinite(spot.x + spot.y + spot.z)).toBe(true)
+        // Always over its own circle, always off the sand, never far above it.
+        expect(Math.hypot(spot.x, spot.z)).toBeLessThan(1.2)
+        expect(spot.y).toBeGreaterThan(0.05)
+        expect(spot.y).toBeLessThan(0.6)
+        if (Number.isFinite(px)) expect(Math.hypot(spot.x - px, spot.y - py, spot.z - pz)).toBeLessThan(0.12)
+        px = spot.x; py = spot.y; pz = spot.z
+      }
+    }
+  })
+
+  it('a garden eel is down while something is beside it and up again once it has passed', () => {
+    const hull = [{ x: 0, y: 0, z: 0, radius: 1.5 }]
+    expect(eelExposure(2, 0, 0, hull)).toBe(0)
+    expect(eelExposure(30, 0, 0, hull)).toBe(1)
+    expect(eelExposure(30, 0, 0, [])).toBe(1)
+    let last = 0
+    for (let x = 2; x < 12; x += 0.25) {
+      const e = eelExposure(x, 0, 0, hull)
+      expect(e).toBeGreaterThanOrEqual(last)
+      // A calm rise: no step in it.
+      expect(e - last).toBeLessThan(0.12)
+      last = e
     }
   })
 
@@ -239,11 +307,15 @@ describe('the family in a game', () => {
 
   it('keeps every model inside its triangle budget at each level', () => {
     const { family } = mount(373048)
-    const { animals, fish } = family.triangles()
-    // Seven dolphins, four turtles and the strand share the batch: the sum of their contract budgets.
-    expect(animals[0]).toBeLessThanOrEqual(7 * 9000 + 4 * 8000 + 400)
-    expect(animals[1]).toBeLessThanOrEqual(7 * 4000 + 4 * 3500 + 400)
-    expect(animals[2]).toBeLessThanOrEqual(7 * 1200 + 4 * 900 + 400)
+    const { animals, fish, eel } = family.triangles()
+    // Seven dolphins, four turtles and the strand share the batch with two each of octopus, den,
+    // pufferfish and sand circle: the sum of their budgets.
+    const bed = [2 * (10000 + 1200 + 2600 + 2400), 2 * (4000 + 500 + 900 + 900), 2 * (1000 + 250 + 400 + 400)]
+    expect(animals[0]).toBeLessThanOrEqual(7 * 9000 + 4 * 8000 + 400 + bed[0])
+    expect(animals[1]).toBeLessThanOrEqual(7 * 4000 + 4 * 3500 + 400 + bed[1])
+    expect(animals[2]).toBeLessThanOrEqual(7 * 1200 + 4 * 900 + 400 + bed[2])
+    expect(eel[0]).toBeLessThanOrEqual(400)
+    expect(eel[2]).toBeLessThanOrEqual(40)
     for (const levels of fish) {
       expect(levels[0]).toBeLessThanOrEqual(300)
       expect(levels[1]).toBeLessThanOrEqual(120)

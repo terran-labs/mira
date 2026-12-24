@@ -45,6 +45,7 @@ import { Sculpt, color, materials, mix, randomStream, type Coat } from '../world
 import { REEF_FISH_LENGTH, dolphinJoints, dolphinSkin, reefFishGeometry, turtleJoints, turtleSkin, type DolphinJoints, type TurtleJoints } from './models'
 import { STRAND_HOLD, poseDolphin, poseTurtle } from './rigs'
 import { ReefSchools, createReefFishMaterial, type ReefFishModel } from './schools'
+import { ReefDwellers } from './dwellers'
 import { DOLPHIN_POD, TURTLES, isTropicSea, planTropicSea, type TropicSeaPlan } from './world'
 
 /** What the cast list hands a family (the Alpine family's context has the same fields). */
@@ -59,7 +60,7 @@ export interface SeaFaunaHandle {
   /** The lagoon's plan as it stands, for tools, the lab and tests. */
   plan(): TropicSeaPlan
   /** Triangles in the skinned animals at the near, middle and far levels, and per fish per level. */
-  triangles(): { animals: readonly number[]; fish: number[][] }
+  triangles(): { animals: readonly number[]; fish: number[][]; eel: number[] }
 }
 
 /** Distances (metres, before fauna.range) a dolphin is drawn near, middle, and at all. */
@@ -159,7 +160,10 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
     [-0.44, -0.1, 0.02, 0.022], [-0.6, -0.12, -0.01, 0.014], [-0.72, -0.13, 0.005, 0.005],
   ], (_p, _top, _side, along) => mix(SEAWEED, SEAWEED_TIP, along), 6, 2)
   ribbon.finish()
+  // The animals of the bed are sculpted into the same batch, so they share its two pipelines.
+  const dwellers = new ReefDwellers(group, coat, mobile)
   batch.build(group, palette.fur, palette.polished, !mobile)
+  dwellers.built()
 
   const fishMaterial = createReefFishMaterial(mobile)
   const models: ReefFishModel[] = ([0, 1, 2] as const).map(s => ({
@@ -209,6 +213,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
     if (disposed) return
     yield* batch.warmMeshes(camera)
     yield* schools.meshes
+    yield* dwellers.meshes
     const field = fieldPool[0]
     if (field) { field.prepareForWarm(camera); fieldWarming = true; yield field.mesh }
   }
@@ -218,6 +223,17 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
   const visit = new Visit(data.seed ^ 0x2863)
   const centre = { x: 0, z: 0 }
   const bodies: SwimBody[] = []
+  const passing: SwimBody[] = []
+  const company: WorldPerson[] = []
+  const passers: SwimBody[] = []
+  let passerCount = 0
+  /** A pooled body for this frame's list, so the list costs no allocation in play. */
+  const passer = (x: number, y: number, z: number, radius: number): SwimBody => {
+    const b = passers[passerCount] ?? (passers[passerCount] = { x: 0, y: 0, z: 0, radius: 0 })
+    passerCount++
+    b.x = x; b.y = y; b.z = z; b.radius = radius
+    return b
+  }
   const view = { x: 0, y: 0, z: 0, size: data.size, reach: 1 }
   const eye = new THREE.Vector3()
   let shown = Number.NaN
@@ -228,6 +244,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
     for (const turtle of turtles) { turtle.root.visible = false; releaseField(turtle) }
     strand.visible = false
     schools.update(0, { ...view, reach: 0 }, bodies)
+    dwellers.hide()
     batch.sync()
   }
 
@@ -282,6 +299,8 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
         // The image nearest the camera across the world's seam.
         d.x = pose.x + Math.round((eye.x - pose.x) / size) * size
         d.z = pose.z + Math.round((eye.z - pose.z) / size) * size
+        // Placed even when out of range, so anything that follows it (a camera, a mark) can find it.
+        d.root.position.set(d.x, pose.y, d.z); d.root.rotation.y = pose.yaw
         const dx = d.x - eye.x, dy = pose.y - eye.y, dz = d.z - eye.z
         const d2 = dx * dx + dy * dy + dz * dz
         d.root.visible = d2 < (DOLPHIN_FAR * reach) ** 2
@@ -319,6 +338,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
       turtle.visit.apply(pose, sea, shown, TURTLE_HALF)
       turtle.x = pose.x + Math.round((eye.x - pose.x) / size) * size
       turtle.z = pose.z + Math.round((eye.z - pose.z) / size) * size
+      turtle.root.position.set(turtle.x, pose.y, turtle.z); turtle.root.rotation.y = pose.yaw
       const dx = turtle.x - eye.x, dy = pose.y - eye.y, dz = turtle.z - eye.z
       const d2 = dx * dx + dy * dy + dz * dz
       turtle.root.visible = d2 < (TURTLE_FAR * reach) ** 2
@@ -328,6 +348,15 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
       poseTurtle(turtle.root, turtle.joints, pose, member, shown, turtle.x, turtle.z, { glance: 0.5 * turtle.visit.weight })
     }
     schools.update(shown, view, bodies)
+    // The eels dip for anything large that passes: hulls, and the pod and the turtles too.
+    passing.length = 0; passerCount = 0
+    for (const b of bodies) passing.push(b)
+    for (const d of dolphins) if (d.root.visible) passing.push(passer(d.x, d.pose.y, d.z, 0.4))
+    for (const turtle of turtles) if (turtle.root.visible) passing.push(passer(turtle.x, turtle.pose.y, turtle.z, 0.45))
+    company.length = 0
+    for (const person of people) company.push(person)
+    for (const v of vehicles) company.push(v)
+    dwellers.update(shown, dt, p, view, passing, company)
     batch.sync()
   }
 
@@ -340,6 +369,10 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
     for (const turtle of turtles) {
       if (turtle.root.visible) visitAnimal(turtle.x, turtle.pose.y, turtle.z, TURTLE_HALF, 3.4, 'green-turtles', 'a green sea turtle', true)
     }
+    dwellers.each((x, y, z, radius, kind) => {
+      if (kind === 'octopus') visitAnimal(x, y, z, radius, 2.4, 'day-octopus', 'a day octopus', true)
+      else visitAnimal(x, y, z, radius, 2, 'pufferfish', 'a pufferfish at its sand circle', true)
+    })
   })
 
   // The pod on the minimap: one mark a dolphin, grouped, so the map draws a pod as one icon.
@@ -365,7 +398,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
   const handle: SeaFaunaHandle = {
     update,
     plan: current,
-    triangles: () => ({ animals: batch.triangles, fish: schools.triangles() }),
+    triangles: () => ({ animals: batch.triangles, fish: schools.triangles(), eel: dwellers.eelTriangles() }),
     dispose(): void {
       if (active === handle) active = null
       disposed = true
@@ -376,6 +409,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
       for (const field of fieldPool) field.dispose()
       fieldPool.length = 0
       schools.dispose()
+      dwellers.dispose()
       for (const model of models) for (const g of model.levels) g.dispose()
       fishMaterial.dispose()
       batch.dispose()
