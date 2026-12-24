@@ -3,6 +3,10 @@
  *
  *   on Nexus: add capture <commit> <name> -- 'node tools/glow-worm-shots.mjs - "$NEXUS_OUT"'  (its server is $NEXUS_URL)
  *   elsewhere: node tools/glow-worm-shots.mjs <built checkout> <out dir> [--world=archipelago.8526] [--looks=1,2,3] [--sizes=desktop,phone] [--mirror=0]
+ *                                              [--also=1/gain=12,3/silk=0.9/silkFar=16]
+ *
+ * --also films a look again with some of its numbers changed, as look1b, look3c and so on (wide, close and
+ * mouth), so one run in a long queue can answer several questions. Development server only.
  *
  * One cave, one set of poses, every look: so the frames differ only in the look. The cave is the
  * one whose colony has the most lights, and every place the camera stands comes from the game's
@@ -19,6 +23,11 @@
  * Look 0 is the same cave with no glow worms, to tell what is theirs from what is the cave's.
  * For the lamps-off frames the buggy waits outside, behind the mouth camera, so its arrival light
  * is not in a dark cave. The interface is hidden.
+ *
+ * The film camera glides from pose to pose, and a colony takes a passing camera for a passing engine,
+ * as it should in play. So once the camera is at rest the colony is put back to undisturbed, which
+ * it would come to by itself in about a minute of quiet. Not for the lamps frames: those are filmed
+ * as the roof answered. The disturbance and the exposure at every frame are in the report.
  *
  * A phone frame is a phone page: a phone's user agent, and the take fails unless the game runs its
  * mobile profile: asked of src/core/quality.ts on a development server, and read from the mobile
@@ -40,7 +49,13 @@ const mirror = flag('mirror', '')
 const HOUR = 23.7
 const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
 /** gfx.glowWormShare at Medium on a phone: the mobile row (src/core/quality.ts). The desktop row holds 0.6. */
-const MOBILE_SHARE_AT_MEDIUM = 0.3
+const MOBILE_SHARE_AT_MEDIUM = 0.45
+/** The looks filmed: the plain ones, then each of --also as its look number, a letter, and what it changes. */
+const films = looks.map((look) => ({ look, tag: String(look), change: null }))
+flag('also', '').split(',').filter(Boolean).forEach((entry, i) => {
+  const [look, ...sets] = entry.split('/')
+  films.push({ look: Number(look), tag: `${look}${'bcdefghijk'[i]}`, change: Object.fromEntries(sets.map((s) => { const [k, v] = s.split('='); return [k, Number(v)] })) })
+})
 await mkdir(out, { recursive: true })
 setTimeout(() => { console.log('glow-worm-shots: deadline reached, giving up'); process.exit(2) }, 40 * 60 * 1000).unref()
 
@@ -59,19 +74,25 @@ let failed = false
 /** Name the step the page is in, so a build in play is recorded against it. */
 const stage = (page, name) => page.evaluate((name) => { window.__stage = name }, name)
 
-async function pose(page, errors, camera, target, buggy, heading) {
+/** The colony as it is after a minute of quiet (see the top). */
+const quiet = (page) => page.evaluate(() => { window.mira.terrain.glowWorms.level = 0 })
+/** What the colony was answering to when a frame was taken. */
+const state = (page) => page.evaluate(() => { const s = window.mira; return { disturbance: +s.terrain.glowWorms.level.toFixed(3), exposure: +s.game.renderer.toneMappingExposure.toFixed(3) } })
+
+/** `scouting`: only the place over the ground matters, since the game holds a film camera above a hill's top. */
+async function pose(page, errors, camera, target, buggy, heading, scouting = false) {
   await page.evaluate(({ camera, target, buggy, heading }) => {
     const s = window.mira, V = s.game.camera.position.constructor, i = s.game.input.external
     i.z = 0; i.x = 0; i.brakes = true
     if (buggy) s.player.teleport(new V(buggy[0], buggy[1] + 0.6, buggy[2]), heading)
     s.camera.setCinematicPose(new V(...camera), new V(...target), 60)
   }, { camera, target, buggy, heading })
-  await page.waitForFunction((camera) => {
+  await page.waitForFunction(({ camera, scouting }) => {
     // The world wraps: a place past its edge is reached at the same place one world over.
     const c = window.mira.game.camera.position, size = window.mira.terrain.glowWorms.sites()[0].world
     const off = (d) => size > 0 ? d - Math.round(d / size) * size : d
-    return Math.hypot(off(c.x - camera[0]), c.y - camera[1], off(c.z - camera[2])) < 0.2
-  }, camera, { timeout: 60000 }).catch(async () => {
+    return Math.hypot(off(c.x - camera[0]), scouting ? 0 : c.y - camera[1], off(c.z - camera[2])) < 0.2
+  }, { camera, scouting }, { timeout: 60000 }).catch(async () => {
     const at = await page.evaluate(() => { const m = window.mira, p = m.game.camera.position, b = m.player?.vehicle?.body?.translation?.(); return { camera: [p.x, p.y, p.z], vehicle: b && [b.x, b.y, b.z], wrap: m.terrain.wrapSize } }).catch(() => null)
     errors.push(`camera did not reach ${camera.map((v) => v.toFixed(1))}: ${JSON.stringify(at)}`)
   })
@@ -132,14 +153,14 @@ try {
       await page.evaluate(() => window.mira.params.set('caves.glowWorms', 0))
       await stage(page, 'before glow worms')
       await ticks(page, 300)
-      for (const site of sites) await pose(page, errors, stand(site, site.back, 1.7), stand(site, site.mid, site.height * 0.6), site.park, Math.atan2(-site.dir[0], -site.dir[1]))
+      for (const site of sites) await pose(page, errors, stand(site, site.back, 1.7), stand(site, site.mid, site.height * 0.6), site.park, Math.atan2(-site.dir[0], -site.dir[1]), true)
       await stage(page, 'glow worms')
       await page.evaluate((look) => window.mira.params.set('caves.glowWorms', look), firstLook)
       // Visit each host so its colony is planned and built, and film the one with the most lights.
       let best = null
       for (const site of sites) {
         const heading = Math.atan2(-site.dir[0], -site.dir[1])
-        await pose(page, errors, stand(site, site.back, 1.7), stand(site, site.mid, site.height * 0.6), site.park, heading)
+        await pose(page, errors, stand(site, site.back, 1.7), stand(site, site.mid, site.height * 0.6), site.park, heading, true)
         const lights = await page.waitForFunction((i) => window.mira.terrain.glowWorms.survey().find((c) => c.site === i)?.lights, site.index, { timeout: 60000 })
           .then((h) => h.jsonValue()).catch(() => 0)
         if (!best || lights > best.lights) best = { site, lights }
@@ -156,19 +177,33 @@ try {
       // The first colony filmed sets the aim, and every look is filmed at it.
       let aim = null
 
-      for (const look of looks) {
-        const names = ['wide', 'close', 'lamps', 'mouth'].map((k) => `${out}/look${look}-${size}-${k}.png`)
-        const wanted = look === 0 ? [names[0], names[3]] : names
+      row.state = {}
+      const shoot = async (path) => {
+        if (existsSync(path)) return
+        await page.screenshot({ path }); row.shots.push(path)
+        row.state[path.slice(out.length + 1)] = await state(page)
+      }
+      for (const { look, tag, change } of films) {
+        const names = ['wide', 'close', 'lamps', 'mouth'].map((k) => `${out}/look${tag}-${size}-${k}.png`)
+        const wanted = look === 0 ? [names[0], names[3]] : change ? [names[0], names[1], names[3]] : names
         if (wanted.every((p) => existsSync(p))) continue
-        await stage(page, `look ${look}`)
+        await stage(page, `look ${tag}`)
+        if (change) await page.evaluate(async ({ look, change }) => {
+          const { GLOW_WORM_LOOKS } = await import('/src/world/terrain/caves/glowWorms/material.ts')
+          window.__plain = { ...GLOW_WORM_LOOKS[look] }
+          for (const k of Object.keys(change)) if (!(k in window.__plain)) throw new Error(`a look has no ${k}`)
+          Object.assign(GLOW_WORM_LOOKS[look], change)
+          // Planned again, as a change of look is: some of the numbers are the plan's.
+          window.mira.terrain.glowWorms.builtLook = -1
+        }, { look, change })
         await page.evaluate((look) => { const p = window.mira.params; p.set('caves.glowWorms', look); p.set('light.headlightBrightness', 0) }, look)
         await pose(page, errors, eye, aim ?? stand(site, site.mid, site.height * 0.62), null, heading)
         let colony = null
         if (look > 0) {
           await page.waitForFunction((i) => window.mira.terrain.glowWorms.survey().some((c) => c.site === i), site.index, { timeout: 90000 })
-            .catch(() => errors.push(`look ${look}: no colony was built`))
+            .catch(() => errors.push(`look ${tag}: no colony was built`))
           colony = await page.evaluate((i) => { const c = window.mira.terrain.glowWorms.survey().find((c) => c.site === i); return c && { lights: c.lights, middle: c.middle, knot: c.knot, water: c.water } }, site.index)
-          row.colonies[look] = await page.evaluate(() => window.mira.terrain.glowWorms.built.map(({ lights, drawn, silk, mirrors, washes }) => ({ lights, drawn, silk, mirrors, washes })))
+          row.colonies[tag] = await page.evaluate(() => window.mira.terrain.glowWorms.built.map(({ lights, drawn, silk, mirrors, washes }) => ({ lights, drawn, silk, mirrors, washes })))
           if (!colony) continue
           // Aim between the floor and the middle of the lights, so the roof fills the upper frame.
           const m = colony.middle
@@ -176,8 +211,10 @@ try {
         }
         aim ??= stand(site, site.mid, site.height * 0.62)
         await pose(page, errors, eye, aim, null, heading)
-        await ticks(page, 240)
-        if (!existsSync(names[0])) { await page.screenshot({ path: names[0] }); row.shots.push(names[0]) }
+        await ticks(page, 180)
+        await quiet(page)
+        await ticks(page, 60)
+        await shoot(names[0])
         if (colony) {
           // Close: beside the densest knot and a little under it, wherever round it the air is most
           // open by the cave's own rock field, looking across at the silk.
@@ -196,25 +233,32 @@ try {
             }
             return best?.at ?? null
           }, { k, i: site.index })
-          if (!near) errors.push(`look ${look}: no open air beside the densest knot`)
+          if (!near) errors.push(`look ${tag}: no open air beside the densest knot`)
           await pose(page, errors, near ?? [k[0] - site.dir[0] * 0.55, k[1] - 1.25, k[2] - site.dir[1] * 0.55], [k[0], k[1] - 0.16, k[2]], null, heading)
+          await quiet(page)
           await ticks(page, 120)
-          if (!existsSync(names[1])) { await page.screenshot({ path: names[1] }); row.shots.push(names[1]) }
+          await shoot(names[1])
         }
         await pose(page, errors, outside, stand(site, site.mid, site.height * 0.55), null, heading)
+        await quiet(page)
         await ticks(page, 120)
-        if (!existsSync(names[3])) { await page.screenshot({ path: names[3] }); row.shots.push(names[3]) }
-        if (look > 0 && !existsSync(names[2])) {
+        await shoot(names[3])
+        if (look > 0 && !change && !existsSync(names[2])) {
           // Lamps: the buggy in the door with its headlamps on, and time for the roof to answer.
-          await stage(page, `look ${look} lamps`)
+          await stage(page, `look ${tag} lamps`)
           await page.evaluate(() => window.mira.params.set('light.headlightBrightness', window.__lamps))
           await pose(page, errors, eye, aim, stand(site, site.door, 0), heading)
           await ticks(page, 720)
-          await page.screenshot({ path: names[2] }); row.shots.push(names[2])
+          await shoot(names[2])
           await page.evaluate(() => window.mira.params.set('light.headlightBrightness', 0))
           await pose(page, errors, eye, aim, site.park, heading)
           await ticks(page, 600)
         }
+        if (change) await page.evaluate(async (look) => {
+          const { GLOW_WORM_LOOKS } = await import('/src/world/terrain/caves/glowWorms/material.ts')
+          Object.assign(GLOW_WORM_LOOKS[look], window.__plain)
+          window.mira.terrain.glowWorms.builtLook = -1
+        }, look)
       }
       row.builtInPlay = await page.evaluate(() => window.__built)
     } catch (e) { errors.push(`capture: ${e.message}`) }

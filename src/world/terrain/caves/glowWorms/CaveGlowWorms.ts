@@ -14,7 +14,7 @@
  *    long way off, and its buffers are made when the plan is done. At most COLONY_CAP are kept.
  *  - Cost is set by the level through three registry rows (core/quality.ts): the share of the
  *    lights drawn, whether silk is drawn, whether reflections are. Never by the level's number.
- *    A phone draws a thinner sky, and no silk until Cinematic; it is never without glow worms.
+ *    A phone draws a thinner sky with less silk; it is never without glow worms.
  *  - Every mesh is transparent and above the water, and says so to the water's draw order.
  */
 import * as THREE from 'three/webgpu'
@@ -44,12 +44,12 @@ export const caveGlowWorms = defineParam({
 export const caveGlowWormBrightness = defineParam({
   ...P, id: 'caves.glowWormBrightness', label: 'Cave glow worms: brightness', default: 1, min: 0, max: 3, step: 0.05,
 })
-/** Set by the level (core/quality.ts): share of a colony's lights drawn, silk, reflections. */
+/** Set by the level (core/quality.ts): share of a colony's lights drawn, share of their silk, reflections. */
 export const glowWormShare = defineParam({
   ...P, id: 'gfx.glowWormShare', label: 'Cave glow worms: share of lights drawn', default: 1, min: 0.05, max: 1, step: 0.05,
 })
 export const glowWormSilk = defineParam({
-  ...P, id: 'gfx.glowWormSilk', label: 'Cave glow worms: silk threads', default: 1, min: 0, max: 1, step: 1,
+  ...P, id: 'gfx.glowWormSilk', label: 'Cave glow worms: share of silk drawn', default: 1, min: 0, max: 1, step: 0.05,
 })
 export const glowWormMirror = defineParam({
   ...P, id: 'gfx.glowWormMirror', label: 'Cave glow worms: reflections in water', default: 1, min: 0, max: 1, step: 1,
@@ -64,6 +64,16 @@ const PLAN_BUDGET_MS = 2
 /** Seconds for a colony to go dim under a disturbance, and to come back. */
 const DIM_SECONDS = 3.5
 const RETURN_SECONDS = 45
+/**
+ * The speeds at which an engine starts to trouble a colony and troubles it fully (m/s). A vehicle
+ * feeling its way through a cave does not: the roof over a careful driver stays lit. Past the last,
+ * nothing drives under a roof: it is a camera cutting from place to place.
+ */
+const NOISE_FROM = 9
+const NOISE_FULL = 24
+const NOISE_NOT_AN_ENGINE = 45
+/** How far a lamp's beam alone troubles the lights it falls on, 0..1. */
+const LAMP_TROUBLE = 0.6
 
 interface Colony {
   cavern: CavernPlacement
@@ -148,11 +158,13 @@ export class CaveGlowWorms implements System {
 
   /**
    * For capture tools: where each built colony's lights are in the world. The middle of the
-   * lights, the densest knot of them, how high the roof is there and the water under them.
+   * lights drawn at this level, the densest knot of those with silk, and the water under them.
    */
   survey(): { cavern: CavernPlacement; site: number; lights: number; middle: [number, number, number]; knot: [number, number, number]; water: number | null }[] {
     return [...this.colonies.values()].map(c => {
-      const p = c.plan.positions, d = c.plan.data, n = c.count
+      const p = c.plan.positions, d = c.plan.data
+      const n = Math.max(1, Math.min(c.count, (c.lights.geometry as THREE.InstancedBufferGeometry).instanceCount))
+      const threaded = c.silk?.visible ? Math.max(1, Math.min(n, (c.silk.geometry as THREE.InstancedBufferGeometry).instanceCount)) : n
       const ox = c.group.position.x, oz = c.group.position.z
       let mx = 0, my = 0, mz = 0, water: number | null = null
       for (let i = 0; i < n; i++) {
@@ -161,16 +173,16 @@ export class CaveGlowWorms implements System {
       }
       // The densest knot: the light with the most neighbours within a metre, from a sample.
       let best = 0, bestN = -1
-      for (let i = 0; i < n; i += Math.max(1, Math.floor(n / 160))) {
+      for (let i = 0; i < threaded; i += Math.max(1, Math.floor(threaded / 160))) {
         let near = 0
-        for (let j = 0; j < n; j += 3) {
+        for (let j = 0; j < threaded; j++) {
           const dx = p[i * 3] - p[j * 3], dy = p[i * 3 + 1] - p[j * 3 + 1], dz = p[i * 3 + 2] - p[j * 3 + 2]
           if (dx * dx + dy * dy + dz * dz < 1) near++
         }
         if (near > bestN) { bestN = near; best = i }
       }
       return {
-        cavern: c.cavern, site: this.hosts.indexOf(c.cavern), lights: n, water,
+        cavern: c.cavern, site: this.hosts.indexOf(c.cavern), lights: c.count, water,
         middle: [ox + mx / n, my / n, oz + mz / n],
         knot: [ox + p[best * 3], p[best * 3 + 1], oz + p[best * 3 + 2]],
       }
@@ -309,9 +321,10 @@ export class CaveGlowWorms implements System {
     if (lights.instanceCount !== drawn) lights.instanceCount = drawn
     // Silk and reflections are of the lights that are drawn, and of no others.
     if (colony.silk) {
-      colony.silk.visible = Number(glowWormSilk.value) > 0.5
+      const silkShare = Math.min(1, Math.max(0, Number(glowWormSilk.value)))
+      colony.silk.visible = silkShare > 0
       const silk = colony.silk.geometry as THREE.InstancedBufferGeometry
-      const threads = Math.min(drawn, colony.silkCount)
+      const threads = Math.max(1, Math.min(drawn, Math.round(colony.silkCount * silkShare)))
       if (silk.instanceCount !== threads) silk.instanceCount = threads
     }
     if (colony.mirrors) {
@@ -413,8 +426,7 @@ export class CaveGlowWorms implements System {
     // Deep in a cave the lamps are on at any hour (art guide, #715), unless the player has none.
     // Below a phone's Cinematic they are beams with no spot lights (headlights.ts), and still lamps.
     const lamps = (headlightsEnabled.value || headlightCones.value > 0) && headlightBrightness.value > 0 ? 1 : 0
-    // A jump (a teleport, a camera cut) is not an engine.
-    const noise = moved > 120 ? 0 : Math.min(1, moved / 14)
+    const noise = moved > NOISE_NOT_AN_ENGINE ? 0 : Math.min(1, Math.max(0, (moved - NOISE_FROM) / (NOISE_FULL - NOISE_FROM)))
     const rate = noise > this.level ? 1 / DIM_SECONDS : 1 / RETURN_SECONDS
     this.level += (noise - this.level) * Math.min(1, step * rate * 3)
     // Where it is follows the camera at once while it grows, and lags as it fades, so the roof
@@ -434,7 +446,7 @@ export class CaveGlowWorms implements System {
       beam.x = bx / bl
       beam.y = bz / bl
     }
-    beam.z += (lamps * 0.75 - beam.z) * Math.min(1, step / DIM_SECONDS * 3)
+    beam.z += (lamps * LAMP_TROUBLE - beam.z) * Math.min(1, step / DIM_SECONDS * 3)
     glowWormUniforms.extra.value.w = lamps
   }
 
