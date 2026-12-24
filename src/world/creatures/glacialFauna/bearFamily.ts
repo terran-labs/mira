@@ -28,8 +28,8 @@ if (BEAR_FAMILIES.some((family, g) => family.length !== BEAR_GROUPS[g]) || BEAR_
 }
 
 /** The steepest ground a bear walks, rise over run. */
-export const BEAR_MAX_SLOPE = .3
-export const BEAR_HOME_RADIUS = 52
+const BEAR_MAX_SLOPE = .3
+const BEAR_HOME_RADIUS = 52
 
 /** Bear group `g` at a home on the shore. `linger` scales how long it stays at each place. */
 export function bearGroup(g: number, home: { x: number; z: number }, linger: number): GroupSpec {
@@ -64,18 +64,21 @@ export function bearSlide(group: CreatureGroup, index: number, ground: CreatureG
     const { path: p } = leg
     if (leg.still || p.length < 4 * room) continue
     const approach = Math.ceil(3 / p.ds)
-    let start = -1
-    for (let i = 0; i <= p.n; i++) {
-      const x = p.x[i], z = p.z[i]
-      const dx = p.hz[i] * .47 * scale, dz = -p.hx[i] * .47 * scale
-      const clear = i < p.n && ice(x, z) && ice(x + dx, z + dz) && ice(x - dx, z - dz)
-      if (start < 0) {
-        if (clear && i >= approach && ground(p.x[i - approach], p.z[i - approach]) > ground(x, z) + .095) start = i
-        continue
+    for (let i = approach; i < p.n; i++) {
+      // Most of the round is level. Only ask about open water after
+      // a downhill approach, then only while the path stays straight.
+      if (!(ground(p.x[i - approach], p.z[i - approach]) > ground(p.x[i], p.z[i]) + .095)) continue
+      const start = i, first = start * p.ds + room, limit = first + 6 * scale
+      let last = first
+      // A failed sample also ends the approach. Resume just beyond it.
+      for (; i < p.n; i++) {
+        if (i > start && !(p.hx[i] * p.hx[start] + p.hz[i] * p.hz[start] > .94)) break
+        const x = p.x[i], z = p.z[i]
+        const dx = p.hz[i] * .47 * scale, dz = -p.hx[i] * .47 * scale
+        if (!ice(x, z) || !ice(x + dx, z + dz) || !ice(x - dx, z - dz)) break
+        last = Math.min(i * p.ds - room, limit)
+        if (last === limit) break
       }
-      if (clear && p.hx[i] * p.hx[start] + p.hz[i] * p.hz[start] > .94) continue
-      const first = start * p.ds + room, last = Math.min((i - 1) * p.ds - room, first + 6 * scale)
-      start = -1
       if (last - first < 2.6 * scale) continue
       return time => {
         const clock = time + group.phase - leg.start
