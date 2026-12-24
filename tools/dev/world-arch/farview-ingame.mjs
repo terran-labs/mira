@@ -1,7 +1,7 @@
 /**
  * World arch (#993): the far view in the game's own arch, in the game's own frame.
  *
- *   node tools/dev/world-arch/farview-ingame.mjs <out-dir> [--only alpine-into-desert,alpine-into-desert-night] [--tiers] [--eye] [--no-game] [--phone]
+ *   node tools/dev/world-arch/farview-ingame.mjs <out-dir> [--only alpine-into-desert,alpine-into-desert-night] [--tiers] [--eye] [--no-game] [--phone] [--shimmer]
  *
  * With $NEXUS_URL set it uses that server and starts none; with $NEXUS_OUT set it writes there.
  * Otherwise it starts the dev server, records its process id and stops that process at the end.
@@ -25,6 +25,11 @@
  *  - with --phone: a phone's own page, 412 x 915, which must resolve the mobile profile, and the painted
  *    picture a phone shows, at 60, 40, 25 and 12 m; and the game's own frame against those at 60 and 25 m.
  *    Run on two commits, it shows the same places in the same light painted two ways.
+ *  - with --shimmer, for the first pair and after its other takes: the light that runs over the opening
+ *    as another car leaves through it. shimmer-<near>-into-<far>-<day|night>-<tier>-25m-before is the
+ *    frame just before, and -0.2s, -0.4s and -0.9s are that long after, the light held at that age while
+ *    the frame is taken. The far world by day, then in deep night; this world by day both times. Live,
+ *    or painted with --phone.
  *
  * For each take it prints where this world draws its sill, and where the picture puts the far sill,
  * the far deck's far edge and level far ground's horizon, as rows of the frame down its middle. The
@@ -61,9 +66,11 @@ const PHONE = has('--phone')
 const DRIVE = PHONE ? [60, 40, 25, 12].map(d => [d, TIERS[0]]) : has('--tiers') ? [25, 40, 12, 6].flatMap(d => TIERS.map(t => [d, t])) : [...TIERS.map(t => [25, t]), [40, LIVE], [12, LIVE], [6, LIVE]]
 const EYE = has('--eye') ? TIERS.flatMap(t => [60, 25, 8].map(d => [d, t])) : []
 const EYE_ABOVE_SILL = 1.6
+/** How long after a car has left the light is shown, seconds, and where it went through: metres over the sill and to one side. */
+const SHIMMER = { at: [0.2, 0.4, 0.9], up: 1.2, side: 3 }
 /** The opening's height, metres: the game's own number, read in the page once a world is up. */
 let openingHeight = 0
-const ENTER_LIMIT_MS = 240000, SITE_LIMIT_MS = 30000, PICTURE_LIMIT_MS = 40000, SETTLE_LIMIT_MS = 10000
+const ENTER_LIMIT_MS = 240000, SITE_LIMIT_MS = 30000, PICTURE_LIMIT_MS = 40000, SETTLE_LIMIT_MS = 10000, FAR_SUN_LIMIT_MS = 30000
 // A phone frame is a phone page: src/core/device.ts tells a phone by its user agent, not its size.
 const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
 const PAGE = PHONE ? { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: PHONE_AGENT } : { viewport: { width: 1280, height: 800 } }
@@ -153,11 +160,25 @@ async function enter(ctx, planet, row, worldSeed, bases) {
  * Stop a clock at the first of `hours` that puts the sun within `up` at the arch: this world's own
  * (`far` false), or the one the picture in the opening is lit by. The hour, and how high the sun then stands.
  */
-const setHour = (page, far, { up, hours }) => page.evaluate(async ({ far, up, hours }) => {
+const setHour = (page, far, { up, hours }) => page.evaluate(async ({ far, up, hours, limit }) => {
   const s = window.mira, arch = s.worldArch, frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
   const height = () => { const y = far ? arch.view?.uSun?.value?.y : window.__miraTerminator?.sun?.[1]; return typeof y === 'number' ? Math.asin(Math.max(-1, Math.min(1, y))) * 180 / Math.PI : null }
+  // The far sky, light and haze change together some frames after a sun is handed in. On show is the day for the last one, with none on its way.
+  const farDayShown = before => {
+    const view = arch.view, sun = view?.sun, lit = view?.uSun?.value
+    return !!sun && !!lit && sun !== before && !view.daySteps && !view.day && (sun[0] * lit.x + sun[1] * lit.y + sun[2] * lit.z) / Math.hypot(...sun) > 1 - 1e-9
+  }
   const set = async hour => {
-    if (far) { arch.options.hour = () => hour; arch.farSun = null; arch.sunLook = 0 } else { s.params.set('sun.dayLength', 0); s.params.set('sun.timeOfDay', hour) }
+    if (far && arch.view) {
+      const before = arch.view.sun, end = performance.now() + limit
+      arch.options.hour = () => hour; arch.farSun = null; arch.sunLook = 0
+      while (!farDayShown(before)) {
+        if (performance.now() > end) throw new Error(`the far day at ${hour} h was not on show after ${limit / 1000} s: ${arch.view.sun === before ? 'its sun was never handed in' : 'its sun was handed in'}`)
+        await frame()
+      }
+      return height()
+    }
+    if (!far) { s.params.set('sun.dayLength', 0); s.params.set('sun.timeOfDay', hour) }
     // The clock on show runs after the one that was set: wait until the sun stands still.
     const until = performance.now() + 6000
     let last = null, now = null, still = 0
@@ -174,7 +195,7 @@ const setHour = (page, far, { up, hours }) => page.evaluate(async ({ far, up, ho
   }
   best.high = await set(best.hour)
   return best
-}, { far, up, hours })
+}, { far, up, hours, limit: FAR_SUN_LIMIT_MS })
 const sayHour = (world, h) => `${world} at ${h.hour} h with its sun ${h.high === null ? 'UNKNOWN' : `${h.high.toFixed(0)} deg up`}${h.off > 0 ? ' (the nearest there is)' : ''}`
 
 /** What the page says of the frame on screen: the camera, and the rows its sight lines fall on. */
@@ -227,6 +248,23 @@ async function setTier(page, tier) {
   const set = await page.evaluate(tier => { window.mira.params.set('arch.farView', tier); return window.mira.params.get('arch.farView')?.value ?? null }, tier)
   if (set !== tier) throw new Error(`arch.farView did not take ${tier}: it reads ${set}`)
 }
+
+/**
+ * Send a car out through the opening and hold the light of it at `age` seconds, however long the frame
+ * takes; `null` lets it go. Where in the opening it began, how far on it is (0 to 1) and how strong.
+ */
+const holdShimmer = (page, age) => page.evaluate(async ({ age, height, up, side }) => {
+  const s = window.mira, view = s.worldArch.view, { p, n } = s.terrain.worldArchSite().pose
+  if (typeof view?.shimmer !== 'function') throw new Error('this build has no light for a car that leaves')
+  const clock = how => Object.defineProperty(view, 'shimmerAge', { configurable: true, enumerable: true, ...how })
+  clock({ value: Infinity, writable: true })
+  if (age === null) return null
+  view.shimmer({ x: p[0] + n[2] * side, y: p[1] - height / 2 + up, z: p[2] - n[0] * side })
+  if (view.shimmerAge !== 0) throw new Error('the view took no notice of the car: the opening is not drawn')
+  clock({ get: () => age, set: () => {} })
+  for (let i = 0; i < 3; i++) await new Promise(r => requestAnimationFrame(r))
+  return view.uShimmer.value.toArray()
+}, { age, height: openingHeight, up: SHIMMER.up, side: SHIMMER.side })
 
 let base = '', browser
 try {
@@ -362,6 +400,31 @@ try {
             return { placed, ...seen }
           } finally { if (i === beside.length - 1 && PAIRS[index + 1]?.far !== pair.far) { await far.page.close(); farWorld = null } }
         })
+      }
+
+      for (const [light, sun] of has('--shimmer') && index === 0 ? [['day', DAY], ['night', NIGHT]] : []) {
+        const [tier, label] = PHONE ? TIERS[0] : LIVE, stem = `shimmer-${pair.near}-into-${pair.far}-${light}-${label}-25m`
+        const shoot = async (name, more = {}) => {
+          const seen = await measure(page)
+          await page.screenshot({ path: path.join(out, `${name}.png`) })
+          say(name, seen)
+          return { ...more, ...seen }
+        }
+        const first = await take(`${stem}-before`, async () => {
+          await setTier(page, tier)
+          const placed = await seat(page, 25, 1), hour = await setHour(page, true, sun)
+          console.log(`HOURS ${stem}: ${sayHour(pair.far, hour)} (${clock()})`)
+          await sleep(3500)
+          return shoot(`${stem}-before`, { placed, hour })
+        })
+        try {
+          for (const age of first.ok ? SHIMMER.at : []) await take(`${stem}-${age}s`, async () => {
+            const [x, y, share, strength] = await holdShimmer(page, age)
+            if (!(strength > 0)) throw new Error(`the light is out at ${age} s`)
+            console.log(`SHIMMER ${stem}-${age}s: held ${age} s after the car, ${(share * 100).toFixed(0)}% of its time gone, strength ${strength.toFixed(2)}, begun ${x.toFixed(1)} m across and ${(y + openingHeight / 2).toFixed(1)} m over the sill`)
+            return shoot(`${stem}-${age}s`, { strength })
+          })
+        } finally { await holdShimmer(page, null).catch(() => {}) }
       }
     } catch (e) {
       if (e instanceof Stop) throw e

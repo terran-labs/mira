@@ -99,9 +99,14 @@ async function run() {
   params.set('arch.farView', 2)
   await until(() => arch.pictureSite?.() && view.phase === 'idle', 90000, 'the far world')
   // Both suns up, so both worlds are drawn as by day.
-  const lit = async (set, height) => { for (const hour of [15, 10, 13, 7, 18, 21, 4, 1]) { set(hour); await sleep(700); if (height() > 0.3) return hour } return null }
+  const lit = async (set, height) => { for (const hour of [15, 10, 13, 7, 18, 21, 4, 1]) { await set(hour); await sleep(700); if (height() > 0.3) return hour } return null }
   const nearHour = await lit(h => params.set('sun.timeOfDay', h), () => g.__miraTerminator?.sun?.[1] ?? 1)
-  const farHour = await lit(h => { arch.options.hour = () => h; arch.farSun = null; arch.sunLook = 0 }, () => view.uSun.value.y)
+  // The far sky, light and haze change together some frames after a sun is handed in: wait until the day for this one is on show, and none on its way.
+  const farHour = await lit(async h => {
+    const before = view.sun
+    arch.options.hour = () => h; arch.farSun = null; arch.sunLook = 0
+    await until(() => { const sun = view.sun, on = view.uSun.value; return sun && sun !== before && !view.daySteps && !view.day && (sun[0] * on.x + sun[1] * on.y + sun[2] * on.z) / Math.hypot(...sun) > 1 - 1e-9 }, 30000, `the far day at ${h} h`)
+  }, () => view.uSun.value.y)
 
   // The clock: a timestamp at both ends of every pass, in every fifth frame, while the game runs on as it does.
   if (!device?.features.has('timestamp-query')) throw new Error('this browser gives no GPU timestamps: nothing here can be timed')
