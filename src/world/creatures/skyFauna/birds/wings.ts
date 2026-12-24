@@ -23,11 +23,16 @@ export function wing(body: Group, side: number, plum: Plumage) {
   const coverts = joint(arm, 'Scapulars')
   const inner = joint(elbow, 'Secondaries')
   const hand = joint(wrist, 'Primaries')
-  const socket: Socket = { at: V(.024, .035, side * .085), way: V(0, .28, side), along: .104, across: .017 }
+  const socket: Socket = { at: V(.038, .036, side * .085), way: V(0, .28, side), along: .066, across: .031 }
   const hold: Hold = {
-    root: body.parent!, bones: [coverts, inner, hand],
+    root: body.parent!, bones: [body, coverts, inner, hand],
     weigh(p, amount, shares) {
       const u = (side * p.z - shoulder) / reach
+      // Keep the inside of the armpit on the breast. A rigid first
+      // section would pull the socket through itself when the wrist turns.
+      const shoulderShare = smooth(u, 0, .15)
+      shares.set(body, amount * (1 - shoulderShare))
+      amount *= shoulderShare
       const forearm = smooth(u, .035, .3)
       const fingers = smooth(u, .36, .72)
       shares.set(coverts, amount * (1 - forearm))
@@ -42,25 +47,28 @@ export function wing(body: Group, side: number, plum: Plumage) {
     const brake = Math.max(flare, p.legs * (1 - p.grip)) * open
     const lift = p.dihedral * open + .82 * stroke + .39 * brake
     const pack = smooth(shut, 0, 1)
-    const back = 1.34 * pack + .49 * bend + .12 * brake
-    const forward = 1.64 * pack - .45 * bend - .21 * brake
-    const sweep = 1.86 * pack + .76 * bend - .09 * brake
-    const length = 1 + pack * (.61 / reach - 1)
-    arm.position.set(.15 * pack, height - .005 * pack, side * (shoulder - .013 * pack))
+    // Once the wrist comes home the narrow hand follows the slope of
+    // the tail, with the two outermost primaries crossing at the rump.
+    const settle = pack * (1 - p.level)
+    const back = 1.46 * pack + .49 * bend + .12 * brake
+    const forward = 1.72 * pack - .45 * bend - .21 * brake
+    const sweep = 1.96 * pack + .76 * bend - .09 * brake
+    const length = 1 + pack * (.54 / reach - 1)
+    arm.position.set(.115 * pack, height - .023 * pack, side * (shoulder + .019 * pack))
     arm.rotation.set(-side * lift, -side * back, 0, 'XYZ')
     elbow.position.z = span * elbowAt * length
-    elbow.rotation.set(side * (.14 * stroke - .19 * pack * (1-p.level)), side * (back - forward), 0, 'YXZ')
+    elbow.rotation.set(side * (.14 * stroke - .095 * settle), side * (back - forward), 0, 'YXZ')
     wrist.position.z = span * (wristAt - elbowAt) * length
-    wrist.rotation.set(side * (.29 * stroke - .08 * open * ripple + .2 * brake), side * (forward - sweep), 0, 'YXZ')
+    wrist.rotation.set(side * (.29 * stroke - .08 * open * ripple + .2 * brake - .36 * settle), side * (forward - sweep), 0, 'YXZ')
     // Turn the leading edge down. A positive twist exposes the underside
     // when the wing is shut and points the trailing feathers at the breast.
     const twist = -1.36 * pack
     coverts.rotation.z = twist
     inner.rotation.z = twist + .08 * stroke
     hand.rotation.z = twist + .18 * stroke + .19 * brake
-    coverts.scale.set(1 - .43 * pack, .9 + .1 * open, length)
-    inner.scale.set(1 - .6 * pack, 1 - .4 * pack, length)
-    hand.scale.set(1 - .88 * pack - .2 * bend, 1 - .78 * pack, length)
+    coverts.scale.set(1 - .71 * pack, .9 + .1 * open, length)
+    inner.scale.set(1 - .78 * pack, 1 - .4 * pack, length)
+    hand.scale.set(1 - .84 * pack - .2 * bend, 1 - .85 * pack, length)
   }
 
   function draw(s: Sculpt, tier: Tier) {

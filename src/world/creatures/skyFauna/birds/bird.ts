@@ -20,18 +20,21 @@ function face(ctx: Coat, head: Group, root: Group, plum: Plumage) {
   const lids = joint(head, 'Upper lids', eyeX, eyeY+.018)
   const bone = fixed(root,head)
   part(ctx, head, 'Upper bill', bone, (s,tier) => {
-    const rows = [[base-.006,-.002,0,.03,.034],[base+.013,.002,0,.033,.031],
-      [base+plum.bill*.45,.004,0,.027,.025],[bill-.019,.001,0,.021,.018],
+    const rows = [[base-.006,-.002,0,.027,.036],[base+.012,.002,0,.03,.031],
+      [base+plum.bill*.45,.004,0,.024,.025],[bill-.017,.001,0,.019,.018],
       [bill-.005,point*.38,0,.013,.011],[bill,point,0,.001,.001]]
     s.loft(tier === 2 ? [rows[0],rows[5]] : tier ? [rows[0],rows[2],rows[4],rows[5]] : rows,
       (_,top,_side,t) => mix(color(t < .33 ? plum.cere : 0x23232b),color(0xb2bfca),.15*Math.max(top,0)),
       { rings: [9,6,3][tier], steps: 1 })
     if (tier) return
     for (const side of sides) {
-      s.oval([base+.022,.012,side*.027],[.006,.0025,.003],0x2d2022,.12,4)
+      s.oval([base+.016,.011,side*.028],[.005,.0025,.003],0x2d2022,.12,4)
       if (plum.gape !== undefined) {
-        s.tube([[eyeX-.009,-.009,side*.052,.001],[eyeX+.005,-.012,side*.048,.0026],
-          [base+.011,-.012,side*.034,.004]],plum.gape,5,1)
+        // The cheek is convex. Follow it around to the cere so the middle
+        // of the gold line cannot disappear into the face.
+        s.tube([[eyeX-.007,-.009,side*.056,.001],[eyeX+.003,-.011,side*.054,.0022],
+          [base,-.012,side*.048,.0027],[base+.011,-.011,side*.036,.003],
+          [base+.017,-.009,side*.026,.003]],plum.gape,5,1)
       }
     }
   }, true)
@@ -89,14 +92,19 @@ function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
   const local = V(0,0)
   part(ctx,body,'Flight plumage',hide,(s,tier) => {
     const rows = [
-      [-.253,.012,0,.013,.031],[-.2,.005,0,.055,.069],[-.119,0,0,.085,.088],
+      [-.246,.018,0,.008,.021],[-.198,.006,0,.053,.063],[-.119,0,0,.088,.087],
       [-.058,-.004,0,.097,.096],[.005,-.004,0,.103,.1],[.071,0,0,.105,.099],
       [.125,.006,0,.099,.092],[.157,.016,0,.078,.077],[x-.056,.027,0,.067,.061],
       [x-.034,.041,0,.061,.061],[x-.008,.047,0,.059,.059],[x+.022,.049,0,.057,.056],
       [x+.049,.045,0,.051,.049],[x+.069,.039,0,.031,.026],[x+.08,.033,0,.012,.013],
     ]
     const selected = tier === 2 ? [0,3,5,7,10,13] : tier ? [0,1,2,3,4,5,6,7,8,10,11,12,13] : rows.map((_,i) => i)
-    s.loft(selected.map(i => rows[i]), (v,h,f,t) => {
+    const profile = selected.map(i => rows[i])
+    if (tier < 2) {
+      profile.splice(1, 0, [-.233,.014,0,.027,.04],[-.218,.011,0,.041,.053])
+      profile.splice(4, 0, [-.164,.003,0,.071,.077])
+    }
+    s.loft(profile, (v,h,f,t) => {
       const throat = smooth(v.x,.105,.181), crown = smooth(v.x,x-.073,x-.016)
       const down = (1-smooth(h,-.87,-.12))*throat*(1-crown)
       v.y -= plum.throat*down

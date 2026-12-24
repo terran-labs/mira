@@ -32,9 +32,9 @@ export function leg(ctx: Coat, body: Group, side: number, plum: Plumage) {
   function draw(s: Sculpt, tier: Tier) {
     const ankle = goal.at.y, { x,y } = hock
     const rows = [
-      [-.043,-.119,z,.042,.036], [x+.009,y+.024,z,.043,.035],
-      [x,y,z,plum.boots ? .044 : .03,.032], [x*.78,y-.019,z,plum.boots ? .041 : .016,plum.boots ? .034 : .014],
-      [x*.42,ankle+.049,z,plum.boots ? .035 : .012,plum.boots ? .032 : .011], [0,ankle,z,plum.boots ? .025 : .011,plum.boots ? .024 : .012],
+      [-.035,-.119,z,.051,.041], [x+.016,y+.024,z,.056,.043],
+      [x+.008,y,z,plum.boots ? .05 : .03,.039], [x*.78,y-.019,z,plum.boots ? .041 : .016,plum.boots ? .035 : .014],
+      [x*.42,ankle+.049,z,plum.boots ? .032 : .012,plum.boots ? .028 : .011], [0,ankle,z,plum.boots ? .022 : .011,plum.boots ? .02 : .012],
     ]
     s.limb(socket, tier === 2 ? [rows[1],rows[5]] : rows, (v,h,f,u) => {
       const sock = plum.boots ? 0 : smooth(u, .31, .57)
@@ -43,13 +43,13 @@ export function leg(ctx: Coat, body: Group, side: number, plum: Plumage) {
   }
   part(ctx, foot, 'Toes', fixed(root, foot), (s,tier) => {
     if (tier) {
-      s.loft([[-.046,-.019,0,.002],[0,0,0,.011,.021],[.054,-.02,0,.002]],plum.leg,{ rings: 5, steps: 1 })
+      s.loft([[-.066,-.019,0,.002],[0,0,0,.012,.029],[.088,-.02,0,.002]],plum.leg,{ rings: 5, steps: 1 })
       return
     }
     for (const i of [-1,0,1,2]) {
-      const x = i === 2 ? -.044 : i === 0 ? .059 : .044
-      const w = i === 2 ? 0 : i*.029
-      s.loft([[0,.004,0,.009],[x*.52,.001,w*.67,.0075],[x,-.009,w,.0055],
+      const x = i === 2 ? -.068 : i === 0 ? .093 : .068
+      const w = i === 2 ? 0 : i*.039
+      s.loft([[0,.004,0,.012],[x*.52,.001,w*.67,.009],[x,-.009,w,.0065],
         [x*1.07,-.02,w,.0038],[x*.92,-.027,w,.0009]],
       (_,top,_side,t) => mix(color(plum.leg),color(0x30222a), t > .6 ? 1 : .18-.16*top), { rings: 5, steps: 1 })
     }
