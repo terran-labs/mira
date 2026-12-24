@@ -2,19 +2,23 @@
  * The low clouds' floor of air glow (issue 1053, post.cloudAir, cloudStrata.ts liftToAir): what must stay true at any
  * setting. A cloud is never darkened by it, one brighter than the air in front of it is left alone, nothing it makes is
  * ever non-finite, and the march it is built into is a shader every browser accepts, with no texture read of its own.
+ * Moving it by hand is covered, or the game would freeze in view while the cloud pass is built.
  */
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { texture, uniform } from 'three/tsl'
+import { params } from '../../shared/params'
 import { aerialMie, aerialRayleigh } from '../../shared/previewParams'
+import { QualityController } from '../../src/core/quality'
 import { airCounted, cloudVolumeStrata, liftToAirCpu } from '../../src/fx/post/cloudStrata'
+import { postCloudAir } from '../../src/fx/post/params'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
 import { aerialLive, aerialPerspective, updateAerialLive, type AerialAir } from '../../src/world/sky/aerialPerspective'
 import { createAtmoState, updateAtmoState } from '../../src/world/sky/planetaryAtmo'
 import { currentSkyParams, skyAtmoDensity, skyAtmoHeight } from '../../src/world/sky/skyParams'
 import { shaderScopeErrors } from '../lib/shaderScope'
 
-afterEach(() => { applyPlanet('volcanic', 1, { source: 'preset' }); aerialLive.on = 0 })
+afterEach(() => { vi.unstubAllGlobals(); params.set(postCloudAir.def.id, postCloudAir.def.default, 'preset'); applyPlanet('volcanic', 1, { source: 'preset' }); aerialLive.on = 0 })
 
 const STRENGTHS = [0, 0.05, 0.25, 0.5, 0.75, 1]
 const luma = (c: readonly number[]): number => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
@@ -68,6 +72,24 @@ describe('air glow in front of clouds (#1053)', () => {
         }
       }
     }
+  })
+
+  it('is changed behind the settings veil when the change needs a build, on and off alike', async () => {
+    const store = { getItem: () => null, setItem() {}, removeItem() {} }, nothing = (): void => {}
+    vi.stubGlobal('window', { localStorage: store, sessionStorage: store, devicePixelRatio: 1, addEventListener: nothing, removeEventListener: nothing, dispatchEvent: () => true })
+    vi.stubGlobal('document', { hidden: false, addEventListener: nothing, removeEventListener: nothing })
+    vi.stubGlobal('navigator', { userAgent: 'anything', maxTouchPoints: 0, gpu: { requestAdapter: async () => ({ isFallbackAdapter: false, limits: { maxTextureDimension2D: 16384 } }) } })
+    vi.stubGlobal('location', { search: '' })
+    const quality = new QualityController()
+    await quality.initialize()
+    let covered = 0
+    quality.needsPostWarm = () => true
+    quality.preparePostChange = (_label, apply) => { covered++; apply() }
+    params.set(postCloudAir.def.id, 1)
+    expect(covered).toBe(1)
+    params.set(postCloudAir.def.id, 0)
+    expect(covered).toBe(2)
+    quality.dispose()
   })
 
   it('builds into the march on every shader path, with no texture read of its own', () => {
