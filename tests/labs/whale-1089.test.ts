@@ -1,7 +1,7 @@
 /**
  * The Tropic whale on the laboratory's stand (#1089). The bugs this catches: a new shape or stroke swims out of the
- * picture or into the whale shark beside it, a level of detail shows nothing, or the two are not drawn at the sizes
- * the caption gives, and the owner judges the wrong whale.
+ * picture or into the whale shark beside it, a level of detail shows nothing, the two are not drawn at the sizes the
+ * caption gives, or it rises with its eye still under water, and the owner judges the wrong whale.
  */
 import { afterAll, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -55,4 +55,34 @@ it.each(['desktop', 'phone'])('swims inside its picture, clear of the shark, at 
   }
   expect(model.caption).toContain(`${length} m`)
   expect(model.caption).toContain(`${beside.length} m`)
+})
+
+it('rises in the night until its eye is out of the water, and the boat looks into it from the air', () => {
+  choice('pose').set('night-rise')
+  expect(choice('light').value).toBe('night')
+  const beside = shark(), eye = () => model.object.getObjectByName('Eye')!.getWorldPosition(new THREE.Vector3()), water = model.object.getObjectByName('Water')!
+  expect(water.visible).toBe(true)
+  expect(eye().y).toBeLessThan(water.position.y)
+  let before = eye()
+  for (let i = 0; i < 100; i++) {
+    model.update!(.1)
+    const box = whale(), now = eye()
+    expect(model.frame!.containsBox(box)).toBe(true)
+    expect(box.intersectsBox(beside.box)).toBe(false)
+    // Twenty eight metres of whale come up without a jolt.
+    expect(now.distanceTo(before)).toBeLessThan(.5)
+    before = now
+  }
+  for (let i = 0; i < 24; i++) { model.update!(2.5); expect(eye().y).toBeGreaterThan(water.position.y) }
+
+  choice('view').set('boat')
+  const { view } = model
+  expect(model.dry).toBe(true)
+  // The camera stands over the water, and what it looks at is the eye, wherever that goes.
+  expect(eye().y + view!.away! * Math.sin(view!.pitch)).toBeGreaterThan(water.position.y + 1)
+  model.update!(3)
+  expect(view!.at!.distanceTo(eye())).toBeLessThan(.01)
+
+  choice('pose').set('')
+  expect([choice('view').value, choice('light').value, water.visible]).toEqual(['', 'day', false])
 })

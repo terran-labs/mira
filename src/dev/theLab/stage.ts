@@ -19,7 +19,7 @@ interface Tile {
   radius: number
   floor?: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>
   last: number
-  underwater: boolean
+  underwater(): boolean
   /** Set the lamps and the background for the time of day the model is showing. */
   light(): void
 }
@@ -35,6 +35,8 @@ export class Stage {
   private view: View | undefined
   private zoom = 1
   private corners: THREE.Vector3[] = []
+  /** The box a model asked to be held in the picture. */
+  private framed: THREE.Box3 | undefined
   private readonly direction = new THREE.Vector3()
   private readonly right = new THREE.Vector3()
   private readonly up = new THREE.Vector3()
@@ -88,6 +90,7 @@ export class Stage {
     if (dropped.length) retire(...dropped)
     this.tiles = []
     this.corners = []
+    this.framed = undefined
     this.grid.replaceChildren()
   }
 
@@ -122,20 +125,21 @@ export class Stage {
       const scene = new THREE.Scene()
       const palette = paletteFor(look)
       const nightGlade = exhibit.id === 'fireflies'
-      const underwater = (exhibit.category === 'NPCs' && !nightGlade && !model.dry) || /kelp|seagrass|seaweed|lantern-plume/.test(exhibit.id)
-      scene.background = new THREE.Color(underwater ? 0xc6dbd6 : 0xf5e7cb)
-        .lerp(new THREE.Color(underwater ? palette.seaDeep : palette.groundDark), .06)
-      const day = scene.background.clone(), dark = () => nightGlade || ((underwater || Boolean(model.dry)) && model.daylight !== undefined && model.daylight < .1)
-      scene.fog = new THREE.FogExp2(scene.background, .001)
+      const underwater = () => (exhibit.category === 'NPCs' && !nightGlade && !model.dry) || /kelp|seagrass|seaweed|lantern-plume/.test(exhibit.id)
+      const water = new THREE.Color(0xc6dbd6).lerp(new THREE.Color(palette.seaDeep), .06), air = new THREE.Color(0xf5e7cb).lerp(new THREE.Color(palette.groundDark), .06)
+      scene.background = new THREE.Color()
+      const dark = () => nightGlade || ((underwater() || Boolean(model.dry)) && model.daylight !== undefined && model.daylight < .1)
+      scene.fog = new THREE.FogExp2(0, .001)
       const sky = new THREE.HemisphereLight(0xfff9ea, 0x899697, 2.15)
       scene.add(model.object, sky)
       const key = new THREE.DirectionalLight(0xffedcf, 2.7)
       const light = () => {
         const night = dark(), background = scene.background as THREE.Color
-        if (night) background.set(0x0a1418); else background.copy(day)
+        if (night) background.set(0x0a1418); else background.copy(underwater() ? water : air)
         ;(scene.fog as THREE.FogExp2).color.copy(background)
         // Dry animals have only the studio's lamps to be seen by; at night those go down to moonlight.
-        if (model.dry) { sky.intensity = night ? .3 : 2.15; key.intensity = night ? .45 : 2.7; key.color.set(night ? 0xa9c4e8 : 0xffedcf) }
+        const moon = night && Boolean(model.dry)
+        sky.intensity = moon ? .3 : 2.15; key.intensity = moon ? .45 : 2.7; key.color.set(moon ? 0xa9c4e8 : 0xffedcf)
       }
       light()
       key.position.set(-4, 7, 3)
@@ -185,14 +189,18 @@ export class Stage {
       this.tiles.push(tile)
       framing.union(box)
     }
-    // Use one camera target and one metre scale for every biome, including different landmarks.
+    this.hold(framing)
+    return this.tiles.map(tile => tile.model)
+  }
+
+  /** Use one camera target and one metre scale for every biome, including different landmarks. */
+  private hold(framing: THREE.Box3) {
     const target = framing.getCenter(new THREE.Vector3())
     this.corners = []
     for (const x of [framing.min.x, framing.max.x])
       for (const y of [framing.min.y, framing.max.y])
         for (const z of [framing.min.z, framing.max.z]) this.corners.push(new THREE.Vector3(x, y, z).sub(target))
     for (const tile of this.tiles) tile.centre.copy(target)
-    return this.tiles.map(tile => tile.model)
   }
 
   private draw() {
@@ -205,7 +213,8 @@ export class Stage {
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h }
     const backing = this.renderer.domElement
     if (backing.width !== w || backing.height !== h) this.renderer.setSize(w, h, false)
-    const { view } = tile.model
+    const { view, frame } = tile.model
+    if (frame && frame !== this.framed) this.hold(this.framed = frame)
     if (view !== this.view) {
       this.view = view;
       ({ yaw: this.yaw, pitch: this.pitch } = view ?? FIRST)
@@ -223,20 +232,22 @@ export class Stage {
       const height = Math.abs(corner.dot(this.up))
       distance = Math.max(distance, corner.dot(this.direction) + 1.14 * Math.max(width, height) / tan)
     }
+    if (view?.at) distance = view.away ?? .57 * (view.across ?? radius) / (tan * Math.min(1, camera.aspect))
+    const target = view?.at ?? centre
     // A long lens stands far off: depth is measured from nearer the model, and the haze is what it was.
     camera.near = view ? .01 * distance : .02
-    camera.far = view ? 4 * distance : 3000
+    camera.far = Math.max(3000, 4 * distance)
     ;(tile.scene.fog as THREE.FogExp2).density = .001 * tan / Math.tan(THREE.MathUtils.degToRad(FIRST.lens / 2))
     camera.updateProjectionMatrix()
-    camera.position.copy(this.direction).multiplyScalar(distance * this.zoom).add(centre)
-    camera.lookAt(centre)
+    camera.position.copy(this.direction).multiplyScalar(distance * this.zoom).add(target)
+    camera.lookAt(target)
     const now = performance.now()
     const rawDt = tile.last ? (now - tile.last) / 1000 : 0
     tile.model.update?.(Number.isFinite(rawDt) ? Math.max(0, Math.min(.25, rawDt)) : 0)
     tile.last = now
     tile.light()
-    cameraInWater.value = Number(tile.underwater)
-    liquidDaylight.value = tile.underwater ? (tile.model.daylight ?? .15) : 1
+    cameraInWater.value = Number(tile.underwater())
+    liquidDaylight.value = tile.underwater() ? (tile.model.daylight ?? .15) : 1
     this.renderer.render(tile.scene, camera)
     // A model that jumps to something else dissolves into it: the new picture goes over the old one a little at a time.
     tile.surface.globalAlpha = 1 - .85 * (tile.model.fade ?? 0)
