@@ -24,13 +24,24 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { generateTerrain, shapePass, terrainChecksum, type TerrainData } from '../../src/world/terrain/generate'
 import { alpineGeomorphPass, graniteShelvesPass } from '../../src/world/terrain/alpineGeo/pass'
 import { TREE_STRIDE } from '../../src/world/terrain/forest'
+import { defaultPasses } from '../../src/world/terrain/generate'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
+import { plantGlacialErratics } from '../../src/world/terrain/MarsRocks'
+import { plantAlpineOutcroppings } from '../../src/world/terrain/outcropRecipes'
+import { composeBands } from '../../src/world/terrain/alpineCliffs/bands'
+import { plantTalus } from '../../src/world/terrain/graniteBoulders/talus'
+import { alpineRoadClearance } from '../../src/world/terrain/alpineLandform'
+import { ROAD_ENVELOPE } from '../../src/world/terrain/alpineGeo/shelves'
 
 afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
 
 /** The Buggy's tested climb (buggy-shared-chassis-570.test.ts), as rise over run. */
 const TESTED_CLIMB = Math.tan(14 * Math.PI / 180)
 /** The owner's world in #820, and two more. */
-const SEEDS = [894493, 4, 7]
+/** The owner's world in #820, two more, and the review's repro worlds (42: a later approach cut an
+ * earlier shelf by 2.2 m and the pass lowered ground beside a road; 4242: talus on a shelf). */
+const SEEDS = [894493, 4, 7, 42, 4242]
 
 function alpine(seed: number, shelves: number) {
   applyPlanet('alpine', seed, { nameSeed: 0, fresh: true })
@@ -170,6 +181,74 @@ describe('granite shelves (#820)', () => {
         if (seen[cellOf(d, s.path[4 * k], s.path[4 * k + 1])]) reached = true
       }
       if (!reached) faults.push(`${label}: not reachable from the pad`)
+    }
+    expect(faults, faults.join('\n')).toEqual([])
+  }, 120_000)
+
+  it.each(SEEDS)('seed %i: every shelf keeps its floor across its stated width, approach included', seed => {
+    // A later carve may not take a bench away (the review's A2: seed 42 lost 2.2 m of a floor).
+    const d = world(seed)
+    const n = d.resolution, m = n - 1, half = d.size / 2
+    const roadClear = alpineRoadClearance(d, { firstX: 1, lastX: n - 2, firstZ: 1, lastZ: n - 2 }, ROAD_ENVELOPE + 1)
+    const at = (x: number, z: number) => (((Math.round((z + half) / d.cell) % m) + m) % m) * n + (((Math.round((x + half) / d.cell) % m) + m) % m)
+    const faults: string[] = []
+    for (const [index, s] of (d.graniteShelves ?? []).entries()) {
+      const count = s.path.length / 4
+      let worst = 0, where = ''
+      for (let k = 1; k < count - 1; k++) {
+        const tx = s.path[4 * k + 4] - s.path[4 * k - 4], tz = s.path[4 * k + 5] - s.path[4 * k - 3], tl = Math.hypot(tx, tz) || 1
+        const r = s.path[4 * k + 3] - 2
+        for (const f of [-1, 0, 1]) {
+          const x = s.path[4 * k] - tz / tl * r * f, z = s.path[4 * k + 1] + tx / tl * r * f
+          const c = at(x, z)
+          // The approach may end inside a road's envelope, which the carve leaves as the road graded it.
+          if (roadClear[c] < ROAD_ENVELOPE) continue
+          const e = Math.abs(d.heights[c] - s.path[4 * k + 2])
+          if (e > worst) { worst = e; where = `path ${k}/${count}` }
+        }
+      }
+      if (worst > 0.8) faults.push(`shelf ${index} at (${s.x.toFixed(0)}, ${s.z.toFixed(0)}): ${worst.toFixed(1)} m off its floor at ${where}`)
+    }
+    expect(faults, faults.join('\n')).toEqual([])
+  }, 120_000)
+
+  it.each(SEEDS)('seed %i: the shelves leave every road\'s envelope as the road graded it', seed => {
+    // The review's A3: seed 42 had ground beside a road lowered by up to 3.6 m.
+    applyPlanet('alpine', seed, { nameSeed: 0, fresh: true })
+    const settings = currentTerrainSettings()
+    const all = defaultPasses(), i = all.findIndex(p => p.name === 'graniteShelves')
+    const before = generateTerrain(seed, settings, { passes: all.slice(0, i) })
+    const after = generateTerrain(seed, settings, { passes: all.slice(0, i + 1) })
+    const n = before.resolution
+    const roadClear = alpineRoadClearance(before, { firstX: 1, lastX: n - 2, firstZ: 1, lastZ: n - 2 }, ROAD_ENVELOPE + 1)
+    let changed = 0
+    for (let k = 0; k < before.heights.length; k++) if (roadClear[k] < ROAD_ENVELOPE && before.heights[k] !== after.heights[k]) changed++
+    expect(changed, 'cells inside a road envelope the shelves changed').toBe(0)
+  }, 120_000)
+
+  it.each(SEEDS)('seed %i: solid scenery keeps off every shelf and approach', seed => {
+    // The shared keep-out every solid placer consults (SceneryOccupancy and onGraniteShelf) covers
+    // every shelf and approach point...
+    const d = world(seed)
+    const shelves = d.graniteShelves ?? []
+    const keepOut = structuralOccupancy(d)
+    let uncovered = 0
+    for (const s of shelves) for (let k = 0; k < s.path.length; k += 4) if (!keepOut.overlaps(s.path[k], s.path[k + 1], 0.5)) uncovered++
+    expect(uncovered, 'shelf points the shared keep-out misses').toBe(0)
+    // ...and the Alpine rock placers, run on the finished world, leave the floors and approaches open
+    // (the review's A1: an erratic on seed 894493, cliffs on seed 4, talus on seed 4242).
+    const sampler = new HeightSampler(d)
+    const outcrops = composeBands(sampler, plantAlpineOutcroppings(d, sampler))
+    const solids = [
+      ...plantGlacialErratics(d, sampler).filter(r => r.solid).map(r => ({ x: r.x, z: r.z, r: r.radius })),
+      ...outcrops.map(o => ({ x: o.x, z: o.z, r: Math.max(o.sx, o.sz) })),
+      ...plantTalus(d, sampler, outcrops).filter(t => t.solid).map(t => ({ x: t.x, z: t.z, r: t.radius })),
+    ]
+    const faults: string[] = []
+    for (const f of solids) for (const [index, s] of shelves.entries()) {
+      for (let k = 0; k < s.path.length; k += 4) {
+        if (Math.hypot(f.x - s.path[k], f.z - s.path[k + 1]) < f.r + s.path[k + 3] - 1) { faults.push(`rock r ${f.r.toFixed(1)} at (${f.x.toFixed(0)}, ${f.z.toFixed(0)}) on shelf ${index}`); break }
+      }
     }
     expect(faults, faults.join('\n')).toEqual([])
   }, 120_000)

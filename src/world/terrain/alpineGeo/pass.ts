@@ -1,7 +1,8 @@
 import type { TerrainPass } from '../generate'
 import { alpineRevision, KIND_ALPINE } from '../settings'
 import { alpineGeomorph } from './geomorph'
-import { carveGraniteShelves } from './shelves'
+import { carveGraniteShelves, ROAD_ENVELOPE } from './shelves'
+import { alpineRoadClearance } from '../alpineLandform'
 
 /** Clear ground round each arrival pad, metres: the pad and its flat. The shape pass already keeps crags 70 to 150 m off it. */
 const PAD_CLEAR = 60
@@ -37,7 +38,10 @@ export const graniteShelvesPass: TerrainPass = {
       { x: volcano.x, z: volcano.z, radius: volcano.radius * 1.15 },
       ...data.layout.spawns.map(p => ({ x: p.x, z: p.z, radius: SHELF_PAD_CLEAR })),
     ]
-    const { shelves, clear } = carveGraniteShelves(data, { seed: data.seed, keep, roadDist: data.roadDist, pads: data.layout.spawns, timings: data.timings })
+    // True distance to every road out to 40 m: data.roadDist reads a sentinel past 21.5 m.
+    const n = data.resolution
+    const roadClear = alpineRoadClearance(data, { firstX: 1, lastX: n - 2, firstZ: 1, lastZ: n - 2 }, ROAD_ENVELOPE + 16)
+    const { shelves, clear } = carveGraniteShelves(data, { seed: data.seed, keep, roadClear, pads: data.layout.spawns, timings: data.timings })
     data.graniteShelves = shelves
     data.graniteShelfClear = clear
   },
