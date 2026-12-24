@@ -1,7 +1,7 @@
 /**
  * The basalt columns' switch in the ground (issue 884, material.ts).
  *
- * What must stay true for a player: off is the shipped ground, on every world; on reaches Fire's drawn shader and
+ * What must stay true for a player: off is the ground without columns, on every world; on reaches Fire's drawn shader and
  * nothing else's, and only where the broken beds it stands in are drawn; and the ground still compiles with it,
  * on a phone's tier and a desktop's. three.js files a compiled program under the material's key string, so a switch
  * missing from that string draws the same picture on and off (that happened to the beds, #898).
