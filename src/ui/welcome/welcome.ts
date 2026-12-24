@@ -104,6 +104,7 @@ ${ringHtml(RING_SHOTS.map(pic => {
       <li><span>${k('1')}<i>to</i>${k('5')}</span>choose gear</li>
       <li><span>${k('Z')}</span>Zorb ball</li>
       <li><span>${k('U')}</span>flip upright, when nearly stopped</li>
+      <li><span>${k('T')}</span>horn, for as long as you hold it</li>
       <li><span>${k('click')}</span>capture the mouse to look round</li>
       <li><span>${k('C')}</span>camera views</li>
       <li><span>${k('H')}</span>this vehicle’s controls</li>
@@ -124,6 +125,7 @@ ${ringHtml(RING_SHOTS.map(pic => {
       <li><span><b class="welcome-pill">TAG</b></span>use it: hold, and drag to aim</li>
       <li><span><b class="welcome-pill">WINGS</b></span>wings; in the jet it reads <b class="welcome-pill">MODE</b> and switches between hover and cruise</li>
       <li><span><b class="welcome-pill">FLIP</b></span>on your side or roof: back onto your wheels</li>
+      <li><span>Your vehicle</span>touch it to sound the horn, hold it to keep it sounding; from inside, the middle of the view</li>
       <li><span><b class="welcome-pill">Controls</b></span>vehicle, game mode, world and chat</li>
     </ul>
   </section>
