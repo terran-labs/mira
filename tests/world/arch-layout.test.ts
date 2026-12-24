@@ -101,11 +101,36 @@ describe('world arch site (#993)', () => {
 
     const bearing = (Math.atan2(found.dirX, -found.dirZ) * 180 / Math.PI + 360) % 360
     const facing = (Math.atan2(-Math.sin(ground.landing.heading), Math.cos(ground.landing.heading)) * 180 / Math.PI + 360) % 360
-    console.log(`ARCH-SITE recipe=${recipe} seed=${seed} bases=${data.spaceBases?.length ?? 0} searchMs=${ms.toFixed(0)} distance=${distance.toFixed(1)} bearing=${bearing.toFixed(0)} landingFaces=${facing.toFixed(0)} wet=${site.wet} pass=${found.pass} ahead=${found.ahead} sill=${sill.toFixed(2)} groundY=${site.groundY.toFixed(2)} proud=${(sill - site.groundY).toFixed(2)} x=${x.toFixed(1)} z=${z.toFixed(1)} heading=${archHeading(site).toFixed(3)} wallOver=${worst.toFixed(2)} footprintRadius=${found.footprintRadius} plantsOnLine=${found.standingOnLine} crest=${found.crest.toFixed(2)} outlook=${found.outlook.toFixed(2)} outlookBack=${found.outlookBack.toFixed(2)} turned=${(Math.acos(Math.min(1, facesLanding)) * 180 / Math.PI).toFixed(0)} arrival=${ground.landing.x.toFixed(1)},${ground.landing.z.toFixed(1)} pad0=${data.layout.spawns[0].x.toFixed(1)},${data.layout.spawns[0].z.toFixed(1)} arrivalIsPad0=${Math.abs(ground.landing.x - data.layout.spawns[0].x) < 0.5 && Math.abs(ground.landing.z - data.layout.spawns[0].z) < 0.5}`)
+    console.log(`ARCH-SITE recipe=${recipe} seed=${seed} bases=${data.spaceBases?.length ?? 0} searchMs=${ms.toFixed(0)} distance=${distance.toFixed(1)} bearing=${bearing.toFixed(0)} landingFaces=${facing.toFixed(0)} wet=${site.wet} pass=${found.pass} shows=${found.shows.toFixed(1)} sill=${sill.toFixed(2)} groundY=${site.groundY.toFixed(2)} proud=${(sill - site.groundY).toFixed(2)} x=${x.toFixed(1)} z=${z.toFixed(1)} heading=${archHeading(site).toFixed(3)} wallOver=${worst.toFixed(2)} footprintRadius=${found.footprintRadius} plantsOnLine=${found.standingOnLine} crest=${found.crest.toFixed(2)} outlook=${found.outlook.toFixed(2)} outlookBack=${found.outlookBack.toFixed(2)} turned=${(Math.acos(Math.min(1, facesLanding)) * 180 / Math.PI).toFixed(0)} arrival=${ground.landing.x.toFixed(1)},${ground.landing.z.toFixed(1)} pad0=${data.layout.spawns[0].x.toFixed(1)},${data.layout.spawns[0].z.toFixed(1)} arrivalIsPad0=${Math.abs(ground.landing.x - data.layout.spawns[0].x) < 0.5 && Math.abs(ground.landing.z - data.layout.spawns[0].z) < 0.5}`)
     // Why places within the nearer ring were ruled out, counted by reason.
     const b = data.spaceBases?.[0]
     const from = b ? Math.hypot(wrapCoord(b.x - ground.landing.x, data.size), wrapCoord(b.z - ground.landing.z, data.size)) : 0
     console.log(`ARCH-AROUND recipe=${recipe} seed=${seed} ${Object.entries(why.around).sort().map(([k, n]) => `${k}=${n}`).join(' ')}${b ? ` base: ${from.toFixed(0)} m from the landing, footprint=${b.footprintRadius.toFixed(0)} plinth=${b.plinthRadius.toFixed(0)} grade=${(b.gradeRadius ?? 0).toFixed(0)}` : ''}`)
+  }, 60_000)
+})
+
+describe('world arch on a sea of ice (#993)', () => {
+  // The owner of a world may thaw its sea and raise or lower it; the arch is found again each time.
+  const id = 'ice', seed = canonicalSeed(id)
+  it.each([true, false].flatMap(frozen => [-12, 0, 6, 15].map((level): [boolean, number] => [frozen, level])))('frozen %s, sea at %i m: drivable to the arch and through it', (frozen, level) => {
+    applyPlanet(id, seed, { source: 'preset', fresh: true })
+    params.set('world.spaceBases', 2, 'preset')
+    params.set('world.seaFrozen', frozen, 'preset')
+    params.set('world.lavaAltitude', level, 'preset')
+    snapSeaLevel()
+    const ground = archGroundOf(sharedTerrain(seed, currentTerrainSettings()), { level, frozen })
+    const found = archSiteSearch(ground, id, seed)
+    const [x, , z] = found.site.pose.p, [nx, , nz] = found.site.pose.n, sill = archSillY(found.site)
+    // Along the way in and out: nowhere deeper than wheels can go, off the arch's own deck and ramps.
+    let deepest = 0
+    for (let d = -ARCH_RUNOUT; d <= ARCH_APPROACH; d += 4) {
+      const h = ground.heightAt(x + nx * d, z + nz * d), l = ground.liquidAt(x + nx * d, z + nz * d)
+      const built = sill - Math.max(0, d > 0 ? d - ARCH_DECK_FRONT : -d - ARCH_DECK_BACK) * ARCH_RAMP_SLOPE
+      deepest = Math.max(deepest, l - Math.max(h, built))
+    }
+    console.log(`ARCH-ICE frozen=${frozen} level=${level} pass=${found.pass} wet=${found.site.wet} sill=${sill.toFixed(2)} proud=${(sill - found.site.groundY).toFixed(2)} distance=${found.distance.toFixed(0)} deepest=${deepest.toFixed(2)} x=${x.toFixed(0)} z=${z.toFixed(0)}`)
+    expect(sill).toBeGreaterThanOrEqual(ground.heightAt(x, z) - 1e-6)
+    expect(deepest).toBeLessThan(0.7)
   }, 60_000)
 })
 
