@@ -11,8 +11,8 @@ decided, and says which. Proposals and open questions are on issue `#1103` until
 
 ## 1. The rule for a new or changed test
 
-Four lines, carried in every builder's assignment since 24 December 2026 (the coordinator's
-decision that day, after the audit on `#1103` measured about 40 new test files a day):
+Four lines, carried in every builder's assignment since 24 December 2026 and approved by the
+owner that day, after the audit on `#1103` measured about 40 new test files a day:
 
 1. A fix adds a case to the existing test of that subject. It does not start a new file.
 2. A new test file opens by naming the fault a player would hit if it failed.
@@ -141,7 +141,7 @@ size gate, field switches), and the tests of tools that decide a release verdict
   The suite's counts change with almost every merge, so they are not generated here: a generated
   count would go stale on every branch that adds a test. `node tools/test-audit-report.mjs
   weekly <suite log>` prints the current counts and the week's change.
-- **The weekly audit** is `ops/PROTOCOL.md`, section 8. Its measurements come from
+- **The weekly report** runs on Tuesdays at 8:00 AM PST (the owner's approval of 24 December 2026) and only measures; acting on it follows `ops/PROTOCOL.md`, section 8. Its suite log is the one for the newest beta's commit: on Nexus, `~/mira-queue/suites/suite-<full commit>.json` holds the result and `~/mira-logs/suite-<first nine of the commit>-<MMDD-HHMMSS>-vitest.log` the log (the newest, if several). A missing log is reported as missing; the report never falls back to another commit. Its measurements come from
   `tools/test-audit-report.mjs` (`weekly`, `growth`, `churn`, `timings`), which reads git, the
   test files and saved suite logs and runs no test.
 - **Drift.** `node tools/living-docs.mjs report` lists the commits to the files this document
