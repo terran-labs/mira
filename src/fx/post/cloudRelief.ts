@@ -1,24 +1,40 @@
 /**
- * Shape and self-shadow of the low cloud deck (#954, after #859): the numbers behind five settings that
- * cloudStrata.ts reads, all 0 by default, and at 0 the deck is the deck it was.
+ * Shape and self-shadow of the low cloud deck (#954, after #859): the numbers behind `post.cloudShape`, which
+ * chooses what the march (cloudStrata.ts) is built with. No three.js here, so any slice can read it.
+ *
+ *   0  the deck as it was: the same shader, not the new one with its terms at zero
+ *   1  a solid body with a lit side and a dark side (post.cloudBody, post.cloudSelfShadow)
+ *   2  and domed heads over a flat base, with a silver edge against the sun (post.cloudBillowDomes, post.cloudSilverEdge)
+ *   3  and lumps on the heads (post.cloudBillowLumps)
  *
  * The owner, 23 December 2026, shown three looks tuned from the settings there were: "None is enough: build
  * real billow detail into the shapes". The deck read as flat for three reasons, none of them noise:
  *
  *   mist   Alpine's deck has a density of 0.16. A sight line went some 160 m into a cloud 200 m thick before
- *          it was mostly absorbed, so a fold 30 m deep was averaged with everything behind it. `cloudBody`
+ *          it was mostly absorbed, so a fold 30 m deep was averaged with everything behind it. `post.cloudBody`
  *          makes the body of a thin deck solid enough to have a surface.
  *   fill   In Alpine's daylight an even cream floor was laid over whatever the march had shaded, up to
  *          64 percent of it inside a body, and the lit cloud above bled light into every base.
- *          `cloudSelfShadow` takes most of both away.
- *   taps   The nearest sun tap stood 40 m off, and cloud was all or nothing to it. With `cloudSelfShadow`
- *          it stands 18 m off and sees how deep it is, so shade grades over a head.
+ *          `post.cloudSelfShadow` takes most of both away while the sun is high.
+ *   taps   The nearest sun tap stood 40 m off at midday and twice that at dusk, and cloud was all or nothing to
+ *          it. With `post.cloudSelfShadow` it stands under half as far off and sees how deep it is, so shade
+ *          grades over a head.
  *
- * `cloudBillowDomes` and `cloudBillowLumps` move the surface itself. Both use the channels of the one shape
- * read a sample already makes, so the sun taps see the same heads and lumps the eye does and they shade each
- * other. No setting here adds a texture read, a step, a pass or a texture.
+ * `post.cloudBillowDomes` and `post.cloudBillowLumps` move the surface itself. Both use the channels of the one
+ * shape read a sample already makes, so the sun taps see the same heads and lumps the eye does and they shade
+ * each other. Nothing here adds a texture read, a step, a pass or a texture.
  */
 
+/** What post.cloudShape asks for, as a whole step. Only the deck cut from baked noise (cloud look 2) has shapes. */
+export function cloudShapeStep(setting: unknown, look = 2): 0 | 1 | 2 | 3 {
+  const n = Math.round(Number(setting))
+  return look >= 2 && n > 0 ? Math.min(3, n) as 1 | 2 | 3 : 0
+}
+
+// How solid a cloud is ------------------------------------------------------------------------
+
+/** Extinction per metre of full-density cloud along a sight line. */
+export const CLOUD_EXTINCTION = 0.04
 /** Density a cloud's body is raised to with cloudBody at 1: a sight line is mostly absorbed in about 25 m. */
 export const BODY_DENSITY = 1
 /** A deck thinner than this is on its way to no cloud at all, and takes only its share of the body. */
@@ -26,13 +42,27 @@ const BODY_FADE = 0.1
 
 /**
  * The deck's density with `body` (0 to 1) of post.cloudBody. Never less than the deck had, so a planet whose
- * air already makes heavy cloud (Mire) gets no heavier, and none where there is none.
+ * air already makes heavy cloud (Mire) gets no heavier, and none where there is none. Built in from shape 1 up:
+ * pass `body` as 0 under that.
  */
 export function cloudBodyDensity(density: number, body: number, air = 1): number {
   if (!(density > 0) || !(body > 0)) return density
   const solid = BODY_DENSITY * Math.max(0, Math.min(1, air)) * Math.min(1, density / BODY_FADE)
   return density + Math.max(0, solid - density) * Math.min(1, body)
 }
+
+/**
+ * The share of cloudBody the way to the sun takes, for a sun of this height (its sine). The eye's body in full
+ * would make that way six times as deep over Alpine, and at dusk, when the light crosses the deck at a slant,
+ * each cloud would put out the ones behind it: the sky's pink underlighting with them.
+ */
+export const SUN_BODY = 0.45, SUN_BODY_LOW = 0.15
+export function cloudSunBody(body: number, sunY: number): number {
+  const t = Math.max(0, Math.min(1, (sunY - LOW_SUN_FROM) / (LOW_SUN_TO - LOW_SUN_FROM)))
+  return body * (SUN_BODY_LOW + (SUN_BODY - SUN_BODY_LOW) * (t > 0 ? t * t * (3 - 2 * t) : 0))
+}
+
+// Shape ---------------------------------------------------------------------------------------
 
 /**
  * How far the settings move what a sample must clear to be cloud. The shape rises about 0.1 in 7 m, and
@@ -43,6 +73,15 @@ export function cloudBodyDensity(density: number, body: number, air = 1): number
 export const DOME_CUT = 1.3, DOME_MIDDLE = 0.6, BASE_FILL = 0.1, LUMP_CUT = 1.6, LUMP_MIDDLE = 0.48
 /** The two finer cell sizes (60 m and 30 m) in a lump. */
 export const LUMP_WEIGHTS = [0.6, 0.4] as const
+/**
+ * How fast those two sizes go flat, lumps and folds alike, as a march step outgrows them (per unit of the march's
+ * blur, which is 0 up to a 30 m step and 0.2 at 110 m): 30 m cells are gone by a step of 63 m, 60 m cells by 110 m.
+ */
+export const CELL_FADE = [5, 12] as const
+/** How freely a cloud may grow as its cover falls to none, and where under a column's top growth ends (share of it). */
+export const GROW = 1.5, GROW_TOP = 0.7
+
+// Light ---------------------------------------------------------------------------------------
 
 /** Cell sizes that make a fold, and the values between which a sample goes from the bottom of one to open. */
 export const FOLD_WEIGHTS = [0.45, 0.35, 0.2] as const, FOLD_FROM = 0.38, FOLD_TO = 0.6
@@ -52,8 +91,19 @@ export const SHADE_SOFT = 0.2
 /** Two sun taps, [how far, how much of the way it stands for], with self-shadow at 0 and at 1. Each pair sums to 3. */
 export const TAPS_TWO = [[0.6, 1.2], [2.1, 1.8]] as const, TAPS_TWO_NEAR = [[0.28, 0.8], [1.5, 2.2]] as const
 /** Most that self-shadow takes: the sky's and the sun's light in a fold, the light in a base, the lit body's
- * bleed into it, the ground's glow, and the even daylight fill. And what it gives a sunlit head. */
-export const FOLD_SKY = 0.6, FOLD_SUN = 0.55, BASE_DARK = 0.5, BLEED_LESS = 0.8, UNDER_LESS = 0.35, FILL_LESS = 0.9, HEAD_GAIN = 0.5
+ * bleed into it, the ground's glow, the zenith's, and the even daylight fill. And what a sunlit head gains. */
+export const FOLD_SKY = 0.6, FOLD_SUN = 0.55, BASE_DARK = 0.5, BLEED_LESS = 0.8, UNDER_LESS = 0.35, OVER_LESS = 0.8, FILL_LESS = 0.9, HEAD_GAIN = 0.5
+
+/**
+ * Dark bases belong to a high sun. Between these sines of its height they fade: a low sun shines in under the
+ * deck, and what it sends through the lit body is all that keeps a base peach. Without it a base has only the sky's
+ * light in the planet's blue shade colour, which over a peach horizon comes out a dirty grey (Alpine at dusk:
+ * about 0.18, 0.16, 0.16 against 0.32, 0.25, 0.19 before). Night cloud keeps its light for the same reason:
+ * softly lit, never black (#434). The bleed comes back whole, the other darkening keeps LOW_KEEPS of itself.
+ */
+export const LOW_SUN_FROM = 0.08, LOW_SUN_TO = 0.35, LOW_KEEPS = 0.35
 
 /** The silver edge: how forward its light is, its cap and its strength against the sun's. */
 export const RIM_PHASE = 0.72, RIM_CAP = 8, RIM_GAIN = 0.07
+/** The deck density at which a cloud has a rim to light. A thinner one is all rim, and takes its share or it would glow whole. */
+export const RIM_BODY = 0.6

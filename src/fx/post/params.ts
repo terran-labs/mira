@@ -223,14 +223,16 @@ export const postCloudLimbRing = defineParam({ id: 'post.cloudLimbRing', label: 
  */
 export const postCloudDetail = defineParam({ id: 'post.cloudDetail', label: 'Cloud edge wisps (detail erosion)', group: g, scope: c, default: 0.5, min: 0, max: 1, step: 0.05 })
 /**
- * Shape and self-shadow of the low deck (#954, #859; cloudRelief.ts). All 0 by default, which is the deck as it
- * was, all uniforms, and none adds a texture read. They are made to be used together: folds shade nothing in mist.
+ * Shape and self-shadow of the low deck (#954, #859; cloudRelief.ts). This chooses what the march is built with, so
+ * a change rebuilds the cloud pass behind the settings veil (a row of PRESET_TABLE). 0 is the shader as it was.
  */
-export const postCloudBody = defineParam({ id: 'post.cloudBody', label: 'Cloud relief: solid bodies (0 as now)', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05 })
-export const postCloudSelfShadow = defineParam({ id: 'post.cloudSelfShadow', label: 'Cloud relief: dark bases and folds, bright heads (0 as now)', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05 })
-export const postCloudSilverEdge = defineParam({ id: 'post.cloudSilverEdge', label: 'Cloud relief: silver edge against the sun (0 as now)', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05 })
-export const postCloudBillowDomes = defineParam({ id: 'post.cloudBillowDomes', label: 'Cloud relief: domed heads over a flat base (0 as now)', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05 })
-export const postCloudBillowLumps = defineParam({ id: 'post.cloudBillowLumps', label: 'Cloud relief: lumps on the heads (0 as now)', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05 })
+export const postCloudShape = defineParam({ id: 'post.cloudShape', label: 'Cloud shape: 0 as now, 1 solid with light and shade, 2 and domed heads, 3 and lumps', group: g, scope: c, default: 0, min: 0, max: 3, step: 1, deferred: true })
+/** Tuning inside a build that has them, each a uniform: free to drag, and read by nothing while the shape is 0. */
+export const postCloudSelfShadow = defineParam({ id: 'post.cloudSelfShadow', label: 'Cloud shape 1 up: dark bases and folds, bright heads', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
+export const postCloudSilverEdge = defineParam({ id: 'post.cloudSilverEdge', label: 'Cloud shape 2 up: silver edge against the sun', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
+export const postCloudBody = defineParam({ id: 'post.cloudBody', label: 'Cloud shape 1 up: solid bodies', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
+export const postCloudBillowDomes = defineParam({ id: 'post.cloudBillowDomes', label: 'Cloud shape 2 up: domed heads over a flat base', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
+export const postCloudBillowLumps = defineParam({ id: 'post.cloudBillowLumps', label: 'Cloud shape 3: lumps on the heads', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
 export const postCloudMultiScatter = defineParam({ id: 'post.cloudMultiScatter', label: 'Cloud light scattered many times', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
 export const postCloudWeather = defineParam({ id: 'post.cloudWeather', label: 'Cloud weather map (0 even cover)', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
 /**

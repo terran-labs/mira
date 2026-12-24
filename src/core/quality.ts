@@ -259,6 +259,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // The cloud strata preview (post.cloudLook, issue 327): shadow samples a lit step takes toward
   // the sun. High takes two, as its clouds are the frame's dearest pass on the reference phone.
   'post.cloudLightTaps': [2, 2, 2, 2, 3, 3],
+  // Cloud shape and self-shadow (#954, src/fx/post/cloudRelief.ts): the default at every level. The row is here
+  // so that a change by hand, which rebuilds the cloud pass, is made behind the settings veil.
+  'post.cloudShape': [D, D, D, D, D, D],
   // Full-resolution high cloud layers inline +47 KB / +92 branches into the native fullscreen
   // composite shader; keep them in the sub-resolution cloud pass below Cinematic on desktop
   // and below Ultra on mobile (MOBILE_PRESET_OVERRIDES).

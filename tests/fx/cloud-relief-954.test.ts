@@ -3,9 +3,18 @@
  * a heavy deck is never made heavier, and with the settings at 0 the deck keeps its own density.
  */
 import { describe, expect, it } from 'vitest'
-import { BODY_DENSITY, TAPS_TWO, TAPS_TWO_NEAR, cloudBodyDensity } from '../../src/fx/post/cloudRelief'
+import { BODY_DENSITY, TAPS_TWO, TAPS_TWO_NEAR, cloudBodyDensity, cloudShapeStep } from '../../src/fx/post/cloudRelief'
 
 describe('cloud relief (#954)', () => {
+  it('builds the deck as it was unless a whole shape is asked for, and never in the look that has none', () => {
+    for (const off of [0, -1, 0.4, NaN, undefined, 'x']) expect(cloudShapeStep(off)).toBe(0)
+    for (const step of [1, 2, 3]) {
+      expect(cloudShapeStep(step)).toBe(step)
+      expect(cloudShapeStep(step, 1)).toBe(0)
+    }
+    expect(cloudShapeStep(9)).toBe(3)
+  })
+
   it('leaves the deck alone at 0, never thins it, and puts no cloud in a clear or airless sky', () => {
     for (const density of [0, 1e-4, 0.05, 0.16, 0.4, 1, 1.65]) {
       expect(cloudBodyDensity(density, 0)).toBe(density)
