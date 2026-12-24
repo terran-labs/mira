@@ -35,6 +35,8 @@ const [out = '/tmp/mira-926-ground', ...flags] = process.argv.slice(2)
 const flag = (name, fallback) => flags.find(f => f.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback
 const world = flag('world', 'archipelago')
 const seed = flag('seed', '7')
+// A bare Alpine code is the landform from before the granite one, and that one has no pack.
+const code = `${world}.${seed}${world === 'alpine' ? '~terrain.alpineRevision=2' : ''}`
 const sizes = flag('sizes', 'desktop,phone').split(',')
 const soilMin = Number(flag('soil-min', '6'))
 const shotList = flag('shots', 'beach,soil,slope,rock,wide').split(',')
@@ -178,7 +180,7 @@ try {
       })
     }
     const off = mode.name === 'generated' ? '&pbrRocks=0' : ''
-    await page.goto(`${base}?world=${world}.${seed}&autoplay=1&vehicle=jet&daydream=0&gfx=${v.gfx}${off}${mode.query ?? ''}&room=g926-${size}-${mode.name}-${process.pid}`)
+    await page.goto(`${base}?world=${code}&autoplay=1&vehicle=jet&daydream=0&gfx=${v.gfx}${off}${mode.query ?? ''}&room=g926-${size}-${mode.name}-${process.pid}`)
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
     const profile = await page.evaluate(async () => (await import('/src/core/quality.ts')).resolvedQualityProfile())
     if (profile !== (phone ? 'mobile' : 'desktop')) throw new Error(`${size} take runs the ${profile} profile`)

@@ -25,6 +25,8 @@ const [dir, ...flags] = process.argv.slice(2)
 const flag = (name, fallback) => flags.find(f => f.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback
 if (!dir) { console.error('Usage: node tools/ground-pack-network.mjs <snapshot> [--out=report.json] [--worlds=a,b] [--other=c]'); process.exit(2) }
 const worlds = flag('worlds', 'archipelago,badlands').split(','), other = flag('other', 'alpine')
+/** A fresh page's world code. A bare Alpine code is the landform from before the granite one, which has no pack. */
+const codeOf = world => `${world}.7${world === 'alpine' ? '~terrain.alpineRevision=2' : ''}`
 /** The pack each world owns, or null for a world on generated ground. Matches pbrTerrainPackRegistry.ts. */
 const PACK_OF = { archipelago: 'tropic', alpine: 'alpine', swamp: 'mire', ares: 'mars', volcanic: 'volcanic', desert: 'desert' }
 setTimeout(() => { console.log('ground-pack-network: deadline reached, giving up'); process.exit(2) }, 9 * 60 * 1000).unref()
@@ -66,12 +68,13 @@ try {
   const finish = async (target, name, world) => {
     const expected = PACK_OF[world] ?? null
     if (expected) {
-      await target.waitForFunction(id => { const s = window.__miraPbrRocksStats; return s?.packId === id && (s.ready || s.failed) }, expected, { timeout: 120000 })
+      await target.waitForFunction(id => { const s = window.__miraPbrRocksStats; return s?.packId === id && (s.ready || s.failed) }, expected, { timeout: 60000 })
+        .catch(() => console.log(`PACK NETWORK ${name}: ${expected} neither loaded nor failed in 60 s`))
     }
     // Long enough for a stray request for another world's pack to show itself.
     await target.waitForTimeout(5000)
     const stats = await target.evaluate(() => window.__miraPbrRocksStats ?? null)
-    steps.push({ name, world, expected, pack: expected ? { id: stats.packId, tier: stats.tier, ready: stats.ready, bytes: stats.wireBytes, fetchMs: stats.fetchMs, transcodeMs: stats.transcodeMs } : null })
+    steps.push({ name, world, expected, pack: expected && stats ? { id: stats.packId, tier: stats.tier, ready: stats.ready && stats.packId === expected, bytes: stats.wireBytes, fetchMs: stats.fetchMs, transcodeMs: stats.transcodeMs } : null })
   }
 
   await page.goto(`${base}?room=packs926-${process.pid}&daydream=0`, { waitUntil: 'load', timeout: 120000 })
@@ -94,7 +97,7 @@ try {
 
   for (const [world, name] of [[other, `${other}, fresh page, first visit`], [worlds[0], `${worlds[0]}, fresh page, return visit`]]) {
     step = name
-    await page.goto(`${base}?world=${world}.7&autoplay=1&daydream=0&room=packs926-${world}-${process.pid}`, { waitUntil: 'load', timeout: 120000 })
+    await page.goto(`${base}?world=${codeOf(world)}&autoplay=1&daydream=0&room=packs926-${world}-${process.pid}`, { waitUntil: 'load', timeout: 120000 })
     await page.waitForFunction(() => window.mira?.shell?.playing && !window.mira.shell.dropping, null, { timeout: 180000 })
     await finish(page, name, world)
   }
