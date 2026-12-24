@@ -757,6 +757,12 @@ export class Volcanics implements System {
     for (const mesh of [this.leadClip?.group.children[0], this.leadShelf[0]?.mesh, this.leadWalls[0]?.mesh]) if (mesh) yield mesh as THREE.Mesh
   }
 
+  /** A lead's water is the largest shader on a frozen world, and at the landing it is mostly out of sight (#1019). */
+  *precompileLongestMeshes(): Iterable<THREE.Mesh> {
+    const water = this.leadClip?.group.children[0]
+    if (water) yield water as THREE.Mesh
+  }
+
   prepareClimb(): void {
     // A paused world may still have the old level's water/clipmap geometry. Rebuild it before
     // covered quality discovery on every biome (not only volcanic worlds with vents), while
