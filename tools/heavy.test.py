@@ -628,7 +628,7 @@ class PhaseTests(HeavyCase):
     def fake_release(self, body=''):
         # Stands in for release.sh: takes the hold over as 'running', as the real one does.
         path = self.root / 'release'
-        path.write_text(f'#!/bin/sh\npython3 "{SCRIPT.with_suffix(".py")}" hold running $$ || exit 3\necho started >> {self.root}/release-ran\n{body}\n')
+        path.write_text(f'#!/bin/sh\npython3 "{SCRIPT.with_suffix(".py")}" hold running $$ || exit 3\necho started >> {self.root}/release-ran\necho "$3" >> {self.root}/modes\n{body}\n')
         path.chmod(0o755)
         return path
 
@@ -650,6 +650,18 @@ class PhaseTests(HeavyCase):
         out, _ = ship.communicate(timeout=LIMIT)
         self.assertIn('GATE WAIT', out); self.assertIn('GATE PASSED', out)
         self.assertEqual((self.root / 'mira-ship-7.done').read_text().strip(), 'release rc=0')
+
+    def test_the_dry_run_waits_at_the_gate_too(self):
+        # #920: it ran before the gate, on a busy machine, and its smoke test failed a good build.
+        load = self.root / 'load'; load.write_text('20.00')
+        ship = self.ship(load, self.fake_release(), {'MIRA_SHIP_DRY': '1'})
+        self.until('the gate hold', self.hold_text)
+        time.sleep(3)
+        self.assertFalse((self.root / 'modes').exists(), 'the dry run started on a busy machine')
+        load.write_text('3.00')
+        out, _ = ship.communicate(timeout=LIMIT)
+        self.assertEqual((self.root / 'modes').read_text().splitlines(), ['--dry-run', ''])
+        self.assertEqual(out.count('GATE PASSED'), 2, 'one gate before the dry run and one before the release')
 
     def test_ship_gives_up_at_the_gate_timeout_and_lifts_its_hold(self):
         load = self.root / 'load'; load.write_text('20.00')
