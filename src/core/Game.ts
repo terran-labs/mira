@@ -1907,12 +1907,16 @@ export class Game {
         resolve()
       })
     })
-    const submit = () => {
+    // `all` draws with culling off, as world entry and Auto's climb do: what lies behind the player
+    // when they choose the level would otherwise build its pipelines in view when they turn (#994).
+    const submit = (all = false) => {
       signal.throwIfAborted()
       const hidden: THREE.Object3D[] = []
+      const culled: THREE.Object3D[] = []
       const drawRanges: SavedDrawRange[] = []
       const seenRanges = new Set<THREE.BufferGeometry>()
       try {
+        if (all) this.scene.traverse(o => { if (o.frustumCulled) { o.frustumCulled = false; culled.push(o) } })
         for (const system of this.systems) {
           if (!system.precompileQualityMeshes) continue
           for (const mesh of system.precompileQualityMeshes()) {
@@ -1930,10 +1934,12 @@ export class Game {
         })
       } finally {
         this.postChain?.setCovered?.(false)
+        for (const o of culled) o.frustumCulled = true
         for (let i = hidden.length - 1; i >= 0; i--) hidden[i].visible = false
         restorePrecompileDrawRanges(drawRanges)
       }
     }
+    const submitAll = () => submit(true)
     progress('Preparing visible surfaces')
     await frame()
     signal.throwIfAborted()
@@ -1942,7 +1948,7 @@ export class Game {
     // once, below. One wait after each part left the compiler idle behind the slowest shader: on a
     // Pixel 11 Pro the terrain alone held the first wait for about 10 s while the reduced picture
     // and the vehicles, another 20 s of waits, had not been asked for yet (#929).
-    if (batch) batch.run(true, submit)
+    if (batch) batch.run(true, submitAll)
     // A player enabling Liquid mid-drive missed entry's covered preset sweep.
     // Reserve the lower eligible presets before any automatic quality change can reveal them.
     const chain = this.postChain
@@ -1955,7 +1961,7 @@ export class Game {
       if (chain.coveredVariantKey?.(shed) !== chain.coveredVariantKey?.(this.quality.renderPreset(level, true))) {
         signal.throwIfAborted()
         await chain.warmCovered({ yieldFrame: async () => { await frame(); signal.throwIfAborted() },
-          draw: () => { if (batch) batch.run(true, submit); else submit() } }, shed)
+          draw: () => { if (batch) batch.run(true, submitAll); else submitAll() } }, shed)
       }
     }
     if (prepareGlass && chain?.warmCovered) {
@@ -1964,7 +1970,7 @@ export class Game {
         for (const target of [preset, { ...preset, shed: true }]) {
           signal.throwIfAborted()
           await chain.warmCovered({ yieldFrame: async () => { await frame(); signal.throwIfAborted() },
-            draw: () => { if (batch) batch.run(true, submit); else submit() } }, target)
+            draw: () => { if (batch) batch.run(true, submitAll); else submitAll() } }, target)
         }
       }
     }
@@ -2011,7 +2017,7 @@ export class Game {
     progress('Drawing the new level')
     await frame()
     signal.throwIfAborted()
-    submit()
+    submit(!batch) // Without a batch this is the first draw of the level, and the only one of the whole view.
     await this.finishWorldFrame(signal, () => signal.throwIfAborted(), false)
     signal.throwIfAborted()
     // Let the ordinary camera, governor and post chain present both temporal targets

@@ -568,6 +568,25 @@ it.each(['complete', 'missing', 'throw', 'preset'])('covers both Jet gear states
   expect(jet.material).toBe(original)
 })
 
+it('asks for what lies behind the camera when the player chooses a level, and culls again after (#994)', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 1))
+  const scene = new Scene(), behind = new Mesh(), culled: boolean[] = []
+  scene.add(behind)
+  const backend = { parallel: true, createRenderPipeline() {}, draw() {} }
+  const renderer = { backend, _nodes: { nodeFrame: { frameId: 0 } }, render() { culled.push(behind.frustumCulled) } }
+  const game = Object.assign(Object.create(Game.prototype), {
+    scene, renderer, systems: [],
+    quality: { governor: { level: 4 }, settleCoveredPostBudget() {}, takePixelRatio() {} },
+  })
+  const change = game.prepareManualQuality(() => {}, new AbortController().signal)
+  await vi.advanceTimersByTimeAsync(30)
+  await change
+  expect(culled[0]).toBe(false)
+  expect(culled.at(-1)).toBe(true)
+  expect(behind.frustumCulled).toBe(true)
+})
+
 it.each(['dispose', 'deadline'])('releases a cold manual change on %s and prevents a late draw', async reason => {
   vi.useFakeTimers()
   vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 1))

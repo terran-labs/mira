@@ -712,9 +712,13 @@ export class Volcanics implements System {
     if (this.sampler.data.vents.length) this.emitters.prepareBatches()
   }
 
-  precompileQualityMeshes(): Iterable<THREE.Mesh> {
+  *precompileQualityMeshes(): Iterable<THREE.Mesh> {
     this.prepareClimb()
-    return this.precompileMeshes()
+    yield* this.precompileMeshes()
+    // update() hides the lakes, rivers and ice sheets behind the camera or over the horizon. Entry
+    // shows them all (prepareCoveredDraw); without this a change of level left them to build in view,
+    // a freeze of 1 to 2 s each for the two ice shaders on a Pixel 11 Pro (#994).
+    for (const { mesh } of this.meshes) if (!mesh.visible) yield mesh
   }
   precompileFirstMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
 

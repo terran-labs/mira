@@ -146,6 +146,14 @@ describe('Volcanics inland warmCpuDuringBatch overlap (Wave 40A, #151)', () => {
         expect(w.fragment).toBe(r.fragment)
       }
 
+      // A level can be chosen with water behind the player or over the horizon. A change of level
+      // offers those surfaces too, or they build in view on the way there (#994).
+      eager.update()
+      const unseen = priv(eager).meshes.map(m => m.mesh).filter(mesh => !mesh.visible)
+      expect(unseen.length).toBeGreaterThan(0)
+      const offered = new Set(eager.precompileQualityMeshes())
+      expect(unseen.filter(mesh => !offered.has(mesh))).toHaveLength(0)
+
       // Running warmCpuDuringBatch yields and produces identical mesh & vertex counts, then disposes warmup mesh.
       const labels: string[] = []
       await deferred.warmCpuDuringBatch(async label => { labels.push(label) })
