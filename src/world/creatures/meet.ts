@@ -369,3 +369,83 @@ function search(animal: Whereabouts, ground: MeetGround, rings: readonly number[
   }
   return best
 }
+
+// ---------------------------------------------------------------------------------------------
+// `?start=X,Z,HEADING`: the same placement for a thing that stays where it is (a grove of glowing
+// plants, a cave mouth, a view), which no family answers for.
+// ---------------------------------------------------------------------------------------------
+
+/** A place a link asks to start at: world metres, and a compass heading in degrees (0 north, clockwise, as the map shows it). */
+export interface StartAsk { x: number; z: number; degrees?: number }
+
+/** What `?start=` holds, or undefined when it is not two or three numbers. */
+export function startAsked(raw: string | null | undefined): StartAsk | undefined {
+  if (!raw) return undefined
+  const parts = raw.split(',').map(part => part.trim())
+  if (parts.length < 2 || parts.length > 3 || parts.some(part => part === '')) return undefined
+  const [x, z, degrees] = parts.map(Number)
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return undefined
+  if (parts.length === 2) return { x, z }
+  return Number.isFinite(degrees) ? { x, z, degrees } : undefined
+}
+
+/** The game's heading (radians about +Y, 0 faces -Z) for a compass heading in degrees: the map's `bearing`, turned about. */
+export const headingOf = (degrees: number): number => {
+  const turn = ((degrees % 360) + 360) % 360
+  return turn === 0 ? 0 : -turn * Math.PI / 180
+}
+
+const tidy = (value: number): number => Math.round(value * 10) / 10
+/** The link for a place: what a page puts after the address to start a visit there, facing `heading` degrees by the compass. */
+export const startLink = (planet: string, seed: number, x: number, z: number, heading?: number): string =>
+  `?planet=${planet}&seed=${seed}&start=${tidy(x)},${tidy(z)}${heading === undefined ? '' : `,${tidy(heading)}`}`
+
+/** A start at or beside an asked place: how far it is from that place, and why the place itself would not do. */
+export interface StartSpot {
+  x: number; y: number; z: number; heading: number
+  /** Metres from the asked place: 0 when it is the place itself. */
+  moved: number
+  why?: MeetRule
+}
+
+/** How far out a place to stand is looked for when the asked one will not do, metres, nearest first. */
+const START_RINGS = [2, 4, 6, 9, 12, 16, 22, 30, 40, 55, 75, 100, 130] as const
+
+/** The surface a vehicle is seated on at a point: the water for one that floats, else footing as the last meet search takes it. */
+function startSurface(ground: MeetGround, x: number, z: number, floats: boolean, tally?: MeetTally): number {
+  if (floats) {
+    const y = ground.heightAt(x, z), liquid = ground.liquidHeightAt(x, z)
+    if (Number.isFinite(y) && liquid > y + .15 && !ground.lavaAt(x, z)) return liquid
+  }
+  return meetSurface(ground, x, z, false, tally, true)
+}
+
+/**
+ * The asked place itself if a vehicle can be seated there, on the ground or, for one that
+ * `floats`, on the water; else the nearest place that will do, the flattest at that distance.
+ * Facing the asked heading either way. Undefined when nothing within 130 m will do.
+ */
+export function startNear(ask: StartAsk, ground: MeetGround, floats = false): StartSpot | undefined {
+  if (!Number.isFinite(ask.x) || !Number.isFinite(ask.z)) return undefined
+  const size = ground.size, inside = (v: number) => size ? wrapCoord(v, size) : v
+  const heading = headingOf(ask.degrees ?? 0), x0 = inside(ask.x), z0 = inside(ask.z)
+  const first: MeetTally = {}
+  const y0 = startSurface(ground, x0, z0, floats, first)
+  if (Number.isFinite(y0)) return { x: x0, y: y0, z: z0, heading, moved: 0 }
+  const why = Object.keys(first)[0] as MeetRule | undefined
+  for (const radius of START_RINGS) {
+    // A place about every two metres round the ring.
+    const around = Math.min(48, Math.max(8, Math.round(radius * Math.PI)))
+    let best: StartSpot | undefined, flattest = -Infinity
+    for (let k = 0; k < around; k++) {
+      const a = k / around * Math.PI * 2
+      const x = inside(x0 + Math.cos(a) * radius), z = inside(z0 + Math.sin(a) * radius)
+      const y = startSurface(ground, x, z, floats)
+      if (!Number.isFinite(y)) continue
+      const up = ground.upAt(x, z)
+      if (up > flattest) { flattest = up; best = { x, y, z, heading, moved: radius, why } }
+    }
+    if (best) return best
+  }
+  return undefined
+}

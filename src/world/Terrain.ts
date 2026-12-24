@@ -56,6 +56,12 @@ export interface MeetStart extends SpawnPoint {
   note?: string
 }
 
+/** A start at or beside a place a link asked for (`?start=`): how far it was moved, and why. */
+export interface StartPlace extends SpawnPoint {
+  moved: number
+  why?: string
+}
+
 /** An animal that is in the world with nowhere round it to start, and why: for the console line. */
 export interface MeetRefusal {
   animal: { x: number; y: number; z: number }
@@ -176,6 +182,12 @@ export interface Terrain {
    * Undefined when no such animal lives here; a refusal when one does and nowhere near it will do.
    */
   meetStart?(animal: string, floats?: boolean): MeetStart | MeetRefusal | undefined
+  /**
+   * A start at a place a link asks for (`?start=X,Z,HEADING`, creatures/meet.ts): that place if a
+   * vehicle can be seated there, else the nearest that will do. `degrees` is by the compass.
+   * Undefined when nothing within reach will do.
+   */
+  startAt?(place: { x: number; z: number; degrees?: number }, floats?: boolean): StartPlace | undefined
   /**
    * Height of the lava (or sea) surface at a world position, or -Infinity where there is
    * none. Vehicles use it for buoyancy. `y`, when given, is the height of the point asking:
