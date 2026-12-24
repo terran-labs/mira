@@ -34,8 +34,8 @@ export function buildFernGeometry(near: boolean): THREE.BufferGeometry {
   const positions: number[] = []
   const colors: number[] = []
   const indices: number[] = []
-  const fronds = near ? 8 : 5
-  const pairs = near ? 11 : 5
+  const fronds = 8, pairs = 11
+  const segments = near ? pairs : 6
   for (let f = 0; f < fronds; f++) {
     const angle = (f * Math.PI * 2) / fronds
     const dx = Math.cos(angle), dz = Math.sin(angle)
@@ -56,11 +56,13 @@ export function buildFernGeometry(near: boolean): THREE.BufferGeometry {
       )
     }
     // A slim arched rachis with paired curved pinnae rolled above it.
-    for (let i = 0; i <= pairs; i++) {
-      const t = i / pairs, width = 0.048 * (1 - 0.85 * t)
+    for (let i = 0; i <= segments; i++) {
+      const t = i / segments, width = 0.048 * (1 - 0.85 * t)
       const j = positions.length / 3
-      point(t, -width, 0, 0, 0)
-      point(t, width, 0, 0, 0)
+      // Longer chords would cut below the arch between the leaves.
+      const rise = near || i === segments ? 0 : 0.01 * Math.sin(t * 2.15)
+      point(t, -width, 0, rise, 0)
+      point(t, width, 0, rise, 0)
       if (i > 0) indices.push(j - 2, j, j - 1, j - 1, j, j + 1)
     }
     for (let i = 1; i <= pairs; i++) {
@@ -81,10 +83,12 @@ export function buildFernGeometry(near: boolean): THREE.BufferGeometry {
           for (let k = 1; k <= 7; k++) indices.push(j, j + k, j + (k === 7 ? 1 : k + 1))
           continue
         }
-        point(t, 0, -0.05, 0, 0.1)
-        point(t, side * width * 0.45, 0.025, 0.072, 0.6)
-        point(t, side * width, 0.24 * (1 - t), 0.025, 1.0)
-        point(t, side * width * 0.46, 0.17, 0.016, 0.6)
+        // Fold two triangles over the ridge. The base takes up half the
+        // lost trailing edge and the tip stays on the near blade's tip.
+        point(t, 0, -0.02, 0, 0.1)
+        point(t, side * width * 0.43, 0.06 + 0.06 * t, 0.09, 0.65)
+        point(t, side * width, 0.20 * (1 - t), 0.016, 1.0)
+        point(t, side * width * 0.39, 0.21, 0.032, 0.55)
         indices.push(j, j + 1, j + 3, j + 1, j + 2, j + 3)
       }
     }
