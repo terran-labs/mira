@@ -2285,25 +2285,30 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })
       return out
     })().toVar()
+    // `state` and `joint` are read inside branches below. Each reader copies them to its own variable before it
+    // branches, as it does `bed`, so neither is first worked out in a branch that another reader never enters.
     /** Bed breakup: (package index, 1 in the massive bed, thickness in nominal beds, how open the nearest parting is). */
     const state: GroundNode | null = bedBreakOn ? Fn(() => {
       const out = vec4(0, 0, 1, 0).toVar()
-      If(vec4(bed).y.mul(vec4(bed).z).greaterThan(0.002), () => {
-        out.assign(bedStateFn(vec4(bed).x, p, uBedBreak.w, uBedSeam.x, fine))
+      const bedIn = vec4(bed).toVar()
+      If(bedIn.y.mul(bedIn.z).greaterThan(0.002), () => {
+        out.assign(bedStateFn(bedIn.x, p, uBedBreak.w, uBedSeam.x, fine))
       })
       return out
     })().toVar() : null
     /** Bed breakup, full geology only: joint darkness, strongest in the massive beds. */
     const joint: GroundNode | null = state && withTier2 ? Fn(() => {
       const out = float(0).toVar()
-      If(vec4(bed).y.mul(vec4(bed).z).greaterThan(0.002).and(uGeology.greaterThan(1.5)), () => {
-        out.assign(bedJointFn(p, uBedBreak, worldFoot, uBedSeam.y).mul(state.y.mul(0.7).add(0.3)))
+      const bedIn = vec4(bed).toVar(), stateIn = vec4(state).toVar()
+      If(bedIn.y.mul(bedIn.z).greaterThan(0.002).and(uGeology.greaterThan(1.5)), () => {
+        out.assign(bedJointFn(p, uBedBreak, worldFoot, uBedSeam.y).mul(stateIn.y.mul(0.7).add(0.3)))
       })
       return out
     })().toVar() : null
     const mark: GroundNode = Fn(() => {
       const out = vec4(0.5, 0, 0, 0).toVar()
       const bedIn = vec4(bed).toVar()
+      const stateIn = state ? vec4(state).toVar() : null, jointIn = joint ? float(joint).toVar() : null
       If(bedIn.y.mul(bedIn.z).greaterThan(0.002), () => {
         const b = bedIn.x, hard = bedIn.w
         const bedFloor = b.floor().toVar()
@@ -2313,9 +2318,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const tone = float(hard).toVar(), cast = castOf(bedFloor).toVar()
           const parting = float(0).toVar(), dust = float(0).toVar()
           If(uGeology.greaterThan(1.5), () => {
-            const bedPixel = (state ? bedPixelOf().div(state.z) : bedPixelOf()).toVar()
+            const bedPixel = (stateIn ? bedPixelOf().div(stateIn.z) : bedPixelOf()).toVar()
             // A bed's tone runs into its neighbour's over a few pixels at their boundary.
-            const into = float(0.5).sub(smoothstep(0.0, state ? max(float(0.035), bedPixel.mul(1.5)).add(float(1).sub(state.w).mul(0.4)) : max(float(0.035), bedPixel.mul(1.5)), edge).mul(0.5)).toVar()
+            const soft = max(float(0.035), bedPixel.mul(1.5))
+            const into = float(0.5).sub(smoothstep(0.0, stateIn ? soft.add(float(1).sub(stateIn.w).mul(0.4)) : soft, edge).mul(0.5)).toVar()
             If(into.greaterThan(0.001), () => {
               const beside = bedFloor.add(through.sub(0.5).sign()).toVar()
               tone.assign(mix(hard, hardOf(beside), into))
@@ -2325,9 +2331,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             const band = float(1).sub(smoothstep(0.012, max(float(0.06), bedPixel.mul(2.5)), edge)).toVar()
             If(band.greaterThan(0.001), () => {
               const open = sin(b.add(0.5).floor().mul(3.7).add(1.1)).mul(0.4).add(0.6)
-              parting.assign(band.mul(open).mul(state ? state.w : hermite(fine.add(mid.mul(0.5)), -0.45, 1 / 0.55)))
+              parting.assign(band.mul(open).mul(stateIn ? stateIn.w : hermite(fine.add(mid.mul(0.5)), -0.45, 1 / 0.55)))
             })
-            if (joint) parting.assign(max(parting, joint))
+            if (jointIn) parting.assign(max(parting, jointIn))
             // Pale dust lies on the top of a bed, least on a hard one and none in a parting.
             dust.assign(hermite(through, 0.74, 1 / 0.2).mul(float(1).sub(hard.mul(0.5))).mul(float(1).sub(parting)).mul(geologyDust.x).mul(0.5))
           })
@@ -2344,18 +2350,29 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const ledge: GroundNode = Fn(() => {
       const out = float(0).toVar()
       const bedIn = vec4(bed).toVar()
+      const stateIn = state ? vec4(state).toVar() : null, jointIn = joint ? float(joint).toVar() : null
       If(bedIn.y.mul(bedIn.z).greaterThan(0.002), () => {
         const x = bedIn.x.fract().mul(2).sub(1).toVar(), x2 = x.mul(x).toVar()
         const tall = bedIn.w.mul(0.55).add(0.45)
         let nose: GroundNode = float(1).sub(x2.mul(x2)).mul(tall)
-        // Where a parting has healed the two beds meet at one height, so no groove runs on past it. A joint is a cut.
-        if (state) nose = mix(mix(tall, float(0.72), smoothstep(0, 1, x.abs())), nose, state.w).mul(min(state.z, float(1)))
-        if (joint) nose = nose.sub(joint.mul(0.6))
+        // A thin bed stands out less. Where a parting has healed, the two beds meet at one height whatever their
+        // thickness, so no groove or step runs on past it. A joint is a cut.
+        if (stateIn) {
+          const thin = min(stateIn.z, float(1)).toVar()
+          nose = mix(mix(tall.mul(thin), float(0.4), smoothstep(0, 1, x.abs())), nose.mul(thin), stateIn.w)
+        }
+        if (jointIn) nose = nose.sub(jointIn.mul(0.6))
         out.assign(nose.mul(NOSE_HEIGHT).mul(bedWidth).mul(bedIn.y).mul(bedIn.z))
       })
       return out
     })().toVar()
-    return { bed, mark, share, ledge }
+    /**
+     * Where the colour takes the shade at a bed's foot from: the fraction is how far through the bed, drawn in
+     * to mid-bed where the parting has healed, so no dark line runs on. Without the breakup, the bed's own coordinate.
+     */
+    const footX: GroundNode = state ? mix(float(0.5), bed.x.fract(), state.w) : bed.x
+    // `state` and `joint` are null where the breakup is compiled out, and `joint` below the full geology tier too.
+    return { bed, mark, share, ledge, state, joint, footX }
   }
   let geologyOn = uGeology.value > 0
   let geoTier2 = uGeology.value > 1.5

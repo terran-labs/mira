@@ -30,7 +30,7 @@
  *
  * It reads no texture and no noise of its own: sines and hashes of the position.
  *
- * The formulas here are the shader's (`makeBedBreakup` below), as plain functions for tests.
+ * The plain functions here are for tests; the `Fn` copies below them are the shader's.
  */
 import { Fn, float, floor, fract, max, min, mix, select, sin, smoothstep, vec2, vec4 } from 'three/tsl'
 
