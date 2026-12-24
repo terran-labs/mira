@@ -75,6 +75,36 @@ export function reseatPosition(at: { x: number; y?: number; z: number }, terrain
   return new THREE.Vector3(x, Math.max(ground, Number.isFinite(liquid) ? liquid : -Infinity) + safeClearance, z)
 }
 
+/**
+ * After a reshape of the same world (a player's brush, road, river, plants or pieces; see
+ * Terrain.regeneratedByReshape), a vehicle is where it was: the game moves nobody for an edit
+ * (AGENTS.md, "nothing but physics moves a player for where they drove"). One case is not left to
+ * physics, because a body inside the ground is a broken state: where the ground rose through the
+ * vehicle it is lifted straight up, just clear, as far above the new ground as it stood above the
+ * old (never more than its rest height). Its velocity, spin and attitude are kept. A jet in the
+ * air, a vehicle on a deck above the ground, and anything the edit did not reach are not touched.
+ * Returns true when it lifted the vehicle.
+ */
+export function settleAfterReshape(
+  vehicle: Pick<Vehicle, 'body' | 'restHeight' | 'snapPose'>,
+  terrain: Pick<Terrain, 'heightAt' | 'groundRiseAt'>,
+): boolean {
+  // The ground's collider was replaced: a parked body asleep on the old one must find the new.
+  vehicle.body.wakeUp()
+  const t = vehicle.body.translation()
+  const rise = terrain.groundRiseAt?.(t.x, t.z) ?? 0
+  if (!(rise > 0.02) || !Number.isFinite(t.x + t.y + t.z)) return false
+  const ground = terrain.heightAt(t.x, t.z)
+  if (!Number.isFinite(ground)) return false
+  const rest = vehicle.restHeight()
+  // What it stood above the old ground: less than rest for a vehicle on its side or roof.
+  const stood = Math.max(0.2, Math.min(Number.isFinite(rest) ? rest : 0.9, t.y - (ground - rise)))
+  if (t.y - ground >= stood) return false
+  const r = vehicle.body.rotation()
+  vehicle.snapPose(new THREE.Vector3(t.x, ground + stood, t.z), new THREE.Quaternion(r.x, r.y, r.z, r.w))
+  return true
+}
+
 /** The heading a vehicle faces, from its forward axis on the ground (its up axis when nose-down). */
 export function headingOf(r: { x: number; y: number; z: number; w: number }): number {
   if (!Number.isFinite(r.x) || !Number.isFinite(r.y) || !Number.isFinite(r.z) || !Number.isFinite(r.w)) return 0

@@ -20,6 +20,7 @@
  */
 import type { TerrainData, TerrainPass } from './generate'
 import { carveLake } from './inlandLakes'
+import { wrapCoord } from '../../../shared/wrap'
 
 export const SCULPT = { raise: 0, carve: 1, level: 2, smooth: 3, pond: 4 } as const
 export type SculptKind = (typeof SCULPT)[keyof typeof SCULPT]
@@ -68,8 +69,14 @@ export function sculptKey(stamps: readonly SculptStamp[]): string {
   return `${stamps.length}.${(h >>> 0).toString(36)}`
 }
 
-/** Read stamps from untrusted JSON, dropping anything malformed. */
-export function parseSculpt(raw: unknown): SculptStamp[] {
+/** Stamps saved further out than this are junk, not places: dropped before any arithmetic (#542 review, finding 7). */
+export const MAX_STAMP_COORD = 1e6
+
+/**
+ * Read stamps from untrusted JSON, dropping anything malformed. With the world's tile `size`, each
+ * stamp is brought into the tile (an old save may hold a brush hit just past the edge).
+ */
+export function parseSculpt(raw: unknown, size = 0): SculptStamp[] {
   if (!Array.isArray(raw)) return []
   const out: SculptStamp[] = []
   for (const item of raw) {
@@ -78,8 +85,9 @@ export function parseSculpt(raw: unknown): SculptStamp[] {
     const { t, x, z, r, a } = item as Record<string, unknown>
     if (t !== 0 && t !== 1 && t !== 2 && t !== 3 && t !== 4) continue
     if (![x, z, r, a].every(v => typeof v === 'number' && Number.isFinite(v))) continue
+    if (Math.abs(x as number) > MAX_STAMP_COORD || Math.abs(z as number) > MAX_STAMP_COORD) continue
     out.push({
-      t, x: x as number, z: z as number,
+      t, x: size > 0 ? wrapCoord(x as number, size) : x as number, z: size > 0 ? wrapCoord(z as number, size) : z as number,
       r: Math.max(MIN_BRUSH, Math.min(MAX_BRUSH, r as number)),
       a: Math.max(-2000, Math.min(4000, a as number)),
     })
@@ -109,7 +117,8 @@ export function applySculpt(data: TerrainData, stamps: readonly SculptStamp[]): 
   let before: Float32Array | null = null
   for (const s of stamps) {
     if (s.t === SCULPT.pond) continue
-    const cx = (s.x + half) / cell, cz = (s.z + half) / cell
+    // Into the tile first: a far coordinate in float arithmetic never steps the loops below forward.
+    const cx = (wrapCoord(s.x, size) + half) / cell, cz = (wrapCoord(s.z, size) + half) / cell
     const reach = Math.ceil(s.r / cell)
     const x0 = Math.floor(cx) - reach, x1 = Math.ceil(cx) + reach
     const z0 = Math.floor(cz) - reach, z1 = Math.ceil(cz) + reach
@@ -161,8 +170,10 @@ export function applyPonds(data: TerrainData, stamps: readonly SculptStamp[]): v
   const wrap = (i: number): number => ((i % m) + m) % m
   const cellAt = (x: number, z: number): number => wrap(Math.round((z + half) / cell)) * n + wrap(Math.round((x + half) / cell))
   let made = 0
-  for (const s of stamps) {
-    if (s.t !== SCULPT.pond) continue
+  for (const stamp of stamps) {
+    if (stamp.t !== SCULPT.pond) continue
+    // The pond's centre in the tile, so its carving, its rim and the pool it adds agree (#542).
+    const s = { ...stamp, x: wrapCoord(stamp.x, size), z: wrapCoord(stamp.z, size) }
     if (made >= MAX_PONDS) break
     const radius = Math.max(MIN_POND, s.r)
     // The level the ground can hold: just under the lowest point of the rim.
@@ -194,7 +205,8 @@ export function applyPonds(data: TerrainData, stamps: readonly SculptStamp[]): v
       }
       if (!wet) continue
     }
-    data.lava.pools.push({ x: s.x, z: s.z, radius, surface })
+    // Into the tile: the water is found by distance to the pool's centre, so a centre past the edge left a dry hole.
+    data.lava.pools.push({ x: wrapCoord(s.x, size), z: wrapCoord(s.z, size), radius, surface })
     made++
   }
 }

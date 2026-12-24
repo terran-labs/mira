@@ -110,7 +110,7 @@ import { terrainOcclusion } from '../ui/nameplates/terrain'
 import { planetDayLength } from '../world/sky/dayCycle'
 import { currentPlanet } from '../world/planets'
 import { applyRoomWorld, netExtrapolate, netInterpDelay, netMaxDelay, netProxyBlend, netProxyRadius, netSendRate } from './params'
-import { createWorldEntry, reseatPosition, seatAfterRebuild } from '../core/worldEntry'
+import { createWorldEntry, reseatPosition, seatAfterRebuild, settleAfterReshape } from '../core/worldEntry'
 import { RemotePlayer } from './RemotePlayer'
 import { pressHoldsFire } from './pointerFire'
 import { LocalSeat } from './LocalSeat'
@@ -2692,6 +2692,24 @@ export class NetClient implements System {
   private readonly enteredWorld = createWorldEntry()
 
   private onTerrainRegenerated(): void {
+    // A reshape (#542: a brush, a road, plants, pieces) is the same world with edited ground:
+    // gear, cords, rescue state, bots and every remote vehicle stay exactly as they are. Only the
+    // hill is found again, since the summit may have moved; the player's own vehicle is seen to by
+    // main.ts (settleAfterReshape), once.
+    if (this.ctx.terrain.regeneratedByReshape?.()) {
+      if (!this.enteredWorld()) {
+        this.zoneTimer = 0
+        this.localZoneKey = ''
+        return
+      }
+      // A different world after all: seat for it without asking createWorldEntry twice.
+      this.rebuiltFor(true)
+      return
+    }
+    this.rebuiltFor(this.enteredWorld())
+  }
+
+  private rebuiltFor(entered: boolean): void {
     // A new world (another planet, a new seed, the room's world on joining) is built in place,
     // under the same gear systems: a cord anchored in the old ground would hang in the new
     // sky, and a carry or shot would continue in a world it never belonged to.
@@ -2706,7 +2724,6 @@ export class NetClient implements System {
     // The summit moved with the world: recompute the hill now, and the host resends it.
     this.zoneTimer = 0
     this.localZoneKey = ''
-    const entered = this.enteredWorld()
     // Same-world rebuilds (such as graphics quality steps) temporarily respawn local bots onto the
     // new ground; keep requested slots alive on the server so room trait/kind overrides survive.
     this.botRefillUntil = entered ? 0 : performance.now() + 4500

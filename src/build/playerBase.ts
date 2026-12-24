@@ -20,10 +20,13 @@ import {
 import type { SpaceBasePlacement } from '../world/architecture/spaceBaseLayout'
 import { defineParam } from '../../shared/params'
 import { seabedDome, type DryPocket } from '../world/water/dryPocket'
+import { MAX_SAVED_COORD, buildTileSize, intoTile, tileDelta } from './tile'
 
 /**
- * Level decks that overlap become one floor with one outer rim (#542). Off gives each deck its
- * own whole top and rim, as build mode first drew them. The same on beta and production.
+ * Level decks that overlap are drawn as one floor with one outer rim (#542). Off draws each deck
+ * with its own whole top and rim, as build mode first did. It is a player's own setting and
+ * changes only the picture: the collider is the fused floor either way, so a host and a guest
+ * with different settings drive the same surface. The same on beta and production.
  */
 export const buildFuse = defineParam({
   id: 'build.fuse', label: 'Overlapping decks join into one floor', group: 'Build', scope: 'client', default: true,
@@ -109,10 +112,23 @@ export interface PieceKind {
   make?(c: MakeContext): ArchPrimitive[]
 }
 
+/**
+ * A grounded piece's foundation skirt, which collides: it starts SKIRT_LIP past the piece, spreads
+ * SKIRT_SPREAD out for every metre it falls, and falls the drop under the piece plus SKIRT_EXTRA,
+ * between SKIRT_MIN_DEPTH and SKIRT_MAX_DEPTH. The vehicle guard (vehicleGuard.ts) reads these.
+ */
+export const SKIRT_LIP = 1.6
+export const SKIRT_SPREAD = 0.85
+export const SKIRT_EXTRA = 2.5
+export const SKIRT_MIN_DEPTH = 3
+export const SKIRT_MAX_DEPTH = 42
+/** The skirt's depth under a piece standing `drop` metres above its lowest ground. */
+export function skirtDepth(drop: number): number { return Math.max(SKIRT_MIN_DEPTH, Math.min(SKIRT_MAX_DEPTH, drop + SKIRT_EXTRA)) }
+
 function foundation(c: MakeContext, radius: number, y = 0.25): ArchPrimitive[] {
   if (!c.grounded) return []
-  const depth = Math.max(3, Math.min(42, c.depth + 2.5))
-  return [{ kind: 'plinth', x: 0, y, z: 0, topRadius: radius + 1.6, bottomRadius: radius + 1.6 + depth * 0.85, depth, sides: 16 }]
+  const depth = skirtDepth(c.depth)
+  return [{ kind: 'plinth', x: 0, y, z: 0, topRadius: radius + SKIRT_LIP, bottomRadius: radius + SKIRT_LIP + depth * SKIRT_SPREAD, depth, sides: 16 }]
 }
 
 /** A paved floor under a structure that would otherwise stand on bare ground. */
@@ -485,8 +501,12 @@ export function spanAllowed(x: number, y: number, z: number, x2: number, y2: num
 
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 
-/** Read a save from untrusted JSON. Unknown kinds and broken numbers are dropped, never thrown on. */
-export function parseSave(raw: unknown): BuildSave {
+/**
+ * Read a save from untrusted JSON. Unknown kinds, broken or absurd numbers, and spans no vehicle
+ * could drive are dropped, never thrown on (#542 review, finding 7). Positions are brought into the
+ * world tile (`size`, the current world's by default), a span by its first end so it stays whole.
+ */
+export function parseSave(raw: unknown, size = buildTileSize()): BuildSave {
   if (!raw || typeof raw !== 'object') return EMPTY_SAVE
   const list = (raw as { pieces?: unknown }).pieces
   if ((raw as { v?: unknown }).v !== 1 || !Array.isArray(list)) return EMPTY_SAVE
@@ -497,23 +517,25 @@ export function parseSave(raw: unknown): BuildSave {
     if (!item || typeof item !== 'object') continue
     const p = item as Record<string, unknown>
     const kind = typeof p.k === 'string' ? pieceKind(p.k) : undefined
-    if (!kind || !num(p.id) || seen.has(p.id) || !num(p.x) || !num(p.y) || !num(p.z)) continue
+    const sane = (v: unknown): v is number => num(v) && Math.abs(v) <= MAX_SAVED_COORD
+    if (!kind || !num(p.id) || seen.has(p.id) || !sane(p.x) || !sane(p.y) || !sane(p.z)) continue
     const span = kind.form === 'span'
-    if (span && !(num(p.x2) && num(p.y2) && num(p.z2))) continue
+    if (span && !(sane(p.x2) && sane(p.y2) && sane(p.z2) && spanAllowed(p.x, p.y, p.z, p.x2, p.y2, p.z2))) continue
     seen.add(p.id)
+    const x = intoTile(p.x, size), z = intoTile(p.z, size)
     pieces.push({
-      id: p.id, k: kind.id, x: p.x, y: p.y, z: p.z,
-      r: num(p.r) ? p.r : 0,
+      id: p.id, k: kind.id, x, y: p.y, z,
+      r: num(p.r) ? p.r % (Math.PI * 2) : 0,
       s: num(p.s) ? clampScale(p.s) : 1,
       g: p.g === 0 ? 0 : 1,
-      ...(span ? { x2: p.x2 as number, y2: p.y2 as number, z2: p.z2 as number, g2: p.g2 === 0 ? 0 : 1 } : {}),
+      ...(span ? { x2: x + ((p.x2 as number) - p.x), y2: p.y2 as number, z2: z + ((p.z2 as number) - p.z), g2: p.g2 === 0 ? 0 : 1 } : {}),
       ...(num(p.seed) ? { seed: p.seed >>> 0 } : {}),
-      ...(typeof p.c === 'string' && p.c in ARCH_PALETTES ? { c: p.c as FinishId } : {}),
+      ...(typeof p.c === 'string' && Object.hasOwn(ARCH_PALETTES, p.c) ? { c: p.c as FinishId } : {}),
     })
   }
   const top = pieces.reduce((m, p) => Math.max(m, p.id), 0)
   const n = (raw as { n?: unknown }).n
-  return { v: 1, n: Math.max(top + 1, num(n) ? Math.floor(n) : 1), pieces }
+  return { v: 1, n: Math.max(top + 1, num(n) && n < 1e9 ? Math.floor(n) : 1), pieces }
 }
 
 const round = (v: number, places = 2): number => { const f = 10 ** places; return Math.round(v * f) / f }
@@ -626,8 +648,9 @@ function islands(pieces: readonly BuildPiece[]): number[] {
   const join = (a: number, b: number) => { a = find(a); b = find(b); if (a !== b) parent[Math.max(a, b)] = Math.min(a, b) }
   const solid = (p: BuildPiece) => { const f = pieceKind(p.k)?.form; return f !== 'span' && f !== 'base' }
   const tops = pieces.map(p => solid(p) ? pieceTops(p) : [])
+  const size = buildTileSize()
   const onTop = (x: number, y: number, z: number, j: number, slack: number) =>
-    tops[j].some(t => Math.abs(y - t.y) < 0.8 && Math.hypot(x - t.x, z - t.z) < t.r + slack)
+    tops[j].some(t => Math.abs(y - t.y) < 0.8 && Math.hypot(tileDelta(x, t.x, size), tileDelta(z, t.z, size)) < t.r + slack)
 
   for (let i = 0; i < pieces.length; i++) {
     const a = pieces[i]
@@ -648,7 +671,7 @@ function islands(pieces: readonly BuildPiece[]): number[] {
       // Standing on another piece.
       if (!a.g && onTop(a.x, a.y, a.z, j, 1)) { join(i, j); break }
       // Two ground pieces level with each other and touching share one foundation and one set of rails.
-      if (a.g && b.g && j < i && Math.abs(a.y - b.y) <= 0.6 && Math.hypot(a.x - b.x, a.z - b.z) < pieceRadius(a) + pieceRadius(b) + 1) join(i, j)
+      if (a.g && b.g && j < i && Math.abs(a.y - b.y) <= 0.6 && Math.hypot(tileDelta(a.x, b.x, size), tileDelta(a.z, b.z, size)) < pieceRadius(a) + pieceRadius(b) + 1) join(i, j)
     }
   }
   return pieces.map((_, i) => find(i))
@@ -734,7 +757,7 @@ export class PlacementCache {
           const made = k.make!({ s, seed: (p.id * 2654435761) >>> 0, palette, depth: depths[i], grounded: p.g === 1 })
           const [lx, ly, lz] = toLocal(p.x, p.y, p.z)
           for (const prim of made) primitives.push(p === origin ? prim : movePrimitive(prim, lx, ly, lz, p.r - oyaw))
-          reach = Math.max(reach, Math.hypot(p.x - ox, p.z - oz) + k.radius * s + (p.g ? depths[i] * 0.85 + 2 : 0))
+          reach = Math.max(reach, Math.hypot(p.x - ox, p.z - oz) + k.radius * s + (p.g ? depths[i] * SKIRT_SPREAD + 2 : 0))
         })
         primitives = openRails(primitives)
         const plan: SpaceBasePlan = {
@@ -743,11 +766,13 @@ export class PlacementCache {
           seed: origin.id, palette, primitives,
           footprintRadius: reach,
           scaleVehiclePose: { x: 0, y: 0, z: 0, yaw: 0 },
-          ...(fuse ? { fuseDecks: true } : {}),
+          // The collider is always the fused floor; the setting only chooses what is drawn.
+          fuseDecks: true, fuseDrawn: fuse,
         }
         return {
           x: ox, y: oy, z: oz, yaw: oyaw, archetype: 'geodesic-overpass', look: world.look, seed: origin.id,
           footprintRadius: reach, plinthRadius: 0, plan,
+          ...(members.some(p => pieceKind(p.k)!.seabed) ? { underSea: true } : {}),
         }
       },
     }

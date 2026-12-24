@@ -100,6 +100,90 @@ export function buildFireFloraPhysics(
   return physics
 }
 
+/**
+ * What Fire flora draws with, apart from where the plants stand: the leaf atlas, the surface and
+ * impostor materials, the plant shapes and the baked impostor views. None of it depends on the
+ * ground, so it outlives a rebuild of the plants. Reshaping the land in build mode rebuilds them
+ * on every stroke, and a new material each time was a pipeline built in view (#542, #408).
+ *
+ * One kit is kept per renderer, device class and terrain (the terrain owns the sun vector). When
+ * its last user is disposed it waits a short while for the rebuild that usually follows, then
+ * frees its GPU memory.
+ */
+interface FireKit {
+  readonly renderer: T.WebGPURenderer
+  readonly mobile: boolean
+  readonly sun: T.Vector3
+  readonly map: T.Texture
+  readonly surface: ReturnType<typeof fireSurface>
+  /** Plant shapes by species, then level of detail. */
+  readonly geometries: T.BufferGeometry[][]
+  readonly baked: ReturnType<typeof bakeImpostors>
+  readonly uniforms: { near: { value: number }; band: { value: number }; worldSize: { value: number }; far: { value: number } }
+  readonly farMaterial: T.MeshStandardNodeMaterial
+  users: number
+  release: ReturnType<typeof setTimeout> | null
+}
+
+/** How long an unused kit waits for the plants to be rebuilt before it is freed, ms. */
+const KIT_GRACE_MS = 20_000
+let currentKit: FireKit | null = null
+
+function disposeKit(kit: FireKit): void {
+  if (kit.release !== null) clearTimeout(kit.release)
+  kit.release = null
+  if (currentKit === kit) currentKit = null
+  kit.farMaterial.dispose()
+  kit.baked.dispose()
+  kit.surface.material.dispose()
+  for (const levels of kit.geometries) for (const geometry of levels) geometry.dispose()
+  deferTextureDispose(kit.map)
+}
+
+function claimKit(renderer: T.WebGPURenderer, mobile: boolean, sun: T.Vector3, size: number): FireKit {
+  let kit = currentKit
+  if (kit && (kit.renderer !== renderer || kit.mobile !== mobile || kit.sun !== sun)) {
+    // A different world or device class: the old kit goes once nothing draws with it.
+    if (kit.users === 0) disposeKit(kit)
+    currentKit = kit = null
+  }
+  if (!kit) {
+    const prepare = (material: T.MeshStandardNodeMaterial, batch?: 'instance') => {
+      if (mobile) material.userData.leanFog = 'fx'
+      usePlantIrradiance(material)
+      Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
+      applyCurve(material, batch)
+    }
+    const map = atlas(802, mobile)
+    const surface = fireSurface(map, mobile, sun)
+    prepare(surface.material, 'instance')
+    const geometries = species.map((kind) => {
+      const levels: Level[] = kind === 'rosette' ? [0, 1, 2] : [0, 1]
+      return levels.map((lod) => grow(kind, lod, 802))
+    })
+    const baked = bakeImpostors(renderer, geometries.slice(0, 3).map((levels) => levels[0]), map, mobile ? 48 : 80)
+    // Classify each root once on the CPU. Near and far never overlap,
+    // even when the nearest mesh budget is exhausted inside a dense grove.
+    const uniforms = { near: { value: 0 }, band: { value: 1 }, worldSize: { value: size }, far: { value: 0 } }
+    const farMaterial = impostorMaterial(baked, uniforms, mobile ? 2 : 3)
+    prepare(farMaterial)
+    currentKit = kit = { renderer, mobile, sun, map, surface, geometries, baked, uniforms, farMaterial, users: 0, release: null }
+  }
+  if (kit.release !== null) { clearTimeout(kit.release); kit.release = null }
+  kit.uniforms.worldSize.value = size
+  kit.uniforms.far.value = 0
+  kit.users++
+  return kit
+}
+
+function releaseKit(kit: FireKit): void {
+  kit.users = Math.max(0, kit.users - 1)
+  if (kit.users > 0) return
+  if (currentKit !== kit) { disposeKit(kit); return }
+  kit.release = setTimeout(() => { kit.release = null; if (kit.users === 0) disposeKit(kit) }, KIT_GRACE_MS)
+  ;(kit.release as { unref?: () => void }).unref?.()
+}
+
 export function createFireFlora(
   scene: T.Scene,
   renderer: T.WebGPURenderer,
@@ -113,19 +197,13 @@ export function createFireFlora(
   if (!sites.length) return null
   const size = sampler.data.size
   const mobile = resolvedQualityProfile() === 'mobile'
-  const map = atlas(802, mobile)
-  const surface = fireSurface(map, mobile, sun)
-  function prepare(material: T.MeshStandardNodeMaterial, batch?: 'instance') {
-    if (mobile) material.userData.leanFog = 'fx'
-    usePlantIrradiance(material)
-    Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
-    applyCurve(material, batch)
-  }
-  prepare(surface.material, 'instance')
-  const tiers = species.map((kind) => {
+  // Materials, shapes and impostor views are kept across rebuilds of the plants (FireKit above).
+  const kit = claimKit(renderer, mobile, sun, size)
+  const surface = kit.surface
+  const tiers = species.map((kind, kindIndex) => {
     const levels: Level[] = kind === 'rosette' ? [0, 1, 2] : [0, 1]
-    return levels.map((lod) => {
-      const geometry = grow(kind, lod, 802)
+    return levels.map((lod, levelIndex) => {
+      const geometry = kit.geometries[kindIndex][levelIndex]
       const mesh = new T.InstancedMesh(geometry, surface.material, [18, 64, 60][lod])
       mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
       mesh.name = 'Fire ' + kind + ' ' + ['hero', 'mid', 'far'][lod]
@@ -142,26 +220,13 @@ export function createFireFlora(
       }
     })
   })
-  const baked = bakeImpostors(
-    renderer,
-    tiers.slice(0, 3).map((group) => group[0].mesh.geometry),
-    map,
-    mobile ? 48 : 80,
-  )
   const farGeometry = impostorGeometry(sites.length)
   const trees = farGeometry.getAttribute('tree') as T.InstancedBufferAttribute
   const forms = farGeometry.getAttribute('form') as T.InstancedBufferAttribute
   trees.setUsage(T.StreamDrawUsage)
   forms.setUsage(T.StreamDrawUsage)
-  const far = { value: 0 }
-  // Classify each root once on the CPU. Near and far never overlap,
-  // even when the nearest mesh budget is exhausted inside a dense grove.
-  const farMaterial = impostorMaterial(
-    baked,
-    { near: { value: 0 }, band: { value: 1 }, worldSize: { value: size }, far },
-    mobile ? 2 : 3,
-  )
-  prepare(farMaterial)
+  const far = kit.uniforms.far
+  const farMaterial = kit.farMaterial
   const impostors = new T.Mesh(farGeometry, farMaterial)
   impostors.name = 'Fire canopy impostors'
   impostors.frustumCulled = false
@@ -430,14 +495,11 @@ export function createFireFlora(
       for (const { mesh } of batches) {
         mesh.removeFromParent()
         mesh.dispose()
-        mesh.geometry.dispose()
       }
       impostors.removeFromParent()
-      farMaterial.dispose()
       farGeometry.dispose()
-      baked.dispose()
-      surface.material.dispose()
-      deferTextureDispose(map)
+      // The materials, shapes, impostor views and atlas belong to the kit, which outlives this.
+      releaseKit(kit)
     },
   }
 }
