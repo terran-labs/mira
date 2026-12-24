@@ -5,10 +5,11 @@
  * are the look, the player's to keep. No three.js imports.
  */
 import { defineParam } from '../../../shared/params'
+import { FAR_LAYERS, FAR_LAYERS_BYTES, FAR_LAYERS_HEIGHT, FAR_LAYERS_SLICES, FAR_LAYERS_WIDTH } from './farLayers'
 import { FAR_VIEW_LIVE, FAR_VIEW_LOW_RATE, FAR_VIEW_PAINTED, type FarViewTier } from './contract'
 
 /**
- * How the far view is produced: 0 painted once as two stills, 1 redrawn small about ten times a
+ * How the far view is produced: 0 painted once as three layers by distance, 1 redrawn small about ten times a
  * second with true parallax, 2 redrawn every frame. Set by the quality level.
  */
 export const archFarView = defineParam({
@@ -37,29 +38,23 @@ export const archFarExposure = defineParam({
 })
 
 /**
- * How the painted tier's two stills are painted: 1 through a four-sample picture (28 MB held
- * while painting), 0 through a one-sample picture 1.4 times the size each way, smoothed down
- * (12 MB while painting, under the 16 MB a phone may spend). Set by the quality level's row,
- * which is 0 on the mobile profile. Either way the memory is freed when the paint ends.
+ * How the painted tier's picture is painted: 1 with four samples a pixel, 0 with one sample in a
+ * picture 1.4 times the size each way, smoothed down. It is painted a slice at a time, so either
+ * way holds a few megabytes while it lasts, under the 16 MB a phone may spend, and frees them when
+ * it ends (`farViewPaintBytes`). Set by the quality level's row, which is 0 on the mobile profile.
  */
 export const archFarPaint = defineParam({
   id: 'arch.farPaint', label: 'World arch: painted far view, 1 four samples, 0 light', group: 'Graphics', scope: 'client',
   default: 1, min: 0, max: 1, step: 1,
 })
-/** How much larger each way the one-sample picture is than the still it is smoothed down to. */
+/** How much larger each way the one-sample picture is than the one it is smoothed down to. */
 export const FAR_PAINT_GROW = 1.4
 
-/** Each of the two still pictures, pixels. */
-export const FAR_PICTURE_WIDTH = 1024, FAR_PICTURE_HEIGHT = 768
-/** Half the angle each still picture spans across, as a tangent: 60 degrees wide, 20 degrees long. Down, by the picture's shape. */
-export const FAR_WIDE_TAN = Math.tan(Math.PI / 3), FAR_LONG_TAN = Math.tan(Math.PI / 9)
-/**
- * Where the stills are painted from: this high over the far sill and this far back from it, metres,
- * which is about where the chase camera is as the vehicle comes up to the opening. The opening's
- * shader slides the ground of that picture to where the driver's own eye would see it.
- */
-export const FAR_PICTURE_EYE = 2.4, FAR_PICTURE_BACK = 14
-/** Samples a pixel when a still picture is painted (once per destination, so they are spent) and in the low rate and live pictures. */
+/** The painted sky behind the layers, pixels, and half the angle it spans across, as a tangent: 60 degrees. */
+export const FAR_PICTURE_WIDTH = 1024, FAR_PICTURE_HEIGHT = 768, FAR_WIDE_TAN = Math.tan(Math.PI / 3)
+/** The tallest layer's rows: what each slice is painted through. */
+export const FAR_PAINT_ROWS = Math.max(...FAR_LAYERS.map(l => l.rows))
+/** Samples a pixel when the layers are painted and in the low rate and live pictures. */
 export const FAR_PICTURE_SAMPLES = 4, FAR_PLANE_SAMPLES = 4
 /** Width of the redrawn picture per tier, pixels; its height follows the opening's shape. */
 export const FAR_PLANE_WIDTH: Readonly<Record<FarViewTier, number>> = { [FAR_VIEW_PAINTED]: 0, [FAR_VIEW_LOW_RATE]: 256, [FAR_VIEW_LIVE]: 512 }
@@ -72,19 +67,18 @@ export function farViewTier(value: number = archFarView.value): FarViewTier {
 }
 
 /**
- * Bytes of GPU memory the far view's picture holds at a tier. Painted as two stills: their colour
- * (RGBA8) only; the many-sample picture and depth they are painted through live only while
- * painting (`farViewPaintBytes`). Low rate and
- * live: the shown colour, and the many-sample colour and depth behind it.
+ * Bytes of GPU memory the far view's picture holds at a tier. Painted: the three layers and the sky
+ * behind them. Low rate and live: the shown colour, and the many-sample colour and depth behind it.
  */
 export function farViewTargetBytes(tier: FarViewTier, openingAspect: number): number {
-  if (tier === FAR_VIEW_PAINTED) return FAR_PICTURE_WIDTH * FAR_PICTURE_HEIGHT * 4 * 2
+  if (tier === FAR_VIEW_PAINTED) return FAR_LAYERS_WIDTH * FAR_LAYERS_HEIGHT * FAR_LAYERS_BYTES + FAR_PICTURE_WIDTH * FAR_PICTURE_HEIGHT * 4
   const w = FAR_PLANE_WIDTH[tier], h = Math.round(w / openingAspect)
   return w * h * (4 + FAR_PLANE_SAMPLES * 8)
 }
 
-/** Bytes held only while the two still pictures are being painted, then freed: four-sample colour and depth and the colour they resolve to, or the larger one-sample colour and depth. */
+/** Bytes held only while the layers are being painted, then freed: one slice's colour, distance and depth, at each sample, and with several samples the picture they resolve to. */
 export function farViewPaintBytes(paint: number = archFarPaint.value): number {
-  if (paint >= 0.5) return FAR_PICTURE_WIDTH * FAR_PICTURE_HEIGHT * (4 + FAR_PICTURE_SAMPLES * 8)
-  return Math.round(FAR_PICTURE_WIDTH * FAR_PAINT_GROW) * Math.round(FAR_PICTURE_HEIGHT * FAR_PAINT_GROW) * 8
+  const wide = FAR_LAYERS_WIDTH / FAR_LAYERS_SLICES
+  if (paint >= 0.5) return wide * FAR_PAINT_ROWS * ((FAR_LAYERS_BYTES + 4) * FAR_PICTURE_SAMPLES + FAR_LAYERS_BYTES)
+  return Math.round(wide * FAR_PAINT_GROW) * Math.round(FAR_PAINT_ROWS * FAR_PAINT_GROW) * (FAR_LAYERS_BYTES + 4)
 }

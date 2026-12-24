@@ -7,11 +7,12 @@
  * along its normal, and the picture is shown in a mesh that fills the near arch's opening.
  *
  * Three ways to make the picture, by the `arch.farView` setting:
- *  - painted: the far scene is drawn once, as a wide and a long still picture from a driver's
- *    place before the far arch, and read along each sight line through the opening: the ground
- *    where that line meets it, all else by direction. Repainted, both stills in one frame, when
- *    the destination or the side changes and each time the far sun has moved two degrees
- *    (WorldArch `followSun`).
+ *  - painted: the far scene is drawn once from a driver's place before the far arch, as three layers
+ *    by distance that keep how far off each pixel is (farLayers.ts), with its sky painted behind
+ *    them. Along each sight line through the opening the shader finds the land that line meets, so
+ *    hills stand where and as large as they would through a real door. Repainted, all in one frame,
+ *    when the destination or the side changes and each time the far sun has moved two degrees, or
+ *    ten in full night (WorldArch `followSun`).
  *  - low rate: a 256 px picture drawn about ten times a second by a camera at the driver's own
  *    place carried through the arch, with the opening as its window, so near ground slides against
  *    far ground as it would through a real door.
@@ -36,7 +37,7 @@
 import * as THREE from 'three/webgpu'
 import {
   Discard, Fn, If, abs, acos, asin, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraWorldMatrix, clamp, cos, dFdx, dFdy, dot,
-  float, floor, fract, fwidth, getViewPosition, interleavedGradientNoise, length, max, min, mix, modelViewProjection, modelWorldMatrix, mx_noise_float, normalize, positionGeometry, positionLocal, pow, reflect, screenCoordinate, screenUV, select, sign, sin,
+  float, floor, fract, fwidth, getViewPosition, interleavedGradientNoise, length, max, min, mix, modelViewProjection, modelWorldMatrix, mrt, mx_noise_float, normalize, output, positionGeometry, positionLocal, pow, reflect, screenCoordinate, screenUV, select, sign, sin,
   smoothstep, sqrt, step, texture, texture3D, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { registerPrePassSkip } from '../../core/prePassSkip'
@@ -63,12 +64,15 @@ import {
 import { FAR_AIR_DIST, FAR_AIR_HEIGHT, FAR_AIR_REACH, FAR_AIR_TOP, FAR_AIR_TURN, emptyFarAir, farAir, fillFarAir, hazeFarSky } from './farAir'
 import { FAR_GRADE_SIDE, copyGrade, frameGrade, frameTone, gradeCube, noGrade, sameGrade, worldGrade } from './farGrade'
 import { FAR_FINE_CUT, FAR_FINE_REACH, FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, emptyFarMesh, farGroundRings, farMeshIndices, farRingIndices, type FarDeck, type FarMesh } from './farMesh'
+import {
+  FAR_LAYERS, FAR_LAYERS_ARC, FAR_LAYERS_HEIGHT, FAR_LAYERS_SLICES, FAR_LAYERS_WIDTH, FAR_PICTURE_BACK, FAR_PICTURE_EYE, FAR_ROWS_LEVEL, farWorldRows, type FarLayer, type FarRows,
+} from './farLayers'
 import { drawnAt, farEyeOverSill, farLines, horizonFall, type FarLines } from './farSight'
 import { emptyFarStanding, FAR_SURFACE, type FarStanding } from './farStanding'
 import { FAR_DEPTH_SPAN, FAR_FINE_SIDE, FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, farPlanetRadius, farRecipe, farSky, farStarFrame, farWorldSteps, type FarWorld } from './farWorld'
 import type { FarWorldRequest, FarWorldResponse } from './farWorld.worker'
 import {
-  FAR_LONG_TAN, FAR_LOW_RATE_INTERVAL, FAR_PAINT_GROW, FAR_PICTURE_BACK, FAR_PICTURE_EYE, FAR_PICTURE_HEIGHT, FAR_PICTURE_SAMPLES, FAR_PICTURE_WIDTH, FAR_PLANE_SAMPLES, FAR_PLANE_WIDTH, FAR_WIDE_TAN, archFarAir, archFarPaint, archFarDetail, archFarExposure, archFarRange, farViewTargetBytes, farViewTier,
+  FAR_LOW_RATE_INTERVAL, FAR_PAINT_GROW, FAR_PAINT_ROWS, FAR_PICTURE_HEIGHT, FAR_PICTURE_SAMPLES, FAR_PICTURE_WIDTH, FAR_PLANE_SAMPLES, FAR_PLANE_WIDTH, FAR_WIDE_TAN, archFarAir, archFarPaint, archFarDetail, archFarExposure, archFarRange, farViewTargetBytes, farViewTier,
 } from './farViewParams'
 
 type N = any // TSL node
@@ -90,7 +94,7 @@ const WINDOW_PAD = 0.01, SCREEN_PAD = 0.1
 const PLATE_X = 5.2, PLATE_Z = 10, PLATE_RADIUS = 2
 /** The far sea, a disc of rings round the eye: this far out, by this many rings and spokes. On a round planet it is hidden long before its edge. */
 const SEA_REACH = 3200, SEA_RINGS = 56, SEA_SPOKES = 72
-/** The near plane of the still pictures, and of the redrawn ones while the view is held over the whole screen, metres: the ground at the driver's feet shows. */
+/** The near plane of the painted sky, and of the redrawn pictures while the view is held over the whole screen, metres: the ground at the driver's feet shows. */
 const OPEN_NEAR = 0.5
 /**
  * Draw order of the held view's sheet, among opaque things: after all of the world's, whose last is
@@ -108,8 +112,6 @@ export const ARCH_SHEET_WIPE_ORDER = 4.5
 const HOLD_BEHIND = 24
 /** Closer to the opening than this its sheet covers the screen already: the held view starts whole. */
 const HOLD_AT_ONCE = 1.5
-/** The tangent over which a still's sky eases from the horizon it was painted with to the driver's own. */
-const HORIZON_EASE = 0.3
 const PICTURE_SHAPE = FAR_PICTURE_HEIGHT / FAR_PICTURE_WIDTH
 
 /** The far sea's disc: fine rings near the eye, where the surface curves away fastest on screen. */
@@ -146,18 +148,27 @@ const WW = W + FAR_OPENING_MARGIN * 2, HH = H + FAR_OPENING_MARGIN * 2
 const encodeFar = (c: N): N => sqrt(c.div(c.add(1)))
 const decodeFar = (s: N): N => { const q = s.mul(s); return q.div(max(float(1).sub(q), 1 / 64)) }
 
+/** Two pictures drawn as one: packed light with coverage in alpha, and one over the distance. */
+function layered(width: number, height: number, samples: number, depth: boolean): THREE.RenderTarget {
+  const t = new THREE.RenderTarget(width, height, { count: 2, type: THREE.UnsignedByteType, format: THREE.RGBAFormat, generateMipmaps: false, depthBuffer: depth, samples })
+  t.textures[0].name = 'output'
+  t.textures[1].name = 'farPlace'; t.textures[1].format = THREE.RedFormat; t.textures[1].type = THREE.HalfFloatType
+  for (const tex of t.textures) tex.minFilter = tex.magFilter = THREE.LinearFilter
+  return t
+}
+
 /** A camera whose frustum is a window: the opening, seen from wherever the eye is. */
 class WindowCamera extends THREE.PerspectiveCamera {
-  win: [number, number, number, number, number] | undefined
-  setWindow(left: number, right: number, top: number, bottom: number, near: number): void {
-    this.win = [left, right, top, bottom, near]
+  win: [number, number, number, number, number, number] | undefined
+  setWindow(left: number, right: number, top: number, bottom: number, near: number, far = FAR_PLANE): void {
+    this.win = [left, right, top, bottom, near, far]
     this.updateProjectionMatrix()
   }
   override updateProjectionMatrix(): void {
     const w = this.win
     if (!w) { super.updateProjectionMatrix(); return }
     const reversed = (this as unknown as { reversedDepth?: boolean }).reversedDepth === true
-    this.projectionMatrix.makePerspective(w[0], w[1], w[2], w[3], w[4], FAR_PLANE, this.coordinateSystem, reversed)
+    this.projectionMatrix.makePerspective(w[0], w[1], w[2], w[3], w[4], w[5], this.coordinateSystem, reversed)
     this.projectionMatrixInverse.copy(this.projectionMatrix).invert()
   }
 }
@@ -263,14 +274,19 @@ export class FarView {
   private plainNow = false
   private gradeKind = 0
   private gradeLook = -1
-  /** The painted tier's two stills from the far arch: 120 degrees across, and 40. */
+  /** The painted tier's sky, 120 degrees across, and its three layers in one picture: light and coverage, and distance. */
   private wide: THREE.RenderTarget | null = null
-  private long: THREE.RenderTarget | null = null
-  private readonly wideCam = new WindowCamera(60, 1 / PICTURE_SHAPE, OPEN_NEAR, FAR_PLANE)
-  private readonly longCam = new WindowCamera(60, 1 / PICTURE_SHAPE, OPEN_NEAR, FAR_PLANE)
-  /** Copies the many-sample picture a still is painted through into the still itself. */
-  private readonly blitFrom: N
-  private readonly blit: THREE.QuadMesh
+  private layers: THREE.RenderTarget | null = null
+  private readonly paintCam = new WindowCamera(60, 1, OPEN_NEAR, FAR_PLANE)
+  /** What the far scene writes for a layer, and what lays a painted slice into its place in them. */
+  private readonly layersMrt: N
+  private readonly copyMrt: N
+  private readonly copyLight: N
+  private readonly copyPlace: N
+  private readonly copy: THREE.QuadMesh
+  /** The rows each layer spans, seen from the far arch's front and its back. */
+  private rows: [FarRows, FarRows] = [FAR_ROWS_LEVEL, FAR_ROWS_LEVEL]
+  private readonly clearWas = new THREE.Color()
   private readonly deck: THREE.Mesh
   private readonly standing: THREE.Mesh
   /** The radius the far world's planet is drawn with, metres (Infinity: flat). */
@@ -295,7 +311,7 @@ export class FarView {
   /** What is on show: the destination key whose sky and ground are loaded. */
   private skyKey = ''
   private worldKey = ''
-  private pendingWorld: { key: string; world: FarWorld; mesh: FarMesh; fine: FarMesh; deck: FarDeck } | null = null
+  private pendingWorld: { key: string; world: FarWorld; mesh: FarMesh; fine: FarMesh; deck: FarDeck; rows: [FarRows, FarRows] } | null = null
   private phase: Phase = 'idle'
   private dim = 0
   private haze = 1
@@ -402,10 +418,14 @@ export class FarView {
   private readonly uHoldDepth: N = uniform(40)
   /** The picture's window: 1 / width, 1 / height, its left edge and its top edge, as tangents from straight through the opening. */
   private readonly uWin: N = uniform(new THREE.Vector4(1 / WW, 1 / HH, -WW / 2, HH / 2))
-  /** For the stills: the driver's eye before the far sill, across, over it (in the planet's own measure) and back from it. */
-  private readonly uView: N = uniform(new THREE.Vector3(0, 2, 10))
-  /** For the stills: the painter's height in the same measure, the driver's horizon and the painter's, and how far off the painter's is. */
-  private readonly uStill: N = uniform(new THREE.Vector4(FAR_PICTURE_EYE, 0, 0, 1e9))
+  /** For the layers: the driver's eye across, over the far sill (in the planet's own measure) and back from it, and how steeply down its level horizon lies; the painter's height in that measure; and each layer's rows. */
+  private readonly uView: N = uniform(new THREE.Vector4(0, 2, 10, 0))
+  private readonly uPainter: N = uniform(FAR_PICTURE_EYE)
+  private readonly uRows: readonly N[] = FAR_ROWS_LEVEL.map(([low, high]) => uniform(new THREE.Vector2(low, high)))
+  /** The slice being laid in: its middle as a share of the picture's width, its first row, its rows, and its half width as a tangent; its rows' span and that of the picture it comes from; and how much of that picture's height it took. */
+  private readonly uCopy: N = uniform(new THREE.Vector4(0.5, 0, 1, 1))
+  private readonly uCopyRows: N = uniform(new THREE.Vector4(0, 1, 0, 1))
+  private readonly uCopyFrom: N = uniform(new THREE.Vector3(1, 0, 0))
 
   private readonly frustum = new THREE.Frustum()
   private readonly sphere = new THREE.Sphere(new THREE.Vector3(), Math.hypot(WW, HH) / 2)
@@ -519,12 +539,32 @@ export class FarView {
     this.standing.visible = false
     this.standing.renderOrder = 5
     this.scene.add(this.dome, this.sheet, this.ground, this.fine, this.deck, this.standing)
-    const copy = this.bare()
-    copy.depthTest = false
-    copy.depthWrite = false
-    this.blitFrom = texture(this.skyTex, screenUV)
-    copy.colorNode = this.blitFrom
-    this.blit = new THREE.QuadMesh(copy)
+    {
+      const copy = this.bare()
+      copy.depthTest = false
+      copy.depthWrite = false
+      this.copyLight = texture(this.skyTex, screenUV)
+      this.copyPlace = texture(this.skyTex, screenUV)
+      // Each slice is a flat picture; the layers step by equal angle across and equal rise down.
+      const at: N = screenCoordinate.xy, turn: N = at.x.div(FAR_LAYERS_WIDTH).sub(this.uCopy.x).mul(FAR_LAYERS_ARC), rows = this.uCopyRows
+      const rise: N = mix(rows.y, rows.x, at.y.sub(this.uCopy.y).div(this.uCopy.z)), ahead = cos(turn)
+      const from: N = vec2(sin(turn).div(ahead).div(this.uCopy.w).mul(0.5).add(0.5), min(rows.w.sub(rise.div(ahead)).div(rows.w.sub(rows.z)).mul(this.uCopyFrom.x), this.uCopyFrom.x.sub(this.uCopyFrom.z.mul(0.5))))
+      copy.colorNode = this.copyLight.sample(from)
+      // How far off, by the share of the pixel that is land. Carried two pixels out past the land's edge,
+      // so a sight line that grazes a hill reads that hill's distance and not half of nothing.
+      const place = Fn(() => {
+        const far: N = this.copyPlace.sample(from).r.toVar(), land: N = this.copyLight.sample(from).a.toVar()
+        for (let k = 0; k < 8; k++) {
+          const a = k * Math.PI / 4, by = from.add(this.uCopyFrom.yz.mul(vec2(Math.cos(a) * 1.7, Math.sin(a) * 1.7)))
+          far.addAssign(this.copyPlace.sample(by).r.mul(1e-3)); land.addAssign(this.copyLight.sample(by).a.mul(1e-3))
+        }
+        return vec4(far.div(max(land, 1e-6)), 0, 0, 1)
+      })()
+      this.copy = new THREE.QuadMesh(copy)
+      this.copyMrt = mrt({ output, farPlace: place })
+      const off: N = this.flatWorld().xz.sub(cameraPosition.xz)
+      this.layersMrt = mrt({ output: vec4(output.rgb, 1), farPlace: vec4(float(1).div(max(length(off), 0.5)), 0, 0, 1) })
+    }
     if (options.benchMarker) {
       const post = this.bare()
       post.depthTest = false
@@ -782,13 +822,12 @@ export class FarView {
     this.trimGround(sill + (filling ? Math.max(H, over) : H), Math.max(FAR_PICTURE_BACK, filling ? Math.hypot(a, depth) : 0))
 
     if (this.tier === FAR_VIEW_PAINTED) {
-      // What the opening's shader needs to slide the still's ground to this eye. A point y metres
+      // What the opening's shader needs to find each layer's land from this eye. A point y metres
       // up a planet of radius R is drawn as if every height were 1 + y / R times smaller, so both
       // eyes' heights are given in that measure.
       const k = Number.isFinite(radius) ? 1 + sill / radius : 1, held = Math.max(over, 0.05)
-      this.uView.value.set(a, held / k, depth)
-      const mine = horizonFall(held, radius, sill), painted = horizonFall(FAR_PICTURE_EYE, radius, sill)
-      this.uStill.value.set(FAR_PICTURE_EYE / k, mine, painted, painted > 0 ? painted * radius : 1e9)
+      this.uView.value.set(a, held / k, depth, horizonFall(held, radius, sill))
+      this.uPainter.value = FAR_PICTURE_EYE / k
       // An eye resting in the doorway may sway across its plane many times a second: the other side's
       // picture is painted at once, but not again within half a second.
       this.sincePaint += dt
@@ -931,8 +970,8 @@ export class FarView {
     this.worker?.terminate()
     this.worker = null
     this.steps = null
-    this.plane?.dispose(); this.wide?.dispose(); this.long?.dispose()
-    ;(this.blit.material as THREE.Material).dispose()
+    this.plane?.dispose(); this.wide?.dispose(); this.layers?.dispose()
+    ;(this.copy.material as THREE.Material).dispose()
     this.endPrePassSkip?.()
     for (const m of [this.apertureMesh, this.heldMesh, this.wipeMesh]) (m.material as THREE.Material).dispose()
     this.apertureMesh.geometry.dispose()
@@ -971,7 +1010,7 @@ export class FarView {
       if (data.id !== this.requestId || this.disposed) return
       if ('error' in data) { this.fallBack(); return }
       this.stats.generationMs = data.ms
-      this.pendingWorld = { key: this.requested, world: data.world, mesh: data.mesh, fine: data.fine, deck: data.deck }
+      this.pendingWorld = { key: this.requested, world: data.world, mesh: data.mesh, fine: data.fine, deck: data.deck, rows: data.rows }
     }
     worker.onerror = () => { this.fallBack() }
     return worker
@@ -996,7 +1035,10 @@ export class FarView {
       if (!r.done) continue
       this.steps = null
       const { site } = r.value, [cx, , cz] = site.pose.p
-      if (s.key === this.requested) this.pendingWorld = { key: s.key, world: r.value, mesh: buildFarMesh(r.value, cx, cz), fine: buildFarFineMesh(r.value, cx, cz, site), deck: buildFarDeck(r.value, site) }
+      if (s.key === this.requested && this.dest) {
+        const mesh = buildFarMesh(r.value, cx, cz), fine = buildFarFineMesh(r.value, cx, cz, site), deck = buildFarDeck(r.value, site)
+        this.pendingWorld = { key: s.key, world: r.value, mesh, fine, deck, rows: farWorldRows(r.value, mesh, fine, deck, farPlanetRadius(farRecipe(this.dest))) }
+      }
       return
     }
   }
@@ -1021,6 +1063,7 @@ export class FarView {
         this.sunPlace = this.given ? [this.given.pose.p[0], this.given.pose.p[2]] : null
         this.applySky(this.skyNow())
         this.showGround(false)
+        this.rows = [FAR_ROWS_LEVEL, FAR_ROWS_LEVEL]
         this.haze = 1
         this.skyKey = key
         this.worldKey = ''
@@ -1133,6 +1176,7 @@ export class FarView {
       set('position', from.positions); set('normal', from.normals); set('farColor', from.colors); set('farRock', from.rocks)
     }
     fill(this.ground.geometry, mesh)
+    this.rows = arrived.rows
     this.extent = { cell: world.cell, lowest: world.lowest, highest: world.highest, liquid: world.liquid }
     fill(this.fine.geometry, arrived.fine)
     {
@@ -1196,8 +1240,8 @@ export class FarView {
   // Drawing the far scene
   // -------------------------------------------------------------------------------------
 
-  /** Run `body` with the renderer set for an offscreen draw, then put everything back. */
-  private draw(body: () => void): void {
+  /** Run `body` with the renderer set for an offscreen draw, then put everything back. `body` is given the way to choose what several pictures drawn at once each hold. */
+  private draw(body: (each: (mrt: unknown) => void) => void): void {
     const r = this.renderer
     const mrtHost = r as unknown as { getMRT?: () => unknown; setMRT?: (mrt: unknown) => void }
     const saved = { target: r.getRenderTarget(), face: r.getActiveCubeFace(), mip: r.getActiveMipmapLevel(), autoClear: r.autoClear, mrt: mrtHost.getMRT?.() }
@@ -1207,7 +1251,7 @@ export class FarView {
       const eye = this.tier === FAR_VIEW_PAINTED ? this.pictureEye : this.windowCam.position
       this.dome.position.copy(eye)
       this.sheet.position.x = eye.x; this.sheet.position.z = eye.z
-      body()
+      body(each => { mrtHost.setMRT?.(each) })
     } finally {
       mrtHost.setMRT?.(saved.mrt ?? null)
       r.autoClear = saved.autoClear
@@ -1215,40 +1259,79 @@ export class FarView {
     }
   }
 
+  /** Turn the painter's camera `turn` radians to its right of straight out of the far arch. */
+  private aim(turn: number): void {
+    // Looking out along the exit's normal: camera x is -right, y is up, z is -n.
+    const c = Math.cos(turn), s = Math.sin(turn), cam = this.paintCam
+    this.v.copy(this.farR).multiplyScalar(-c).addScaledVector(this.farN, -s)
+    this.v2.copy(this.farN).multiplyScalar(-c).addScaledVector(this.farR, s)
+    cam.position.copy(this.pictureEye)
+    cam.quaternion.setFromRotationMatrix(this.m4.makeBasis(this.v, this.farU, this.v2))
+    cam.updateMatrixWorld()
+  }
+
   /**
-   * Paint the far scene for this destination, side and sun, as two stills from a driver's place before
-   * the far sill: each drawn through a many-sample picture that lives only for this call, then
-   * copied into the still.
+   * Paint the far scene for this destination, side and sun from a driver's place before the far sill:
+   * its sky, and its land as three layers, slice by slice through a many-sample picture that lives
+   * only for this call. The camera's near and far planes part the layers.
    */
   private paint(): void {
-    if (this.wide && this.long) {
+    const { wide, layers, renderer, paintCam: cam } = this
+    if (wide && layers) {
       this.pictureEye.copy(this.farP).addScaledVector(this.farU, FAR_PICTURE_EYE - H / 2).addScaledVector(this.farN, -FAR_PICTURE_BACK)
+      const rows = this.rows[this.front ? 0 : 1]
+      rows.forEach(([low, high], k) => { this.uRows[k].value.set(low, high) })
       // Four samples a pixel where the level affords the memory. Else one sample in a picture 1.4 times the
-      // size each way, which the copy below smooths down: WebGPU has no two-sample picture, only one or four.
-      const fine = archFarPaint.value >= 0.5
-      const grow = fine ? 1 : FAR_PAINT_GROW
-      const through = new THREE.RenderTarget(Math.round(FAR_PICTURE_WIDTH * grow), Math.round(FAR_PICTURE_HEIGHT * grow), { type: THREE.UnsignedByteType, format: THREE.RGBAFormat, generateMipmaps: false, depthBuffer: true, samples: fine ? FAR_PICTURE_SAMPLES : 0 })
-      through.texture.minFilter = through.texture.magFilter = THREE.LinearFilter
+      // size each way, which the copy smooths down: WebGPU has no two-sample picture, only one or four.
+      const fine = archFarPaint.value >= 0.5, grow = fine ? 1 : FAR_PAINT_GROW
+      const across = FAR_LAYERS_WIDTH / FAR_LAYERS_SLICES, half = FAR_LAYERS_ARC / FAR_LAYERS_SLICES / 2, side = Math.tan(half), spread = 1 / Math.cos(half)
+      const width = Math.round(across * grow), height = Math.round(FAR_PAINT_ROWS * grow)
+      const through = layered(width, height, fine ? FAR_PICTURE_SAMPLES : 0, true)
+      const land = [this.sheet, this.ground, this.fine, this.deck, this.standing, ...(this.marker ? [this.marker] : [])], shown = land.map(m => m.visible)
+      renderer.getClearColor(this.clearWas)
+      const alphaWas = renderer.getClearAlpha()
       try {
-        this.draw(() => {
-          const stills: [WindowCamera, number, THREE.RenderTarget][] = [[this.wideCam, FAR_WIDE_TAN, this.wide!], [this.longCam, FAR_LONG_TAN, this.long!]]
-          for (const [cam, tan, into] of stills) {
-            // Looking out along the exit's normal: camera x is -right, y is up, z is -n.
-            cam.position.copy(this.pictureEye)
-            this.m4.makeBasis(this.v.copy(this.farR).negate(), this.farU, this.v2.copy(this.farN).negate())
-            cam.quaternion.setFromRotationMatrix(this.m4)
-            cam.updateMatrixWorld()
-            const across = OPEN_NEAR * tan, down = across * PICTURE_SHAPE
-            cam.setWindow(-across, across, down, -down, OPEN_NEAR)
-            this.renderer.setRenderTarget(through)
-            this.renderer.render(this.scene, cam)
-            this.blitFrom.value = through.texture
-            this.renderer.setRenderTarget(into)
-            this.blit.render(this.renderer)
+        this.draw(each => {
+          this.dome.visible = true
+          for (const m of land) m.visible = false
+          this.aim(0)
+          const w = OPEN_NEAR * FAR_WIDE_TAN, h = w * PICTURE_SHAPE
+          cam.setWindow(-w, w, h, -h, OPEN_NEAR)
+          renderer.setRenderTarget(wide)
+          renderer.render(this.scene, cam)
+          this.dome.visible = false
+          land.forEach((m, i) => { m.visible = shown[i] })
+          renderer.setClearColor(0x000000, 0)
+          this.copyLight.value = through.textures[0]; this.copyPlace.value = through.textures[1]
+          for (let i = 0; i < FAR_LAYERS_SLICES; i++) {
+            const middle = (i + 0.5) / FAR_LAYERS_SLICES
+            this.aim((middle - 0.5) * FAR_LAYERS_ARC)
+            FAR_LAYERS.forEach((layer, k) => {
+              // A slice is flat, so at its sides the same rise lies farther from its middle row.
+              const [low, high] = rows[k], under = Math.min(low, low * spread), over = Math.max(high, high * spread), near = layer.from
+              const used = Math.round(layer.rows * grow)
+              through.viewport.set(0, 0, width, used)
+              cam.setWindow(-side * near, side * near, over * near, under * near, near, k < FAR_LAYERS.length - 1 ? layer.to : FAR_PLANE)
+              each(this.layersMrt)
+              renderer.autoClear = true
+              renderer.setRenderTarget(through)
+              renderer.render(this.scene, cam)
+              this.uCopy.value.set(middle, layer.top, layer.rows, side)
+              this.uCopyRows.value.set(low, high, under, over)
+              this.uCopyFrom.value.set(used / height, 1 / width, 1 / height)
+              layers.viewport.set(i * across, layer.top, across, layer.rows)
+              each(this.copyMrt)
+              renderer.autoClear = false
+              renderer.setRenderTarget(layers)
+              this.copy.render(renderer)
+            })
           }
         })
       } finally {
-        this.blitFrom.value = this.skyTex
+        renderer.setClearColor(this.clearWas, alphaWas)
+        this.dome.visible = true
+        land.forEach((m, i) => { m.visible = shown[i] })
+        this.copyLight.value = this.copyPlace.value = this.skyTex
         through.dispose()
       }
       this.stats.paints++
@@ -1259,17 +1342,13 @@ export class FarView {
   /** Make this tier's picture and the opening's material for it. Only ever behind a cover. */
   private buildTier(): void {
     this.wide?.dispose(); this.wide = null
-    this.long?.dispose(); this.long = null
+    this.layers?.dispose(); this.layers = null
     this.plane?.dispose(); this.plane = null
     if (this.built) for (const m of [this.apertureMesh, this.heldMesh, this.wipeMesh]) (m.material as THREE.Material).dispose()
     if (this.tier === FAR_VIEW_PAINTED) {
-      const still = (): THREE.RenderTarget => {
-        const t = new THREE.RenderTarget(FAR_PICTURE_WIDTH, FAR_PICTURE_HEIGHT, { type: THREE.UnsignedByteType, format: THREE.RGBAFormat, generateMipmaps: false, depthBuffer: false, samples: 0 })
-        t.texture.minFilter = t.texture.magFilter = THREE.LinearFilter
-        return t
-      }
-      this.wide = still()
-      this.long = still()
+      this.wide = new THREE.RenderTarget(FAR_PICTURE_WIDTH, FAR_PICTURE_HEIGHT, { type: THREE.UnsignedByteType, format: THREE.RGBAFormat, generateMipmaps: false, depthBuffer: false, samples: 0 })
+      this.wide.texture.minFilter = this.wide.texture.magFilter = THREE.LinearFilter
+      this.layers = layered(FAR_LAYERS_WIDTH, FAR_LAYERS_HEIGHT, 0, false)
     } else {
       const w = FAR_PLANE_WIDTH[this.tier], h = Math.round(w * HH / WW)
       this.plane = new THREE.RenderTarget(w, h, { type: THREE.UnsignedByteType, format: THREE.RGBAFormat, generateMipmaps: false, depthBuffer: true, samples: FAR_PLANE_SAMPLES })
@@ -1625,11 +1704,56 @@ export class FarView {
   }
 
   /**
-   * The far picture along this pixel's sight line, as light for the main scene. `held`: for the view
-   * over the whole screen, which also shows the far ground this side of the sill. Call inside an `Fn`.
+   * The painted land along a sight line, packed light by coverage and its coverage, from the driver's
+   * own eye. Layer by layer from the near one: a guess at how far along the line the land is, the
+   * painted distance in that place, twice over, and the place the two steps are making for. Heights,
+   * bearings and rises are as the planet's curve draws them round each eye. Call inside an `Fn`.
    */
-  private picture(held: boolean): N {
-    const plane = this.plane, wide = this.wide, long = this.long
+  private landAt(layers: THREE.RenderTarget, across: N, up: N, out: N): N {
+    const [light, places] = layers.textures
+    const flat = max(length(vec2(across, out)), 1e-4), way: N = vec2(across, out).div(flat).toVar(), rise: N = clamp(up.div(flat), -40, 40).toVar()
+    // From the painter: the driver's eye on the ground, and over it by a share of the planet's radius.
+    const inv: N = max(this.uInvR, 1e-5), eye: N = vec2(this.uView.x, float(FAR_PICTURE_BACK).sub(this.uView.z)).toVar()
+    const over: N = this.uView.y.sub(this.uPainter).mul(inv).div(this.uView.y.mul(inv).add(1)).toVar()
+    const back: N = dot(eye, way).toVar(), aside: N = back.mul(back).sub(dot(eye, eye)).toVar()
+    /** How far along the line it is `d` metres from the painter. */
+    const along = (d: N): N => max(sqrt(max(aside.add(d.mul(d)), 0)).sub(back), 0.5)
+    /** Where the painter sees the line's point `s` metres along: which way round, and at what rise. */
+    const seen = (s: N): N => {
+      const at: N = eye.add(way.mul(s)).toVar(), d: N = max(length(at), 0.5), t: N = s.mul(inv).toVar(), p: N = d.mul(inv)
+      const angle: N = vec4(t, p, t.add(p).mul(0.5), t.sub(p).mul(0.5)).toVar(), square: N = angle.mul(angle)
+      const sines: N = angle.mul(float(1).sub(square.div(6).mul(float(1).sub(square.div(20))))).toVar(), climb: N = rise.mul(sines.x)
+      return vec2(atan(at.x, at.y), sines.z.mul(sines.w).mul(2).add(climb).add(over.mul(float(1).sub(t.mul(t).mul(0.5)).sub(climb))).div(sines.y))
+    }
+    const uvOf = (at: N, layer: FarLayer, rows: N): N => vec2(
+      clamp(at.x.div(FAR_LAYERS_ARC).add(0.5), 0.5 / FAR_LAYERS_WIDTH, 1 - 0.5 / FAR_LAYERS_WIDTH),
+      clamp(rows.y.sub(at.y).div(rows.y.sub(rows.x)).mul(layer.rows), 0.5, layer.rows - 0.5).add(layer.top).div(FAR_LAYERS_HEIGHT),
+    )
+    // Where level ground would meet the line. Over the horizon nothing is known: begin at the end of
+    // the layer where the painter would see the line lowest, so that it finds the land and not the sky over it.
+    const fall: N = rise.negate(), horizon: N = this.uView.w, level: N = this.uView.y.mul(2).div(max(fall.add(sqrt(max(fall.mul(fall).sub(horizon.mul(horizon)), 0))), 1e-4)).toVar()
+    const got: N = vec4(0, 0, 0, 0).toVar()
+    FAR_LAYERS.forEach((layer, k) => {
+      If(got.a.lessThan(0.996), () => {
+        const rows = this.uRows[k], near: N = along(float(layer.from)).toVar(), far: N = along(float(layer.to)).toVar()
+        const held = (s: N): N => clamp(s, near.mul(0.98), far.mul(1.02))
+        const step = (s: N): N => {
+          const one: N = texture(places, uvOf(seen(s), layer, rows), float(0)).r.toVar()
+          return select(one.greaterThan(1 / (layer.to * 1.5)), held(along(float(1).div(max(one, 1e-5)))), s)
+        }
+        const first: N = select(fall.greaterThan(horizon), clamp(level, near, far), select(eye.y.lessThan(0), far, near)).toVar()
+        const second: N = step(first).toVar(), third: N = step(second).toVar(), was: N = second.sub(first).toVar(), now: N = third.sub(second).toVar()
+        const still = abs(was).lessThan(1e-3), ratio = clamp(now.div(select(still, float(1), was)), -3, 0.85)
+        const place = held(select(still, third, second.add(now.div(float(1).sub(ratio)))))
+        got.addAssign(texture(light, uvOf(seen(place), layer, rows), float(0)).mul(float(1).sub(got.a)))
+      })
+    })
+    return got
+  }
+
+  /** The far picture along this pixel's sight line, as light for the main scene. Call inside an `Fn`. */
+  private picture(): N {
+    const plane = this.plane, wide = this.wide, layers = this.layers
     // The sight line as the screen has it. The opening is drawn bent round this world's planet, so
     // its own flat position would look too high through it: 0.4 m at 25 m off, enough to hide the
     // whole far deck under the near sill.
@@ -1638,31 +1762,10 @@ export class FarView {
     // In the opening's frame: across, up, and through it.
     const across = dot(sight, this.uR).toVar(), up = dot(sight, this.uU).toVar(), out = max(dot(sight, this.uN).negate(), 1e-4).toVar()
     let far: N
-    if (wide && long) {
-      // Each still is a flat picture from the painter's place, so what it shows of a sight line is
-      // found by where that line goes. Under the driver's horizon it goes to the ground: level with
-      // the far sill, on the far planet, h + d d / 2R = fall d. The painter saw that same ground
-      // from another place. Over the horizon it goes far off, and only the horizon itself is moved
-      // from the painter's to the driver's, a shift that is gone HORIZON_EASE above it.
-      const flat = max(length(vec2(across, out)), 1e-4), fall = up.negate().div(flat)
-      const eye = this.uView, still = this.uStill
-      const d = eye.y.mul(2).div(max(fall.add(sqrt(max(fall.mul(fall).sub(still.y.mul(still.y)), 0))), 1e-4))
-      const past = out.div(flat).mul(d).sub(eye.z).toVar()
-      const gx: N = eye.x.add(across.div(flat).mul(d)), gz: N = max(past.add(FAR_PICTURE_BACK), 1)
-      const away = length(vec2(gx, gz)), upTo = min(away, still.w)
-      const ground = vec2(gx.div(gz), still.x.div(upTo).add(upTo.mul(this.uInvR).mul(0.5)).mul(away).div(gz).negate())
-      const eased = fall.add(still.z.sub(still.y).mul(smoothstep(still.y.sub(HORIZON_EASE), still.y, fall)))
-      const beyond = vec2(across.div(out), eased.mul(flat).div(out).negate())
-      // Through the opening a line that comes down before the far sill meets the near deck, not far
-      // ground: from low or far off, nothing level is in sight and every line goes beyond. Over the
-      // whole screen it meets the far deck, which the stills show from just before the painter.
-      const look = (select as N)(fall.greaterThan(still.y).and(past.greaterThan(held ? 1 - FAR_PICTURE_BACK : -1) as N), ground, beyond).toVar()
-      const place = (tan: number): N => vec2(look.x.div(tan), look.y.div(tan * PICTURE_SHAPE))
-      const inWide = place(FAR_WIDE_TAN), inLong = place(FAR_LONG_TAN)
-      const read = (of: THREE.RenderTarget, at: N): N => texture(of.texture, clamp(vec2(at.x.mul(0.5).add(0.5), float(0.5).sub(at.y.mul(0.5))), 0.001, 0.999))
-      // The long picture gives way to the wide one over its outer quarter: the same scene from the same place, so only the sharpness changes, and gradually.
-      const sharp = float(1).sub(smoothstep(0.74, 0.97, max(abs(inLong.x), abs(inLong.y))))
-      far = mix(read(wide, inWide), read(long, inLong), sharp)
+    if (wide && layers) {
+      const at = vec2(across.div(out).div(FAR_WIDE_TAN), up.div(out).div(FAR_WIDE_TAN * PICTURE_SHAPE))
+      const sky = texture(wide.texture, clamp(vec2(at.x.mul(0.5).add(0.5), float(0.5).sub(at.y.mul(0.5))), 0.001, 0.999)), land = this.landAt(layers, across, up, out)
+      far = vec4(land.rgb, 0).add(vec4(sky).mul(float(1).sub(land.a)))
     } else {
       // The window the picture was drawn through is held as tangents, so a place in it is the sight
       // line's own. v runs down the picture: a render target's first row is its top.
@@ -1699,7 +1802,7 @@ export class FarView {
     m.depthWrite = true
     m.side = THREE.FrontSide
     if (this.curve) applyCurve(m)
-    m.colorNode = Fn(() => vec4(this.picture(false), this.uAlpha))()
+    m.colorNode = Fn(() => vec4(this.picture(), this.uAlpha))()
     return m
   }
 
@@ -1728,7 +1831,7 @@ export class FarView {
     m.vertexNode = vec4(at.xy, ahead.z.div(ahead.w).mul(at.w), at.w)
     m.colorNode = Fn(() => {
       If((interleavedGradientNoise as N)(screenCoordinate.xy.add(this.uGrain)).lessThan(this.uDissolve), () => { Discard() })
-      return vec4(this.picture(true), 1)
+      return vec4(this.picture(), 1)
     })()
     return m
   }

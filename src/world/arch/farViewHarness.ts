@@ -127,7 +127,7 @@ const level = Math.max(0, Math.min(5, Math.round(num('level', 3)))) as QualityLe
 const profile = resolvedQualityProfile()
 const tier: FarViewTier = q.has('tier') ? Math.max(0, Math.min(2, Math.round(num('tier', 2)))) as FarViewTier : farViewTier(Number(presetCell(archFarView.def.id, level, profile) ?? archFarView.def.default))
 bench.profile = profile; bench.level = level; bench.tier = tier
-// How the painted stills are painted comes from the level's row too: the light way on the mobile profile.
+// How the painted picture is painted comes from the level's row too: the light way on the mobile profile.
 archFarPaint.value = Number(presetCell(archFarPaint.def.id, level, profile) ?? archFarPaint.def.default)
 const view = new FarView({ renderer, tier: () => tier, curve: false, graded: false, worker: !q.has('noworker'), holdGround: q.has('hold'), benchMarker: q.has('marker') })
 scene.add(view.apertureMesh)

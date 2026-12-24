@@ -23,6 +23,7 @@ import { FAR_GRADE_SIDE, gradeCube, graded, packFar, toneMapped, unpackFar, worl
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { trackedAcrossWater, unsortedTransparent } from '../../src/world/water/acrossSurface'
 import { FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, farGroundRings, farRingIndices } from '../../src/world/arch/farMesh'
+import { FAR_LAYERS, farWorldRows } from '../../src/world/arch/farLayers'
 import { farEyeOverSill } from '../../src/world/arch/farSight'
 import { luminance } from '../../src/world/sky/skyMath'
 import { STARLIGHT_EXPOSED_TARGET } from '../../src/world/sky/starlightNight'
@@ -78,7 +79,7 @@ const allFinite = (a: ArrayLike<number>) => { for (let i = 0; i < a.length; i++)
 
 describe('world arch far world', () => {
   it('gives every destination a finite ground, sky and sun', () => {
-    const times: string[] = [], standing: string[] = [], grounds: string[] = []
+    const times: string[] = [], standing: string[] = [], grounds: string[] = [], layers: string[] = []
     for (const recipe of DESTINATIONS) {
       const t = performance.now()
       const w = buildFarWorld({ recipe, seed: 7 })
@@ -114,10 +115,15 @@ describe('world arch far world', () => {
         highest = Math.max(highest, Math.atan2(r * Math.cos(t) - R - eye, r * Math.sin(t)))
       }
       expect(highest).toBeLessThanOrEqual(horizon + 1e-6)
+      // The painted layers' rows: one that is not a number, or upside down, leaves the land out of the picture.
+      const { p } = w.site.pose, rows = farWorldRows(w, buildFarMesh(w, p[0], p[2]), buildFarFineMesh(w, p[0], p[2], w.site), buildFarDeck(w, w.site), R)
+      for (const side of rows) for (const [low, high] of side) { expect(Number.isFinite(low) && Number.isFinite(high)).toBe(true); expect(high).toBeGreaterThan(low) }
+      layers.push(`${recipe} ${rows.map(side => side.map(([low, high], k) => `${low.toFixed(2)}..${high.toFixed(2)} (${(FAR_LAYERS[k].rows / (high - low)).toFixed(0)})`).join(' ')).join(' / ')}`)
       grounds.push(`${recipe} ${(farRingIndices(to) - farRingIndices(from)) / 3}`)
     }
     console.log('far world standing triangles: ' + standing.join(', '))
     console.log('far world coarse ground triangles drawn: ' + grounds.join(', '))
+    console.log('far world layers, rise each spans and rows a unit, front / back: ' + layers.join(', '))
     // For the report, not asserted: one generation per destination on this machine.
     console.log('far world generation: ' + times.join(', '))
   })
