@@ -1849,7 +1849,8 @@ export class BuildMode {
     this.renderClearing()
     // A guest's count is their own: how much of the world is still theirs to fill.
     const { used, most } = this.guest && this.canEdit ? this.host.room!.allowance('piece') : { used: piecesCount(this.now.p), most: MAX_PIECES }
-    this.summary = `${used} of ${most}`
+    // The closed row is how a player finds build mode (there is no key for it), so an empty one says what it is for.
+    this.summary = used || !this.canEdit ? `${used} of ${most}` : 'Start a base'
   }
 
   private lastHint = ''
