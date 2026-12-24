@@ -41,7 +41,7 @@ export class Lean extends Sculpt {
     // Glossy parts are built as modelled at every budget (and carry no hair).
     this.detail = glossy ? 2 : Math.min(2, Math.max(0, Math.round(ctx.detail ?? 0)))
     this.longHair = Boolean(ctx.longHair)
-    this.lockWidth = ctx.lockWidth ?? 1
+    this.lockWidth = ctx.lockWidth ?? .6
   }
 
   override loft(points: Parameters<Loft>[0], paint: Parameters<Loft>[1], options: Parameters<Loft>[2] = {}) {

@@ -54,9 +54,12 @@ export const bearLook = defineParam<number>({
 export const yetiDetail = defineParam<number>({
   ...W, id: 'fauna.yetiDetail', label: 'Yeti detail (0 lean, 1 middle, 2 hero)', default: 0, min: 0, max: 2, step: 1, deferred: true,
 })
-/** How broad each lock of a Yeti's hair is, against the modelled width: narrower reads as hair, broader covers more skin. */
+/**
+ * How broad each lock of a Yeti's hair is, against the modelled width: narrower reads as hair, broader covers
+ * more skin. 0.6 from matched frames on 24 December 2026: at 1 the locks read as scales in a portrait.
+ */
 export const yetiLockWidth = defineParam<number>({
-  ...W, id: 'fauna.yetiLockWidth', label: 'Yeti hair lock width (scale)', default: 1, min: 0.4, max: 1.6, step: 0.05, deferred: true,
+  ...W, id: 'fauna.yetiLockWidth', label: 'Yeti hair lock width (scale)', default: 0.6, min: 0.4, max: 1.6, step: 0.05, deferred: true,
 })
 /** Scales how long the family and the bears stay at each place before they walk on. */
 export const residentLinger = defineParam<number>({
