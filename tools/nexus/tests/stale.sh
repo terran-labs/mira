@@ -87,7 +87,7 @@ checks = {
     'the same job again is not a ninth': read('again.rc').strip() == '0',
     'a short run and another issue are still taken': read('short.rc').strip() == '0' and read('other.rc').strip() == '0' and '901-types' in waiting and '904-other' in waiting,
     'a thread alone on an issue may pass four, and does not shut a second one out': all(shared[f'first{i}'] == '0' for i in range(1, 6)) and shared['second1'] == '0',
-    'with a second thread there, each has four': shared['first6'] == '1' and 'this thread has 5 jobs of 908' in read('first6.txt') and '908-b1' not in read('first6.txt') and [shared[f'second{i}'] for i in range(2, 6)] == ['0', '0', '0', '1'] and 'this thread has 4 jobs of 908' in read('second5.txt'),
+    'with a second thread there, each has four': shared['first6'] == '1' and 'this thread has 5 jobs of #908' in read('first6.txt') and '908-b1' not in read('first6.txt') and [shared[f'second{i}'] for i in range(2, 6)] == ['0', '0', '0', '1'] and 'this thread has 4 jobs of #908' in read('second5.txt'),
     'and the issue has 24 in all, short runs not counted': all(shared[f'{t}{i}'] == '0' for t in 'cde' for i in range(1, 5)) and [shared[f'f{i}'] for i in range(1, 5)] == ['0', '0', '0', '1'] and '24 jobs waiting from all its threads' in read('f4.txt') and shared['types'] == '0',
 }
 for name, ok in checks.items():
