@@ -1,0 +1,172 @@
+// A real drive of #1008: New World for Me with the room service away, then back.
+//
+//   /Users/vtn/dev/Syn3h/tools/heavy.sh node tools/new-world-room-away.mjs <folder for frames>
+//
+// It starts its own dev server with no room service behind it, opens a biome card, presses New
+// World for Me and requires a playable world. Then it starts the room service and requires the
+// same page, the same world and the same vehicle place to end up in a public room. Desktop and
+// phone sizes. Frames of the card and of each line the player is shown go in the folder.
+// A report, not a release gate: run it when the open or join path changes.
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { chromium } from 'playwright-core'
+
+const root = resolve(import.meta.dirname, '..')
+const out = resolve(process.argv[2] ?? join(tmpdir(), 'mira-1008-frames'))
+mkdirSync(out, { recursive: true })
+const freePort = () => new Promise((done, fail) => {
+  const s = createServer(); s.on('error', fail)
+  s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)) })
+})
+const sleep = ms => new Promise(done => setTimeout(done, ms))
+
+// Every process this script starts is recorded here and stopped by its own id, nothing else.
+const started = new Map()
+function start(name, command, argv, env) {
+  const log = []
+  const child = spawn(command, argv, { cwd: root, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
+  child.stdout.on('data', d => log.push(d)); child.stderr.on('data', d => log.push(d))
+  started.set(name, { child, log })
+  child.on('exit', () => { writeFileSync(join(out, `${name}.log`), Buffer.concat(log)) })
+  return child
+}
+async function stop(name) {
+  const entry = started.get(name)
+  if (!entry) return
+  started.delete(name)
+  if (entry.child.exitCode !== null) return
+  const gone = new Promise(done => entry.child.once('exit', done))
+  entry.child.kill('SIGTERM')
+  await Promise.race([gone, sleep(5000)])
+  if (entry.child.exitCode === null) entry.child.kill('SIGKILL')
+}
+async function answers(url, ms) {
+  const until = Date.now() + ms
+  while (Date.now() < until) {
+    try { if ((await fetch(url, { signal: AbortSignal.timeout(2000) })).ok) return true } catch { /* not yet */ }
+    await sleep(500)
+  }
+  return false
+}
+
+const devPort = String(await freePort()), roomPort = String(await freePort())
+const base = `http://127.0.0.1:${devPort}/`
+const startRoom = async () => {
+  start('room', process.execPath, ['node_modules/tsx/dist/cli.mjs', 'server/dev.ts'], { PORT: roomPort, MIRA_CHANNEL: 'beta' })
+  assert.ok(await answers(`http://127.0.0.1:${roomPort}/presence`, 60_000), 'the room service started')
+}
+
+const results = []
+const record = (name, ok, detail = '') => { results.push({ name, ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  ${detail}` : ''}`) }
+let browser
+try {
+  // No room service: MIRA_NO_ROOM_SERVER stops the dev server from starting one, and its proxy
+  // for the list, the claim and the socket points at a port nothing listens on.
+  start('dev', process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', devPort, '--strictPort'], {
+    MIRA_NO_ROOM_SERVER: '1', MIRA_ROOM_PORT: roomPort, MIRA_VITE_CACHE: mkdtempSync(join(tmpdir(), 'mira-1008-vite-')),
+  })
+  assert.ok(await answers(base, 180_000), 'the dev server started')
+  browser = await chromium.launch({ channel: 'chrome', args: ['--use-angle=metal', '--ignore-gpu-blocklist'] })
+
+  const views = [
+    { name: 'desktop', context: { viewport: { width: 1440, height: 900 } } },
+    { name: 'phone', context: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true } },
+  ]
+  for (const view of views) {
+    await stop('room') // each size starts with the room service away
+    const context = await browser.newContext({ ...view.context, reducedMotion: 'reduce' })
+    const page = await context.newPage()
+    const errors = []
+    page.on('pageerror', error => errors.push(String(error)))
+    const press = selector => view.context.hasTouch ? page.locator(selector).first().tap() : page.locator(selector).first().click()
+    const frame = (name, options = {}) => page.screenshot({ path: join(out, `${view.name}-${name}.png`), ...options })
+    const state = () => page.evaluate(() => {
+      const net = window.miraChat?.net, p = window.mira.player?.body.translation()
+      return {
+        marker: window.__drive1008, origin: performance.timeOrigin, playing: window.mira.shell.playing,
+        room: net?.room, connected: net?.connected, seed: window.mira.params.get('world.seed')?.value,
+        nameSeed: window.mira.params.get('world.nameSeed')?.value,
+        at: p ? [p.x, p.y, p.z] : null, search: location.search,
+        notice: document.querySelector('.room-notice:not([hidden]) p')?.textContent ?? '',
+      }
+    })
+
+    await page.goto(`${base}?gfx=1`, { waitUntil: 'commit' })
+    await page.waitForFunction(() => window.mira?.shell && document.querySelector('.galaxy-label[data-world="volcanic"], .galaxy-world-key[data-world="volcanic"]'), null, { timeout: 120_000 })
+    await page.evaluate(() => { window.__drive1008 = 'same page' })
+    // Open the Fire card. The label can be suppressed on a narrow screen; its key twin is always there.
+    await page.evaluate(() => {
+      const target = document.querySelector('.galaxy-label[data-world="volcanic"]:not(:disabled)') ?? document.querySelector('.galaxy-world-key[data-world="volcanic"]')
+      target.disabled = false; target.click()
+    })
+    await page.waitForSelector('.biome-banner:not([hidden]) .biome-banner-new', { timeout: 30_000 })
+    // Long enough for the list request to fail and be retried at least once.
+    await sleep(6000)
+    const card = await page.evaluate(() => {
+      const banner = document.querySelector('.biome-banner:not([hidden])')
+      const button = banner.querySelector('.biome-banner-new')
+      return { text: banner.innerText, disabled: button.disabled, ariaDisabled: button.getAttribute('aria-disabled') }
+    })
+    await frame('1-card-room-away')
+    record(`${view.name}: card says nothing about a failed list`, !/could not|try again|unavailable|failed/i.test(card.text), JSON.stringify(card.text.replace(/\s+/g, ' ').slice(0, 160)))
+    record(`${view.name}: New World for Me is enabled`, !card.disabled && card.ariaDisabled !== 'true')
+
+    const pressed = Date.now()
+    await press('.biome-banner:not([hidden]) .biome-banner-new')
+    await page.waitForFunction(() => {
+      const { shell, game } = window.mira ?? {}
+      return shell?.playing && !shell.transitioning && !game.input.suspended && window.mira.player
+    }, null, { timeout: 120_000 })
+    const alone = await state()
+    record(`${view.name}: room service away, New World for Me ends in a playable world`, alone.playing === true, `${((Date.now() - pressed) / 1000).toFixed(1)} s after the press`)
+    record(`${view.name}: the world is a private one of the player's own`, /^p-[a-z0-9]{22}$/.test(alone.room ?? '') && alone.connected === false, String(alone.room))
+    record(`${view.name}: the line shown while alone`, alone.notice.length > 0, JSON.stringify(alone.notice))
+    await frame('2-driving-alone')
+    const notice = page.locator('.room-notice:not([hidden])').first()
+    if (await notice.count()) await notice.screenshot({ path: join(out, `${view.name}-2-line-alone.png`) })
+
+    // Drive: the world must take input with no room at all.
+    await page.keyboard.down('w'); await sleep(4000); await page.keyboard.up('w')
+    const driven = await state()
+    const moved = Math.hypot(driven.at[0] - alone.at[0], driven.at[2] - alone.at[2])
+    record(`${view.name}: the vehicle moves under input with no room`, view.context.hasTouch || moved > 1, `${moved.toFixed(1)} m`)
+    await sleep(4000) // roll to a stop, so a later move could only be the game's doing
+    const before = await state()
+
+    // The room service comes back behind the player.
+    await startRoom()
+    const returned = Date.now()
+    await page.waitForFunction(() => {
+      const net = window.miraChat?.net
+      return net?.connected && /^public-volcanic#\d+~/.test(net.room ?? '')
+    }, null, { timeout: 120_000 }).catch(() => {})
+    await sleep(1500)
+    const shared = await state()
+    const drift = Math.hypot(shared.at[0] - before.at[0], shared.at[1] - before.at[1], shared.at[2] - before.at[2])
+    record(`${view.name}: the room returning makes the world public`, shared.connected === true && /^public-volcanic#\d+~/.test(shared.room ?? ''), `${shared.room} after ${((Date.now() - returned) / 1000).toFixed(1)} s`)
+    record(`${view.name}: no reload`, shared.marker === 'same page' && shared.origin === alone.origin)
+    record(`${view.name}: same world`, shared.seed === alone.seed && shared.nameSeed === alone.nameSeed, `seed ${alone.seed} then ${shared.seed}`)
+    record(`${view.name}: the vehicle was not moved`, drift < 2, `${drift.toFixed(2)} m`)
+    record(`${view.name}: the address names the public room`, /room=public-volcanic/.test(decodeURIComponent(shared.search)), shared.search)
+    record(`${view.name}: the line shown when shared`, /public/i.test(shared.notice), JSON.stringify(shared.notice))
+    const listed = await fetch(`http://127.0.0.1:${roomPort}/public-rooms?recipe=volcanic&order=recommended`).then(r => r.json()).catch(() => null)
+    record(`${view.name}: the world is in the public list`, Boolean(listed?.rows?.some(row => row.room === shared.room)), `total ${listed?.total}`)
+    await frame('3-now-public')
+    if (await notice.count()) await notice.screenshot({ path: join(out, `${view.name}-3-line-public.png`) })
+    record(`${view.name}: no page errors`, errors.length === 0, errors.slice(0, 2).join(' | '))
+    await context.close()
+  }
+} catch (error) {
+  record('the drive ran to its end', false, String(error?.stack ?? error).split('\n').slice(0, 3).join(' '))
+} finally {
+  await browser?.close().catch(() => {})
+  await stop('room')
+  await stop('dev')
+}
+const failed = results.filter(r => !r.ok)
+console.log(`\n${results.length - failed.length} passed, ${failed.length} failed. Frames in ${out}`)
+process.exit(failed.length ? 1 : 0)
