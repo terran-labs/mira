@@ -323,7 +323,14 @@ export const GLACIATED = {
   // the trees on 22 of 72 bearings; at 200 and 1.3, 28 (the ground that ships: 28), the south and
   // west both faces 190 m tall within 400 m.
   homePeak: 200,
-  homeSpread: 1.7,
+  // Four home mountains, not two: a pair a radian either side of the way out and a pair behind the
+  // pad at 2.1. Two alone filled two compass quarters, and rock stood in three of four directions
+  // from the pad on 3 of the 12 census seeds; with four it does on 6 of 12, which is what today's
+  // ground does on the same seeds, and on the owner's seed 349433 (north 4, south 13, west 10 of 18
+  // bearings each). The way out stays open: over 15 m above the pad a Buggy reaches 16.6 to 25.7
+  // percent of the ground without a road on all 12.
+  homeSpread: 1.0,
+  homeBack: 2.1,
   homeWall: 360,
   valeGrade: 0.05,
   peakSteep: 0.7,
