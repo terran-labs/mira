@@ -249,7 +249,7 @@ function sockets(b: Bones) {
 /** The first ring is the bony edge of the orbit. Only its dark inner
  * margin closes with the eye. The last ring lies behind the cornea. */
 function muzzle(ctx: Coat, skin: Sculpt, b: Bones, orbits: Socket[], brow: THREE.Color,
-  pad: number, chin: THREE.Color, whisker: number) {
+  pad: number, chin: THREE.Color, whisker: number, mask?: (p: THREE.Vector3, base: THREE.Color) => THREE.Color) {
   const { root, eyes, head, nose, jaw, build } = b
   const [x, y, z, r] = build.eye
   const [u, v] = build.nose
@@ -259,7 +259,7 @@ function muzzle(ctx: Coat, skin: Sculpt, b: Bones, orbits: Socket[], brow: THREE
     const ring = (d: number, h: number, w: number) => [x + d*r*.32, y, s*(z + d*r), h*r, w*r]
     const lid = strand(root, head, [{ bone: eyes, at: V(x, y, z*s), way: edge.way, soft: r*.37 }])
     skin.over(lid).limb(edge, [ring(-.33,1.51,1.67), ring(.08,1.17,1.37), ring(.16,.9,1.1), ring(.08,.73,.88)],
-      (_p,h,_f,t) => mix(mix(brow,ivory,.11+.11*h),dark,smooth(t,.32,.79)),
+      (p,h,_f,t) => mix(mask ? mask(p,brow) : mix(brow,ivory,.11+.11*h),dark,smooth(t,.32,.79)),
       { fixedUp: [0,1,0], rings: 12, steps: 1, near: true })
     wet.oval([x,y,s*(z-.09*r)], [r,.89*r,.53*r], 0x1d100b, .06, 12, true)
     wet.oval([x+.12*r,y+.08*r,s*(z+.16*r)], [.69*r,.62*r,.32*r], 0x09080a, .06, 9, 'only')
@@ -522,107 +522,141 @@ export function beaver(ctx: Coat, root: THREE.Group) {
  * interrupted by the swollen cheek, which can carry a mouthful on one side. */
 export function chipmunk(ctx: Coat, root: THREE.Group, legs: readonly LegSpec[], hipHeight: number): SmallAnimal {
   const b = skeleton(root, legs, hipHeight, {
-    spine: [[-.04,.045],[-.012,.056],[.012,.052],[.03,.058],[.045,.067],[.06,.074]],
-    tail: [[-.074,.048],[-.109,.066],[-.143,.111]],
-    eye: [.081,.082,.028,.0067], nose: [.119,.066], ears: [.056,.1,.018],
+    spine: [[-.044,.041],[-.014,.046],[.02,.045],[.037,.048],[.051,.052],[.065,.056]],
+    tail: [[-.081,.045],[-.107,.075],[-.127,.121]],
+    eye: [.082,.064,.025,.0065], nose: [.122,.05], ears: [.058,.078,.018],
     fold: [.7,.35],
   })
   const holes = sockets(b)
-  const cheeks = sides.map(s => joint(b.head, 'Cheek pouch', .024,-.011,.012*s))
+  const cheeks = sides.map(s => joint(b.head, 'Cheek pouch', .021,-.013,.011*s))
+  const seed = joint(b.jaw, 'Seed', .031,-.016)
   const trunk = hide(b)
   const skin = new Sculpt(ctx,root,'Chipmunk',false,{
     root, bones: [...trunk.bones,...cheeks],
     weigh(p,amount,shares) {
-      const d = Math.hypot((p.x-.083)/.025,(p.y-.061)/.018)
+      const d = Math.hypot((p.x-.086)/.024,(p.y-.043)/.015)
       const full = (1-smooth(d,.29,1.28))*smooth(Math.abs(p.z),.008,.021)
       trunk.weigh(p,amount*(1-full),shares)
       if (full) shares.set(cheeks[p.z > 0 ? 1 : 0],amount*full)
     },
   })
-  const russet = color(0x9b5731), cream = color(0xe2bd87)
-  const coat: Paint = (p,h) => {
-    const flank = mix(ivory,russet,smooth(h,-.84,-.18))
-    if (p.x < .046) {
-      const winding = .056*Math.sin(91*p.x)
-      const band = Math.acos(THREE.MathUtils.clamp(h,-1,1))
-      const line = .5+.5*Math.cos(10*band+winding)
-      const strength = smooth(p.x,-.075,-.047)*(1-smooth(p.x,.018,.045))*smooth(h,.09,.31)
-      return mix(flank,mix(cream,dark,line),strength)
-    }
-    const d = p.y-.082+.18*(p.x-.078)+.0007*Math.cos(224*p.x)
-    const side = smooth(Math.abs(p.z),.007,.017)*(1-smooth(p.x,.099,.118))
-    const blaze = 1-smooth(Math.abs(Math.abs(d)-.011),.002,.007)
-    return mix(mix(flank,ivory,.89*side*blaze),dark,side*(1-smooth(Math.abs(d),.003,.008)))
+  const russet = color(0x945d3d), buff = color(0xc19667), grey = color(0x887461)
+  const cream = color(0xefdaa9)
+  const mask = (p: THREE.Vector3, base: THREE.Color) => {
+    // A dark stroke runs from the nose through the eye to the ear. Follow
+    // it over the orbital rim so the lid never cuts a square out of the stripe.
+    const d = Math.abs(p.y-.064+.26*(p.x-.082))
+    const side = smooth(Math.abs(p.z),.005,.016)*smooth(p.x,.049,.061)*(1-smooth(p.x,.103,.121))
+    const line = 1-smooth(Math.abs(d-.01),.0014,.0058)
+    return mix(mix(base,cream,side*line),dark,side*(1-smooth(d,.0033,.007)))
   }
-  // 40 sides near, 20 on a phone and at middle. Every dark centre and
-  // every light centre lands on a vertex at each of those resolutions.
-  skin.loft([[-.075,.048,0,.014,.012],[-.062,.05,0,.031,.028],[-.039,.055,0,.037,.034],
-    [-.004,.052,0,.033,.03],[.024,.054,0,.029,.026],[.042,.062,0,.026,.023],
-    [.057,.072,0,.032,.028],[.076,.073,0,.037,.033],[.092,.072,0,.03,.03],
-    [.109,.067,0,.016,.017],[.119,.066,0,.006,.008]],coat,
+  const coat: Paint = (p,h) => {
+    const base = mix(buff,russet,Math.max(1-smooth(p.x,-.079,-.032),smooth(p.x,.019,.065)))
+    const flank = mix(ivory,base,smooth(h,-.83,-.23))
+    if (p.x >= .049) return mask(p,flank)
+    // Each half has two outer black stripes with buff between them.
+    // Only the channel beside the centre stripe on each side is cream.
+    const band = Math.acos(THREE.MathUtils.clamp(h,-1,1))
+    const line = .5+.5*Math.cos(10*band)
+    const field = mix(grey,cream,1-smooth(Math.abs(band-Math.PI/10),.06,.3))
+    const strength = smooth(p.x,-.073,-.053)*(1-smooth(p.x,.025,.049))*smooth(h,0,.25)
+    return mix(flank,mix(field,dark,line),strength)
+  }
+  // Forty samples near, twenty on a phone and at middle. Each dark and
+  // light centre lands on a vertex at all three resolutions.
+  skin.loft([[-.083,.045,0,.012,.012],[-.065,.043,0,.027,.026],[-.041,.044,0,.029,.029],
+    [-.006,.043,0,.029,.027],[.023,.043,0,.028,.025],[.044,.046,0,.026,.024],
+    [.06,.052,0,.027,.025],[.078,.054,0,.028,.029],[.095,.052,0,.022,.025],
+    [.112,.05,0,.012,.015],[.122,.05,0,.005,.0065]],coat,
     { rings: 33, nearRings: ctx.mobile ? 29 : 40, steps: 3, sockets: holes.all, fixedUp: [0,1,0], grain: 5 })
   for (const leg of b.legs) {
-    const fur: Paint = (_p,_h,_f,t) => mix(russet,cream,smooth(t,.28,.86))
-    if (leg.spec.fore) paw(skin,b,leg,fur,.0115,.006,.017,.0073,8,true)
-    else paw(skin,b,leg,fur,.021,.009,.034,.008,9,true)
+    const fur: Paint = (_p,_h,_f,t) => mix(buff,cream,smooth(t,.32,.86))
+    if (leg.spec.fore) {
+      paw(skin,b,leg,fur,.011,.0054,.012,.0066,8,true)
+      const {footX:x,footZ:z} = leg.spec
+      skin.over(fixed(root,leg.foot))
+      for (const finger of [-1,0,1]) {
+        skin.tube([[x+.007,.003,z+.0029*finger,.0016],[x+.013,.0022,z+.0034*finger,.00145],
+          [x+.017-.002*Math.abs(finger),.0013,z+.0039*finger,.00052]],buff,4,1)
+      }
+    } else paw(skin,b,leg,fur,.017,.008,.032,.0077,9,true)
   }
+  // Ears sweep about one transverse axis, leaving room for the seed
+  // and both independent cheek pouches in the family skeleton.
   sides.forEach((s,i) => {
-    const ear = b.ears[i]
-    skin.over(fixed(root,ear)).limb(holes.ears[i], [[.056,.1,.019*s,.007,.009],[.054,.109,.023*s,.006,.0115],
-      [.052,.118,.024*s,.004,.008],[.052,.121,.025*s,.001,.002]],
+    skin.over(fixed(root,b.ears[0])).limb(holes.ears[i], [[.058,.077,.018*s,.006,.0085],
+      [.056,.085,.021*s,.0055,.0105],[.053,.091,.022*s,.004,.008],[.052,.094,.023*s,.001,.002]],
       (_p,h,f,t) => mix(chestnut,cream,.85*smooth(Math.abs(f)+.55*t,.72,1.24)+.13*h),{rings:9,steps:2})
   })
-  skin.over(tailSkin(b)).limb(holes.tail,[[-.077,.048,0,.01],[-.1,.056,0,.013],[-.126,.078,0,.017],
-    [-.147,.111,0,.02],[-.153,.14,0,.016],[-.15,.16,0,.008],[-.144,.168,0,.001]],
-    (_p,h,f,t) => mix(mix(chestnut,straw,.73*Math.abs(f)+.12*h),ivory,smooth(t,.78,1)),
-    {rings:10,nearRings:15,steps:3,grain:4})
-  muzzle(ctx,skin,b,holes.eyes,cream,.005,ivory,.034)
-  const average = mix(cream,dark,.5)
+  skin.over(tailSkin(b)).limb(holes.tail,[[-.083,.045,0,.007,.009],[-.101,.06,0,.007,.01],
+    [-.119,.088,0,.008,.013],[-.128,.115,0,.01,.014],[-.131,.138,0,.009,.013],
+    [-.129,.156,0,.005,.009],[-.124,.164,0,.001,.002]],
+    (_p,h,f,t) => mix(mix(dark,ash,.18+.41*Math.abs(h)),ivory,smooth(Math.abs(f)+.3*smooth(t,.76,1),.72,1.06)),
+    {rings:10,nearRings:15,steps:3,grain:4,axis:[0,0,1]})
+  muzzle(ctx,skin,b,holes.eyes,russet,.0046,ivory,.031,mask)
+  skin.over(fixed(root,seed)).loft([[.107,.0415,0,.001],[.112,.0415,0,.0048,.0058],
+    [.117,.0415,0,.004],[.121,.0415,0,.0006]],(_p,h) => mix(chestnut,straw,.51+.4*h),
+    {rings:7,steps:1,near:true})
+  const average = mix(mix(cream,grey,.54),dark,.5)
   skin.finish(true,groom(ctx,{
-    hairs:[1410,880,120,0], root:.76, tip:1.22, length:.005,
-    thick: p => p.x < -.075 ? 8 : p.x < .04 && p.y > .025 ? 1 : 0,
+    hairs:[1350,960,120,0], root:.76, tip:1.22, length:.005,
+    thick: p => p.x < -.083 ? 6 : p.x < .04 && p.y > .025 ? 1 : 0,
     lie(p,n,random,along) {
-      const tail = p.x < -.075
+      const tail = p.x < -.083
       along.set(-.63,tail ? .82 : -.15,n.z*.4).normalize()
-      return (tail ? .011 : .004)*(.72+.48*random())
+      return (tail ? .007 : .004)*(.72+.48*random())
     },
     under(p,_uv,n,c,level) {
       // At far the samples no longer resolve alternating stripes. Preserve
       // the mean over the back and keep the russet sides and pale underside.
-      if (level !== 2 || p.x < -.072 || p.x > .042 || p.y < .053) return
+      if (level !== 2 || p.x < -.072 || p.x > .042 || p.y < .043) return
       const t = smooth(n.y,.06,.39)
       c.x += t*(average.r*1.34-c.x)
       c.y += t*(average.g*1.34-c.y)
       c.z += t*(average.b*1.34-c.z)
     },
   }))
+  // Use the stop clock for the hands, the bite and the pouches alike.
+  // A short silent beat between seeds leaves just the ears listening.
+  let eat = 0, bite = 0, twist = 0, side = 0, pause = 0
+  const seated = (look: SmallLook) => Math.max(look.feed,look.alert,look.play ?? 0)*(1-look.rest)*(1-look.pace)
   return {
     rig:b.rig,
     posture(pose,member,look) {
-      const sit = Math.max(look.feed,look.alert,look.play ?? 0)*(1-look.rest)*(1-look.pace)
-      sitUp(pose,member,.98*sit,sit,[.083,.022])
+      const sit = seated(look), t = pose.since
+      eat = look.feed*(1-look.alert)*(1-look.rest)*(1-look.pace)
+      pause = smooth(Math.cos(3*t),.46,.87)*eat
+      const busy = eat-pause
+      bite = busy*(.5+.5*Math.sin(32*t))
+      twist = busy*Math.sin(16*t)
+      side = Math.sin(3*t)*(1-pause)
+      sitUp(pose,member,.97*sit,sit,[.052+.018*eat+.005*twist,.005+.006*eat-.004*bite],.38,.7*twist)
     },
     animate(t,look) {
-      const {feed,alert,pace,turn,gaze,stride} = look
-      const sit = Math.max(feed,alert,look.play ?? 0)*(1-look.rest)*(1-pace)
-      const eat = feed*(1-alert)*(1-pace)
-      const bite = eat*(.5+.5*Math.sin(t*24)) * smooth(Math.sin(t*1.8),-.68,.28)
-      const glance = .4+.6*alert
+      const {alert,pace,turn,gaze,stride} = look
+      const sit = seated(look), glance = (.4+.6*alert)*(1-eat)
       const gather = spring(b,t,look)
-      b.neck.spread(.38*(gaze?.neck ?? turn)*glance,-.28*sit-.12*eat+.13*gather)
-      b.head.rotation.set(.09*alert*Math.sin(3.3*t),.5*turn*glance,-.49*sit-.27*eat-.06*bite,'YZX')
+      b.chest.rotation.z *= 1-pause
+      b.neck.spread(.38*(gaze?.neck ?? turn)*glance,-.27*sit-.17*eat+.13*gather)
+      b.head.rotation.set(.09*alert*Math.sin(3.3*t),.5*turn*glance,-.48*sit-.21*eat-.055*bite+.07*pause,'YZX')
       cheeks.forEach((cheek,i) => {
-        const full = eat*(.52+.47*Math.sin(t*2.7+sides[i]*Math.PI*.5))
-        cheek.scale.set(1,1+.13*full,1+.46*full)
-        b.ears[i].rotation.z = .51*pace+.18*Math.max(0,Math.sin(2.7*t+i))**14
+        const full = eat*(.5+.5*side*sides[i])
+        cheek.scale.set(1,1+.25*full,1+.83*full)
       })
-      senses(b,t,.65*Math.sin(t*26),bite,gaze?.eyes ?? turn)
+      b.ears[0].rotation.z = .51*pace+.23*Math.max(0,Math.sin(2.7*t))**14-.18*pause
+      senses(b,t,.65*Math.sin(t*26)*(1-pause),bite,gaze?.eyes ?? turn)
+      seed.scale.setScalar(Math.max(.0001,smooth(eat,.55,.95)))
+      seed.rotation.set(twist*.66,twist*.36,.32*side)
       b.brush.trail(t,.052,(at,out) => {
-        const flick = Math.max(0,Math.sin(at*2.1))**15*(1-pace)
-        out.z = .84*pace-1.12*sit+.14*pace*Math.sin(tau*stride-35*(t-at))
-        out.y = .42*Math.sin(at*4.6)*sit+.61*flick
+        const flick = Math.max(0,Math.sin(at*2.1))**15*(1-pace)*(1-pause)
+        out.z = -1.06*sit+.1*pace*Math.sin(tau*stride-35*(t-at))
+        out.y = .36*Math.sin(at*4.6)*sit*(1-pause)+.61*flick
         out.x = .23*flick-.22*alert
       })
+      // Straighten the resting hook from the root outwards in a run.
+      b.tail[0].rotation.z -= .72*pace
+      b.tail[1].rotation.z += .36*pace
+      b.tail[2].rotation.z += .32*pace
     },
   }
 }

@@ -49,8 +49,8 @@ const KIT: SpeciesSpec = {
 
 export const CHIPMUNK: SpeciesSpec = {
   legs: pair(
-    { hipX: .035, hipY: .05, upper: .028, lower: .032, cannon: .012, ankle: .004, footX: .048, fore: true },
-    { hipX: -.04, hipY: .045, upper: .032, lower: .038, cannon: .016, ankle: .005, footX: -.05, fore: false },
+    { hipX: .039, hipY: .04, upper: .024, lower: .029, cannon: .011, ankle: .004, footX: .049, fore: true },
+    { hipX: -.044, hipY: .041, upper: .03, lower: .035, cannon: .015, ankle: .005, footX: -.056, fore: false },
     [.016, .017], [.022, .025]),
   radius: .1,
   // Scurrying is a quick bound with a blink of a start and a blink of a stop.
@@ -233,7 +233,7 @@ export function waddle(pose: CreaturePose, amount: number, pace: number): void {
  * on a pose from `creaturePose` between that and `applyCreaturePose`, never on a moving pose.
  */
 export function sitUp(pose: CreaturePose, member: CreatureMember, angle: number, lift: number,
-  paw: readonly [number, number]): void {
+  paw: readonly [number, number], spread = .7, roll = 0): void {
   if (!Number.isFinite(angle) || !Number.isFinite(lift)) return
   if (!(angle > 1e-4) && !(lift > 1e-4)) return
   const legs = member.spec.species.legs, scale = member.spec.scale
@@ -263,9 +263,9 @@ export function sitUp(pose: CreaturePose, member: CreatureMember, angle: number,
   for (let i = 0; i < legs.length; i++) {
     const leg = legs[i], foot = pose.feet[i]
     if (!leg.fore) continue
-    const z = leg.footZ * .7 * scale
+    const z = leg.footZ * spread * scale
     const tx = pose.x + px * pose.hx - z * pose.hz, tz = pose.z + px * pose.hz + z * pose.hx
-    const ty = pose.y + mid * scale + py - leg.ankle * scale
+    const ty = pose.y + mid * scale + py - leg.ankle * scale + roll * z
     foot.x += (tx - foot.x) * clampedLift; foot.y += (ty - foot.y) * clampedLift; foot.z += (tz - foot.z) * clampedLift
     foot.stance = 0; foot.swing = swing; foot.lift = foot.y - pose.y
   }
