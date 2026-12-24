@@ -508,6 +508,16 @@ export const alpineGeomorph = defineParam<number>({
   group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
 })
 
+/**
+ * Alpine river banks (#816). 1 cuts a revision 2 Alpine world's steep river reaches deeper and gives
+ * them shoulders, so cascades sit in the rock instead of on it. It moves the ground beside rivers by
+ * metres, so fresh Alpine worlds stamp it on and every world made before it stays at 0.
+ */
+export const alpineRiverBanks = defineParam<number>({
+  id: 'terrain.alpineRiverBanks', label: 'Alpine river banks (#816)',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
+})
+
 /** Saved vehicles rely on the original ground. 0 keeps the stock terrain,
  * 1 and 2 retain the Ascent valleys, 3 the original Sierra and 4 its glacial basin. */
 export const alpineRelief = defineParam<number>({
