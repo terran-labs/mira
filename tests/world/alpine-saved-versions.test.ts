@@ -18,8 +18,10 @@
  * held where that ground moved and at the places a player parks.
  *
  * Worlds: seeds 1 and 373048 at relief 0 to 3, the eight worlds and settings the checksums were
- * taken on. Relief 3 is ground from before Sierra as well (Sierra is relief 4); the commit that
- * rewrote this file called it Sierra's own ground and left it out, which was wrong.
+ * taken on: every relief a world was saved on before relief 4, today's Sierra. Relief 3 is the
+ * earlier Sierra landscape (glacialBasin.ts: isSierra is true of relief 3 and 4). On these
+ * settings it has no roads and no monument (printed on 24 December 2026), so on its two worlds
+ * only the arrival pad's edge and the flooded hollow are held.
  *
  * The old ground itself is not kept anywhere to load. Today's ground taken as having moved 3 m
  * either way under the saved vehicle stands in for it: what the reload must survive is a
