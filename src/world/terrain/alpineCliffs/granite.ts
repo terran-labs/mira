@@ -6,7 +6,7 @@ import {
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { terrainCavityAO } from '../../../../shared/previewParams'
 import { contactTable } from './contact'
-import { graniteSurfaceNodes, outdoorMinimum } from './surface'
+import { graniteSurfaceNodes, outdoorMinimum, steepGraniteU } from './surface'
 import { applyCurve } from '../../curve'
 import { zoneTop } from '../elevationZones'
 import { shadeAt } from '../seamShift'
@@ -42,7 +42,8 @@ export function createGranite(mobile: boolean): OutcropMaterialBundle {
   const wall = smoothstep(0, 10, height).toVar()
   const ground = vec3(sample.y.negate(), 1, sample.z.negate()).normalize()
   const groundView = cameraViewMatrix.mul(vec4(ground, 0)).xyz
-  const face = mix(normalView, normalFlat, 0.32).normalize()
+  // A third of each triangle's own flat normal makes the mesh show as facets. The setting takes it out.
+  const face = mix(normalView, normalFlat, steepGraniteU.oneMinus().mul(0.32)).normalize()
   const n = mix(groundView, face, wall).normalize().toVar()
   const up = mix(ground.y, normalWorldGeometry.y, wall)
   const surface = graniteSurfaceNodes(shadeAt(positionWorld), up, n, summit, line, snowOn, mobile, float(1), mix(float(1), cavity, wall))

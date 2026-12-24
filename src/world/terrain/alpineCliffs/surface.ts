@@ -1,8 +1,12 @@
-import { Fn, If, color, diffuseColor, dot, float, mix, positionView, positionViewDirection, smoothstep, vec3, vec4 } from 'three/tsl'
+import { Fn, If, color, diffuseColor, dot, float, mix, positionView, positionViewDirection, renderGroup, smoothstep, uniform, vec3, vec4 } from 'three/tsl'
+import { steepGranite } from '../../../../shared/previewParams'
 import { fastFractalNoise3, fastNoise3 } from '../../../core/shaderF16'
 import { nightGroundLightU, openGroundMinimumRadiance } from '../caves/skyAccessNodes'
 import { CAVE_MIN_EDGE } from '../caves/skyAccessParams'
 import type { GroundNode } from '../material'
+
+/** `terrain.steepGranite` (#830, #844). A uniform, so changing it builds no shader. */
+export const steepGraniteU = uniform(0).setGroup(renderGroup).onRenderUpdate(() => steepGranite.value)
 
 /** The outdoor part of the ground's night minimum. Do not bind the cave
  * access field on exposed walls. Only add what the sky leaves unlit. */
@@ -78,7 +82,12 @@ export function graniteSurfaceNodes(p: GroundNode, up: GroundNode, n: GroundNode
   const t = dy.cross(n), b = n.cross(dx)
   const det = dx.dot(t)
   const slope = t.mul(surface.w.dFdx()).add(b.mul(surface.w.dFdy())).mul(det.sign())
-  const normal = vec3(n).mul(det.abs().max(1e-8)).sub(slope).normalize()
+  const old = vec3(n).mul(det.abs().max(1e-8)).sub(slope).normalize()
+  // Measure the relief on the triangle drawn, then bend the smooth normal by it. Measured against a
+  // smooth normal that leans far from the triangle, a fine grain came out as deep black pits (#844).
+  const drawn = dx.cross(dy)
+  const gradient = dy.cross(drawn).mul(surface.w.dFdx()).add(drawn.cross(dx).mul(surface.w.dFdy())).div(drawn.dot(drawn).max(1e-16))
+  const normal = mix(old, vec3(n).sub(gradient).normalize(), steepGraniteU).normalize()
   const roughness = mix(float(0.84), float(0.93), smoothstep(0.42, 0.56, up)
     .mul(smoothstep(-1, 2, p.y.sub(summit.mul(line)))).mul(snowOn))
   return { colour: surface.xyz, normal, roughness }

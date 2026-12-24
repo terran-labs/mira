@@ -81,6 +81,13 @@ export const microDisplacementScale = defineParam<number>({
   id: 'terrain.microDisplacementScale', label: 'Close terrain relief strength', group: 'Terrain', scope: 'client',
   default: 0, min: 0, max: 1, step: 0.05,
 })
+/** Granite drawn on every steep triangle of Alpine ground and a smooth face on its cliffs (#830, #844).
+ * 0 is the ground of v26.12.2309: meadow stretched down lone spikes, and each cliff triangle's own flat
+ * shade showing. It moves no vertex and no collider. Off until the owner has seen it. */
+export const steepGranite = defineParam<number>({
+  id: 'terrain.steepGranite', label: 'Granite on all steep ground', group: 'Terrain', scope: 'client',
+  default: 0, min: 0, max: 1, step: 0.05,
+})
 
 /**
  * The owner, 12 December 2026: "this atmospheric glow feels very intense. Can you make the atmospheric

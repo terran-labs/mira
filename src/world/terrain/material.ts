@@ -63,7 +63,7 @@ import {
 } from './macroRelief'
 import { caveAccessAt, daylightAt } from '../sky/terminatorNodes'
 import { caveInside, caveMinimumRadiance, setTerrainSkyHeight } from './caves/skyAccessNodes'
-import { graniteSurfaceNodes, outdoorMinimum } from './alpineCliffs/surface'
+import { graniteSurfaceNodes, outdoorMinimum, steepGraniteU } from './alpineCliffs/surface'
 import { SNOW_SHARE, SNOW_TINT, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
 import { waterSeaFrozen } from '../water/params'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
@@ -3669,7 +3669,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         base = { ...base, snow: mix(base.snow, mix(shelves, vec4(zoned).x, zSnowOn), bareGround).toVar() }
       }
       const richGranite = rich && geoTier2 && !leanMobile
-      const graniteWeight = smoothstep(0.24, 0.43, terrainSlope).mul(bareGround).mul(zOn).toVar()
+      // The smooth normal calls a lone spike gentle and leaves meadow stretched down its sides (#844), so
+      // the drawn triangle's own slope counts too: rock from 50 degrees, fully by 64.
+      const drawnFace = pDx.cross(pDy)
+      const drawnSlope = float(1).sub(drawnFace.y.abs().div(drawnFace.length().max(1e-12)))
+      const steepFace = smoothstep(0.36, 0.56, drawnSlope).mul(steepGraniteU)
+      const graniteWeight = smoothstep(0.24, 0.43, terrainSlope).max(steepFace).mul(bareGround).mul(zOn).toVar()
       if (usePbrAlpine) {
         const sunward = smoothstep(0.08, 0.83, surfaceNormal.dot(sunDir)).mul(sunDaylight)
         curPbrAlpine = pbrAlpineSurface(
