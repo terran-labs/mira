@@ -15,6 +15,10 @@
   --pc-land: #8fb4c8;
   --pc-sea: #58ecd8;
   --pc-tail-border: rgb(255 255 255 / .22);
+  /* The biome's colour on the glass: its sea colour carried toward white. The row icons and the
+     heading (--pc-heading) both take it, so a card has one accent (#1031). */
+  --pc-accent: color-mix(in oklab, var(--pc-sea) 60%, #fff);
+  --pc-heading: var(--pc-accent);
   position: absolute; left: 0; top: 0; z-index: 7;
   width: min(336px, calc(100vw - 24px));
   box-sizing: border-box;
@@ -35,6 +39,11 @@
   will-change: transform, opacity;
   /* No paint containment: the tail stands outside the card's box. */
   contain: layout style;
+}
+/* A heading is read, not glanced at: a dark biome's accent (Mire, Moon, Mars) is raised to a
+   lightness that holds on the smoked glass, keeping its hue. */
+@supports (color: oklch(from red max(l, .8) c h)) {
+  .planet-card { --pc-heading: oklch(from var(--pc-accent) max(l, .82) c h); }
 }
 .planet-card.is-drawn { visibility: visible; }
 /* Gentle opacity fade without noise, static, or slide. At rest opacity is 1. */
@@ -148,6 +157,8 @@
 }
 
 .planet-card .pc-head { position: relative; display: grid; gap: 2px; margin: 0 0 9px; }
+/* A biome heading (biome-glyphs.css) sets the size once for its icon and its name. */
+.planet-card .biome-heading { display: flex; gap: .42em; font-size: 19px; }
 .planet-card .pc-name { font-size: 19px; font-weight: 600; letter-spacing: .01em; line-height: 1.15; color: #fff; }
 .planet-card .pc-type {
   font-size: 9.5px; font-weight: 600; letter-spacing: .22em; text-transform: uppercase;
@@ -165,7 +176,7 @@
 .planet-card .pc-fact { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 8px; align-items: start; min-width: 0; }
 .planet-card .pc-icon {
   grid-row: 1 / span 3; width: 16px; height: 16px; margin-top: 1px;
-  fill: none; stroke: color-mix(in oklab, var(--pc-sea) 60%, #fff); stroke-width: 1.15; stroke-linecap: round; stroke-linejoin: round; opacity: .92;
+  fill: none; stroke: var(--pc-accent); stroke-width: 1.15; stroke-linecap: round; stroke-linejoin: round; opacity: .92;
 }
 .planet-card .pc-fact dt { font-size: 9px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; color: rgb(214 221 228 / .62); line-height: 1.3; }
 .planet-card .pc-fact dd { margin: 0; font-size: 13px; font-weight: 500; color: #fff; font-variant-numeric: tabular-nums; line-height: 1.3; overflow-wrap: anywhere; }
@@ -252,6 +263,7 @@
 .planet-card.is-strip { width: min(366px, calc(100vw - 24px)); padding: 12px 14px 11px; }
 .planet-card.is-strip .pc-history { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-bottom: 9px; font-size: 12px; }
 .planet-card.is-strip .pc-name { font-size: 16px; }
+.planet-card.is-strip .biome-heading { font-size: 16px; }
 .planet-card.is-strip .pc-facts { grid-template-columns: 1fr 1fr 1fr; gap: 8px 10px; padding-top: 9px; }
 .planet-card.is-strip .pc-fact { grid-template-columns: minmax(0, 1fr); }
 .planet-card.is-strip .pc-icon { display: none; }

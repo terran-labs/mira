@@ -5,19 +5,29 @@
   block-size: 1em;
 }
 
-.biome-pane .biome-banner-title {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+/*
+ * A card's heading: the biome's icon beside its name, both in the biome's colour (#1031, the owner,
+ * 24 December 2026: "Both should be colorized"). The hover card and the larger card share it.
+ *
+ * The icon is centred on the word by layout alone. The name's box is trimmed to its capitals
+ * (cap height to baseline), so the row's centre line is the middle of the letters whatever the
+ * font's own ascent and descent; an untrimmed line box of the condensed face sits high and stood
+ * every icon low. Where the trim is not supported the two line boxes are centred, as before.
+ */
+.biome-heading {
+  display: flex;
   align-items: center;
-  column-gap: 8px;
-  margin-block-end: 9px;
+  color: var(--pc-heading, #fff);
 }
 
-.biome-pane .biome-banner-title > .pc-name { margin: 0; }
-
-.biome-banner-title-glyph {
-  /* The world's atmosphere colour (BiomeBanner sets --pc-air), lifted a little for legibility;
-     an airless world's glyph stays a neutral light grey (#747). */
-  color: color-mix(in srgb, var(--pc-air, #d8d8d8) 82%, #fff);
-  font-size: 19px;
+.planet-card .biome-heading > .pc-name {
+  min-inline-size: 0;
+  margin: 0;
+  font-size: inherit;
+  color: inherit;
+  text-box: trim-both cap alphabetic;
 }
+
+.biome-heading-glyph { flex: none; font-size: 1.1em; }
+
+.biome-pane .biome-banner-title { margin-block-end: 9px; }
