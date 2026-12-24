@@ -76,65 +76,96 @@ export function createSeaIceCollider(world: RAPIER.World, data: TerrainData, cen
  * fragment over at most LEAD_SLOTS capsules, so the rim is smooth at any distance.
  *
  * LEAD_SLOTS holds every capsule a world plans at the default shape (39 on seed 373048), so at the
- * defaults nothing is ever left out and nothing pops. Turned up past that, the farthest capsules
- * drop out: each slot carries a weight that falls from 1 to 0 over the last FADE_BAND metres before
+ * defaults nothing is ever left out and nothing pops. Turned up past that, the farthest leads
+ * drop out whole: each kept lead carries a weight that falls from 1 to 0 over the last FADE_BAND metres before
  * the range of the farthest one kept, so a lead fades away into plain ice at range instead of
  * vanishing when the set changes.
  */
 export const LEAD_SLOTS = 48
 /** Metres over which a lead at the edge of the kept set fades into plain ice. */
 const FADE_BAND = 150
+/** Beyond this signed distance a lead adds nothing to the look (the rim's widest band). */
+const LOOK_REACH = 8
 const leadEnds = uniformArray(Array.from({ length: LEAD_SLOTS }, () => new THREE.Vector4()), 'vec4')
 const leadRadii = uniformArray(Array.from({ length: LEAD_SLOTS }, () => new THREE.Vector4()), 'vec4')
-const leadCount = uniform(0, 'int')
+/** Per kept shape (one lead, or one pool): bounding circle centre and radius, and its fade weight; and its capsule range. */
+const leadShapes = uniformArray(Array.from({ length: LEAD_SLOTS }, () => new THREE.Vector4()), 'vec4')
+const leadRanges = uniformArray(Array.from({ length: LEAD_SLOTS }, () => new THREE.Vector4()), 'vec4')
+const leadShapeCount = uniform(0, 'int')
 const leadShelf = uniform(10)
-const slotScratch: { d: number; c: number; ox: number; oz: number }[] = []
-const byDistance = (a: { d: number }, b: { d: number }): number => a.d - b.d
+interface ShapeSlot { d: number; s: number; ox: number; oz: number; cx: number; cz: number; r: number }
+const slotScratch: ShapeSlot[] = []
+const byDistance = (a: ShapeSlot, b: ShapeSlot): number => a.d - b.d
 
 /**
- * Point the ice's lead uniforms at the capsules nearest (camX, camZ): call once a frame (cheap: one
- * pass over the plan's capsules). `caps` is [ax, az, bx, bz, outer radius] runs; an empty array shows none.
+ * Point the ice's lead uniforms at the leads nearest (camX, camZ), whole shapes at a time, up to
+ * LEAD_SLOTS capsules: call once a frame (one pass over the plan's shapes, no allocation once warm).
+ * An empty plan shows none.
  */
-export function updateSeaLeadSlots(caps: Float64Array, shelf: number, size: number, camX: number, camZ: number): void {
-  const n = caps.length / 5
-  // Entries are kept and reused, so a frame allocates nothing once the plan's size is reached.
-  while (slotScratch.length < n) slotScratch.push({ d: 0, c: 0, ox: 0, oz: 0 })
-  for (let c = 0; c < n; c++) {
-    const k = c * 5, mx = (caps[k] + caps[k + 2]) / 2, mz = (caps[k + 1] + caps[k + 3]) / 2
-    const ox = size > 0 ? size * Math.round((camX - mx) / size) : 0, oz = size > 0 ? size * Math.round((camZ - mz) / size) : 0
-    const dx = mx + ox - camX, dz = mz + oz - camZ
-    const e = slotScratch[c]
-    e.d = dx * dx + dz * dz; e.c = c; e.ox = ox; e.oz = oz
+export function updateSeaLeadSlots(caps: Float64Array, shapes: Int32Array, shelf: number, size: number, camX: number, camZ: number): void {
+  const n = Math.max(0, shapes.length - 1)
+  while (slotScratch.length < n) slotScratch.push({ d: 0, s: 0, ox: 0, oz: 0, cx: 0, cz: 0, r: 0 })
+  for (let s = 0; s < n; s++) {
+    // Bounding circle of the shape: centre of its capsules' end points, radius to the farthest edge.
+    let sx = 0, sz = 0
+    const a = shapes[s], b = shapes[s + 1]
+    for (let c = a; c < b; c++) { sx += caps[c * 5] + caps[c * 5 + 2]; sz += caps[c * 5 + 1] + caps[c * 5 + 3] }
+    const cx = sx / (2 * (b - a)), cz = sz / (2 * (b - a))
+    let r = 0
+    for (let c = a; c < b; c++) {
+      const k = c * 5
+      r = Math.max(r, Math.hypot(caps[k] - cx, caps[k + 1] - cz) + caps[k + 4], Math.hypot(caps[k + 2] - cx, caps[k + 3] - cz) + caps[k + 4])
+    }
+    const ox = size > 0 ? size * Math.round((camX - cx) / size) : 0, oz = size > 0 ? size * Math.round((camZ - cz) / size) : 0
+    const e = slotScratch[s]
+    e.d = Math.max(0, Math.hypot(cx + ox - camX, cz + oz - camZ) - r); e.s = s; e.ox = ox; e.oz = oz; e.cx = cx; e.cz = cz; e.r = r
   }
   const live = slotScratch.length === n ? slotScratch : slotScratch.slice(0, n)
-  if (n > LEAD_SLOTS) live.sort(byDistance)
-  const count = Math.min(LEAD_SLOTS, n)
-  // Range of the farthest kept capsule, when some are left out; with all kept, nothing fades.
-  const reach = n > LEAD_SLOTS ? Math.sqrt(live[LEAD_SLOTS].d) : Infinity
+  live.sort(byDistance)
+  // Whole shapes while capsule slots last; the first shape left out sets the range the kept ones fade by.
+  let used = 0, kept = 0
+  while (kept < n && used + (shapes[live[kept].s + 1] - shapes[live[kept].s]) <= LEAD_SLOTS) { used += shapes[live[kept].s + 1] - shapes[live[kept].s]; kept++ }
+  const reach = kept < n ? live[kept].d : Infinity
   const ends = leadEnds.array as THREE.Vector4[], radii = leadRadii.array as THREE.Vector4[]
-  for (let i = 0; i < count; i++) {
-    const { c, ox, oz } = live[i], k = c * 5
-    ends[i].set(caps[k] + ox, caps[k + 1] + oz, caps[k + 2] + ox, caps[k + 3] + oz)
-    const d = Math.sqrt(live[i].d)
-    const fade = reach === Infinity ? 1 : Math.min(1, Math.max(0, (reach - d) / FADE_BAND))
-    radii[i].set(caps[k + 4], fade * fade * (3 - 2 * fade), 0, 0)
+  const shapeU = leadShapes.array as THREE.Vector4[], rangeU = leadRanges.array as THREE.Vector4[]
+  let slot = 0
+  for (let i = 0; i < kept; i++) {
+    const e = live[i], a = shapes[e.s], b = shapes[e.s + 1]
+    const f = reach === Infinity ? 1 : Math.min(1, Math.max(0, (reach - e.d) / FADE_BAND))
+    shapeU[i].set(e.cx + e.ox, e.cz + e.oz, e.r + LOOK_REACH, f * f * (3 - 2 * f))
+    rangeU[i].set(slot, slot + b - a, 0, 0)
+    for (let c = a; c < b; c++, slot++) {
+      const k = c * 5
+      ends[slot].set(caps[k] + e.ox, caps[k + 1] + e.oz, caps[k + 2] + e.ox, caps[k + 3] + e.oz)
+      radii[slot].set(caps[k + 4], 0, 0, 0)
+    }
   }
-  leadCount.value = count
+  leadShapeCount.value = kept
   leadShelf.value = shelf > 0 ? shelf : 10
 }
 
-/** Signed distance to the nearest lead's outer shelf edge in the slots, metres (+ on the ice; 48 with none near). */
+/**
+ * Signed distance to the nearest lead's outer shelf edge, metres (+ on the ice; LOOK_REACH with none
+ * near). One squared-distance test per lead rejects every lead whose rim cannot reach the fragment,
+ * so on open ice a fragment pays one test per kept lead and nothing per capsule.
+ */
 const leadEdge = Fn(([p]: [THREE.Node<'vec2'>]) => {
-  const best = float(48).toVar()
-  Loop(leadCount, ({ i }: { i: THREE.Node<'int'> }) => {
-    const e = leadEnds.element(i) as unknown as THREE.Node<'vec4'>
-    const a = e.xy, ab = e.zw.sub(a)
-    const ap = p.sub(a)
-    const t = dot(ap, ab).div(dot(ab, ab).max(1e-6)).clamp(0, 1)
-    const r = leadRadii.element(i) as unknown as THREE.Node<'vec4'>
-    // A capsule fading out at the edge of the kept set reads as plain ice by its weight's fall (r.y).
-    const d = mix(float(48), ap.sub(ab.mul(t)).length().sub(r.x), r.y)
-    best.assign(best.min(d))
+  const best = float(LOOK_REACH).toVar()
+  Loop(leadShapeCount, ({ i }: { i: THREE.Node<'int'> }) => {
+    const shape = leadShapes.element(i) as unknown as THREE.Node<'vec4'>
+    const off = p.sub(shape.xy)
+    If(dot(off, off).lessThan(shape.z.mul(shape.z)), () => {
+      const range = leadRanges.element(i) as unknown as THREE.Node<'vec4'>
+      Loop({ start: range.x.toInt(), end: range.y.toInt(), type: 'int', condition: '<' }, ({ i: c }: { i: THREE.Node<'int'> }) => {
+        const e = leadEnds.element(c) as unknown as THREE.Node<'vec4'>
+        const a = e.xy, ab = e.zw.sub(a)
+        const ap = p.sub(a)
+        const t = dot(ap, ab).div(dot(ab, ab).max(1e-6)).clamp(0, 1)
+        const d = ap.sub(ab.mul(t)).length().sub((leadRadii.element(c) as unknown as THREE.Node<'vec4'>).x)
+        // A lead fading out at the edge of the kept set reads as plain ice by its weight (shape.w).
+        best.assign(best.min(mix(float(LOOK_REACH), d, shape.w)))
+      })
+    })
   })
   return best
 })

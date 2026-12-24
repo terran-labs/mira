@@ -525,7 +525,7 @@ export class ProceduralTerrain implements Terrain {
         // bent too. The sky is left alone. Nothing is touched while the curve is 0.
         updateCurve(game.camera.position, this.size)
         // The open leads nearest the camera, for the ice's look (#892).
-        updateSeaLeadSlots(this.leadPlan.caps, this.leadPlan.shelf, this.data.size, game.camera.position.x, game.camera.position.z)
+        updateSeaLeadSlots(this.leadPlan.caps, this.leadPlan.shapes, this.leadPlan.shelf, this.data.size, game.camera.position.x, game.camera.position.z)
         // The caverns nearest the camera, for the shaders' sky access (#715).
         followSkyAccess(game.camera.position.x, game.camera.position.z)
         // After the curve: level of detail also hides chunks that are over the horizon.
@@ -2530,7 +2530,7 @@ export class ProceduralTerrain implements Terrain {
       this.colliders.length = 0
     }
     if (this.ice) { this.game.world.removeCollider(this.ice, false); this.ice = null }
-    updateSeaLeadSlots(new Float64Array(0), 0, 0, 0, 0)
+    updateSeaLeadSlots(new Float64Array(0), new Int32Array(1), 0, 0, 0, 0)
     if (getActiveSurfBreaks().breaks === this.activeSurfBreaks) setActiveSurfBreaks([], 2048)
   }
 }

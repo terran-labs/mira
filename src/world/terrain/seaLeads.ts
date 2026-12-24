@@ -47,6 +47,8 @@ export interface LeadPlan {
   /** Capsules as [ax, az, bx, bz, radius] runs: the open water out to the outer edge of the shelf. */
   caps: Float64Array
   count: number
+  /** Where each shape (one lead's chain, or one pool) starts in `caps`, in capsules; the last entry is `count`. */
+  shapes: Int32Array
   shelf: number
   size: number
   sea: number
@@ -59,7 +61,7 @@ export interface LeadPlan {
 
 /** The empty plan: solid ice everywhere. */
 export function emptyLeadPlan(size: number, sea: number, shelf: number): LeadPlan {
-  return { caps: new Float64Array(0), count: 0, shelf, size, sea, bucket: 32, nb: 1, starts: new Int32Array(2), items: new Int32Array(0) }
+  return { caps: new Float64Array(0), count: 0, shapes: new Int32Array(1), shelf, size, sea, bucket: 32, nb: 1, starts: new Int32Array(2), items: new Int32Array(0) }
 }
 
 const unit = (h: number): number => (h >>> 8) / 16777216
@@ -176,8 +178,9 @@ export function planLeads(data: TerrainData, sea: number, o: LeadOptions): LeadP
     }
     if (chain.length >= 15) shapes.push(chain)
   }
-  for (const c of shapes) for (const v of c) caps.push(v)
-  return bucketize(Float64Array.from(caps), o.shelf, size, sea)
+  const starts = [0]
+  for (const c of shapes) { for (const v of c) caps.push(v); starts.push(caps.length / 5) }
+  return bucketize(Float64Array.from(caps), Int32Array.from(starts), o.shelf, size, sea)
 }
 
 function hashedDirection(seed: number, i: number, salt: number): [number, number] {
@@ -202,10 +205,11 @@ function segmentDistance(x: number, z: number, ax: number, az: number, bx: numbe
 
 /** A plan from capsules given directly ([ax, az, bx, bz, outer radius] runs): for tests and tools. */
 export function leadPlanOf(caps: readonly number[], shelf: number, size: number, sea: number): LeadPlan {
-  return bucketize(Float64Array.from(caps), shelf, size, sea)
+  // Each capsule a shape of its own.
+  return bucketize(Float64Array.from(caps), Int32Array.from({ length: caps.length / 5 + 1 }, (_, i) => i), shelf, size, sea)
 }
 
-function bucketize(caps: Float64Array, shelf: number, size: number, sea: number): LeadPlan {
+function bucketize(caps: Float64Array, shapes: Int32Array, shelf: number, size: number, sea: number): LeadPlan {
   const count = caps.length / 5
   const bucket = 32
   const nb = Math.max(1, Math.ceil(size / bucket))
@@ -227,7 +231,7 @@ function bucketize(caps: Float64Array, shelf: number, size: number, sea: number)
   starts[lists.length] = total
   const items = new Int32Array(total)
   for (let k = 0, p = 0; k < lists.length; k++) for (const c of lists[k]) items[p++] = c
-  return { caps, count, shelf, size, sea, bucket, nb, starts, items }
+  return { caps, count, shapes, shelf, size, sea, bucket, nb, starts, items }
 }
 
 /**
