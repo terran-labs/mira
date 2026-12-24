@@ -58,7 +58,11 @@ const slope = (before: number, here: number, after: number, reach: number) => {
   return a * b <= 0 ? 0 : Math.abs(a) < Math.abs(b) ? a : b
 }
 
-/** Which way the ground faces under a foot, in the world. */
+/**
+ * Which way the ground faces under a foot, in the world. Remembered for as long as the foot stays where it is and
+ * `ground` is the same function: heights that change under a standing animal are not felt until it steps, or until
+ * the rig is handed a new function.
+ */
 function underfoot(leg: LegJoints, ground: CreatureGround, x: number, z: number, reach: number): THREE.Vector3 {
   let at = felt.get(leg)
   if (!at) felt.set(leg, at = { x: NaN, z: NaN, up: new THREE.Vector3(0, 1, 0) })
