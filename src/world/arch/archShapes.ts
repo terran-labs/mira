@@ -116,6 +116,7 @@ const FORECOURT = ARCH_DECK_FRONT
 const PLATE_X = 5.2
 const PLATE_Z = 10
 const PLATE_RADIUS = 2
+export const PLATE_STROKE_WIDTH = 0.16
 const RAMP_SLOPE = ARCH_RAMP_SLOPE
 
 /** The upper arc is shared with the far view and crossing. */
@@ -406,9 +407,9 @@ function footing(k: Kit, world: ArchWorld, halfWidth: number, back: number): num
       const a = (i / 6) * Math.PI * 2
       ring.push([cx + Math.cos(a) * PLATE_RADIUS, 0.03, PLATE_Z + Math.sin(a) * PLATE_RADIUS])
     }
-    ribbon(k, ring, up, 0.16, inlay, mark)
+    ribbon(k, ring, up, PLATE_STROKE_WIDTH, inlay, mark)
     // A chevron pointing the way this plate steps.
-    if (k.detail === 0) ribbon(k, [[cx - dir * 0.4, 0.03, PLATE_Z - 0.85], [cx + dir * 0.5, 0.03, PLATE_Z], [cx - dir * 0.4, 0.03, PLATE_Z + 0.85]], up, 0.16, inlay, mark)
+    if (k.detail === 0) ribbon(k, [[cx - dir * 0.4, 0.03, PLATE_Z - 0.85], [cx + dir * 0.5, 0.03, PLATE_Z], [cx - dir * 0.4, 0.03, PLATE_Z + 0.85]], up, PLATE_STROKE_WIDTH, inlay, mark)
   }
   return steps - 1
 }
@@ -422,6 +423,8 @@ function holeOutline(): P2[] {
   })
 }
 
+export const CRADLE_BEVEL_HEIGHT = 0.34
+
 /** A short pair of stone shoes, with the world's mark set into the driver's left one. */
 function cradles(k: Kit, world: ArchWorld, recipes: readonly RecipeId[], half: number): number {
   const top = 2.1
@@ -431,7 +434,7 @@ function cradles(k: Kit, world: ArchWorld, recipes: readonly RecipeId[], half: n
   const depth = half * 1.32 + 0.65
   for (const side of [-1, 1] as const) {
     const x = side * cx, deep = anchorY(k.ground, x, 0, depth)
-    const frames = [level(x, deep, 0, 1, 1), level(x, top - 0.34, 0, 1, 1), level(x, top, 0, 0.86, 0.89)]
+    const frames = [level(x, deep, 0, 1, 1), level(x, top - CRADLE_BEVEL_HEIGHT, 0, 1, 1), level(x, top, 0, 0.86, 0.89)]
     prism(k, frames, w, depth, {
       c: 0.15, paint: { c: k.C.body, gloss: 0.32, course: 1 },
       cap: { c: k.C.rim, gloss: 0.52 }, capEnd: true,
@@ -506,7 +509,8 @@ function ring(k: Kit, world: ArchWorld, recipes: readonly RecipeId[], look: Arch
   const basalt: Paint = { c: mixc(k.C.body, k.C.obsidian, look === 1 ? 0.58 : 0.36), gloss: polish }
   const glass: Paint = { c: k.C.obsidian, gloss: 0.85, course: SURF_ARRIS }
   const metal: Paint = { c: k.C.rim, gloss: 0.72, course: SURF_ARRIS }
-  const frost: Paint = { c: k.C.inlay, glow: [0.92, 1.38, 1.7][k.detail], gloss: 0.4 }
+  // The material lays the inlay over this basalt down to the bevel on each shoe.
+  const frost: Paint = { c: basalt.c, glow: [0.92, 1.38, 1.7][k.detail], gloss: 0.4 }
   if (k.detail === 2) {
     distantRing(k, look, orbit, basalt, frost)
   } else {
