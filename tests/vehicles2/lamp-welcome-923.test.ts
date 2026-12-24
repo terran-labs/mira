@@ -82,7 +82,9 @@ describe('lamp welcome sweep (#923)', () => {
         bed.game.scene.userData.headlightLevel = night
         // Two of the same truck with the same input: one is welcomed, one is not.
         const swept = bed.add(build(bed, 0)), plain = bed.add(build(bed, 30))
-        for (const truck of [swept, plain]) { truck.input.y = input.y; truck.input.brakes = input.brakes }
+        // A driven truck reads the game's input each step, so the state is set there.
+        const drive = bed.game.input.state
+        drive.y = input.y; drive.brakes = input.brakes
         const frame = () => { bed.run(DT); swept.update(DT, 1); plain.update(DT, 1) }
         // Headless, the Omega makes its marker lamp material on first request: ask before the first write.
         lampsOf(swept); lampsOf(plain)
@@ -122,8 +124,9 @@ describe('lamp welcome sweep (#923)', () => {
         expect(glow(lampsOf(swept)), `${state}: the normal state after the sweep`).toEqual(glow(lampsOf(plain)))
 
         // A change after the sweep still reaches the lamps: nothing is left latched.
-        for (const truck of [swept, plain]) truck.input.brakes = !input.brakes
+        drive.brakes = !input.brakes
         frame()
+        expect(swept.input.brakes, `${state}: the brake reached the truck`).toBe(!input.brakes)
         expect(glow(lampsOf(swept)), `${state}: follows the brake afterwards`).toEqual(glow(lampsOf(plain)))
         swept.dispose(); plain.dispose()
       }
