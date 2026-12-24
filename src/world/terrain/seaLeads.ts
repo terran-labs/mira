@@ -32,6 +32,10 @@ export const LEAD_LAND_CLEAR = 40
 export const LEAD_SITE_CLEAR = 90
 /** The ice top under open water sits this far below the bed, so the bed is the contact. */
 const UNDER_BED = 3
+/** Starts tried for each great lead, the most tried for all of them, and the shortest kept, metres. */
+const GREAT_TRIES = 60
+const GREAT_TRY_BUDGET = 300
+export const GREAT_MIN_LENGTH = 400
 /** Below this much under the sea level the ice top counts as water. */
 export const LEAD_WATER_EPS = 0.02
 
@@ -223,9 +227,10 @@ export function planLeads(data: TerrainData, sea: number, o: LeadOptions): LeadP
   const outer = (open: number): number => open + o.shelf
 
   /** A wandering chain from (x, z): `segments` capsules over `length` metres, widest open water `widest`, thin at both ends to `endOpen`. */
-  const chainFrom = (salt: number, segments: number, length: number, widest: number, endOpen: number): number[] => {
+  const chainFrom = (salt: number, segments: number, length: number, widest: number, endOpen: number, flip = false): number[] => {
     let x = pick(salt, 1), z = pick(salt, 2)
     let [dx, dz] = hashedDirection(seed, salt, 3)
+    if (flip) { dx = -dx; dz = -dz }
     const seg = length / segments
     const chain: number[] = []
     const thin = Math.max(0, Math.min(1, 1 - endOpen / widest))
@@ -264,15 +269,36 @@ export function planLeads(data: TerrainData, sea: number, o: LeadOptions): LeadP
     }
   }
   // Great leads (#1019): long wandering cracks, landmarks from the air, tapering to a narrow end.
+  // Each one gets up to GREAT_TRIES starts, each grown both ways along its hashed heading. The first
+  // that runs its whole planned length is taken; failing that, the longest of them, if it reaches
+  // GREAT_MIN_LENGTH (the owner asked for "giant cracks in this ice", so a world should have one).
+  // Length comes only from more tries: every clearance holds as for any other lead.
   const greatCount = scaled(o.great, 5)
-  for (let i = 0, tries = 0, made = 0; made < greatCount && tries < 200; tries++, i++) {
-    const salt = 2000 + i
-    const segments = 12 + (hash2(salt, 7, seed) % 5)
-    const length = (o.greatLength ?? 1100) * (0.82 + 0.36 * unit(hash2(salt, 8, seed)))
-    const widest = (o.greatWidth ?? 58) * (0.78 + 0.42 * unit(hash2(salt, 9, seed)))
-    const chain = chainFrom(salt, segments, length, widest, 6)
-    // Most of its length, or it is not a great lead.
-    if (chain.length >= 5 * Math.ceil(segments * 0.75)) { shapes.push(chain); kinds.push(LEAD_KIND.great); made++ }
+  for (let slot = 0, i = 0; slot < greatCount && i < GREAT_TRY_BUDGET; slot++) {
+    let best: number[] | null = null, bestLen = 0, bestWidest = 0, full = false
+    for (let t = 0; t < GREAT_TRIES && i < GREAT_TRY_BUDGET && !full; t++, i++) {
+      const salt = 2000 + i
+      const segments = 12 + (hash2(salt, 7, seed) % 5)
+      const length = (o.greatLength ?? 1100) * (0.82 + 0.36 * unit(hash2(salt, 8, seed)))
+      const widest = (o.greatWidth ?? 58) * (0.78 + 0.42 * unit(hash2(salt, 9, seed)))
+      for (const flip of [false, true]) {
+        const chain = chainFrom(salt, segments, length, widest, 6, flip)
+        const n = chain.length / 5, len = n * length / segments
+        if (len > bestLen) { best = chain; bestLen = len; bestWidest = widest }
+        if (n === segments) { full = true; break }
+      }
+    }
+    // A complete chain is kept whatever its length: `sea.leads.greatLength` goes down to 300 m.
+    if (!best || !(full || bestLen >= GREAT_MIN_LENGTH)) continue
+    // A chain stopped short has a full-width end where it stopped: taper that end as a lead's end.
+    const n = best.length / 5
+    for (let k = 0; k < n; k++) {
+      const m = (k + 0.5) / n, taper = 1 - (2 * m - 1) * (2 * m - 1) * Math.max(0, Math.min(1, 1 - 6 / bestWidest))
+      const r = Math.min(best[k * 5 + 4], outer(bestWidest * 0.5 * taper))
+      const ax = best[k * 5], az = best[k * 5 + 1], bx = best[k * 5 + 2], bz = best[k * 5 + 3]
+      if (r < best[k * 5 + 4] && fits(ax, az, r) && fits(bx, bz, r) && fits((ax + bx) / 2, (az + bz) / 2, r)) best[k * 5 + 4] = r
+    }
+    shapes.push(best); kinds.push(LEAD_KIND.great)
   }
   const before = shapes.length
   // Polynyas: one capsule each, short and round.
