@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { schoolEye } from './schoolEye'
 
 export const REEF_FISH_LENGTH = [.18, .09, .14] as const
 
@@ -22,7 +23,7 @@ const profiles = [
   ],
 ]
 
-const stations = [[0,1,2,3,4,5,6,7,8,9,10,11], [1,3,4,6,8,10,11], [1,3,6,10,11]]
+const stations = [[0,1,2,3,4,6,8,9,10,11], [1,3,6,8,10,11], [1,3,6,10,11]]
 const gold = new THREE.Color(0xffc414), lemon = new THREE.Color(0xfff63d)
 const teal = new THREE.Color(0x087489), turquoise = new THREE.Color(0x4bf4d6)
 const cream = new THREE.Color(0xfffcdb), ink = new THREE.Color(0x13253b)
@@ -32,6 +33,7 @@ export function reefFishGeometry(species: 0 | 1 | 2, level: 0 | 1 | 2) {
   const count = [12, 8, 4][level]
   const positions: number[] = [], colors: number[] = [], indices: number[] = [], uv: number[] = []
   const tint = new THREE.Color()
+  const eyes: number[] = []
   const high = Math.max(...profile.map(p => p[1])), low = Math.max(...profile.map(p => p[2]))
   function vertex(u: number, y: number, z: number) {
     positions.push((.5 - u) * length, y * length, z * length)
@@ -68,7 +70,7 @@ export function reefFishGeometry(species: 0 | 1 | 2, level: 0 | 1 | 2) {
         if (i === 3 || (i === 4 && h > .7)) tint.copy(ink)
       }
       if (fin) tint.lerp(species === 1 ? teal : gold, .65)
-      if (eye) tint.setHex(0x060c17)
+      if (eye && level < 2) eyes.push(first+k)
       vertex(u - fork + (fin ? .08 : 0), y, z)
       const a = first + k, b = first + (k+1) % count
       if (first === 1) indices.push(0, a, b)
@@ -78,6 +80,7 @@ export function reefFishGeometry(species: 0 | 1 | 2, level: 0 | 1 | 2) {
   const end = positions.length / 3
   vertex([.968,.841,.994][species], 0, 0)
   for (let k = 0; k < count; k++) indices.push(end, end-count+(k+1)%count, end-count+k)
+  for (const eye of eyes) schoolEye(positions,colors,uv,indices,eye,.031*length,level===0)
   const mesh = new THREE.BufferGeometry()
   mesh.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
   mesh.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))

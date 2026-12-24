@@ -2,8 +2,11 @@ import * as THREE from 'three/webgpu'
 import { Sculpt, color, joint, mix, sides, smooth, type Coat, type Paint } from '../../worldFauna/sculpt'
 
 const links = ['a','b','c','d','e'] as const
-const reach = .08
-const radii = [.044,.034,.027,.021,.015,.009]
+// Distances along an extended arm. The short last links put the tightest
+// part of a coil at the tip while keeping each pivot on the local X axis.
+const stations = [0,.118,.214,.290,.351,.400]
+const radii = [.044,.033,.025,.019,.014,.009]
+const turns = [-.42,.22,.58,.86]
 type Link = typeof links[number]
 type Arm = `arm${0|1|2|3|4|5|6|7}${Link}`
 const arm = (k: number, part: Link) => `arm${k}${part}` as Arm
@@ -19,8 +22,10 @@ export function octopusJoints(root: THREE.Group, scale = 1) {
     a.rotation.y = -theta
     arms[arm(k,'a')] = a
     let previous = a
-    for (const link of links.slice(1)) {
-      previous = joint(previous, arm(k,link), reach)
+    const sweep = (k%2 ? 1 : -1) * (1+.18*Math.sin(2.4*k+.3))
+    for (const [i,link] of links.slice(1).entries()) {
+      previous = joint(previous, arm(k,link), stations[i+1]-stations[i])
+      previous.rotation.y = sweep*turns[i]
       arms[arm(k,link)] = previous
     }
   }
@@ -44,13 +49,14 @@ function sleeve(n: number, k: number, level: number, mobile: boolean, paint: Ski
   const r = radii[n], end = radii[n+1]
   const positions: number[] = [], normals: number[] = [], colors: number[] = [], indices: number[] = []
   const last = n === links.length-1
-  const d = last ? reach-end : reach
+  const d = stations[n+1]-stations[n]-(last ? end : 0)
   const angle = (k+.5)*Math.PI/4
   const cos = Math.cos(angle), sin = Math.sin(angle)
   function point(x: number, y: number, z: number, nx: number, ny: number, nz: number, cup: number) {
-    const along = .05 + n*reach + x
+    const along = .05 + stations[n] + x
     const shade = paint(along*cos-z*sin, y-.03, along*sin+z*cos, ny)
-    shade.lerp(cream, cup)
+    // The two rows of cups sit in one pale band that survives at distance.
+    shade.lerp(cream,.68*smooth(-ny,.21,.85)).lerp(cream,cup)
     positions.push(x,y,z)
     normals.push(nx,ny,nz)
     shade.multiplyScalar(1.34).toArray(colors,colors.length)
@@ -82,7 +88,7 @@ function sleeve(n: number, k: number, level: number, mobile: boolean, paint: Ski
   g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3))
   g.setAttribute('normal',new THREE.Float32BufferAttribute(normals,3))
   g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3))
-  // A constant sample avoids stretching the shared hair map along the arms.
+  // FaunaBatch needs matching attributes on both coats.
   g.setAttribute('uv',new THREE.BufferAttribute(new Float32Array((tip+1)*2),2))
   g.setIndex(indices)
   return g
@@ -95,10 +101,10 @@ export function octopusSkin(ctx: Coat, j: OctopusJoints, coat: 0 | 1) {
   // Sample the same chromatophore field on each coat. No randomness or
   // coat-dependent geometry, so a pose can interpolate the colours in place.
   function spots(x: number, y: number, z: number, top: number) {
-    const ripple = Math.sin(31*x+9*z) * Math.cos(37*z-12*y)
-    const pattern = ripple + .28*Math.cos(57*y+53*x+17*z)
-    const base = coat ? mix(sand, chocolate, .61*smooth(pattern,-.12,1.16))
-      : mix(mix(red,rust,.7+.23*ripple),cream,.29*smooth(pattern,.11,1.18))
+    const ripple = Math.sin(39*x+15*z) * Math.cos(41*z-18*y)
+    const pattern = ripple + .36*Math.cos(75*y+53*x+17*z) + .26*Math.sin(93*z-62*x+54*y)
+    const base = coat ? mix(sand, chocolate, .75*smooth(pattern,-.12,1.12))
+      : mix(mix(red,rust,smooth(pattern,-1,.31)),cream,.52*smooth(pattern,.24,1.24))
     return mix(base,cream,.48*smooth(-top,.23,.99))
   }
   const hood: Paint = (p, top) => {
@@ -120,10 +126,16 @@ export function octopusSkin(ctx: Coat, j: OctopusJoints, coat: 0 | 1) {
   for (const s of sides) {
     head.loft([[-.023,.023,s*.049,.012],[.007,.041,s*.058,.044,.038],
       [.036,.043,s*.06,.039,.037],[.062,.026,s*.055,.012]], hood, { ...skin, rings: 12 })
+    // A pair of low, rounded papillae on each brow.
+    for (const x of [.005,.03]) {
+      const y = x < .02 ? .083 : .080
+      head.loft([[x,y-.008,s*.059,.010],[x-.003,y+.002,s*.06,.008],
+        [x-.005,y+.009,s*.062,.002]], hood, { rings: 5, steps: 2 })
+    }
     eyes?.loft([[-.006,.044,s*.088,.003],[.005,.044,s*.089,.016,.011],
       [.022,.044,s*.09,.022,.016],[.039,.044,s*.089,.016,.011],[.05,.044,s*.088,.003]],
     (p, top) => mix(iris, pupil, 1 - smooth(Math.abs(p.y-.044), .003, .006) + smooth(Math.abs(top), .84, 1)),
-    { ...skin, rings: 16, steps: 2 })
+    { ...skin, rings: 20, steps: 2 })
   }
 
   const arms = {} as Record<Arm, THREE.Object3D>
