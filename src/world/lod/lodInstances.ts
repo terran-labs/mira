@@ -92,65 +92,114 @@ export function uploadLod({ mesh, fade }: LodLevelMesh): boolean {
 const pose = new THREE.Matrix4(), size = new THREE.Vector3()
 
 /**
- * Objects that keep one slot in every level's mesh, because a shader or a spring knows them by it
- * (`landParting.ts`, `springFlora.ts`). An object is absent from a level's mesh by having no size
- * there. The meshes hold every object's whole pose when this is made; `first` is the first one's
- * place in the field. A mesh whose shape has a `lodFade` (`lodWholeShape`) shows both levels
+ * Objects whose level meshes are only touched when something changes: a plant that stands still
+ * costs nothing, one that leans on a spring (`springFlora.ts`) or changes level is written once.
+ *
+ * Each level's mesh holds the objects drawn at it and no others, packed from 0, so nothing is
+ * submitted at no size. An object therefore changes place in a mesh when another one leaves it.
+ * `moved` says so, for a shader that knows its objects by place (`landParting.ts`): `place` is -1
+ * once the object is out of that level's mesh.
+ *
+ * The meshes hold every object's whole pose (and colour) when this is made; `first` is the first
+ * one's place in the field. A mesh whose shape has a `lodFade` (`lodWholeShape`) shows both levels
  * through a hand-over; one without swaps.
  */
 export class LodSlots {
   private readonly whole: THREE.Matrix4[] = []
-  private readonly left: Float32Array[]
-  private readonly shown: boolean[]
+  private readonly tints: ArrayLike<number> | null
+  /** How much of each object the end of its reach leaves, where it is drawn. */
+  private readonly left: Float32Array
+  /** By level: each object's place in the mesh (-1: not in it), the object at each place, and how many there are. */
+  private readonly places: Int32Array[]
+  private readonly holds: Int32Array[]
+  private readonly drawn: number[]
 
-  constructor(readonly meshes: readonly THREE.InstancedMesh[], private readonly field: LodField, private readonly first: number) {
-    for (let slot = 0; slot < meshes[0].count; slot++) {
+  constructor(readonly meshes: readonly THREE.InstancedMesh[], private readonly field: LodField, private readonly first: number,
+    private readonly moved?: (level: number, slot: number, place: number) => void) {
+    const count = meshes[0].count
+    for (let slot = 0; slot < count; slot++) {
       const matrix = new THREE.Matrix4()
       meshes[0].getMatrixAt(slot, matrix)
       this.whole.push(matrix)
     }
-    this.left = meshes.map(mesh => new Float32Array(mesh.count).fill(1))
-    this.shown = meshes.map(() => false)
+    this.tints = meshes[0].instanceColor?.array.slice() ?? null
+    this.left = new Float32Array(count).fill(1)
+    this.places = meshes.map(() => new Int32Array(count).fill(-1))
+    this.holds = meshes.map(() => new Int32Array(count))
+    this.drawn = meshes.map(() => 0)
+    this.finish()
   }
 
   private write(k: number, slot: number): void {
     const mesh = this.meshes[k]
-    mesh.setMatrixAt(slot, pose.copy(this.whole[slot]).scale(size.setScalar(this.left[k][slot])))
+    mesh.setMatrixAt(this.places[k][slot], pose.copy(this.whole[slot]).scale(size.setScalar(this.left[slot])))
     mesh.instanceMatrix.needsUpdate = true
+  }
+
+  private put(k: number, slot: number, place: number): void {
+    this.places[k][slot] = place
+    this.holds[k][place] = slot
+    this.write(k, slot)
+    const colour = this.meshes[k].instanceColor
+    if (colour && this.tints) {
+      colour.setXYZ(place, this.tints[slot * 3], this.tints[slot * 3 + 1], this.tints[slot * 3 + 2])
+      colour.needsUpdate = true
+    }
+    this.moved?.(k, slot, place)
+  }
+
+  /** Take an object out of a level's mesh: the last one there moves into its place. */
+  private drop(k: number, slot: number): void {
+    const place = this.places[k][slot], last = --this.drawn[k]
+    this.places[k][slot] = -1
+    this.moved?.(k, slot, -1)
+    if (place === last) return
+    const fade = this.fade(k)
+    if (fade) {
+      fade.array[place] = fade.array[last]
+      fade.needsUpdate = true
+    }
+    this.put(k, this.holds[k][last], place)
+  }
+
+  private fade(k: number): THREE.InstancedBufferAttribute | undefined {
+    return this.meshes[k].geometry.getAttribute('lodFade') as THREE.InstancedBufferAttribute | undefined
   }
 
   /** The object's own pose changed, as when it leans on a spring. */
   pose(slot: number, matrix: THREE.Matrix4): void {
     this.whole[slot].copy(matrix)
-    for (let k = 0; k < this.meshes.length; k++) this.write(k, slot)
+    for (let k = 0; k < this.meshes.length; k++) if (this.places[k][slot] >= 0) this.write(k, slot)
   }
 
   /** Draw one object where its field has it. `left` is how much of it the end of its reach leaves (`lodEdge`): 0 is none. */
   draw(slot: number, left: number): void {
     const { level, from, mix } = this.field, i = this.first + slot
+    const grown = Math.fround(left), resized = grown > 0 && this.left[slot] !== grown
+    if (resized) this.left[slot] = grown
     for (let k = 0; k < this.meshes.length; k++) {
-      const fade = this.meshes[k].geometry.getAttribute('lodFade') as THREE.InstancedBufferAttribute | undefined
-      const leaving = k !== level[i]
-      const drawn = left > 0 && (!leaving || (fade !== undefined && mix[i] < 1 && k === from[i]))
-      const grown = drawn ? Math.fround(left) : 0
-      if (this.left[k][slot] !== grown) {
-        this.left[k][slot] = grown
-        this.write(k, slot)
+      const fade = this.fade(k), leaving = k !== level[i]
+      if (!(grown > 0 && (!leaving || (fade !== undefined && mix[i] < 1 && k === from[i])))) {
+        if (this.places[k][slot] >= 0) this.drop(k, slot)
+        continue
       }
-      if (!drawn) continue
-      this.shown[k] = true
-      const share = Math.fround(mix[i] < 1 ? lodFadeValue(mix[i], leaving) : LOD_FADE_SHOWN)
-      if (!fade || fade.array[slot] === share) continue
-      fade.array[slot] = share
+      if (this.places[k][slot] < 0) this.put(k, slot, this.drawn[k]++)
+      else if (resized) this.write(k, slot)
+      const place = this.places[k][slot], share = Math.fround(mix[i] < 1 ? lodFadeValue(mix[i], leaving) : LOD_FADE_SHOWN)
+      if (!fade || fade.array[place] === share) continue
+      fade.array[place] = share
       fade.needsUpdate = true
     }
   }
 
-  /** After the last object: show each mesh that holds any. */
+  /**
+   * After the last object: show each mesh that holds any. An empty one is hidden but keeps one
+   * instance, so that the covered preparation has something to draw it with.
+   */
   finish(): void {
     for (let k = 0; k < this.meshes.length; k++) {
-      this.meshes[k].visible = this.shown[k]
-      this.shown[k] = false
+      this.meshes[k].visible = this.drawn[k] > 0
+      this.meshes[k].count = Math.max(1, this.drawn[k])
     }
   }
 }
