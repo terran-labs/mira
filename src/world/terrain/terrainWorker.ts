@@ -11,7 +11,7 @@ import type { TerrainSettings } from './settings'
 import { buildRtinChunks } from './rtin/rtinMesh'
 import { type RtinRequest, rtinTransfers } from './rtin/rtinWorkerClient'
 import { buildWorld, builtWorldTransfers } from './builtWorld'
-import { type BuiltWorld, type WorldBackend, RESTORE_WAIT_MS, generationFingerprint, indexedDbBackend, rememberBuiltWorld, restoreWorld, within, worldIdentity } from './worldStore'
+import { type BuiltWorld, type WorldBackend, RESTORE_WAIT_MS, STORE_STAGE, generationFingerprint, indexedDbBackend, keptWorldMatches, readKeptWorld, rememberBuiltWorld, within, worldIdentity } from './worldStore'
 
 interface PlanetMapRequest {
   kind: 'planetMap'
@@ -65,21 +65,39 @@ scope.onmessage = event => {
   const send = (built: BuiltWorld, restored: boolean) => {
     scope.postMessage({ key, ...built, ...(restored ? { restored: true } : {}) }, builtWorldTransfers(built))
   }
-  const build = () => {
+  // `keep`: false only when the kept copy is already this world and was merely slow to read.
+  const build = (keep = true) => {
     try {
       const built = buildWorld(seed, settings, rtinLevels, stage => scope.postMessage({ key, progress: stage }))
       // Copied into the database inside this call, before the buffers leave for the page; a world
       // whose far chunks failed is not kept. The write itself finishes after the answer.
-      if (backend && gen && (built.rtin || !rtinLevels?.length)) void rememberBuiltWorld(backend, gen, world, rtinLevels, built)
+      if (keep && backend && gen && (built.rtin || !rtinLevels?.length)) void rememberBuiltWorld(backend, gen, world, rtinLevels, built)
       send(built, false)
     } catch (error) {
       scope.postMessage({ key, error: String(error) })
     }
   }
   if (!backend || !gen) { build(); return }
+  // The page judges a silent worker broken (terrainWorkerClient.ts, WORKER_TIMEOUT_MS), so the
+  // lookup reports when it starts, between its two steps and when it settles: neither step is
+  // charged against the first build stage's silence. One limit, RESTORE_WAIT_MS, covers both.
   const start = performance.now()
-  void within(restoreWorld(backend, gen, world, rtinLevels), RESTORE_WAIT_MS).then(found => {
-    if (!found) { build(); return }
-    try { send({ ...found, ms: performance.now() - start }, true) } catch { build() }
+  const report = () => scope.postMessage({ key, progress: STORE_STAGE })
+  report()
+  void within(keptWorldMatches(backend, gen, world, rtinLevels).then(match => match || null), RESTORE_WAIT_MS).then(match => {
+    report()
+    // Another world, other generation code, nothing kept, or no answer in time: build and keep.
+    if (!match) { build(); return }
+    // The small record matched: only now is the kept world itself read.
+    const read = readKeptWorld(backend)
+    let answered = false
+    void read.then(() => { answered = true })
+    void within(read, Math.max(0, RESTORE_WAIT_MS - (performance.now() - start))).then(found => {
+      report()
+      // A read that ran out of time leaves a good copy in place: build without writing the same
+      // world again. A read that answered with nothing usable is replaced by this build.
+      if (!found) { build(answered); return }
+      try { send({ ...found, ms: performance.now() - start }, true) } catch { build() }
+    })
   })
 }

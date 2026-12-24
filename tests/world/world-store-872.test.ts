@@ -8,9 +8,12 @@
  *  - a copy made by other generation code being served (the #816 fault: river banks moved
  *    worlds whose seed and settings had not changed), or being left on the device;
  *  - a copy of another world, or of the same world with other far chunk levels, being served;
- *  - a copy taken after the buffers had already left for the page, which would be empty.
+ *  - a copy taken after the buffers had already left for the page, which would be empty;
+ *  - a miss paying to read the whole kept world (11 to 14 MB) before it is refused;
+ *  - a copy kept in the store's first shape (one record, no small record beside it) being
+ *    served or tripping the lookup, instead of being passed over and replaced.
  *
- * The store here keeps its record the way IndexedDB does, as a structured clone taken inside
+ * The store here keeps its records the way IndexedDB does, as a structured clone taken inside
  * put(). The real database is exercised in a browser by the reload probe on the issue.
  */
 import { afterAll, describe, expect, it } from 'vitest'
@@ -20,7 +23,7 @@ import { type TerrainSettings, currentTerrainSettings } from '../../src/world/te
 import { buildWorld, builtWorldTransfers } from '../../src/world/terrain/builtWorld'
 import { levelsDownTo } from '../../src/world/terrain/rtin/rtinMesh'
 import {
-  type BuiltWorld, type StoredWorld, type WorldBackend, generationFingerprint, rememberBuiltWorld, rememberWorld,
+  type BuiltWorld, type WorldBackend, type WorldMeta, generationFingerprint, rememberBuiltWorld, rememberWorld,
   restoreWorld, within, worldIdentity,
 } from '../../src/world/terrain/worldStore'
 
@@ -35,14 +38,22 @@ function settingsOf(planet: string): TerrainSettings {
   return { ...currentTerrainSettings() }
 }
 
-/** A record kept as IndexedDB keeps it: cloned on the way in, inside put(), and on the way out. */
-function memoryBackend(): WorldBackend & { held(): StoredWorld | undefined } {
-  let record: StoredWorld | undefined
+/**
+ * Records kept as IndexedDB keeps them: cloned on the way in, inside put(), and on the way out.
+ * `worldReads` counts reads of the world itself. `first`: start with a world kept in the store's
+ * first shape, which had no small record.
+ */
+function memoryBackend(first?: BuiltWorld): WorldBackend & { held(): BuiltWorld | undefined; worldReads(): number } {
+  let meta: WorldMeta | undefined
+  let built = first ? structuredClone(first) : undefined
+  let reads = 0
   return {
-    held: () => record,
-    get: async () => (record ? structuredClone(record) : undefined),
-    put: record_ => { record = structuredClone(record_); return Promise.resolve() },
-    clear: async () => { record = undefined },
+    held: () => built,
+    worldReads: () => reads,
+    meta: async () => (meta ? { ...meta } : undefined),
+    built: async () => { reads++; return built ? structuredClone(built) : undefined },
+    put: (meta_, built_) => { built = structuredClone(built_); meta = { ...meta_ }; return Promise.resolve() },
+    clear: async () => { meta = undefined; built = undefined },
   }
 }
 
@@ -66,13 +77,9 @@ function differences(a: unknown, b: unknown, path = 'world', out: string[] = [])
 
 /** How long a build took is not part of the world: the stopwatch readings are set aside. */
 const world = (built: BuiltWorld) => ({ ...built, ms: 0, data: { ...built.data, timings: {} }, rtin: built.rtin ? { ...built.rtin, ms: 0 } : null })
-let bytesKept = 0
-const count = (value: unknown): void => {
-  if (ArrayBuffer.isView(value)) bytesKept += value.byteLength
-  else if (value && typeof value === 'object') for (const v of Object.values(value)) count(v)
-}
 
 describe('remember the last world (#872)', () => {
+  // Delete this the day the owner turns the setting on; channel-parity-680 holds the channel rule.
   it('is off unless the player turns it on', () => {
     expect(rememberWorld.def.default).toBe(0)
     expect(rememberWorld.value).toBe(0)
@@ -94,9 +101,6 @@ describe('remember the last world (#872)', () => {
     expect(fresh.data.heights.byteLength).toBeGreaterThan(0)
     expect(fresh.rtin?.chunks.length).toBeGreaterThan(0)
     expect(differences(world(restored!), world(fresh))).toEqual([])
-    bytesKept = 0
-    count(restored)
-    console.log(`#872 ${planet} seed ${SEED}: ${(bytesKept / 1048576).toFixed(1)} MiB kept, built in ${fresh.ms.toFixed(0)} ms`)
   }, 60_000)
 
   it('never serves a copy made by other generation code, and removes it', async () => {
@@ -118,8 +122,28 @@ describe('remember the last world (#872)', () => {
     expect(await restoreWorld(backend, 'gen-a', worldIdentity(SEED, { ...settings, [name]: (value as number) + 1 }), LEVELS)).toBeNull()
     expect(await restoreWorld(backend, 'gen-a', id, levelsDownTo(8))).toBeNull()
     expect(await restoreWorld(backend, 'gen-a', id, undefined)).toBeNull()
+    // None of those misses, nor one for other generation code, read the kept world itself.
+    expect(backend.worldReads()).toBe(0)
     // The copy is still the last world: it is replaced by the next build, not thrown away here.
     expect(await restoreWorld(backend, 'gen-a', id, LEVELS)).not.toBeNull()
+    expect(backend.worldReads()).toBe(1)
+    expect(await restoreWorld(backend, 'gen-b', id, LEVELS)).toBeNull()
+    expect(backend.worldReads()).toBe(1)
+  })
+
+  it('passes over a copy kept in the first shape of the store, and replaces it', async () => {
+    const settings = settingsOf('volcanic')
+    const id = worldIdentity(SEED, settings)
+    // Some other world, kept with no small record beside it, as the first shape did.
+    const backend = memoryBackend({ data: { heights: new Float32Array(4) } } as unknown as BuiltWorld)
+    expect(await restoreWorld(backend, 'gen-a', id, undefined)).toBeNull()
+    expect(backend.worldReads()).toBe(0)
+    const built = buildWorld(SEED, settings)
+    const reference = structuredClone(built)
+    expect(await rememberBuiltWorld(backend, 'gen-a', id, undefined, built)).toBe(true)
+    const restored = await restoreWorld(backend, 'gen-a', id, undefined)
+    expect(restored).not.toBeNull()
+    expect(differences(restored, reference)).toEqual([])
   })
 
   it('takes the fingerprint only from a hashed worker file name', () => {
@@ -132,7 +156,8 @@ describe('remember the last world (#872)', () => {
 
   it('treats a store that fails or never answers as a miss', async () => {
     const failing: WorldBackend = {
-      get: () => Promise.reject(new Error('no database')),
+      meta: () => Promise.reject(new Error('no database')),
+      built: () => Promise.reject(new Error('no database')),
       put: () => { throw new Error('full') },
       clear: () => Promise.reject(new Error('no database')),
     }

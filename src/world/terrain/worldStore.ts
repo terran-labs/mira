@@ -15,6 +15,10 @@
  *     any change to any line of it changes the hash, with nobody having to remember to raise a
  *     version number. A release that leaves generation alone keeps the stored world.
  *
+ * Those three are kept in a small record of their own, beside the world. A lookup reads the
+ * small record first and reads the world (11 to 14 MB) only when all three match, so asking for
+ * a different world never pays to read one it will not use.
+ *
  * A copy made by other generation code is deleted when it is found, not merely passed over.
  * Where the worker has no hash in its name (the development server), nothing is stored or
  * restored at all. Every failure (no IndexedDB, private browsing, a full disk, a slow or
@@ -70,20 +74,23 @@ export interface BuiltWorld {
   realHoles: SerializedRealHoleState | null
 }
 
-/** The one stored record: a world and everything that must match before it is used. */
-export interface StoredWorld {
-  id: 'last'
+/** The small record: everything that must match before the kept world is read at all. */
+export interface WorldMeta {
   gen: string
   world: string
   levels: string
-  built: BuiltWorld
 }
 
-/** Where the record is kept. IndexedDB in the game; a map in the tests. */
+/**
+ * Where the two records are kept. IndexedDB in the game; a map in the tests.
+ * `meta` is the small record and `built` the world; they are written and cleared together.
+ */
 export interface WorldBackend {
-  get(): Promise<StoredWorld | undefined>
-  /** Must copy the record before it returns: the caller transfers its buffers away next. */
-  put(record: StoredWorld): Promise<void>
+  meta(): Promise<WorldMeta | undefined>
+  /** The kept world. Costly (11 to 14 MB): call it only after `meta` has matched. */
+  built(): Promise<BuiltWorld | undefined>
+  /** Must copy the world before it returns: the caller transfers its buffers away next. */
+  put(meta: WorldMeta, built: BuiltWorld): Promise<void>
   clear(): Promise<void>
 }
 
@@ -101,33 +108,71 @@ export function worldIdentity(seed: number, settings: unknown): string { return 
 const levelsIdentity = (levels: readonly number[] | undefined) => JSON.stringify(levels ?? [])
 
 /**
- * The stored world, if it is this world made by this generation code. A copy from other
- * generation code is deleted here. Never rejects.
+ * Whether the kept world is this world made by this generation code, from the small record
+ * alone: the world itself is not read. A copy from other generation code is deleted here.
+ * No small record is a miss, which is also how a copy kept in the first shape of this store
+ * (one record holding everything) is treated: never read, and replaced by the next build.
+ * Never rejects.
  */
-export async function restoreWorld(backend: WorldBackend, gen: string, world: string, levels: readonly number[] | undefined): Promise<BuiltWorld | null> {
+export async function keptWorldMatches(backend: WorldBackend, gen: string, world: string, levels: readonly number[] | undefined): Promise<boolean> {
   try {
-    const record = await backend.get()
-    if (!record) return null
-    if (record.gen !== gen) { await backend.clear(); return null }
-    if (record.world !== world || record.levels !== levelsIdentity(levels) || !record.built?.data?.heights) return null
-    return record.built
+    const meta = await backend.meta()
+    if (!meta) return false
+    if (meta.gen !== gen) { await backend.clear(); return false }
+    return meta.world === world && meta.levels === levelsIdentity(levels)
+  } catch {
+    return false
+  }
+}
+
+/** The kept world, read in full. Only after `keptWorldMatches`. Never rejects. */
+export async function readKeptWorld(backend: WorldBackend): Promise<BuiltWorld | null> {
+  try {
+    const built = await backend.built()
+    return built?.data?.heights ? built : null
   } catch {
     return null
   }
 }
 
+/**
+ * The stored world, if it is this world made by this generation code: the two steps above in
+ * order. The worker runs them itself so that it can report between them. Never rejects.
+ */
+export async function restoreWorld(backend: WorldBackend, gen: string, world: string, levels: readonly number[] | undefined): Promise<BuiltWorld | null> {
+  return (await keptWorldMatches(backend, gen, world, levels)) ? readKeptWorld(backend) : null
+}
+
 /** Keep this world in place of whichever was kept before. Never rejects; resolves once written. */
 export async function rememberBuiltWorld(backend: WorldBackend, gen: string, world: string, levels: readonly number[] | undefined, built: BuiltWorld): Promise<boolean> {
   try {
-    await backend.put({ id: 'last', gen, world, levels: levelsIdentity(levels), built })
+    await backend.put({ gen, world, levels: levelsIdentity(levels) }, built)
     return true
   } catch {
     return false
   }
 }
 
-/** How long a lookup may take before the world is simply generated. */
+/**
+ * How long a lookup may take, from the request arriving to the kept world being in hand, before
+ * the world is simply generated. It covers both steps: opening the database and reading the
+ * small record, then reading the world. This is the one place to retune it.
+ *
+ * Not yet measured on a phone. What a measurement must give, on the reference phone at its
+ * sustained clocks, for a kept world with far chunks: the time to open the database and read the
+ * small record, and the time to read the world. Set this comfortably above their sum. If the
+ * sum is close to what a build costs there, the feature does not pay on that device. Keep it
+ * well under the page's silence allowance (WORKER_TIMEOUT_MS in terrainWorkerClient.ts); the
+ * worker reports at the start, between the two steps and at the end, so each step is measured
+ * against that allowance on its own.
+ */
 export const RESTORE_WAIT_MS = 1500
+
+/** The stage name the worker reports while it looks for a kept world. */
+export const STORE_STAGE = 'store'
+
+/** The two record keys. `last` was the only record in the store's first shape. */
+const META_KEY = 'meta', BUILT_KEY = 'last'
 
 function openDb(idb: IDBFactory): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -144,8 +189,16 @@ export function indexedDbBackend(idb: IDBFactory | undefined = (globalThis as { 
   if (!idb) return null
   // The open database. A lookup opens it; a write needs it already open, because the write has
   // to copy the world before this function returns and opening is not immediate. Every write
-  // follows a lookup for the same request, so it is.
+  // follows a lookup for the same request, so it is, unless opening itself outlasted
+  // RESTORE_WAIT_MS: that world is then not kept, and the next request finds the database open.
   let handle: IDBDatabase | null = null
+  const opened = async (): Promise<void> => {
+    if (handle) return
+    const db = await openDb(idb)
+    // The page deleting the database (the setting turned off) must not wait on this worker.
+    db.onversionchange = () => { db.close(); if (handle === db) handle = null }
+    handle = db
+  }
   const run = <T>(mode: IDBTransactionMode, act: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> => {
     if (!handle) return Promise.reject(new Error('not open'))
     const open = handle
@@ -161,16 +214,24 @@ export function indexedDbBackend(idb: IDBFactory | undefined = (globalThis as { 
     })
   }
   return {
-    get: async () => {
-      if (!handle) {
-        const opened = await openDb(idb)
-        // The page deleting the database (the setting turned off) must not wait on this worker.
-        opened.onversionchange = () => { opened.close(); if (handle === opened) handle = null }
-        handle = opened
-      }
-      return run<StoredWorld | undefined>('readonly', store => store.get('last'))
+    meta: async () => {
+      await opened()
+      const record = await run<Partial<WorldMeta> | undefined>('readonly', store => store.get(META_KEY))
+      // Anything that is not a whole small record is no record.
+      if (!record || typeof record.gen !== 'string' || typeof record.world !== 'string' || typeof record.levels !== 'string') return undefined
+      return { gen: record.gen, world: record.world, levels: record.levels }
     },
-    put: record => run('readwrite', store => store.put(record)).then(() => undefined),
+    built: async () => {
+      await opened()
+      return (await run<{ built?: BuiltWorld } | undefined>('readonly', store => store.get(BUILT_KEY)))?.built
+    },
+    // Both records in one transaction, so the small record never describes another world. The
+    // small record is removed first: were the write cut short, no small record is a miss.
+    put: (meta, built) => run('readwrite', store => {
+      store.delete(META_KEY)
+      store.put({ id: BUILT_KEY, built })
+      return store.put({ id: META_KEY, ...meta })
+    }).then(() => undefined),
     clear: () => run('readwrite', store => store.clear()),
   }
 }
