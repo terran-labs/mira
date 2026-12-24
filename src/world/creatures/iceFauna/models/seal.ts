@@ -10,10 +10,15 @@ const colorLip = color(0x693f4a), velvet = color(0x273541)
 function dapple(offset: number, lift = 0): Paint {
   return p => {
     const x = p.x + offset, y = p.y + lift
-    const cloud = Math.cos(19*x + Math.sin(36*y)) * Math.sin(23*p.z + 8*y)
+    // Two slow, unrelated waves, each several rows of the mesh across, with a soft edge. The
+    // old pattern turned faster than the mesh could follow, so each pale spot filled one cell
+    // of it and came out as a hard diamond.
+    const broad = Math.cos(7.3*x + 1.7*Math.sin(5.1*y + 2*p.z)) * Math.sin(8.9*p.z + 3.1*y + 1.3*Math.sin(4.3*x))
+    const fine = Math.cos(11.2*x + 4*p.z + 1) * Math.sin(6.7*y - 9.4*p.z)
+    const cloud = .62*broad + .38*fine
     const coat = mix(grey,slate,smooth(y,-.03,.27))
     const belly = smooth(-y,.025,.28)
-    return mix(coat,silver,belly + smooth(cloud,.24,.9)*.68)
+    return mix(coat,silver,belly + smooth(cloud,.02,.7)*.5)
   }
 }
 
@@ -31,7 +36,8 @@ export const buildSeal: IceBuilder<SealPose> = (ctx, scale = 1) => {
     [-1.22,-.025,.026,.066],[-1.137,-.02,.104,.16],[-.998,-.015,.171,.223],
     [-.83,-.01,.24,.28],[-.69,0,.286,.311],[-.56,0,.322,.342],[-.44,0,.35,.368],
     [-.25,0,.395,.404],[0,0,.413,.43],[.26,.02,.384,.407],[.5,.07,.309,.35],
-    [.66,.07,.272,.287],[.795,.07,.241,.245],[.917,.07,.222,.223],
+    // A neck: narrower behind the skull than the skull itself, so the head reads from behind.
+    [.66,.07,.255,.268],[.795,.07,.21,.212],[.917,.07,.228,.23],
     [1.002,.07,.187,.201],[1.073,.061,.129,.169],[1.139,.052,.086,.123],[1.193,.062,.044,.061],
   ]
   const trunk = new Sculpt(ctx,chest,'Silver dapple')
