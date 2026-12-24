@@ -1262,9 +1262,13 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
           const walled = smoothstep(T.troughGaps - 0.5, T.troughGaps - 0.32, gap)
           if (walled > 0) {
             const bay = pperlin(xN * 19, zN * 19, pSeed + 13, 19, 19)
-            let high = T.trough * (0.8 + 0.4 * tall) * (0.85 + 0.3 * bay)
+            // Buttresses 50 m or so apart stand forward and taller than the bays between them, so
+            // the lip is a broken skyline and the face is not one ruled plane.
+            const rib = pperlin(xN * 41, zN * 41, pSeed + 14, 41, 41)
+            let high = T.trough * (0.8 + 0.4 * tall) * (0.8 + 0.6 * bay + 0.5 * rib)
             if (high > 0.5 * wHere) high = 0.5 * wHere
-            const foot = 14 + 16 * bay
+            if (high < 6) high = 6
+            const foot = 16 + 16 * bay - 14 * rib
             const up = (t * wHere - foot) * T.troughGrade / high
             const s = up <= 0 ? 0 : up >= 1 ? 1 : up
             const wall = high * s
