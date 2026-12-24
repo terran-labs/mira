@@ -1238,12 +1238,14 @@ export const terrainCliffGeology = defineParam<number>({
 /**
  * Bed breakup (issue 898, src/world/terrain/bedBreakup.ts): the rock's beds stop running level
  * from one end of a cliff to the other. Fault blocks drop and tilt them, the stack dips, and
- * joints cut the near beds. 0 is the shipped ground, exactly: the breakup is compiled out.
+ * joints cut the near beds. 1 does it on the worlds looked at and signed off (BED_LOOKS), 2 on
+ * every world, to look at one that is not yet. 0 is the ground with whole beds, exactly: the
+ * breakup is compiled out. It changes only the picture, so it is each player's own.
  * A change of the switch builds the ground's surface once; the three multipliers are one uniform.
  */
 export const terrainBedBreakup = defineParam<number>({
-  id: 'terrain.bedBreakup', label: 'Rock beds: fault blocks, dip and joints (preview)',
-  group: 'Terrain', scope: 'client', default: 0, min: 0, max: 1, step: 1,
+  id: 'terrain.bedBreakup', label: 'Rock beds: fault blocks, dip and joints (0 off, 1 signed-off worlds, 2 every world)',
+  group: 'Terrain', scope: 'client', default: 1, min: 0, max: 2, step: 1,
 })
 export const terrainBedDip = defineParam<number>({
   id: 'terrain.bedDip', label: 'Rock beds: dip, times the planet\'s own',

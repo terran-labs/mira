@@ -16,7 +16,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { params } from '../../shared/params'
 import { terrainBedBreakup } from '../../shared/previewParams'
-import { BED_BREAK, bandPhase, bandRun, bedJoint, bedMove, bedShift, bedState, bedWide, blockAt, cellHash, dipSlope, packBeds, partingOpen, rockBlocks, type BedBreakStyle } from '../../src/world/terrain/bedBreakup'
+import { BED_BREAK, BED_LOOKS, bandPhase, bandRun, bedJoint, bedMove, bedShift, bedState, bedWide, blockAt, cellHash, dipSlope, packBeds, partingOpen, rockBlocks, type BedBreakStyle } from '../../src/world/terrain/bedBreakup'
 import { GEOLOGY_STYLES } from '../../src/world/terrain/cliffGeology'
 import { LOOK_MARS } from '../../src/world/terrain/marsRegolith'
 import { createTerrainMaterial, terrainCliffGeologyDetail } from '../../src/world/terrain/material'
@@ -56,19 +56,28 @@ describe('bed breakup (#898)', () => {
     }
   })
 
-  it('fades the beds out beside a sharp fault and never cuts them off at a line', () => {
-    const style = styleOf(0), step = 0.05
-    let last = bedMove(-900, 0, style).crush, most = 0, whole = 0, n = 0
-    for (let d = -900 + step; d < 900; d += step) {
-      const now = bedMove(d, d * 0.3, style, d * 0.1).crush
-      expect(now).toBeGreaterThanOrEqual(0)
-      expect(now).toBeLessThanOrEqual(1)
-      // A quarter of the fade in one step would be a line a pixel wide from thirty metres off.
-      if (n) expect(Math.abs(now - last)).toBeLessThan(0.1)
-      last = now; most = Math.max(most, now); if (now < 0.01) whole++; n++
+  // Beds once faded out for metres on both sides of a fault, which read as a bald smear down the cliff.
+  it('cuts a fault as a crack a metre or two wide, with whole beds right up to it', () => {
+    const B = BED_BREAK, style = styleOf(0), step = 0.05, widths: number[] = []
+    let steepOutside = 0, torn = 0, n = 0
+    for (let row = 0; row < 40; row++) {
+      let run = 0, last = Number.NaN
+      // Straight along the strike, so the distance walked is the distance across the crack.
+      for (let d = -300; d < 300; d += step) {
+        const x = d * B.strikeX - row * 47 * B.strikeZ, z = d * B.strikeZ + row * 47 * B.strikeX
+        const { shift, crack } = bedMove(x, z, style, row * 2.3)
+        expect(crack).toBeGreaterThanOrEqual(0)
+        expect(crack).toBeLessThanOrEqual(1)
+        if (crack > 0.01) { run += step; torn++ } else { if (run) widths.push(run); run = 0 }
+        // Beds dragged steeper than this read as a zipper, so only the crack may hold them.
+        if (crack < 0.3 && Number.isFinite(last)) steepOutside = Math.max(steepOutside, Math.abs(shift - last) / step)
+        last = shift; n++
+      }
     }
-    expect(most).toBeGreaterThan(0.9)
-    expect(whole / n).toBeGreaterThan(0.6)
+    expect(widths.length).toBeGreaterThan(50)
+    expect(Math.max(...widths)).toBeLessThan(2.6)
+    expect(torn / n).toBeLessThan(0.05)
+    expect(steepOutside).toBeLessThan(3)
   })
 
   it('cuts blocks of uneven width, none narrower than 0.6 of a cell or wider than 1.4', () => {
@@ -222,6 +231,7 @@ describe('the bed breakup switch reaches the drawn ground (#898)', () => {
     params.set(terrainBedBreakup.def.id, terrainBedBreakup.def.default)
     params.set(terrainCliffGeologyDetail.def.id, detail)
   })
+  // 2 is every world, signed off or not.
   const turn = (on: number): void => { params.set(terrainBedBreakup.def.id, on) }
 
   // Fire; then an Alpine ascent world, whose surface once shared the switch's bit and so came back unchanged.
@@ -233,7 +243,7 @@ describe('the bed breakup switch reaches the drawn ground (#898)', () => {
         ground.setLook(look, look === 0, false, look === 2 ? 95 : 1e6, false, ascent, relief)
         const material = ground.material
         const offKey = material.customProgramCacheKey(), offColour = material.colorNode, offNormal = material.normalNode
-        turn(1)
+        turn(2)
         expect(material.customProgramCacheKey()).not.toBe(offKey)
         expect(material.colorNode).not.toBe(offColour)
         expect(material.normalNode).not.toBe(offNormal)
@@ -252,35 +262,30 @@ describe('the bed breakup switch reaches the drawn ground (#898)', () => {
     try {
       ground.setLook(LOOK_MARS, false, false, 1e6)
       const offKey = ground.material.customProgramCacheKey(), offColour = ground.material.colorNode
-      turn(1)
+      turn(2)
       expect(ground.material.customProgramCacheKey()).toBe(offKey)
       expect(ground.material.colorNode).toBe(offColour)
     } finally { ground.dispose() }
   })
 
-  it('leaves a phone at Medium alone where it draws no beds, and reaches it once it does', () => {
-    turn(0)
-    params.set(terrainCliffGeologyDetail.def.id, 0)
-    const ground = createTerrainMaterial()
-    try {
-      for (const look of [1, 7]) {
-        ground.setLook(look, false, false, 1e6)
-        const key = ground.material.customProgramCacheKey(), colour = ground.material.colorNode
-        turn(1)
-        expect(ground.material.customProgramCacheKey()).toBe(key)
-        expect(ground.material.colorNode).toBe(colour)
-        turn(0)
-      }
-      turn(1)
-      const key = ground.material.customProgramCacheKey()
-      params.set(terrainCliffGeologyDetail.def.id, 1)
-      expect(ground.material.customProgramCacheKey()).not.toBe(key)
-    } finally { ground.dispose() }
+  // Tier 0 is a phone at Medium, which draws no near beds. A world ships broken only at the sizes it was signed off at.
+  it('breaks the beds of the signed-off worlds and leaves every other as it was', () => {
+    for (const [tier, looks] of [[0, BED_LOOKS.phone], [1, BED_LOOKS.near]] as const) {
+      params.set(terrainCliffGeologyDetail.def.id, tier)
+      const ground = createTerrainMaterial()
+      try {
+        for (let look = 0; look < GEOLOGY_STYLES.length; look++) {
+          turn(0)
+          ground.setLook(look, false, false, 1e6)
+          const key = ground.material.customProgramCacheKey()
+          turn(1)
+          expect(ground.material.customProgramCacheKey() !== key, `look ${look} at tier ${tier}`).toBe(looks.includes(look))
+        }
+      } finally { ground.dispose() }
+    }
   })
 
-  // Tier 0 is a phone at Medium: no near beds, only the wide ones, on the two worlds whose own colour runs in bands.
   for (const [name, look] of [['Fire', 0], ['the Moon', 7], ['Badlands', 6]] as const) for (const tier of [0, 1, 2]) {
-    if (tier === 0 && look === 7) continue
     it(`compiles the ground of ${name} to a different, valid shader at geology tier ${tier}`, () => {
       turn(0)
       params.set(terrainCliffGeologyDetail.def.id, tier)
@@ -293,7 +298,7 @@ describe('the bed breakup switch reaches the drawn ground (#898)', () => {
         geo.setAttribute('road', new T.BufferAttribute(new Float32Array(n), 1))
         const mesh = new T.Mesh(geo, ground.material)
         const off = buildStages(mesh, T.WGSLNodeBuilder)
-        turn(1)
+        turn(2)
         const on = buildStages(mesh, T.WGSLNodeBuilder)
         expect(on.fragment).not.toBe(off.fragment)
         expect(shaderScopeErrors(on.vertex, on.fragment, 'wgsl')).toEqual([])

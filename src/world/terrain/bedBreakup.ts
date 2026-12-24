@@ -13,16 +13,18 @@
  *   - the ground is cut into blocks along a strike that bends, 24 to 56 m wide, each width from
  *     a hash of the block's number;
  *   - each block has its own throw and its own tilt along the strike;
- *   - a fault is sharp along part of its length and eases into a fold along the rest, so no
- *     line runs the height or the length of a cliff;
+ *   - along part of its length a fault is a crack a metre or two wide with the beds offset
+ *     across it; its throw dies out into a fold along the rest, so no line runs the height or
+ *     the length of a cliff;
  *   - the whole stack dips by the planet's own angle.
  *
- * The offset is continuous everywhere: a sharp fault is a ramp a metre or two wide, never a step,
- * so it cannot alias. Beds fade out over the two metres beside one, since beds cut off at a line read as a
- * drawn line. It moves colour and bed normals only. No geometry, no collider.
+ * The offset is continuous everywhere: at a crack it is a ramp under a metre wide, inside the
+ * crack's own dark, never a step, so it cannot alias. Beds run right up to the crack and stop
+ * there: faded out short of it they left a bald strip that read as a smear. It moves colour and
+ * bed normals only. No geometry, no collider.
  *
- * Joints (the full geology tier only) are the dark cracks along the sharp part of a fault, and a
- * second, sparser set inside some blocks. Each fades along its length and up the face.
+ * Joints (the full geology tier only) are the thin dark cracks inside a block, one to a side of
+ * its fault, the second in some blocks only. Each comes and goes up the face.
  *
  * Dip and faults alone still read as ruled while every bed weighs the same and every parting runs
  * from edge to edge. So beds come in packages, one massive bed and then a run of thin ones, whose
@@ -52,10 +54,10 @@ export const BED_BREAK = {
   bendK: 0.0087, bend: 22, bendK2: 0.0031, bend2: 35,
   /** One cell of the block grid, metres. A block is 0.6 to 1.4 cells wide. */
   cell: 40,
-  /** Where in its cell a fault lies: `faultLo` to `faultLo + faultSpan`, by hash. */
-  faultLo: 0.3, faultSpan: 0.4,
-  /** A fault's ramp, in cells: sharp at `rampSharp`, a fold at `rampFold`. How sharp changes along the fault at `sharpK` radians a metre. */
-  rampSharp: 0.03, rampFold: 0.5, sharpK: 0.019,
+  /** Where in its cell a fault lies: `faultLo` to `faultLo + faultSpan`, by hash, and it bends up the face by `faultBend` of a cell at `faultBendK` radians a metre, each fault in its own place. */
+  faultLo: 0.34, faultSpan: 0.32, faultBend: 0.04, faultBendK: 0.17,
+  /** A fault's throw is shared between a crack, whose ramp is `rampSharp` cells wide, and a fold, `rampFold`. The crack's share changes along the fault at `sharpK` radians a metre and up it at `sharpUpK`: none below `sharpFrom` of that wave, all above `sharpTo`. */
+  rampSharp: 0.02, rampFold: 0.5, sharpK: 0.019, sharpUpK: 0.031, sharpFrom: 0.35, sharpTo: 0.7,
   /** A block's tilt along the strike, as a share of its throw across one cell. */
   tilt: 0.6,
   /** A joint's half width, metres, and the rates (radians a metre) at which joints come and go up the face and along it. */
@@ -70,8 +72,10 @@ export const BED_BREAK = {
   openKx: 0.13, openKz: 0.11, openLo: 0.1, openHi: 0.5, openGrain: 0.3,
   /** A fault plane leans, metres along the strike per metre of height, and wanders by these many metres on two waves of height and the distance across, so no fault is a straight line. */
   lean: 0.4, wanderK: 0.35, wanderX: 0.21, wander: 0.7, wanderK2: 0.11, wanderX2: 0.083, wander2: 1.8,
-  /** Beds are crushed beside a fault that drags them steeper than `shearFrom` (metres up per metre along), wholly by `shearGone`: squeezed beds read as a zipper. They come back over `drag` cells. */
-  shearFrom: 0.7, shearGone: 1.6, drag: 0.035,
+  /** The crack: half its width in metres, give or take `crackWave` with the middle noise and `crackSwell` where the fault bends, and the width of its edge. It opens where it moves the beds by `crackFrom` metres and is full by `crackTo`. */
+  crack: 0.65, crackWave: 0.15, crackSwell: 0.25, crackEdge: 0.2, crackFrom: 0.25, crackTo: 1.25,
+  /** Where a block's joints stand, in cells to either side of its fault: `jointOff` and up to `jointSpan` more, by hash. */
+  jointOff: 0.08, jointSpan: 0.18,
   /** The rock seen from afar is the same beds: how a massive bed or a run of thin ones stands out. Few do (`strongLo` to `strongHi` of the hash), each a lens that swells and ends along the face. */
   strongLo: 0.4, strongHi: 0.78, lensKx: 0.061, lensKz: 0.053, lensLo: -0.1, lensHi: 1.1, lensBig: 3, lensMid: 0.8, lensGrain: 0.6,
   massTone: 1, runTone: 1.2, noseShare: 0.15, runNose: 0.5,
@@ -82,6 +86,18 @@ export const BED_BREAK = {
  * three (`cut` to `dark`): finer than that the slope between two pixels breaks it into dots. Its darkness leaves by one.
  */
 export const JOINT_PIXELS = { cut: 0.064, dark: 0.107, gone: 0.32 } as const
+
+/** The crack at a fault: how dark it is and how deep, metres, and the pixel spans (metres) over which each leaves. */
+export const FAULT_CRACK = { dark: 0.62, darkFrom: 0.35, darkGone: 1.1, deep: 0.5, deepFrom: 0.1, deepGone: 0.35 } as const
+
+/**
+ * The worlds whose ground has been looked at with broken beds and signed off (terrain.look), where the near beds are
+ * drawn and on a phone at Medium, which draws none. `terrain.bedBreakup` at 1 breaks the beds of these and no others.
+ */
+export const BED_LOOKS: { readonly near: readonly number[]; readonly phone: readonly number[] } = {
+  near: [0, 1, 2, 3, 6, 8], // Fire, Desert, Alpine, Tropic, Badlands, Mire
+  phone: [6], // Badlands
+}
 
 /** Broken, unbedded rock (the Moon): blocks cut by three leaning joint sets, each row of blocks shifted against the next. */
 export const ROCK_BLOCKS = {
@@ -118,30 +134,31 @@ const cellHash2 = (cell: number, seed: number): number => fr(Math.sin(cell * 78.
 export interface BedBreakStyle { slope: number; throwMetres: number; joints: number; seed: number; block?: number }
 const blockOf = (style: BedBreakStyle): number => style.block ?? BED_BREAK.cell
 
-interface Block { cell: number; into: number; across: number; fault: number; ramp: number; sharp: number }
+interface Block { cell: number; into: number; across: number; fault: number; sharp: number; swell: number }
 /** Where a point lies in the block grid. */
 export function blockAt(x: number, z: number, seed: number, y = 0): Block {
   const B = BED_BREAK
-  const across = z * B.strikeX - x * B.strikeZ
+  const across = z * B.strikeX - x * B.strikeZ, swell = Math.sin(y * B.wanderK + across * B.wanderX)
   const along = x * B.strikeX + z * B.strikeZ + Math.sin(across * B.bendK + 0.9) * B.bend + Math.sin(across * B.bendK2 + 2.3) * B.bend2 + y * B.lean
-    + Math.sin(y * B.wanderK + across * B.wanderX) * B.wander + Math.sin(y * B.wanderK2 - across * B.wanderX2 + 1.7) * B.wander2
+    + swell * B.wander + Math.sin(y * B.wanderK2 - across * B.wanderX2 + 1.7) * B.wander2
   const w = along / B.cell
   const cell = Math.floor(w)
   const pick = cellHash2(cell, seed)
-  const sharp = Math.sin(across * B.sharpK + pick * 40) * 0.5 + 0.5
-  return { cell, into: w - cell, across, fault: B.faultLo + pick * B.faultSpan, ramp: B.rampSharp + (B.rampFold - B.rampSharp) * (1 - sharp), sharp }
+  const sharp = smooth(B.sharpFrom, B.sharpTo, Math.sin(across * B.sharpK + y * B.sharpUpK + pick * 40) * 0.5 + 0.5)
+  return { cell, into: w - cell, across, fault: B.faultLo + pick * B.faultSpan + Math.sin(y * B.faultBendK + pick * 50) * B.faultBend, sharp, swell }
 }
 
-/** Metres to add to a point's height before a bedded term reads it, and how far a fault has crushed the beds there, 0 whole to 1 gone. */
-export function bedMove(x: number, z: number, style: BedBreakStyle, y = 0): { shift: number; crush: number } {
-  if (!Number.isFinite(x + y + z)) return { shift: 0, crush: 0 }
+/** Metres to add to a point's height before a bedded term reads it, and how far into a fault's crack the point is, 0 on whole beds to 1. */
+export function bedMove(x: number, z: number, style: BedBreakStyle, y = 0, mid = 0, foot = 0): { shift: number; crack: number } {
+  if (!Number.isFinite(x + y + z)) return { shift: 0, crack: 0 }
   const B = BED_BREAK, g = B.cell / blockOf(style), k = blockAt(x * g, z * g, style.seed, y * g)
   const side = (h: number, into: number): number => (h * 2 - 1) * style.throwMetres * (1 + (fr(h * 91.7) * 2 - 1) * B.tilt * into)
   const s0 = side(cellHash(k.cell, style.seed), k.into), s1 = side(cellHash(k.cell + 1, style.seed), k.into - 1)
-  const u = clamp01((k.into - k.fault) / k.ramp + 0.5)
+  const off = k.into - k.fault, over = (ramp: number): number => smooth(-ramp / 2, ramp / 2, off)
+  const open = smooth(B.crackFrom, B.crackTo, Math.abs(s1 - s0) * k.sharp), half = (B.crack + mid * B.crackWave + k.swell * B.crackSwell) * open
   return {
-    shift: s0 + (s1 - s0) * u * u * (3 - 2 * u) + (x * B.dipX + z * B.dipZ) * style.slope,
-    crush: smooth(B.shearFrom, B.shearGone, 1.5 / k.ramp * Math.abs(s1 - s0) / blockOf(style)) * (1 - smooth(k.ramp / 2, k.ramp / 2 + B.drag, Math.abs(k.into - k.fault))),
+    shift: s0 + (s1 - s0) * (over(B.rampFold) + (over(B.rampSharp) - over(B.rampFold)) * k.sharp) + (x * B.dipX + z * B.dipZ) * style.slope,
+    crack: open * (1 - smooth(half, half + Math.max(B.crackEdge, foot), Math.abs(off) * blockOf(style))),
   }
 }
 /** The height offset alone. Continuous everywhere. */
@@ -154,9 +171,9 @@ export function bedJoint(x: number, y: number, z: number, style: BedBreakStyle, 
   const h = cellHash(k.cell, style.seed)
   const line = (at: number): number => 1 - smooth(B.jointWidth, B.jointWidth + Math.max(0.05, foot * 1.5), Math.abs((k.into - at) * blockOf(style)))
   const up = (phase: number): number => smooth(-0.2, 0.5, Math.sin(y * B.jointUpK + phase))
-  const main = line(k.fault) * k.sharp * (0.35 + 0.65 * up(h * 11))
+  const main = line(k.fault + B.jointOff + B.jointSpan * fr(h * 37.3)) * up(h * 11)
   const second = h > B.secondFrom
-    ? line(fr(k.fault + 0.5)) * up(h * 17 + 2) * smooth(0, 0.6, Math.sin(k.across * B.jointAlongK + h * 29))
+    ? line(k.fault - B.jointOff - B.jointSpan * fr(h * 53.9)) * up(h * 17 + 2) * smooth(0, 0.6, Math.sin(k.across * B.jointAlongK + h * 29))
     : 0
   return clamp01(Math.max(main, second) * style.joints) * (1 - smooth(JOINT_PIXELS.dark, JOINT_PIXELS.gone, foot))
 }
@@ -246,16 +263,16 @@ export const dipSlope = (degrees: number): number => Math.tan((Number.isFinite(d
 const B = BED_BREAK
 const hashOf = (cell: any, seed: any): any => fract(sin(cell.mul(12.9898).add(seed)).mul(43758.5453))
 const blockNodes = (pos: any, seed: any) => {
-  const across = pos.z.mul(B.strikeX).sub(pos.x.mul(B.strikeZ)).toVar()
+  const across = pos.z.mul(B.strikeX).sub(pos.x.mul(B.strikeZ)).toVar(), swell = sin(pos.y.mul(B.wanderK).add(across.mul(B.wanderX))).toVar()
   const w = pos.x.mul(B.strikeX).add(pos.z.mul(B.strikeZ))
     .add(sin(across.mul(B.bendK).add(0.9)).mul(B.bend)).add(sin(across.mul(B.bendK2).add(2.3)).mul(B.bend2)).add(pos.y.mul(B.lean))
-    .add(sin(pos.y.mul(B.wanderK).add(across.mul(B.wanderX))).mul(B.wander)).add(sin(pos.y.mul(B.wanderK2).sub(across.mul(B.wanderX2)).add(1.7)).mul(B.wander2)).div(B.cell).toVar()
+    .add(swell.mul(B.wander)).add(sin(pos.y.mul(B.wanderK2).sub(across.mul(B.wanderX2)).add(1.7)).mul(B.wander2)).div(B.cell).toVar()
   const cell = floor(w).toVar()
   const into = w.sub(cell).toVar()
   const pick = fract(sin(cell.mul(78.233).add(seed.mul(1.7))).mul(24634.6345)).toVar()
-  const sharp = sin(across.mul(B.sharpK).add(pick.mul(40))).mul(0.5).add(0.5).toVar()
-  const fault = pick.mul(B.faultSpan).add(B.faultLo).toVar()
-  return { across, cell, into, sharp, fault }
+  const sharp = smoothstep(B.sharpFrom, B.sharpTo, sin(across.mul(B.sharpK).add(pos.y.mul(B.sharpUpK)).add(pick.mul(40))).mul(0.5).add(0.5)).toVar()
+  const fault = pick.mul(B.faultSpan).add(B.faultLo).add(sin(pos.y.mul(B.faultBendK).add(pick.mul(50))).mul(B.faultBend)).toVar()
+  return { across, cell, into, sharp, fault, swell }
 }
 
 /** `bedJoint` in the shader: how dark a joint is, 0 to 1. */
@@ -265,8 +282,8 @@ export const bedJointFn = Fn(([pos, style, foot, block]: [any, any, any, any]) =
   const soft = max(foot.mul(1.5), float(0.05)).add(B.jointWidth).toVar()
   const line = (at: any): any => float(1).sub(smoothstep(float(B.jointWidth), soft, k.into.sub(at).mul(block).abs()))
   const up = (phase: any): any => smoothstep(-0.2, 0.5, sin(pos.y.mul(B.jointUpK).add(phase)))
-  const main = line(k.fault).mul(k.sharp).mul(up(h.mul(11)).mul(0.65).add(0.35))
-  const second = line(fract(k.fault.add(0.5))).mul(up(h.mul(17).add(2)))
+  const main = line(k.fault.add(B.jointOff).add(fract(h.mul(37.3)).mul(B.jointSpan))).mul(up(h.mul(11)))
+  const second = line(k.fault.sub(B.jointOff).sub(fract(h.mul(53.9)).mul(B.jointSpan))).mul(up(h.mul(17).add(2)))
     .mul(smoothstep(0, 0.6, sin(k.across.mul(B.jointAlongK).add(h.mul(29))))).mul(smoothstep(B.secondFrom, B.secondFrom + 0.01, h))
   return min(max(main, second).mul(style.z), float(1)).mul(float(1).sub(smoothstep(JOINT_PIXELS.dark, JOINT_PIXELS.gone, foot)))
 }, { pos: 'vec3', style: 'vec4', foot: 'float', block: 'float', return: 'float' })
@@ -302,7 +319,7 @@ export const bedStateFn = Fn(([coord, pos, seed, seam, grain]: [any, any, any, a
 
 /**
  * `bedMove` and `bedWide` in the shader, once per pixel for every term that reads the beds: vec4(metres to add to the
- * height, how far a fault has crushed the beds, the rock's tone from afar, metres it stands proud).
+ * height, how far into a fault's crack the point is, the rock's tone from afar, metres it stands proud).
  * `rock` is vec3(bed thickness, fault block size, the pixel's span), `wave` vec3(the beds' warp, the slow noise, the middle noise).
  */
 export const bedRockFn = Fn(([pos, style, rock, wave]: [any, any, any, any]) => {
@@ -310,11 +327,10 @@ export const bedRockFn = Fn(([pos, style, rock, wave]: [any, any, any, any]) => 
   const side = (h: any, into: any): any =>
     h.mul(2).sub(1).mul(style.y).mul(float(1).add(fract(h.mul(91.7)).mul(2).sub(1).mul(B.tilt).mul(into)))
   const s0: any = side(hashOf(k.cell, style.w).toVar(), k.into).toVar(), s1: any = side(hashOf(k.cell.add(1), style.w).toVar(), k.into.sub(1)).toVar()
-  const ramp: any = mix(float(B.rampFold), float(B.rampSharp), k.sharp).toVar()
-  const u: any = k.into.sub(k.fault).div(ramp).add(0.5).clamp(0, 1).toVar()
-  const shift: any = mix(s0, s1, u.mul(u).mul(float(3).sub(u.mul(2)))).add(pos.x.mul(B.dipX).add(pos.z.mul(B.dipZ)).mul(style.x)).toVar()
-  const crush: any = smoothstep(B.shearFrom, B.shearGone, s1.sub(s0).abs().mul(1.5).div(ramp.mul(rock.y)))
-    .mul(float(1).sub(smoothstep(ramp.mul(0.5), ramp.mul(0.5).add(B.drag), k.into.sub(k.fault).abs()))).toVar()
+  const off: any = k.into.sub(k.fault).toVar(), over = (ramp: number): any => smoothstep(-ramp / 2, ramp / 2, off)
+  const shift: any = mix(s0, s1, mix(over(B.rampFold), over(B.rampSharp), k.sharp)).add(pos.x.mul(B.dipX).add(pos.z.mul(B.dipZ)).mul(style.x)).toVar()
+  const open: any = smoothstep(B.crackFrom, B.crackTo, s1.sub(s0).abs().mul(k.sharp)).toVar(), half: any = wave.z.mul(B.crackWave).add(k.swell.mul(B.crackSwell)).add(B.crack).mul(open).toVar()
+  const crack: any = open.mul(float(1).sub(smoothstep(half, half.add(max(rock.z, float(B.crackEdge))), off.abs().mul(rock.y)))).toVar()
 
   const b0: any = pos.y.add(shift).add(wave.x).add(wave.y.mul(BED_WAVE.big)).add(wave.z.mul(BED_WAVE.mid)).div(rock.x).toVar()
   const level: any = b0.add(sin(b0.mul(BED_UNEVEN.k).add(BED_UNEVEN.p)).mul(BED_UNEVEN.a)).div(B.pack).toVar()
@@ -327,12 +343,12 @@ export const bedRockFn = Fn(([pos, style, rock, wave]: [any, any, any, any]) => 
   const along: any = sin(pos.x.mul(B.lensKx).add(unit.mul(2.1)).add(wave.y.mul(B.lensBig)))
     .add(sin(pos.z.mul(B.lensKz).add(unit.mul(3.7)).add(wave.z.mul(B.lensMid)))).add(wave.z.mul(B.lensGrain))
   const lens: any = smoothstep(B.strongLo, B.strongHi, hashOf(unit, style.w.add(5))).mul(smoothstep(B.lensLo, B.lensHi, along))
-    .mul(float(1).sub(crush)).toVar()
+    .mul(float(1).sub(crack)).toVar()
   const px: any = rock.z.div(thick).toVar(), soft: any = min(px.mul(2), float(0.5)).toVar(), reach: any = lens.mul(0.6).toVar()
   const body: any = lens.mul(float(1).sub(smoothstep(reach.add(0.25).sub(soft), reach.add(0.45).add(soft), c))).mul(float(1).sub(smoothstep(0.2, 0.5, px)))
   const tone: any = mass.mul(B.massTone + B.runTone).sub(B.runTone).mul(body).add(0.5)
   const nose: any = mass.mul(1 + B.runNose).sub(B.runNose).mul(lens).mul(float(1).sub(c.mul(c))).mul(thick).mul(B.noseShare).mul(float(1).sub(smoothstep(0.1, 0.25, px)))
-  return vec4(shift, crush, tone, nose)
+  return vec4(shift, crack, tone, nose)
 }, { pos: 'vec3', style: 'vec4', rock: 'vec3', wave: 'vec3', return: 'vec4' })
 
 /** `rockBlocks` in the shader, in `bedRockFn`'s order: vec4(0, how dark the crack is, the block's tone, metres it stands proud). `rock` is vec3(seed, block size, the pixel's span). */

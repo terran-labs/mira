@@ -44,7 +44,7 @@ import {
 import { zoneGroundColour, zoneIceLine, zoneLedgeSnow, zoneSnow, zoneSnowOn, zoneTalus, zoneTalusAmount, zoneSnowAspect, zoneSnowColour, zoneSnowHold, zoneSnowLine, zoneSnowSoftness, zoneTint, zoneWeights, zoneWindScour } from './elevationZonesShader'
 import { defineParam, params } from '../../../shared/params'
 import { alpineGranite, alpineRoadLook, terrainBedBreakup, terrainBedDip, terrainBedJoints, terrainBedThrow, terrainCliffGeology, terrainMacroNormalsAA, terrainMarsRealism, terrainWetShores } from '../../../shared/previewParams'
-import { JOINT_PIXELS, bandPhaseOf, bandRunFn, bedJointFn, bedRockFn, bedStateFn, dipSlope, packBedsFn, rockBlocksFn } from './bedBreakup'
+import { BED_BREAK, BED_LOOKS, FAULT_CRACK, JOINT_PIXELS, bandPhaseOf, bandRunFn, bedJointFn, bedRockFn, bedStateFn, dipSlope, packBedsFn, rockBlocksFn } from './bedBreakup'
 import {
   LOOK_MARS, MARS_BASALT_ROUGHNESS, MARS_COLORS, MARS_CROSS, MARS_DUST_ROUGHNESS, MARS_FINE_AMP, MARS_FINE_FREQ,
   MARS_FINE_REACH, MARS_MEGA_AMP, MARS_MEGA_FREQ, MARS_MEGA_REACH, MARS_RIPPLE_SLOPE_HI, MARS_RIPPLE_SLOPE_LO,
@@ -1153,7 +1153,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     })
     return out
   })().toVar()
-  /** How whole the beds are beside a fault: none where it crushes them, which would read as a zipper. */
+  /** How whole the beds are: 1 right up to a fault's crack, none inside it. */
   const bedCalm = (core: GroundNode): GroundNode => float(1).sub(core.y)
   const geologyDust = uniform(new THREE.Vector2(0.5, 0.8))
   /** Photorealistic Mars regolith, megaripples and basalt geology (issue 486): 1 on Mars with preview on, 0 otherwise. */
@@ -1243,7 +1243,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             .div(geologyStyle(0).bed).toVar()
           const bed = b0.add(sin(b0.mul(BED_UNEVEN.k).add(BED_UNEVEN.p)).mul(BED_UNEVEN.a)).toVar()
           // With the breakup the veins lie in the same partings the beds have, and end where those heal. A phone at Medium
-          // draws no near beds for them to match, so there they only follow the faults, and stop at them.
+          // draws no near beds for them to match, so there they only follow the faults, and come and go along the face.
           const packed = core && geologyOn ? packBedsFn(bed, p, uBedBreak.w).toVar() : null
           if (packed) bed.assign(packed.x)
           const through = bed.fract().toVar()
@@ -1256,6 +1256,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const seen = float(1).sub(smoothstep(110, 320, positionView.z.abs()))
           let shows: GroundNode = core ? exposed.mul(bedCalm(core)) : exposed
           if (packed && grain) shows = shows.mul(bedStateFn(bed, p, uBedBreak.w, float(1), grain).w)
+          else if (core) {
+            const line = bed.add(0.5).floor().toVar()
+            shows = shows.mul(smoothstep(BED_BREAK.openLo, BED_BREAK.openHi, sin(p.x.mul(BED_BREAK.openKx).add(line.mul(2.4))).add(sin(p.z.mul(BED_BREAK.openKz).add(line.mul(4.1))))))
+          }
           const vein = band.mul(seam).mul(shows).mul(cliff).mul(seen)
           amount.assign(mix(amount, vein, uVolcanicAccentBands))
         })
@@ -2966,6 +2970,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           out.assign(mix(out, hoodooFinal, hoodooAmt.mul(cliff.mul(0.55).add(0.35)).clamp(0, 0.82)))
         })
       }
+      // The crack at a fault holds no light, whatever the rock's own colour (#898). Drawn at every level: it is what the
+      // offset beds end at, and a phone has no other line there.
+      if (curBed && !bedBlocks) {
+        const dark = float(1).sub(smoothstep(FAULT_CRACK.darkFrom, FAULT_CRACK.darkGone, worldFoot)).mul(FAULT_CRACK.dark)
+        out.mulAssign(float(1).sub(float(curBed.y).mul(dark).mul(cliff).mul(float(1).sub(paved))))
+      }
       if (pbrAlpine) {
         const natural = float(1).sub(max(paved, max(padMask, padShoulder))).clamp(0, 1).toVar()
         If(natural.greaterThan(0.002), () => {
@@ -3587,6 +3597,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // nose is real metres of relief. Combine uniform-scaled heights before dFdx/dFdy (linearity) to halve derivatives.
     const bedRelief = glacial ? uGeologyRelief.mul(0.38) : uGeologyRelief
     let terrainHeight: GroundNode = withGeo ? height.mul(uRelief).add(curGeo.ledge.mul(bedRelief)) : height.mul(uRelief)
+    if (withGeo && curBed && !bedBlocks) {
+      const deep = invHermite(worldFoot, FAULT_CRACK.deepFrom, 1 / (FAULT_CRACK.deepGone - FAULT_CRACK.deepFrom)).mul(FAULT_CRACK.deep)
+      terrainHeight = terrainHeight.sub(float(curBed.y).mul(deep).mul(terrainCliff).mul(bedRelief))
+    }
     if (ascentStone) terrainHeight = terrainHeight.add(ascentStone.z.mul(uCliffRelief).mul(uRelief))
     // Ledge steps and joint grooves on exposed Sierra granite (#762).
     if (ascentStone && curGraniteFace) {
@@ -3739,11 +3753,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     emissiveNode: material.emissiveNode,
   })
   const surfaces = new Map([[surfaceKey(), snapshot()]])
-  // Mars keeps its own strata (marsStrata.ts) and packed Alpine granite draws no procedural beds. A phone at Medium draws
-  // no near beds anywhere, so there only Fire and Badlands, whose own colour runs in bands, have a line to break.
-  const bandedLook = (): boolean => bedLook === 0 || bedLook === LOOK_BADLANDS
+  // Mars keeps its own strata (marsStrata.ts) and packed Alpine granite draws no procedural beds. At 1 only the
+  // worlds signed off for this level break their beds (BED_LOOKS); 2 breaks every world's, to look at one before it is.
   const wantBedBreak = (mars = biomeMars, granitic = biomeGranitic): boolean =>
-    terrainBedBreakup.value > 0 && !mars && !(granitic && biomePbrRocks) && (geologyOn || bandedLook())
+    terrainBedBreakup.value > 0 && !mars && !(granitic && biomePbrRocks)
+    && (terrainBedBreakup.value > 1 || (geologyOn ? BED_LOOKS.near : BED_LOOKS.phone).includes(Math.round(currentLook)))
   const wantBlocks = (breaks: boolean): boolean => breaks && geologyStyle(bedLook).seam <= 0
   const rebuild = () => {
     bedBreakOn = wantBedBreak()
