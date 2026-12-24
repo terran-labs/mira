@@ -266,6 +266,8 @@ export class ProceduralTerrain implements Terrain {
   private pending = false
   /** A change of weather.lightMap or its dials on its way to the land (weather/skyReach.ts), or null. */
   private light: Generator<void> | null = null
+  /** How many of those the land has put in: a capture script reads it to know that a switch has landed. */
+  lightCommits = 0
   private readonly lodSystem: System
   private wasRound = false
   private cameraLed = false
@@ -722,13 +724,19 @@ export class ProceduralTerrain implements Terrain {
 
   private static readonly isSkyMesh = (o: unknown) => o instanceof AlienSkyMesh
 
-  /** Take the light settings as they stand and shade again whatever keeps a copy: the atlas and the cliffs' feet, in one step. */
+  /**
+   * Take the light settings as they stand and shade again whatever keeps a copy: the atlas and the cliffs' feet. Each
+   * gets its copy ready to one side, in steps, and hands back a commit. The commits share one step with no baking in it,
+   * so half a change never shows and the job can be dropped at any step before that.
+   */
   private *landLight(): Generator<void> {
     const { data } = this
     takeSkySettings()
     yield* shadeSteps(data)
-    if (this.clip) yield* this.clip.field.relight(data)
-    this.outcroppings.relight()
+    const commits = [this.clip && (yield* this.clip.field.relight(data)), yield* this.outcroppings.relight()]
+    yield
+    for (const commit of commits) commit?.()
+    this.lightCommits++
   }
   /** Go on with a change of light for about `ms`. */
   private stepLight(ms: number): void {
