@@ -707,7 +707,9 @@ export class MarsRocks implements System {
     if (!recipe || !rocks.length || granite) return
     const { solidGeos, fineGeos, coarseGeos, material } = this
     const mixes = marsSlabVariant.value === MIXED || marsVentifactVariant.value === MIXED
-    const picks = mixes ? marsRockPicks(rocks, data.size) : new Uint8Array(rocks.length)
+    const groundOf = windCut() ? marsRockGround(data, this.sampler, terrainBlendWidth.value, this.snowF16()) : null
+    const grounds = groundOf ? rocks.map(groundOf) : null
+    const picks = mixes && grounds ? marsRockPicks(rocks, data.size, grounds, solidGeos) : new Uint8Array(rocks.length)
 
     const byBlock = new Map<number, { bx: number; bz: number; v0: number[]; v1: number[] }>()
     for (let i = 0; i < rocks.length; i++) {
@@ -732,7 +734,6 @@ export class MarsRocks implements System {
     const e = new THREE.Euler()
     const v = new THREE.Vector3()
     const sc = new THREE.Vector3()
-    const groundOf = windCut() ? marsRockGround(data, this.sampler, terrainBlendWidth.value, this.snowF16()) : null
 
     for (const { bx, bz, v0, v1 } of byBlock.values()) {
       const cx = (bx + 0.5) * ROCK_BLOCK
@@ -746,7 +747,7 @@ export class MarsRocks implements System {
       for (const [vi, list] of variants) {
         if (!list.length) continue
         // The block's own view of the shared mesh, so each rock can carry the ground it stands on.
-        const ground = groundOf ? new THREE.InstancedBufferAttribute(new Float32Array(list.length * 4), 4) : null
+        const ground = grounds ? new THREE.InstancedBufferAttribute(new Float32Array(list.length * 4), 4) : null
         const bend = new THREE.InstancedBufferAttribute(new Float32Array(ground ? list.length * 3 : 0), 3)
         const shape = (g: THREE.BufferGeometry) => ground ? grounded(g, ground, bend) : g
         const fine = new THREE.InstancedMesh(shape(fineGeos[vi]), material, list.length)
@@ -758,9 +759,9 @@ export class MarsRocks implements System {
           q.setFromEuler(e)
           m.compose(v.set(r.x - cx, r.y, r.z - cz), q, sc.set(r.sx, r.sy, r.sz))
           fine.setMatrixAt(i, m)
-          if (ground && groundOf) {
+          if (ground && grounds) {
             // Block coordinates: the block moves whole when the world wraps.
-            const g = groundOf(r), x = r.x - cx, z = r.z - cz
+            const g = grounds[list[i]], x = r.x - cx, z = r.z - cz
             ground.setXYZW(i, g.y - g.gx * x - g.gz * z + g.bx * (x * x - z * z) + g.bz * 2 * x * z,
               g.gx - 2 * (g.bx * x + g.bz * z), g.gz + 2 * (g.bx * z - g.bz * x), g.ice)
             bend.setXYZ(i, g.bx, g.bz, picks[list[i]])

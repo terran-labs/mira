@@ -2,7 +2,9 @@
  * Two shapes of one kind of Mars rock in one draw (#830).
  *
  * The two share an index and differ only in where each vertex goes, so one mesh carries both and
- * each rock picks its own. A rock takes the shape its nearest neighbour does not have.
+ * each rock picks its own. A rock takes the shape its nearest neighbour does not have, unless the
+ * ground there would hide most of it: many rocks sit deep in a slope, where a thin crest that leans
+ * the wrong way shows as a crack in the sand.
  *
  * WebGPU allows 8 vertex buffers and 16 vertex inputs to a draw, and motion vectors take five of
  * the inputs and one of the buffers. That is why the second normal is folded into two numbers
@@ -12,6 +14,7 @@ import * as THREE from 'three/webgpu'
 import { attribute, mix, normalLocal, positionGeometry, positionLocal, positionPrevious, referenceAttribute, select, vec3, vec4 } from 'three/tsl'
 import { wrapDelta } from '../../../shared/wrap'
 import type { MarsRock } from './marsRockLayout'
+import type { MarsRockGround } from './marsRockSurface'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -23,10 +26,40 @@ const PAIRS = [[1, 2], [1, 3]] as const
 /** The shapes a kind of rock shows for its look setting: 0 is the original. */
 export const formsOf = (variant: 0 | 1, look: number): readonly [number, number] => look === MIXED ? PAIRS[variant] : [look, look]
 
-/** For each rock, which of its kind's two shapes it takes: the one its nearest earlier neighbour did not. */
-export function marsRockPicks(rocks: readonly MarsRock[], size: number): Uint8Array {
+const pose = new THREE.Matrix4(), turn = new THREE.Quaternion(), tilt = new THREE.Euler(), at = new THREE.Vector3(), size3 = new THREE.Vector3()
+
+/** Square metres of a rock's stone that show above its ground, seen from the side and averaged round the compass. */
+export function standingArea(g: THREE.BufferGeometry, r: MarsRock, o: MarsRockGround): number {
+  const e = pose.compose(at.set(0, r.y, 0), turn.setFromEuler(tilt.set(r.pitch, r.yaw, r.roll, 'YXZ')), size3.set(r.sx, r.sy, r.sz)).elements
+  const p = g.getAttribute('position').array, idx = g.index!.array
+  const w = new Float64Array(p.length), up = new Uint8Array(p.length / 3)
+  for (let i = 0; i < up.length; i++) {
+    const k = i * 3, x = p[k], y = p[k + 1], z = p[k + 2]
+    const wx = w[k] = e[0] * x + e[4] * y + e[8] * z, wy = w[k + 1] = e[1] * x + e[5] * y + e[9] * z + e[13], wz = w[k + 2] = e[2] * x + e[6] * y + e[10] * z
+    up[i] = wy > o.y + o.gx * wx + o.gz * wz + o.bx * (wx * wx - wz * wz) + o.bz * 2 * wx * wz ? 1 : 0
+  }
+  let area = 0
+  for (let i = 0; i < idx.length; i += 3) {
+    const n = up[idx[i]] + up[idx[i + 1]] + up[idx[i + 2]]
+    if (!n) continue
+    const a = idx[i] * 3, b = idx[i + 1] * 3, c = idx[i + 2] * 3
+    const ux = w[b] - w[a], uy = w[b + 1] - w[a + 1], uz = w[b + 2] - w[a + 2], vx = w[c] - w[a], vy = w[c + 1] - w[a + 1], vz = w[c + 2] - w[a + 2]
+    area += Math.hypot(uy * vz - uz * vy, ux * vy - uy * vx) * n / 3
+  }
+  return area / (2 * Math.PI)
+}
+
+/** A shape gives way when it would show less than this share of what the other would. */
+const HIDDEN = 0.8
+/** Metres of radius below which nobody can tell: most rocks are small, and weighing one takes 20 microseconds. */
+const WEIGHED = 1
+
+/** For each rock, which of its kind's two `shapes` it takes on the ground it stands on. */
+export function marsRockPicks(
+  rocks: readonly MarsRock[], size: number, grounds: readonly MarsRockGround[], shapes: readonly (readonly [THREE.BufferGeometry, THREE.BufferGeometry])[],
+): Uint8Array {
   const picks = new Uint8Array(rocks.length)
-  for (let i = 1; i < rocks.length; i++) {
+  for (let i = 0; i < rocks.length; i++) {
     const r = rocks[i]
     let best = Infinity
     for (let j = 0; j < i; j++) {
@@ -34,6 +67,9 @@ export function marsRockPicks(rocks: readonly MarsRock[], size: number): Uint8Ar
       const dx = wrapDelta(rocks[j].x, r.x, size), dz = wrapDelta(rocks[j].z, r.z, size), d = dx * dx + dz * dz
       if (d < best) { best = d; picks[i] = 1 - picks[j] }
     }
+    if (r.radius < WEIGHED) continue
+    const own = shapes[r.variant], other = 1 - picks[i]
+    if (standingArea(own[picks[i]], r, grounds[i]) < standingArea(own[other], r, grounds[i]) * HIDDEN) picks[i] = other
   }
   return picks
 }

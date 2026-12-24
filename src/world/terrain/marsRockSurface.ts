@@ -138,7 +138,7 @@ export function dressWindRock(mat: THREE.MeshStandardNodeMaterial): void {
 
   // Dust lies on anything level enough to hold it and stops short where the wind cuts.
   const settle = up.sub(wear.mul(0.62)).add(lee.mul(0.14)).add(ragged.mul(0.55)).toVar()
-  const dust = smoothstep(0.35, 0.5, settle).mul(ice.mul(-0.84).add(1)).toVar()
+  const dust = smoothstep(0.28, 0.57, settle).mul(ice.mul(-0.84).add(1)).toVar()
   const rust = mix(color(0x8a4526), color(MARS_COLORS.dustMantle), broad.mul(0.5).add(grain.mul(0.3)))
   const drift = float(1).sub(smoothstep(0, 0.07, clear.sub(max(lee.add(0.15), 0).mul(0.34)).sub(ragged.mul(0.2)).add(0.05)))
     .mul(smoothstep(-0.1, 0.3, lee)).toVar()

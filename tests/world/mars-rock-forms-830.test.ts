@@ -3,7 +3,8 @@
  *
  * Bugs caught: a mixed rock drawn in one shape and lit, or solid, in the other; neighbours that
  * all look alike; and a rock material that asks WebGPU for more vertex inputs or buffers than it
- * allows, which draws no rocks at all.
+ * allows, which draws no rocks at all; and a deep-set rock given the shape that shows there as a
+ * crack in the sand while the other would stand clear.
  */
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
@@ -13,8 +14,10 @@ import { createWorld, initPhysics, type RAPIER } from '../../src/core/physics'
 import { CurvedVelocity } from '../../src/fx/post/CurvedVelocity'
 import { applyPlanet } from '../../src/world/planets'
 import { MarsRocks, buildMarsRockGeometry } from '../../src/world/terrain/MarsRocks'
-import { marsRockPicks, pairForms } from '../../src/world/terrain/marsRockForms'
+import { marsRockPicks, pairForms, standingArea } from '../../src/world/terrain/marsRockForms'
 import { plantMarsRocks } from '../../src/world/terrain/marsRockLayout'
+import { terrainBlendWidth } from '../../src/world/terrain/material'
+import { marsRockGround } from '../../src/world/terrain/marsRockSurface'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { sharedTerrain } from './sharedTerrain'
@@ -51,19 +54,26 @@ it('carries the second shape exactly, with its own normals', () => {
   }
 })
 
-it('gives neighbours different shapes', () => {
-  const rocks = plantMarsRocks(sampler.data, sampler), picks = marsRockPicks(rocks, sampler.data.size)
+it('mixes both shapes, and never picks one the ground hides', () => {
+  const rocks = plantMarsRocks(sampler.data, sampler), grounds = rocks.map(marsRockGround(sampler.data, sampler, terrainBlendWidth.value, false))
+  const shapes = ([0, 1] as const).map(k => [buildMarsRockGeometry(k, 3, 0), buildMarsRockGeometry(k, 3, 1)] as const)
+  const picks = marsRockPicks(rocks, sampler.data.size, grounds, shapes)
+  rocks.forEach((r, i) => {
+    if (r.radius < 1) return
+    const [a, b] = shapes[r.variant].map(g => standingArea(g, r, grounds[i]))
+    expect(picks[i] ? b / a : a / b).toBeGreaterThan(0.7)
+  })
   for (const kind of [0, 1]) {
     const own = rocks.map((r, i) => ({ r, pick: picks[i] })).filter(k => k.r.variant === kind)
     const share = own.filter(k => k.pick).length / own.length
-    expect(share).toBeGreaterThan(0.4)
-    expect(share).toBeLessThan(0.6)
+    expect(share).toBeGreaterThan(0.25)
+    expect(share).toBeLessThan(0.75)
     let differ = 0
     for (const k of own) {
       const near = own.reduce((best, o) => o !== k && Math.hypot(o.r.x - k.r.x, o.r.z - k.r.z) < Math.hypot(best.r.x - k.r.x, best.r.z - k.r.z) ? o : best, own[own[0] === k ? 1 : 0])
       if (near.pick !== k.pick) differ++
     }
-    expect(differ / own.length).toBeGreaterThan(0.6)
+    expect(differ / own.length).toBeGreaterThan(0.5)
   }
 })
 

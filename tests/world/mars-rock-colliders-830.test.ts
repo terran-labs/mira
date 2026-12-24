@@ -13,7 +13,6 @@ import { marsSlabVariant, marsVentifactVariant } from '../../shared/params'
 import { RAPIER, createWorld, initPhysics } from '../../src/core/physics'
 import { applyPlanet } from '../../src/world/planets'
 import { MarsRocks, buildMarsRockGeometry } from '../../src/world/terrain/MarsRocks'
-import { marsRockPicks } from '../../src/world/terrain/marsRockForms'
 import { plantMarsRocks } from '../../src/world/terrain/marsRockLayout'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -31,21 +30,30 @@ describe('solid Mars rocks', () => {
     marsSlabVariant.value = marsVentifactVariant.value = look
     applyPlanet('ares', 4)
     const sampler = new HeightSampler(sharedTerrain(4, currentTerrainSettings()))
-    const planted = plantMarsRocks(sampler.data, sampler), picks = marsRockPicks(planted, sampler.data.size)
-    const form = new Map(planted.map((r, i) => [r, look === 4 ? picks[i] as 0 | 1 : 0]))
-    const rocks = planted.filter(r => r.solid)
-    const world = createWorld(9.81)
-    const system = new MarsRocks(new THREE.Scene(), world, sampler, new THREE.PerspectiveCamera(), true)
+    const rocks = plantMarsRocks(sampler.data, sampler).filter(r => r.solid)
+    const scene = new THREE.Scene(), world = createWorld(9.81)
+    const system = new MarsRocks(scene, world, sampler, new THREE.PerspectiveCamera(), true)
     const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })
     const drawn = ([0, 1] as const).map(v => ([0, 1] as const).map(f => new THREE.Mesh(buildMarsRockGeometry(v, 3, f), material)))
     const caster = new THREE.Raycaster()
+    // The shape each rock is drawn in, read from the drawn instances.
+    const form = new Map<string, number>(), key = (x: number, z: number) => `${x.toFixed(2)},${z.toFixed(2)}`, at = new THREE.Matrix4(), spot = new THREE.Vector3()
+    scene.traverse(o => {
+      const bend = o instanceof THREE.InstancedMesh && o.geometry.getAttribute('marsBend')
+      if (!bend) return
+      const mesh = o as THREE.InstancedMesh
+      for (let i = 0; i < mesh.count; i++) {
+        mesh.getMatrixAt(i, at); spot.setFromMatrixPosition(at).add(mesh.parent!.position)
+        form.set(key(spot.x, spot.z), bend.getZ(i))
+      }
+    })
     try {
       let compared = 0
       for (const v of [0, 1] as const) for (const r of rocks.filter(k => k.variant === v).slice(0, 6)) {
         system.syncColliders(r.x, r.z)
         const collider = world.colliders.getAll().find(c => Math.hypot(c.translation().x - r.x, c.translation().z - r.z) < 1e-3)!
         expect(collider.shapeType()).toBe(RAPIER.ShapeType.TriMesh)
-        const mesh = drawn[v][form.get(r)!]
+        const mesh = drawn[v][look ? form.get(key(r.x, r.z))! : 0]
         mesh.position.set(r.x, r.y, r.z); mesh.rotation.set(r.pitch, r.yaw, r.roll, 'YXZ'); mesh.scale.set(r.sx, r.sy, r.sz); mesh.updateMatrixWorld(true)
         for (let a = 0; a < 16; a++) for (const lift of [0.13, 0.41, 0.77]) {
           const from = new THREE.Vector3(r.x + Math.cos(a * 0.39 + 0.03) * 9, r.y + lift, r.z + Math.sin(a * 0.39 + 0.03) * 9)
