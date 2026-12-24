@@ -612,6 +612,8 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         })
         foam.mulAssign(detailShare)
       })
+      // The shore's own foam, before the open sea's whitecaps: what the glowing wake lights (#958).
+      const shoreOnly = foam.toConst()
       If(mayCap, () => {
         const roughCap = uniformTerms.y
         const capBreakup = hermite(breakup, capParams.z, capParams.w)
@@ -751,7 +753,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         // Slot 0 tracks the cavern nearest the camera and skips on a single uniform branch outside caves.
         const skyOpen = caveSkyAccess(p, 1).toConst()
         // Glowing wake (#958, seaGlow.ts): the sea's own light, so outside the cave's sky shade.
-        const seaGlow = seaGlowLight({ xz: p.xz, slope: ripple.zw, foam, sea: waterModeU.x, dist })
+        const seaGlow = seaGlowLight({ xz: p.xz, slope: ripple.zw, foam: shoreOnly, sea: waterModeU.x, dist })
         const rgb = diffuse.add(envSpec.mul(fresnel)).add(glint).add(aerationLight(foam, current, liquidDaylightNode)).mul(skyOpen).add(seaGlow)
         const foamOp = foam.mul(0.9).toConst()
         const opticalGrazing = clearLook ? clearLook.grazing(grazingHere, upNormal, viewDir) : grazingHere

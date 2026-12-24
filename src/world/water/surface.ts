@@ -1565,6 +1565,9 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   const shoreFoamState = Fn(() => {
     const outClear = float(1).toVar()
     const outFoam = float(0).toVar()
+    // The shore's own foam (band, spill, rolling lines, surf), without the open sea's whitecaps:
+    // what the glowing wake lights (#958). Whitecap glow is not part of it.
+    const outShore = float(0).toVar()
     const outRiverFade = float(1).toVar()
     const isSea = uIsSea
     const isSeaF = waterModeU.x
@@ -1613,6 +1616,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
             })
           })
         })
+        outShore.assign(sFoam)
         If(faceDirection.greaterThan(0).and(mayCapHere), () => {
           const rough = hermite(ampTotal.mul(2), 0.45, 1 / 1.55).mul(windCap)
           const steepness = slopeSq.sqrt()
@@ -1626,6 +1630,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
           const lace = laceA.mul(0.62).add(laceB.mul(0.38))
           const surfFoam = smoothstep(0.30, 0.78, surfFrag.w.mul(float(0.52).add(lace.mul(0.82)))).mul(0.88)
           sFoam.assign(max(sFoam, surfFoam))
+          outShore.assign(max(outShore, surfFoam))
         })
       })
       outClear.assign(mix(sClear, mix(float(1), sClear, settle), isRiverF))
@@ -1643,7 +1648,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       const foamKeep = select(uIsRiver, mix(float(1), float(calmLakeOptics.foamKeep), settle), float(calmLakeOptics.foamKeep))
       If(glacialGravel.greaterThan(0.5), () => { outFoam.assign(outFoam.clamp(0, 1).mul(foamKeep)) })
     }
-    return vec3(outClear, outFoam, outRiverFade)
+    return vec4(outClear, outFoam, outRiverFade, outShore)
   })().toVar()
   const shoreClear = shoreFoamState.x
   const foam: Sum = shoreFoamState.y
@@ -1921,8 +1926,8 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   }
   // Glowing wake (#958, seaGlow.ts): the sea's own light where it is stirred, on a glow night. Added
   // outside the cave's sky shade because no sky sends it, and from below too, where no foam is drawn
-  // (foam is 0 on the underside), so only the ripples light the ceiling. One compare when the gate is 0.
-  const seaGlow = Fn(() => seaGlowLight({ xz: p.xz, slope: ripple.zw, foam, sea: waterModeU.x, dist }))().toVar()
+  // (the shore foam is 0 on the underside), so only the ripples light the ceiling. One compare when the gate is 0.
+  const seaGlow = Fn(() => seaGlowLight({ xz: p.xz, slope: ripple.zw, foam: shoreFoamState.w, sea: waterModeU.x, dist }))().toVar()
   material.emissiveNode = select(faceDirection.greaterThan(0), aboveLight.mul(caveSkyAccess(positionWorld)), below).add(seaGlow)
   // The captured hull and sky already took the water column's extinction. Only the
   // interface contributes here; beyond the critical angle none of the captured sky transmits.

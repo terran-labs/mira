@@ -102,7 +102,7 @@ export interface SeaGlowInputs {
   xz: N
   /** The ripple field's whole gradient (rippleField.rippleSlope's zw), before the wake look thins it. */
   slope: N
-  /** Foam 0..1 where the surface draws it, or null where it does not (seen from below). */
+  /** The shore's foam 0..1 (band, spill, rolling lines, surf; not whitecaps), or null where none is drawn (seen from below). */
   foam: N | null
   /** 1 on the sea, 0 on rivers and inland water. */
   sea: N
