@@ -55,6 +55,10 @@ describe('open ground at night never goes black, and stays above the caves', () 
         last = share
       }
     }
+    // The bug this catches (#1035): the relief spent on pale rock, which left a meadow at night one flat green
+    // with no grass to be seen in it. Turf there reflects from 0.035 in shade to 0.09 in the light.
+    const relief = (reflectance: number) => nightMinimumShare(reflectance, 0, 1) - 1
+    expect(relief(0.09) - relief(0.035)).toBeGreaterThan(0.5)
     // Ground the night already lights past the minimum takes nothing more from it.
     expect(nightMinimumShare(0.3, 5, nightGroundRelief.def.default)).toBe(0)
   })

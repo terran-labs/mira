@@ -68,17 +68,21 @@ export const nightGroundOwnColour = defineParam({
 })
 /**
  * How much brighter the night minimum is on paler ground than on the darkest (#1035), so ground held up
- * by the minimum keeps its light and dark patches and does not read as a flat sheet: 0.6 shows the palest
- * ground at 1.6 times the darkest. The darkest ground still shows light.nightGroundMinimum, never less. 0
+ * by the minimum keeps its light and dark patches and does not read as a flat sheet: 0.8 shows sunlit turf
+ * and anything paler at 1.8 times the darkest ground. The darkest ground still shows light.nightGroundMinimum, never less. 0
  * is one brightness for everything.
  */
 export const nightGroundRelief = defineParam({
   id: 'light.nightGroundRelief', label: 'Open ground at night: how much brighter the minimum is on paler ground', group: 'Light', scope: 'client',
-  default: 0.3, min: 0, max: 2, step: 0.05,
+  default: 0.8, min: 0, max: 2, step: 0.05,
 })
-/** The reflectance (luminance) over which the relief rises from none to all of it: dark humus to dry straw and pale rock. */
+/**
+ * The reflectance (luminance) over which the relief rises from none to all of it: dark humus to pale turf.
+ * Measured on the owner's Alpine meadow, turf and blades lie between 0.034 and 0.104 and its rock above 0.17.
+ * The range used to end at 0.25, which spent the relief on rock and left the whole meadow one flat green.
+ */
 export const NIGHT_RELIEF_FROM = 0.03
-export const NIGHT_RELIEF_TO = 0.25
+export const NIGHT_RELIEF_TO = 0.11
 
 /**
  * The open ground's night minimum for a surface, as a multiple of the minimum's own luminance: what the
