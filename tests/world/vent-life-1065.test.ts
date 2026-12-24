@@ -1,0 +1,65 @@
+import { describe, expect, it } from 'vitest'
+import { Vector3 } from 'three/webgpu'
+import { chooseVentDetail, ventField, type FieldSite } from '../../src/world/terrain/ventField'
+import { lanternMinnow, ventShrimp, ventWorm } from '../../src/world/terrain/ventShapes'
+import { buildVentEcosystemLayout } from '../../src/world/terrain/ventFauna'
+import type { HeightSampler } from '../../src/world/terrain/sampler'
+
+describe('life on the smokers', () => {
+  it('keeps the same animals on a phone when the rest of the school is omitted', () => {
+    const sampler = { data: { size: 2048 }, heightAt: () => -11 } as unknown as HeightSampler
+    const site = { x: 73, y: -11, z: 189, height: 4 }
+    const here = buildVentEcosystemLayout([site], site, sampler, 0)
+    const phone = buildVentEcosystemLayout([site], site, sampler, 0, true)
+    expect(phone.creatures.length).toBeGreaterThan(0)
+    expect(phone.creatures).toEqual(here.creatures.slice(0, phone.creatures.length))
+    expect(phone.worms).toEqual(here.worms.slice(0, phone.worms.length))
+    // A partial pair would replace the last minnow with its shrimp's transform.
+    for (let i = 0; i < here.creatures.length; i += 2) {
+      expect(here.creatures[i].figureEight).toBe(0)
+      expect(here.creatures[i + 1].figureEight).toBe(1)
+    }
+  })
+
+  it('keeps a lit, finite surface and a local light source at all distances', () => {
+    const n = new Vector3()
+    for (const model of [ventShrimp, lanternMinnow, ventWorm]) for (const lod of [0,1,2] as const) {
+      const g = model(lod)
+      const { position, normal, part } = g.attributes
+      let dark = false, lit = false
+      for (let i = 0; i < position.count; i++) {
+        expect(n.fromBufferAttribute(position, i).length()).toBeLessThan(Infinity)
+        expect(n.fromBufferAttribute(normal, i).length()).toBeCloseTo(1)
+        if (part.getY(i) > 0) lit = true
+        else dark = true
+      }
+      expect(dark && lit).toBe(true)
+      g.dispose()
+    }
+  })
+
+  it('draws every vent exactly once while diving, crossing the midpoint and pulling away', () => {
+    const sites: FieldSite[] = [0, 9, 95].map((x,i) => ({
+      x, y: -20, z: 0, detail: 2, swimmerStart: 16*i, wormStart: 20*i, swimmerCount: 16, wormCount: 20,
+    }))
+    for (const worms of [true, false]) {
+      const field = ventField(worms)
+      const g = field.geometry
+      const part = g.attributes[worms ? 'aWormPart' : 'aCritSurf']
+      for (const [x, y] of [[0, -20], [5,-20], [0, 25], [19,-20], [170,-20]]) {
+        chooseVentDetail(sites, { x, y, z: 0 }, false)
+        const near = sites.filter(s => s.detail === 0)
+        expect(near.length).toBeLessThanOrEqual(1)
+        if (x === 5) expect(near[0]).toBe(sites[1])
+        if (y === 25) expect(near.length).toBe(0)
+        field.select(sites, false)
+        const slots = new Set<number>()
+        const { start, count } = g.drawRange
+        for (let i = start; i < start + count; i++) slots.add(part.getW(g.index!.getX(i)))
+        expect(slots.size).toBe(sites.length)
+        expect([...slots].every(Number.isFinite)).toBe(true)
+      }
+      g.dispose()
+    }
+  })
+})
