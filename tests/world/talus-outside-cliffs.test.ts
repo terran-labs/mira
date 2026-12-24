@@ -92,15 +92,17 @@ it.each([894493, 373048, 4, 7, 12345])('plants no talus inside a cliff and moves
     const internal = cliffs as unknown as { solidSpecs: { item: object }[]; talus?: { stats: { boulders: number; cobbles: number } } }
     const solid = kept.filter(s => s.solid)
     const talusSpecs = internal.solidSpecs.filter(spec => 'kind' in spec.item)
-    expect(talusSpecs.length).toBe(solid.length)
-    for (const spec of talusSpecs) expect(kept).toContain(spec.item)
+    // The clefts' fallen blocks (#820) share the batch and its colliders.
+    const fallen = cliffs.fissureStones
+    expect(talusSpecs.length).toBe(solid.length + fallen.filter(s => s.solid).length)
+    for (const spec of talusSpecs) expect([...kept, ...fallen]).toContain(spec.item)
     const obstacles = cliffs.obstacles()
     for (const s of solid) expect(obstacles.some(o => o.x === s.x && o.z === s.z && o.radius === s.radius)).toBe(true)
     const keptAt = new Set(kept.map(s => `${s.x},${s.z}`))
     const dropped = raw.filter(s => !keptAt.has(`${s.x},${s.z}`))
     for (const s of dropped) if (s.solid) expect(obstacles.some(o => o.x === s.x && o.z === s.z && o.radius === s.radius)).toBe(false)
     const drawn = internal.talus ? internal.talus.stats.boulders + internal.talus.stats.cobbles : 0
-    expect(drawn).toBe(kept.length)
+    expect(drawn).toBe(kept.length + fallen.length)
 
     console.log(`Talus seed ${seed}: planted ${raw.length}, kept ${kept.length}, dropped ${dropped.length} (${dropped.filter(s => s.solid).length} solid); plant ${(t1 - t0).toFixed(1)} ms, filter ${(t2 - t1).toFixed(1)} ms`)
   } finally {

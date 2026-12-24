@@ -1,0 +1,232 @@
+/**
+ * The Alpine sky (issue #863): a golden eagle pair, a red-tailed hawk, a peregrine and three ravens.
+ *
+ * Owner, 23 December 2026: "hawks, falcons, and eagles flying in the alpine skies", with "funny
+ * personalities, clever movement patterns, delightful quirks", and for every animal "curiosity,
+ * beauty, gentleness, absolutely no violence or threatening or malevolent energy".
+ *
+ * Where every bird is comes from `../flight`: a plan made once from the world's seed and terrain,
+ * and the room clock. This module only builds the birds, shows each at its place, and picks its
+ * level of detail. Nothing here hunts, and nothing a player does is fed back into the plan.
+ *
+ *  - The eagles circle the thermals off the granite together, one a little below and behind the
+ *    other, then cross the valley in a row of long swoops (the sky-dance) and sit side by side.
+ *  - The hawk works low over the open ground and stops to hang motionless on the wind.
+ *  - The peregrine climbs high and dives through empty air for the speed of it.
+ *  - The ravens go about in a gang between seats, and roll over in the air for no reason.
+ */
+import * as THREE from 'three/webgpu'
+import type { Game } from '../../../core/Game'
+import { resolvedQualityProfile } from '../../../core/quality'
+import { faunaRange } from '../../../../shared/faunaParams'
+import { worldSeed } from '../../../../shared/params'
+import { nearestImage } from '../../../../shared/wrap'
+import { markStaticCurveTree } from '../../curve'
+import { dayNow } from '../../sky/dayCycle'
+import { freezeMatrix } from '../../staticMatrix'
+import { sierraBasinFrame } from '../../terrain/glacialBasinFrame'
+import { alpineRevision } from '../../terrain/settings'
+import { hasAlpineFaunaHabitat, hasGlacialBasin, usesGlacialBasinPasses } from '../../terrain/worldTraits'
+import { registerWildlifeSource } from '../../wildlifeRegistry'
+import type { CastFamily, CastMember } from '../cast'
+import { planFlight, type FlightPlan, type FlightSpec, type FlightWorld } from '../flight/plan'
+import { flightPose, newFlightPose, type FlightPose } from '../flight/pose'
+import { FaunaBatch } from '../worldFauna/batch'
+import { joint, materials, randomStream } from '../worldFauna/sculpt'
+import { multiLakeFaunaFrame } from '../worldFauna/species'
+import type { WorldFaunaContext } from '../worldFauna'
+import { goldenEagle } from './birds/goldenEagle'
+import { peregrine } from './birds/peregrine'
+import { raven } from './birds/raven'
+import { redTailedHawk } from './birds/redTailedHawk'
+import type { BirdBuilder, BirdModel, BirdPose } from './birds/types'
+
+/** Tallest Alpine canopy plus a margin: the clear air a bird keeps under it in cruise. */
+export const ALPINE_CANOPY = 38
+/** How far from the lake the birds range, metres. */
+export const ALPINE_SKY_RANGE = 460
+
+interface Kind {
+  name: string
+  build: BirdBuilder
+  spec: FlightSpec
+  /** Wingbeats a second. */
+  beat: number
+  /** Drawn a little larger than life so a bird reads at soaring height. */
+  scale: number
+  dihedral: number
+}
+
+const EAGLE: FlightSpec = { style: 'eagle', speed: 14, climb: 1.5, glide: 13, circle: 46 }
+const RAVEN: FlightSpec = { style: 'raven', speed: 11, climb: 1, glide: 8, circle: 24 }
+
+/** The cast, in plan order. A follower comes straight after the bird it flies beside. */
+export const ALPINE_SKY_CAST: readonly Kind[] = [
+  { name: 'Golden eagle', build: goldenEagle, spec: EAGLE, beat: 2.2, scale: 1.3, dihedral: .1 },
+  { name: 'Golden eagle mate', build: goldenEagle, spec: { ...EAGLE, follows: { side: 11, below: 4, behind: 2.6 } }, beat: 2.3, scale: 1.2, dihedral: .1 },
+  { name: 'Red-tailed hawk', build: redTailedHawk, spec: { style: 'hawk', speed: 12, climb: 1.3, glide: 10, circle: 30 }, beat: 3.2, scale: 1.3, dihedral: .06 },
+  { name: 'Peregrine', build: peregrine, spec: { style: 'falcon', speed: 17, climb: 1.8, glide: 9, circle: 34 }, beat: 4.6, scale: 1.35, dihedral: .02 },
+  { name: 'Raven', build: raven, spec: RAVEN, beat: 3.4, scale: 1.25, dihedral: .04 },
+  { name: 'Raven second', build: raven, spec: { ...RAVEN, follows: { side: 6, below: -2, behind: 1.7 } }, beat: 3.5, scale: 1.2, dihedral: .04 },
+  { name: 'Raven third', build: raven, spec: { ...RAVEN, follows: { side: -7, below: 1.5, behind: 3.1 } }, beat: 3.3, scale: 1.15, dihedral: .04 },
+]
+
+/** The plan for a world, for the family, tools and tests alike. */
+export function planAlpineSky(world: FlightWorld, home: { x: number; z: number }): FlightPlan {
+  return planFlight(world, { x: home.x, z: home.z, range: ALPINE_SKY_RANGE }, ALPINE_SKY_CAST.map(kind => kind.spec))
+}
+
+/** Turn where a bird is in its circuit into how its model holds itself. */
+export function birdPoseFrom(flight: FlightPose, seconds: number, beat: number, dihedral: number, seed: number, out: BirdPose): BirdPose {
+  const stroke = Math.sin((seconds + seed) * beat * Math.PI * 2)
+  out.spread = flight.spread
+  out.flex = flight.flex
+  out.tuck = flight.tuck
+  out.flap = stroke * flight.flapping
+  out.dihedral = dihedral * (1 - flight.flapping)
+  out.tail = flight.tail
+  // The tail steers a little against the bank, and drops to brake as the legs come down.
+  out.tailTwist = Math.max(-.5, Math.min(.5, -flight.roll * .35))
+  out.tailPitch = flight.legs * (1 - flight.perched) * .5
+  // On a perch it looks about, slowly and at its own times; in the air it looks where it is going.
+  const idle = flight.perched
+  out.headYaw = idle * (Math.sin(seconds * .31 + seed * 5) * .9 + Math.sin(seconds * .83 + seed * 11) * .35) + (1 - idle) * Math.max(-.5, Math.min(.5, flight.roll * .4))
+  out.headPitch = idle * Math.sin(seconds * .23 + seed * 3) * .2 - (1 - idle) * Math.max(-.6, Math.min(.6, flight.pitch * .7))
+  out.legs = flight.legs
+  out.grip = flight.perched
+  out.level = flight.level
+  out.stride = 0
+  out.beak = 0
+  return out
+}
+
+function newBirdPose(): BirdPose {
+  return { spread: 0, flex: 0, tuck: 0, flap: 0, dihedral: 0, tail: 0, tailTwist: 0, tailPitch: 0, headYaw: 0, headPitch: 0, legs: 1, grip: 1, level: 0, stride: 0, beak: 0 }
+}
+
+interface Bird {
+  root: THREE.Group
+  model: BirdModel
+  kind: Kind
+  flight: FlightPose
+  seed: number
+}
+
+export function createAlpineSky(ctx: WorldFaunaContext): CastMember & { plan: FlightPlan; birds: readonly Bird[] } {
+  const game: Game = ctx.game
+  const { scene, camera } = game
+  const mobile = resolvedQualityProfile() === 'mobile'
+  const seed = worldSeed.value
+  const size = ctx.data.size
+  const frame = usesGlacialBasinPasses(ctx.data) ? sierraBasinFrame(ctx.data) : multiLakeFaunaFrame(ctx.data, ctx.sampler)
+  const home = frame.lake.centre
+  const plan = planAlpineSky({
+    seed, canopy: ALPINE_CANOPY,
+    ground: (x, z) => ctx.sampler.heightAt(x, z),
+    water: ctx.liquidHeightAt,
+    clear: ctx.clear,
+    bare: ctx.bare,
+    grassy: ctx.grassy,
+  }, home)
+
+  const group = joint(scene, 'Alpine sky')
+  freezeMatrix(group)
+  const palette = materials(mobile)
+  const batch = new FaunaBatch()
+  const birds: Bird[] = ALPINE_SKY_CAST.map((kind, i) => {
+    const root = joint(group, kind.name)
+    root.rotation.order = 'YZX'
+    root.scale.setScalar(kind.scale)
+    const model = kind.build({ mobile, palette, batch, random: randomStream(seed ^ (0x5c1 + i * 977)) }, root)
+    model.pose(newBirdPose(), 0) // sitting: the shade under it is cut to this shape
+    return { root, model, kind, flight: newFlightPose(), seed: ((seed ^ (i * 2654435761)) >>> 0) % 997 / 997 }
+  })
+  // Birds are in the open sky: no shadow pass for them on any profile. One that sits has its shade on the rock.
+  batch.build(group, palette.fur, palette.polished, false, (x, z) => ctx.sampler.heightAt(x, z))
+  markStaticCurveTree(group)
+
+  const warmMeshes = function* (): Iterable<THREE.Mesh> { yield* batch.warmMeshes(camera) }
+  const warmUp = { precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes, dispose() {} }
+  const warming = typeof game.add === 'function'
+  if (warming) game.add(warmUp, 'Sky life warm-up')
+
+  // One registry id per species, so a pair or a flock shares a Field guide page (#885) and a
+  // later family's eagle cannot collide with this one: 'Raven third' is 'alpine-raven'.
+  const speciesId = (name: string) =>
+    'alpine-' + name.replace(/ (mate|second|third)$/, '').toLowerCase().replace(/[^a-z]+/g, '-')
+  const unregisterWildlife = registerWildlifeSource(visit => {
+    if (!group.visible) return
+    for (const bird of birds) {
+      visit(bird.root.position.x + group.position.x, bird.root.position.y, bird.root.position.z + group.position.z,
+        bird.model.span * bird.kind.scale * .5, undefined, speciesId(bird.kind.name), bird.kind.name, true)
+    }
+  })
+
+  const pose = newBirdPose()
+  const eye = new THREE.Vector3()
+  let shown = Number.NaN, last = 0, disposed = false
+
+  function update(seconds: number): void {
+    if (disposed) return
+    camera.getWorldPosition(eye)
+    if (!Number.isFinite(eye.x + eye.y + eye.z)) return
+    const initialized = Number.isFinite(shown)
+    const rawDt = seconds - last
+    // Paused, or an Ultra Shot redrawing a still frame: nothing moves (#796).
+    const frozen = initialized && (Boolean(game.isPaused) || !(rawDt > 0))
+    const dt = frozen ? 0 : rawDt
+    if (!frozen) {
+      last = seconds
+      const room = dayNow()
+      if (!initialized || !(Math.abs(room - shown) < 20) || !(dt > 0 && dt < .6)) shown = room
+      else shown += dt * (1 + Math.max(-.5, Math.min(.5, (room - shown - dt) * .5)))
+    }
+    const reach = faunaRange.value
+    group.visible = reach > 0
+    if (!group.visible) return
+    // The world wraps: draw the birds in the copy of it nearest the eye.
+    if (size > 0 && Number.isFinite(size)) {
+      const ox = nearestImage(home.x, eye.x, size) - home.x, oz = nearestImage(home.z, eye.z, size) - home.z
+      if (ox !== group.position.x || oz !== group.position.z) {
+        group.position.set(ox, 0, oz)
+        group.updateMatrix()
+        group.updateMatrixWorld(true)
+      }
+    }
+    const far = 1400 * reach
+    for (let i = 0; i < birds.length; i++) {
+      const bird = birds[i]
+      const f = flightPose(plan.paths[i], shown, bird.flight)
+      const d = Math.hypot(f.x + group.position.x - eye.x, f.y - eye.y, f.z + group.position.z - eye.z)
+      bird.root.visible = d < far
+      if (!bird.root.visible) continue
+      bird.root.position.set(f.x, f.y, f.z)
+      bird.root.rotation.set(f.roll, f.yaw, f.pitch * f.level)
+      // Sitting, the feet are on the perch point; flying, the body is on the path.
+      if (f.perched > 0) bird.root.position.y -= bird.model.perch.y * bird.kind.scale * f.perched
+      bird.root.userData.level = d < 16 ? 0 : d < 110 ? 1 : 2
+      bird.model.pose(birdPoseFrom(f, shown, bird.kind.beat, bird.kind.dihedral, bird.seed, pose), shown)
+    }
+    batch.sync()
+  }
+
+  function dispose(): void {
+    if (disposed) return
+    disposed = true
+    unregisterWildlife()
+    if (warming) game.remove(warmUp)
+    batch.dispose()
+    palette.dispose()
+    group.removeFromParent()
+  }
+
+  update(0)
+  return { update, dispose, plan, birds }
+}
+
+/** The Alpine sky lives wherever the Alpine valley animals do. */
+export const ALPINE_SKY_FAMILY: CastFamily = {
+  id: 'alpine-sky',
+  matches: data => hasAlpineFaunaHabitat(data) || (hasGlacialBasin(data) && alpineRevision(data.settings) >= 2),
+  create: createAlpineSky,
+}
