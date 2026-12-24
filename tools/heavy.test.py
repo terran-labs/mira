@@ -553,7 +553,9 @@ class PhaseTests(HeavyCase):
         self.env['MIRA_HEAVY_IDLE_S'] = '2'
         go = self.root / 'go'
         # The work is in a grandchild with a group of its own, as a capture's browser is.
-        burn = 'while True: pass'
+        # It ends with its parent: stopping the job does not reach another group, and one of these stayed behind,
+        # a whole core each, after every full test run on Nexus.
+        burn = 'import os; parent = os.getppid()\nwhile os.getppid() == parent: pass'
         self.run_job(f"import subprocess,sys,time; from pathlib import Path\nwhile not Path({str(go)!r}).exists(): time.sleep(.3)\nsubprocess.Popen([sys.executable,'-c',{burn!r}],start_new_session=True).wait(timeout={LONG})")
         self.until('the job marked idle', lambda: list(self.slots.glob('slot-*.idle')))
         go.touch()
