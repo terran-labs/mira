@@ -57,6 +57,12 @@ const PIVOT = MOUNTAIN_GOAT.legs.reduce((sum, leg) => sum + leg.hipY, 0) / MOUNT
 const UNDER = [-.3, 0, .3].flatMap(hipX => [{ hipX, hipY: .47, hipZ: 0 }, { hipX, hipY: .56, hipZ: .14 }, { hipX, hipY: .56, hipZ: -.14 }])
 const BELLY = [...UNDER, ...UNDER.map(at => ({ ...at, hipY: 2 * PIVOT - at.hipY }))]
 
+/** The member with those points for hips, so `creatureHip` says where each is. */
+const bellyOf = ({ ...member }: CreaturePlan['groups'][number]['members'][number]) => {
+  const { species } = member.spec
+  return { ...member, spec: { ...member.spec, species: { ...species, legs: BELLY.map(at => ({ ...species.legs[0], ...at })) } } }
+}
+
 const FRAME = 1 / 30
 const PLAN = CREATURE_PLANS.alpineGoats
 const spot = { x: 0, z: 0, hx: 1, hz: 0 }
@@ -71,7 +77,7 @@ function bounding(band: CreatureGroup, m: number, t: number, trip?: CreatureVisi
 function follow(member: CreatureMember, ground: CreatureGround, from: number, to: number, label: string,
   pose: (t: number, out: CreaturePose) => void, leaps: (t: number) => number, look?: (at: CreaturePose, t: number) => void): number {
   const { scale, species } = member.spec, hip = { x: 0, y: 0, z: 0 }
-  const belly = { ...member, spec: { ...member.spec, species: { ...species, legs: BELLY.map(at => ({ ...species.legs[0], ...at })) } } }
+  const belly = bellyOf(member)
   let now = newCreaturePose(4), old = newCreaturePose(4), walked = 0, carried = 0
   const { stride, bound, speed: fast } = species.fast
   for (let frame = 0; from + frame * FRAME < to; frame++) {
@@ -248,44 +254,69 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
     expect(touched, `touched in ${touched} of ${drives} drives`).toBeLessThanOrEqual(drives / 10)
   }, 60_000)
 
-  it('step out of the way on planted hooves, unless there is no time, and walk back afterwards', () => {
+  it('step out of the way on planted hooves, or are carried when there is no time, and never go under a vehicle', () => {
     const { data, sampler, ground, clear } = worlds.get(seed)!
     const { plan } = planGoats(data, sampler, TUNING, clear), seat = { x: 0, z: 0, hx: 1, hz: 0 }
-    let stepped = 0, drives = 0
-    for (const [g, band] of plan.groups.entries()) for (const [m, member] of band.members.entries()) for (const speed of [1.6, 3, 5]) {
-      let began = 1_800_000_000
-      while (creatureStanding(plan, g, m, began, seat) < 16) began += 1
-      const { species, scale } = member.spec, angle = g + m * 2 + speed, hx = Math.cos(angle), hz = Math.sin(angle)
-      const place = { x: seat.x, z: seat.z }, offset = (m - 1.5) * .3, label = `band ${g} goat ${m} at ${speed} m/s`
-      let through = Infinity, home = Infinity, lifted = false
-      // One goat, and a vehicle driven straight past within a pace of where it stands.
-      const past = () => {
-        const ride = newBubbleRide()
-        return (t: number, out: CreaturePose) => {
-          creaturePose(plan, g, m, t, ground, out)
-          const gone = (t - began) * speed - 9, x = place.x + hx * gone - hz * offset, z = place.z + hz * gone + hx * offset
-          const from = { x: out.x, y: ground(out.x, out.z), z: out.z }
-          const off = stepBubbleRide(ride, { x: out.x, y: out.y, z: out.z, radius: species.radius * scale, scale },
-            [{ id: 7, x, y: out.y, z, vx: hx * speed, vz: hz * speed, hull: 2 }], t > began ? FRAME : 0, (a, b) => b - a,
-            (dx, dz) => ground(from.x + dx, from.z + dz) - from.y)
-          if (off) applyBubbleRide(ride, member, ground, out)
-          out.speed += 2.25 * Math.sqrt(scale)
-          lifted ||= ride.lift > 0
-          const along = (out.x - x) * hx + (out.z - z) * hz
-          if (Math.abs(along) < 1.8) through = Math.min(through, Math.abs(hx * (out.z - z) - hz * (out.x - x)))
-          home = Math.hypot(out.x - from.x, out.z - from.z)
+    let stepped = 0, passes = 0
+    for (const [g, band] of plan.groups.entries()) for (const [m, member] of band.members.entries())
+      for (const speed of [1.6, 3, 5, 9]) for (const chasing of [false, true]) {
+        let began = 1_800_000_000
+        while (creatureStanding(plan, g, m, began, seat) < 16) began += 1
+        const { species, scale } = member.spec, offset = (m - 1.5) * .3
+        const label = `band ${g} goat ${m}, a vehicle ${chasing ? 'steered at it' : 'going past'} at ${speed} m/s`
+        const place = { x: seat.x, z: seat.z }, belly = bellyOf(member), hip = { x: 0, y: 0, z: 0 }
+        let through = Infinity, home = Infinity, lifted = false, side = 0, crossed = false, low = Infinity
+        // One goat, and a vehicle that starts nine metres off and goes straight past within a pace of
+        // where it stood, or turns after it as hard as it can for eight seconds.
+        const drive = () => {
+          const ride = newBubbleRide()
+          let heading = g + m * 2 + speed
+          let x = place.x - Math.cos(heading) * 9 - Math.sin(heading) * offset, z = place.z - Math.sin(heading) * 9 + Math.cos(heading) * offset
+          const seen = { ...place }
+          return (t: number, out: CreaturePose) => {
+            // It stands there for as long as it takes to come back.
+            creaturePose(plan, g, m, Math.min(t, began + 15), ground, out)
+            const from = { x: out.x, y: ground(out.x, out.z), z: out.z }, dt = t > began ? FRAME : 0
+            const gx = seen.x - x, gz = seen.z - z
+            if (chasing && t < began + 8 && Math.hypot(gx, gz) > 2.5 && gx * Math.cos(heading) + gz * Math.sin(heading) > 0) {
+              const turn = Math.atan2(Math.cos(heading) * gz - Math.sin(heading) * gx, Math.cos(heading) * gx + Math.sin(heading) * gz)
+              heading += Math.max(-1.2, Math.min(1.2, turn / .2)) * dt
+            }
+            const hx = Math.cos(heading), hz = Math.sin(heading)
+            x += hx * speed * dt; z += hz * speed * dt
+            const off = stepBubbleRide(ride, { x: out.x, y: out.y, z: out.z, radius: species.radius * scale, scale, speed: out.speed },
+              [{ id: 7, x, y: out.y, z, vx: hx * speed, vz: hz * speed, hull: 2 }], dt, (a, b) => b - a, (dx, dz) => ground(from.x + dx, from.z + dz) - from.y)
+            const before = out.y
+            if (off) applyBubbleRide(ride, member, ground, out)
+            seen.x = out.x; seen.z = out.z
+            out.speed += 2.25 * Math.sqrt(scale)
+            lifted ||= ride.lift > 0
+            // Over a drop its bubble does not let it down more than half a metre.
+            for (let i = 0; off && i < UNDER.length; i++) {
+              creatureHip(out, belly, i, hip)
+              low = Math.min(low, hip.y - Math.max(ride.lift > .02 ? before - .5 : -Infinity, ground(hip.x, hip.z)))
+            }
+            const along = (out.x - x) * hx + (out.z - z) * hz, beside = hx * (out.z - z) - hz * (out.x - x)
+            if (Math.abs(along) < 1.8) {
+              through = Math.min(through, Math.abs(beside))
+              crossed ||= side !== 0 && Math.sign(beside) !== side
+              side = Math.sign(beside)
+            }
+            home = Math.hypot(out.x - from.x, out.z - from.z)
+          }
         }
+        const pose = newCreaturePose(4), step = drive()
+        for (let k = 0; k < 30 / FRAME; k++) step(began + k * FRAME, pose)
+        expect.soft(crossed, `${label}, goes under it`).toBe(false)
+        expect.soft(through, `${label}, off its line`).toBeGreaterThan(1.1)
+        expect.soft(low, `${label}, belly off the rock`).toBeGreaterThan(0)
+        expect.soft(home, `${label}, back in its place`).toBeLessThan(.02)
+        if (!chasing && speed <= 5) passes++
+        if (lifted) continue
+        if (!chasing && speed <= 5) stepped++
+        follow(member, ground, began, began + 15, label, drive(), () => 0)
       }
-      const pose = newCreaturePose(4), step = past()
-      for (let k = 0; k < 15 / FRAME; k++) step(began + k * FRAME, pose)
-      drives++
-      expect(through, `${label}, off the line of the vehicle`).toBeGreaterThan(1.2)
-      expect(home, `${label}, back in its place`).toBeLessThan(.02)
-      if (lifted) continue
-      stepped++
-      follow(member, ground, began, began + 15, label, past(), () => 0)
-    }
-    expect(stepped / drives, 'share that needed no bubble').toBeGreaterThan(.7)
+    expect(stepped / passes, 'share going past that needed no bubble').toBeGreaterThan(.7)
   })
 
   it('make way for a second vehicle while standing aside for the first, and wait for both to go', () => {

@@ -28,7 +28,8 @@ export const newBubbleRide = (): BubbleRide => ({
   hooves: Array.from({ length: 4 }, () => ({ x: 0, z: 0, fromX: 0, fromZ: 0, step: 1 })),
 })
 
-export interface Rider { x: number; y: number; z: number; radius: number; scale: number }
+/** The goat where its own round or trip has it, and how fast it is walking there. */
+export interface Rider { x: number; y: number; z: number; radius: number; scale: number; speed: number }
 export interface Rammer { id: number; x: number; y: number; z: number; vx: number; vz: number; hull: number }
 
 /** Seconds before the vehicle arrives that the goat begins to step aside, and the furthest off it can be, metres. */
@@ -61,7 +62,8 @@ export function stepBubbleRide(ride: BubbleRide, goat: Rider, vehicles: readonly
   const { hooves } = ride
   const off = () => ride.lift > 0 || ride.x !== 0 || ride.z !== 0 || hooves.some(hoof => hoof.x !== 0 || hoof.z !== 0)
   if (!(dt > 0) || !Number.isFinite(goat.x + goat.y + goat.z + goat.radius)) return off()
-  const pace = PACE * Math.sqrt(goat.scale)
+  // What it is walking already comes off what its legs can add.
+  const full = PACE * Math.sqrt(goat.scale), pace = Math.max(.5 * full, full - goat.speed)
   let soonest = Infinity, tx = 0, tz = 0, going = 0, moving = false, late = false, wait = false
   for (const v of vehicles) {
     if (!Number.isFinite(v.x + v.y + v.z + v.vx + v.vz + v.hull) || Math.abs(v.y - goat.y) > 2.5) continue
@@ -84,8 +86,11 @@ export function stepBubbleRide(ride: BubbleRide, goat: Rider, vehicles: readonly
     soonest = time
     const to = (s: number) => { const push = s * wide - beside; return { x: ride.x - hz * push, z: ride.z + hx * push, push: Math.abs(push) } }
     const poor = (s: number) => { const at = to(s); return Math.abs(rise(at.x, at.z)) > STEEP || Math.hypot(at.x, at.z) > STRAY }
-    let side = mine && Math.abs(beside) < .4 * wide ? ride.side : beside < 0 ? -1 : 1
-    if (poor(side) && !poor(-side)) side = -side
+    // It keeps the side it is on, unless it has only just started that way or has time to walk across:
+    // never under the vehicle's nose.
+    const near = beside < 0 ? -1 : 1, across = Math.abs(beside) < .15 * wide || to(-near).push <= pace * time
+    let side = across && mine ? ride.side : near
+    if (across && poor(side) && !poor(-side)) side = -side
     const at = to(side)
     tx = at.x; tz = at.z; moving = !stopped
     late = moving && (at.push > .15 + 1.1 * pace * time || Math.abs(rise(tx, tz)) > .2 + SLOPE * Math.hypot(tx, tz))
@@ -110,11 +115,11 @@ export function stepBubbleRide(ride: BubbleRide, goat: Rider, vehicles: readonly
 /** Keep the hooves under the body: a planted one stays exactly where it is until its turn to step. */
 function walkHooves(ride: BubbleRide, vx: number, vz: number, scale: number, dt: number): void {
   const { hooves } = ride, time = STEP * Math.sqrt(scale)
-  if (ride.lift > .02) {
-    // Off the ground they hang under it.
+  if (ride.carried || ride.lift > .02) {
+    // Off the ground they hang under it, trailing a little.
     for (const hoof of hooves) {
-      const k = Math.min(1, dt * 14)
-      hoof.x += (ride.x - hoof.x) * k; hoof.z += (ride.z - hoof.z) * k; hoof.step = 1
+      const dx = hoof.x - ride.x, dz = hoof.z - ride.z, k = Math.min(Math.max(0, 1 - dt * 14), .12 * scale / Math.max(1e-6, Math.hypot(dx, dz)))
+      hoof.x = ride.x + dx * k; hoof.z = ride.z + dz * k; hoof.step = 1
     }
     return
   }

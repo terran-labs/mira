@@ -1056,7 +1056,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       let dodging = false
       if (of.sidesteps && faunaShield.value > 0) {
         const ride = deer.ride ??= newBubbleRide(), was = ride.lift > .01, { species, scale } = member.spec
-        dodging = stepBubbleRide(ride,{ x: pose.x, y: pose.y, z: pose.z, radius: species.radius*scale, scale },
+        dodging = stepBubbleRide(ride,{ x: pose.x, y: pose.y, z: pose.z, radius: species.radius*scale, scale, speed: pose.speed },
           rammers,paused || frozen ? 0 : dt,dxW,(dx,dz) => land(pose.x+dx,pose.z+dz)-land(pose.x,pose.z))
         if (was && ride.lift <= .01) deer.landed = simTime
         if (dodging) applyBubbleRide(ride,member,land,pose)
