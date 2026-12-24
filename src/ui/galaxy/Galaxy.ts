@@ -3086,6 +3086,9 @@ export class Galaxy {
       if (LOBBY_QUALITY_PARAM_IDS.includes(id)) this.syncQuality()
       const group = params.get(id)?.def.lobbyGroup
       if (group && group !== 'Opening' && group !== 'Lobby music') this.wake = 2
+      // A ring setting moves how low the worlds reach over a lap: read the lap again, so a card
+      // that is open rests against the rings as they now are (#1073).
+      if (group === 'Orbits') this.sceneBottomKey = ''
     })
     this.abort.signal.addEventListener('abort', unsubscribe, { once: true })
     if (import.meta.env.DEV) {
