@@ -23,11 +23,11 @@ export const RIVER_MARGIN = 0.85
 // bank and a cut one a narrow bank. The shader and the planting (groundcover.ts) both use it.
 export const riverBankWidth = defineParam<number>({
   id: 'water.bankWidth', label: 'River bank: metres from water to full turf on level ground', group: 'Water', scope: 'client',
-  default: 5, min: 0.5, max: 6, step: 0.1,
+  default: 5.5, min: 0.5, max: 7, step: 0.1,
 })
 export const riverBankRise = defineParam<number>({
   id: 'water.bankRise', label: 'River bank: metres above the water to full turf on a steep bank', group: 'Water', scope: 'client',
-  default: 1.6, min: 0.2, max: 4, step: 0.1,
+  default: 2, min: 0.2, max: 4, step: 0.1,
 })
 export const riverBankWet = defineParam<number>({
   id: 'water.bankWet', label: 'River bank: metres above the water that stay damp', group: 'Water', scope: 'client',
@@ -38,20 +38,20 @@ export const riverBankStones = defineParam<number>({
   default: 0.85, min: 0.1, max: 1.3, step: 0.05,
 })
 /** No bank reaches further than this from the water, metres. */
-export const BANK_REACH = 6
+export const BANK_REACH = 10
 /** The two that decide what grows: a change replants. */
 export const bankSetting = (): number => riverBankWidth.value * 100 + riverBankRise.value
-/** Where along the bank half the ground is turf, and how quickly it closes either side of that. */
-const TURF_HALF = 0.62, TURF_PACE = 2.2
+/** Where along the bank half the ground is turf. */
+const TURF_HALF = 0.7
 /** Past here, noise and all, the bank is over. */
-const BANK_END = 1.45
+const BANK_END = 1.6
 
 /** Where `out` metres outside the water's edge and `rise` metres above it lie on the bank. */
 export const bankAt = (out: number, rise: number): number =>
   Math.max(0, out) / (riverBankWidth.value * 0.9) + Math.max(0, rise) / riverBankRise.value
 /** The share of full grass standing there: 0 on the stones, 1 in the turf. */
 export function bankGrass(at: number): number {
-  const t = Math.max(0, Math.min(1, (at - TURF_HALF) * 1.45 + 0.5))
+  const t = Math.max(0, Math.min(1, at - TURF_HALF + 0.5))
   return t * t * (3 - 2 * t)
 }
 
@@ -69,6 +69,7 @@ export function setRiverBed(scene: Scene, reaches: readonly Reach[], size: numbe
 /** The average stone, for ground too far away to draw them one by one. */
 const FAR_STONE = [0.195, 0.182, 0.158] as const
 const ALPINE_LOOK = 2
+const lumaOf = (r: number, g: number, b: number): number => r * 0.2126 + g * 0.7152 + b * 0.0722
 
 export class RiverBed {
   readonly rows = Array.from({ length: N * N + 1 }, () => new Vector4())
@@ -85,7 +86,7 @@ export class RiverBed {
     private readonly pools: readonly Pool[] = []) {
     const { rockDark, rockLight, groundDark, groundLight, shore } = paletteFor(look)
     const rock = new Color(rockDark).lerp(new Color(rockLight), 0.5)
-    const luma = Math.max(0.01, rock.r * 0.2126 + rock.g * 0.7152 + rock.b * 0.0722)
+    const luma = Math.max(0.01, lumaOf(rock.r, rock.g, rock.b))
     if (look === ALPINE_LOOK) this.tint.lerp(new Vector3(rock.r, rock.g, rock.b).divideScalar(luma), 0.45)
     else {
       // Elsewhere the stones are the world's own, as light or dark as it is: granite made a black line
@@ -94,10 +95,14 @@ export class RiverBed {
       this.tint.set(rock.r / FAR_STONE[0], rock.g / FAR_STONE[1], rock.b / FAR_STONE[2]).multiplyScalar(0.9).clampScalar(0.15, 2.4)
       this.gentle = 1
     }
-    // The world's own rock and shore, ground fine and damp; warm soil unless its shore is ice.
-    const earth = new Color(rockDark).lerp(new Color(shore), 0.45).multiplyScalar(0.55)
-    const warm = earth.r > earth.b
-    this.earth.set(earth.r * (warm ? 1.12 : 1), earth.g, earth.b * (warm ? 0.8 : 1)).divide(this.tint)
+    // Soil of the world's own rock and shore. Its brightness lies between the stones' and the ground's:
+    // darker than both, it drew a new dark line along the Swamp's banks.
+    const earth = new Color(rockDark).lerp(new Color(shore), 0.45)
+    if (earth.r > earth.b) { earth.r *= 1.06; earth.b *= 0.78 }
+    const stone = lumaOf(FAR_STONE[0] * this.tint.x, FAR_STONE[1] * this.tint.y, FAR_STONE[2] * this.tint.z)
+    const ground = new Color(groundDark).lerp(new Color(groundLight), 0.5)
+    earth.multiplyScalar(0.8 * Math.sqrt(stone * lumaOf(ground.r, ground.g, ground.b)) / Math.max(0.01, lumaOf(earth.r, earth.g, earth.b)))
+    this.earth.set(earth.r, earth.g, earth.b).divide(this.tint)
   }
 
   update(x: number, z: number): void {
@@ -108,7 +113,7 @@ export class RiverBed {
     const ox = (cx - MID) * CELL, oz = (cz - MID) * CELL
     this.rows[0].set(ox, oz, 0, this.gentle)
     this.nearest.fill(Infinity)
-    for (let k = 1; k < this.rows.length; k++) this.rows[k].set(-12, 0, 0, 0)
+    for (let k = 1; k < this.rows.length; k++) this.rows[k].set(-16, 0, 0, 0)
     for (const { width, points, halves } of this.reaches) {
       const half = width / 2
       for (let i = 1; i < points.length; i++) {
@@ -124,7 +129,7 @@ export class RiverBed {
         const left0 = Math.max(planned, halves?.[i - 1].left ?? half), left1 = Math.max(planned, halves?.[i].left ?? half)
         const right0 = Math.max(planned, halves?.[i - 1].right ?? half), right1 = Math.max(planned, halves?.[i].right ?? half)
         // Far enough that every post round a spot on the bank knows the water's level.
-        const reach = Math.max(left0, left1, right0, right1) + CELL * 3
+        const reach = Math.max(left0, left1, right0, right1) + CELL * 4
         const ax = a.x + Math.round((cx * CELL - a.x) / this.size) * this.size - ox
         const az = a.z + Math.round((cz * CELL - a.z) / this.size) * this.size - oz
         const from = Math.max(0, Math.ceil((ax + Math.min(0, dx) - reach) / CELL))
@@ -157,7 +162,7 @@ export class RiverBed {
     // negative last number: the shader finds the distance from the slope.
     for (const { x, z, radius, surface } of this.pools) {
       const px = x + Math.round((cx * CELL - x) / this.size) * this.size - ox, pz = z + Math.round((cz * CELL - z) / this.size) * this.size - oz
-      const reach = radius + CELL * 3
+      const reach = radius + CELL * 4
       const from = Math.max(0, Math.ceil((px - reach) / CELL)), to = Math.min(N - 1, Math.floor((px + reach) / CELL))
       const lo = Math.max(0, Math.ceil((pz - reach) / CELL)), hi = Math.min(N - 1, Math.floor((pz + reach) / CELL))
       for (let j = lo; j <= hi; j++) for (let k = from; k <= to; k++) {
@@ -223,7 +228,7 @@ const stoneAt: Node = Fn(([q, cell, fill]: Node[]) => {
   const e: Node = vec2(long, wide).div(radius).toVar()
   e.addAssign(sin(e.yx.mul(2.4).add(h.w.mul(21))).mul(0.12))
   // Where stones thin out they shrink away one by one; none is cut in half.
-  const rim = float(1).sub(e.dot(e)).sub(fract(h.x.mul(31.7).add(h.y.mul(17.3))).sub(fill).max(0).mul(40).min(9))
+  const rim = float(1).sub(e.dot(e)).sub(fract(h.x.mul(31.7).add(h.y.mul(17.3))).sub(fill).add(0.03).max(0).mul(40).min(9))
   return vec4(rim, e.x.mul(c).sub(e.y.mul(s)), e.x.mul(s).add(e.y.mul(c)), fract(h.x.add(h.w.mul(3.7))))
 }, { q: 'vec2', cell: 'vec2', fill: 'float', return: 'vec4' } as never)
 
@@ -349,9 +354,9 @@ function gravelTexture(): DataTexture {
 /** Where a pixel lies on the bank, before noise, and how damp it is. */
 interface Bank { at: Node; rise: Node; out: Node }
 
-/** How much of the ground is turf: closed above, in tufts and tongues lower down, none by the water. */
+/** How much of the ground is turf: closed above, thin and in tufts lower down, none by the water. */
 const turfAt = (at: Node, broad: Node, fine: Node): Node =>
-  smoothstep(-0.3, 0.3, at.sub(TURF_HALF).mul(TURF_PACE).add(broad.mul(0.6)).add(fine.mul(0.3)))
+  smoothstep(-0.6, 0.6, at.sub(TURF_HALF).mul(1.5).add(broad.mul(0.55)).add(fine.mul(0.28)))
 /** 0 on wet ground, 1 on dry: it dries out gradually with height, and unevenly. */
 const dryAt = (bank: Bank, noise: Node): Node =>
   smoothstep(-0.04, noise.mul(0.5).add(1).mul(bankShape.z), max(bank.rise, bank.out.mul(0.12)))
@@ -366,9 +371,11 @@ function shadeLeanBed(p: Node, out: Node, view: BedView, bed: Node, depth: Node,
   const drift = sin(p.x.mul(0.83).add(sin(p.z.mul(0.61)).mul(1.7))).mul(sin(p.z.mul(0.71).add(sin(p.x.mul(0.47)).mul(1.9)))).mul(0.5).toVar()
   const at = bank.at.add(drift.mul(0.22)).toVar()
   const near = gravel(uvAt, lod).toVar()
-  // The bank climbs out of the gravel: the sand between goes first, the tallest stones last.
-  const sink = smoothstep(0, bankShape.w, at).mul(1.2).sub(0.2).toVar()
-  const share = smoothstep(sink, sink.add(0.16), near.a).toVar()
+  // Up the bank earth covers the gravel: the sand first, the tallest stones last, sooner in one spot than
+  // the next. Stones just under it still show through.
+  const sink = at.add(patches.mul(0.45).mul(smoothstep(0, 0.3, at))).div(bankShape.w).mul(1.1).sub(0.2).toVar()
+  const share = smoothstep(sink, sink.add(0.22), near.a).toVar()
+  const shown = max(share, smoothstep(bankShape.w.mul(0.2), bankShape.w, at).oneMinus().mul(0.45)).toVar()
   const current = bed.z.mul(smoothstep(-0.3, 0.6, depth).mul(0.5).add(0.5)).add(drift.mul(0.3)).clamp(0, 1)
   const sunny = smoothstep(0.02, 0.3, view.sun.y).mul(view.daylight).toVar()
   const lit = float(1).toVar()
@@ -377,12 +384,13 @@ function shadeLeanBed(p: Node, out: Node, view: BedView, bed: Node, depth: Node,
     lit.assign(near.a.sub(gravel(uvAt.add(view.sun.xz.mul(0.0045)), lod).a).mul(sunny).mul(0.9).add(1).clamp(0.55, 1.45))
   })
   // Finer sediment settles over the stones where the water slows and thins, and earth above it.
-  const silt = mix(vec3(0.17, 0.147, 0.113), earthTint, smoothstep(0.02, 0.4, at))
-  const colour = mix(silt, near.rgb.mul(lit), share.mul(smoothstep(0.02, 0.45, current).mul(0.7).add(0.3).max(smoothstep(0, 0.3, at))))
+  const up = smoothstep(0.02, 0.4, at).toVar()
+  const silt = mix(vec3(0.17, 0.147, 0.113), earthTint.mul(near.a.mul(0.5).add(0.86)), up).toVar()
+  const colour = mix(silt, near.rgb.mul(lit), shown.mul(max(smoothstep(0.02, 0.45, current).mul(0.7).add(0.3).mul(up.oneMinus()), up.mul(0.75))))
     .mul(patches.mul(0.16).add(drift.mul(0.14)).add(1.14)).toVar()
   const dry = dryAt(bank, patches)
   const grey = vec3(colour.dot(vec3(0.2126, 0.7152, 0.0722)))
-  colour.assign(mix(colour.mul(0.7), mix(grey, colour, 0.7).mul(1.1), dry).mul(rockTint))
+  colour.assign(mix(colour.mul(0.7), mix(grey, colour, 0.85).mul(1.08), dry).mul(rockTint))
   If(depth.greaterThan(0.02), () => {
     const film = smoothstep(0.08, 0.7, depth).mul(drift.mul(0.4).add(0.6))
     colour.mulAssign(mix(vec3(1), vec3(0.93, 0.86, 0.68), film))
@@ -444,7 +452,7 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
     // Off Alpine, none lies on the hillside beside a fall.
     const slide = smoothstep(0, 1.5, bed.x).oneMinus().mul(origin.w.mul(0.12)).toVar()
     const weight = smoothstep(slide.add(0.5), slide.add(0.78), view.normal.y).mul(smoothstep(reach * 0.86, reach, view.distance).oneMinus())
-      .mul(smoothstep(BANK_END - 0.1, BANK_END, at).oneMinus()).mul(smoothstep(5.4, 6, outside).oneMinus()).mul(view.paved.mul(smoothstep(0.1, 0.25, at)).oneMinus())
+      .mul(smoothstep(BANK_END - 0.25, BANK_END, at).oneMinus()).mul(smoothstep(BANK_REACH - 2, BANK_REACH, outside).oneMinus()).mul(view.paved.mul(smoothstep(0.1, 0.25, at)).oneMinus())
       // Down in a pool the pool's own bed shows.
       .mul(smoothstep(0.2, 0.9, nominal).mul(still).oneMinus()).toVar()
     If(weight.greaterThan(0.001), () => {
@@ -478,7 +486,7 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
       const laid = p.xz.add(view.normal.xz.mul(depth.clamp(-1, 2).div(view.normal.y.add(1)))).toVar()
       const mottle = patches.mul(0.22).add(drift.mul(0.12)).add(0.92).toVar()
       // Up the bank each size thins out over the earth and the first grass.
-      const share = float(0).toVar()
+      const share = float(0).toVar(), dust = smoothstep(0.1, 0.8, along).mul(0.35).toVar()
       const layer = (size: number, shift: number, bedFill: Node, relief: number, last: number): void => {
         const fill = bedFill.mul(smoothstep(0.02, bankShape.w.mul(last), along).oneMinus()).toVar()
         const blur = view.pixel.div(size).toVar()
@@ -490,7 +498,7 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
           const facing = view.normal.add(vec3(lean.x, 0, lean.y)).normalize()
           const lit = mix(float(1), facing.dot(light).max(0).div(flat), sunny).clamp(0.3, 1.5)
           // A little less sky reaches the foot of a stone, and its shadow lies on one side only.
-          const face = stoneColour(s.w).mul(speck.mul(0.2).add(1)).mul(lit).mul(smoothstep(-0.1, 0.35, s.x).mul(0.22).add(0.78))
+          const face = mix(stoneColour(s.w), earthTint, dust).mul(speck.mul(0.2).add(1)).mul(lit).mul(smoothstep(-0.1, 0.35, s.x).mul(0.22).add(0.78))
           const away = s.yz.div(s.yz.dot(s.yz).max(0.01).sqrt()).dot(bent).mul(-1.5).clamp(0, 1).mul(sunny)
           const under = colour.mul(float(1).sub(smoothstep(0, 0.9, s.x.negate()).oneMinus().mul(away.mul(0.45).add(0.16))))
           const covers = smoothstep(0, blur.mul(3).add(0.07), s.x).toVar()
@@ -507,7 +515,7 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
       const dry = dryAt({ at, rise, out: outside }, patches)
       const film = smoothstep(0.08, 0.7, depth).mul(drift.mul(0.4).add(0.6))
       const grey = vec3(colour.dot(vec3(0.2126, 0.7152, 0.0722))).toVar()
-      colour.assign(mix(colour.mul(0.7), mix(grey, colour, 0.7).mul(1.1), dry))
+      colour.assign(mix(colour.mul(0.7), mix(grey, colour, 0.85).mul(1.08), dry))
       colour.mulAssign(mix(vec3(1), vec3(0.93, 0.86, 0.68), film))
       colour.mulAssign(rockTint)
       // Water that draws no refracted bed cannot light it (surface.ts bedLight): every phone, and
