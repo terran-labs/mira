@@ -69,7 +69,7 @@ import { applySubmerge } from './score/ScoreSynth'
 import { WeatherWind } from './weatherWind'
 import { LandmarkVoice } from './landmarkVoice'
 import { BaseHumVoice } from './BaseHum'
-import { newBaseHumSample } from '../world/architecture/baseHum'
+import { newBaseHumSample, type BaseHumSample } from '../world/architecture/baseHum'
 import { landmarkResonance } from '../world/terrain/landmarkResonance'
 import { senseConvoy, senseRelief, type ConvoyVoice } from './scoreSenses'
 import { audioContext, declareAudioSession, hadGesture, markSoundStarted, onGesture } from './unlock'
@@ -188,7 +188,7 @@ export class GameAudio implements System {
   private landmark?: LandmarkVoice
   /** The space bases' machine hum (BaseHum.ts) and where it was last sampled. */
   private baseHum?: BaseHumVoice
-  private readonly baseHumSample = newBaseHumSample()
+  private baseHumSample?: BaseHumSample
   private score?: Score
   /** Lowpass on the whole mix, closed while the camera is under a liquid surface. */
   private submerge?: BiquadFilterNode
@@ -598,7 +598,7 @@ export class GameAudio implements System {
       this.biomeAmbience?.update('lobby', 0, 0, 0, false, 0, now)
       this.weatherWind?.update(this.position, this.rotation, now, false, undefined, 0)
       this.landmark?.update(landmarkResonance, this.position, this.rotation, false, now, 0, 1)
-      this.baseHum?.update(this.baseHumSample, this.position, this.rotation, false, now, 0, 1)
+      if (this.baseHumSample) this.baseHum?.update(this.baseHumSample, this.position, this.rotation, false, now, 0, 1)
       this.cavernAcoustics?.update(0, 0, 0, false, 0, now)
     }
   }
@@ -1115,12 +1115,12 @@ export class GameAudio implements System {
   setPlayer(vehicle:Vehicle,terrain:AudioTerrain):void {
     if (terrain !== this.terrain) {
       this.ambience?.dispose(); this.ambience = undefined; this.marineAt = -Infinity
-      this.lavaNear = 0; this.waterfallNear = 0; this.nextSpatial = 0; this.baseHumSample.near = 0
+      this.lavaNear = 0; this.waterfallNear = 0; this.nextSpatial = 0; if (this.baseHumSample) this.baseHumSample.near = 0
       if (this.ascentAmbience) this.ascentAmbience.active = false
       this.stopRollingTerrainWatch?.()
       this.stopRollingTerrainWatch = terrain.onRegenerate?.(() => {
         this.rollingSample = undefined
-        this.lavaNear = 0; this.waterfallNear = 0; this.nextSpatial = 0; this.baseHumSample.near = 0
+        this.lavaNear = 0; this.waterfallNear = 0; this.nextSpatial = 0; if (this.baseHumSample) this.baseHumSample.near = 0
         if (this.ascentAmbience) this.ascentAmbience.active = false
         this.ambience?.dispose(); this.ambience = undefined; this.marineAt = -Infinity
       })
@@ -1568,7 +1568,8 @@ export class GameAudio implements System {
       }
       this.lavaNear=this.terrain?lavaProximity(this.terrain,this.position):0
       this.waterfallNear=this.terrain?.waterfallProximity?.(this.position)??0
-      if(this.terrain?.spaceBaseHum)this.terrain.spaceBaseHum(this.position,this.baseHumSample);else this.baseHumSample.near=0
+      const hum=this.baseHumSample??=newBaseHumSample()
+      if(this.terrain?.spaceBaseHum)this.terrain.spaceBaseHum(this.position,hum);else hum.near=0
       const ascent = this.ascentAmbience ??= { active: false, exposure: 0, shore: 0 }
       sampleAlpineAscentAmbience(this.terrain, this.position, this.enabled ? submerged : 1, ascent)
     }
@@ -1605,7 +1606,7 @@ export class GameAudio implements System {
     worldExtras.ascent = ascent?.active ? ascent : undefined
     this.world!.update(this.lavaNear,this.enabled,worldExtras,now)
     this.landmark?.update(landmarkResonance,this.position,this.rotation,this.enabled,now,worldVolume.value,transmission,this.worldSize())
-    this.baseHum?.update(this.baseHumSample,this.position,this.rotation,this.enabled,now,worldVolume.value,transmission)
+    if(this.baseHumSample)this.baseHum?.update(this.baseHumSample,this.position,this.rotation,this.enabled,now,worldVolume.value,transmission)
     const m=this.motion
     const cav = this.cavernSample ?? (this.cavernSample = { enclosure: 0, scale: 0, hasCrystals: 0 })
     // A cave rings only with air in it: none in the Moon's lava tubes, less in thin air (#705 phase 4).

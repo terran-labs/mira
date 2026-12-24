@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { baseHumMix } from '../../src/audio/BaseHum'
 import { BASE_HUM_RANGE, baseHumAt, baseHumSite, newBaseHumSample } from '../../src/world/architecture/baseHum'
-import { DESERT_SANCTUARY_IDS, type SpaceBasePlan } from '../../src/world/architecture/grammar'
+import { BASE_ARCHETYPE_IDS, DESERT_SANCTUARY_IDS, type SpaceBasePlan } from '../../src/world/architecture/grammar'
 import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
 import type { SpaceBasePlacement } from '../../src/world/architecture/spaceBaseLayout'
 
@@ -47,10 +47,15 @@ describe('space base hum', () => {
   // The owner's rule, "no effects for absent things": a sanctuary has no machinery.
   it('leaves desert sanctuaries quiet and hums at every generated base', () => {
     for (const id of DESERT_SANCTUARY_IDS) expect(baseHumSite(place({ archetype: id }), plan([]))).toBeNull()
-    const real = generateWorldSpaceBase('star-pavilion-biosphere', 2, 7)
-    const site = baseHumSite(place({ archetype: 'star-pavilion-biosphere' }), real)!
-    expect(site.domes.length).toBeGreaterThan(0)
-    expect(site.radius).toBe(real.footprintRadius)
+    let domes = 0
+    for (const id of BASE_ARCHETYPE_IDS) {
+      const real = generateWorldSpaceBase(id, 2, 7)
+      const site = baseHumSite(place({ archetype: id }), real)!
+      expect(site.radius).toBe(real.footprintRadius)
+      domes += site.domes.length
+    }
+    // Bug caught: the plans renaming their dome primitive and every dome going quiet.
+    expect(domes).toBeGreaterThan(0)
   })
   it('mixes nothing when off, without air or out of range, and opens under a dome', () => {
     const s = { near: 1, dome: 0, x: 0, z: 0 }
