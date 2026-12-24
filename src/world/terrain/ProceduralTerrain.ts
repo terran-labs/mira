@@ -110,8 +110,7 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 const CONIFER_PREP_WAIT_MS = 2500
 import { createWorldFauna, hasWorldFaunaRecipe, type WorldFaunaHandle } from '../creatures/worldFauna'
 import { hasGlacialBasin } from './worldTraits'
-import { forestOccupancy } from './forest'
-import { SceneryOccupancy } from './sceneryOccupancy'
+import { openGround } from './openGround'
 import { Volcanics } from './volcanics'
 import { activeVehicles } from '../../vehicles/Vehicle'
 import { groundColour } from '../../vehicles/effects/groundTone'
@@ -298,23 +297,12 @@ export class ProceduralTerrain implements Terrain {
       this.fauna = undefined
       return
     }
-    const forest = forestOccupancy(this.data)
-    const rocks = new SceneryOccupancy(this.data.size)
-    for (const o of this.marsRocks.obstacles()) {
-      rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
-    }
-    for (const o of this.outcroppings?.obstacles() ?? []) {
-      rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
-    }
-    for (const o of this.lakeFloor?.obstacles() ?? []) {
-      rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
-    }
     this.fauna = createWorldFauna({
       data: this.data,
       game: this.game,
       sampler: this.sampler,
       liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
-      clear: (x, z, r) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r),
+      clear: openGround(this.data, [this.marsRocks, this.outcroppings, this.lakeFloor]),
       lakeHabitat: this.lakeFloor?.habitat(),
     })
     // Before the cover replants, so the grass leaves the new trails bare in one pass.
