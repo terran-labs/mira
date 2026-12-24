@@ -1107,19 +1107,25 @@ export class GameAudio implements System {
    * One boot coming down (#883). The rider's own steps always sound; another rider's only when
    * near, and only while there is room among the short sounds, so a crowd on foot stays a crowd.
    */
-  private footstep(v: Vehicle, p: Position, liquid: number, vel?: { x: number; y: number; z: number }): void {
+  private footstep(v: Vehicle, p: Position, liquid: number, liquidKind: string | null, vel?: { x: number; y: number; z: number }): void {
     const level = footstepVolume.value
     if (!this.enabled || this.paused || v.zorbed || !(level > 0) || this.context?.state !== 'running') return
     const own = v === this.local
     if (this.cueStops.size >= ACTION_TRANSIENT_LIMIT - (own ? 2 : 8)) return
     if (!own) {
-      const dx = p.x - this.position.x, dy = p.y - this.position.y, dz = p.z - this.position.z
+      // The nearest copy of the stepper on a wrapped world, as output() places it: a rider just across the seam is near.
+      const size = this.worldSize(), wrap = size > 0 && Number.isFinite(this.position.x + this.position.z)
+      const dx = (wrap ? nearestImage(p.x, this.position.x, size) : p.x) - this.position.x, dy = p.y - this.position.y
+      const dz = (wrap ? nearestImage(p.z, this.position.z, size) : p.z) - this.position.z
       if (!(dx * dx + dy * dy + dz * dz < FOOTSTEP_HEARING * FOOTSTEP_HEARING)) return
     }
     const sole = p.y - Math.max(0, v.restHeight?.() ?? 0)
     const ground = this.groundImpact(p)
-    const surface: FootSurface = liquid > sole + 0.02 ? 'water' : ground === 'vehicle' ? 'rock' : ground
-    const speed = vel ? Math.hypot(vel.x, vel.z) : 0
+    // A splash is water's sound: a boot in shallow lava keeps the voice of the ground under it.
+    const surface: FootSurface = liquidKind === 'water' && liquid > sole + 0.02 ? 'water' : ground === 'vehicle' ? 'rock' : ground
+    // Another rider's steps arrive from the fixed step with no velocity handed in: read the body's, as the events above do.
+    const lv = vel ?? v.body.linvel()
+    const speed = Math.hypot(lv.x, lv.z)
     const output = this.output(p)
     let stop: () => void
     stop = synthFootstep(this.context, output.node, {
@@ -1389,7 +1395,7 @@ export class GameAudio implements System {
       under=false;deepest=0
     }
     const steps = v.footfalls ?? 0
-    if (previous && steps !== (previous.steps ?? steps)) this.footstep(v, p, liquid, knownVel)
+    if (previous && steps !== (previous.steps ?? steps)) this.footstep(v, p, liquid, rawKind, knownVel)
     if (previous) previous.steps = steps
     const nextPlaningAt=planing?now:previous?.planingAt??-Infinity
     const next = previous ?? {wings:v.wingsOpen,landed:v.landedThisStep,liquid:liquidKind,planingAt:nextPlaningAt,under,deepest,steps}

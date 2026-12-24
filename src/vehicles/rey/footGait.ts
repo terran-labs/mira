@@ -215,6 +215,8 @@ export class ReyFootGait {
     // The first swing begins at its idle sole and joins the same distance-driven swing as toe-off.
     swing.phase = 0.5
     swing.beginSwing(true)
+    // Re-phased here, so set what stepFoot would have: the swinging boot will land, the other has.
+    swing.swung = true; support.swung = false
     const neutral = this.soleOffset(swing, rotation).add(root)
     swing.takeoffRear = -neutral.sub(swing.sole.point).dot(this.direction)
     swing.takeoffFront = span * 0.5
@@ -364,6 +366,9 @@ export class ReyFootGait {
     this.recoveringUphill = false
     foot.resetTakeoff()
     foot.planted = landed
+    // The uphill handoff plants its own feet and never reaches stepFoot: count its landings here,
+    // or a slow climb is silent and leaves no prints.
+    if (landed) { foot.swung = false; this.footfalls++ }
     if (landed && continueWalking && probe && this.climbGrade(foot) > 0.25
       && this.startUphillSwing(foot, root, rotation, probe, false, nextLift)) return
     // Use the contacts we still have when the slope ends or the planned touchdown misses.
