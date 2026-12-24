@@ -68,7 +68,7 @@ export function bearPose(plan: ValleyPlan, i: number, t: number, ground: Creatur
   const phase = group.members[i].seed % 500 / 100, interest = gaze?.weight ?? 0
   const rub = i ? 0 : during(time, 7, 19, 1.65)
   const sniff = i ? 0 : during(time, 20, 30, 1.6)
-  const visitor = interest * Math.max(during(time, 20, 30, 2), during(time, 48, 51), during(time, 96, 100))
+  const visitor = interest * Math.max(during(time, 20, 30, 2), during(time, 48, 53), during(time, 74, 79))
   const side = i === 1 ? -1 : 1
   const play = i ? during(time, 6, 23, 2) : 0
   out.play = play
@@ -77,7 +77,7 @@ export function bearPose(plan: ValleyPlan, i: number, t: number, ground: Creatur
   const scrape = t * 5.4 + phase
   const lean = play * (.5 + .5 * Math.sin(2.3 * t + side))
   bear.stand = Math.max(rub, .64 * sniff, visitor, i ? during(time, 14, 18) * .45 : 0)
-  bear.sit = i ? 0 : during(time, 92, 103, 1.5) * (1 - visitor)
+  bear.sit = i ? 0 : during(time, 95, 100, 1.35)
   bear.roll = i ? during(time, i === 1 ? 18 : 8, i === 1 ? 23 : 13, 1.7) : 0
   bear.scratch = rub * Math.sin(4.38 * t) * (.75 + .25 * Math.sin(1.7 * t))
   bear.sniff = Math.max(interest, sniff, rub, lean, .12 + .12 * Math.sin(2.75 * t + phase))

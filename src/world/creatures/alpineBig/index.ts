@@ -80,7 +80,8 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
     yield* guards.warm()
   }
   const warmUp = { precompileMeshes: warm, precompileQualityMeshes: warm, dispose() {} }
-  game.add(warmUp, 'Alpine wildlife warm-up')
+  const warming = typeof game.add === 'function'
+  if (warming) game.add(warmUp, 'Alpine wildlife warm-up')
 
   function update(seconds: number) {
     if (disposed || !Number.isFinite(seconds)) return
@@ -129,7 +130,7 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
     disposed = true
     unmark()
     guards.dispose()
-    game.remove(warmUp)
+    if (warming) game.remove(warmUp)
     top.removeFromParent()
     batch.dispose()
     palette.dispose()

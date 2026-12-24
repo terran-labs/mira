@@ -43,8 +43,13 @@ function trail(points: Point[]): CreaturePath {
 function itinerary(seed: number, species: SpeciesSpec, scale: number, start: Point) {
   const spec = { species, scale, lag: 0, side: 0 }
   const legs: CreatureLeg[] = []
-  function travel(points: Point[], time: number, speed: number, to: number, gait = species.walk) {
-    const leg = legOn(trail(points), gait, scale, speed, to)
+  function travel(points: Point[], time: number, speed: number, to: number, gait = species.walk, backwards = false) {
+    const path = trail(points)
+    if (backwards) for (let i = 0; i < path.n; i++) {
+      path.hx[i] *= -1
+      path.hz[i] *= -1
+    }
+    const leg = legOn(path, gait, scale, speed, to)
     leg.start = time
     legs.push(leg)
   }
@@ -84,11 +89,11 @@ function family(site: Site, seed: number) {
       route.travel([play, home], 123, .5, 0)
     } else {
       route.travel([home, end], 33, .77, 1)
-      route.travel([end, home], 104, .77, 0)
-      // Turn before the back rub. The feet stay where the turn leaves them.
-      const adult = route.finish()
-      adult.legs[0].turn!.start = 2
-      return adult
+      // Turn a body length short of the tree. Back in the last few steps
+      // so the muzzle never swings through the trunk.
+      const approach = at(site, 1.35)
+      route.travel([end, approach], 104, .77, 0)
+      route.travel([approach, home], 123, .38, 0, bear.walk, true)
     }
     return route.finish()
   })

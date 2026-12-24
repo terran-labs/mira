@@ -4,6 +4,7 @@ import type { Game } from '../../../core/Game'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
 import { deflectVehicle, type WorldPerson } from '../../people'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
+import type { CreaturePose } from '../pose'
 import { absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState,
   createShieldBounce, stepCreatureShield, type ShieldActor } from '../shield'
 import { CreatureShieldVisual } from '../shieldVisual'
@@ -13,6 +14,7 @@ export interface Resident {
   root: THREE.Group
   bounds: ShieldEllipsoid
   bear: boolean
+  frame: { body: CreaturePose }
 }
 
 export function guardResidents(game: Game, residents: Resident[], size: number, mobile: boolean) {
@@ -28,8 +30,10 @@ export function guardResidents(game: Game, residents: Resident[], size: number, 
 
   const unregister = registerWildlifeSource(visit => {
     if (!faunaRange.value) return
-    for (const { actor, bear } of shields) {
-      visit(actor.x, actor.y, actor.z, actor.radius, bear ? 3 : 4, bear ? 'black-bear' : 'elk',
+    // Bot avoidance uses the shared pose even beyond the camera's draw range.
+    for (const { frame, root, bear } of residents) {
+      const p = frame.body, s = root.scale.x
+      visit(p.x, p.y + s * (bear ? .67 : 1.155), p.z, s * (bear ? 1.24 : 1.74), bear ? 3 : 4, bear ? 'black-bear' : 'elk',
         bear ? 'Black bears' : 'Elk', true)
     }
   })

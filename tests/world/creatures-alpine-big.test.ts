@@ -83,6 +83,23 @@ function gameAt(x: number) {
   return { scene, camera, isPaused: false, systems, add: systems.add.bind(systems), remove: systems.delete.bind(systems) }
 }
 
+it('takes the herd to the lake at dusk and keeps the calves on the meadow across the day boundary', () => {
+  const ctx = habitat(373048), v = planValley(ctx)
+  const land = (x: number, z: number) => ctx.sampler.heightAt(x, z)
+  const f = newFrame(), next = newFrame()
+  for (const duration of [360, 1020]) {
+    const dusk = day.cyclePhaseFromSolarHour(18)
+    const clock = (seconds: number) => herdClock(seconds, day.solarHourFromCyclePhase(dusk + seconds / duration), duration)
+    for (let i = 0; i < v.plan.groups[v.elk].members.length; i++) {
+      elkPose(v, i, 20, clock(20), land, f)
+      expect(f.body.drink).toBeGreaterThan(0)
+      elkPose(v, i, -61.001, clock(-61.001), land, f)
+      elkPose(v, i, -60.999, clock(-60.999), land, next)
+      expect(Math.hypot(f.body.x - next.body.x, f.body.z - next.body.z)).toBeLessThan(.02)
+    }
+  }
+})
+
 // Check real skinned vertices, independently of the boxes used by the runtime.
 function enclosed(top: THREE.Object3D, root: THREE.Object3D) {
   const { offsetX, offsetY, rx, ry, rz } = root.userData.shieldBounds
