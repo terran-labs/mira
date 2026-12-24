@@ -338,7 +338,7 @@ export class FarView {
   private readonly dayTables = emptyFarDay()
   private day: FarDay | null = null
   private dayShown: DayFor | null = null
-  /** The sun the stars were last turned to since the last `setSun`: later than the one in a day still on its way. */
+  /** The newest sun handed in, for the stars: later than the one in a day still on its way. */
   private starSun: readonly [number, number, number] | null = null
   private paintDirty = true
   private sinceRender = Infinity
@@ -679,14 +679,14 @@ export class FarView {
    * (null: the hour handed to `setDestination`, or the hour the recipe opens at). The game's sun
    * moves with both, so the caller that knows the destination room's clock should hand this in.
    * Call when the sun has moved enough to see. The sky, light and haze for it are worked out a step
-   * a frame, from the start again if it is called before they are whole, and change together on
-   * one later frame, the picture with them.
+   * a frame and change together on one later frame, the picture with them. Called more often than
+   * that takes, it passes over the suns between (`stepDay`).
    *
    * The arch calls it as the far day moves on while the opening is in view (WorldArch `followSun`).
    */
   setSun(sun: readonly [number, number, number] | null): void {
     this.sun = sun ? [sun[0], sun[1], sun[2]] : null
-    this.starSun = null
+    this.starSun = this.sun
   }
 
   /**
@@ -1130,12 +1130,16 @@ export class FarView {
   }
 
   /**
-   * One step toward the next sky, light and haze. If the destination, its place, its sun or a setting
-   * they follow has changed since the first step, they are begun again: what was done is for another day.
+   * One step toward the next sky, light and haze. If the destination, its place or a setting they
+   * follow has changed since the first step, they are begun again: what was done is for another day.
+   * A new sun alone does that only until the place has a day on show. After that the one under way is
+   * finished and shown, and the next begins from the newest sun: a day can be a minute long, and
+   * begun again at each new sun none would ever be whole.
    */
   private stepDay(): void {
     const dest = this.dest!, site = this.nextSite(), { sun, hour } = this, plain = this.plain(), strength = archFarAir.value, was = this.dayFor
-    if (!was || was.dest !== dest || was.site !== site || was.sun !== sun || was.hour !== hour || was.plain !== plain || was.strength !== strength) {
+    const here = this.dayShown?.dest === dest && this.dayShown.site === site, busy = this.daySteps !== null || this.day !== null
+    if (!was || was.dest !== dest || was.site !== site || was.hour !== hour || was.plain !== plain || was.strength !== strength || (was.sun !== sun && !(here && busy))) {
       this.dayFor = { dest, site, sun, hour, plain, strength }
       this.day = null
       const [x, y, z] = site.pose.p

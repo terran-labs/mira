@@ -357,7 +357,7 @@ describe('world arch far day', () => {
     }
   })
 
-  it('shows a day whole or not at all: a sun or a world that changes halfway never leaves a trace', () => {
+  it('shows each day whole or not at all, and keeps up with a sun that never rests', () => {
     const view = new FarView({ renderer: stubRenderer(), tier: () => FAR_VIEW_LIVE, worker: false, holdGround: true })
     const camera = new PerspectiveCamera(60, 1.6, 0.1, 5000), pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }
     camera.position.set(0, 3, 9); camera.updateMatrixWorld()
@@ -366,32 +366,46 @@ describe('world arch far day', () => {
       sky: held.skyTex.image.data.join(), haze: (['through', 'shade', 'glow'] as const).map(k => held.airTex[k].image.data.join()).join('|'), sun: held.uSun.value.toArray().join(),
     })
     let shown = onShow()
-    /** Run frames; the suns that came on show in them. Sky, haze and sun must all change on one frame, or none of them. */
-    const run = (frames: number): string[] => {
-      const suns: string[] = []
+    /** Run frames; the days that came on show in them. Sky, haze and sun must all change on one frame, or none of them. */
+    const run = (frames: number): (typeof shown)[] => {
+      const days: (typeof shown)[] = []
       for (let i = 0; i < frames; i++) {
         view.update(camera, pose, 0.016)
         const now = onShow(), changed = [now.sky !== shown.sky, now.haze !== shown.haze, now.sun !== shown.sun]
         expect(new Set(changed).size, `sky, haze, sun changed: ${changed}`).toBe(1)
-        if (changed[0]) suns.push(now.sun)
+        if (changed[0]) days.push(now)
         shown = now
       }
-      return suns
+      return days
     }
     const unit = (x: number, y: number, z: number): [number, number, number] => { const l = Math.hypot(x, y, z); return [x / l, y / l, z / l] }
     const noon = unit(0.2, 0.9, 0.1), low = unit(0.9, 0.2, 0.3), dusk = unit(-0.9, 0.1, 0.2)
+    const isUnder = (day: typeof shown, sun: number[]) => day.sun.split(',').forEach((v, i) => expect(Number(v)).toBeCloseTo(sun[i], 9))
+    // A sun that comes before a world's first day is on show: that day is under it, and there is no other.
     view.setDestination({ recipe: 'desert', seed: 7 })
-    expect(run(60)).toHaveLength(1)
+    expect(run(4)).toEqual([])
+    view.setSun(dusk)
+    const first = run(60)
+    expect(first).toHaveLength(1)
+    isUnder(first[0], dusk)
+    // After that a sun that changes halfway waits for the day under way. Both are shown, each what it is by itself.
     view.setSun(noon)
     expect(run(4)).toEqual([])
     view.setSun(low)
-    const [came, ...more] = run(60)
-    expect(more).toEqual([])
-    came.split(',').forEach((v, i) => expect(Number(v)).toBeCloseTo(low[i], 9))
-    // What came is what one go gives for that sun, not a mixture of the two.
-    const after = shown
-    view.setSun(noon); run(60); view.setSun(low); run(60)
-    expect(shown).toEqual(after)
+    const both = run(60)
+    expect(both).toHaveLength(2)
+    isUnder(both[0], noon); isUnder(both[1], low)
+    view.setSun(noon)
+    expect(run(60)).toEqual([both[0]])
+    view.setSun(low)
+    expect(run(60)).toEqual([both[1]])
+    // Suns that come faster than a day is worked out: the picture still moves on, and ends under the last.
+    let moved = 0, last = low
+    for (let i = 0; i < 10; i++) { last = unit(0.9 - i * 0.1, 0.3, 0.3); view.setSun(last); moved += run(10).length }
+    expect(moved).toBeGreaterThan(1)
+    run(60)
+    isUnder(shown, last)
+    // Another world halfway: the day under way is dropped.
     view.setSun(dusk)
     expect(run(4)).toEqual([])
     view.setDestination({ recipe: 'ice', seed: 7 })
