@@ -73,6 +73,7 @@ export class RoomBuild {
     this.waiting = {}
     clearTimeout(this.timers.p)
     clearTimeout(this.timers.s)
+    this.timers = {}
     this.sentAt = { p: -Infinity, s: -Infinity }
   }
 
