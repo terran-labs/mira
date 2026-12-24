@@ -74,6 +74,13 @@ export const BENCH_TRAVERSES = {
   routeFace: 1.8,
   routeDepth: 14,
   routeSteep: 2,
+  /**
+   * A turn's cost, per metre of the move and per unit of (1 - cos) of its angle to the move before. On an even
+   * face every path at the grade limit is the same length, and without it the search broke the tie into a
+   * sawtooth of opposed moves that smoothing then shortened past the grade (the test massif's 480 m climb came
+   * out 366 m long, its floor 25 m over the ground at the start).
+   */
+  routeTurn: 1,
   routeFloor: 0.22,
   routeTargets: 24,
   /**
@@ -479,7 +486,7 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
     // Least cost from every reached cell that borders unreached ground.
     // Doubles: with float32 costs a popped key rounded above its stored cost read as stale, and about half the
     // cells were never expanded (the test massif's search never got past the face's first cell).
-    const dist = new Float64Array(N).fill(Infinity), prev = new Int32Array(N).fill(-1)
+    const dist = new Float64Array(N).fill(Infinity), prev = new Int32Array(N).fill(-1), via = new Int16Array(N).fill(-1)
     const hk: number[] = [], hv: number[] = []
     const push = (c: number, l: number) => {
       let a = hk.length
@@ -549,15 +556,18 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
           }
           if (!ok) continue
           cost = len * (1 + T.routeSteep * f * f)
+          const v = via[l]
+          if (v >= 0) cost += len * T.routeTurn * (1 - (MI[v] * MI[e] + MJ[v] * MJ[e]) * cell * cell / (ML[v] * len))
         }
         if (gone[l] + len > longest) continue
-        if (c + cost < dist[q]) { dist[q] = c + cost; prev[q] = l; gone[q] = gone[l] + len; push(c + cost, q) }
+        if (c + cost < dist[q]) { dist[q] = c + cost; prev[q] = l; via[q] = e; gone[q] = gone[l] + len; push(c + cost, q) }
       }
     }
     const missAt = (reason: TraverseMiss['reason']) => {
       if (!options.misses) return
       const l = nearL < 0 ? 0 : nearL
-      const fx = (i0 + l % W) * cell - half, fz = (j0 + Math.floor(l / W)) * cell - half
+      // Wrapped into the world: the box's own origin may sit off its edge.
+      const fx = wrapD((i0 + l % W) * cell - half), fz = wrapD((j0 + Math.floor(l / W)) * cell - half)
       options.misses.push({ x: ox, z: oz, y: goal.y, top: goal.top, area: goal.area, reason, gap: Math.round(nearD), rise: Math.round(goal.y - heights[gk[l]]), fromX: Math.round(fx), fromZ: Math.round(fz) })
     }
     if (end < 0) { const r = nearD > 40 ? 'wall' : 'lip'; fail('route.' + r); missAt(r); return null }
