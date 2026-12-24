@@ -119,6 +119,8 @@ export const leadLobby = mix('leadLobby', 'Theremin in the lobby', 0, 'Lobby mus
 // World ambience bus, so that slider, the master volume and the mute all apply to it too.
 /** Its loudness against the designed level (1). 0 silences it; `world.monumentEffect` 0 does too. */
 export const landmarkVolume = defineParam({ id: 'audio.landmark', label: 'Landmark chord volume', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
+/** The space bases' machine hum against its designed level (1). 0 silences it (#850). */
+export const baseHumVolume = defineParam({ id: 'audio.baseHum', label: 'Space base hum volume', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
 /** Metres from the landmark where its chord is first heard, faintly; it opens up from there in. */
 export const landmarkRange = defineParam({ id: 'audio.landmarkRange', label: 'Landmark heard from (m)', group: 'Audio', scope: 'client', default: 360, min: 80, max: 900, step: 10 })
 /**
