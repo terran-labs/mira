@@ -15,7 +15,7 @@ export const LEAF_CUTOFF = .42
 /** Where each picture lies, as [left, bottom, width, height] in texture coordinates. */
 export const CELL = {
   gold: [0, 0, .5, .5], scale: [.5, 0, .5, .5], silver: [0, .5, .5, .5],
-  bark: [.5, .5, .5, .25], plain: [.5, .75, .5, .25],
+  bark: [.5, .5, .5, .25], plain: [.5, .75, .25, .25], pad: [.75, .75, .25, .25],
 } as const
 export type Cell = keyof typeof CELL
 
@@ -46,22 +46,29 @@ function paintSpray(data: Uint8Array, cell: Cell, seed: number, draw: (leaf: Pai
 /** How long a shoot may be at `angle` before it leaves the picture, whose edge would cut it straight. */
 const within = (angle: number, x = .5) => Math.min(.86, (.41 - Math.abs(x - .5)) / Math.max(.05, Math.abs(Math.sin(angle))))
 
+/** A cactus pad's skin: soft dimples in staggered rows, each with a pale tuft at its heart. */
+function dimple(u: number, v: number): number {
+  const row = Math.floor(v * 7), x = u * 9 + (row % 2) * .5, dx = (x - Math.floor(x) - .5) / 9, dy = (v * 7 - row - .5) / 7
+  const r = Math.sqrt(dx * dx + dy * dy) * 9
+  return r < .13 ? 1 : .94 - .12 * Math.max(0, 1 - r / .42)
+}
+
 function paintLevel(): Uint8Array {
   const n = ATLAS_SIZE, data = new Uint8Array(n * n * 4)
   for (let k = 0; k < data.length; k += 4) data[k] = data[k + 1] = data[k + 2] = 175
   // Cottonwood: broad leaves hanging from a few fine twigs, thinning to a ragged edge.
   paintSpray(data, 'gold', 11, (leaf, random) => {
     for (let i = 0; i < 7; i++) leaf(.5, .06, (i - 3) * .3, .5 + .2 * random(), .012, .3, .5)
-    for (let i = 0; i < 74; i++) {
-      const a = i * 2.39996, r = .4 * Math.sqrt((i + .5) / 74) * (.85 + .3 * random())
-      leaf(.5 + r * Math.sin(a), .5 + r * Math.cos(a) * 1.02, a + (random() - .5) * 2.4, .085 + .035 * random(), .078 + .03 * random(), .34, .62 + .34 * random() + .12 * (r / .4 - .5))
+    for (let i = 0; i < 190; i++) {
+      const a = i * 2.39996, r = .43 * Math.sqrt((i + .5) / 190) * (.82 + .3 * random())
+      leaf(.5 + r * Math.sin(a), .5 + r * Math.cos(a) * 1.02, a + (random() - .5) * 2.4, .043 + .018 * random(), .036 + .014 * random(), .34, .6 + .36 * random() + .12 * (r / .43 - .5))
     }
   })
-  // Juniper: blunt, scaly branchlets, forking upward and packed close.
+  // Juniper: a loose tuft of blunt, scaly branchlets with gaps between them.
   paintSpray(data, 'scale', 12, (leaf, random) => {
-    for (let i = 0; i < 17; i++) {
-      const a = (i - 8) * .15 + (random() - .5) * .1, bend = (random() - .5) * .5
-      const reach = Math.min(.56 + .3 * random() - Math.abs(i - 8) * .018, within(a + bend) * (.82 + .18 * random()))
+    for (let i = 0; i < 11; i++) {
+      const a = (i - 5) * .23 + (random() - .5) * .16, bend = (random() - .5) * .5
+      const reach = Math.min(.56 + .3 * random() - Math.abs(i - 5) * .03, within(a + bend) * (.82 + .18 * random()))
       for (let k = 0; k < 17; k++) {
         const t = k / 16, b = a + bend * t * t, x = .5 + Math.sin(b) * reach * t, y = .04 + Math.cos(b) * reach * t
         const shade = .5 + .4 * t + .12 * random()
@@ -88,7 +95,7 @@ function paintLevel(): Uint8Array {
     const u = i / w * Math.PI * 2, v = j / (bh * n) * Math.PI * 2
     const wander = .5 * Math.sin(v + 2 * u) + .28 * Math.sin(3 * v - u)
     const plate = Math.sin(9 * u + 2.2 * wander) * .6 + Math.sin(17 * u - 1.6 * wander + v) * .4
-    const shade = v < Math.PI * 2 ? .82 + .2 * Math.max(-1, Math.min(1, plate * 1.5)) : .98
+    const shade = v < Math.PI * 2 ? .82 + .2 * Math.max(-1, Math.min(1, plate * 1.5)) : i < w / 2 ? .98 : dimple(i / w * 2 - 1, j / (bh * n) - 1)
     const k = (((by * n + j) | 0) * n + ((bx * n + i) | 0)) * 4
     data[k] = data[k + 1] = data[k + 2] = Math.min(255, 255 * shade)
     data[k + 3] = 255

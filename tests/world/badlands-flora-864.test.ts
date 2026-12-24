@@ -92,6 +92,14 @@ describe('Badlands native plants (#864)', () => {
         return r < 110 && (dx * a.fx + dz * a.fz) / r > Math.SQRT1_2
       })
       expect(ahead.length, `${seed}`).toBeGreaterThan(0)
+      // Both sides of the lane have a tree with sage and a flower near it, not one side only.
+      for (const side of [-1, 1]) {
+        const near = new Set(sites.filter(p => {
+          const dx = wrapDelta(a.x, p.x, size), dz = wrapDelta(a.z, p.z, size), along = dx * a.fx + dz * a.fz, off = (dz * a.fx - dx * a.fz) * side - LANE.half
+          return along > 30 && along < 130 && off > 0 && off < 40
+        }).map(p => p.kind))
+        expect([near.has('cottonwood') || near.has('juniper'), near.has('sage'), near.has('soapweed') || near.has('pear')], `${seed} side ${side}: tree, sage, accent`).toEqual([true, true, true])
+      }
     }
   })
 

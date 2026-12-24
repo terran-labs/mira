@@ -38,11 +38,11 @@ export const SHAPE: Readonly<Record<Kind, {
   sink: number
   trunk?: { radius: number; height: number }
 }>> = {
-  cottonwood: { height: 9, radius: 4.4, min: .8, max: 1.22, tall: true, level: .84, hug: 0, sink: .16, trunk: { radius: .4, height: 4.2 } },
-  juniper: { height: 3, radius: 1.75, min: .7, max: 1.32, tall: true, level: .8, hug: .12, sink: .12, trunk: { radius: .24, height: 1.5 } },
-  sage: { height: .95, radius: .8, min: .55, max: 1.36, tall: false, level: .86, hug: .65, sink: .05 },
-  soapweed: { height: 1.45, radius: .68, min: .75, max: 1.2, tall: false, level: .86, hug: .3, sink: .04 },
-  pear: { height: .46, radius: .86, min: .7, max: 1.25, tall: false, level: .88, hug: .9, sink: .04 },
+  cottonwood: { height: 9, radius: 5.2, min: .8, max: 1.22, tall: true, level: .84, hug: 0, sink: .2, trunk: { radius: .4, height: 4.2 } },
+  juniper: { height: 3, radius: 1.75, min: .7, max: 1.32, tall: true, level: .8, hug: .12, sink: .16, trunk: { radius: .24, height: 1.5 } },
+  sage: { height: .95, radius: .8, min: .55, max: 1.36, tall: false, level: .86, hug: .65, sink: .09 },
+  soapweed: { height: 1.45, radius: .68, min: .75, max: 1.2, tall: false, level: .86, hug: .3, sink: .08 },
+  pear: { height: .46, radius: .86, min: .7, max: 1.25, tall: false, level: .88, hug: .9, sink: .07 },
 }
 
 export interface Disc { x: number; z: number; radius: number }
@@ -195,14 +195,39 @@ export function badlandsPlantSites(data: TerrainData, sampler: HeightSampler, ke
       if (plant('sage', cx + u * dir[0] - v * dir[1], cz + u * dir[1] + v * dir[0], .12 + .72 * heart + .24 * next(), next)) n++
     }
   }
-  function group(kind: 'soapweed' | 'pear', cx: number, cz: number, count: number, spread: number, next: () => number) {
-    for (let i = 0, n = 0; i < count * 4 && n < count; i++) {
+  function group(kind: 'soapweed' | 'pear', cx: number, cz: number, count: number, spread: number, next: () => number): number {
+    let n = 0
+    for (let i = 0; i < count * 4 && n < count; i++) {
       const d = RING[Math.floor(next() * 16)], r = spread * Math.sqrt(next())
       if (plant(kind, cx + d[0] * r, cz + d[1] * r, next(), next)) n++
     }
+    return n
   }
 
-  // 1. Where a player arrives: up to six clumps, 12 to 45 degrees either side of the open lane,
+  // 1. Beside the arrival lane: one full group on each side, a tree with sage at its foot and an
+  // accent in front, its middle 9 to 14 m from the lane's edge. Two thinner ones follow further on.
+  // Roads often run beside the lane, so a group with no room there takes the next band out.
+  for (let i = 0; i < 4; i++) {
+    const side = i % 2 ? 1 : -1, full = i < 2
+    for (let k = 0; k < 60; k++) {
+      const next = stream(i * 64 + k, 6, seed)
+      const along = (full ? 44 : 88) + (k % 12) * (full ? 5 : 3.6) + next() * 3, across = side * (LANE.half + 9 + 5 * next() + 5 * Math.floor(k / 12))
+      const x = arrival.x + arrival.fx * along - arrival.fz * across, z = arrival.z + arrival.fz * along + arrival.fx * across
+      // One side has the cottonwood; where it will not fit, a big juniper stands instead.
+      const stands = (i === 0 || i === 3) && plant('cottonwood', x, z, .2 + .5 * next(), next)
+      if (!stands && !plant('juniper', x, z, .8 + .2 * next(), next)) continue
+      const beside = (a: number, b: number) => [x + arrival.fx * a - arrival.fz * side * b, z + arrival.fz * a + arrival.fx * side * b] as const
+      const [ax, az] = beside(-9, -1), [bx, bz] = beside(-7, 3), [cx, cz] = beside(6, 1)
+      // The accent goes in front, or round the back where a road has the front.
+      const accent = side > 0 ? 'soapweed' : 'pear', [ox, oz] = beside(7, 3)
+      if (group(accent, ax, az, full ? 4 : 2, 3.2, next) < 2) group(accent, ox, oz, full ? 4 : 2, 3.6, next)
+      drift(bx, bz, 9, 5.5, full ? 18 : 7, next)
+      if (full) drift(cx, cz, 9, 5, 12, next)
+      break
+    }
+  }
+
+  // 2. Around them: up to six clumps, 12 to 45 degrees either side of the open lane,
   // taken in turn left and right, and a thinner scatter behind.
   const tans = [.34, .62, .9, .46, .76, .28] as const
   for (let i = 0; i < 6; i++) {
@@ -229,7 +254,7 @@ export function badlandsPlantSites(data: TerrainData, sampler: HeightSampler, ke
     drift(arrival.x + d[0] * r, arrival.z + d[1] * r, 12, 4.5, 12, next)
   }
 
-  // 2. Cottonwoods along every river, in stands with gaps, some on both banks. Where the banks are
+  // 3. Cottonwoods along every river, in stands with gaps, some on both banks. Where the banks are
   // too steep the line breaks and picks up again at the next flat.
   data.lava.rivers.forEach((river, ri) => {
     const p = river.points
@@ -258,7 +283,7 @@ export function badlandsPlantSites(data: TerrainData, sampler: HeightSampler, ke
     }
   })
 
-  // 3. Junipers on the ledges: flat footing with a real drop within ten metres.
+  // 4. Junipers on the ledges: flat footing with a real drop within ten metres.
   const half = size / 2
   const cells = (step: number, row: number, visit: (x: number, z: number, next: () => number) => void) => {
     const n = Math.floor(size / step), pitch = size / n
@@ -279,14 +304,14 @@ export function badlandsPlantSites(data: TerrainData, sampler: HeightSampler, ke
     plant('juniper', x + d[0] * 5.2, z + d[1] * 5.2, next() * .6, next)
   })
 
-  // 4. A few groups of soapweed and prickly pear, before the sage fills the flats.
+  // 5. A few groups of soapweed and prickly pear, before the sage fills the flats.
   cells(74, 4, (x, z, next) => {
     if (next() > .34) return
     const pear = next() < .5
     group(pear ? 'pear' : 'soapweed', x, z, 3 + Math.floor(next() * 4), pear ? 4.2 : 6, next)
   })
 
-  // 5. Sage drifts over the open flats, gathered by a slow noise into sage country and bare country.
+  // 6. Sage drifts over the open flats, gathered by a slow noise into sage country and bare country.
   cells(46, 5, (x, z, next) => {
     const country = smoothstep(-.16, .24, fbm(x * .0042 + 3.7, z * .0042 - 9.1, seed, 3))
     if (next() > country * .8 || heightAt(x, z) < SEA_LEVEL + DRY_HEIGHT) return

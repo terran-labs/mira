@@ -49,7 +49,10 @@ class Mesh {
     const [cx, cy, cw, ch] = CELL[cell]
     this.uv.push(cx + cw * (.02 + .96 * u), cy + ch * (.02 + .96 * v))
     const l = Math.hypot(n.x, n.y, n.z) || 1, up = Math.max(0, Math.min(1.2, p.y / this.height))
-    this.pos.push(p.x, p.y, p.z); this.nor.push(n.x / l, n.y / l, n.z / l); this.col.push(c.r, c.g, c.b)
+    this.pos.push(p.x, p.y, p.z); this.nor.push(n.x / l, n.y / l, n.z / l)
+    // Every plant darkens into its own shade at the foot, so none looks set down on the ground.
+    const shade = .42 + .58 * smooth(-.04, Math.min(.5, this.height * .3), p.y)
+    this.col.push(c.r * shade, c.g * shade, c.b * shade)
     this.flora.push(leaf, up * up * GIVE[this.kind], tremble, phase)
     return this.pos.length / 3 - 1
   }
@@ -79,8 +82,8 @@ class Mesh {
     }
   }
 
-  /** A soft closed mass: an ellipsoid with rolling lumps. `warp` returns its radius factor. */
-  mass(centre: V, size: V, across: number, down: number, paint: (up: number, lump: number) => THREE.Color, leaf: number, seed: number, lumps = .16, axis?: V) {
+  /** A soft closed mass: an ellipsoid with rolling lumps. `bell` narrows its top and widens its mouth. */
+  mass(centre: V, size: V, across: number, down: number, paint: (up: number, lump: number) => THREE.Color, leaf: number, seed: number, lumps = .16, axis?: V, o: { bell?: number; cell?: Cell } = {}) {
     const first = this.pos.length / 3
     const turn = new THREE.Quaternion()
     if (axis) turn.setFromUnitVectors(v3(0, 1, 0), axis.clone().normalize())
@@ -88,9 +91,12 @@ class Mesh {
       const th = j / down * Math.PI, a = i / across * TAU
       const d = v3(Math.sin(th) * Math.cos(a), Math.cos(th), Math.sin(th) * Math.sin(a))
       const lump = Math.sin(3 * a + seed) * Math.sin(2.3 * th + seed * 1.7) + .6 * Math.sin(5 * a - seed * 2.1) * Math.sin(th) ** 2
-      const p = d.clone().multiply(size).multiplyScalar(1 + lumps * lump).applyQuaternion(turn)
+      const p = d.clone().multiply(size).multiplyScalar(1 + lumps * lump)
+      const open = 1 - (o.bell ?? 0) * d.y
+      p.x *= open; p.z *= open
+      p.applyQuaternion(turn)
       const n = d.clone().divide(size).normalize().applyQuaternion(turn)
-      this.point(p.add(centre), n, paint(d.y * .5 + .5, lump), leaf)
+      this.point(p.add(centre), n, paint(d.y * .5 + .5, lump), leaf, 0, 0, o.cell, o.cell ? i / across : .5, o.cell ? 1 - j / down : .5)
     }
     for (let j = 0; j < down; j++) for (let i = 0; i < across; i++) {
       const k = first + j * (across + 1) + i
@@ -180,6 +186,15 @@ function limb(a: V, b: V, bow: V, steps: number, wriggle = 0, seed = 0): V[] {
   }
   return path
 }
+/** A bough that leaves `from` the way its limb was going and curves round to `to`. */
+function bough(from: V, lead: V, to: V, steps: number): V[] {
+  const knee = from.clone().addScaledVector(lead.clone().normalize(), from.distanceTo(to) * .5), path: V[] = []
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps
+    path.push(from.clone().multiplyScalar((1 - t) ** 2).addScaledVector(knee, 2 * t * (1 - t)).addScaledVector(to, t * t))
+  }
+  return path
+}
 /** A direction on a ball by the golden angle: `i` of `n`, from `top` (1) down to `low` (-1). */
 function onBall(i: number, n: number, top: number, low: number, turn = 0): V {
   const y = top + (low - top) * ((i + .5) / n), r = Math.sqrt(Math.max(0, 1 - y * y)), a = i * GOLDEN + turn
@@ -200,27 +215,33 @@ function cottonwood(tier: Tier): THREE.BufferGeometry {
   m.stem(limb(v3(0, -.25, 0), fork, v3(-.13, 0, .1), [6, 4, 2][tier]), t => .4 * (1 - .3 * t) + .3 * (1 - t) ** 4 + .07 * t ** 4, sides, bark, .5, tier === 0 ? 5 : 0)
   // Four heavy limbs, each ending in its share of the crown's masses.
   const limbs = [
-    { a: .3, reach: 2.25, top: 6.1 }, { a: 1.95, reach: 1.75, top: 7.3 },
-    { a: 3.5, reach: 2.35, top: 5.7 }, { a: 5.0, reach: 1.9, top: 6.7 },
+    { a: .3, reach: 2.95, top: 6 }, { a: 1.95, reach: 2.1, top: 7.2 },
+    { a: 3.5, reach: 3.05, top: 5.7 }, { a: 5.0, reach: 2.4, top: 6.6 },
   ]
   const clumps: { at: V; size: V; seed: number }[] = []
   for (const [i, l] of limbs.entries()) {
     const tip = v3(l.reach * Math.cos(l.a), l.top, l.reach * Math.sin(l.a))
-    const path = limb(fork, tip, v3(Math.cos(l.a) * .35, -.35, Math.sin(l.a) * .35), [7, 4, 2][tier], .14, i)
+    const path = limb(fork, tip, v3(Math.cos(l.a) * .45, -.4, Math.sin(l.a) * .45), [10, 7, 4][tier], .16, i)
     m.stem(path, t => .25 * (1 - t) ** .8 + .035, [8, 5, 3][tier], t => pale(.2 + .8 * t))
     clumps.push({ at: tip.clone().add(v3(0, .55, 0)), size: v3(1.25, .92, 1.2), seed: i })
     // Boughs leave the limb and reach outward and down to the skirts of the crown.
     for (let k = 0; k < 4; k++) {
-      const from = path[Math.max(1, Math.round((path.length - 1) * (.42 + .16 * k)))] ?? tip
-      const a = l.a + (k % 2 ? 1 : -1) * (.42 + .3 * random()), r = 2.55 + .75 * random() - k * .22
+      const at = Math.min(path.length - 2, Math.max(1, Math.round((path.length - 1) * (.36 + .16 * k)))), from = path[at], lead = path[at + 1].clone().sub(path[at - 1])
+      const a = l.a + (k % 2 ? 1 : -1) * (.42 + .3 * random()), r = 3.35 + .85 * random() - k * .34
       const end = v3(r * Math.cos(a), 3.75 + k * 1.12 + .5 * random(), r * Math.sin(a))
-      if (tier < 2) m.stem(limb(from, end, v3(0, .3, 0), tier ? 2 : 4, .06, k + i), t => .085 * (1 - t) + .018, tier ? 3 : 5, () => pale(.8))
+      if (tier < 2) m.stem(bough(from, lead, end, tier ? 4 : 6), t => .095 * (1 - t) + .018, tier ? 3 : 5, () => pale(.8))
       clumps.push({ at: end, size: v3(.98 + .3 * random(), .66 + .2 * random(), .98 + .3 * random()), seed: i * 5 + k + 9 })
     }
   }
-  clumps.push({ at: v3(.1, 8.15, 0), size: v3(1.05, .78, 1), seed: 40 })
-  const middle = v3(0, 5.4, 0)
-  const each = [16, 9, 5][tier], big = [1.12, 1.5, 2.25][tier]
+  clumps.push({ at: v3(.1, 8, 0), size: v3(1.3, .8, 1.25), seed: 40 })
+  const middle = v3(0, 5.2, 0)
+  // Bare twigs carry on past the leaves and break the crown's edge.
+  if (tier < 2) for (const [i, c] of clumps.entries()) for (let k = 0; k < (tier ? 1 : 2); k++) {
+    const away = c.at.clone().sub(middle).normalize().add(v3((random() - .5) * 2.6, .1 + .2 * random(), (random() - .5) * 2.6)).normalize()
+    const end = c.at.clone().add(away.clone().multiply(c.size).multiplyScalar(1.12 + .22 * random()))
+    m.stem(bough(c.at, v3(away.x, away.y - .9, away.z), end, tier ? 3 : 5), t => .024 * (1 - t) + .008, 3, () => pale(.75 + .02 * (i % 5)))
+  }
+  const each = [22, 12, 6][tier], big = [1.12, 1.5, 2.3][tier]
   for (const [index, c] of clumps.entries()) {
     // Far off, each limb keeps its tip and two of its boughs, so the crown stays even all round.
     if (tier === 2 && index < 20 && (index % 5 === 2 || index % 5 === 4)) continue
@@ -275,17 +296,17 @@ function juniper(tier: Tier): THREE.BufferGeometry {
     { p: v3(.05, 2.62, -.12), s: v3(.46, .36, .46) }, { p: v3(-.3, 1.75, .92), s: v3(.42, .3, .38) },
     { p: v3(.1, 1.72, -1.02), s: v3(.42, .3, .38) }, { p: v3(1.05, 1.3, -.2), s: v3(.4, .28, .42) },
   ]
-  const each = [22, 10, 4][tier], big = [.5, .68, 1.02][tier]
+  const each = [58, 22, 8][tier], big = [.29, .43, .68][tier]
   for (const [i, c] of clumps.entries()) {
     if (tier < 2) m.stem(limb(top, c.p, v3(0, -.16, 0), tier ? 2 : 4, .07, i), t => .075 * (1 - t) + .025, tier ? 3 : 5, (t, a) => live(.2 + .8 * t, a))
     for (let k = 0; k < each; k++) {
-      const inner = k < each * .3, d = onBall(k, each, .95, -.6, i)
-      const at = c.p.clone().add(d.clone().multiply(c.s).multiplyScalar(inner ? .25 : .62))
-      // Short scaly sprays, all lifting the same way their mass does.
-      const up = d.clone().add(v3((random() - .5) * .5, .7 + random() * .3, (random() - .5) * .5)).normalize()
+      const inner = k % 3 === 0, d = onBall(k, each, .97, -.8, i)
+      const at = c.p.clone().add(d.clone().multiply(c.s).multiplyScalar(inner ? .42 : .74 + .26 * random()))
+      // Tufts point every way out of the mass, and only lean to the light.
+      const up = d.clone().add(v3((random() - .5) * 1.5, .22 + (random() - .5) * 1.1, (random() - .5) * 1.5)).normalize()
       const face = d.clone().add(v3(random() - .5, random() * .5, random() - .5)).normalize()
-      const size = big * (.8 + .35 * random()), tone = mixHex(0x3f6256, 0xa6c9b0, inner ? .16 : .42 + .4 * d.y + .25 * random())
-      m.spray('scale', at.addScaledVector(up, -size * .42), up, face, d.clone().add(v3(0, .35, 0)).normalize(), size, size * .95, tone.clone().multiplyScalar(.62), tone, { fold: tier === 0, leaf: .5, tremble: .004, phase: random() * TAU })
+      const size = big * (.8 + .35 * random()), tone = mixHex(0x35554b, 0xa6c9b0, inner ? .06 : .36 + .36 * d.y + .34 * random())
+      m.spray('scale', at.addScaledVector(up, -size * .42), up, face, d.clone().add(v3(0, .35, 0)).normalize(), size, size * .95, tone.clone().multiplyScalar(.6), tone, { leaf: .5, tremble: .004, phase: random() * TAU })
     }
     // Pale blue berries, a dusting on the sunny side.
     if (tier === 0) for (let k = 0; k < 5; k++) {
@@ -359,14 +380,14 @@ function soapweed(tier: Tier): THREE.BufferGeometry {
   }
   const stalk = limb(v3(0, .05, 0), v3(.06, 1.42, .03), v3(-.03, 0, .02), [7, 4, 2][tier])
   m.stem(stalk, t => .021 * (1 - .7 * t), [6, 4, 3][tier], t => mixHex(0x7f9169, 0xb9b487, t))
-  const bells = [26, 13, 0][tier]
+  const bells = [32, 15, 0][tier]
   if (tier === 2) m.mass(v3(.03, .98, .015), v3(.095, .47, .095), 5, 4, up => mixHex(0xf6eed3, 0xcfd3a0, smooth(.55, 1, up)), .45, 1, 0)
   for (let i = 0; i < bells; i++) {
-    const t = i / (bells - 1), a = i * GOLDEN, size = (.07 - .036 * t) * [1, 1.3, 2.5][tier]
-    const at = v3(.06 * t + Math.cos(a) * size * .95, .62 + .78 * t, .03 * t + Math.sin(a) * size * .95)
-    const cream = (up: number) => mixHex(0xfaf3dc, 0xcfd3a0, smooth(.62, 1, up))
-    // Buds at the top are closed; below them the bells hang open.
-    m.mass(at, v3(size * .72, size * (1 + .1 * t), size * .72), [7, 5, 4][tier], [5, 3, 2][tier], cream, .45, i, tier === 0 ? .1 : 0, v3(Math.cos(a) * .35, 1, Math.sin(a) * .35))
+    const t = i / (bells - 1), a = i * GOLDEN, bud = t > .74, size = (bud ? .03 - .03 * (t - .74) : .056 - .02 * t) * [1, 1.3][tier === 0 ? 0 : 1]
+    const off = size * (bud ? .7 : 1.25), at = v3(.06 * t + Math.cos(a) * off, .62 + .79 * t, .03 * t + Math.sin(a) * off)
+    const cream = (up: number) => bud ? mixHex(0xe9e3bd, 0xb4bd86, up * .7) : mixHex(0xfaf3dc, 0xcfd3a0, smooth(.62, 1, up))
+    // Buds at the tip are closed and look up; below them the bells hang, mouth down.
+    m.mass(at, v3(size * .7, size * 1.1, size * .7), [7, 5, 4][tier], [5, 3, 2][tier], cream, .45, i, tier || bud ? 0 : .08, v3(Math.cos(a) * (bud ? .5 : -.4), 1, Math.sin(a) * (bud ? .5 : -.4)), { bell: bud ? .15 : .34 })
   }
   return m.build()
 }
@@ -390,7 +411,7 @@ function pear(tier: Tier): THREE.BufferGeometry {
     const first = m.pos.length / 3
     const tone = random()
     m.mass(v3(0, 0, 0), v3(s * .82, s, s * .23), [11, 7, 5][tier], [7, 4, 3][tier],
-      up => mixHex(CLAY, mixHex(0x6b8f74, 0xa6bf94, .25 + .5 * up + .25 * tone).getHex(), lift ? 1 : smooth(.02, .3, up)), .12, i, .03)
+      up => mixHex(CLAY, mixHex(0x6b8f74, 0xa6bf94, .25 + .5 * up + .25 * tone).getHex(), lift ? 1 : smooth(.02, .3, up)), .12, i, .03, undefined, { cell: 'pad' })
     // Stand the pad up: its thin side along `face`, its foot in the ground or on the pad below.
     const basis = new THREE.Matrix4().makeBasis(axis.clone().cross(face.clone().addScaledVector(axis, -face.dot(axis)).normalize()), axis, face.clone().addScaledVector(axis, -face.dot(axis)).normalize())
     const foot = v3(x, lift - .02, z).addScaledVector(axis, s * .93), p = v3(), n = v3()
