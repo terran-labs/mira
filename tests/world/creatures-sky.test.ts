@@ -54,6 +54,10 @@ describe('creatures-sky', () => {
           expect(Math.hypot(pose.x - knot.x, pose.y - knot.y, pose.z - knot.z), `${name} on its perch`).toBeLessThan(.05)
         }
         if (pose.spread > .9 && pose.speed > 5) flew = true
+        // It shuts its wings to fall, never to glide along level like a torpedo.
+        if (pose.speed > 5 && pose.perched < .02 && pose.pitch > -.15) {
+          expect(pose.spread * (1 - pose.tuck), `${name} wings at ${t.toFixed(1)} s`).toBeGreaterThan(.6)
+        }
         const b = birdPoseFrom(pose, t, 3, .1, .5, bird)
         for (const v of Object.values(b)) expect(Number.isFinite(v)).toBe(true)
         Object.assign(before, pose)

@@ -52,6 +52,14 @@ const SHAPES: readonly (readonly number[])[] = []
 ;(SHAPES as number[][])[MODE_STOOP] = [.25, 1, 1, 0, 0, 0, 1]
 ;(SHAPES as number[][])[MODE_ROLL] = [1, .4, 0, 0, .3, 0, 1]
 
+/** One part of the shape between two knots, `e` of the way along. A stoop is a glide until the bird falls (`shut`). */
+function shapeAt(a: number, b: number, k: number, e: number, shut: number): number {
+  const glide = SHAPES[MODE_GLIDE][k]
+  const from = a === MODE_STOOP ? glide + (SHAPES[a][k] - glide) * shut : SHAPES[a][k]
+  const to = b === MODE_STOOP ? glide + (SHAPES[b][k] - glide) * shut : SHAPES[b][k]
+  return from + (to - from) * e
+}
+
 const G = 9.81
 const scratch = {} as FlightSample
 
@@ -103,14 +111,17 @@ export function flightPose(path: FlightPath, seconds: number, out: FlightPose): 
   let roll = Math.atan2(side, G) * w
   if (roll > 1.15) roll = 1.15
   else if (roll < -1.15) roll = -1.15
-  const sa = SHAPES[a.mode], sb = SHAPES[b.mode]
-  out.spread = sa[0] + (sb[0] - sa[0]) * e
-  out.flex = sa[1] + (sb[1] - sa[1]) * e
-  out.tuck = sa[2] + (sb[2] - sa[2]) * e
-  out.flapping = sa[3] + (sb[3] - sa[3]) * e
-  out.tail = sa[4] + (sb[4] - sa[4]) * e
-  out.legs = sa[5] + (sb[5] - sa[5]) * e
-  out.level = sa[6] + (sb[6] - sa[6]) * e
+  // Wings close for a stoop only as the bird falls into it, and open again as it pulls out. The
+  // stretch before a stoop can be a long level glide: blended by time alone, an eagle crossed it
+  // for eight seconds with its wings shut (#863).
+  const fall = Math.min(1, Math.max(0, (-out.pitch - .15) / .35)), shut = fall * fall * (3 - 2 * fall)
+  out.spread = shapeAt(a.mode, b.mode, 0, e, shut)
+  out.flex = shapeAt(a.mode, b.mode, 1, e, shut)
+  out.tuck = shapeAt(a.mode, b.mode, 2, e, shut)
+  out.flapping = shapeAt(a.mode, b.mode, 3, e, shut)
+  out.tail = shapeAt(a.mode, b.mode, 4, e, shut)
+  out.legs = shapeAt(a.mode, b.mode, 5, e, shut)
+  out.level = shapeAt(a.mode, b.mode, 6, e, shut)
   // One whole roll across a stretch that ends in a roll knot, for no reason but joy.
   if (b.mode === MODE_ROLL) roll += e * Math.PI * 2
   out.roll = roll
