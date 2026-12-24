@@ -198,9 +198,17 @@ export class SnapshotBuffer {
         const lhsEpoch = this.epochs[i]
         const rhsEpoch = this.epochs[i - 1]
         if (lhsEpoch !== rhsEpoch) {
-          // Never interpolate across a Portal Gun transit or teleport discontinuity.
-          const pick = at >= rhs.t ? rhs : lhs
+          // A carry through a portal, or a teleport, happened somewhere between these two states.
+          // Never a point between the two places. Each side is played along its own velocity as
+          // far as the middle of the gap: the vehicle is seen driving into the opening and coming
+          // out of the other already at speed, and does not stand still for a send interval and
+          // then jump (#1075). A vehicle set down at rest has no velocity to play.
+          const pick = at >= (lhs.t + rhs.t) / 2 ? rhs : lhs
           copy(out, pick)
+          if (!pick.paused) {
+            const along = Math.max(-CARRY_PLAY, Math.min(CARRY_PLAY, at - pick.t))
+            out.p[0] += pick.v[0] * along; out.p[1] += pick.v[1] * along; out.p[2] += pick.v[2] * along
+          }
           out.epoch = pick === rhs ? rhsEpoch : lhsEpoch
         } else {
           const span = rhs.t - lhs.t
@@ -249,6 +257,13 @@ export class SnapshotBuffer {
     this.epochs.length = 0
   }
 }
+
+/**
+ * The longest a state is played along its velocity toward a carry it was sent just before or just
+ * after, seconds. Two send intervals at the room's 20 a second: past that (states were lost) the
+ * vehicle waits rather than drive on through whatever stands behind the opening.
+ */
+const CARRY_PLAY = 0.1
 
 function finite3(v: readonly number[]): boolean {
   return Number.isFinite(v[0]) && Number.isFinite(v[1]) && Number.isFinite(v[2])

@@ -179,10 +179,18 @@ describe('SnapshotBuffer', () => {
     expect(pre.p[0]).toBeCloseTo(100.25)
     expect(pre.epoch).toBe(0)
 
-    // Mid-interval across the portal jump: holds pre-portal pose (zero midpoint smear).
-    const across = b.sample(1.075, 1)
-    expect(across.p[0]).toBeCloseTo(100.5)
-    expect(across.epoch).toBe(0)
+    // Across the portal jump the vehicle is never anywhere between the two places, and it keeps
+    // moving: the first half of the gap carries on from before, the second leads into after (#1075).
+    const into = b.sample(1.06, 1)
+    expect(into.p[0]).toBeCloseTo(100.6)
+    expect(into.epoch).toBe(0)
+    const out = b.sample(1.09, 1)
+    expect(out.p[0]).toBeCloseTo(219.9)
+    expect(out.epoch).toBe(1)
+    for (let t = 1.05; t <= 1.1; t += 0.002) {
+      const x = b.sample(t, 1).p[0]
+      expect(x < 101 || x > 219, `at ${t.toFixed(3)} the vehicle is at ${x}`).toBe(true)
+    }
 
     // At and after the post-portal timestamp: snaps to post-portal epoch 1 and resumes smooth interpolation.
     const landed = b.sample(1.10, 1)
