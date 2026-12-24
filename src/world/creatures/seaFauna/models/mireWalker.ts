@@ -42,7 +42,9 @@ export function mireWalkerSkin(ctx: Coat,j: MireWalkerJoints) {
 
   function plume(pivot: Group,s: number) {
     const part = new Sculpt(ctx,pivot,'Coral gill fan')
-    part.oval([0,0,s*.003],[.012,.0115,.0115],rose,0,8)
+    // Four axial intervals sample the equator on both profiles. Otherwise
+    // the base falls just below the distant cutoff and the whole fan vanishes.
+    part.oval([0,0,s*.003],[.012,.0115,.0115],rose,0,6)
     for (let i=0;i<3;i++) {
       const y = .048-.018*i, z = s*(.019+.012*i), x = -.008-.013*i
       part.loft([[0,0,0,.005],[x*.4,y*.5,z*.5,.0035],[x,y,z,.001]],
