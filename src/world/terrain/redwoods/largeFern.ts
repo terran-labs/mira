@@ -40,7 +40,9 @@ export function largeFern(seed: number, level: FernLevel, look: RedwoodLook = DE
     b.blade(middle[0], middle[2])
     const edge = (t: number, sign: number) => point(t, sign * (0.009 * (1 - t) + (level === 'far' ? 0.55 : level === 'mid' ? 0.13 : 0) * span(t)))
     for (let k = 0; k < segments; k++) {
-      const t = k / segments, u = (k + 1) / segments
+      // Keep the high point of the curl even in the five-segment silhouette.
+      const t = young && level === 'far' && k === 4 ? 0.86 : k / segments
+      const u = young && level === 'far' && k === 3 ? 0.86 : (k + 1) / segments
       const c = dark.clone().lerp(light, 0.65 * u)
       b.tri(edge(t, -1), edge(t, 1), edge(u, -1), [dark, c, c], [t, t, u], 1)
       if (k + 1 < segments) b.tri(edge(t, 1), edge(u, 1), edge(u, -1), [c, light, c], [t, u, u], 1)

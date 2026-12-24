@@ -134,7 +134,7 @@ async function main() {
   const t3 = performance.now()
   const tris = (g: THREE.BufferGeometry) => (g.index?.count ?? g.getAttribute('position').count) / 3
   const t4 = performance.now()
-  const frame = Number(q.get('frame') ?? (tree ? 128 : 96))
+  const frame = Number(q.get('frame') ?? (tree ? q.get('views') === '2' ? 64 : 80 : 96))
   const atlasI = fern ? null : bakeImpostors(renderer, [tree || log ? mid : hero], atlas, frame)
   const bakeMs = performance.now() - t4
   // The game's full set: every variant into one atlas, as covered entry does it.

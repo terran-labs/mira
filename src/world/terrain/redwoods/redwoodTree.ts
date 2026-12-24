@@ -23,7 +23,8 @@ function trunk(seed: number, young: boolean, broken: boolean) {
   const ribs = Array.from({ length: 7 }, (_, i) => ({
     angle: phase + i * tau / 7 + random() * 0.23,
     height: i === 0 ? 11 : 8 + 3 * random(),
-    size: i === 0 ? 1 : 0.76 + random() * 0.24,
+    size: i === 0 ? 1 : 0.84 + random() * 0.16,
+    width: 21 + 13 * random(),
     drift: i === 1 ? -0.79 : random() * 0.28 - 0.14,
   }))
   const surface = (y: number, a: number) => {
@@ -31,17 +32,19 @@ function trunk(seed: number, young: boolean, broken: boolean) {
     let fold = 0
     for (const rib of ribs) {
       const distance = a - rib.angle - rib.drift * smooth(0, 8, h)
-      fold += rib.size * Math.exp(16 * (Math.cos(distance) - 1)) * (1 - smooth(3, rib.height, h))
+      fold += rib.size * Math.exp(rib.width * (Math.cos(distance) - 1)) * (1 - smooth(3, rib.height, h))
     }
     const grooves = 0.041 * Math.cos(13 * a + phase) + 0.019 * Math.sin(21 * a - 0.13 * h)
     const burl = Math.exp(-((h - 3.25) ** 2) * 4 - 43 * (1 - Math.cos(a - phase - 2.2)))
     const buttress = Math.min(1, fold)
-    // Keep wood behind the cylindrical foot even in the valleys. The tallest
-    // ribs run continuously from 3.1 m at the soil into the ordinary taper.
-    const skirt = 0.54 * Math.exp(-h * 1.32)
-    const base = 0.34 * (1 - smooth(0, 8.8, h))
-    const relief = (0.245 * buttress + grooves + 0.11 * burl) * (1 - smooth(3, 10, h))
-    const r = radius(y) + (young ? 0.19 : 1) * Math.min(1.1, skirt + base + relief)
+    // Cut the valleys into the root flare. Keep the crests against the
+    // cylindrical foot, then blend them into the stem above the bumper.
+    const skirt = 0.72 * Math.exp(-h * 0.97)
+    const taper = 1 - smooth(3, 10, h)
+    const crest = 0.38 * taper + skirt
+    const depth = 0.4 + 0.26 * Math.exp(-h * 0.94)
+    const recess = depth * (1 - buttress) - grooves - 0.11 * burl
+    const r = radius(y) + (young ? 0.19 : 1) * Math.min(1.1, crest - recess * taper)
     return add(axis(y), radial(a + 0.009 * y), r)
   }
   return { axis, radius, surface, phase, top, young }
