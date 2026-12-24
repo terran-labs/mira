@@ -60,20 +60,24 @@ export interface GeologyStyle {
   silt: number
   /** How readily hard beds break through gentle slopes as ribs, 0 to 1. */
   ribs: number
+  /** Bed breakup (issue 898, bedBreakup.ts): the beds' dip in degrees, a fault's throw in metres, and how dark joints are, 0 to 1. */
+  dip: number
+  throw: number
+  joints: number
 }
 
 /** By planet look (palettes.ts LOOK_NAMES): volcanic, desert, alpine, archipelago, ice, obsidian, badlands, moon, swamp, ares (Mars). */
 export const GEOLOGY_STYLES: readonly GeologyStyle[] = [
-  { bed: 1.8, tone: 0.30, parting: 0.55, cast: 0.02, silt: 0.15, ribs: 0.6 }, // volcanic: dark basalt ledges
-  { bed: 2.6, tone: 0.42, parting: 0.50, cast: 0.08, silt: 0.50, ribs: 0.8 }, // desert: warm sandstone, as its arches
-  { bed: 1.4, tone: 0.34, parting: 0.70, cast: 0.03, silt: 0.25, ribs: 0.9 }, // alpine: fractured slate and granite
-  { bed: 2.2, tone: 0.32, parting: 0.45, cast: 0.05, silt: 0.35, ribs: 0.6 }, // archipelago: coastal cliff rock
-  { bed: 3.2, tone: 0.22, parting: 0.75, cast: -0.04, silt: 0.10, ribs: 0.5 }, // ice: bright glacial fractures
-  { bed: 2.0, tone: 0.20, parting: 0.60, cast: 0.01, silt: 0.05, ribs: 0.5 }, // obsidian: dark glassy ledges
-  { bed: 3.0, tone: 0.50, parting: 0.45, cast: 0.10, silt: 0.45, ribs: 0.9 }, // badlands: banded canyon walls
-  { bed: 4.0, tone: 0.18, parting: 0.30, cast: 0.00, silt: 0.60, ribs: 0.4 }, // moon: dusty regolith over basalt
-  { bed: 2.0, tone: 0.30, parting: 0.40, cast: 0.05, silt: 0.30, ribs: 0.5 }, // swamp: mossy cliff rock
-  { bed: 2.3, tone: 0.48, parting: 0.64, cast: 0.10, silt: 0.45, ribs: 0.88 }, // ares (Mars): Gale/Jezero layered sedimentary & fractured basalt
+  { bed: 1.8, tone: 0.30, parting: 0.55, cast: 0.02, silt: 0.15, ribs: 0.6, dip: 4, throw: 5, joints: 0.8 }, // volcanic: dark basalt ledges
+  { bed: 2.6, tone: 0.42, parting: 0.50, cast: 0.08, silt: 0.50, ribs: 0.8, dip: 0.5, throw: 3, joints: 0.5 }, // desert: warm sandstone, as its arches
+  { bed: 1.4, tone: 0.34, parting: 0.70, cast: 0.03, silt: 0.25, ribs: 0.9, dip: 6, throw: 4, joints: 0.7 }, // alpine: fractured slate and granite
+  { bed: 2.2, tone: 0.32, parting: 0.45, cast: 0.05, silt: 0.35, ribs: 0.6, dip: 5, throw: 5, joints: 0.6 }, // archipelago: coastal cliff rock
+  { bed: 3.2, tone: 0.22, parting: 0.75, cast: -0.04, silt: 0.10, ribs: 0.5, dip: 3, throw: 6, joints: 0.8 }, // ice: bright glacial fractures
+  { bed: 2.0, tone: 0.20, parting: 0.60, cast: 0.01, silt: 0.05, ribs: 0.5, dip: 4, throw: 4, joints: 0.7 }, // obsidian: dark glassy ledges
+  { bed: 3.0, tone: 0.50, parting: 0.45, cast: 0.10, silt: 0.45, ribs: 0.9, dip: 1, throw: 3, joints: 0.4 }, // badlands: banded canyon walls
+  { bed: 4.0, tone: 0.18, parting: 0.30, cast: 0.00, silt: 0.60, ribs: 0.4, dip: 3, throw: 7, joints: 0.3 }, // moon: dusty regolith over basalt
+  { bed: 2.0, tone: 0.30, parting: 0.40, cast: 0.05, silt: 0.30, ribs: 0.5, dip: 6, throw: 4, joints: 0.5 }, // swamp: mossy cliff rock
+  { bed: 2.3, tone: 0.48, parting: 0.64, cast: 0.10, silt: 0.45, ribs: 0.88, dip: 2, throw: 3, joints: 0.5 }, // ares (Mars): Gale/Jezero layered sedimentary & fractured basalt
 ]
 export const geologyStyle = (look: number): GeologyStyle => GEOLOGY_STYLES[Math.round(look)] ?? GEOLOGY_STYLES[1]
 

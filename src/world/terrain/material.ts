@@ -43,7 +43,8 @@ import {
 } from './pbrTerrainPacks'
 import { zoneGroundColour, zoneIceLine, zoneLedgeSnow, zoneSnow, zoneSnowOn, zoneTalus, zoneTalusAmount, zoneSnowAspect, zoneSnowColour, zoneSnowHold, zoneSnowLine, zoneSnowSoftness, zoneTint, zoneWeights, zoneWindScour } from './elevationZonesShader'
 import { defineParam, params } from '../../../shared/params'
-import { alpineGranite, alpineRoadLook, terrainCliffGeology, terrainMacroNormalsAA, terrainMarsRealism, terrainWetShores } from '../../../shared/previewParams'
+import { alpineGranite, alpineRoadLook, terrainBedBreakup, terrainBedDip, terrainBedJoints, terrainBedThrow, terrainCliffGeology, terrainMacroNormalsAA, terrainMarsRealism, terrainWetShores } from '../../../shared/previewParams'
+import { bedJointFn, bedShiftFn, dipSlope } from './bedBreakup'
 import {
   LOOK_MARS, MARS_BASALT_ROUGHNESS, MARS_COLORS, MARS_CROSS, MARS_DUST_ROUGHNESS, MARS_FINE_AMP, MARS_FINE_FREQ,
   MARS_FINE_REACH, MARS_MEGA_AMP, MARS_MEGA_FREQ, MARS_MEGA_REACH, MARS_RIPPLE_SLOPE_HI, MARS_RIPPLE_SLOPE_LO,
@@ -1123,6 +1124,17 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const uGeology = uniform(geologyTier(terrainCliffGeology.value, terrainCliffGeologyDetail.value))
   const uGeologyRelief = uniform(terrainCliffGeologyRelief.value)
   const geologyRock = uniform(new THREE.Vector4(2.6, 0.42, 0.5, 0.08))
+  // Bed breakup (issue 898, bedBreakup.ts): (dip slope, throw metres, joint darkness, seed). `bedBreakOn` is
+  // compiled in or out with the surface (surfaceKey), so off is the shipped shader, exactly.
+  const uBedBreak = uniform(new THREE.Vector4(0, 0, 0, 0))
+  let bedBreakOn = false
+  let bedLook = 0
+  const applyBedBreak = (): void => {
+    const rock = geologyStyle(bedLook)
+    uBedBreak.value.set(dipSlope(rock.dip * terrainBedDip.value), rock.throw * terrainBedThrow.value, rock.joints * terrainBedJoints.value, bedLook * 7.31 + 1.7)
+  }
+  /** The height every bedded term reads: the point's own, moved by its fault block where the breakup is compiled in. */
+  const bedY = (): GroundNode => (bedBreakOn ? p.y.add(bedShiftFn(p, uBedBreak)) : p.y)
   const geologyDust = uniform(new THREE.Vector2(0.5, 0.8))
   /** Photorealistic Mars regolith, megaripples and basalt geology (issue 486): 1 on Mars with preview on, 0 otherwise. */
   const uMarsRealism = uniform(0)
@@ -1245,6 +1257,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     opts: { alpine: boolean; snow: boolean; lava: boolean; accent?: boolean; volcanicBands?: boolean; ascent?: boolean; roadWeather?: GroundNode } = { alpine: true, snow: true, lava: true, accent: true, volcanicBands: true },
   ) => {
     const isDynamicRock = typeof rockOnly !== 'boolean'
+    const atY: GroundNode = at === p ? bedY() : at.y
     const atN = at === p ? pN : shadeAt(at).toVar()
     const slow = at === p ? terrainSlow : slowNoise(atN).toVar()
     const huge = slow.x
@@ -1276,7 +1289,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     )
     let col: GroundNode
     if (rockOnly === true) {
-      const strata = sin(at.y.mul(0.3).add(big.mul(7)).add(mid.mul(2.5))).mul(0.5).add(0.5)
+      const strata = sin(atY.mul(0.3).add(big.mul(7)).add(mid.mul(2.5))).mul(0.5).add(0.5)
       col = mix(pal.rockDark, pal.rockLight, strata.mul(0.22).add(mid.mul(0.45)).add(0.35))
     } else {
       // Skip cliff strata sin(), rock mix, and scree talus on ~75% of terrain pixels (flat/gentle ground),
@@ -1285,7 +1298,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         if (useShaderF16(builder)) {
           enableF16(builder)
           return terrainBaseBlendF16({
-            c: cliff, huge, big, mid, grit, atY: at.y, uScree,
+            c: cliff, huge, big, mid, grit, atY, uScree,
             groundDark: pal.groundDark, groundLight: pal.groundLight,
             rockDark: pal.rockDark, rockLight: pal.rockLight,
           })
@@ -1298,7 +1311,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           out.assign(soilCol)
         })
         If(c.greaterThan(0.001), () => {
-          const strata = sin(at.y.mul(0.3).add(big.mul(7)).add(mid.mul(2.5))).mul(0.5).add(0.5)
+          const strata = sin(atY.mul(0.3).add(big.mul(7)).add(mid.mul(2.5))).mul(0.5).add(0.5)
           const rock = mix(pal.rockDark, pal.rockLight, strata.mul(0.22).add(mid.mul(0.45)).add(0.35)).toVar()
           const rockMix = select(c.greaterThanEqual(0.999), rock, mix(soilCol, rock, c)).toVar()
           out.assign(rockMix)
@@ -2242,7 +2255,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const visibleBeds = invHermite(bedPixelOf(), 0.25, 1 / 0.35).mul(invHermite(camDist, GEOLOGY_FADE, 1 / (GEOLOGY_REACH - GEOLOGY_FADE)))
           const seen = (ascentCoverage ? visibleBeds.mul(float(1).sub(ascentCoverage)) : visibleBeds).toVar()
           If(seen.greaterThan(0.001), () => {
-            const height = p.y.add(terrainMidSlow.z).add(big.mul(BED_WAVE.big)).add(mid.mul(BED_WAVE.mid)).toVar()
+            const height = bedY().add(terrainMidSlow.z).add(big.mul(BED_WAVE.big)).add(mid.mul(BED_WAVE.mid)).toVar()
             const weight = float(seen).toVar()
             // Exfoliation sheets are thicker and curve around the face. Give them more
             // relief within a group, and offset the next group across the healed joint.
@@ -2289,6 +2302,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
               const open = sin(b.add(0.5).floor().mul(3.7).add(1.1)).mul(0.4).add(0.6)
               parting.assign(band.mul(open).mul(hermite(fine.add(mid.mul(0.5)), -0.45, 1 / 0.55)))
             })
+            if (bedBreakOn) parting.assign(max(parting, bedJointFn(p, uBedBreak, worldFoot)))
             // Pale dust lies on the top of a bed, least on a hard one and none in a parting.
             dust.assign(hermite(through, 0.74, 1 / 0.2).mul(float(1).sub(hard.mul(0.5))).mul(float(1).sub(parting)).mul(geologyDust.x).mul(0.5))
           })
@@ -3385,7 +3399,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       If(rStrat.greaterThan(0.001), () => {
         const cliffFade = invHermite(dist, 60, 1 / 320)
         const bandRate = biomeAlpine ? mix(0.95, 0.61, granite) : float(0.95)
-        const beds = sin(p.y.mul(bandRate).add(bigN.mul(5.5)).add(midN.mul(2.2))).mul(0.28).mul(rStrat)
+        const beds = sin(bedY().mul(bandRate).add(bigN.mul(5.5)).add(midN.mul(2.2))).mul(0.28).mul(rStrat)
         const cliffH = beds.toVar()
         if (biomeAlpine) If(granite.greaterThan(0.5), () => { cliffH.mulAssign(graniteStructure().x.mul(0.76)) })
         const rCrag = resolved(0.68).toVar()
@@ -3408,7 +3422,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     If(uFarRelief.greaterThan(0.5).and(dist.greaterThan(MACRO_FROM)).and(dist.lessThan(MACRO_TO)).and(cliffAmount.greaterThan(0.01)), () => {
       const share = hermite(dist, MACRO_FROM, 1 / (MACRO_FULL - MACRO_FROM)).mul(invHermite(dist, MACRO_FADE, 1 / (MACRO_TO - MACRO_FADE)))
       const bandRate = biomeAlpine ? mix(STRATA_RATE, STRATA_RATE * 0.67, granite) : float(STRATA_RATE)
-      const strata = sin(p.y.mul(bandRate).add(bigN.mul(STRATA_BIG)).add(midN.mul(STRATA_MID))).abs().mul(STRATA_HEIGHT).mul(resolved(STRATA_FREQUENCY))
+      const strata = sin(bedY().mul(bandRate).add(bigN.mul(STRATA_BIG)).add(midN.mul(STRATA_MID))).abs().mul(STRATA_HEIGHT).mul(resolved(STRATA_FREQUENCY))
       const crags = midN.mul(CRAG_HEIGHT).add(bigN.mul(BUTTRESS_HEIGHT)).mul(resolved(CRAG_FREQUENCY))
       const layers = strata.toVar()
       if (biomeAlpine) If(granite.greaterThan(0.5), () => { layers.mulAssign(graniteStructure().x.mul(0.90)) })
@@ -3573,6 +3587,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     | (biomeAccent ? 8192 : 0) | (biomeVolcanicBands ? 16384 : 0)
     | (biomeWetShore ? 32768 : 0) | (geoTier2 ? 65536 : 0)
     | (biomeKalraith ? 131072 : 0) | (biomeBadlands ? 262144 : 0) | (biomeGlacial ? 524288 : 0)
+    | (bedBreakOn ? 1048576 : 0)
     | (biomeAscent ? 1048576 : 0) | (biomeSierra ? 2097152 : 0) | (biomeGranitic ? 4194304 : 0)
     | (graniteGrainOn ? 8388608 : 0) | (biomePbrRocks ? 16777216 : 0)
   const snapshot = () => ({
@@ -3603,7 +3618,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     emissiveNode: material.emissiveNode,
   })
   const surfaces = new Map([[surfaceKey(), snapshot()]])
+  // Mars keeps its own strata (marsStrata.ts) and packed Alpine granite draws no procedural beds.
+  const wantBedBreak = (): boolean => terrainBedBreakup.value > 0 && !biomeMars && !(biomeGranitic && biomePbrRocks)
   const rebuild = () => {
+    bedBreakOn = wantBedBreak()
     const key = surfaceKey()
     const saved = surfaces.get(key)
     if (saved) {
@@ -3803,6 +3821,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       }
       return
     }
+    if (id === terrainBedDip.def.id || id === terrainBedThrow.def.id || id === terrainBedJoints.def.id) { applyBedBreak(); return }
+    if (id === terrainBedBreakup.def.id) { if (wantBedBreak() !== bedBreakOn) rebuild(); return }
     if (id === terrainCliffGeologyRelief.def.id) { uGeologyRelief.value = terrainCliffGeologyRelief.value; return }
     if (id === terrainBlendWidth.def.id) { uBlend.value = terrainBlendWidth.value; applyBlendAndSnow(); return }
     if (id === terrainScree.def.id) { uScree.value = terrainScree.value; return }
@@ -3915,6 +3935,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       accentMode.value.set(c.accent ? 1 : 0, c.accentShore, c.sparkle)
       gloss.value = c.gloss
       const rock = geologyStyle(groundLook)
+      bedLook = groundLook
+      applyBedBreak()
       if (nextGlacial) {
         geologyRock.value.set(rock.bed, rock.tone * 0.48, rock.parting * 0.38, rock.cast)
         geologyDust.value.set(rock.silt * 0.46, rock.ribs * 0.45)
@@ -3980,6 +4002,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         || nextKalraith !== biomeKalraith || nextBadlands !== biomeBadlands || nextGlacial !== biomeGlacial
         || nextTrack !== biomeTrack || nextAccent !== biomeAccent
         || nextVolcanicBands !== biomeVolcanicBands || nextWetShore !== biomeWetShore
+        || (terrainBedBreakup.value > 0 && !nextMars && !(nextGranitic && biomePbrRocks)) !== bedBreakOn
       ) {
         const snowChanged = nextSnow !== biomeSnow
         const groundBiomeChanged = snowChanged || nextAlpine !== biomeAlpine || nextLava !== biomeLava

@@ -1235,6 +1235,28 @@ export const terrainCliffGeology = defineParam<number>({
   id: 'terrain.cliffGeology', label: 'Cliff geology: beds, partings and ledges (preview)',
   group: 'Terrain', scope: 'client', default: 1, min: 0, max: 1, step: 1,
 })
+/**
+ * Bed breakup (issue 898, src/world/terrain/bedBreakup.ts): the rock's beds stop running level
+ * from one end of a cliff to the other. Fault blocks drop and tilt them, the stack dips, and
+ * joints cut the near beds. 0 is the shipped ground, exactly: the breakup is compiled out.
+ * A change of the switch builds the ground's surface once; the three multipliers are one uniform.
+ */
+export const terrainBedBreakup = defineParam<number>({
+  id: 'terrain.bedBreakup', label: 'Rock beds: fault blocks, dip and joints (preview)',
+  group: 'Terrain', scope: 'client', default: 0, min: 0, max: 1, step: 1,
+})
+export const terrainBedDip = defineParam<number>({
+  id: 'terrain.bedDip', label: 'Rock beds: dip, times the planet\'s own',
+  group: 'Terrain', scope: 'client', default: 1, min: 0, max: 3, step: 0.05,
+})
+export const terrainBedThrow = defineParam<number>({
+  id: 'terrain.bedThrow', label: 'Rock beds: fault throw, times the planet\'s own',
+  group: 'Terrain', scope: 'client', default: 1, min: 0, max: 3, step: 0.05,
+})
+export const terrainBedJoints = defineParam<number>({
+  id: 'terrain.bedJoints', label: 'Rock beds: joint darkness, times the planet\'s own',
+  group: 'Terrain', scope: 'client', default: 1, min: 0, max: 2, step: 0.05,
+})
 export const terrainMacroNormalsAA = defineParam<number>({
   id: 'terrain.macroNormalsAA', label: 'Far rock relief and steady highlights (preview)',
   group: 'Terrain', scope: 'client', default: 1, min: 0, max: 1, step: 1,
