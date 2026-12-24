@@ -602,13 +602,14 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
   }
   override setup(builder: NodeBuilder) {
     // Going in at a doorway of the hill's own rock (#819), light has come off stone and not straight from
-    // the sky or the open country: it keeps its strength and eases to the hue the cave's own rock takes
-    // (rockMaterial.ts recolour), so the two agree where one gives way to the other. On the hill, nothing.
+    // the sky or the open country: it keeps its strength and eases to the hue of light off stone. Over the
+    // whole way in: a tall brow looks at the sky for metres past its door, and turning warm there in one
+    // stride drew a pale ring round the mouth of every shaded cave. On the hill, nothing.
     const self = this as unknown as { colorNode: N; groundColorNode: N }, sky = self.colorNode, country = self.groundColorNode
     caveAccessHere(builder, litWorld(builder))
     const cave = accessByBuilder.get(builder)
     if (cave?.own && cave.threshold && !(builder.material as { userData?: { caveRock?: boolean } }).userData?.caveRock) {
-      const deep = cave.own.mul(smoothstep(0, 6, cave.threshold)).mul(0.9)
+      const deep = cave.own.mul(smoothstep(3, 12, cave.threshold)).mul(0.9)
       const offStone = (light: N): N => mix(light, vec3(CAVE_LIGHT_HUE[0], CAVE_LIGHT_HUE[1], CAVE_LIGHT_HUE[2]).mul(light.dot(vec3(0.2126, 0.7152, 0.0722))), deep)
       self.colorNode = offStone(sky)
       self.groundColorNode = offStone(country)

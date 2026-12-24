@@ -1291,21 +1291,44 @@ export function springSites(
   return kept
 }
 
+/** What a door no wheels can come up to costs a place: a cave to drive into is worth more than a finer one up a cliff. */
+const CLIFF = 0.1
+/** The most the ground may fall in four metres on the way down from a door, for wheels to come up it. */
+const WAY = 4.5
+
+/** Whether wheels can come up to a mouth: its stream runs down a slope, not over a cliff. */
+export function wayTo({ mouth }: SolvedCave, { inX, inZ }: SpringSite, heightAt: (x: number, z: number) => number): boolean {
+  let last = Infinity
+  // From out in front of the brow. The lowest ground across the stream is its valley's floor.
+  for (let out = 8; out <= 24; out += 4) {
+    let floor = Infinity
+    for (let side = -6; side <= 6; side += 3) floor = Math.min(floor, heightAt(mouth.x - inX * out - inZ * side, mouth.z - inZ * out + inX * side))
+    if (last < Infinity && last - floor > WAY) return false
+    last = floor
+  }
+  return true
+}
+
 /**
- * Shape the hill at each of `sites` and solve its cave, until one has a mouth of its own. Where none
- * has, the best place is worn again by other weather, along other cracks and beds, until it has one.
- * The owner, 24 December 2026: "every single one is unique", and no more kilns. `shape` is `shapeHead`
- * with the world's grid and what to keep.
+ * Shape the hill at each of `sites` and solve its cave, until one has a mouth of its own and a way up
+ * to it. Where none has, the best place is worn again by other weather, along other cracks and beds,
+ * until it has one. The owner, 24 December 2026: "every single one is unique", and no more kilns.
+ * `shape` is `shapeHead` with the world's grid and what to keep.
  */
 export function openSpring<T extends SpringSite>(sites: readonly T[], shape: (site: T) => SpringHead<T>): { head: SpringHead<T>; cave: SolvedCave } | undefined {
-  let best: { site: T; head: SpringHead<T>; cave: SolvedCave } | undefined
-  const wear = (site: T): boolean => {
+  let best: { site: T; head: SpringHead<T>; cave: SolvedCave; value: number } | undefined
+  const wear = (site: T): void => {
     const head = shape(site), cave = solveSpring(head.site, head.heightAt, head.keep)
-    if (cave && (!best || worth(cave.mouth) > worth(best.cave.mouth))) best = { site, head, cave }
-    return best !== undefined && worth(best.cave.mouth) >= PLAIN
+    if (!cave) return
+    const value = worth(cave.mouth) - (wayTo(cave, head.site, head.heightAt) ? 0 : CLIFF)
+    if (!best || value > best.value) best = { site, head, cave, value }
   }
-  if (sites.some(wear) || !best) return best
+  for (const site of sites) {
+    wear(site)
+    if (best && best.value >= PLAIN) return best
+  }
+  if (!best) return undefined
   const { site } = best
-  for (let k = 1; k <= AGAIN; k++) if (wear({ ...site, seed: subSeed(site.seed, k) })) break
+  for (let k = 1; k <= AGAIN && worth(best.cave.mouth) < PLAIN; k++) wear({ ...site, seed: subSeed(site.seed, k) })
   return best
 }

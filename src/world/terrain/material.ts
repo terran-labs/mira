@@ -3100,11 +3100,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const { form, floor: openFloor } = outdoorMinimum(normalView)
     out.assign(mix(openFloor, caveMinimumRadiance.mul(form), within))
     // A spring cave's pool lights the rock that looks on it (#819): lava by its own glow, water with the
-    // daylight that comes in at the mouth.
+    // daylight that comes in at the mouth, and only under cover: a brow in its own hill's shade has none to pass on.
     if (clipmap) {
       const lit = float(clipmap.poolLit).toVar()
       If(lit.greaterThan(0.002), () => {
-        const thrown = biomeLava ? CAVE_LAVA_LIGHT.mul(glow) : sunOnOpenGround.mul(caveAccessAt(positionWorld)).mul(0.55 / Math.PI)
+        const thrown = biomeLava ? CAVE_LAVA_LIGHT.mul(glow) : sunOnOpenGround.mul(caveAccessAt(positionWorld)).mul(within).mul(0.55 / Math.PI)
         out.addAssign(diffuseColor.rgb.mul(thrown).mul(lit))
       })
     }
