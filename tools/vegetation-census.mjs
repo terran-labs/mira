@@ -2,7 +2,7 @@
  * Vegetation census (#864): what grows in every biome, as a player meets it. Captures for
  * review, not a check.
  *
- *   node tools/vegetation-census.mjs <page url> <out dir> [--seeds=373048,4242] [--worlds=alpine,swamp] [--sizes=desktop,phone]
+ *   node tools/vegetation-census.mjs <page url> <out dir> [--seeds=373048,4242] [--worlds=alpine,swamp] [--sizes=desktop,phone] [--gfx=N]
  *
  * For each world recipe and seed it opens the world by day and takes five frames:
  *   arrival    the game's own camera where the player lands
@@ -28,6 +28,8 @@ const worlds = list('worlds', RECIPES), seeds = list('seeds', '373048,4242'), si
 const SHOTS = ['arrival', 'tallest', 'densest', 'shore', 'underwater']
 await mkdir(out, { recursive: true })
 // The whole job is bounded: a hung page must not hold a browser slot.
+/** --gfx=N pins one quality level for every page, for a frame per level; otherwise 4 on desktop and 2 on a phone. */
+const gfxFlag = flags.find((f) => f.startsWith('--gfx='))?.slice(6)
 const limitMinutes = Number(flags.find((f) => f.startsWith('--minutes='))?.slice(10) ?? 48)
 setTimeout(() => { console.log('vegetation-census: deadline reached, giving up'); process.exit(2) }, limitMinutes * 60 * 1000).unref()
 
@@ -257,7 +259,7 @@ async function open(world, seed, size) {
   // The ordinary start a new player gets (?planet= with a seed), never a ?world= link: a link
   // opens the bare recipe at its link version, so Alpine comes without its Sierra forest.
   const which = `planet=${world}&seed=${seed}`
-  await page.goto(`${base}?autoplay=1&vehicle=buggy&${which}&gfx=${phone ? 2 : 4}&daydream=0`)
+  await page.goto(`${base}?autoplay=1&vehicle=buggy&${which}&gfx=${gfxFlag ?? (phone ? 2 : 4)}&daydream=0`)
   await page.waitForFunction(() => window.mira?.game.tick > 10, null, { timeout: 240000 })
   await page.evaluate(helpers)
   const setting = await page.evaluate(() => {
