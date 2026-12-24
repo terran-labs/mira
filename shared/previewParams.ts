@@ -1422,7 +1422,7 @@ export const worldSpaceBases = defineParam<number>({
 
 /**
  * Issue 542. Build mode: a player places pieces from a curated library and they become part of
- * the world, saved in the browser per world (src/build/). Off hides the Build chip and the N key.
+ * the world, saved in the browser per world (src/build/). Off hides the Build chip and the O key.
  */
 export const buildModeEnabled = defineParam<boolean>({
   id: 'build.enabled', label: 'Build mode', group: 'World', scope: 'client', default: true,

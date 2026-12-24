@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { Quaternion, Scene, Vector3 } from 'three/webgpu'
 import type { Game, System } from '../../src/core/Game'
@@ -183,6 +184,22 @@ describe('Daydream', () => {
     expect(daydream.active).toBe(false)
     expect(player.object.userData.autopilot).toBeUndefined()
     daydream.dispose()
+  })
+  // #542: on a phone a tap on the ground is not a driving input, so somebody building looks idle.
+  it('never drives a parked vehicle off while its player builds, and starts counting when they stop', () => {
+    const { game } = harness(), terrain = flat(800)
+    const player = new MiraBuggy(game, terrain, new Vector3(0, 1, 0))
+    let building = true
+    const daydream = new Daydream(game, terrain, player)
+    daydream.setBlocker(() => building)
+    for (let s = 0; s < 120; s++) { daydream.update(1); daydream.fixedUpdate(DT) }
+    expect(daydream.active).toBe(false)
+    building = false
+    daydream.update(14); expect(daydream.active).toBe(false)
+    daydream.update(1); expect(daydream.active).toBe(true)
+    daydream.dispose()
+    // The wiring in main.ts, which no unit test runs.
+    expect(readFileSync('src/main.ts', 'utf8')).toMatch(/daydream\.setBlocker\([^\n]*isBuilding\(\)[^\n]*[\s\S]*isBuilding = \(\) => build\.isActive/)
   })
   it('keeps Daydream active during camera controls and releases immediately on driving/gameplay inputs', () => {
     const events = new EventTarget()

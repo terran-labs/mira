@@ -129,6 +129,8 @@ async function main(): Promise<void> {
   let ufoSession: ReturnType<typeof phoneHome.mount> | undefined
   /** The visit's craft is here: automatic idle cruising waits, so a hands-off visitor still watches it. */
   let ufoVisitHold = false
+  /** True while the player is in build mode (#542). Their vehicle is parked: idle cruising must not drive it off. */
+  let isBuilding = () => false
   // A link's world, else this tab's resumed session, else a fresh random planet. Automated
   // browsers (navigator.webdriver: the smoke tests, frame profiles and shot tools) keep the
   // old fixed seed 1, so their measurements compare from run to run.
@@ -460,7 +462,7 @@ async function main(): Promise<void> {
     name: shell.playerName, room: shell.room || roomFromQuery(query),
   }))
   if (glass) shell.driveGlassFrame = glass.driveFrame
-  bots.daydream.setBlocker(() => shell.daydreamBlocked || ufoVisitHold)
+  bots.daydream.setBlocker(() => shell.daydreamBlocked || ufoVisitHold || isBuilding())
   // Starting Daydream on purpose always works: it ends the visit's hold on automatic cruising.
   shell.onStartDaydream = () => { ufoSession?.waiveHold(); return bots.daydream.engageNow() }
   // The HUD bridge, hints and the engine voice follow the slot.
@@ -1231,6 +1233,7 @@ async function main(): Promise<void> {
       cameraBeforeBuild = null
     },
   })
+  isBuilding = () => build.isActive
   // Lift me out (#542): offered while the ground a player shaped leaves no way to drive out (build/wayOut.ts).
   let groundChanges = 0
   let passage: ReturnType<NonNullable<typeof terrain.builtPassage>> = null
