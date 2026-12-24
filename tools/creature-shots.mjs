@@ -100,9 +100,8 @@ const LISTS = {
       { file: 'penguins-porpoising.jpg', need: leaps, shows: 'the low leap across the lead', offset: [1, .5, 4], side: 'air', minPixels: 50, park: 0 },
       { file: 'penguins-crossing.jpg', need: leaps, also: mates(leaps, 1, 14), shows: 'the party strung out across the water', offset: [4, 2.4, 9], fov: 55, side: 'air', minPixels: 20, park: 0 },
       { file: 'penguin-swimming.jpg', need: swims('swim'), shows: 'how it sits in the water, from the surface', offset: [.6, .5, 2.6], side: 'air', park: 0 },
-      { file: 'penguin-swimming-under.jpg', need: swims('swim'), shows: 'the same bird from under water', offset: [.8, -.6, 2.2], side: 'water', park: 0 },
       { file: 'penguin-hopping-out.jpg', need: swims('exit'), shows: 'up onto the far ice', offset: [1.5, .6, 3], park: 0 },
-      { file: 'seal-lounging.jpg', need: lounge, shows: 'at rest, whole body', offset: [2, 1.1, 4.2], minPixels: 200 },
+      { file: 'seal-lounging.jpg', need: lounge, shows: 'at rest, whole body', offset: [2, 1.1, 4.2], minPixels: 110 },
       { file: 'seal-close.jpg', need: lounge, shows: 'the near level, face', offset: [2.6, .5, .9], minPixels: 200 },
       { file: 'seal-yawning.jpg', need: at('Weddell seal', 'yawn'), shows: 'a yawn', offset: [3, .7, 1.4], minPixels: 150 },
       { file: 'seal-rolling.jpg', need: at('Weddell seal', 'roll'), shows: 'over onto its back', offset: [1.5, 1.4, 3.6], minPixels: 150 },
@@ -132,9 +131,9 @@ const LISTS = {
     const travel = whale('travel'), rest = whale('rest'), tusk = whale('tusk') ?? null, others = (m, n) => m ? beside(rows, m, 'Narwhal', 25).slice(0, n) : []
     await roll(film, tag, [
       { file: 'narwhal-breathing.jpg', need: whale('breathe'), shows: 'surfacing tusk first, from the bank', offset: [6, 1.6, 8], side: 'air', park: 0 },
-      { file: 'narwhals-resting.jpg', need: rest, also: others(rest, 2), shows: 'the circle, tusks up out of the water', offset: [10, 2.5, 6], side: 'air', fov: 55, minPixels: 40, park: 0 },
-      { file: 'narwhals-tusking.jpg', need: tusk, also: others(tusk, 1), shows: 'two tusks slowly crossing: the greeting', offset: [5, 1.2, 4], side: 'air', fov: 55, park: 0 },
-      { file: 'narwhals-passing.jpg', need: travel, also: others(travel, 1), shows: 'under water, as a diving player sees them', offset: [8, -.8, 5], side: 'water', fov: 60, park: 0 },
+      { file: 'narwhals-resting.jpg', need: rest, also: others(rest, size === PHONE ? 0 : 2), shows: 'the circle, tusks up out of the water', offset: [10, 2.5, 6], side: 'air', fov: 55, minPixels: 40, park: 0 },
+      { file: 'narwhals-tusking.jpg', need: tusk, also: others(tusk, size === PHONE ? 0 : 1), shows: 'two tusks slowly crossing: the greeting', offset: [5, 1.2, 4], side: 'air', fov: 55, park: 0 },
+      { file: 'narwhals-passing.jpg', need: travel, also: others(travel, 1), shows: 'under water, as a diving player sees them', offset: [8, -.8, 5], side: 'water', fov: 60, minPixels: 45, park: 0 },
       { file: 'narwhals-from-above.jpg', need: travel, also: others(travel, 1), shows: 'the mottled backs between the ice edges', offset: [-1, 16, 1], side: 'air', fov: 60, minPixels: 40, park: 0 },
     ])
     return film
@@ -166,8 +165,21 @@ const LISTS = {
       { file: 'lead-from-high.jpg', shows: 'the crack across the ice', eye: p(-(R * 2.2), 60), look: p(0, 0), side: 'air', fov: 60 },
       { file: 'crack-end-to-end.jpg', shows: 'the whole crack from beyond one end, as a flying player meets it', eye: along(-90, 70), look: along(Math.min(260, lead.length * .5), 0), side: 'air', fov: 60 },
       { file: 'crack-driving-at-it.jpg', shows: 'the crack ahead from a fast vehicle, 150 m out', eye: p(-(R + 150), 4), look: p(0, 0), side: 'air', fov: 60 },
+      { file: 'crack-driving-at-it-80.jpg', shows: 'the same, 80 m out', eye: p(-(R + 80), 3), look: p(0, 0), side: 'air', fov: 60 },
+      { file: 'crack-driving-at-it-40.jpg', shows: 'the same, 40 m out', eye: p(-(R + 40), 3), look: p(0, 0), side: 'air', fov: 60 },
       { file: 'open-ice.jpg', need: clear === null ? null : {}, shows: 'unbroken ice away from any lead', eye: p(-(R + 120 + (clear ?? 0)), 1.5), look: p(-(R + 160 + (clear ?? 0)), .6), side: 'air', fov },
     ])
+    // The same lead on the map, with the car 120 m from it.
+    if (!only || 'minimap'.includes(only)) {
+      await page.evaluate(([x, , z]) => {
+        const m = window.mira
+        m.player.teleport({ x, y: m.terrain.heightAt(x, z) + 1.2, z }, 0)
+        document.querySelector('.shell-minimap').style.visibility = 'visible'
+      }, p(-(R + 120), 0))
+      await page.waitForTimeout(4000)
+      await page.locator('.shell-minimap').first().screenshot({ path: join(folder, `${tag}minimap.png`), timeout: 15000 })
+        .then(() => console.log('TAKEN', `${tag}minimap.png`), e => console.log('REFUSED', `${tag}minimap.png`, e.message.split('\n')[0]))
+    }
     return film
   },
 
@@ -179,9 +191,11 @@ const LISTS = {
       const m = window.mira, x = lead.x - lead.nx * start, z = lead.z - lead.nz * start
       m.player.teleport({ x, y: m.terrain.heightAt(x, z) + 1.2, z }, Math.atan2(-lead.nx, -lead.nz))
       window.leadTrace = []
+      // The lead's middle may lie past the world's seam: measure from the image nearest the car.
+      const size = m.terrain.size, near = d => d - size * Math.round(d / size)
       window.leadProbe = m.game.add({ postPhysics() {
         const p = m.player.body.translation(), v = m.player.body.linvel()
-        window.leadTrace.push({ across: +((p.x - lead.x) * lead.nx + (p.z - lead.z) * lead.nz).toFixed(2), up: +(p.y - lead.sea).toFixed(2),
+        window.leadTrace.push({ across: +(near(p.x - lead.x) * lead.nx + near(p.z - lead.z) * lead.nz).toFixed(2), up: +(p.y - lead.sea).toFixed(2),
           speed: +Math.hypot(v.x, v.z).toFixed(2), wet: m.terrain.liquidKindAt(p.x, p.z) === 'water' })
       } })
     }, { lead, start })
@@ -200,7 +214,7 @@ const LISTS = {
     }
     await page.keyboard.up('KeyW')
     const trace = await page.evaluate(() => { window.mira.game.remove(window.leadProbe); return window.leadTrace })
-    const wet = trace.filter(r => r.wet), done = !shots.length && !last.wet
+    const wet = trace.filter(r => r.wet), done = !shots.length && !last.wet && trace[0].across < -lead.r && wet.length > 0
     await writeFile(join(folder, 'drive.json'), JSON.stringify({ lead, out: done, ticks: trace.length, wetTicks: wet.length, deepest: Math.min(...trace.map(r => r.up)), trace }))
     console.log(`DRIVE ${done ? 'out the far side' : 'did NOT get out'}: ${trace.length} ticks, ${wet.length} in water, stopped at ${last?.across} m of ${lead.r}`)
     return { finish: async () => {
