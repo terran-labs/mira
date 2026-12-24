@@ -76,7 +76,8 @@ import { curveFactor, lowestHeight, setWorldLowest } from './curve'
 import { seaLevel } from './seaLevel'
 import { advanceCloudDrift } from './weather/clouds'
 import { createWeatherMap, weatherMapTargetCells, type WeatherMap } from './weather/weatherMap'
-import { atmosphereValue, AURORA_CYCLE_SECONDS, auroraFrequency, nightClouds, rareSkyEnvelope, storminess, sunDogFrequency } from './weather/params'
+import { createWorldWeather } from './weather/worldWeather'
+import { adoptSharedWeather, atmosphereValue, AURORA_CYCLE_SECONDS, auroraFrequency, nightClouds, rareSkyEnvelope, sharedWeather, storminess, sunDogFrequency, weatherShared } from './weather/params'
 import { AURORA_MIN_LEVEL, AURORA_STYLE_STRENGTH, auroraPoleHeading, auroraSeed, auroraStyleFor, turnToward, auroraTonight, auroraWeatherFade, nightNumber, skyAuroraHeight, skyAuroraSpeed, skyAuroraStyle } from './sky/aurora'
 import { sunDogForceFloor, sunDogOccurrence } from './sky/sunDogOccurrence'
 import { sunDayEpoch } from './sky/dayParams'
@@ -523,6 +524,7 @@ export function createEnvironment(
     game.camera.far = far
     game.camera.updateProjectionMatrix()
   }
+  adoptSharedWeather() // before anything of this world is built from it
   const sky = new AlienSkyMesh()
   // Manual Settings level picks pin the governor level while leaving gfx.auto true; diagnostic
   // sweeps leave pinned=false and gfx.auto=true so Auto-drop latching still runs during sweeps (#408).
@@ -957,7 +959,17 @@ export function createEnvironment(
     updateCloudShadow(f)
   }
 
+  // One weather for everyone (#954) is another shader wherever cloud noise turns, so a switch of it waits for the
+  // settings veil, whoever made it: for a guest it comes from the room. The veil has two gaps of its own, where the
+  // change applies at once and is built in view: a paused Ultra capture, and a viewer with no Shell over the game.
+  const switchSharedWeather = () => {
+    if (sharedWeather() === weatherShared.value > 0) return
+    const apply = () => { if (!envDisposed) adoptSharedWeather() }
+    if (game.quality) game.quality.preparePostChange('Updating the weather', apply)
+    else apply()
+  }
   const unlisten = params.onChange((id, value) => {
+    if (id === weatherShared.def.id) switchSharedWeather()
     if (id === postClouds.def.id || id === weatherCloudShadows.def.id || id === skyLimbShafts.def.id) {
       ensureWeatherResolution()
     }
@@ -992,6 +1004,9 @@ export function createEnvironment(
   let poleSide = 0, poleHeading = Number.NaN
   let terrainLookParam = params.get('terrain.look')
   let snowLineParam = params.get('terrain.snowLine')
+  // One weather (#954): what stands over any place at any time, for whatever draws it or answers to it.
+  // Made here and not beside `clouds`: it reads clouds.look at once, which needs terrainLookParam above.
+  const weatherNow = createWorldWeather({ terrain: _terrain, clouds, weatherMap, fog: banks })
   // The live air for the physical sun, filled each frame (sunOptics.ts).
   const sunAirInput: SunAirInput = { air: 0, rayleigh: 1, turbidity: 0, mieCoefficient: 0, mieG: 0.8, blueSunset: 0, fogDensity: 0, cloudCoverage: 0, sunY: 1, ice: 0, tint: [1, 1, 1] }
   let lastShadowFloor = Number.NaN, cachedSinShadowFloor = 0
@@ -1051,6 +1066,10 @@ export function createEnvironment(
     visualClock.update(roomNow, currentHour(roomNow), dt, P.skyResumeSeconds.value)
     if (visualClock.catchingUp !== wasCatchingUp) onVisualResuming?.(visualClock.catchingUp)
     const now = visualClock.now
+    // With weather.shared cloud drifts on the room's clock, the same for every player (#954). Off, the drift above stands.
+    weatherNow.update(roomNow)
+    if (weatherNow.shared) sky.cloudOffset.value.set(weatherNow.drift.x / 1000, weatherNow.drift.z / 1000)
+    cloudShadowFrame.turn = weatherNow.shared ? weatherNow.turn : undefined
     const camera = game.camera.position
     solarCoordinates(camera.x, camera.z, _terrain.size, P.sunSpatialScale.value, P.sunTilt.value, surfaceObserver)
     hour = wrapHour(visualClock.hour + surfaceObserver.longitude * RAD_TO_HOURS)
@@ -2114,6 +2133,7 @@ export function createEnvironment(
       banks.dispose()
       terrainShade.dispose()
       skyShade.dispose()
+      weatherNow.dispose()
       weatherMap.dispose()
       reflections.dispose()
       if (groundFar !== undefined) setFar(groundFar)
