@@ -653,6 +653,8 @@ const CAVITY_WALL_REACH = 3.5
  * so `Vehicle.guardGround` never teleports a wall-scraping vehicle onto the hill roof overhead.
  */
 const CAVITY_WALL_ROCK_TOL = 0.85
+/** Eight ways round a point, a metre each. */
+const ROUND_ABOUT = Array.from({ length: 8 }, (_, i) => [Math.cos(i * Math.PI / 4), Math.sin(i * Math.PI / 4)] as const)
 
 /**
  * The highest ground at or just below height `y` at (x, z) on a world with real holes, from the
@@ -684,7 +686,9 @@ export function supportBelowAt(data: TerrainData, x: number, y: number, z: numbe
       // Under a low roof the point itself may be the only air there is.
       const here = solvedRockAt(c.solved, wx, under, wz), first = here < 0 ? 0 : -tol
       let ax = wx, az = wz
-      for (let beside = 0; beside < 2; beside++) {
+      // -2: the point itself. -1: out of the rock the short way. Then each of ROUND_ABOUT.
+      for (let beside = -2; beside < ROUND_ABOUT.length; beside++) {
+        if (beside >= 0) { ax = wx + ROUND_ABOUT[beside][0]; az = wz + ROUND_ABOUT[beside][1] }
         let found = false
         for (let lift = first; lift <= 3; lift += 0.5) {
           if (under + lift > h - 0.05 || !(solvedRockAt(c.solved, ax, under + lift, az) < 0)) continue
@@ -695,14 +699,17 @@ export function supportBelowAt(data: TerrainData, x: number, y: number, z: numbe
           else if (floor < nearestCaveFloor) nearestCaveFloor = floor
           break
         }
-        // A corner pressed into a wall stands on the floor beside it: step out of the rock the short way.
-        if (found || !(here >= 0 && here < CAVITY_WALL_ROCK_TOL)) break
+        if (found) break
+        if (beside !== -2) continue
+        // A corner pressed into a wall stands on the floor beside it: step out of the rock the short way, and
+        // where the wall leans or ends in a point, so that way misses, look a metre round it for the cave's air.
+        // Under a low ledge the rock at the point is thinner than the rock half a metre up.
+        if (here < 0 || Math.min(here, solvedRockAt(c.solved, wx, under - tol, wz)) >= CAVITY_WALL_ROCK_TOL) break
         const gx = solvedRockAt(c.solved, wx + 0.5, under, wz) - solvedRockAt(c.solved, wx - 0.5, under, wz)
         const gz = solvedRockAt(c.solved, wx, under, wz + 0.5) - solvedRockAt(c.solved, wx, under, wz - 0.5)
-        const g = Math.sqrt(gx * gx + gz * gz)
-        if (!(g > 0.05)) break
-        ax = wx - gx / g * (here + 0.4)
-        az = wz - gz / g * (here + 0.4)
+        const out = (here + 0.4) / Math.max(0.05, Math.sqrt(gx * gx + gz * gz))
+        ax = wx - gx * out
+        az = wz - gz * out
       }
       // A few centimetres the weather scuffed off the hill are not an opening.
       if (surfaceField(data, c, wx, wz) < 0 && solvedRockAt(c.solved, wx, h - 0.5, wz) < 0) opened = true

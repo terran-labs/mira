@@ -528,11 +528,16 @@ class TerminatorSunLightNode extends DirectionalLightNode {
       return out
     })()
     const access = caveAccessHere(builder, world)
+    // On a phone the rock in a cave takes no shadow (Caverns.ts), and the sun lit the back wall of a spring's
+    // cave through the hill over it (#819). There it fades over the way in; with shadows, they decide.
+    const cave = shadowed ? null : accessByBuilder.get(builder)
+    const roof = cave?.own && cave.threshold ? float(1).sub(cave.own.mul(smoothstep(0.5, 8, cave.threshold))) : null
     const colour = Fn(() => {
       const out = vec3(plain).toVar()
       If(terminatorOn, () => { out.assign(lightFromSoftNear(terms.z, terms.y)) })
       // The night's starlight key is sky light: caves darken it with depth (#715). The sun keeps its shadows.
-      return out.mul(mix(float(1), access, keyIsSkyU))
+      const lit = out.mul(mix(float(1), access, keyIsSkyU))
+      return roof ? lit.mul(roof) : lit
     })()
     const dirVar = direction.toVar()
     const mat = (builder as unknown as {

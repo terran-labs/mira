@@ -424,12 +424,13 @@ const GLOW_FROM_AFAR = 0.35
  * Laid on evenly it was a flat violet wash over the deepest rock, paler than the wall below it, so the back
  * of a cave read as mist. Here it follows the stone's own colour and marks, and eases off when seen from the
  * open, whose light the eye is used to. It never reaches nothing: the owner asked that no wall go fully black.
+ * Nor does it pass the least light itself, so that at night pale rock within is not lighter than its own brow.
  */
 export const ownRockGlow = (stone: N, own: N, world: N): N => {
   const lum = stone.dot(vec3(0.2126, 0.7152, 0.0722)).max(0.001).toVar()
   const eye = cameraPosition.sub(world).toVar()
   const seen = mix(float(1), float(GLOW_FROM_AFAR), smoothstep(12 * 12, 34 * 34, eye.dot(eye)))
-  return mix(vec3(1), mix(vec3(1), stone.div(lum), 0.7).mul(lum.mul(4.5).clamp(0.5, 1.7)).mul(seen), own)
+  return mix(vec3(1), mix(vec3(1), stone.div(lum), 0.7).mul(lum.mul(2.6).clamp(0.5, 1)).mul(seen), own)
 }
 
 const doorstep = new Vector3()

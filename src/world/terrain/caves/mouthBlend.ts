@@ -140,7 +140,7 @@ export const springThaw = (threshold: N, own: N, mid: N, fine: N): N =>
  */
 export const springRunsAt = (p: N, threshold: N, own: N, steep: N): N => Fn(() => {
   const out = vec4(0).toVar()
-  const t = float(threshold).toVar(), on = float(own).mul(steep).toVar()
+  const t = float(threshold).toVar(), on = float(float(own).mul(steep)).toVar()
   If(on.greaterThan(0.01).and(t.greaterThan(-THRESHOLD_OUTSIDE + 0.05)), () => {
     const sway = fastNoise3(p.mul(vec3(0.31, 0.19, 0.31))).mul(0.45).toVar()
     // Where on the face water comes out at all: groups two to four metres wide.
