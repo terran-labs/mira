@@ -2,7 +2,8 @@ import * as THREE from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
 import { BEAR_FAMILIES, bearSlide, type BearMember } from '../../src/world/creatures/glacialFauna/bearFamily'
 import { bearLookAtRest, polarBear, type BearLook } from '../../src/world/creatures/glacialFauna/polarBear'
-import { newCreaturePose, settlePose, standPose, type CreatureGround } from '../../src/world/creatures/pose'
+import { turnOnSpot, type CreatureLeg } from '../../src/world/creatures/plan'
+import { newCreaturePose, settlePose, standPose, walkPose, type CreatureGround } from '../../src/world/creatures/pose'
 import { applyCreatureLegs, applyCreaturePose, trunkHeight } from '../../src/world/creatures/rig'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { joint, materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
@@ -17,10 +18,11 @@ function build(info: BearMember, mobile = false, variant = 0) {
   batch.build(top, palette.fur, palette.polished, false)
   const meshes = (top.children as THREE.SkinnedMesh[]).filter(m => m.isSkinnedMesh && m.name.startsWith(info.name + ','))
   const pose = newCreaturePose(4)
-  function run(set: Partial<BearLook>, t: number, ground: CreatureGround = () => 0, hole?: { x: number; z: number }) {
-    standPose(member, member, ground, pose)
+  function run(set: Partial<BearLook>, t: number, ground: CreatureGround = () => 0, hole?: { x: number; z: number }, step?: CreatureLeg) {
+    if (step) walkPose(member, step, t, member, ground, pose)
+    else standPose(member, member, ground, pose)
     settlePose(member, ground, pose)
-    const look = { ...bearLookAtRest(), ...set }
+    const look = { ...bearLookAtRest(), stride: pose.stride, ...set }
     bear.posture(pose, member, look, t, ground, hole)
     applyCreaturePose(bear.rig, member, pose)
     bear.animate(t, look)
@@ -53,6 +55,14 @@ describe('Glacial polar bears', () => {
           }
           if (!(Math.abs(sum - 1) < 1e-5)) throw new Error('Unbound skin in ' + mesh.name)
         }
+        // A single edge spanning a change of rigid joints leaves a hard crease in a bend.
+        const edges = mesh.geometry.index!.array
+        for (let j = 0; j < edges.length; j++) {
+          const a = edges[j], b = edges[j % 3 === 2 ? j - 2 : j + 1]
+          if (w.getX(a) === 1 && w.getX(b) === 1 && slot.getX(a) !== slot.getX(b)) {
+            throw new Error(mesh.name + ' rigid seam between ' + bones[slot.getX(a)].name + ' and ' + bones[slot.getX(b)].name)
+          }
+        }
         if (mesh.name.endsWith('coat')) for (const bone of bones) {
           if (/Pelvis|Loin|Chest|[Nn]eck|Poll|blade|thigh|upper arm/.test(bone.name)) {
             expect(blended.has(bone.name), mesh.name + ' ' + bone.name).toBe(true)
@@ -75,6 +85,27 @@ describe('Glacial polar bears', () => {
           for (let i = 0; i < (v.sit ? 2 : 4); i++) expect(paws[i].distanceTo(start[i])).toBeLessThan(1e-5)
         }
       }
+      dispose()
+    }
+  })
+
+  it('leaves each supporting paw on the same point of a slope through an about turn', () => {
+    const slope = (x: number, z: number) => .12 * x - .16 * z
+    for (const info of BEAR_FAMILIES[0].slice(0, 2)) {
+      const { run, pose, dispose } = build(info)
+      const turn = turnOnSpot(info.spec, 0, 0, 1, 0, -1, 0, 0)!
+      const contact: (THREE.Vector3 | undefined)[] = []
+      let planted = 0, lifted = 0
+      for (let t = 0; t < turn.pre + turn.move + turn.post; t += 1 / 30) {
+        const paws = run({}, t, slope, undefined, turn)
+        for (const [i, foot] of pose.feet.entries()) {
+          if (!foot.stance) { contact[i] = undefined; lifted++; continue }
+          const there = contact[i] ??= new THREE.Vector3(foot.x, foot.y, foot.z)
+          if (paws[i].distanceTo(there) > 1e-5) throw new Error('Sliding support in ' + info.name)
+          planted++
+        }
+      }
+      expect(Math.min(lifted, planted)).toBeGreaterThan(0)
       dispose()
     }
   })
