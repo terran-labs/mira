@@ -6,17 +6,17 @@
  * shading the near one, and land that changes though the setting is off.
  */
 import { afterEach, describe, expect, it } from 'vitest'
-import { params } from '../../shared/params'
+import { params, worldLavaAltitude } from '../../shared/params'
 import { curveRadius } from '../../src/world/curve'
 import { applyPlanet } from '../../src/world/planets'
 import type { TerrainOutcropping } from '../../src/world/terrain/TerrainOutcroppings'
 import { CONTACT_STRIDE, buildButtress } from '../../src/world/terrain/alpineCliffs/buttress'
 import { bakeContactShade, bakeContacts } from '../../src/world/terrain/alpineCliffs/contact'
-import { AO_LEAST, CAVITY_LEVELS, cachedCavity, cachedShade, unpackCavity } from '../../src/world/terrain/cavity'
+import { AO_LEAST, CAVITY_RADII, cachedCavity, cachedShade, unpackCavity } from '../../src/world/terrain/cavity'
 import { ClipmapField, packClipmap } from '../../src/world/terrain/clipmapField'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { finishWideSky, lightMap, lightMapFloor, lightMapOpen, skyBend, warmWideSky, wideSky, withWideSkyAt } from '../../src/world/weather/skyReach'
+import { SKY_NEAR_CELLS, finishWideSky, lightMap, lightMapFloor, lightMapOpen, mixShade, skyBend, warmWideSky, wideSky, withWideSkyAt } from '../../src/world/weather/skyReach'
 import { sharedTerrain } from '../world/sharedTerrain'
 
 const SIZE = 2048, CELL = 4, ROW = SIZE / CELL + 1
@@ -33,9 +33,9 @@ const same = (a: Float32Array, b: Float32Array) => bytes(a).equals(bytes(b))
 const least = (v: Float32Array) => v.reduce((a, b) => Math.min(a, b), Infinity)
 const on = () => params.set(lightMap.def.id, 1)
 /** The share of its sky the far land leaves a place, down to the 0.35 floor. */
-const sky = (land: ReturnType<typeof world>, x: number, z: number) => withWideSkyAt(1, land, x, z, 0)
+const sky = (land: ReturnType<typeof world>, x: number, z: number) => withWideSkyAt(1, land, x, z)
 afterEach(() => {
-  for (const p of [lightMap, lightMapFloor, lightMapOpen]) params.set(p.def.id, p.def.default)
+  for (const p of [lightMap, lightMapFloor, lightMapOpen, worldLavaAltitude]) params.set(p.def.id, p.def.default)
   applyPlanet('volcanic', 1, { source: 'preset' })
 })
 
@@ -119,15 +119,33 @@ describe('in the shade the ground reads', () => {
     expect(cachedShade(fresh, true)).not.toBe(cachedCavity(fresh))
   })
 
-  it('only ever darkens, never past the darkest hollow, and leaves the crevices alone', () => {
+  it('only ever darkens, never past the darkest hollow, and leaves the crevices alone, wherever the floor is set', () => {
     on()
-    const land = valley(), before = cachedCavity(land), after = cachedShade(land, true)
-    // One stored step of slack: the pattern that hides the steps moves a value by half of one.
-    const step = (1 - AO_LEAST) / (CAVITY_LEVELS - 1)
-    expect(after.cavity).toBe(before.cavity)
-    expect(after.ao.every((v, i) => v <= before.ao[i] + step && v >= AO_LEAST - 1e-6)).toBe(true)
+    const land = valley(), before = cachedCavity(land)
+    for (const floor of [0.35, 0.6, 0.9]) {
+      params.set(lightMapFloor.def.id, floor)
+      const after = cachedShade(land, true)
+      expect(after.cavity).toBe(before.cavity)
+      expect(after.ao.every((v, i) => v <= before.ao[i] && v >= AO_LEAST - 1e-6)).toBe(true)
+    }
+    params.set(lightMapFloor.def.id, 0.35)
     const middle = (before.n / 2) * before.n + before.n / 2
-    expect(after.ao[middle]).toBeLessThan(before.ao[middle] - 0.1)
+    expect(cachedShade(land).ao[middle]).toBeLessThan(before.ao[middle] - 0.1)
+  })
+
+  it('leaves a gully its own shade where the far sky is open, wherever the floor is set', () => {
+    for (const near of [0.35, 0.4, 0.73, 1]) for (const floor of [0.35, 0.6, 0.9]) expect(mixShade(near, 1, floor)).toBe(near)
+  })
+
+  it('begins where the near bake ends, so no land counts twice or not at all', () => {
+    expect(SKY_NEAR_CELLS).toBe(Math.max(...CAVITY_RADII.map(([cells]) => cells)))
+  })
+
+  it('follows the sea when it rises over a gorge floor', () => {
+    on()
+    const land = valley(), dry = cachedShade(land, true).ao, middle = (ROW - 1) / 2 * (ROW - 1) + (ROW - 1) / 2
+    params.set(worldLavaAltitude.def.id, 60)
+    expect(cachedShade(land, true).ao[middle]).toBeGreaterThan(dry[middle] + 0.05)
   })
 
   it('reaches the drawn land and its cliffs on a switch, moves nothing else, and leaves no trace switched back', () => {

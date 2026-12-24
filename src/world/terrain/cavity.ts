@@ -17,7 +17,7 @@
  * fraction, exact to about one part in 8000. The other three channels are not touched.
  *
  * The land beyond the widest of those radii is weather/skyReach.ts's (weather.lightMap, issue 954): `cachedShade` is this
- * bake with that multiplied in, for whatever reads `ao`.
+ * bake with that joined to it, for whatever reads `ao`.
  *
  * Plain numbers: no renderer.
  */
@@ -133,7 +133,7 @@ export function cachedShade(data: Pick<TerrainData, 'resolution' | 'heights' | '
 }
 /** The same for one place that keeps its own copy of the bake: `ao` is that copy at world (x, z). `ao` itself with weather.lightMap 0. */
 export function shadeWithSky(ao: number, data: Pick<TerrainData, 'resolution' | 'heights' | 'cell'>, x: number, z: number): number {
-  return withWideSkyAt(ao, data, x, z, AO_LEAST)
+  return withWideSkyAt(ao, data, x, z)
 }
 
 /** Bilinear read of the baked signed cavity (-1 crest .. 1 crevice) at wrapped world (x, z). */
