@@ -145,11 +145,15 @@ export function createAlpineSky(ctx: WorldFaunaContext): CastMember & { plan: Fl
   const warming = typeof game.add === 'function'
   if (warming) game.add(warmUp, 'Sky life warm-up')
 
+  // One registry id per species, so a pair or a flock shares a Field guide page (#885) and a
+  // later family's eagle cannot collide with this one: 'Raven third' is 'alpine-raven'.
+  const speciesId = (name: string) =>
+    'alpine-' + name.replace(/ (mate|second|third)$/, '').toLowerCase().replace(/[^a-z]+/g, '-')
   const unregisterWildlife = registerWildlifeSource(visit => {
     if (!group.visible) return
     for (const bird of birds) {
       visit(bird.root.position.x + group.position.x, bird.root.position.y, bird.root.position.z + group.position.z,
-        bird.model.span * bird.kind.scale * .5, undefined, bird.kind.name, bird.kind.name, true)
+        bird.model.span * bird.kind.scale * .5, undefined, speciesId(bird.kind.name), bird.kind.name, true)
     }
   })
 
