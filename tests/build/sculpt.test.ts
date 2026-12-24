@@ -145,6 +145,38 @@ describe('a poured pond', () => {
     expect(pondRefusal(lake, 100, 0, 18)).toBe('water')
   })
 
+  // Found on 24 December 2026: the Alpine arrival valley holds the planet's own base, and nearly every
+  // place in it refused a pond because a deck or a ramp stood somewhere within thirty metres.
+  it('laps round what stands beside it and keeps that ground dry, but never drowns it', () => {
+    for (const [degrees, r, gap] of [[0, 18, 4], [0, 30, 4], [4, 18, 9]]) {
+      const label = `${degrees} degrees, ${r} m`
+      // Something 10 m wide stands near the pond's edge.
+      const at0 = 100 + r + gap, d = Object.assign(slope(degrees), { architectures: [{ x: at0, z: 0, radius: 10, scale: 1 }] }) as unknown as TerrainData
+      const before = d.heights.slice(), n = d.resolution, half = d.size / 2
+      expect(pondRefusal(d, 100, 0, r), label).toBeNull()
+      applyPonds(d, [{ t: SCULPT.pond, x: 100, z: 0, r, a: 0 }])
+      expect(wet(d, 100, 0, r), label).toBeGreaterThan(0.2)
+      let steepest = 0
+      for (let i = 1; i < n - 1; i++) for (let j = 1; j < n - 1; j++) {
+        const k = i * n + j
+        if (Math.hypot(j * d.cell - half - at0, i * d.cell - half) <= 10) expect(d.heights[k], label).toBe(before[k])
+        if (before[k] - d.heights[k] < 0.05) continue
+        steepest = Math.max(steepest, Math.abs(d.heights[k] - d.heights[k + 1]) / d.cell, Math.abs(d.heights[k] - d.heights[k + n]) / d.cell)
+      }
+      expect(steepest, label).toBeLessThan(1)
+      // On top of it there is no pond, and the ground stays as it was.
+      const over = Object.assign(slope(degrees), { architectures: [{ x: 100, z: 0, radius: 10, scale: 1 }] }) as unknown as TerrainData
+      expect(pondRefusal(over, 100, 0, r), label).toBe('standing')
+    }
+    // Something in a hollow beside it would be under the water: refused.
+    const low = Object.assign(slope(0), { architectures: [{ x: 114, z: 0, radius: 6, scale: 1 }] }) as unknown as TerrainData
+    for (let i = 0; i < low.heights.length; i++) {
+      const x = (i % low.resolution) * low.cell - low.size / 2, z = Math.floor(i / low.resolution) * low.cell - low.size / 2
+      if (Math.hypot(x - 114, z) < 7) low.heights[i] -= 3
+    }
+    expect(pondRefusal(low, 100, 0, 30)).toBe('standing')
+  })
+
   it('never says yes and then pours nothing, anywhere near a landing pad', () => {
     const settings = settingsForRecipe(PLANETS.find(p => p.id === 'swamp')!)
     const d = generateTerrain(7, settings, { resolution: 257 })

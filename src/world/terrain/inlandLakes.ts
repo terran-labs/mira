@@ -456,8 +456,12 @@ function valleyLake(
   return best2 ?? best
 }
 
-/** The ground one lake touches as its carving would leave it: `visit` gets each cell, its new height and its distance from the centre. */
-export function lakeGround(data: TerrainData, lake: InlandLake, seed: number, visit: (cell: number, height: number, d: number) => void): void {
+/**
+ * The ground one lake touches as its carving would leave it: `visit` gets each cell, its new height
+ * and its distance from the centre. Ground that `hold` keeps (0 to 1, heldGround.ts) stays up, so the
+ * water laps round it.
+ */
+export function lakeGround(data: TerrainData, lake: InlandLake, seed: number, visit: (cell: number, height: number, d: number) => void, hold: Float32Array | null = null): void {
   const n = data.resolution, cell = data.cell, half = data.size / 2
   const out = lake.bank ? lake.bank.reach : lake.radius
   const ph = phases(lake.x, lake.z, seed)
@@ -473,15 +477,16 @@ export function lakeGround(data: TerrainData, lake: InlandLake, seed: number, vi
       const k = i * n + j
       // Past the bowl only ground over the foot of the bank can change: most of a bank's reach is this quick.
       if (d >= lake.radius && data.heights[k] <= lake.surface + BANK_FOOT) continue
-      visit(k, carvedHeight(lake, d, Math.atan2(dz, dx), ph, data.heights[k]), d)
+      const was = data.heights[k], dug = carvedHeight(lake, d, Math.atan2(dz, dx), ph, was)
+      visit(k, hold ? was + (dug - was) * (1 - hold[k]) : dug, d)
     }
   }
 }
 
 /** Lower the ground under one lake: a warped bowl to its depth, its bank graded back up to the ground. */
-export function carveLake(data: TerrainData, lake: InlandLake, seed: number): void {
+export function carveLake(data: TerrainData, lake: InlandLake, seed: number, hold: Float32Array | null = null): void {
   const n = data.resolution
-  lakeGround(data, lake, seed, (cell, height) => { data.heights[cell] = height })
+  lakeGround(data, lake, seed, (cell, height) => { data.heights[cell] = height }, hold)
   // Keep the tile's repeated last row and column in step with the first.
   for (let i = 0; i < n; i++) {
     data.heights[i * n + (n - 1)] = data.heights[i * n]
