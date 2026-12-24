@@ -13,6 +13,9 @@
  * Shares are of the shell without its underside. A placed cliff also hides its lower skirt in the
  * hill: on 115 walls each of seeds 894493 and 373048 (23 December 2026) the stone above ground
  * measured at most 1.8 percent near and 4.9 percent at the next level.
+ *
+ * The table also reports folds, the share of edges bent past 35 degrees. It blocks nothing: the live
+ * cliff crests fold hard, and no limit is set until they are fixed (#830).
  */
 import { BufferAttribute, type BufferGeometry } from 'three/webgpu'
 import { expect, it } from 'vitest'
@@ -84,7 +87,7 @@ it('never draws a natural rock as a faceted solid', () => {
   const percent = (n: number) => +(n * 100).toFixed(1)
   const table: Record<string, unknown>[] = [], over: string[] = []
   for (const { rock, what, level, flat } of rocks()) {
-    table.push({ rock, what, triangles: flat.triangles, whole: percent(flat.whole), seen: percent(flat.seen), above: percent(flat.above), patch: +flat.patchArea.toFixed(2), limit: percent(LIMIT[level]) })
+    table.push({ rock, what, triangles: flat.triangles, whole: percent(flat.whole), seen: percent(flat.seen), above: percent(flat.above), patch: +flat.patchArea.toFixed(2), folds: percent(flat.folds), limit: percent(LIMIT[level]) })
     if (flat.seen > LIMIT[level] && !(rock in EXCEPTIONS)) over.push(`${rock}, ${what}: ${percent(flat.seen)} percent`)
   }
   console.table(table)

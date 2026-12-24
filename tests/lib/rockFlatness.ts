@@ -17,11 +17,18 @@ export interface Flatness {
   above: number
   /** Area of the largest seen patch, in square metres when `scale` gives the rock's real size. */
   patchArea: number
+  /**
+   * Share of the edge length above the bed that folds by more than 35 degrees. A rock can hold no
+   * large flat patch and still read as faceted, as small planes meeting at hard creases: the Alpine
+   * cliff crests do (#830). Reported only; no limit has been set.
+   */
+  folds: number
   triangles: number
 }
 
 type Points = BufferAttribute | InterleavedBufferAttribute
 const NEAR = Math.cos(4 * Math.PI / 180)
+const FOLD = Math.cos(35 * Math.PI / 180)
 
 /**
  * `indices` lists one closed rock's triangles. Vertices are welded by position first, because
@@ -70,6 +77,16 @@ export function rockFlatness(
   const beside: number[][] = Array.from({ length: T }, () => [])
   for (const list of edges.values()) for (const x of list) for (const y of list) if (x !== y) beside[x].push(y)
 
+  let edgeLength = 0, folded = 0
+  for (const [key, list] of edges) {
+    const [x, y] = list
+    if (list.length !== 2 || hidden[x] || hidden[y] || !area[x] || !area[y]) continue
+    const [a, b] = key.split(':').map(i => at[Number(i)])
+    const length = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
+    edgeLength += length
+    if (normal[x][0] * normal[y][0] + normal[x][1] * normal[y][1] + normal[x][2] * normal[y][2] < FOLD) folded += length
+  }
+
   const areaOf = (skip?: boolean[]): number => area.reduce((sum, a, t) => (skip?.[t] ? sum : sum + a), 0)
   const largest = (skip?: boolean[]): number => {
     let patch = 0
@@ -92,6 +109,7 @@ export function rockFlatness(
   }
   const patchArea = largest(hidden)
   return {
-    whole: largest() / areaOf(), seen: patchArea / areaOf(under), above: patchArea / areaOf(hidden), patchArea, triangles: T,
+    whole: largest() / areaOf(), seen: patchArea / areaOf(under), above: patchArea / areaOf(hidden), patchArea,
+    folds: edgeLength ? folded / edgeLength : 0, triangles: T,
   }
 }
