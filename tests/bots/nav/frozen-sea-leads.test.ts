@@ -13,6 +13,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { params } from '../../../shared/params'
 import { createNavigator } from '../../../src/bots/nav'
+import { ExplorationMap } from '../../../src/bots/nav/explore'
 import { seaLevel } from '../../../src/world/seaLevel'
 import '../../../src/world/water/params'
 import { GROUND, synthetic } from './fixtures'
@@ -31,7 +32,7 @@ function frozenSea(open: { lead: boolean }) {
     liquidKindAt: (x: number, z: number) => lead(x, z) ? 'water' : null,
     seaLeadRevision: () => revision,
   })
-  return { t, openLead() { open.lead = true; revision++ } }
+  return { t, openLead() { open.lead = true; revision++ }, closeLead() { open.lead = false; revision++ } }
 }
 
 /** Every point along the route, every 2 m, is out of the lead. */
@@ -68,6 +69,21 @@ describe('bots on a frozen sea', () => {
     expect(route?.reached).toBe(true)
     staysOnIce(route!.points)
     nav.dispose()
+  })
+
+  it('stops counting a cell as ground to explore while a lead is open over it', () => {
+    const { t, openLead, closeLead } = frozenSea({ lead: false })
+    const map = new ExplorationMap(t, { points: [] })
+    // Two cell centres seen: one the lead opens over, one it never reaches.
+    map.visit(32, 32); map.visit(224, 224)
+    expect(map.visitedFraction()).toBeGreaterThan(0)
+    const share = map.visitedFraction() / 2
+    openLead()
+    // The seen cell under the lead is no longer ground, and neither are its neighbours in the water.
+    expect(map.visitedFraction()).toBeGreaterThan(share)
+    expect(map.visitedFraction()).toBeLessThan(2 * share)
+    closeLead()
+    expect(map.visitedFraction()).toBeCloseTo(2 * share, 9)
   })
 
   it('gives a bot afloat in the middle of a wide lead a way out onto the ice', () => {

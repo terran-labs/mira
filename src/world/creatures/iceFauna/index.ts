@@ -42,6 +42,7 @@ import { LEAD_FILES, crossingPenguinAt, planLeadCrossings, type LeadCrossing } f
 import { leadDepthAt, narwhalAt, planNarwhals, type NarwhalPod } from './narwhals'
 import { currentSeaLeads, seaLeadRevision } from '../../terrain/seaIce'
 import { leadEdgeAt, type LeadPlan } from '../../terrain/seaLeads'
+import { seaLevel } from '../../seaLevel'
 import { buildFox, buildNarwhal, buildPenguin, buildSeal, type FoxPose, type IceModel, type PenguinPose, type SealPose, type WhalePose } from './models'
 import { FOXES, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, planIce, type IcePlan, type IceWorld } from './plan'
 import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, newWhalePose, penguinAt, sealAt, type IceBody } from './pose'
@@ -254,9 +255,16 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     return Math.max(-reach, Math.min(reach, -d)) // + is to the animal's right
   }
 
+  /** Metres the ice stands above the level the plan was made for: 0 except while the sea glides (leadKeeper.ts). */
+  let lift = 0
   /** Place, level and show one animal; false when it is out of range. */
   const place = (a: Animal<unknown>, levels: readonly number[], reach: number, size: number): boolean => {
     const b = a.body
+    // While the sea glides the animals on the ice and in the leads go with it; those on land stay on the land.
+    if (lift !== 0) {
+      const land = ctx.sampler.heightAt(b.x, b.z)
+      b.y += Math.max(land, world.ice + lift) - Math.max(land, world.ice)
+    }
     a.x = b.x + Math.round((eye.x - b.x) / size) * size
     a.z = b.z + Math.round((eye.z - b.z) / size) * size
     const dx = a.x - eye.x, dy = b.y - eye.y, dz = a.z - eye.z
@@ -275,6 +283,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
 
   const update = (seconds: number): void => {
     const p = current()
+    lift = seaLevel() - world.ice
     camera.getWorldPosition(eye)
     if (!Number.isFinite(eye.x + eye.y + eye.z)) return
     if (fieldWarming) { fieldWarming = false; for (const field of fieldPool) field.resetForPool() }

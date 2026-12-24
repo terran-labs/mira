@@ -222,7 +222,9 @@ export class ExplorationMap {
   private readonly failures: Uint8Array
   /** 1 where the cell centre is dry land: the cells `visitedFraction` counts. */
   private readonly land: Uint8Array
-  private readonly landCells: number
+  private landCells = 0
+  /** The terrain's lead revision `land` was read at: open leads in a frozen sea come and go (#1019). */
+  private leadRevision = NaN
   /** Index of a point of interest inside each cell, or -1. */
   private readonly poiAt: Int32Array
   private last = -1
@@ -237,16 +239,22 @@ export class ExplorationMap {
     this.failures = new Uint8Array(cells)
     this.land = new Uint8Array(cells)
     this.poiAt = new Int32Array(cells).fill(-1)
-    let land = 0
-    for (let c = 0; c < cells; c++) {
-      if (standable(terrain, this.centreX(c), this.centreZ(c))) { this.land[c] = 1; land++ }
-    }
-    this.landCells = land
+    this.surveyLand()
     this.points = options.points ?? pointsOfInterest(terrain)
     this.points.forEach((p, i) => {
       const c = this.cellAt(p.x, p.z)
       if (c >= 0 && this.poiAt[c] < 0) this.poiAt[c] = i
     })
+  }
+
+  /** Read which cells can be stood on, again only when the leads in a frozen sea have been planned anew. */
+  private surveyLand(): void {
+    const revision = this.terrain.seaLeadRevision?.() ?? 0
+    if (revision === this.leadRevision) return
+    this.leadRevision = revision
+    let land = 0
+    for (let c = 0; c < this.land.length; c++) land += this.land[c] = standable(this.terrain, this.centreX(c), this.centreZ(c)) ? 1 : 0
+    this.landCells = land
   }
 
   private centreX(c: number) { return -this.half + ((c % this.n) + 0.5) * this.cell }
@@ -281,6 +289,7 @@ export class ExplorationMap {
 
   /** Share of dry land cells visited at least once, 0..1. */
   visitedFraction(): number {
+    this.surveyLand()
     if (this.landCells === 0) return 1
     let seen = 0
     for (let c = 0; c < this.land.length; c++) if (this.land[c] && this.visits[c] > 0) seen++
@@ -307,6 +316,7 @@ export class ExplorationMap {
    */
   pickFrontier(from: NavPoint, profile: NavProfile, navigator: Navigator, random: () => number): Frontier | null {
     if (!Number.isFinite(from.x) || !Number.isFinite(from.z)) return null
+    this.surveyLand()
     const here = this.cellAt(from.x, from.z)
     const scored: { c: number; x: number; z: number; score: number }[] = []
     const q = this.cell * 0.25
