@@ -82,10 +82,11 @@ function deerHead(ctx: Coat, neck: THREE.Group, coat: THREE.Color, buck: boolean
   return {head,earPivots,eyes}
 }
 
-function splitHoof(body: Sculpt) {
+/** Two toes under a fetlock. A goat's are blacker and spread further apart than a deer's. */
+export function splitHoof(body: Sculpt, shade = 0x372c23, spread = 1) {
   for (const toe of sides) {
-    body.loft([[-.018,.028,toe*.011,.015,.012],[.011,.03,toe*.013,.032,.016],
-      [.054,.016,toe*.015,.017,.013],[.065,.009,toe*.017,.007,.004]],0x372c23,{rings:8,steps:2})
+    body.loft([[-.018,.028,toe*.011*spread,.015,.012],[.011,.03,toe*.013*spread,.032,.016],
+      [.054,.016,toe*.015*spread,.017,.013],[.065,.009,toe*.017*spread,.007,.004]],shade,{rings:8,steps:2})
   }
 }
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { currentLinkVersion, linkRowsFor } from '../../shared/worldLinkVersion'
 import { nextTwinControl, twinWorldCode } from '../../src/ui/galaxy/twinActions'
+import { stampLinkVersion } from '../../src/world/planets'
 
 /** A new world's code names the link version when its biome has versioned settings (#827). */
 const stamped = (recipe: string, code: string) =>

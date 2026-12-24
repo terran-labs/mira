@@ -17,7 +17,7 @@ import {
 } from '../../../shared/creatureEvents'
 import type { CreaturePlan } from './plan'
 import { creatureStanding, type CreatureSeat } from './pose'
-import { ASIDE_TRIP, VISIT_SHARES, VISIT_TRIP, asideTarget, planTrip, visitTarget, type CreatureVisit } from './visit'
+import { ASIDE_TRIP, STOP_MARGIN, VISIT_SHARES, VISIT_TRIP, asideTarget, planTrip, sidesteps, visitTarget, type CreatureVisit, type Passing } from './visit'
 
 /** What networking tells the animals about the room. Set from src/main.ts. */
 export interface CreatureRoom {
@@ -61,8 +61,6 @@ export function takeCreatureEvent(plan: number, group: number, member: number, n
   return entry.e
 }
 
-/** Seconds of its stop an animal keeps clear of a trip, so it is home before the group moves on. */
-const STOP_MARGIN = 3
 /** A rebuilt trip may end this far from the sender's end and still be the same trip, seconds. */
 const END_TOLERANCE = .25
 const seat: CreatureSeat = { x: 0, z: 0, hx: 1, hz: 0 }
@@ -84,7 +82,8 @@ function buildTrip(plan: CreaturePlan, e: Omit<CreatureEvent, 'end'>): CreatureV
   const kind = e.kind === CREATURE_VISIT ? VISIT_TRIP : e.kind === CREATURE_ASIDE ? ASIDE_TRIP : undefined
   if (!kind) return
   const spare = creatureStanding(plan, e.group, e.member, e.start, seat) - STOP_MARGIN
-  if (!(spare > 0)) return
+  // One that can rejoin its group further on needs only to be standing when it sets off.
+  if (!(spare > (herd.aside && kind === ASIDE_TRIP ? -STOP_MARGIN : 0))) return
   return planTrip(herd, e.member, seat, e.start, e.x / 4, e.z / 4, kind.rest, kind.least, spare, kind.gaze)
 }
 
@@ -92,27 +91,38 @@ function buildTrip(plan: CreaturePlan, e: Omit<CreatureEvent, 'end'>): CreatureV
  * Propose a trip for one animal: a visit toward a person at (x, z), or a step aside from a vehicle
  * at (x, z). It starts on the next half second after `now` plus the lead, so the room's echo
  * reaches every client before it begins. Returns the trip it planned, which it sends to the room
- * when the trip is one the room accepts; nothing when it cannot plan one.
+ * when the trip is one the room accepts; nothing when it cannot plan one. A step aside given the
+ * vehicle's `passing` walks off its line instead of straight away from it.
  */
 export function proposeCreatureTrip(plan: CreaturePlan, planKey: number, group: number, member: number,
-  kind: typeof CREATURE_VISIT | typeof CREATURE_ASIDE, now: number, x: number, z: number, who: number): CreatureVisit | undefined {
+  kind: typeof CREATURE_VISIT | typeof CREATURE_ASIDE, now: number, x: number, z: number, who: number, passing?: Passing): CreatureVisit | undefined {
   if (!Number.isFinite(now + x + z)) return
   const target = room?.active() && room.speaksFor(who) ? room : undefined
   if (!target) return
   const herd = plan.groups[group]
   if (!herd || !herd.members[member]) return
   const start = Math.ceil(now * 2) / 2 + CREATURE_EVENT_LEAD
-  if (creatureStanding(plan, group, member, start, seat) - STOP_MARGIN <= 0) return
+  if (creatureStanding(plan, group, member, start, seat) < 0) return
   // A visit tries shorter approaches where the ground will not allow the whole one, as planVisit
   // does; the record carries the target that planned, so every client builds exactly that trip.
-  for (const share of kind === CREATURE_VISIT ? VISIT_SHARES : [1]) {
-    const point = kind === CREATURE_VISIT ? visitTarget(herd, member, seat, x, z, share) : asideTarget(herd, member, seat, x, z)
+  const points = passing ? sidesteps(seat, passing)
+    : kind === CREATURE_VISIT ? VISIT_SHARES.map(share => visitTarget(herd, member, seat, x, z, share)) : [asideTarget(herd, member, seat, x, z)]
+  for (const point of points) {
     if (!point) return
     const e = { plan: planKey, group, member, kind, start, x: toQuarters(point[0]), z: toQuarters(point[1]), who }
     const trip = buildTrip(plan, e)
     if (!trip) continue
-    if (creatureTripFits({ kind, start, end: trip.end })) target.send({ ...e, end: trip.end })
+    if (creatureTripFits({ plan: planKey, kind, start, end: trip.end })) target.send({ ...e, end: trip.end })
     return trip
+  }
+}
+
+/** The walk off a vehicle's line that `proposeCreatureTrip` would plan, for a client with no room to ask. */
+export function planMakeWay(plan: CreaturePlan, group: number, member: number, start: number, passing: Passing): CreatureVisit | undefined {
+  if (creatureStanding(plan, group, member, start, seat) < 0) return
+  for (const [x, z] of sidesteps(seat, passing)) {
+    const trip = buildTrip(plan, { plan: 0, group, member, kind: CREATURE_ASIDE, start, x: toQuarters(x), z: toQuarters(z), who: 0 })
+    if (trip) return trip
   }
 }
 

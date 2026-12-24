@@ -3,6 +3,7 @@ import { currentLinkVersion } from '../../shared/worldLinkVersion'
 import { inviteAddress } from '../../src/ui/LobbyAddress'
 import { createNewWorldForMe, proposeNewWorld } from '../../src/ui/galaxy/newWorldForMe'
 import { generatedWorldName } from '../../src/world/worldName'
+import { stampLinkVersion } from '../../src/world/planets'
 
 const preview = { seed: 4242, nameSeed: 172 }
 
