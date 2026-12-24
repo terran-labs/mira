@@ -34,7 +34,7 @@ import * as THREE from 'three/webgpu'
 import { float, max, min, mix, renderGroup, texture, uniform } from 'three/tsl'
 import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import { curveFactor } from '../curve'
-import { seaLevel } from '../seaLevel'
+import { seaLevel, seaSettled } from '../seaLevel'
 import { BLEND_MS_LEAST, BLEND_MS_MOST, type ShadeWork, type TerrainShade, resweepStep } from './terrainShade'
 
 /** Cells across the tile, for the sky. A cell is under the shade's own softness on a 2 km world (atmoNodes SHAFT_SOFT). */
@@ -45,7 +45,7 @@ const ROWS = 256, ALONG = 160
 const PLANES_A_FRAME = 32, CELL_ROWS_A_FRAME = 32
 /** The camera must move this far, metres along the ground, before the shade is worked out again. */
 export const SKY_SHADE_MOVE = 16
-/** A camera this far from where the shade was worked out has cut, not moved: nothing to glide from. */
+/** A camera that goes this far, metres, from one frame to the next has cut, not moved: nothing to glide from. */
 const SKY_SHADE_CUT = 200
 /** No shadow is lower than this, metres: what no land shades. */
 const NO_SHADE = -500
@@ -204,7 +204,7 @@ export function createSkyShade(terrain: { readonly size: number }, land: Pick<Te
   const sweep = createSkyShadeSweep(cells), half = THREE.DataUtils.toHalfFloat
   const dir = new THREE.Vector3(), swept = new THREE.Vector3(), aim = new THREE.Vector3()
   const work: ShadeWork = { ms: 0, frames: 0, most: 0 }
-  let sweptX = 0, sweptZ = 0, aimX = 0, aimZ = 0, curve = -1, version = -1, sweeps = 0
+  let sweptX = 0, sweptZ = 0, aimX = 0, aimZ = 0, lastX = NaN, lastZ = NaN, curve = -1, version = -1, seaDrawn = NaN, sweeps = 0
   let busy = false, done = false, startedAt = -Infinity, blendFrom = -Infinity, blendMs = BLEND_MS_LEAST, blend = 1
   let before = NO_SHADE, latest = NO_SHADE
 
@@ -223,12 +223,13 @@ export function createSkyShade(terrain: { readonly size: number }, land: Pick<Te
   }
   /** The land or the sea under each cell: the mean of the finer grid's cells in it. */
   const writeLand = (heights: Float32Array, across: number) => {
-    const wide = Math.max(1, Math.floor(across / cells))
+    const wide = Math.max(1, Math.floor(across / cells)), sea = seaLevel()
+    seaDrawn = sea
     for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) {
       const i0 = Math.floor(i * across / cells), j0 = Math.floor(j * across / cells)
       let sum = 0
       for (let b = 0; b < wide; b++) for (let a = 0; a < wide; a++) sum += heights[(j0 + b) * across + i0 + a]
-      data[(j * cells + i) * 4 + 2] = half(Math.max(seaLevel(), sum / (wide * wide)))
+      data[(j * cells + i) * 4 + 2] = half(Math.max(sea, sum / (wide * wide)))
     }
   }
   const map = texture(tex) as N
@@ -241,6 +242,8 @@ export function createSkyShade(terrain: { readonly size: number }, land: Pick<Te
     sweep.begin(heights, across, terrain.size, aim, x, z, curve)
     busy = true; done = false
   }
+  /** Metres over the ground, the short way round the wrapping world. */
+  const apart = (dx: number, dz: number) => Math.hypot(dx - terrain.size * Math.round(dx / terrain.size), dz - terrain.size * Math.round(dz / terrain.size))
   const tally = (from: number) => { const ms = performance.now() - from; work.ms += ms; work.frames++; if (ms > work.most) work.most = ms }
 
   return {
@@ -260,10 +263,11 @@ export function createSkyShade(terrain: { readonly size: number }, land: Pick<Te
       if (!(terrain.size > 0) || !Number.isFinite(camX + camZ) || !(Math.hypot(sun.x, sun.y, sun.z) > 1e-6)) return
       dir.set(sun.x, sun.y, sun.z).normalize()
       const now = performance.now(), ground = land.heights(), curveNow = curveFactor()
-      // The short way round the wrapping world.
-      const dx = camX - sweptX, dz = camZ - sweptZ, wrap = terrain.size
-      const moved = Math.hypot(dx - wrap * Math.round(dx / wrap), dz - wrap * Math.round(dz / wrap))
-      if (immediate || ground.version !== version || curveNow !== curve || moved > SKY_SHADE_CUT) {
+      const moved = apart(camX - sweptX, camZ - sweptZ)
+      // A fast jet gets this far from the last sweep without cutting: only a jump since the last frame is worked out whole.
+      const cut = !(apart(camX - lastX, camZ - lastZ) <= SKY_SHADE_CUT)
+      lastX = camX; lastZ = camZ
+      if (immediate || ground.version !== version || curveNow !== curve || cut) {
         if (ground.version !== version) writeLand(ground.data, ground.cells)
         version = ground.version; curve = curveNow
         begin(now, camX, camZ, ground.data, ground.cells)
@@ -271,12 +275,15 @@ export function createSkyShade(terrain: { readonly size: number }, land: Pick<Te
         show(now, true); tally(now)
         return
       }
+      // The sea was moved and has come to rest: the shore is somewhere else.
+      if (seaLevel() !== seaDrawn && seaSettled()) { writeLand(ground.data, ground.cells); tex.needsUpdate = true; tally(now) }
       if (blend < 1) blend = Math.min(1, Math.max(0, (now - blendFrom) / blendMs))
       if (!busy) {
         const step = resweepStep(dir.y), turned = dir.dot(swept) < Math.cos((step.degrees * Math.PI) / 180) && now - startedAt >= step.ms
         if (!turned && moved < SKY_SHADE_MOVE) return
-        // The glide takes as long as this one took to come due, so it arrives as the next is ready.
-        blendMs = Math.min(BLEND_MS_MOST, Math.max(BLEND_MS_LEAST, now - startedAt))
+        // The glide takes as long as this one took to come due, so it arrives as the next is ready. A camera
+        // that outran the last one gets a shorter glide, or each would run later than the one before.
+        blendMs = Math.min(BLEND_MS_MOST, Math.max(BLEND_MS_LEAST, (now - startedAt) * Math.min(1, SKY_SHADE_MOVE / Math.max(moved, 1e-3))))
         begin(now, camX, camZ, ground.data, ground.cells)
       }
       if (!done) { done = sweep.step(); tally(now) } else if (blend >= 1) { show(now, false); tally(now) }

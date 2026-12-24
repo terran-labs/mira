@@ -22,7 +22,7 @@
  * none of its shade is proven.
  */
 import type { Matrix4, Vector4 } from 'three/webgpu'
-import { Break, If, Loop, acos, clamp, cos, dot, float, floor, inverseSqrt, ivec2, max, mix, sin, smoothstep, step, vec2, vec3, vec4 } from 'three/tsl'
+import { Break, If, Loop, atan, clamp, cos, dot, float, floor, ivec2, max, mix, sin, smoothstep, step, vec2, vec3, vec4 } from 'three/tsl'
 import { curveRadiusNode, curveStateNode } from '../../world/curve'
 
 type N = any // TSL node
@@ -63,7 +63,8 @@ export function drawnPlace(p: P3, light: P3, far: number, cam: { x: number; z: n
   const k = r * Math.sin(t) / Math.max(d, 1e-3)
   const qx = dx * k + light.x * far, qy = r * Math.cos(t) + light.y * far, qz = dz * k + light.z * far
   const across = Math.max(1e-3, Math.hypot(qx, qz)), length = Math.hypot(across, qy)
-  const arc = R * Math.acos(Math.min(1, Math.max(-1, qy / length))) / across
+  // An arc tangent, not an arc cosine: near the camera the cosine is too close to 1 for a 32 bit float.
+  const arc = R * Math.atan2(across, qy) / across
   return { x: cam.x + qx * arc - light.x * far, y: length - R - light.y * far, z: cam.z + qz * arc - light.z * far }
 }
 /**
@@ -89,9 +90,8 @@ const drawnPlaceNode = (p: N, light: N, far: N): N => {
   const level = flat.mul(r.mul(sin(t)).div(d)).add(light.xz.mul(far)).toVar()
   const up = r.mul(cos(t)).add(light.y.mul(far)).toVar()
   const across = level.length().max(1e-3).toVar()
-  const invLen = inverseSqrt(across.mul(across).add(up.mul(up))).toVar()
-  const arc = level.mul(R.mul(acos(clamp(up.mul(invLen), -1, 1))).div(across)).add(cam)
-  return vec3(arc.x, float(1).div(invLen).sub(R), arc.y).sub(light.mul(far))
+  const arc = level.mul(R.mul(atan(across, up)).div(across)).add(cam)
+  return vec3(arc.x, vec2(across, up).length().sub(R), arc.y).sub(light.mul(far))
 }
 
 /**

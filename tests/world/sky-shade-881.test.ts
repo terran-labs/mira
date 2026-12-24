@@ -12,8 +12,10 @@ import { describe, expect, it } from 'vitest'
 import { SHAFT_SOFT, shaftLand, shaftTile } from '../../src/world/sky/atmoNodes'
 import { MIST_GROUND, SKY_SHADE_CELLS, SKY_SHADE_MOVE, createSkyShade, createSkyShadeSweep, mistShadeTop } from '../../src/world/weather/skyShade'
 import { SHADE_CELLS, sampleShadeGround, sweepTerrainShade } from '../../src/world/weather/terrainShade'
+import { seaLevel, setSeaClock, snapSeaLevel } from '../../src/world/seaLevel'
+import { params } from '../../shared/params'
 import { curveFactor, curveRadius, updateCurve } from '../../src/world/curve'
-import { Vector3 } from 'three/webgpu'
+import { DataUtils, Vector3 } from 'three/webgpu'
 
 type V = [number, number, number]
 interface World { size: number; roundness: number; peak: number }
@@ -177,5 +179,52 @@ describe('the land\'s shade in the drawn sky (#881)', () => {
     expect(shade.sweeps).toBe(3)
     expect(shade.blend).toBe(1)
     shade.dispose()
+  })
+
+  const flatShade = (size: number) => {
+    updateCurve(new Vector3(0, 10, 0), size)
+    const ground = { data: new Float32Array(SHADE_CELLS * SHADE_CELLS).fill(5), cells: SHADE_CELLS, version: 1 }
+    return createSkyShade({ size }, { heights: () => ground })
+  }
+
+  it('is never worked out whole in one frame for a camera that flies fast without a cut', () => {
+    // Bug caught: 200 m from the last sweep counted as a cut, so a fast jet paid for a whole sweep in a frame, over and over.
+    const size = 2048, shade = flatShade(size), sun = { x: 0.8, y: 0.5, z: 0.33 }
+    shade.refresh(sun, 0, 0)
+    expect(shade.sweeps).toBe(1)
+    let x = 0, since = 0, had = 1, least = Infinity
+    const from = performance.now()
+    // 45 m a frame outruns 200 m well inside one sweep's frames, over the world's edge too.
+    while (performance.now() - from < 1500 && shade.sweeps < 6) {
+      x += 45; if (x > size / 2) x -= size
+      shade.refresh(sun, x, 0); since++
+      if (shade.sweeps !== had) { least = Math.min(least, since); since = 0; had = shade.sweeps }
+    }
+    expect(shade.sweeps).toBeGreaterThanOrEqual(6)
+    expect(least).toBeGreaterThan(8)
+    shade.refresh(sun, x + 900, 0) // a cut
+    expect(shade.sweeps).toBe(had + 1)
+    expect(shade.blend).toBe(1)
+    shade.dispose()
+  })
+
+  it('knows where the shore is after the sea has been moved', () => {
+    // Bug caught: the land's height was kept from before, so mist over newly drained or flooded ground wore the wrong shade.
+    const sea = params.get('world.lavaAltitude')!, was = sea.value, shade = flatShade(2048), sun = { x: 0.8, y: 0.5, z: 0.33 }
+    let t = 100
+    setSeaClock(() => t)
+    try {
+      snapSeaLevel()
+      shade.refresh(sun, 0, 0)
+      const land = () => DataUtils.fromHalfFloat((shade.texture.image.data as Uint16Array)[2])
+      expect(land()).toBeCloseTo(Math.max(5, seaLevel()), 1)
+      params.set('world.lavaAltitude', 9, 'local')
+      t += 10
+      shade.refresh(sun, 0, 0)
+      expect(seaLevel()).toBe(9)
+      expect(land()).toBeCloseTo(9, 1)
+    } finally {
+      params.set('world.lavaAltitude', was, 'local'); snapSeaLevel(); setSeaClock(); shade.dispose()
+    }
   })
 })
