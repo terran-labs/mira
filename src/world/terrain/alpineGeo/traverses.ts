@@ -69,7 +69,7 @@ export const BENCH_TRAVERSES = {
    * within routeFloor on the tightest edge through each bend. At most routeTargets pieces are tried a round.
    */
   routeReach: 360,
-  routeBlur: 3,
+  routeBlur: 2,
   routeGrade: 0.2,
   routeFace: 1.8,
   routeDepth: 14,
@@ -591,6 +591,22 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       // only to keep the fill within them.
       const rise = T.routeFloor * d, hold = T.maxFill * 0.75
       fl[a] = ground[a] > fl[a - 1] ? Math.min(fl[a - 1] + rise, ground[a]) : Math.max(fl[a - 1] - rise, Math.min(fl[a - 1], ground[a] + hold))
+    }
+    // Back from the piece: the floor must stand high enough to reach the piece's edge at the grade, so it starts
+    // climbing in time (laid forward alone it hugged low ground and ended metres under the lip). Where that would
+    // need more fill than the rock holds, the fill check below refuses the route.
+    const stepD = new Float64Array(m)
+    for (let a = 1; a < m; a++) {
+      let d: number = T.step
+      for (const o of [-T.lip, w[a] / 2 - T.lip, w[a] - T.lip]) {
+        d = Math.min(d, Math.hypot(px[a] + nx[a] * o - px[a - 1] - nx[a - 1] * o, pz[a] + nz[a] * o - pz[a - 1] - nz[a - 1] * o))
+      }
+      stepD[a] = d
+    }
+    let need = ground[m - 1]
+    for (let a = m - 1; a >= 0; a--) {
+      fl[a] = Math.max(fl[a], need)
+      if (a > 0) need -= T.routeFloor * stepD[a]
     }
     if (ground[m - 1] - fl[m - 1] > 1) { fail('route.grade'); missAt('floor'); return null }
     const pts: number[] = [], shape: number[] = []
