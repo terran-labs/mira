@@ -5,7 +5,7 @@ import { buildGrottoShroom } from '../../terrain/grottoShapes'
 import { createBody } from './body'
 import { workingCap } from './cap'
 import { REST_HEIGHT, WORK_HEIGHT } from './rig'
-import type { Bell, Detail } from './shape'
+import type { Detail } from './shape'
 
 const moments = [
   { id: 'rest', label: 'Resting', at: 1, lasts: 4 },
@@ -15,9 +15,9 @@ const moments = [
 
 /** The laboratory supplies the floor, Rey for scale and the time in seconds.
  * Only the single mushroom belongs to this stand. The field uses its own. */
-export function createWaftStudy(seed: number, detail: Detail, bell: Bell = 'husk') {
+export function createWaftStudy(seed: number, detail: Detail) {
   const root = new Group()
-  const gardener = createBody(seed, [detail], bell, true)
+  const gardener = createBody(seed, [detail], true)
   const shape = buildGrottoShroom(0, 1, seed, 2)
   const scale = .42
   const { summit: cap, grid } = workingCap(shape, scale, scale)

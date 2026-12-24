@@ -2,7 +2,6 @@ import { Bone, BufferGeometry, CatmullRomCurve3, Color, Float32BufferAttribute, 
 import { SIDES, SLEEVE_SCALE, sleeve, type WaftRig } from './rig'
 
 export type Detail = 'near' | 'phone' | 'middle' | 'far'
-export type Bell = 'husk' | 'petals'
 const resolution = {
   near:   { shell: 56, rows: 29, inner: 32, arm: 14, along: 35, eye: 16, finger: 8 },
   phone:  { shell: 32, rows: 20, inner: 20, arm: 10, along: 22, eye: 10, finger: 6 },
@@ -75,10 +74,9 @@ function ring(n: number, point: (a: number, i: number) => number) {
 const reed = new Color(0x3b6352), sage = new Color(0x85a776), wax = new Color(0xe9c882)
 const shade = new Color(0x213d38)
 
-export function waftShape(rig: WaftRig, detail: Detail, bell: Bell) {
+export function waftShape(rig: WaftRig, detail: Detail) {
   const d = resolution[detail]
   const skin = new Skin(rig), shell = new Skin(rig)
-  const petals = bell === 'petals'
   // The underside rolls out from the open throat. The two sleeve sockets
   // share their edge vertices with this lining, under the lip of the bell.
   const n = d.inner, span = Math.max(1, Math.round(n / 14))
@@ -94,13 +92,10 @@ export function waftShape(rig: WaftRig, detail: Detail, bell: Bell) {
 
   // One sheet from hem to crown. The heart is the light transmitted by
   // this skin, so it can never leave an inner silhouette in the lantern.
-  const profile = new CatmullRomCurve3((petals ? [
+  const profile = new CatmullRomCurve3([
     [.439, .061], [.612, -.012], [.766, -.047], [.803, .036], [.635, .29], [.555, .58],
     [.505, .82], [.445, 1.06], [.31, 1.3], [.145, 1.4], [.216, 1.5], [.172, 1.52],
-  ] : [
-    [.439, .061], [.497, .018], [.529, .044], [.519, .14], [.49, .35], [.56, .7],
-    [.532, 1.04], [.44, 1.38], [.285, 1.57], [.148, 1.655], [.21, 1.745], [.157, 1.78],
-  ]).map(([r, y]) => new V(r, y, 0)), false, 'catmullrom', .42)
+  ].map(([r, y]) => new V(r, y, 0)), false, 'catmullrom', .42)
   for (let j = 1; j <= d.rows; j++) {
     const t = j / d.rows, section = profile.getPoint(t)
     const lip = 1 - smooth(t, .22, .44), top = smooth(t, .78, 1)
@@ -112,18 +107,16 @@ export function waftShape(rig: WaftRig, detail: Detail, bell: Bell) {
       const wave = cos(4 * a + .26) + .35 * sin(2 * a - .1)
       const lobe = lip * smooth(t, 0, .18) * wave
       const r = section.x * (1 + (.026 + top * .031) * (1 - .85 * lip) * (rib * 2 - 1)
-        + .021 * sin(3 * a - 4 * t) + (petals ? .046 : .019) * lobe)
+        + .021 * sin(3 * a - 4 * t) + .046 * lobe)
       const front = smooth(cos(a), .18, .62)
       const hood = front * exp(-(((t - .43) / .15) ** 2))
-      // The narrow hem needs a little extra fall over the raised sleeve.
-      const shoulder = petals ? 0 : .068 * smooth(sin(a), .68, .99) * lip * smooth(t, 0, .09)
-      const y = section.y + (petals ? .087 : .028) * lobe + .035 * top * (rib - .4) + hood * .065 - shoulder
+      const y = section.y + .087 * lobe + .035 * top * (rib - .4) + hood * .065
       // A shallow hollow hugs the eyes. Above them the skin rounds forward
       // into the brow, leaving both upper lids clear when the bell bows.
       const cheek = front * smooth(y, .09, .26) * (1 - smooth(y, .525, .77))
       const p = new V(sin(a) * MathUtils.lerp(r, .469, cheek) - .058 * t * t,
         y, cos(a) * MathUtils.lerp(r * .913, .371, cheek))
-      const warmth = 1 - smooth(y, .36, petals ? 1.07 : 1.27)
+      const warmth = 1 - smooth(y, .36, 1.07)
       const heart = front * exp(-(((y - .33) / .295) ** 2))
       const tissue = sage.clone().lerp(reed, .35 + .6 * fold).lerp(wax, .59 * lip + .22 * heart)
         .lerp(shade, .72 * (1 - warmth))
@@ -135,9 +128,9 @@ export function waftShape(rig: WaftRig, detail: Detail, bell: Bell) {
     last = row
   }
   const throat = ring(d.shell, a => bodyPoint(shell, new V(.117 * sin(a) - .053,
-    petals ? 1.355 : 1.61, .107 * cos(a)), reed, .025, .94))
+    1.355, .107 * cos(a)), reed, .025, .94))
   shell.join(last, throat)
-  shell.join(throat, [bodyPoint(shell, new V(-.053, petals ? 1.30 : 1.57, 0), shade, .012)])
+  shell.join(throat, [bodyPoint(shell, new V(-.053, 1.30, 0), shade, .012)])
   for (const [k, side] of SIDES.entries()) {
     const c = centres[k], lo = c - span, hi = c + span
     const opening = [...lines[1].slice(lo, hi + 1), lines[2][hi], ...lines[3].slice(lo, hi + 1).reverse(), lines[2][lo]]

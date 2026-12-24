@@ -12,16 +12,15 @@ import { shadeGeometry } from '../groundShade'
 import type { WorldFaunaContext } from '../worldFauna'
 import { createBody } from './body'
 import { planGarden } from './route'
-import type { Bell } from './shape'
 
 /** One resident of an existing stand. The botanical layout and physics
  * belong to Grottos. Only the working pair is exempt from thinning. */
-export function createGardener(ctx: WorldFaunaContext, bell: Bell = 'husk') {
+export function createGardener(ctx: WorldFaunaContext) {
   const { data, game, sampler, garden } = ctx
   if (!garden) return { update() {}, dispose() {} }
   const { scene, camera } = game
   const mobile = resolvedQualityProfile() === 'mobile'
-  const body = createBody(data.seed, [mobile ? 'phone' : 'near', 'middle', 'far'], bell)
+  const body = createBody(data.seed, [mobile ? 'phone' : 'near', 'middle', 'far'])
   const { root, task, inner, mantle } = body
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
   const water = ctx.grove?.waterAt ?? ctx.liquidHeightAt

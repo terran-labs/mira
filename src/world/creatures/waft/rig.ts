@@ -40,7 +40,7 @@ export function createRig(seed: number) {
   }
   const hem = bone(root, 'Hem')
   const face = bone(hem, 'Hood', new V(0, .32, 0))
-  const pod = bone(face, 'Husk', new V(0, .46, 0))
+  const pod = bone(face, 'Bell', new V(0, .46, 0))
   const crown = bone(pod, 'Crown', new V(0, .59, 0))
   const eyes = SIDES.map(s => bone(face, s > 0 ? 'Eye' : 'Far eye', new V(.226 * s, .07, .345)))
   const arms = SIDES.map(side => {
