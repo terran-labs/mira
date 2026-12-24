@@ -48,8 +48,12 @@ import {
 
 type N = any // TSL node
 
-/** Haze per metre for each unit of the recipe's fog density: the far world's air at the far view's scale. */
-const AIR_GAIN = 1.2
+/**
+ * The far world's air is the game's own uniform fog: `weather.fogDensity` per metre, squared
+ * exponential (`weather/fog.ts`), so a hill a kilometre off is as clear here as from inside that
+ * world. 1: no strength of its own. The game's low height haze (`weather.hazeDensity`) is not drawn.
+ */
+const AIR_GAIN = 1
 /** How many times its own size the window grows as the far view fills the screen, where the screen's own reach on the opening's plane cannot be found. */
 const FILL_WINDOW = 6
 /** The window drawn past the screen's edge as the far view fills it, as a share of the screen. */
@@ -760,7 +764,8 @@ export class FarView {
     const sight = world.sub(cameraPosition)
     const dist = length(sight)
     const flat = normalize(vec3(sight.x, 0, sight.z).add(vec3(1e-4, 0, 0)))
-    const f = max(max(float(1).sub(exp(dist.mul(this.uAir).negate())), edge), this.uHaze)
+    const thick = dist.mul(this.uAir)
+    const f = max(max(float(1).sub(exp(thick.mul(thick).negate())), edge), this.uHaze)
     return mix(rgb, this.skyAt(flat), f)
   }
 
