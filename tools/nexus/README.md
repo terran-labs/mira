@@ -125,6 +125,11 @@ The lane holds each run to 300 s. One that is still going then is stopped and go
 ordinary line, with the limit it asked for, and does not enter again. Its test runs use four workers, so a
 run in the lane takes about two cores. Give a long simulation `--limit 1500` and it never enters.
 
+**Join your checks with `&&` in one job**, as long as the whole stays under 300 s. Each job sets up its own
+worktree, and the lane takes one job at a time, so eight checks sent as eight jobs wait in line eight times:
+
+    add run <commit> 954-checks -- 'npx tsc --noEmit && npx vitest run tests/a.test.ts tests/b.test.ts'
+
 Why: in the 12 hours to 11:23 on 24 December 2026, 700 runs took a median of 26 seconds, and in the last of
 those hours half of them had waited over 18 minutes behind captures. Of the 578 that asked for 900 s or less
 none took over 300. Held by `tests/fast.sh` (#1066).

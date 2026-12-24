@@ -46,7 +46,8 @@ the number of cores, whoever is using them. What is running finishes, a release 
 ends with a line that says which of the two holds the line and since when. The fast lane is the exception: a `run`
 that asks for 900 s or less (--limit, default 900) may start while the cores are busy, as long as the load is at or
 below its limit and no cost run is waiting for the box. There it is held to 300 s, and one that needs longer goes
-back to its place in the line.
+back to its place in the line. Join your checks with && in one job, as long as the whole stays under 300 s: each job
+sets up its own worktree, and the lane takes one job at a time.
 One file per job moves through ~/mira-queue/waiting, running and done. The result of job X is
 ~/mira-queue/results/X.txt (the last lines) and X.tgz (everything it kept, for one transfer to the host)."""
 import fcntl, json, os, re, signal, subprocess, sys, tarfile, time
