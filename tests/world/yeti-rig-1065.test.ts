@@ -230,6 +230,13 @@ describe('Yeti skin', () => {
         const normal = new THREE.Vector3(-.7*slope, 1, slope).normalize()
         const face = new THREE.Vector3(0, 1, 0).transformDirection(y.bones.limbs[j].foot.matrixWorld)
         if (foot.stance) expect(face.distanceTo(normal)).toBeLessThan(1e-5)
+        else {
+          // Pads beneath the leading toes, measured from the ball of each foot.
+          for (const side of [-1, 1]) {
+            const toe = new THREE.Vector3(.09, -.036, .11 * side).applyMatrix4(y.bones.limbs[j].toes.matrixWorld)
+            expect(toe.y).toBeGreaterThanOrEqual(ground(toe.x, toe.z) - .001)
+          }
+        }
         if (foot.stance && feet[j]) expect(p.distanceTo(feet[j]!)).toBeLessThan(1e-5)
         feet[j] = foot.stance ? p : undefined
       }
