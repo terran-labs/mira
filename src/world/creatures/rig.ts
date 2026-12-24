@@ -64,8 +64,8 @@ function layAcross(before: number, here: number, after: number, reach: number): 
   const a = (here - before) / reach, b = (after - here) / reach
   const gentle = a * b <= 0 ? 0 : Math.abs(a) < Math.abs(b) ? a : b
   const both = b > a ? 1 - THREE.MathUtils.smoothstep(b - a, 1, 2) : 0
-  lay.slope = both ? gentle + both * ((a + b) / 2 - gentle) : gentle
-  lay.lift = both ? both * (b - a) / 2 * reach : 0
+  footing.slope = both ? gentle + both * ((a + b) / 2 - gentle) : gentle
+  footing.lift = both ? both * (b - a) / 2 * reach : 0
 }
 
 /**
@@ -80,11 +80,11 @@ function underfoot(leg: LegJoints, ground: CreatureGround, x: number, z: number,
   at.ground = ground; at.x = x; at.z = z
   const here = ground(x, z)
   layAcross(ground(x - reach, z), here, ground(x + reach, z), reach)
-  const along = lay.slope
-  at.lift = lay.lift
+  const along = footing.slope
+  at.lift = footing.lift
   layAcross(ground(x, z - reach), here, ground(x, z + reach), reach)
-  at.up.set(-along, 1, -lay.slope)
-  at.lift = Math.max(at.lift, lay.lift)
+  at.up.set(-along, 1, -footing.slope)
+  at.lift = Math.max(at.lift, footing.lift)
   if (!Number.isFinite(at.up.x + at.up.z + at.lift)) { at.up.copy(UP); at.lift = 0 }
   at.up.normalize()
   return at
