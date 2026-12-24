@@ -4,9 +4,9 @@
  *
  *   node tools/dev/world-arch/first-drive.mjs <out-dir> [--clip]
  *
- * With $NEXUS_URL set it uses that server and starts none (the dev server starts the room server);
- * without a folder named it writes to $NEXUS_OUT. With no server given it starts the dev server, records its process id
- * and stops that process at the end.
+ * With $NEXUS_URL set it uses that server and starts none (the dev server starts the room server).
+ * Otherwise it starts the dev server, records its process id and stops that process at the end.
+ * With no folder named it writes to $NEXUS_OUT.
  *
  * The test is the crossing, not the drive across the world to reach it. So the script places its
  * vehicle: it seats the buggy at rest on the approach, on the opening's centre line, facing the
@@ -34,7 +34,8 @@
  * under way at its speed on the first frame and nothing of the interface in it. The game's film
  * capture (?capture=1) draws each frame of the drive a thirtieth of a second after the last, however
  * long it took. The hold is not timed like that: it is filmed as long as it lasted, though the
- * filming itself makes it longer than the HOLD line of an ordinary run. Stills are saved beside the clip.
+ * filming itself makes it longer than the HOLD line of an ordinary run. Before the run-up the film's
+ * clock is moved on to an hour with the sun up in both worlds. Stills are saved beside the clip.
  *
  * $ARCH_SPEED is the speed to hold on the way in, m/s (default 16).
  *
@@ -383,7 +384,7 @@ try {
     let light = null
     window.mira.game.scene.traverse(o => { if (o.isDirectionalLight && (!light || o.intensity > light.intensity)) light = o })
     const seen = window.mira.worldArch.view?.uSun?.value
-    return { picture: seen ? deg(seen) : null, game: light ? deg(light.position.clone().sub(light.target.position)) : null, hour: window.mira.params.get('sun.timeOfDay')?.value ?? null }
+    return { picture: seen ? deg(seen) : null, game: light ? deg(light.position.clone().sub(light.target.position)) : null, light: light?.intensity ?? 0, hour: window.mira.params.get('sun.timeOfDay')?.value ?? null }
   })
   result.qualityBefore = await quality()
   let speedIn = null
@@ -476,6 +477,15 @@ try {
     const drawn = 1000 / CLIP_FPS
     let still = 0
     const moving = at => { still = at.speed < STUCK_SPEED ? still + 1 : 0; if (still > STUCK_MS / drawn) throw new Error(`STUCK in the clip ${at.front?.toFixed(1)} m in front, speed ${at.speed.toFixed(2)}`) }
+    // Both worlds by day: with the vehicle at rest the film's clock is run on, 20 s of a day of some
+    // minutes at a time, until the sun is up in the opening and here. It keeps the last hour tried if none will do.
+    for (let i = 0; i < 90; i++) {
+      result.daylight = await sunUp()
+      const { picture, game, light } = result.daylight
+      if (picture === null || (picture > 14 && picture < 65 && game > 14 && light > 1)) break
+      await step('wait', false, 20000)
+      for (let k = 0; k < 4; k++) await step('wait', false, 100)
+    }
     // The run-up is driven like the rest and not kept.
     do { last = await step('drive', false, drawn); moving(last); if (last.arriving) throw new Error('crossed before the clip began') } while (last.front > CLIP_FROM_M)
     result.sunBefore = await sunUp()
