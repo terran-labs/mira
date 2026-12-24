@@ -1,11 +1,11 @@
 import * as THREE from 'three/webgpu'
-import { attribute, color, float, mix, normalFlat, normalView, normalWorldGeometry, positionLocal, positionView, positionWorld, smoothstep, vec3 } from 'three/tsl'
+import { attribute, color, float, mix, normalView, positionView, positionWorld, smoothstep, vec3 } from 'three/tsl'
 import { wrapDelta } from '../../../shared/wrap'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { fastFractalNoise3, fastNoise3 } from '../../core/shaderF16'
 import { applyCurve } from '../curve'
 import { outdoorMinimum } from './alpineCliffs/surface'
-import { BASALT_BASE, BASALT_GRADE, basaltColumns, DRUMS, MAX_SITES } from './basaltColumns'
+import { BASALT_GRADE, basaltColumns, buildBasaltSite, MAX_SITES } from './basaltColumns'
 import { nearCavern } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
 import { hash2, subSeed } from './noise'
@@ -66,14 +66,11 @@ function plant(data: TerrainData, sampler: HeightSampler) {
     const c = Math.cos(yaw), s = Math.sin(yaw)
     const ground = (u: number, v: number) => sampler.heightAt(x + c * u * sx + s * v * sz,
       z - s * u * sx + c * v * sz)
-    // Rotate only an undisplaced formation. The shader adds the profile
-    // in world Y, whereas the collider adds it before the body rotation.
-    const style = unit(5)
-    const roll = style < 0.28 ? unit(6) * 0.071 : 0
-    const dipCorrection = style < 0.28 ? 0 : sy * (style < 0.61 ? 0.21 + unit(7) * 0.31 : 0.76 + unit(7) * 0.24)
+    // Keep the placement probes stable as the talus itself varies by site.
+    const strike = unit(5) < 0.28 ? unit(6) * 0.071 : 0
     const root = y - 0.22 * sy
-    if (DRUMS.some(d => {
-      const centre = root - d.z * grade * sz + d.x * sx * Math.sin(roll) + 0.12 * sy
+    if ([{ x: -3.1, z: 3.19 }, { x: -1.98, z: 3.98 }].some(d => {
+      const centre = root - d.z * grade * sz + d.x * sx * Math.sin(strike) + 0.12 * sy
       const exposed = centre - ground(d.x, d.z)
       return exposed > 0.26 * sy || exposed < -0.52 * sy
     })) continue
@@ -85,11 +82,11 @@ function plant(data: TerrainData, sampler: HeightSampler) {
         footMaxY = Math.max(footMaxY, bed)
       }
     }
-    const skirtBottomY = root + BASALT_BASE * sy - Math.abs(roll) * radius
+    const skirtBottomY = root - 7 * sy - Math.abs(strike) * radius
     if (footMinY < Math.max(2, skirtBottomY + 2 * sy)) continue
     if (ground(-9, 0) < y || ground(0, -4) < y + 1.7 * sy) continue
-    sites.push({ x, y: root, z, sx, sy, sz, radius, yaw, pitch: 0, roll, archetype: 0,
-      solid: true, footMinY, footMaxY, skirtBottomY, dipCorrection, topY: y + sy * 17 })
+    sites.push({ x, y: root, z, sx, sy, sz, radius, yaw, pitch: 0, roll: 0, archetype: 0,
+      solid: true, footMinY, footMaxY, skirtBottomY: Math.min(skirtBottomY, root - 10 * sy), topY: Math.max(footMaxY + 2, y + sy * 11) })
   }
   return sites
 }
@@ -99,27 +96,29 @@ function createMaterial(mobile: boolean) {
   material.name = 'Weathered columnar basalt'
   if (mobile) material.userData.leanFog = 'fx'
   useAdaptiveRoughEnvironment(material, 0.86)
-  const joint = attribute('cliffCavity', 'vec3')
-  material.positionNode = positionLocal.add(vec3(0, attribute('cliffDip', 'vec2').x.mul(joint.y), 0))
+  const joint = attribute('basaltStone', 'vec3')
   const p = shadeAt(positionWorld)
   const streaks = fastNoise3(p.mul(vec3(1.6, 0.092, 1.6))).toVar()
   const grain = fastFractalNoise3(p.mul(3.25), mobile ? 1 : 2, 2.24, 0.56).toVar()
-  const basalt = mix(color(0x050916), color(0x132640),
+  const basalt = mix(color(0x060b13), color(0x1a2b3b),
     grain.mul(0.22).add(streaks.mul(0.24)).add(0.48).clamp())
-  const dust = smoothstep(0.72, 0.96, normalWorldGeometry.y).mul(grain.mul(0.022).add(0.047))
-  const runoff = smoothstep(0.44, 0.71, streaks).mul(joint.z).mul(0.016)
   const hairline = smoothstep(0.008, 0.044, streaks.add(grain.mul(0.09)).abs()).mul(0.3).add(0.7)
   const seam = attribute('basaltSeam', 'vec2')
-  const shade = smoothstep(1.62, 1.97, seam.dot(seam)).mul(-0.86).add(1)
-  const stone = mix(basalt, color(paletteFor(LOOK_KALRAITH).groundDark), dust.add(runoff))
-    .mul(joint.x).mul(hairline).mul(shade)
+  const shade = smoothstep(1.62, 1.97, seam.dot(seam)).mul(-0.52).add(1)
+  const dark = smoothstep(45, 170, positionView.length()).mul(-0.5).add(1)
+  const rock = basalt.mul(joint.x).mul(hairline).mul(shade).mul(dark)
+  // Match the host soil just above the cut. Keep a charcoal centre on low rubble.
+  const band = joint.z.mul(-0.39).add(0.55)
+  const contact = smoothstep(0, band, joint.y.add(grain.mul(0.08))).oneMinus()
+  const soil = color(paletteFor(LOOK_KALRAITH).groundDark).mul(streaks.mul(0.19).add(0.55))
+  const stone = mix(rock, soil, contact.mul(0.72))
   material.colorNode = skipInNormalsPrePass(stone, vec3(0.5))
   material.emissiveNode = skipInNormalsPrePass(outdoorMinimum(normalView).floor, vec3(0))
   // Shallow pitting in the same field as the exposed grain.
   const h = grain.mul(0.0038).add(streaks.mul(0.006))
     .mul(float(1).sub(smoothstep(25, 90, positionView.length())))
   const dx = positionView.dFdx(), dy = positionView.dFdy()
-  const face = mix(normalView, normalFlat, 0.52).normalize()
+  const face = normalView.normalize()
   const a = dy.cross(face), b = face.cross(dx)
   const det = dx.dot(a)
   const slope = a.mul(h.dFdx()).add(b.mul(h.dFdy())).mul(det.sign())
@@ -135,6 +134,7 @@ export const VOLCANIC_OUTCROP_RECIPE: OutcropRecipe = {
   meshPrefix: 'basalt-colonnade',
   matches: enabled,
   plant,
-  buildGeometry: basaltColumns,
+  buildGeometry: lod => basaltColumns(lod),
+  buildSite: buildBasaltSite,
   createMaterial,
 }
