@@ -408,7 +408,7 @@ export class RoomBuild {
     return row.by !== undefined ? { name: row.by, builder: false } : { name: this.authors.get(row.a)?.name || 'Someone', builder: row.a === 0 }
   }
 
-  /** How many of a type this player has standing, and how many they may. A whole base counts as many (buildWeight). */
+  /** How many of a type this player has standing, and how many they may. The heavier pieces count as several (buildWeight). */
   allowance(type: BuildType): { used: number; most: number } {
     let used = 0, all = 0, guests = 0
     const half: BuildHalf = type === 'piece' ? 'p' : type === 'plant' ? 'c' : type === 'road' || type === 'river' ? 'r' : 's'
