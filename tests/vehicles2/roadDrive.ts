@@ -17,6 +17,11 @@
  * driver asked for throttle in proportion to the shortfall alone. At walking pace that is a
  * fraction of the throttle a small rise needs, and it sat on the flat beside the pad on twelve
  * worlds of twelve while covering the same roads at six times the speed, 24 December 2026.)
+ *
+ * It is not a pace test. A driver that must always push runs over its speed: on the twelve
+ * Alpine worlds' whole roads it averaged 2.5 m/s against a walking pace of 2.0, and 11.7 against
+ * 12.2 at a normal speed (Nexus, 24 December 2026). The pace names how hard the road is taken,
+ * and nothing here holds the vehicle to it.
  */
 import * as THREE from 'three/webgpu'
 import { Input } from '../../src/core/Input'
