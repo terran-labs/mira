@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { BufferGeometry, Euler, Matrix4, Quaternion, Vector3 } from 'three/webgpu'
 import { createWorld, initPhysics } from '../../src/core/physics'
-import { weatheredGranite, type GraniteForm } from '../../src/world/terrain/graniteBoulders/weathered'
+import { graniteShape, weatheredGranite, type GraniteForm } from '../../src/world/terrain/graniteBoulders/weathered'
 import { graniteCollider, graniteSurface } from '../../src/world/terrain/graniteBoulders/collision'
 
 beforeAll(async () => { await initPhysics() })
@@ -141,6 +141,29 @@ describe('Weathered granite (#821)', () => {
       expect(p.length).toBe(before.length)
       expect(p.some((v, i) => Math.abs(v - before[i]) > 0.02), 'a chip is not the cobble').toBe(true)
       chip.dispose()
+    }
+  })
+
+  it('splits only the large talus blocks into a second joint set; boulders, cobbles and chips keep theirs', () => {
+    // The big slabs read as one flat rectangle per side, so large blocks gained a second joint
+    // set (#821 follow-up). It must not reach the rounded boulders, the shore cobbles or the chips,
+    // which were already accepted: those take no extra planes and no rotated ones.
+    for (const form of [0, 1, 2, 3, 4, 5] as GraniteForm[]) {
+      expect(graniteShape(form).cuts.length, `form ${form}`).toBe(0)
+      expect(graniteShape(form, true).cuts.length, `form ${form} cobble`).toBe(0)
+    }
+    expect(graniteShape(6, true).cuts.length, 'shore cobble').toBe(0)
+    // Chips keep their box and oblique joints: ten planes, as before the follow-up.
+    expect(graniteShape(6, 'chip').cuts.length).toBe(10)
+    // Large slabs and wedges: their ten joints plus one more plane for each of four sides, and the
+    // two planes of a side meet at an angle, never parallel.
+    for (const form of [6, 7] as GraniteForm[]) {
+      const { cuts } = graniteShape(form)
+      expect(cuts.length, `form ${form}`).toBe(14)
+      for (let i = 0; i < 4; i++) {
+        const angle = cuts[2 + i].normal.angleTo(cuts[10 + i].normal)
+        expect(angle, `form ${form} side ${i}`).toBeGreaterThan(0.45)
+      }
     }
   })
 

@@ -132,8 +132,27 @@ export function graniteShape(form: GraniteForm, debris: Debris = false): Granite
     }
     // A wedge's thick butt end breaks off along a joint that dips back from its crown.
     if (wedge) add(-1, 0.7, (q() - 0.5) * 0.4, long * 0.88)
+    // Large blocks only (chips keep their shape): break up the broad faces so no single plane
+    // spans a whole side (#821 follow-up). Drawn after every earlier value, so nothing above moves.
+    if (!debris) blockFaces(shape, q)
   }
   return shape
+}
+
+/**
+ * A second joint set (#821 follow-up): each long side of a large block becomes two planes, tilted
+ * apart about a seeded axis and joined by the worn edge, so no single plane spans a whole side and
+ * the outline stops being a rectangle. One geometry per form and level is shared by every block of
+ * that form, so this is seeded per form; blocks differ by form, rotation and scale.
+ */
+function blockFaces(shape: GraniteShape, q: () => number) {
+  for (const c of shape.cuts.slice(2, 6)) {
+    const axis = new Vector3(0, 1, 0).applyAxisAngle(c.normal, (q() - 0.5) * 2.6)
+    const tilt = 0.26 + q() * 0.1
+    const other = c.normal.clone().applyAxisAngle(axis, -tilt)
+    c.normal.applyAxisAngle(axis, tilt)
+    shape.cuts.push({ normal: other.normalize(), offset: c.offset * (0.97 + q() * 0.05) })
+  }
 }
 
 // Seeded 3D gradient noise, about -1 to 1. Small and self-contained: the module builds its
