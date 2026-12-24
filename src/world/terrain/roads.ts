@@ -740,6 +740,8 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
   ): Road | null => {
     const start = anchorA.pt
     const goal = anchorB.pt
+    /** How near its far end the road it runs to stops counting against it: a little further on the second pass. */
+    const goalSkipSq = wary ? 80 * 80 : 58 * 58
     /** What a step from (px, pz) along a heading would run into: the reason a wedged trace gives. */
     const shutBy = (nhx: number, nhz: number): string => {
       const nx = px + nhx * STEP, nz = pz + nhz * STEP
@@ -747,7 +749,7 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
       if (Math.abs(nx) > half - 46 || Math.abs(nz) > half - 46 || Math.abs(lx) > half - 42 || Math.abs(lz) > half - 42) return 'the world\'s seam'
       const dASq = sq(nx - start.x) + sq(nz - start.z)
       const dBSq = sq(nx - goal.x) + sq(nz - goal.z)
-      const nearEnd = dASq <= 52 * 52 || dBSq <= 56 * 56
+      const nearEnd = dASq <= 52 * 52 || dBSq <= 56 * 56 || leaving
       if (!clearOfSpawns(nx, nz, nearEnd ? 8 : 18)) return 'a pad'
       if (!dry && L.spillway && rayWithin2D(nx - v.x, nz - v.z, L.spillway.dirX, L.spillway.dirZ, 48)) return 'the outflow'
       for (let j = 0; j < points.length - 16; j++) {
@@ -756,7 +758,7 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
       const nr = Math.sqrt(sq(nx - v.x) + sq(nz - v.z))
       if (nr < footRadius(data, (nx - v.x) / (nr || 1), (nz - v.z) / (nr || 1)) + (nearEnd ? -2 : 20)) return 'the band round the foot ring'
       if (!dry && (s.heightAt(nx, nz) < 2.6 || s.heightAt(lx, lz) < 2.6)) return 'water'
-      const skipA = dASq <= 52 * 52 ? anchorA.roadRef : dBSq <= 58 * 58 ? anchorB.roadRef : undefined
+      const skipA = dASq <= 52 * 52 || leaving ? anchorA.roadRef : dBSq <= goalSkipSq ? anchorB.roadRef : undefined
       const skipB = nearEnd ? foot : undefined
       for (const b of allBoxes) {
         if (b.road === skipA || b.road === skipB || !pointNearBoxes([b], nx, nz, 40)) continue
@@ -768,6 +770,26 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
     const points: RoadPoint[] = [{ x: start.x, y: start.y, z: start.z }]
     let selfMinX = Infinity, selfMaxX = -Infinity, selfMinZ = Infinity, selfMaxZ = -Infinity
     let [hx, hz] = normalize2(waypoint.x - start.x, waypoint.z - start.z)
+    // On the second pass (`wary`) the trace sets off square to the road it leaves, on the
+    // waypoint's side, and that road does not turn it back until the trace has first stood 40 m
+    // clear of it, or 24 steps have gone. Setting off square, it is clear within about 13 steps
+    // however hard it then turns for its waypoint, and the two roads part as a junction, not as
+    // a long fork with one flat climbing away from the other.
+    const boxA = wary ? allBoxes.find((b) => b.road === anchorA.roadRef) : undefined
+    let leaving = wary
+    if (wary) {
+      const from = anchorA.roadRef.points
+      const at = from.indexOf(start)
+      if (at >= 0) {
+        const a = from[at > 0 ? at - 1 : at], b = from[at < from.length - 1 ? at + 1 : at]
+        if (sq(b.x - a.x) + sq(b.z - a.z) > 1e-6) {
+          const [tx, tz] = normalize2(b.x - a.x, b.z - a.z)
+          const side = -tz * hx + tx * hz >= 0 ? 1 : -1
+          hx = -tz * side
+          hz = tx * side
+        }
+      }
+    }
     let px = start.x
     let pz = start.z
     let curY = start.y
@@ -776,6 +798,7 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
     let divSteps = 0
 
     for (let step = 0; step < 260; step++) {
+      if (leaving && (points.length > 24 || (boxA !== undefined && points.length > 3 && !pointNearBox(boxA, px, pz, 40, 40 + 1e-6, 1600 * (1 + 1e-12))))) leaving = false
       if (points.length > 16) {
         const ep = points[points.length - 17]
         if (ep.x < selfMinX) selfMinX = ep.x
@@ -888,7 +911,7 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
 
         const dASq = sq(nx - start.x) + sq(nz - start.z)
         const dBSq = sq(nx - goal.x) + sq(nz - goal.z)
-        const nearEnd = dASq <= 52 * 52 || dBSq <= 56 * 56
+        const nearEnd = dASq <= 52 * 52 || dBSq <= 56 * 56 || leaving
         if ((stepNearSpawn && !clearOfSpawns(nx, nz, nearEnd ? 8 : 18)) || (!dry && L.spillway && rayWithin2D(nx - v.x, nz - v.z, L.spillway.dirX, L.spillway.dirZ, 48))) {
           if (clampedSide === 1) leftState = -1; else if (clampedSide === -1) rightState = -1
           continue
@@ -929,7 +952,7 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
         }
 
         if (stepBoxes.length > 0) {
-          const skipA = dASq <= 52 * 52 ? anchorA.roadRef : dBSq <= 58 * 58 ? anchorB.roadRef : undefined
+          const skipA = dASq <= 52 * 52 || leaving ? anchorA.roadRef : dBSq <= goalSkipSq ? anchorB.roadRef : undefined
           const skipB = nearEnd ? foot : undefined
           if (pointNearBoxes(stepBoxes, nx, nz, 40, skipA, skipB)) {
             if (clampedSide === 1) leftState = -1; else if (clampedSide === -1) rightState = -1
@@ -1012,7 +1035,7 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
           }
           const dASq = sq(nx - start.x) + sq(nz - start.z)
           const dBSq = sq(nx - goal.x) + sq(nz - goal.z)
-          const nearEnd = dASq <= 52 * 52 || dBSq <= 56 * 56
+          const nearEnd = dASq <= 52 * 52 || dBSq <= 56 * 56 || leaving
           if ((stepNearSpawn && !clearOfSpawns(nx, nz, nearEnd ? 8 : 18)) || (!dry && L.spillway && rayWithin2D(nx - v.x, nz - v.z, L.spillway.dirX, L.spillway.dirZ, 48))) {
             if (clampedSide === 1) hLeftState = -1; else if (clampedSide === -1) hRightState = -1
             continue
@@ -1045,7 +1068,7 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
             continue
           }
           if (stepBoxes.length > 0) {
-            const skipA = dASq <= 52 * 52 ? anchorA.roadRef : dBSq <= 58 * 58 ? anchorB.roadRef : undefined
+            const skipA = dASq <= 52 * 52 || leaving ? anchorA.roadRef : dBSq <= goalSkipSq ? anchorB.roadRef : undefined
             const skipB = nearEnd ? foot : undefined
             if (pointNearBoxes(stepBoxes, nx, nz, 40, skipA, skipB)) {
               if (clampedSide === 1) hLeftState = -1; else if (clampedSide === -1) hRightState = -1
@@ -1102,6 +1125,11 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
     smoothPlan(points, s, false, 2)
     profile(points, false, start.y, goal.y)
 
+    // (Second pass.) The road it leaves counts from where the smoothed route first stands clear of it.
+    let clearFrom = 0
+    if (boxA) {
+      while (clearFrom < points.length && clearFrom <= 28 && pointNearBox(boxA, points[clearFrom].x, points[clearFrom].z, 36, 36 + 1e-6, 1296 * (1 + 1e-12))) clearFrom++
+    }
     // Strict geometric & collider-safety validation before accepting.
     for (let i = 0; i < points.length; i++) {
       const p = points[i]
@@ -1120,7 +1148,8 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
         if (!clearOfSpawns(p.x, p.z, 20)) return quit('too near a pad')
         const dA = Math.sqrt(sq(p.x - start.x) + sq(p.z - start.z))
         const dB = Math.sqrt(sq(p.x - goal.x) + sq(p.z - goal.z))
-        if (dA > 48 && dB > 56 && pointNearBoxes(allBoxes, p.x, p.z, 36)) return quit('within 36 m of another road')
+        const own = i < clearFrom ? anchorA.roadRef : wary && dB <= 80 ? anchorB.roadRef : undefined
+        if (dA > 48 && dB > 56 && pointNearBoxes(allBoxes, p.x, p.z, 36, own)) return quit('within 36 m of another road')
         for (let j = 0; j < i - 16; j++) {
           if (sq(p.x - points[j].x) + sq(p.z - points[j].z) < sq(42)) return quit('doubles back within 42 m of itself')
         }
@@ -1137,7 +1166,12 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
   }
   const candidates: SectorCandidate[] = []
   /** Sectors where no route was traced, with every waypoint that passed its checks, best first. */
-  const stuck: { sector: number; note: HillRoadNote; waypoints: { x: number; z: number; score: number }[] }[] = []
+  const stuck: {
+    sector: number
+    note: HillRoadNote
+    waypoints: { x: number; z: number; score: number }[]
+    pairs: [{ pt: RoadPoint; roadRef: Road }, { pt: RoadPoint; roadRef: Road }][]
+  }[] = []
   const routeScore = (road: Road, wpScore: number): number => {
     let minY = Infinity
     let maxY = -Infinity
@@ -1274,7 +1308,7 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
     }
     note.result = bestSector ? 'traced' : pairs.length ? 'no route traced' : 'nowhere to hang a road from'
     if (bestSector) candidates.push(bestSector)
-    else stuck.push({ sector, note, waypoints })
+    else stuck.push({ sector, note, waypoints, pairs })
   }
 
   candidates.sort((a, b) => b.score - a.score)
@@ -1307,25 +1341,27 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
 
   // A second pass, only for a world the first left with no highland road at all (#1009).
   //
-  // The first pass hangs a sector's road from the two outer roads either side of it. That was
-  // drawn for straight radial approaches, where a sector holds no road but its two edges. An
-  // outer road that arrives somewhere wanders: it runs along the coast, joins another road, cuts
-  // across a sector. The trace may not come within 40 m of a road, may turn only 4 to 9 degrees
-  // a step and looks one step ahead for roads, so the first road lying across its line wedges
-  // it, and so does the road it hangs from wherever it leaves that road at a slant (the road
-  // counts again 52 m out). Badlands seeds 1, 7 and 17 traced nothing in any sector, 24 December
-  // 2026.
+  // The first pass hangs a sector's road from the two outer roads either side of it and sets off
+  // straight for its waypoint. That was drawn for straight radial approaches: a sector held no
+  // road but its two edges, and the way to a waypoint left an edge square. An outer road that
+  // arrives somewhere wanders, so the way to the waypoint leaves it at a slant, and the road it
+  // hangs from counts against the trace again 52 m out: measured on Badlands 1, 7 and 17
+  // (24 December 2026), most traces were "wedged against the road it hangs from, within 64 m of
+  // its start", and those worlds laid no highland road in any sector.
   //
-  // Here a road hangs from where the ground allows instead: for a waypoint, the nearest point of
-  // each road to it, kept only where the straight line between them is open. Leaving a road for
-  // its nearest point to the waypoint is leaving it square, and two such points on opposite sides
-  // of the waypoint give a road that runs through with little turning. The trace, its limits and
-  // its checks are the first pass's own; it also steers off a road it sees 20 m ahead. A world
-  // that already has a highland road is not touched, so none of those moves.
+  // On this pass a trace sets off square to the road it leaves, and that road does not turn it
+  // back until it has first stood clear of it (traceRoute, `wary`). It tries the first pass's own
+  // places again that way, and before them places the ground offers: for a waypoint, the nearest
+  // point of each road, kept where the straight line between them is open, paired where two lie
+  // on roughly opposite sides so the road runs through with little turning. The grade limit and
+  // every check are the first pass's own. A world that already has a highland road is not
+  // touched, so none of those moves.
   if (accepted.length === 0 && stuck.length > 0) {
     const hangFrom: Road[] = [foot, ...approaches]
-    interface Hang { pt: RoadPoint; roadRef: Road; d: number }
-    const inSight = (road: Road, wp: { x: number; z: number }): Hang | null => {
+    interface Anchor { pt: RoadPoint; roadRef: Road }
+    interface Hang extends Anchor { d: number }
+    /** The point of `road` nearest a waypoint as a place to hang from, or why it will not do. */
+    const inSight = (road: Road, wp: { x: number; z: number }): Hang | string => {
       const pts = road.points
       let best = -1
       let bestD2 = sq(420)
@@ -1333,77 +1369,80 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
         const d2 = sq(pts[i].x - wp.x) + sq(pts[i].z - wp.z)
         if (d2 < bestD2) { bestD2 = d2; best = i }
       }
+      if (best < 0) return 'over 420 m off'
       // Never from a road's end: that is a junction or a turnout.
-      if (best < 4 || best > pts.length - 5) return null
+      if (best < 4 || best > pts.length - 5) return 'its end is nearest'
       const pt = pts[best]
-      if (Math.abs(pt.x) > half - 58 || Math.abs(pt.z) > half - 58) return null
-      if (!clearOfSpawns(pt.x, pt.z, 14)) return null
-      if (!dry && pt.y < 4.0) return null
+      if (Math.abs(pt.x) > half - 58 || Math.abs(pt.z) > half - 58) return 'at the world\'s seam'
+      if (!clearOfSpawns(pt.x, pt.z, 14)) return 'at a pad'
+      if (!dry && pt.y < 4.0) return 'at the waterline'
       if (road !== foot) {
         const r = Math.sqrt(sq(pt.x - v.x) + sq(pt.z - v.z))
-        if (r < footRadius(data, (pt.x - v.x) / (r || 1), (pt.z - v.z) / (r || 1)) + 26) return null
+        if (r < footRadius(data, (pt.x - v.x) / (r || 1), (pt.z - v.z) / (r || 1)) + 26) return 'beside the foot ring'
       }
       const d = Math.sqrt(bestD2)
       const ux = (wp.x - pt.x) / d
       const uz = (wp.z - pt.z) / d
-      // The line is walked to within 30 m of the waypoint: the trace turns for its far end there.
-      for (let t = 8; t <= d - 30; t += 8) {
+      // The line is walked to within 34 m of the waypoint: the trace turns for its far end there.
+      for (let t = 8; t <= d - 34; t += 8) {
         const x = pt.x + ux * t
         const z = pt.z + uz * t
         const nearEnd = t <= 52
-        if (Math.abs(x) > half - 46 || Math.abs(z) > half - 46) return null
-        if (!clearOfSpawns(x, z, nearEnd ? 8 : 18)) return null
-        if (!dry && L.spillway && rayWithin2D(x - v.x, z - v.z, L.spillway.dirX, L.spillway.dirZ, 48)) return null
-        if (!dry && s.heightAt(x, z) < 2.6) return null
+        if (Math.abs(x) > half - 46 || Math.abs(z) > half - 46) return 'the line crosses the seam'
+        if (!clearOfSpawns(x, z, nearEnd ? 8 : 18)) return 'the line passes a pad'
+        if (!dry && L.spillway && rayWithin2D(x - v.x, z - v.z, L.spillway.dirX, L.spillway.dirZ, 48)) return 'the line crosses the outflow'
+        if (!dry && s.heightAt(x, z) < 2.6) return 'the line crosses water'
         const nr = Math.sqrt(sq(x - v.x) + sq(z - v.z))
-        if (nr < footRadius(data, (x - v.x) / (nr || 1), (z - v.z) / (nr || 1)) + (nearEnd ? -2 : 20)) return null
-        // Past the first 68 m the trace has room to wander round a crag: 56 m from every road.
-        if (pointNearBoxes(allBoxes, x, z, t >= 68 ? 56 : 40, nearEnd ? road : undefined, nearEnd ? foot : undefined)) return null
+        if (nr < footRadius(data, (x - v.x) / (nr || 1), (z - v.z) / (nr || 1)) + (nearEnd ? -2 : 20)) return 'the line enters the band round the foot ring'
+        if (pointNearBoxes(allBoxes, x, z, 40, nearEnd ? road : undefined, nearEnd ? foot : undefined)) return 'the line passes another road'
       }
       return { pt, roadRef: road, d }
     }
 
     const more: SectorCandidate[] = []
-    for (const { sector, note, waypoints } of stuck) {
-      let found: SectorCandidate | null = null
-      let tries = 0
+    const count = (note: HillRoadNote, why: string): void => { note.why[why] = (note.why[why] ?? 0) + 1 }
+    for (const { sector, note, waypoints, pairs: sectorPairs } of stuck) {
+      // (Held in an object: the compiler does not follow an assignment made inside `attempt`.)
+      const got: { found: SectorCandidate | null; traces: number } = { found: null, traces: 0 }
+      const attempt = (from: Anchor, to: Anchor, wp: { x: number; z: number; score: number }): void => {
+        if (got.found || got.traces >= 36) return
+        if (sq(from.pt.x - to.pt.x) + sq(from.pt.z - to.pt.z) < sq(90)) return
+        got.traces++
+        note.traced++
+        const road = traceRoute(from, to, wp, true)
+        if (!road) { count(note, `second pass, ${traceWhy}`); return }
+        got.found = { sector, road, score: routeScore(road, wp.score) }
+      }
       for (const wp of waypoints) {
-        if (found || tries >= 8) break
+        if (got.found || got.traces >= 36) break
         const hangs: Hang[] = []
         for (const road of hangFrom) {
           const hang = inSight(road, wp)
-          if (hang) hangs.push(hang)
+          if (typeof hang === 'string') count(note, `second pass, no place on a road: ${hang}`)
+          else hangs.push(hang)
         }
-        // The pair most nearly on opposite sides of the waypoint, their ends 90 m apart or more.
-        let pair: [Hang, Hang] | null = null
-        let bestCos = 0.2
+        // Pairs on roughly opposite sides of the waypoint, the most nearly opposite first.
+        const open: { cos: number; a: Hang; b: Hang }[] = []
         for (let i = 0; i < hangs.length; i++) {
           for (let j = i + 1; j < hangs.length; j++) {
             const a = hangs[i], b = hangs[j]
-            if (sq(a.pt.x - b.pt.x) + sq(a.pt.z - b.pt.z) < sq(90)) continue
             const cos = ((a.pt.x - wp.x) * (b.pt.x - wp.x) + (a.pt.z - wp.z) * (b.pt.z - wp.z)) / (a.d * b.d)
-            if (cos < bestCos) { bestCos = cos; pair = a.d <= b.d ? [a, b] : [b, a] }
+            if (cos < 0.6) open.push(a.d <= b.d ? { cos, a, b } : { cos, a: b, b: a })
           }
         }
-        if (!pair) continue
-        tries++
+        open.sort((p, q) => p.cos - q.cos)
         // From the nearer end first, then from the farther: the trace is not the same both ways.
-        for (const [from, to] of [pair, [pair[1], pair[0]]] as const) {
-          note.traced++
-          const road = traceRoute(from, to, wp, true)
-          if (!road) {
-            const why = `second pass, ${traceWhy}`
-            note.why[why] = (note.why[why] ?? 0) + 1
-            continue
-          }
-          found = { sector, road, score: routeScore(road, wp.score) }
-          break
+        for (let k = 0; k < open.length && k < 2; k++) {
+          attempt(open[k].a, open[k].b, wp)
+          attempt(open[k].b, open[k].a, wp)
         }
+        // Then the first pass's own places, on this pass's terms.
+        for (const [a0, b0] of sectorPairs) attempt(a0, b0, wp)
       }
-      if (found) {
+      if (got.found) {
         note.result = 'traced on the second pass'
-        more.push(found)
-      } else if (tries === 0) note.result = 'no route traced, and no two roads in plain sight of a waypoint'
+        more.push(got.found)
+      }
     }
     more.sort((a, b) => b.score - a.score)
     take(more)
