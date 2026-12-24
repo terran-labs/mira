@@ -224,6 +224,18 @@ export function carveGraniteFissures(grid: FissureGrid, options: FissureOptions)
       }
       return false
     }
+    /** Within another shelf's floor or approach (its keep-out band)? A cleft never lowers those. */
+    const otherShelf = (x: number, z: number) => {
+      for (let o = 0; o < options.shelves.length; o++) {
+        if (o === si) continue
+        const q = options.shelves[o].path
+        for (let k = 0; k < q.length / 4; k++) {
+          const dx = wrap(x - q[4 * k], size), dz = wrap(z - q[4 * k + 1], size), r = q[4 * k + 3] + 4
+          if (dx * dx + dz * dz < r * r) return true
+        }
+      }
+      return false
+    }
     const higherSide = (x: number, z: number, nx: number, nz: number, d: number) =>
       ground(x + nx * d, z + nz * d) >= ground(x - nx * d, z - nz * d) ? 1 : -1
     const tries: { ox: number; oz: number; ux: number; uz: number; floor: number }[] = []
@@ -277,7 +289,7 @@ export function carveGraniteFissures(grid: FissureGrid, options: FissureOptions)
       // The mouth meets its own shelf at the floor's level, so the shelf's keep-out does not stop
       // it there; it may never lower any shelf below this floor, nor touch another shelf.
       const mouth = (x: number, z: number) => target(x, z) >= floor - 0.01 && (ownShelf(x, z) ||
-        wrap(x - cx, size) * ux + wrap(z - cz, size) * uz < 4)
+        (wrap(x - cx, size) * ux + wrap(z - cz, size) * uz < 4 && !otherShelf(x, z)))
       // Reach wide enough that a wall always meets the hill inside the box: a cell the wall would
       // still need cut deeper than the lateral cap means the hill beside is too high, and it is refused.
       const lateralCap = SHELVES.maxCut
