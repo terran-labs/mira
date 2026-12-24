@@ -55,6 +55,18 @@ import type { TerrainData } from '../terrain/generate'
 
 type N = any // TSL node
 
+/**
+ * MEASUREMENT ONLY (#1106). This never merges. `?uwStrip=a,b` leaves pieces of the underwater
+ * block out of every material's shader, read once at start, so a one at a time load on the phone
+ * shows which piece costs the compile time. Absent, nothing changes. Pieces: `water` (the whole
+ * block, as a world without water), `litlean` (lit materials take the unlit path), `sky` (the sky
+ * dome takes the unlit path), `bed` (light pattern on beds), `column` (water seen from above),
+ * `shafts`, `mask` (the per pixel waterline test), `cockpit` (the dry cockpit test), `ray`
+ * (the way out through the surface and Snell's window).
+ */
+const UW_STRIP = new Set((typeof location !== 'undefined' ? new URLSearchParams(location.search).get('uwStrip') ?? '' : '').split(',').filter(Boolean))
+const stripped = (piece: string): boolean => UW_STRIP.has(piece)
+
 export const waterUnderwater = defineParam<boolean>({ id: 'water.underwater', label: 'Underwater camera', group: 'Water', scope: 'client', default: true })
 /** How much light there is under water. 1 ships; the floor with depth holds at any setting. */
 export const waterUnderBrightness = defineParam({ id: 'water.underBrightness', label: 'Underwater brightness', group: 'Water', scope: 'client', default: 1, min: 0.3, max: 2, step: 0.05 })
@@ -544,11 +556,14 @@ export class Underwater {
       return depths
     })
     this.installFogNode = (includeWater: boolean, includeLava: boolean, includeMire: boolean) => {
+      if (stripped('water')) includeWater = false
       const node = Fn((builder) => {
       const mat = builder.material as T.Material & { isSpriteNodeMaterial?: boolean; isMeshBasicNodeMaterial?: boolean; isMeshBasicMaterial?: boolean; isPointsNodeMaterial?: boolean }
       // Air is shared even when a material uses the simpler liquid model.
       const leanLiquid = mat.userData.leanFog === 'fx' || mat.isSpriteNodeMaterial
         || mat.isMeshBasicNodeMaterial || mat.isMeshBasicMaterial || mat.isPointsNodeMaterial
+        || (stripped('litlean') && !waterSurfaceMaterials.has(mat) && !lavaSurfaceMaterials.has(mat))
+        || (stripped('sky') && mat.name === 'sky-dome')
       if (!includeWater && !includeLava) return air
       if (leanLiquid) {
         const source = vec4(output).toVar()
@@ -556,7 +571,7 @@ export class Underwater {
         return scaleSourceFog(source, mat, () => {
           const wet = waterSurfaceMaterials.has(mat)
             ? select(faceDirection.greaterThan(0), blend, float(1))
-            : mediumHere(blend).toVar()
+            : (stripped('mask') ? float(blend) : mediumHere(blend)).toVar()
           const result = vec4(source).toVar()
           If(wet.lessThan(1), () => {
             result.assign(weather?.airAt
@@ -584,7 +599,7 @@ export class Underwater {
       // The medium this pixel is seen from: the lens-wide blend, or per pixel at the near plane
       // while the lens is at the sea's surface (drawnSurface.ts), so the underwater look ends
       // exactly where the drawn sea (water or lava) does.
-      const here = mediumHere(blend, undefined, includeWater || includeLava).toVar()
+      const here = (stripped('mask') ? float(blend) : mediumHere(blend, undefined, includeWater || includeLava)).toVar()
       const distSq = positionView.dot(positionView).toVar()
       // Caustics: where light focused by the waves above lands, projected along the refracted sun ray
       // onto upward-facing beds with subtle warm-gold and aqua dispersion.
@@ -593,7 +608,7 @@ export class Underwater {
       const receivesBedLight = !waterSurfaceMaterials.has(mat)
         && !mat.isSpriteNodeMaterial && !mat.isMeshBasicNodeMaterial && !mat.isPointsNodeMaterial
         && mat.blending !== T.AdditiveBlending
-      if (includeWater && receivesBedLight) {
+      if (includeWater && receivesBedLight && !stripped('bed')) {
         // Uniform guard skips all caustic derivative and trig work on lava worlds and at night.
         If(causticGain.greaterThan(0.002), () => {
           // Keep derivatives in uniform control flow so shaders compile cleanly on WebGPU and WebGL 2.
@@ -601,7 +616,7 @@ export class Underwater {
           const dpy = p.dFdy()
           // Skip sqrt, cross, normalize, and exp on every dry-land pixel above sea level, inside a dry cockpit (#424), and past 160 m.
           // Below CAUSTIC_FADE_TO there is no caustic light at all: deep floors skip the pattern.
-          If(below.greaterThan(0.05).and(below.lessThan(CAUSTIC_FADE_TO)).and(distSq.lessThan(25600)).and(outsideCockpit(p, float(0)).greaterThan(0.5)), () => {
+          If(stripped('cockpit') ? below.greaterThan(0.05).and(below.lessThan(CAUSTIC_FADE_TO)).and(distSq.lessThan(25600)) : below.greaterThan(0.05).and(below.lessThan(CAUSTIC_FADE_TO)).and(distSq.lessThan(25600)).and(outsideCockpit(p, float(0)).greaterThan(0.5)), () => {
             if (useShaderF16(builder)) {
               enableF16(builder)
               lit.mulAssign(applyCausticF16({
@@ -672,7 +687,7 @@ export class Underwater {
       // Guard column absorption so dry-land pixels above sea level skip inverseSqrt() and vec3 exp().
       // Reuse positionView distSq (identical to world-space camera-to-pixel distance squared).
       const seen = vec3(lit).toVar()
-      if (includeWater) If(waterSceneCopy.lessThan(0.5).and(below.greaterThan(0.001)).and(here.lessThan(0.999)).and(outsideCockpit(p, float(0)).greaterThan(0.5)), () => {
+      if (includeWater && !stripped('column')) If(stripped('cockpit') ? waterSceneCopy.lessThan(0.5).and(below.greaterThan(0.001)).and(here.lessThan(0.999)) : waterSceneCopy.lessThan(0.5).and(below.greaterThan(0.001)).and(here.lessThan(0.999)).and(outsideCockpit(p, float(0)).greaterThan(0.5)), () => {
         const absSightY = p.y.sub(cameraPosition.y).abs().mul(inverseSqrt(max(distSq, 1e-10)))
         const column = below.mul(float(1.9).sub(absSightY.mul(0.6)))
         const absorb = exp(column.mul(columnAbsorbRate))
@@ -699,7 +714,7 @@ export class Underwater {
         emergesFlag.assign(float(0))
         airPath.assign(float(0))
         // Skip surface-exit division and Snell emergence math on downward-looking or lava pixels.
-        if (includeWater) If(exits, () => {
+        if (includeWater && !stripped('ray')) If(exits, () => {
           const toSurface = causticLevel.sub(cameraPosition.y).max(0).div(view.y.max(1e-5)).toVar()
           waterDist.assign(distance.min(toSurface))
           const emerges = distance.greaterThan(toSurface).toVar()
@@ -716,7 +731,7 @@ export class Underwater {
       If(here.greaterThan(0.001), () => {
         // Beyond the surface, the sky and the peaks share the same overhead window.
         let kept: N
-        if (includeWater) {
+        if (includeWater && !stripped('ray')) {
           const window = float(1).toVar()
           If(airPath.greaterThan(0.001).and(view.y.lessThan(0.72)), () => {
             window.assign(mix(float(1), smoothstep(0.45, 0.72, view.y), smoothstep(0, 12, airPath)))
@@ -734,7 +749,7 @@ export class Underwater {
           const absorbed = incident.mul(mix(tintHue, vec3(1), kept))
           const shafts = float(0).toVar()
           // Skip underwater shaft march at night or when caustics/shafts are disabled.
-          If(causticGain.greaterThan(0.001), () => {
+          if (!stripped('shafts')) If(causticGain.greaterThan(0.001), () => {
             shafts.assign(underwaterShafts(view, waterDist, causticLevel, sunDirection, causticGain.mul(float(1).sub(lava))))
           })
           // The last tenth of a submerged ridge dissolves over a visibility length.
