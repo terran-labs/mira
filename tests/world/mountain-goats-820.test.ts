@@ -741,6 +741,52 @@ it('whose walk ends beside a parked vehicle stand where there is ground, and not
   }
 })
 
+it('never step aside into a trunk or a wall, and stay where they are when nothing near is clear', () => {
+  const beside = (x: number, z: number, r: number) => Math.hypot(x, z - 1.9) > .6 + r, between = (_: number, z: number, r: number) => Math.abs(z) < .8 + r
+  let round = 0
+  for (const [name, clear] of [['a trunk on one side', beside], ['a wall on either side', (x: number, z: number) => between(x, z, 0)]] as const) for (const scale of [1, .5]) for (const line of [-.4, 0, .4]) for (const speed of [1.6, 5, 12]) {
+    const ride = newBubbleRide(), pose = Object.assign(newCreaturePose(4), { hx: 1, hz: 0 }), radius = MOUNTAIN_GOAT.radius * scale
+    let furthest = 0, trunk = Infinity, passed = Infinity
+    stand(pose, scale)
+    for (let k = 0; k < 24 / FRAME; k++) {
+      const x = -14 + speed * k * FRAME
+      stepBubbleRide(ride, pose, { radius, scale, ahead: 2.4, pace: 1, least: .5, field: true, clear },
+        [{ id: 7, x, y: 0, z: line, vx: speed, vz: 0, hull: 2 }], FRAME, (a, b) => b - a, () => 0)
+      furthest = Math.max(furthest, Math.hypot(ride.x, ride.z)); trunk = Math.min(trunk, Math.hypot(ride.x, ride.z - 1.9))
+      if (Math.abs(x - ride.x) < 1.8) passed = Math.min(passed, Math.abs(ride.z - line))
+    }
+    const label = `${name}, a goat of ${scale}, a vehicle ${line} m off its line at ${speed} m/s`
+    if (name === 'a trunk on one side') {
+      expect(trunk, `metres from the middle of the trunk, ${label}`).toBeGreaterThan(.6 + .5 * radius)
+      if (passed > 1.1) round++
+    } else expect(furthest, `metres off its place, ${label}`).toBeLessThan(.8)
+    expect(Math.hypot(ride.x, ride.z) + ride.lift, `back in its place, ${label}`).toBeLessThan(.02)
+  }
+  expect(round, 'out of the way on the side with no trunk').toBeGreaterThan(9)
+})
+
+it('come in to their own line to walk on past a cliff, and are not taken into it beside that', () => {
+  let made = 0
+  for (const scale of [1, .5]) for (const pace of [.5, .9]) for (const behind of [8, 12, 16]) for (const speed of [3, 5, 12]) {
+    // The wall begins three metres on, to the side it steps to. Its own line goes by it.
+    const ride = newBubbleRide(), pose = Object.assign(newCreaturePose(4), { hx: 1, hz: 0, speed: pace }), radius = MOUNTAIN_GOAT.radius * scale
+    const clear = (x: number, z: number, r: number) => z < 1.2 - r || x < 3 - r
+    let inside = 0, out = 0
+    for (let k = 0; k < 20 / FRAME; k++) {
+      const t = k * FRAME
+      pose.x = pace * t
+      stand(pose, scale)
+      stepBubbleRide(ride, pose, { radius, scale, ahead: 2.4, pace: 1, least: .5, field: true, clear },
+        [{ id: 7, x: speed * t - behind, y: 0, z: -.3, vx: speed, vz: 0, hull: 2 }], FRAME, (a, b) => b - a, () => 0)
+      if (!clear(pose.x + ride.x, ride.z, .3 * scale)) inside += FRAME
+      out = Math.max(out, ride.z)
+    }
+    if (out > 1.2) made++
+    expect(inside, `seconds inside the wall, a goat of ${scale} at ${pace} m/s, a vehicle ${behind} m behind at ${speed} m/s`).toBe(0)
+  }
+  expect(made, 'stepped aside further out than the wall').toBeGreaterThan(9)
+})
+
 it('come down beside a vehicle that lifted them and then stopped, and do not hang there', () => {
   let lifted = 0
   for (const scale of [1, .5]) for (const hull of [2.2, 3.6]) for (const line of [-1, 0, .8]) for (const stop of [-1.5, 0, 1.5]) {
@@ -955,9 +1001,10 @@ it('live on both of two benches they can bound between, and on neither where the
 it('one set of bodies stands in for the nearest band, on its ground, across the edge of the map', () => {
   const { data, sampler, clear } = worlds.get(SEEDS[0])!
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
-  let clock = 1_800_000_000, seconds = 0
+  let clock = 1_800_000_000, seconds = 0, cover: { precompileMeshes(): Iterable<THREE.Object3D> } | undefined
   setDayClock(() => clock)
-  const fauna = createWorldFauna({ data, game: { scene, camera, isPaused: false } as unknown as Game, sampler, liquidHeightAt: () => -80, clear })!
+  const add = (system: typeof cover) => { cover = system }
+  const fauna = createWorldFauna({ data, game: { scene, camera, isPaused: false, add, remove() {} } as unknown as Game, sampler, liquidHeightAt: () => -80, clear })!
   const step = (span = .1) => { for (let t = 0; t < span; t += .1) { clock += .1; seconds += .1; fauna.update(seconds) } }
   const names = ['Mountain goat nanny', 'Mountain goat kid', 'Mountain goat yearling', 'Mountain goat billy']
   const goats = () => names.map(name => scene.getObjectByName(name)!)
@@ -965,9 +1012,11 @@ it('one set of bodies stands in for the nearest band, on its ground, across the 
   try {
     const { homes } = fauna.goats()!
     expect(marks()).toBe(homes.length)
-    // Same skeleton size as the deer: a different one would build a pipeline when a goat walks into view.
-    const bones = new Set((scene.getObjectsByProperty('isSkinnedMesh', true) as THREE.SkinnedMesh[]).map(mesh => mesh.skeleton.bones.length))
-    expect([...bones]).toHaveLength(1)
+    // A skeleton of a size that was not built under the loading cover would stop the game to build it as its animal walks into view.
+    const sizes = (meshes: Iterable<THREE.Object3D>) => new Set([...meshes].flatMap(mesh => (mesh as THREE.SkinnedMesh).skeleton?.bones.length ?? []))
+    const built = sizes(cover!.precompileMeshes()), drawn = sizes(scene.getObjectsByProperty('isSkinnedMesh', true))
+    expect(drawn.size).toBeGreaterThan(0)
+    expect([...drawn].filter(size => !built.has(size)), 'bones in a skeleton built only once it is seen').toEqual([])
     for (const home of homes) for (const tile of [0, data.size]) {
       camera.position.set(home.x + tile, sampler.heightAt(home.x, home.z) + 20, home.z - tile)
       step(.5)
@@ -1007,8 +1056,8 @@ it('one set of bodies stands in for the nearest band, on its ground, across the 
 })
 
 /** A Buggy among the nearest band, driven where the test says, twenty frames a second. */
-function buggyAmongGoats() {
-  const { data, sampler, ground, clear } = worlds.get(SEEDS[0])!
+function buggyAmongGoats(clear = worlds.get(SEEDS[0])!.clear) {
+  const { data, sampler, ground } = worlds.get(SEEDS[0])!
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
   let clock = 1_800_000_000, seconds = 0
   setDayClock(() => clock)
@@ -1076,6 +1125,26 @@ it('all make way for a Buggy creeping through the band, and never move it', () =
       settle(m)
       for (let i = 0; i < 20; i++) drive(goat(name).position.x - .5, goat(name).position.z, 9, 0)
       expect(pushes, `${name} never pushes`).toBe(0)
+    }
+  } finally { fauna.dispose() }
+}, 60_000)
+
+it('stay where they are for a Buggy that comes while trees or rock stand all round them', () => {
+  // The band's round is planned on the world as it is, and then something stands everywhere off it.
+  const { clear } = worlds.get(SEEDS[0])!
+  let planted = false
+  const { fauna, seat, names, goat, drive, settle } = buggyAmongGoats((x, z, r) => !planted && clear(x, z, r))
+  planted = true
+  try {
+    for (const [m, name] of names.entries()) {
+      settle(m, 200, 14)
+      const { x, z } = seat
+      let strayed = 0
+      for (let gone = 0; gone < 15; gone += .075) {
+        drive(x - 12 + gone, z, 1.5, 0)
+        strayed = Math.max(strayed, Math.hypot(goat(name).position.x - x, goat(name).position.z - z))
+      }
+      expect(strayed, `${name}, metres off its place`).toBeLessThan(.6)
     }
   } finally { fauna.dispose() }
 }, 60_000)

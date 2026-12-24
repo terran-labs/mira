@@ -298,7 +298,7 @@ export interface WorldFaunaRecipe {
 /**
  * Local scenery only. No bodies, interaction targets, or separate animation loop.
  * `clear` is false where a trunk or a solid rock fills the disc; it is asked once, while the
- * deer plan their round, never per frame.
+ * deer plan their round, and by a goat that steps aside from a vehicle.
  * `frame` is the basin's frame (sierraBasinFrame.ts): every home, the pad and the swimmer's lake
  * lane are placed through it. It defaults to the identity, today's fixed coordinates.
  * `cover` is the meadow's plant cover, 0 bare to 1 dense (cover.ts); the small animals favour
@@ -1092,7 +1092,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         }
         dodging = stepBubbleRide(ride,pose,{
           way: deer.way, now: shown,
-          radius: species.radius*scale, scale, ahead: goatAhead.value*PROMPT[index], pace: goatPace.value, least: goatHeed.value, field: faunaShield.value > 0, band: companions, self: index,
+          radius: species.radius*scale, scale, ahead: goatAhead.value*PROMPT[index], pace: goatPace.value, least: goatHeed.value, field: faunaShield.value > 0, band: companions, self: index, clear,
         },rammers,paused || frozen ? 0 : dt,dxW,(dx,dz) => land(pose.x+dx,pose.z+dz)-land(pose.x,pose.z))
         if (dodging) applyBubbleRide(ride,member,land,pose)
       }

@@ -53,6 +53,8 @@ export interface Rider {
   way?: readonly Place[]; now?: number
   /** Its band where they stand now, itself among them at `self`. */
   band?: readonly Companion[]; self?: number
+  /** Whether no trunk, boulder or cliff stands within `r` metres of a place in the world. Without it, none does anywhere. */
+  clear?: (x: number, z: number, r: number) => boolean
 }
 export interface Companion {
   x: number; z: number; radius: number
@@ -155,6 +157,8 @@ const TRAIL = .16
 const BELLY = [[.47, 0], [.56, .14], [.56, -.14]], CLEAR = .06
 /** The furthest it is taken from its place, metres, where there is a choice. */
 const STRAY = 4.5
+/** Nearer to its place than this nothing solid stands, for it chose that clear; and how closely it looks along its way for what does, metres. */
+const OWN = .5, PEER = .4
 
 const ease = (v: number) => { const t = v < 0 ? 0 : v > 1 ? 1 : v; return t * t * (3 - 2 * t) }
 
@@ -178,7 +182,15 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
     const a = rise(x + f, z), b = rise(x - f, z), c = rise(x, z + f), d = rise(x, z - f)
     return (Math.max(a, b, c, d) - Math.min(a, b, c, d)) / goat.scale
   }
-  const poorFooting = (x: number, z: number) => Math.abs(rise(x, z)) > .2 + SLOPE * Math.hypot(x, z) || spread(x, z) > EDGE
+  /** Whether a trunk, a boulder or a cliff stands there. */
+  const solid = (x: number, z: number) => goat.clear !== undefined && Math.hypot(x, z) > OWN && !goat.clear(at.x + x, at.z + z, goat.radius)
+  const poorFooting = (x: number, z: number) => Math.abs(rise(x, z)) > .2 + SLOPE * Math.hypot(x, z) || spread(x, z) > EDGE || solid(x, z)
+  /** Whether one stands there or on the straight way to it. */
+  const barred = (x: number, z: number) => {
+    const gx = x - ride.x, gz = z - ride.z, n = goat.clear ? Math.ceil(Math.hypot(gx, gz) / PEER) : 0
+    for (let k = 1; k <= n; k++) if (solid(ride.x + gx * k / n, ride.z + gz * k / n)) return true
+    return false
+  }
   /** Whether the ground falls away under any side of it. */
   const drop = (x: number, z: number) => Math.min(rise(x, z), rise(x + f, z), rise(x - f, z), rise(x, z + f), rise(x, z - f)) < -STEEP - SLOPE * Math.hypot(x, z)
   /** The ground that holds it up: on a slope what is under its middle, at an edge the higher side. */
@@ -196,7 +208,7 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
   const chosen = ride.spot
   ride.spot = undefined
   const outside = (busy: (x: number, z: number) => boolean) => {
-    const free = (x: number, z: number) => !taken(x, z) && !poorFooting(x, z) && Math.hypot(x, z) <= 2 * STRAY
+    const free = (x: number, z: number) => !taken(x, z) && !poorFooting(x, z) && Math.hypot(x, z) <= 2 * STRAY && !barred(x, z)
     const go = (x: number, z: number) => {
       ride.spot = { x: at.x + x, z: at.z + z }
       return { x, z, far: Math.hypot(x - ride.x, z - ride.z), over: taken((x + ride.x) / 2, (z + ride.z) / 2) }
@@ -289,7 +301,7 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
       continue
     }
     const to = (s: number) => { const push = s * wide - beside; return { x: ride.x - pz * push, z: ride.z + px * push, push: Math.abs(push) } }
-    const poor = (s: number) => { const spot = to(s); return Math.abs(rise(spot.x, spot.z)) > STEEP || Math.hypot(spot.x, spot.z) > STRAY || poorFooting(spot.x, spot.z) || (!parked && taken(spot.x, spot.z)) }
+    const poor = (s: number) => { const spot = to(s); return Math.abs(rise(spot.x, spot.z)) > STEEP || Math.hypot(spot.x, spot.z) > STRAY || poorFooting(spot.x, spot.z) || (!parked && taken(spot.x, spot.z)) || barred(spot.x, spot.z) }
     // It keeps the side it is on, unless it has only just started that way or has time to walk across:
     // never under the vehicle's nose.
     const near = beside < 0 ? -1 : 1
@@ -321,6 +333,8 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
       const other = taken(ride.x, ride.z) || poorFooting(ride.x, ride.z) ? outside(() => false) : undefined
       if (other) { tx = other.x; tz = other.z; seeks = true } else { tx = ride.x; tz = ride.z }
     }
+    // Nor does it go into a trunk or a cliff: with nothing near that is clear it stays where it is.
+    if (barred(tx, tz)) { tx = ride.x; tz = ride.z }
     // On foot, in good time and no faster than that takes; at its briskest walk when an easy one would be late.
     going = Math.min(spot.push > .15 + 1.1 * easy * time ? best : easy, Math.max(.4 * easy, 1.3 * spot.push / Math.max(.05, time - (meets ? TURNS : 0))))
     if (nudged || seeks || (by && by.more > .02)) going = easy
@@ -395,6 +409,8 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
     return Math.hypot(v.vx, v.vz) < goat.least && Math.abs(v.y - at.y) <= 2.5 && far < v.hull + .5 * goat.radius - .01 && far < Math.hypot(rx + wasX, rz + wasZ) - 1e-4
   }
   if (back && ((taken(0, 0) && poorFooting(ride.x, ride.z) && !poorFooting(wasX, wasZ)) || vehicles.some(deeper))) { ride.x = wasX; ride.z = wasZ }
+  // Walking on beside its own line it comes in to that to go by a trunk or a cliff.
+  if (solid(ride.x, ride.z)) { const left = Math.max(0, 1 - (ride.carried ? GENTLY : brisk) * dt / Math.hypot(ride.x, ride.z)); ride.x *= left; ride.z *= left }
   // One walking where there is no footing to go round by, and about to walk into a parked vehicle, has its bubble there as before a driven one.
   if (goat.field && !ride.carried && at.speed > STROLL && vehicles.some(v => Math.hypot(v.vx, v.vz) < goat.least && Math.abs(v.y - at.y) <= 2.5
     && Math.hypot(delta(v.x, at.x) + ride.x, delta(v.z, at.z) + ride.z) < v.hull - TOUCH)) { ride.carried = true; ride.idle = 0 }
