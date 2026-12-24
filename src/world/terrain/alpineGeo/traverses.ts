@@ -320,8 +320,11 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       const gr = gradient(x, z)
       if (gr.s >= T.minFace * 0.7) break
       const local = gr.s > 0.05
-      x += (local ? gr.x / gr.s : s.ux) * T.step; z += (local ? gr.z / gr.s : s.uz) * T.step
-      if (!reach[cellOf(x, z)]) break
+      // Stop on the last reached point: stepping first and checking after began traces on ground the pad never
+      // reaches, and their landings were undone as unreached however well the tread was cut.
+      const nx = x + (local ? gr.x / gr.s : s.ux) * T.step, nz = z + (local ? gr.z / gr.s : s.uz) * T.step
+      if (!reach[cellOf(nx, nz)]) break
+      x = nx; z = nz
       floor = height(x, z)
     }
     const y0 = floor
@@ -339,14 +342,17 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
         pts.push(x, z, floor, w / 2); shape.push(u[0], u[1], w / 2, w / 2, 0)
         return { pts, shape, end: 'join' }
       }
-      if (gr.s < 0.05 || (gr.s < T.minFace * 0.5 && along > 8)) return fail('flat')
+      // Level ground in the first 8 m is the start's own tread or landing (a round's start on the disc a climb
+      // below it left): cross it on the massif's fall. Ending there as flat killed every second-round start.
+      const level = gr.s < 0.05
+      if ((level && along > 8) || (gr.s < T.minFace * 0.5 && along > 8)) return fail('flat')
       if (gr.s > T.maxFace) return fail('sheer')
       if (kept(x, z, w)) return fail('kept')
       const k = cellOf(x, z)
       if (options.protect?.[k] || options.water?.[k]) return fail('protect')
       const c = carvedFloor[k]
       if (c === c && Math.abs(c - floor) > 1) return fail('crossed')
-      const ux = gr.x / gr.s, uz = gr.z / gr.s
+      const ux = level ? s.ux : gr.x / gr.s, uz = level ? s.uz : gr.z / gr.s
       // Inner edge cut depth: the tread lies inward of the contour but for its lip.
       if (height(x + ux * (w - T.lip), z + uz * (w - T.lip)) - floor > T.maxCut) return fail('deepCut')
       // The floor in the air: more than maxFill over the ground at the line (the trace lost its contour). Ground
@@ -371,12 +377,21 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       // Along the contour on our side, turned uphill to climb at `grade`.
       let tx = -uz * side, tz = ux * side
       if (along > 0 && tx * px + tz * pz < 0) { tx = -tx; tz = -tz }
-      const sin = Math.min(0.95, grade / gr.s), cos = Math.sqrt(1 - sin * sin)
+      const sin = level ? 0.95 : Math.min(0.95, grade / gr.s), cos = Math.sqrt(1 - sin * sin)
       let dx = tx * cos + ux * sin, dz = tz * cos + uz * sin
       const dl = Math.hypot(dx, dz) || 1
       dx /= dl; dz /= dl
-      if (along > 0 && dx * px + dz * pz < T.turnCos) return fail('turn')
+      // Steer at most the sharpest turn per step, rather than ending the climb: on a gentle face (slope 0.25 to
+      // 0.4) the heading is mostly uphill and swings with every wrinkle of the gradient, and those ended 86 of
+      // 159 high climbs on 349433 look B as 'turn'. The cut and fill checks still judge where the line goes.
+      if (along > 0 && dx * px + dz * pz < T.turnCos) {
+        const turn = Math.acos(T.turnCos) * (px * dz - pz * dx < 0 ? -1 : 1)
+        const c = Math.cos(turn), sn = Math.sin(turn)
+        dx = px * c - pz * sn; dz = px * sn + pz * c
+        why.steered = (why.steered ?? 0) + 1
+      }
       px = dx; pz = dz
+      const ox = x, oz = z, oFloor = floor
       x += dx * T.step; z += dz * T.step
       floor += grade * T.step
       // Pull back onto the floor's contour (one bounded Newton step).
@@ -386,6 +401,10 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
         pull = pull > 1.5 ? 1.5 : pull < -1.5 ? -1.5 : pull
         x -= g2.x / g2.s * pull; z -= g2.z / g2.s * pull
       }
+      // The floor rises by the grade over the ground the step really covered: the pull shortens a step by up to
+      // 1.5 m, and a floor raised by the full step then climbed at up to 0.32, past the Buggy's 0.249, so the
+      // flood stopped a few points up the tread and the landing was undone as unreached.
+      floor = oFloor + grade * Math.min(T.step, Math.hypot(x - ox, z - oz))
     }
     return fail('long')
   }
