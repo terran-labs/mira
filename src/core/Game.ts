@@ -2728,6 +2728,14 @@ export class Game {
     this.canvas.style.visibility = hidden ? 'hidden' : ''
   }
   private shell: Element | null = null
+  /**
+   * True while the player can see the world: not behind the opaque lobby or galaxy, and the canvas
+   * not held or hidden. A change of meshes that would be seen waits for this to be false
+   * (Vehicle.whenUnseen, #1025).
+   */
+  get worldInView(): boolean {
+    return !this.holdDraws && !this.canvasHidden && this.view() !== 'covered'
+  }
   /** True while the opaque lobby covers the world and no world draw is due (visual-only systems may skip updates). */
   get coveredIdle(): boolean {
     return this.holdDraws || (this.view() === 'covered' && !this.worldDrawDue('covered'))
