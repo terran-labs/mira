@@ -98,6 +98,22 @@ describe('who is talking', () => {
     vc.dispose()
   })
 
+  // The bug: the motor surging back between two phrases of one sentence.
+  it('keeps the dip through a pause between phrases, after the mark has gone, then releases it', () => {
+    const asked: number[] = []
+    const { vc, levels, join, read } = control(new Set(), presence => asked.push(presence))
+    join(2)
+    levels.set(2, 1)
+    read(1_000)
+    levels.set(2, 0)
+    read(1_450) // a pause longer than the mark holds
+    expect(vc.isSpeaking(2)).toBe(false)
+    expect(asked.at(-1)).toBeGreaterThan(0)
+    read(5_000)
+    expect(asked.at(-1)).toBe(0)
+    vc.dispose()
+  })
+
   it('asks for no dip under a voice too far away to be present', () => {
     const asked: number[] = []
     const { vc, levels, presences, join, read } = control(new Set(), presence => asked.push(presence))

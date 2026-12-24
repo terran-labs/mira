@@ -70,6 +70,12 @@ const SPEAKING_POLL_MS = 80
 const SPEAKING_LEVEL = 0.02 * 0.02
 /** A speaker stays marked this long after the last loud read, so pauses between words do not flicker. */
 const SPEAKING_HOLD_MS = 350
+/**
+ * The dip under speech (#854) holds longer than the mark: at 350 ms the motor surged back in the
+ * gaps between phrases ("Okay ... take the next left"), which a listening pass heard as pumping.
+ * 600 ms covers those gaps and still lets the game breathe after a sentence ends.
+ */
+const DIP_HOLD_MS = 600
 
 // Coming back by itself (#853). Once the player has turned voice on, a dropped socket, a failed
 // connection or a spell outside the world no longer ends that choice: voice starts again through
@@ -108,6 +114,8 @@ export class VoiceControl {
   /** Players this listener can hear speaking right now. */
   private readonly talking = new Set<number>()
   private readonly lastSpeech = new Map<number, number>()
+  /** Until when each heard speaker keeps the game dipped (DIP_HOLD_MS past their last loud read). */
+  private readonly dipUntil = new Map<number, number>()
   private nextLevels = 0
   /** Roster rows by player, so a speaking mark toggles a class without rebuilding the list. */
   private readonly rows = new Map<number, HTMLElement>()
@@ -371,18 +379,22 @@ export class VoiceControl {
     this.nextLevels = now + SPEAKING_POLL_MS
     for (const [id, speaker] of this.speakers) {
       const loud = !this.host.muted(id) && speaker.level() >= SPEAKING_LEVEL
-      if (loud) this.lastSpeech.set(id, now)
+      if (loud) { this.lastSpeech.set(id, now); this.dipUntil.set(id, now + DIP_HOLD_MS) }
       const on = loud || (this.talking.has(id) && !this.host.muted(id) && now - (this.lastSpeech.get(id) ?? -Infinity) < SPEAKING_HOLD_MS)
       if (on !== this.talking.has(id)) this.setTalking(id, on)
     }
     for (const id of this.talking) if (!this.speakers.has(id)) this.setTalking(id, false)
-    this.reportPresence()
+    this.reportPresence(now)
   }
 
   /** Tell the game audio how present the loudest heard speaker is, in tenths, so it can dip under them (#854). */
-  private reportPresence(): void {
+  private reportPresence(now: number): void {
     let presence = 0
-    for (const id of this.talking) presence = Math.max(presence, this.speakers.get(id)?.presence() ?? 0)
+    for (const [id, until] of this.dipUntil) {
+      const speaker = this.speakers.get(id)
+      if (!speaker || now >= until || this.host.muted(id)) { this.dipUntil.delete(id); continue }
+      presence = Math.max(presence, speaker.presence())
+    }
     presence = Math.round(presence * 10) / 10
     if (presence === this.reportedPresence) return
     this.reportedPresence = presence
@@ -576,7 +588,8 @@ export class VoiceControl {
     this.speakers.clear()
     for (const id of [...this.talking]) this.setTalking(id, false)
     this.lastSpeech.clear()
-    this.reportPresence()
+    this.dipUntil.clear()
+    this.reportPresence(0)
   }
 
   dispose(): void {
