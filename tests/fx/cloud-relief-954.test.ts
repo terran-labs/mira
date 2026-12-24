@@ -76,7 +76,8 @@ describe('cloud relief (#954)', () => {
 
   it('only ever carves, and leaves nine tenths of the cloud a painted deck draws from the same map', () => {
     const shape = bakeCloudShape()
-    for (const needed of [0.4, 0.55, 0.7, 0.85, 0.95]) for (const within of [0.05, 0.35, 0.7]) for (const lumps of [0, 1]) {
+    // At its very top a column always needs 0.85 or more, whatever its cover.
+    for (const needed of [0.4, 0.55, 0.7, 0.85, 0.95]) for (const within of needed < 0.85 ? [0.05, 0.35, 0.7] : [0.05, 0.35, 0.7, 1]) for (const lumps of [0, 1]) {
       let today = 0, left = 0, least = 0
       // One voxel in seven: the noise is 64 to a side, so this visits every row.
       for (let i = 0; i < shape.length; i += 28) {
