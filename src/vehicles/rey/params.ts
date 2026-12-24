@@ -53,6 +53,8 @@ export const reyHoverDrag = defineParam({ id: 'rey.hoverDrag', label: 'Hoverboar
 export const reyHoverSideGrip = defineParam({ id: 'rey.hoverSideGrip', label: 'Hoverboard edge carving grip', group: 'Rey', scope: 'world', default: 18, min: 4, max: 45, step: 1 })
 export const reyHoverOllie = defineParam({ id: 'rey.hoverOllie', label: 'Hoverboard ollie pop (m/s)', group: 'Rey', scope: 'world', default: 10.8, min: 4, max: 22, step: 0.4 })
 export const reyHoverAirSpin = defineParam({ id: 'rey.hoverAirSpin', label: 'Air spin & flip rate (deg/s)', group: 'Rey', scope: 'world', default: 270, min: 60, max: 540, step: 10 })
+/** Experiment (#880), off by default: the hoverboard catches and slides along a base's guard rails. */
+export const reyRailGrind = defineParam({ id: 'rey.railGrind', label: 'Experiment: hoverboard grinds base rails', group: 'Rey', scope: 'world', default: 0, min: 0, max: 1, step: 1 })
 export const reyMaglevFeel = defineParam({ id: 'rey.maglevFeel', label: 'Hoverboard maglev body roll', group: 'Rey', scope: 'world', default: 1, min: 0, max: 2, step: 0.05 })
 
 // --- Hovercraft Wakeboarding ---

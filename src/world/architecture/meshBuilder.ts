@@ -62,8 +62,16 @@ interface TriangleMeshData {
   readonly indices: Uint32Array
 }
 
+/** The top line of one welded guard rail in base-local space: x, y, z per point (#880, read-only). */
+export interface GuardRail {
+  readonly points: Float32Array
+  readonly closed: boolean
+}
+
 export interface ColliderMeshData extends TriangleMeshData {
   readonly guards?: TriangleMeshData
+  /** Where each guard's top runs. Nothing is built from this; it only reports what was built. */
+  readonly rails?: readonly GuardRail[]
 }
 
 export interface BiosphereDomeAnchor {
@@ -184,6 +192,8 @@ class MeshCollector {
     for (const [a, b, c] of triangles) this.guards.addSurface(this.clearance.owner, a, b, c, section)
   }
 
+  private readonly rails: GuardRail[] = []
+
   emitGuards(lod: SpaceBaseLod): void {
     for (const chain of guardChains(this.guards.exposedEdges())) this.emitGuardChain(chain, lod)
   }
@@ -208,6 +218,11 @@ class MeshCollector {
     const closed = chain[0] === chain[chain.length - 1]
     const points = closed ? chain.slice(0, -1) : chain
     const height = Math.max(...edges.map(edge => edge.height))
+    if (this.buildCollider && points.length > 1) {
+      const top = new Float32Array(points.length * 3)
+      points.forEach((p, i) => top.set([p[0], p[1] + height, p[2]], i * 3))
+      this.rails.push({ points: top, closed })
+    }
     const segments = Array.from(edges, (_, i) => {
       const a = points[i], b = points[(i + 1) % points.length]
       const dx = b[0] - a[0], dz = b[2] - a[2]
@@ -557,6 +572,7 @@ class MeshCollector {
         vertices: new Float32Array(this.colPos),
         indices: new Uint32Array(this.colIdx),
         guards: this.guardIdx.length ? { vertices: new Float32Array(this.guardPos), indices: new Uint32Array(this.guardIdx) } : undefined,
+        rails: this.rails.length ? this.rails : undefined,
       },
       biosphereDomes: this.biosphereDomes,
       triangleCount: triCount,

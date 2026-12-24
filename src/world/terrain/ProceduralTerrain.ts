@@ -23,7 +23,7 @@ import { createClipmap } from './clipmap'
 import { ClipmapField } from './clipmapField'
 import { curveParam, syncCurveObject, updateCurve } from '../curve'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
-import type { FloraPick, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
+import type { FloraPick, RailLine, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
 import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
 import { createTerrainColliders, recenterTerrainColliders } from './collider'
@@ -49,6 +49,8 @@ import { cavernMagmaPoolSurfaceAt } from './caves/cavernShape'
 import { SpringCaves } from './SpringCaves'
 import { Caverns } from './caves/Caverns'
 import { RtinTerrain } from './rtin/RtinTerrain'
+
+const NO_RAILS: readonly RailLine[] = []
 import { levelsDownTo } from './rtin/rtinMesh'
 import { rtinFinest as rtinFinest_, rtinOn } from './rtin/rtinParams'
 import { ArchipelagoFerns } from './ArchipelagoFerns'
@@ -1555,6 +1557,10 @@ export class ProceduralTerrain implements Terrain {
    * carries the shared waves when they are on (`water.waves`), shrunk in the shallows exactly
    * as the sea material draws them, and damped inside coastal tide-grottos (#705).
    */
+  railsNear(x: number, z: number, radius: number): readonly RailLine[] {
+    return this.spaceBases?.railsNear(x, z, radius) ?? NO_RAILS
+  }
+
   liquidHeightAt(x: number, z: number): number {
     const body = this.liquidBodyAt(x, z)
     if (!body) return this.restSurface

@@ -44,6 +44,7 @@ import { REY_BOARD_Y, REY_BOARD_SUPPORTS, REY_BOARD_PAD_Z, REY_BOARD_PAD_X } fro
 import type { ReyGroundContact } from './motion'
 import { reyDetailLevel } from './detail'
 import { EnergyHoverboard } from './hoverboard'
+import { newGrindState, stepGrind, type GrindInput } from './railGrind'
 import {
   REY_REST_HEIGHT,
   reyGlideLift,
@@ -57,6 +58,7 @@ import {
   reyJumpSpeed,
   reyMaglevCushion,
   reyMaglevFeel,
+  reyRailGrind,
   reyRunSpeed,
   reyShieldBaseRange,
   reyShieldDeflect,
@@ -157,6 +159,10 @@ export class Rey extends Vehicle {
   private boardActive = false
   private autoBoardTimer = 0
   private jumpCooldown = 0
+  private readonly grind = newGrindState()
+  private readonly grindInput: GrindInput = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, mass: 1, gravity: 9.81, dt: 0, jump: false, steer: 0 }
+  /** True while a base rail carries the hoverboard (#880). For effects, traces and tests. */
+  railGrinding = false
   private prevJumpHeld = false
   private groundedNow = false
   private lastClearance = 0
@@ -561,6 +567,8 @@ export class Rey extends Vehicle {
     const jumpHeld = this.input.brakes || this.input.z > 0.25
     const jumpPressed = jumpHeld && !this.prevJumpHeld
     this.prevJumpHeld = jumpHeld
+    if (this.boardActive && reyRailGrind.value >= 1) this.stepRailGrind(dt, m, g, p, v, jumpPressed)
+    else if (this.railGrinding || this.grind.rail) { this.railGrinding = false; this.grind.rail = null }
 
     const forwardVel = v.x * fx + v.z * fz
     const lateralVel = v.x * rx + v.z * rz
@@ -636,6 +644,39 @@ export class Rey extends Vehicle {
       this.jumpCooldown = 0.28
       this.crouchPulse = 0.75
     }
+    this.writer.applyImpulse(this.tmpImpulse, true)
+  }
+
+  /**
+   * The rail grind experiment (#880). Pushes only: the rail guides and carries the board with
+   * capped impulses and never sets its position or speed (railGrind.ts).
+   */
+  private stepRailGrind(
+    dt: number, mass: number, gravity: number,
+    p: { x: number; y: number; z: number }, v: { x: number; y: number; z: number }, jump: boolean,
+  ): void {
+    const rails = this.terrain.railsNear?.(p.x, p.z, 4)
+    if (!rails || rails.length === 0) { this.railGrinding = false; this.grind.rail = null; return }
+    const q = this.grindInput
+    q.x = p.x; q.y = p.y + REY_BOARD_Y; q.z = p.z
+    q.vx = v.x; q.vy = v.y; q.vz = v.z
+    q.mass = mass; q.gravity = gravity; q.dt = dt
+    q.jump = jump; q.steer = this.input.x
+    const step = stepGrind(this.grind, rails, q)
+    this.railGrinding = step.active
+    if (step.hopped && this.jumpCooldown <= 0) {
+      // Hopping off a rail is an ollie from it. The board is not on the ground, so the usual one does not fire.
+      this.tmpImpulse.x = 0
+      this.tmpImpulse.y = mass * Math.max(0, reyHoverOllie.value * 0.7 - Math.max(0, v.y))
+      this.tmpImpulse.z = 0
+      this.writer.applyImpulse(this.tmpImpulse, true)
+      this.jumpCooldown = 0.34
+      this.crouchPulse = 0.85
+    }
+    if (!step.active) return
+    this.tmpImpulse.x = step.ix
+    this.tmpImpulse.y = step.iy
+    this.tmpImpulse.z = step.iz
     this.writer.applyImpulse(this.tmpImpulse, true)
   }
 

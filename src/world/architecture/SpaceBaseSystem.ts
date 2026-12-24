@@ -95,6 +95,12 @@ interface PendingBaseBuild {
   readonly localGroundY?: (lx: number, lz: number) => number
 }
 
+interface WorldRail {
+  readonly points: Float32Array
+  readonly closed: boolean
+  readonly minX: number; readonly maxX: number; readonly minZ: number; readonly maxZ: number
+}
+
 interface BaseEntry {
   readonly placement: SpaceBasePlacement
   readonly isArrival: boolean
@@ -793,6 +799,48 @@ export class SpaceBaseSystem implements System {
     if (mist) yield mist
     const butterflies = this.entries.find(e => e.butterflyMesh)?.butterflyMesh
     if (butterflies) yield butterflies
+  }
+
+  private readonly worldRails = new WeakMap<ColliderMeshData, { x: number; y: number; z: number; lines: WorldRail[] }>()
+  private readonly railsOut: WorldRail[] = []
+
+  /**
+   * Guard rails near (x, z) in world space, for the hoverboard grind experiment (#880). Read-only:
+   * it reports the rails of bases whose collider data already exists and builds nothing.
+   */
+  railsNear(x: number, z: number, radius: number): readonly WorldRail[] {
+    const found = this.railsOut
+    found.length = 0
+    for (const entry of this.entries) {
+      const data = entry.colliderData
+      if (!data?.rails) continue
+      const at = entry.root.position
+      const reach = entry.placement.footprintRadius + radius
+      if ((at.x - x) ** 2 + (at.z - z) ** 2 > reach * reach) continue
+      let world = this.worldRails.get(data)
+      // A base drawn at another image of a wrapping world gets new lines there.
+      if (!world || world.x !== at.x || world.y !== at.y || world.z !== at.z) {
+        const c = Math.cos(entry.placement.yaw), s = Math.sin(entry.placement.yaw)
+        const lines = data.rails.map((rail): WorldRail => {
+          const points = new Float32Array(rail.points.length)
+          let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
+          for (let i = 0; i < points.length; i += 3) {
+            const lx = rail.points[i], lz = rail.points[i + 2]
+            const wx = at.x + lx * c + lz * s, wz = at.z - lx * s + lz * c
+            points[i] = wx; points[i + 1] = at.y + rail.points[i + 1]; points[i + 2] = wz
+            minX = Math.min(minX, wx); maxX = Math.max(maxX, wx); minZ = Math.min(minZ, wz); maxZ = Math.max(maxZ, wz)
+          }
+          return { points, closed: rail.closed, minX, maxX, minZ, maxZ }
+        })
+        world = { x: at.x, y: at.y, z: at.z, lines }
+        this.worldRails.set(data, world)
+      }
+      for (const line of world.lines) {
+        if (x < line.minX - radius || x > line.maxX + radius || z < line.minZ - radius || z > line.maxZ + radius) continue
+        found.push(line)
+      }
+    }
+    return found
   }
 
   precompileQualityMeshes(): Iterable<THREE.Mesh> {
