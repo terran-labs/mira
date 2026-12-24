@@ -85,6 +85,8 @@ export interface YetiLook {
   carry: number
   /** Lean over the supporting arm during the transfer. */
   lower?: number
+  /** Meet the other’s eyes during pickup. Positive is up towards the rider. */
+  glance?: number
   /** A seated child exploring the snow. */
   pat?: boolean
 }

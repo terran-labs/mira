@@ -84,6 +84,37 @@ describe('Yeti skin', () => {
     dispose()
   })
 
+  it('keeps the baby in the right hand while the other arm swings at every distance', () => {
+    const adult = model(false, 1, 4), child = model(false, 1, family.length - 1)
+    const { y, member } = adult, ground = () => 0
+    const c = newCreaturePose(2), rider = newCreaturePose(2)
+    const look = { ...yetiLookAtRest(), pace: 1 }, babyLook = yetiLookAtRest()
+    for (let i = 0; i < 60; i++) {
+      standPose(member, { x: 127 + i / 60, z: -127, hx: .6, hz: .8 }, ground, c)
+      settlePose(member, ground, c)
+      c.speed = .9
+      c.moving = true
+      y.rig.root.userData.level = child.y.rig.root.userData.level = Math.floor(i / 20)
+      look.stride = i / 60
+      const down = carryPose(look, c, false)
+      y.posture(c, member, look, ground)
+      applyCreaturePose(y.rig, member, c)
+      y.animate(look.stride, look)
+      applyCreatureLegs(y.rig, member, c)
+      const free = y.bones.arms[0].foot.getWorldPosition(new THREE.Vector3())
+      const missed = ride(y, c, child.y, child.member, rider, babyLook, down, ground, look.stride)
+      expect(missed).toBeLessThan(.004)
+      expect(y.bones.arms[0].foot.getWorldPosition(new THREE.Vector3()).distanceTo(free)).toBeLessThan(1e-5)
+      const grip = palmPad(y.bones, new THREE.Vector3())
+      y.bones.arms[1].foot.localToWorld(grip)
+      const leg = child.y.bones.limbs[0]
+      const shin = new THREE.Line3(leg.foot.getWorldPosition(new THREE.Vector3()), leg.cannon.getWorldPosition(new THREE.Vector3()))
+      expect(grip.distanceTo(shin.closestPointToPoint(grip, true, new THREE.Vector3()))).toBeLessThan(.19 * child.member.spec.scale)
+    }
+    adult.dispose()
+    child.dispose()
+  })
+
   it.each([0, -.29, .29])('supports the baby in both directions on a cross slope of %s', slope => {
     const adult = model(false, 1, family.findIndex(f => 'carries' in f && f.carries))
     const small = model(false, 1, family.length - 1)
@@ -112,7 +143,11 @@ describe('Yeti skin', () => {
         arm.foot.localToWorld(hand)
         const leg = small.y.bones.limbs[arm.s > 0 ? 0 : 1]
         const heel = leg.foot.getWorldPosition(new THREE.Vector3())
-        if (down === 0) expect(hand.distanceTo(heel)).toBeLessThan(.004)
+        if (down === 0) {
+          const shin = new THREE.Line3(heel, leg.cannon.getWorldPosition(new THREE.Vector3()))
+          const nearest = shin.closestPointToPoint(hand, true, new THREE.Vector3())
+          expect(hand.distanceTo(nearest)).toBeLessThan(.19 * small.member.spec.scale)
+        }
         if (down >= .84 && Math.abs(heel.y - ground(heel.x, heel.z)) > .001) throw Error('Released above the snow')
         return [hand, arm.lower.getWorldPosition(new THREE.Vector3())]
       })

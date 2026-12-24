@@ -9,9 +9,9 @@ import { smooth } from '../worldFauna/sculpt'
 import type { Yeti, YetiLook } from './yeti'
 import { hold, palmPad } from './yetiHands'
 
-const V = THREE.Vector3, identity = new THREE.Quaternion()
+const V = THREE.Vector3, toesDown = new THREE.Quaternion().setFromAxisAngle(new V(0, 0, 1), -1.22)
 const seat = new V(), hip = new V(), feet = new V(), ribs = new V(), goal = new V()
-const carried = new THREE.Quaternion()
+const carried = new THREE.Quaternion(), hood = new THREE.Quaternion(), head = new V()
 const rest = new V(), local = new V(), away = new THREE.Quaternion()
 const palm = new V(), fingers = new V(), pole = new V(), turn = new THREE.Quaternion()
 const { lerp } = THREE.MathUtils
@@ -21,6 +21,7 @@ export function carryPose(look: YetiLook, pose: CreaturePose, travelling: boolea
   const down = pose.moving || travelling ? 0 : smooth(pose.since, 2, 8) * smooth(pose.until, 2, 8)
   const release = smooth(down, .84, .94)
   look.carry = 1 - smooth(down, .19, .48)
+  look.glance = smooth(down, .36, .51) * (1 - smooth(down, .58, .75))
   look.lower = smooth(down, .32, .76) * (1 - release)
   look.sit = Math.max(look.sit, smooth(down, 0, .25) * (1 - smooth(down, .94, 1)))
   return down
@@ -32,7 +33,7 @@ export function ride(adult: Yeti, c: CreaturePose, child: Yeti, member: Creature
   look: YetiLook, down: number, ground: CreatureGround, t: number) {
   const b = adult.bones, small = child.bones, scale = b.root.scale.x, ratio = member.spec.scale / scale
   const across = smooth(down, .26, .57), forward = smooth(down, .4, .71)
-  const lower = smooth(down, .49, .83), stand = smooth(down, .36, .8)
+  const lower = smooth(down, .49, .83), stand = smooth(down, .3, .7)
   const lift = smooth(down, .23, .4) * (1 - smooth(down, .55, .69))
   const ahead = .57, side = .95
   const gx = c.x + (c.hx * ahead - c.hz * side) * scale
@@ -41,12 +42,13 @@ export function ride(adult: Yeti, c: CreaturePose, child: Yeti, member: Creature
   settlePose(member, ground, pose)
   const off = 1 - lower
   placeOf(adult.seat, b.root, seat, carried)
-  hip.set(lerp(seat.x, ahead, forward), lerp(seat.y + .172, (pose.y - c.y) / scale + 1.05 * ratio, lower) + .24 * lift,
-    lerp(seat.z, side, across))
+  hip.set(lerp(seat.x, ahead, forward), lerp(seat.y + .115, (pose.y - c.y) / scale + 1.05 * ratio, lower) + .35 * lift,
+    lerp(seat.z, side, across) + .18 * lift * across)
   pose.x = c.x + (c.hx * hip.x - c.hz * hip.z) * scale
   pose.z = c.z + (c.hz * hip.x + c.hx * hip.z) * scale
   pose.y = c.y + (hip.y - 1.05 * ratio) * scale
   pose.roll = lerp(c.roll, pose.roll, stand)
+  look.glance = -smooth(down, .36, .51) * (1 - smooth(down, .58, .75))
   look.alert = .6 * off
   look.turn = .56 * Math.sin(t * .4)
   look.tilt = .36 * Math.sin(t * .63) * off
@@ -60,12 +62,26 @@ export function ride(adult: Yeti, c: CreaturePose, child: Yeti, member: Creature
   if (off) for (const [i, limb] of small.limbs.entries()) {
     const spec = member.spec.species.legs[i], s = Math.sign(spec.hipZ)
     placeOf(limb.foot, small.root, feet, turn)
-    feet.set(.23, -.48, 1.13 * s).applyQuaternion(carried)
+    feet.set(.79, -.945, 1.18 * s).applyQuaternion(carried)
     feet.y += 1.05
     feet.lerp(local.set(spec.footX, 0, spec.footZ), stand)
-    turn.slerp(identity, 1 - stand)
-    pole.set(1, .4 * (1 - stand), s * .21 * (1 - stand))
+    turn.slerp(toesDown, 1 - stand)
+    pole.set(1, .44 * (1 - stand), s * .64 * (1 - stand))
     solveLimb(limb, small.root, spec, { at: feet, turn, pole })
+  }
+  // Little hands settle on the hood, away from the parent's eyes. Let go
+  // before the seat rises so the child's shoulders are free during the lift.
+  const hangingOn = 1 - smooth(down, .12, .25)
+  if (hangingOn) {
+    placeOf(b.skull, b.root, head, hood)
+    for (const arm of small.arms) {
+      const { s } = arm
+      goal.set(.09, .224, s * .255).applyQuaternion(hood).add(head).sub(hip).divideScalar(ratio)
+      goal.y += 1.05
+      palm.set(-.16, -.72, -s * .8).applyQuaternion(hood)
+      padTurn(fingers.set(-.94, .32, s * .22), palm, turn)
+      hold(small, arm, goal, turn, pole.set(-.41, -.38, s), hangingOn)
+    }
   }
   if (down >= .94) return 0
   placeOf(small.ribs, small.root, ribs)
@@ -74,13 +90,19 @@ export function ride(adult: Yeti, c: CreaturePose, child: Yeti, member: Creature
   let miss = 0
   for (const arm of b.arms) {
     const { s } = arm, take = s > 0 ? smooth(down, .13, .24) : 0
-    // Left hand lets go only after the other hand has cupped the seat.
-    const grasp = 1 - (s > 0 ? smooth(down, .84, .94) : smooth(down, .24, .53))
+    // One hand can swing on an easy walk. At a stop the supporting hand
+    // moves from the shin under the seat before the other lets go.
+    const free = smooth(c.speed, .08, .63) * (1 - smooth(Math.abs(c.roll), .03, .13))
+    const grasp = 1 - (s > 0 ? smooth(down, .84, .94) : Math.max(free, smooth(down, .24, .53)))
     if (!grasp) continue
-    placeOf(small.limbs[s > 0 ? 0 : 1].foot, small.root, feet)
+    const boot = small.limbs[s > 0 ? 0 : 1]
+    placeOf(boot.foot, small.root, feet)
+    placeOf(boot.cannon, small.root, local)
+    feet.lerp(local, .49)
+    feet.z += s * .17
     feet.y -= 1.05
     goal.copy(feet).multiplyScalar(ratio).add(hip)
-    if (s < 0 && down > .22) goal.z -= .84 * across
+    if (s < 0) goal.z -= .84 * across
     const cradle = smooth(down, .49, .75)
     if (take) {
       seat.copy(hip).addScaledVector(palm.set(0, -.14, .21), ratio)
@@ -88,10 +110,11 @@ export function ride(adult: Yeti, c: CreaturePose, child: Yeti, member: Creature
       ribs.x -= .33 * ratio
       goal.lerp(seat.lerp(ribs, cradle), take)
     }
-    fingers.set(-.64, -.74 + .8 * cradle, s * .26)
-    palm.set(.39 + .52 * cradle, .74 - .63 * cradle, -s * .66)
+    const cup = s > 0 ? take : 0
+    fingers.set(lerp(.32, -.64, cup), -.92 + .98 * cradle, s * lerp(.03, .26, cup))
+    palm.set(lerp(-.21, .39, cup) + .52 * cradle, lerp(.05, .74, cup) - .63 * cradle, -s * lerp(1, .66, cup))
     padTurn(fingers, palm, turn)
-    pole.set(-.27, -.51, s * 1.33).applyQuaternion(carried)
+    pole.set(-.27, lerp(-1, -.51, cup), s * lerp(.6, 1.33, cup)).applyQuaternion(carried)
     if (grasp < 1) {
       placeOf(arm.foot, b.root, rest, away)
       rest.add(palmPad(b, local).applyQuaternion(away))
