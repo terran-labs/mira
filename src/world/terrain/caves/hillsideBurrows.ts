@@ -238,8 +238,7 @@ function verifyCarveCellsSafe(
 // ---------------------------------------------------------------------------------------
 
 /**
- * True only for saved pre-Sierra Alpine Ascent worlds (`alpineAscent === 1 && alpineRelief < 4`),
- * whose exact heightfields must regenerate bit-for-bit identically (`tests/world/alpine-saved-versions.test.ts`).
+ * True only for saved pre-Sierra Alpine Ascent worlds (`alpineAscent === 1 && alpineRelief < 4`).
  */
 export function isPreSierraSavedAlpine(s: TerrainData['settings']): boolean {
   return s.kind === KIND_ALPINE && s.look === LOOK_ALPINE && (s.alpineAscent ?? 0) === 1 && (s.alpineRelief ?? 0) < 4
