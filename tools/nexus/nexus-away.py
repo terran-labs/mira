@@ -298,8 +298,10 @@ class Job:
             tar = subprocess.Popen(['tar', '-C', str(pictures), '-cf', '-', '.'], stdout=subprocess.PIPE, stderr=said)
             code = on_nexus(f'mkdir -p {there}/pictures && tar -C {there}/pictures -xf -', tar.stdout, 600)[0]
             tar.stdout.close()  # when the connection broke, tar ends on its next write
-            if tar.wait() in (0, -signal.SIGPIPE):
-                return code == 0 and tar.returncode == 0, ''
+            # Ask the connection first. macOS's tar answers a broken one with an error of its own ("Write error", exit 1),
+            # which says nothing about the pictures: they are whole here, and are sent again.
+            if tar.wait() == 0 or code in (124, 255):
+                return code == 0, ''
             said.seek(0)
             return False, said.read().decode(errors='replace').strip()[-200:] or f'tar ended with {tar.returncode}'
 
