@@ -11,8 +11,8 @@ import { buildFarWorld, farWorldTransfers, type FarWorld } from './farWorld'
 export interface FarWorldRequest {
   id: number
   dest: ArchDestination
-  /** World (x, z) of the far arch: the ground is built about it. */
-  centre: [number, number]
+  /** World (x, z) to build the ground about. Absent: the arch site found on the coarse copy. */
+  centre?: [number, number]
   /** The destination's hour of day; absent, the hour its recipe opens at. */
   hour?: number
 }
@@ -24,7 +24,7 @@ scope.onmessage = event => {
   try {
     const t = performance.now()
     const world = buildFarWorld(dest, hour)
-    const mesh = buildFarMesh(world, centre[0], centre[1])
+    const mesh = buildFarMesh(world, centre ? centre[0] : world.site.pose.p[0], centre ? centre[1] : world.site.pose.p[2])
     const ms = performance.now() - t
     scope.postMessage({ id, world, mesh, ms }, [...farWorldTransfers(world), mesh.positions.buffer as ArrayBuffer, mesh.normals.buffer as ArrayBuffer, mesh.colors.buffer as ArrayBuffer])
   } catch (error) {

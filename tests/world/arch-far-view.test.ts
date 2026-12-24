@@ -13,6 +13,8 @@ import { ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, FAR_VIEW_PAINTED } from '../..
 import { FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarMesh, buildFarOpening, farOpeningTop, farSheetTop } from '../../src/world/arch/farMesh'
 import { FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, buildFarWorld, farHeightAt, farRecipe, farSky, farWorldSteps } from '../../src/world/arch/farWorld'
 import { archFarView, farViewTier } from '../../src/world/arch/farViewParams'
+import { archGroundOf, archSite } from '../../src/world/arch/archLayout'
+import { wrapCoord } from '../../shared/wrap'
 
 const DESTINATIONS = ['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'moon', 'swamp']
 const allFinite = (a: ArrayLike<number>) => { for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) return false; return true }
@@ -83,6 +85,27 @@ describe('world arch far world', () => {
     const early = farSky(farRecipe({ recipe: 'desert', seed: 3 }))
     expect(Array.from(early.sky.dome)).toEqual(Array.from(buildFarWorld({ recipe: 'desert', seed: 3 }).sky.dome))
   })
+
+  it('looks out from the arch site it finds on its own ground, above that ground and its sea', () => {
+    const lines: string[] = []
+    for (const recipe of DESTINATIONS) {
+      const dest = { recipe, seed: 7 }
+      const w = buildFarWorld(dest)
+      const [x, y, z] = w.site.pose.p
+      expect(allFinite([x, y, z, ...w.site.pose.n, w.site.groundY])).toBe(true)
+      // A viewpoint under the far ground or its sea would fill the opening with the inside of a hill.
+      expect(y).toBeGreaterThan(farHeightAt(w, x, z))
+      if (w.liquid.kind !== 'none') expect(y).toBeGreaterThan(w.liquid.level)
+      // For the report, not asserted: how far the coarse site lands from the one found on the full ground.
+      const r = planetById(recipe)!
+      const full = generateTerrain(dest.seed, settingsForRecipe(r))
+      const real = archSite(archGroundOf(full, { level: Number(r.values['world.lavaAltitude'] ?? 0), frozen: r.values['world.seaKind'] !== 0 && r.values['world.seaFrozen'] === true }), recipe, dest.seed)
+      const dx = wrapCoord(real.pose.p[0] - x, w.size), dz = wrapCoord(real.pose.p[2] - z, w.size)
+      const turn = Math.acos(Math.max(-1, Math.min(1, real.pose.n[0] * w.site.pose.n[0] + real.pose.n[2] * w.site.pose.n[2]))) * 180 / Math.PI
+      lines.push(`${recipe} ${Math.hypot(dx, dz).toFixed(1)} m, ${(real.pose.p[1] - y).toFixed(1)} m up, turned ${turn.toFixed(0)} deg`)
+    }
+    console.log('FAR-SITE coarse against full ground, seed 7: ' + lines.join('; '))
+  }, 120_000)
 
   it('falls back to a known world for a recipe it does not know, instead of an empty opening', () => {
     const w = buildFarWorld({ recipe: 'no-such-world', seed: 1 })

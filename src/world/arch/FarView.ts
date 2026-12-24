@@ -102,6 +102,12 @@ export class FarView {
   readonly apertureMesh: THREE.Mesh
   /** 0 the opening as it stands, 1 the far view over the whole screen. The crossing drives it. */
   fill = 0
+  /**
+   * 0 the far view solid, 1 gone: how far the picture has dissolved into what is drawn behind it.
+   * For the hand-back after a crossing: with `fill` at 1, ease this to 1 (or call `release`) and the
+   * full-screen picture gives way to the real far world. Nothing else is drawn: no flash, no effect.
+   */
+  dissolve = 0
   /** The frame's light colour. */
   readonly glow = new THREE.Color(0xbfd8ff)
   /** Counters for tests and tools. */
@@ -126,7 +132,12 @@ export class FarView {
   private material: THREE.NodeMaterial | null = null
 
   private dest: ArchDestination | null = null
+  /** The far arch's pose as handed in, if it was; else the one found on the coarse copy is used. */
+  private given: ArchSite | null = null
+  /** The pose in use: the one handed in, the coarse copy's own once it arrives, or a stand-in until then. */
   private site: ArchSite | null = null
+  private releasing = 0
+  private releaseSeconds = 0.6
   private hour: number | undefined
   /** What is on show: the destination key whose sky and ground are loaded. */
   private skyKey = ''
@@ -139,7 +150,7 @@ export class FarView {
   private requested = ''
   private requestId = 0
   private worker: Worker | null = null
-  private steps: { key: string; gen: Generator<string, FarWorld, void>; centre: [number, number] } | null = null
+  private steps: { key: string; gen: Generator<string, FarWorld, void>; centre: [number, number] | undefined } | null = null
   private paintDirty = true
   private sinceRender = Infinity
   private disposed = false
@@ -250,21 +261,48 @@ export class FarView {
   }
 
   /** True once the destination's real ground is on show (or about to clear out of the haze). */
-  get ready(): boolean { return this.dest !== null && this.worldKey === keyOf(this.dest, this.site) }
+  get ready(): boolean { return this.dest !== null && this.worldKey === keyOf(this.dest, this.given) }
+
+  /**
+   * Where the far view looks out from: the pose handed in, or the arch site found on the coarse
+   * copy once the far world is ready (null before that). The crossing can aim its arrival by it.
+   */
+  get farSite(): ArchSite | null { return this.given ?? (this.ready ? this.site : null) }
+
+  /** True while `release` is dissolving the picture. */
+  get isReleasing(): boolean { return this.releasing > 0 }
+
+  /**
+   * The hand-back: dissolve the full-screen picture into the real world over `seconds`, then put
+   * `fill` and `dissolve` back to 0. Keep calling `update` with the same pose until `isReleasing` is false.
+   */
+  release(seconds = 0.6): void {
+    this.releaseSeconds = Math.max(0.05, seconds)
+    this.releasing = 1e-6
+  }
+
+  /** Give the true far pose once it is known (or null to go back to the coarse copy's own). */
+  setFarSite(site: ArchSite | null): void {
+    if (this.dest) this.setDestination(this.dest, site, this.hour)
+  }
 
   /** The tier in use and the bytes of GPU memory its picture takes. */
   get targetBytes(): number { return farViewTargetBytes(this.tier, WW / HH) }
 
   /**
-   * The world to show and where its arch stands there. Cheap: nothing is generated until a player
+   * The world to show. `farSite` is where its arch stands, if the caller knows; left out, the far
+   * world's generation finds the site on its coarse copy and the view looks out from there. Cheap: nothing is generated until a player
    * is near and looking (`prepare`, or `update` in range). `hour` is the destination's hour of
    * day if it is known; absent, the hour its recipe opens at.
    */
-  setDestination(dest: ArchDestination, farSite: ArchSite, hour?: number): void {
-    const same = this.dest !== null && keyOf(dest, farSite) === keyOf(this.dest, this.site) && hour === this.hour
+  setDestination(dest: ArchDestination, farSite?: ArchSite | null, hour?: number): void {
+    const given = farSite ?? null
+    const same = this.dest !== null && this.dest.recipe === dest.recipe && this.dest.seed === dest.seed && keyOf(dest, given) === keyOf(this.dest, this.given) && hour === this.hour
     if (same) return
     this.dest = { recipe: dest.recipe, seed: dest.seed }
-    this.site = farSite
+    this.given = given
+    // Until the coarse copy brings its own site, only the sky shows: any upright pose will do for that.
+    this.site = given ?? STAND_IN
     this.hour = hour
     this.pendingWorld = null
     this.steps = null
@@ -303,6 +341,12 @@ export class FarView {
     const dist = Math.sqrt(dx * dx + dy * dy + dz * dz)
     const range = archFarRange.value
     const front = dx * near.n[0] + dy * near.n[1] + dz * near.n[2]
+    if (this.releasing > 0) {
+      this.releasing += Math.min(dt, 0.1) / this.releaseSeconds
+      const k = Math.min(1, this.releasing)
+      this.dissolve = k * k * (3 - 2 * k)
+      if (this.releasing >= 1) { this.releasing = 0; this.fill = 0; this.dissolve = 0 }
+    }
     const filling = this.fill > 0
     const inRange = dist < range && (front > 0 || filling)
     mesh.visible = inRange
@@ -337,7 +381,7 @@ export class FarView {
     this.uDetail.value = archFarDetail.value
     const exposure = this.renderer.toneMappingExposure > 1e-3 ? this.renderer.toneMappingExposure : 1
     this.uGain.value = archFarExposure.value / exposure
-    this.uAlpha.value = filling ? 1 : Math.min(1, (range - dist) / (range * 0.12))
+    this.uAlpha.value = (filling ? 1 : Math.min(1, (range - dist) / (range * 0.12))) * (1 - Math.min(1, Math.max(0, this.dissolve)))
     this.uTime.value += dt
 
     if (this.tier === FAR_VIEW_PAINTED) {
@@ -407,13 +451,13 @@ export class FarView {
   // -------------------------------------------------------------------------------------
 
   private request(): void {
-    const dest = this.dest, site = this.site
-    if (!dest || !site || this.holdGround) return
+    const dest = this.dest, site = this.given
+    if (!dest || this.holdGround) return
     const key = keyOf(dest, site) + '@' + (this.hour ?? '')
     if (this.requested === key) return
     this.requested = key
     this.stats.generations++
-    const centre: [number, number] = [site.pose.p[0], site.pose.p[2]]
+    const centre: [number, number] | undefined = site ? [site.pose.p[0], site.pose.p[2]] : undefined
     if (this.useWorker) {
       try {
         this.worker ??= this.startWorker()
@@ -443,9 +487,9 @@ export class FarView {
   private fallBack(): void {
     this.worker?.terminate()
     this.worker = null
-    if (!this.dest || !this.site || this.disposed) return
+    if (!this.dest || this.disposed) return
     this.stats.sliced = true
-    this.steps = { key: this.requested, gen: farWorldSteps(this.dest, this.hour), centre: [this.site.pose.p[0], this.site.pose.p[2]] }
+    this.steps = { key: this.requested, gen: farWorldSteps(this.dest, this.hour), centre: this.given ? [this.given.pose.p[0], this.given.pose.p[2]] : undefined }
   }
 
   /** A few milliseconds of sliced generation, where there is no worker. */
@@ -457,7 +501,7 @@ export class FarView {
       const r = s.gen.next()
       if (!r.done) continue
       this.steps = null
-      if (s.key === this.requested) this.pendingWorld = { key: s.key, world: r.value, mesh: buildFarMesh(r.value, s.centre[0], s.centre[1]) }
+      if (s.key === this.requested) this.pendingWorld = { key: s.key, world: r.value, mesh: buildFarMesh(r.value, s.centre ? s.centre[0] : r.value.site.pose.p[0], s.centre ? s.centre[1] : r.value.site.pose.p[2]) }
       return
     }
   }
@@ -470,7 +514,7 @@ export class FarView {
   private advance(dt: number): void {
     const step = Math.min(dt, 0.1)
     const toward = (v: number, target: number, rate: number) => (v < target ? Math.min(target, v + rate * step) : Math.max(target, v - rate * step))
-    const key = keyOf(this.dest!, this.site) + '@' + (this.hour ?? '')
+    const key = keyOf(this.dest!, this.given) + '@' + (this.hour ?? '')
     const arrived = this.pendingWorld !== null && this.pendingWorld.key === key
     if (this.phase === 'swap') {
       this.dim = toward(this.dim, 0.1, 5)
@@ -487,12 +531,12 @@ export class FarView {
       }
     } else if (this.phase === 'wait') {
       this.dim = toward(this.dim, 0.5, 2)
-      if (arrived) this.phase = this.tier === FAR_VIEW_PAINTED ? 'dip' : 'show'
+      // A painted picture cannot clear gradually, and a view that takes its pose from the arriving world turns as it loads: both dim first.
+      if (arrived) this.phase = this.tier === FAR_VIEW_PAINTED || !this.given ? 'dip' : 'show'
       if (arrived && this.phase === 'show') this.load()
     } else if (this.phase === 'dip') {
-      // A painted picture cannot clear gradually: dim, repaint with the ground, return.
       this.dim = toward(this.dim, 0.1, 4)
-      if (this.dim <= 0.1) { this.load(); this.haze = 0; this.phase = 'show' }
+      if (this.dim <= 0.1) { this.load(); if (this.tier === FAR_VIEW_PAINTED) this.haze = 0; this.phase = 'show' }
     } else if (this.phase === 'show') {
       this.dim = toward(this.dim, 1, 2.2)
       const before = this.haze
@@ -547,10 +591,11 @@ export class FarView {
     // A sea hides the ground under it by a cut in the ground's own shader: an exact shoreline at any distance.
     this.uSeaCut.value = kind === 'none' ? -1e9 : world.liquid.level
     this.sheet.position.y = kind === 'none' ? world.lowest - 1 : world.liquid.level
-    // The site was found on the real ground; the coarse copy's ground there may stand a little higher.
+    if (!this.given) this.site = world.site
+    // A site handed in was found on the real ground; the coarse copy's ground there may stand a little higher.
     this.farFloor = farHeightAt(world, this.site!.pose.p[0], this.site!.pose.p[2]) + 1.6
     this.ground.visible = true
-    this.worldKey = keyOf(this.dest!, this.site)
+    this.worldKey = keyOf(this.dest!, this.given)
     this.paintDirty = true
   }
 
@@ -766,7 +811,10 @@ export class FarView {
   }
 }
 
+const STAND_IN: ArchSite = { pose: { p: [0, 0, 0], n: [0, 0, 1], up: [0, 1, 0] }, groundY: 0, wet: false }
+
 function keyOf(dest: ArchDestination, site: ArchSite | null): string {
+  if (!site) return `${dest.recipe}:${dest.seed}:own`
   const p = site?.pose.p ?? [0, 0, 0], n = site?.pose.n ?? [0, 0, 1]
   return `${dest.recipe}:${dest.seed}:${p[0].toFixed(1)},${p[1].toFixed(1)},${p[2].toFixed(1)}:${n[0].toFixed(3)},${n[2].toFixed(3)}`
 }

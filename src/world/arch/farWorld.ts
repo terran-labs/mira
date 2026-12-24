@@ -25,7 +25,8 @@ import {
 import { KIND_VOLCANIC } from '../terrain/settings'
 import { SKY_PRESETS } from '../sky/presets'
 import { horizonColors, luminance, skyRadiance, sunDirection, sunlightColor, type RGB, type SkyParams, type Vec3 } from '../sky/skyMath'
-import type { ArchDestination } from './contract'
+import { archGroundOf, archSite } from './archLayout'
+import type { ArchDestination, ArchSite } from './contract'
 
 /** Samples a side of the copy. The generator's lattice is fixed in metres, so this is the same ground, coarser. */
 export const FAR_WORLD_CELLS = 129
@@ -82,6 +83,11 @@ export interface FarWorld {
     /** Cloud cover, 0 to 1, from the recipe's weather. */
     clouds: number
   }
+  /**
+   * Where this world's arch stands, found on this coarse copy by the same search the world itself
+   * uses (`archLayout.ts`). The real site is found on the full ground and may differ by some metres.
+   */
+  site: ArchSite
   /** Haze per metre from the recipe's weather and air density. */
   air: { density: number }
   /** Milliseconds each stage took, for the report. */
@@ -218,6 +224,11 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
   data.settings.dry = settings.dry
 
   t = now()
+  const site = archSite(archGroundOf(data, { level: num(recipe, 'world.lavaAltitude', 0), frozen: recipe.values['world.seaKind'] !== 0 && recipe.values['world.seaFrozen'] === true }), recipe.id, dest.seed)
+  timings.site = now() - t
+  yield 'site'
+
+  t = now()
   const n = data.resolution, size = data.size, half = size / 2, cell = data.cell, H = data.heights, last = n - 1
   const look = settings.look
   const pal = paletteFor(look)
@@ -334,7 +345,7 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
     inlandLava,
     rock: { dark: groundPal.rockDark, light: groundPal.rockLight, banded },
     snow: { colour: pal.snow, line: Number.isFinite(effSnow) ? effSnow : 1e9 },
-    sky, air, timings,
+    site, sky, air, timings,
   }
 }
 

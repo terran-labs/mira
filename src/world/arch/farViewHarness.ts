@@ -112,7 +112,8 @@ scene.add(frame)
 const tier = Math.max(0, Math.min(2, Math.round(num('tier', 2)))) as FarViewTier
 const view = new FarView({ renderer, tier: () => tier, curve: false, worker: !q.has('noworker'), holdGround: q.has('hold') })
 scene.add(view.apertureMesh)
-view.setDestination(farDest, farSite)
+// By default the far view finds the far arch's site itself; ?farSite=bench hands it the bench's own pick.
+view.setDestination(farDest, q.get('farSite') === 'bench' ? farSite : null)
 view.warm()
 bench.targetBytes = view.targetBytes
 
@@ -125,6 +126,7 @@ const place = (d: number) => {
 }
 place(dist)
 view.fill = num('fill', 0)
+view.dissolve = num('dissolve', 0)
 
 const change = q.get('change')
 let changed = false, readyAt = 0, last = performance.now(), worst = 0, frames = 0
@@ -144,7 +146,7 @@ renderer.setAnimationLoop(() => {
     changed = true
     const [recipe, seed] = change.split(':')
     const next = { recipe, seed: Number(seed) || 1 }
-    view.setDestination(next, siteOn(buildFarWorld(next), 0.62, true))
+    view.setDestination(next)
     readyAt = 0
   }
   // Settled: the ground has cleared out of the haze and the dim has returned.

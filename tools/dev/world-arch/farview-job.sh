@@ -33,7 +33,7 @@ if [[ $WHAT == check || $WHAT == all ]]; then
   step living-docs-sync 120 node tools/living-docs.mjs sync
   git diff -- docs > "$OUT/living-docs.patch"
   step tool-tests 600 npm run test:tools
-  grep -h "far world generation" "$OUT/tests.log" | tee -a "$OUT/summary.txt"
+  grep -h "far world generation\|FAR-SITE" "$OUT/tests.log" | tee -a "$OUT/summary.txt"
 fi
 if [[ $WHAT == frames || $WHAT == all ]]; then
   step frames 900 node tools/dev/world-arch/farview-capture.mjs "$OUT/frames"
