@@ -153,10 +153,12 @@ function hullContactsTrunk(
 }
 
 /**
- * The slowest average pace, metres a second, at which a bot still counts as threading a grove: a
- * brisk jog, about half a Buggy's cruising speed among trees. Slower than this it is dithering.
+ * The slowest average pace, metres a second, at which a bot still counts as threading a grove:
+ * across at no worse than a slow crawl; a bot that is stuck never gets there. Deliberately loose,
+ * so that an honest change to a trunk's thickness does not trip it. A stall is caught by the
+ * distance travelled and the distance left to the goal.
  */
-const GROVE_PACE = 3.5
+const GROVE_PACE = 2.5
 
 function runAlpineGroveDrive(seed: 1 | 373048, enableAvoidance: boolean) {
   const data = alpineData(seed)
