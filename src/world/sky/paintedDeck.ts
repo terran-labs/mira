@@ -582,7 +582,7 @@ export function createPaintedDeck(): PaintedDeck {
     /**
      * The march's density at a world point (cloudStrata.ts makeSampleDensityAtlas), without the
      * detail noise: writes density to `rho` and the height within the cloud to `within`.
-     * `blur` softens the edge as the march does for a long step; a tap toward the sun passes none.
+     * `blur` softens the edge as the march does for a long step.
      * `known` is a weather read already taken for this column, used in place of one here.
      * `depth`, when given, takes how far the shape stands over its edge (body less need): look 1's sun term.
      */
@@ -823,9 +823,11 @@ export function createPaintedDeck(): PaintedDeck {
               If(hasSun, () => {
                 // Look 2 reads toward the sun at its first tap and lets the next keep a share of that depth;
                 // look 3 reads at every tap. Look 1 has nothing in the sun's way.
+                // Softened like the taps: the march's own sun tap is sharp, but it averages one at every step. With two or
+                // three, a sharp one drew its edge across the cloud as a hard dark bite (look 3 at dusk on Alpine).
                 const sunTap = () => {
                   const rhoSun = float(0).toVar(), unused = float(0).toVar()
-                  sampleDeck(point.add(sunTapVec), null, rhoSun, unused)
+                  sampleDeck(point.add(sunTapVec), softness, rhoSun, unused)
                   tau.assign(rhoSun.mul(PAINTED_SUN_TAP[1]).mul(lightK))
                 }
                 if (look === 3) sunTap()
