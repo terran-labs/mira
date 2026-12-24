@@ -58,7 +58,7 @@ it('only whoever started the world moves what stands in it, and a refused move c
 it('a whole base takes the room of the many pieces it is made of, from the world and from a guest\'s share', () => {
   const host = join('Host'), sam = join('Sam')
   open(host); settle(host, sam)
-  const base = (x: number, z = 0) => pad(x, z, 'base-star'), bases = (who: Client) => who.copy.pieces(KEY)!.length
+  const base = (x: number, z = 0) => pad(x, z, 'base-star'), bases = (who: Client) => who.copy.pieces(KEY)?.length ?? 0
   const share = Math.floor(guestLimit('piece', buildGuestShare.value) / BUILD_BASE_WEIGHT)
   for (let i = 0; i < share + 2; i++) { add(sam, base(i * 200, 900)); settle(sam, host) }
   expect(bases(host)).toBe(share)

@@ -15,7 +15,7 @@
  *  - what touches the ground nowhere stays at its height.
  * The clearances kept are the builder's and stay as they were, so ground that goes back takes the
  * base back with it. Whoever started the world keeps them, and their game does the moving
- * (BuildMode.settle).
+ * (BuildMode.followGround).
  */
 import { pathsKey, type PathTuning, type PlayerPaths } from '../world/terrain/playerPaths'
 import { sculptKey, type SculptStamp } from '../world/terrain/sculpt'
@@ -38,19 +38,27 @@ const NO_TUNING: PathTuning = { half: 0, depth: 0, bank: 0, pond: 0, length: 0 }
 /** Tells ground this player shaped from ground the game made differently: the same for the same brushwork in every version. */
 export const brushwork = (stamps: readonly SculptStamp[], paths: PlayerPaths): string => `${sculptKey(stamps)}|${pathsKey(paths, NO_TUNING)}`
 
-/** Height that seats a footprint on the ground without burying its uphill edge. */
+/**
+ * The height that sets a footprint on the ground. A piece's floor clears all of the ground under it, so
+ * no grass comes up through the paving; the foundation fills in below on the downhill side.
+ * Saved bases keep their height above this (Seats): a change here moves every base already built.
+ */
 export function seatHeight(x: number, z: number, radius: number, whole: boolean, surface: Surface): number {
-  const heights = [surface(x, z)]
-  const rings = whole ? [0.4, 0.8] : [0.7]
-  for (const f of rings) {
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2
-      heights.push(surface(x + Math.cos(a) * radius * f, z + Math.sin(a) * radius * f))
-    }
+  const at = (d: number, turn: number) => surface(x + Math.cos(turn) * d, z + Math.sin(turn) * d)
+  if (whole) {
+    // A whole base sits at its site's upper ground, as the world's own do, not on its highest rock.
+    const heights = [surface(x, z)]
+    for (const f of [0.4, 0.8]) for (let i = 0; i < 8; i++) heights.push(at(radius * f, (i / 8) * Math.PI * 2))
+    heights.sort((a, b) => a - b)
+    return heights[Math.floor(heights.length * 0.7)]
   }
-  heights.sort((a, b) => a - b)
-  // A whole base sits at its site's upper ground, as the world's own do, not on its highest rock.
-  return whole ? heights[Math.floor(heights.length * 0.7)] : heights[heights.length - 1]
+  const reach = radius * 0.95, gap = Math.max(2.5, reach / 7), rings = Math.ceil(reach / gap)
+  let top = surface(x, z)
+  for (let ring = 1; ring <= rings; ring++) {
+    const d = (reach * ring) / rings, round = Math.ceil((d * Math.PI * 2) / gap)
+    for (let i = 0; i < round; i++) top = Math.max(top, at(d, (i / round) * Math.PI * 2))
+  }
+  return top
 }
 
 const isSpan = (p: BuildPiece): boolean => pieceKind(p.k)?.form === 'span'

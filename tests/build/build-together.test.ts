@@ -59,12 +59,14 @@ function player(name: string, token: string, store = new Map<string, string>(), 
     /** The Build card in the side panel, whether it is open, and whether its camera flies. */
     card: false, open: false, flying: false, holds: true,
     /** How high the ground is, for this player's version of the game, and whether it has caught up with their brush. */
-    ground, made: true }
+    ground, made: true,
+    /** How much it climbs for every metre east. */
+    slope: 0 }
   let net: ReturnType<typeof joinRoom> | null = null
   const rebuilt: (() => void)[] = []
   const host: BuildHost = {
     canvas: new El() as never, camera: new THREE.PerspectiveCamera(), room: copy,
-    heightAt: () => me.ground, groundMadeWith: () => me.made, liquidHeightAt: () => -Infinity, look: () => 0, worldKey: () => me.key, playing: () => true, touch: () => false,
+    heightAt: x => me.ground + x * me.slope, groundMadeWith: () => me.made, liquidHeightAt: () => -Infinity, look: () => 0, worldKey: () => me.key, playing: () => true, touch: () => false,
     setPlayerBases: placements => { me.standing = placements.length }, setPreview: () => {}, movePreview: () => {},
     onWorldRebuilt: run => { rebuilt.push(run); return () => {} }, 
     card: body => { me.card = body !== null; if (!body) me.open = false }, cardOpen: () => me.open,
@@ -356,6 +358,19 @@ describe('somebody else\'s ground', () => {
     const lines = [[0, 0, 50, 0, 100, 0], [500, 500, 560, 500, 620, 500]]
     for (const who of [host, sam]) expect(who.copy.paths(KEY)!.r.slice().sort((a, b) => a[0] - b[0])).toEqual(lines)
   })
+})
+
+it('sets a floor level with the one beside it only where the hill stays under it, and at the height asked for', () => {
+  const host = player('Host', HOST, undefined, false)
+  host.me.slope = 0.05
+  play(100, host)
+  const built = (x: number) => { host.build(x); play(100, host); return host.mode.pieces.at(-1)!.y - host.mode.pieces[0].y }
+  built(0)
+  expect(built(-28), 'downhill, it joins').toBe(0)
+  // Level with the first, this one would have the hill coming up through half its paving.
+  expect(built(28), 'uphill, it stands clear').toBeCloseTo(1.4, 1)
+  Object.assign(host.mode, { lift: -1 })
+  expect(built(56), 'the height the player chose').toBeCloseTo(1.8, 1)
 })
 
 describe('ground that has moved since it was built on', () => {

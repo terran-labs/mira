@@ -81,6 +81,12 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .build-body button:di
   .build-body .mb-tools, .build-body .mb-measures { margin-top: 0; }
   .build-body .mb-measures { gap: 4px; }
 }
+/* The narrowest phones: room for the longest name and for the numbers between their buttons. */
+@media (pointer: coarse) and (max-width: 380px) {
+  .build-body .mb-pick { --mb-type: 11px; --mb-pad: 4px; gap: 4px; }
+  .build-body .mb-stepper { grid-template-columns: 34px minmax(0, 1fr) 34px; }
+  .build-body .mb-primary { width: 74px; }
+}
 /* A phone held upright: the card keeps to the top half, and what is being built is in view under it. */
 @media (max-width: 700px) and (orientation: portrait) {
   html:root .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-cards > .wi-card.is-open[data-section="build"] { flex: 0 1 auto; height: auto; max-height: 54dvh; }

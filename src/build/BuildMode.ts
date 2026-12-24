@@ -155,9 +155,11 @@ const KEEP_THEIRS_MS = 2000
 const REACH = 700
 const TURN = Math.PI / 12
 const HISTORY = 60
+/** A finish as it looks built: its walls, its ornament and its lit glass. The glass alone is nearly the same blue in all of them. */
+const finishSwatch = (p: { shell: string; accent: string; glass: string }): string => `linear-gradient(135deg, ${p.shell} 0 46%, ${p.accent} 46% 64%, ${p.glass} 64%)`
 const FINISHES: readonly { id: FinishId | undefined; name: string; swatch: string }[] = [
   { id: undefined, name: 'This world', swatch: 'conic-gradient(#8fd3ff, #ffd28a, #c9a2ff, #8fd3ff)' },
-  ...(Object.keys(ARCH_PALETTES) as FinishId[]).map(id => ({ id, name: ARCH_PALETTES[id].label, swatch: ARCH_PALETTES[id].glass })),
+  ...(Object.keys(ARCH_PALETTES) as FinishId[]).map(id => ({ id, name: ARCH_PALETTES[id].label, swatch: finishSwatch(ARCH_PALETTES[id]) })),
 ]
 
 interface Brush { readonly kind: SculptKind; readonly name: string; readonly blurb: string; readonly icon: string; readonly path?: PathBrushKind }
@@ -170,6 +172,10 @@ const BRUSHES: readonly Brush[] = [
   // Roads and rivers (pathBrushes.ts): `kind` is unused for them.
   ...PATH_BRUSHES.map(b => ({ ...b, kind: SCULPT.smooth })),
 ]
+/** Floors side by side closer in height than this are meant to join, m. */
+const JOIN = 2.5
+/** How far a floor may sink and still have the ground under its paving, m. */
+const SUNK = 0.2
 const LAND = 'Land', PLANTS = 'Plants'
 /** The keys the tools answer to while something is in hand (onKey), beside Escape. */
 const BUILD_KEYS: ReadonlySet<string> = new Set(['KeyR', 'BracketRight', 'BracketLeft', 'Period', 'Comma', 'KeyX', 'KeyG', 'Enter'])
@@ -1073,7 +1079,10 @@ export class BuildMode {
     this.toldHeld = this.held
   }
 
+  /** The piece in hand would stand a step above the floor beside it, because the ground is higher here. */
+  private above = false
   private proposeAt(hit: Hit | null): BuildPiece | null {
+    this.above = false
     if (!hit) return null
     const kind = this.kind
     const base = { id: this.nextId, k: kind.id, r: this.yaw, s: kind.fixedSize ? 1 : this.scale, seed: this.seed, ...(this.finish ? { c: this.finish } : {}) }
@@ -1097,13 +1106,18 @@ export class BuildMode {
     }
     const x = this.snap(hit.x), z = this.snap(hit.z)
     const radius = kind.radius * base.s
-    let y = this.seat(x, z, radius, false)
-    // Level with a neighbouring ground piece when close to its height, so floors meet flush.
+    const set = this.seat(x, z, radius, false) + this.lift
+    // Level with the floor beside it when that is a little higher, so floors meet flush: never down
+    // to it, or the hill would come up through this one. A height the player chose gives way by less than a step.
+    const near = this.lift ? 0.6 : JOIN
+    let y = set
     for (const other of this.now.p) {
-      if (!other.g || pieceKind(other.k)?.form) continue
-      if (Math.hypot(other.x - x, other.z - z) < pieceRadius(other) + radius + 1 && Math.abs(other.y - y) < 2.5) { y = other.y - this.lift; break }
+      if (!other.g || pieceKind(other.k)?.form || Math.abs(other.y - set) >= JOIN) continue
+      if (Math.hypot(wrapDelta(x, other.x, this.size), wrapDelta(z, other.z, this.size)) >= pieceRadius(other) + radius + 1) continue
+      if (other.y < set - SUNK) { this.above = !this.lift; continue }
+      if (other.y - set < near) { y = other.y; this.above = false; break }
     }
-    return { ...base, x, z, y: y + this.lift, g: 1 }
+    return { ...base, x, z, y, g: 1 }
   }
 
   private pieceUnder(hit: Hit | null): BuildPiece | null {
@@ -1795,7 +1809,8 @@ export class BuildMode {
     } else {
       can = !!this.candidate
       text = this.candidate
-        ? touch ? 'Press Place to build it here.' : 'Click to build. Wheel turns it. Right drag looks around.'
+        ? this.above ? 'The ground is higher here, so this will stand above the floor beside it. Level the ground first to join them.'
+          : touch ? 'Press Place to build it here.' : 'Click to build. Wheel turns it. Right drag looks around.'
         : this.awaitingGuest ? 'Someone is just arriving. One moment.'
         : this.parkedUnder ? 'A vehicle is in the way. Build beside it, or wait until it is clear.'
           : touch ? 'Tap the ground, a deck or a roof.' : 'Point at the ground, a deck or a roof.'
