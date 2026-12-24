@@ -4,14 +4,17 @@
  *
  * The bugs these catch: the first player into a world is set down at its pad in the dark, or
  * with dusk minutes away; a second player joining a room moves the sun for the first; a reload
- * or a link that names its hour has that hour replaced.
+ * or a link that names its hour has that hour replaced; a player joining a public world while its
+ * pad is in night starts in the dark, in water or off the road; an invited friend is sent away
+ * from the player who invited them.
  *
  * Nothing here pins an hour. The window comes from the registry: `sun.arrivalHour` and its
  * range, `sun.nightShare` and the day length in effect, so retuning any of them moves the
  * expectation with it.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { params } from '../../shared/params'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { params, worldLavaAltitude } from '../../shared/params'
 import { worldSpaceBases } from '../../shared/previewParams'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { PROTOCOL_VERSION, type ServerMessage, encodeState } from '../../shared/protocol'
@@ -28,6 +31,12 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { materializationPointOf } from '../../src/world/terrain/spawn'
+import { lavaSurfaceAt } from '../../src/world/terrain/lava'
+import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
+import { wrapDistance } from '../../shared/wrap'
+import { linkInvitesTo } from '../../src/core/roomAddress'
+import { inviteAddress } from '../../src/ui/LobbyAddress'
+import { NetClient } from '../../src/net'
 
 let now = 1_800_000_000
 let unbind: () => void = () => {}
@@ -46,13 +55,44 @@ afterEach(() => {
 const daylightSeconds = () => (1 - sunNightShare.value) * effectiveDayLength()
 const alone = { others: 0, keepsHour: false }
 
-/** The pad a fresh drop onto this planet and seed arrives at, and the tile's size. */
-function padOf(planet: string, seed: number): { x: number; size: number } {
+/** The pad a fresh drop onto this planet and seed arrives at, the tile's size and the ground. */
+function padOf(planet: string, seed: number) {
   applyPlanet(planet, seed, { source: 'preset', resetWorld: true })
   // A fresh galaxy drop arrives at the planet's featured landing (src/main.ts, join).
   params.set(worldSpaceBases.def.id, 2, 'preset')
   const data = generateTerrain(seed, currentTerrainSettings())
-  return { x: materializationPointOf(new HeightSampler(data)).x, size: data.size }
+  const sampler = new HeightSampler(data), pad = materializationPointOf(sampler)
+  return { x: pad.x, size: data.size, pad, data, sampler }
+}
+
+/** Joins a room through the real placement code, on this ground, and says where the player was set down. */
+function joinRoomOn(world: ReturnType<typeof padOf>, roomKind: 'public' | 'universe' | 'private', invited = false) {
+  const { pad, data, sampler } = world, sea = worldLavaAltitude.value
+  const teleport = vi.fn()
+  const wet = (x: number, z: number) => lavaSurfaceAt(data.lava, x, z, sea) > sampler.heightAt(x, z)
+  const net = Object.create(NetClient.prototype)
+  Object.assign(net, {
+    id: 2, slot: 0, kind: 'buggy', roomKind, game: { host: 1 }, conn: { state: 'open' }, welcomed: true,
+    arrivalSpawnNeeded: true, pendingPadStack: null, spotNormal: new THREE.Vector3(),
+    players: new Map([[1, { id: 1 }], [2, { id: 2 }]]), remotes: new Map(), bots: null,
+    ctx: {
+      player: { teleport, restHeight: () => 1, body: { setLinvel: vi.fn() } }, game: { time: 1 },
+      terrain: {
+        size: data.size, wrapSize: data.size,
+        heightAt: (x: number, z: number) => sampler.heightAt(x, z),
+        liquidHeightAt: (x: number, z: number) => lavaSurfaceAt(data.lava, x, z, sea),
+        liquidKindAt: (x: number, z: number) => wet(x, z) ? 'water' : null,
+        isInsideCavernAt: (x: number, y: number, z: number) => nearCavern(data, x, z, 0, y),
+        roadPaths: () => data.roads,
+        materializationPoint: () => ({ position: new THREE.Vector3(pad.x, pad.y, pad.z), heading: pad.heading }),
+        spawnPoint: () => ({ position: new THREE.Vector3(pad.x, pad.y, pad.z), heading: pad.heading }),
+      },
+      restoreArrivalPose: () => false, onFreshArrival: () => {}, invitedArrival: () => invited,
+    },
+  })
+  net.placeArrivalAfterWelcome()
+  const at = teleport.mock.calls[0][0] as THREE.Vector3
+  return { at, wet: wet(at.x, at.z), fromPad: wrapDistance(at.x, at.z, pad.x, pad.z, data.size) }
 }
 
 describe('the first player into a world arrives in daylight', () => {
@@ -69,6 +109,26 @@ describe('the first player into a world arrives in daylight', () => {
         const local = localHourAt(currentHour(), pad.x, pad.size)
         expect(isDaylight(local), `${planet.id} seed ${seed}: local hour ${local}`).toBe(true)
         expect(daylightLeft(local, effectiveDayLength())).toBeGreaterThanOrEqual(daylightSeconds() * 0.5 - 1e-6)
+
+        // The same world, occupied, as night passes over its pad.
+        const open = pad.data.roads.some(road => road.kind === 'plain' || road.kind === 'hill')
+        for (const night of [19, 0, 5]) {
+          const hour = night - (localHourAt(0, pad.x, pad.size))
+          params.set(sunTimeOfDay.def.id, ((hour % 24) + 24) % 24, 'preset')
+          const sun = currentHour(), what = `${planet.id} seed ${seed}, pad at ${night}:00`
+          expect(isDaylight(localHourAt(sun, pad.x, pad.size)), what).toBe(false)
+          const joiner = joinRoomOn(pad, 'public')
+          if (open) expect(isDaylight(localHourAt(sun, joiner.at.x, pad.size)), what).toBe(true)
+          expect(joiner.wet, what).toBe(false)
+          // With friends: the invited, and anyone in a room that is not public, start by the pad.
+          expect(joinRoomOn(pad, 'public', true).fromPad, what).toBeLessThan(30)
+          expect(joinRoomOn(pad, 'private').fromPad, what).toBeLessThan(30)
+          expect(joinRoomOn(pad, 'universe').fromPad, what).toBeLessThan(30)
+          expect(currentHour(), what).toBe(sun)
+        }
+        // By day everyone starts at the pad.
+        params.set(sunTimeOfDay.def.id, (((12 - localHourAt(0, pad.x, pad.size)) % 24) + 24) % 24, 'preset')
+        expect(joinRoomOn(pad, 'public').fromPad, `${planet.id} seed ${seed} by day`).toBeLessThan(30)
       }
     })
   }
@@ -104,6 +164,19 @@ describe('an arrival that is not the first, or that names its hour, leaves the s
     expect(setArrivalClock(300, 2048, { others: 1, keepsHour: false })).toBeNull()
     expect(setArrivalClock(300, 2048, { others: 0, keepsHour: true })).toBeNull()
     expect(currentHour()).toBe(before)
+  })
+
+  it('a link counts as an invite only to the room it leads to', () => {
+    const entry = new URL('https://mira.cc/')
+    const link = (room: string) => new URL(inviteAddress(entry, room, 'alpine-1')).searchParams
+    expect(linkInvitesTo(link('friends'), 'friends', 'alpine')).toBe(true)
+    expect(linkInvitesTo(link('friends'), 'public-alpine', 'alpine')).toBe(false)
+    expect(linkInvitesTo(link('public-alpine#2'), 'public-alpine#2', 'alpine')).toBe(true)
+    expect(linkInvitesTo(new URLSearchParams('planet=alpine'), 'public-alpine', 'alpine')).toBe(true)
+    expect(linkInvitesTo(new URLSearchParams('planet=alpine'), 'public-volcanic', 'volcanic')).toBe(false)
+    // The page's own reload, and no link at all.
+    expect(linkInvitesTo(new URLSearchParams('planet=alpine&autoplay=1'), 'public-alpine', 'alpine')).toBe(false)
+    expect(linkInvitesTo(new URLSearchParams(), 'public-alpine', 'alpine')).toBe(false)
   })
 
   class FakePeer implements Peer {

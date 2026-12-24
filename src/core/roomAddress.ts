@@ -40,6 +40,18 @@ export function roomFromQuery(query: URLSearchParams): string {
   return query.get('room')?.trim().slice(0, 64) || DEFAULT_ROOM
 }
 
+/**
+ * True when a link asked the player into this room (#1004). An invite names its room, or for a
+ * public room only its planet (ui/LobbyAddress.ts, inviteAddress), so an ordinary planet link
+ * counts too: nothing in it tells the two apart. `autoplay` marks the page's own reload.
+ */
+export function linkInvitesTo(link: URLSearchParams, room: string, planet: string): boolean {
+  if (link.has('autoplay')) return false
+  const asked = roomFromQuery(link)
+  if (!isDefaultRoom(asked)) return canonicalRoom(asked) === canonicalRoom(room)
+  return link.get('planet')?.trim().toLowerCase() === planet
+}
+
 /** Write `room` into `url`: the public room is written as no parameter. Returns `url`. */
 export function writeRoom(url: URL, room: string): URL {
   if (isDefaultRoom(room)) url.searchParams.delete('room')

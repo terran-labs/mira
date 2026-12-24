@@ -91,7 +91,7 @@ import { botManagement, canModerate, type ModerationReason, type RoomKind } from
 import type { ReportReasonId, ReportResult, ReportStatus } from '../../shared/report'
 import { deviceLabelSync, deviceModel } from '../core/device'
 import { localStore } from '../core/safeStorage'
-import { CLOSE_EJECTED, type BanishChoice, type BotTraits, type BotTraitsPatch } from '../../shared/protocol'
+import { CLOSE_EJECTED, cleanHornHz, type BanishChoice, type BotTraits, type BotTraitsPatch } from '../../shared/protocol'
 import type { BotGearOption } from '../bots/gear'
 import { seededRandom } from '../bots/random'
 import { playWithMe } from '../bots/play/PlayDirector'
@@ -107,8 +107,9 @@ import { ServerClock } from './Clock'
 import { Connection, closePreconnectedSocket, preconnectRoomSocket, serverUrl } from './Connection'
 import { VehicleNameplates as NameTags, type NameplateInfo as TagInfo } from '../ui/nameplates/VehicleNameplates'
 import { terrainOcclusion } from '../ui/nameplates/terrain'
-import { planetDayLength } from '../world/sky/dayCycle'
-import { setArrivalClock } from '../world/sky/arrival'
+import { currentHour, planetDayLength } from '../world/sky/dayCycle'
+import { isDaylight, localHourAt, setArrivalClock } from '../world/sky/arrival'
+import { daySideSeat } from '../world/terrain/daySeat'
 import { currentPlanet } from '../world/planets'
 import { applyRoomWorld, netExtrapolate, netInterpDelay, netMaxDelay, netProxyBlend, netProxyRadius, netSendRate } from './params'
 import { createWorldEntry, reseatPosition, seatAfterRebuild } from '../core/worldEntry'
@@ -133,6 +134,12 @@ import { grappleGroundHeight } from '../gear/bungee/drape'
 
 /** The slice of GameAudio (src/audio) networking uses. */
 export interface NetAudio {
+  /** Set by networking: called when the local horn sounds, with its pitch (#847). */
+  onHornSounded?: (hz: number) => void
+  /** Another player's horn, heard from their vehicle (#847). Optional, like `cue`. */
+  remoteHorn?(position: { x: number; y: number; z: number }, hz: number, voice?: number): void
+  /** The local player's place among the people in the room, which picks their horn's part in a musical convoy (#869). */
+  hornVoice?: () => number
   voiceContext?: AudioContext
   unlock?: GameAudio['unlock']
   attachSpeech?: GameAudio['attachSpeech']
@@ -235,6 +242,8 @@ export interface NetContext {
   onFreshArrival?(): void
   /** This arrival names its own hour (a saved world, a link with a time or a world): the clock is left alone (#1004). */
   keepsArrivalHour?(): boolean
+  /** This arrival followed a link to the room or planet it is entering: seat it with the others (#1004). */
+  invitedArrival?(): boolean
   /** The host changed: the new host's id, the previous host's and why (newer rooms say). Once per change. */
   onHostChange?(id: number, from?: number, reason?: 'left' | 'away' | 'ejected'): void
   /** This player was ejected (or turned away as banished) from this world: the UI takes them to the lobby. */
@@ -387,6 +396,8 @@ export class NetClient implements System {
   private readonly botChargeAim = new Map<number, ChargeAimReporter>()
   /** The room relays charge aims (its welcome says so); an older room is told nothing. */
   private roomChargeAim = false
+  /** The room relays horns (#847). An older room would log ours as a malformed message. */
+  private roomHorn = false
   /** This room agrees animals' trips (welcome `creatures`, shared/creatureEvents.ts). */
   private roomCreatures = false
   /** This room relays shared Portal Gun pairs (`portal`, #37). */
@@ -561,6 +572,12 @@ export class NetClient implements System {
 
   constructor(private readonly ctx: NetContext) {
     const { game, player } = ctx
+    // Our horn, told to a room that relays horns (#847). The audio paces it; we only pass it on.
+    if (ctx.audio) {
+      ctx.audio.onHornSounded = hz => { if (this.connected && this.roomHorn) this.send({ type: 'horn', hz }) }
+      // With the room gone the list of people lingers, and a horn on its own is the plain one.
+      ctx.audio.hornVoice = () => this.connected ? this.hornPlace(this.id) : 0
+    }
     this.kind = cleanKind(announcedKind(ctx.kind)) ?? cleanKind((player as VehicleExtras).kind) ?? 'buggy'
     this.vcfg = cleanVehicleConfig((player as VehicleExtras).config)
     this.lastPlayerTeleportSeq = player.teleportSeq ?? 0
@@ -1020,16 +1037,21 @@ export class NetClient implements System {
     if (this.pendingPadStack) this.finishPadStack()
   }
 
+  /** Other people in the room. Off line there are none, whoever a dropped room's list still names. */
+  private otherPeople(): number {
+    let others = 0
+    if (this.connected) for (const p of this.players.values()) if (p.id !== this.id && !isBotId(p.id)) others++
+    return others
+  }
+
   /**
    * A fresh arrival (never a reload's restored pose) sets the world's clock to mid-morning at the
    * pad when nobody else is here to see the sun move (#1004, sky/arrival.ts). In a room with
    * other people the sun is theirs and stays put. A guest cannot set world settings in any case.
    */
   private arriveByDaylight(padX: number, everyoneArrives = false): void {
-    let others = 0
-    if (!everyoneArrives) for (const p of this.players.values()) if (p.id !== this.id && !isBotId(p.id)) others++
     if (this.connected && !this.isHost) return
-    setArrivalClock(padX, this.ctx.terrain.size, { others, keepsHour: this.ctx.keepsArrivalHour?.() === true })
+    setArrivalClock(padX, this.ctx.terrain.size, { others: everyoneArrives ? 0 : this.otherPeople(), keepsHour: this.ctx.keepsArrivalHour?.() === true })
   }
 
   /**
@@ -1733,6 +1755,7 @@ export class NetClient implements System {
 
   dispose(): void {
     this.pendingPadStack = null
+    if (this.ctx.audio) { this.ctx.audio.onHornSounded = undefined; this.ctx.audio.hornVoice = undefined }
     this.listenerAbort.abort()
     for (const off of this.offHooks.splice(0)) off()
     this.chat.dispose()
@@ -2846,8 +2869,10 @@ export class NetClient implements System {
     this.arrivalSpawnNeeded = false
     if (this.ctx.restoreArrivalPose?.(false)) return
     this.ctx.onFreshArrival?.()
-    const pad = this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0)
-    this.arriveByDaylight(pad.position.x)
+    const invited = this.ctx.invitedArrival?.() === true
+    const landing = this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0)
+    this.arriveByDaylight(landing.position.x)
+    const pad = this.daylightSeat(landing, invited) ?? landing
     const occupants: MaterializationOccupant[] = []
     for (const [id, r] of this.remotes) {
       if (!this.shown(id)) continue
@@ -2876,6 +2901,29 @@ export class NetClient implements System {
         deadline: performance.now() + 250,
       }
     } else this.ctx.audio?.play('materialize', placed)
+  }
+
+  /**
+   * Where a player joining other people in a public world starts while its pad is in night: a
+   * road on the day side (#1004, terrain/daySeat.ts). Null, meaning the pad, by day, for an
+   * invited player, in any room that is not public, and where no road is in daylight. Someone
+   * alone at night chose the hour (keepsArrivalHour), so they start at the pad too.
+   */
+  private daylightSeat(pad: { position: THREE.Vector3 }, invited: boolean): { position: THREE.Vector3; heading: number } | null {
+    const terrain = this.ctx.terrain
+    if (this.roomKind !== 'public' || invited || this.otherPeople() === 0 || !terrain.roadPaths) return null
+    const planetHour = currentHour()
+    if (isDaylight(localHourAt(planetHour, pad.position.x, terrain.size))) return null
+    const seat = daySideSeat({
+      roads: terrain.roadPaths(), pad: pad.position, planetHour, size: terrain.size, wrap: terrain.wrapSize ?? 0,
+      clear: (x, y, z) => {
+        const at = this.probePlayerMaterialization(x, z)
+        // A road well off its ground is a bridge or a tunnel; in water even a hovercraft is off the road.
+        return at !== null && Math.abs(y - at.surfaceY) < 1.5 && terrain.liquidKindAt?.(x, z) == null
+          && terrain.isInsideCavernAt?.(x, y + 1, z) !== true
+      },
+    })
+    return seat && { position: new THREE.Vector3(seat.x, terrain.heightAt(seat.x, seat.z), seat.z), heading: seat.heading }
   }
 
   private finishPadStack(): void {
@@ -2932,6 +2980,19 @@ export class NetClient implements System {
     }
   }
 
+  /**
+   * A player's place among the people here, by who arrived first (#869). Everyone holds the same
+   * list, so everyone hears the same player on the same part of the chord. The first three
+   * people take its three parts and a fourth starts again at the root, so in a bigger room two
+   * people may share a part. Room numbers alone would not do: they only climb, so players 1 and
+   * 4, once 2 and 3 have left, would share one with nobody on the others.
+   */
+  private hornPlace(id: number): number {
+    let place = 0
+    for (const p of this.players.values()) if (!p.bot && p.id < id) place++
+    return place
+  }
+
   private onMessage(msg: ServerMessage): void {
     // Anything the room says may change what the status, scores or tags show.
     this.uiDirty = true
@@ -2971,6 +3032,7 @@ export class NetClient implements System {
         // Bot-on-bot rams are reported only to a room that says it understands them.
         this.botRams.enabled = msg.botRams === true
         this.roomChargeAim = msg.chargeAim === true
+        this.roomHorn = msg.horn === true
         this.roomCreatures = Array.isArray(msg.creatures)
         resetCreatureEvents((msg.creatures ?? []).flatMap(raw => decodeCreatureEvent(raw) ?? []))
         this.roomCanReport = msg.canReport === true
@@ -3107,6 +3169,14 @@ export class NetClient implements System {
         // Our own bots' charges are drawn by their own gear here.
         if (msg.from !== this.id && this.players.has(msg.from) && !this.botGear.has(msg.from)) this.remoteCharges.apply(msg.from, msg.c)
         break
+      case 'horn': {
+        // Heard from where their vehicle is drawn here. One we cannot see is one we cannot hear,
+        // and a player we muted is muted here too.
+        const at = msg.from !== this.id && !this.chat.muted.has(msg.from) ? this.remotes.get(msg.from)?.vehicle.object.position : undefined
+        const hz = cleanHornHz(msg.hz)
+        if (at && hz !== null) { try { this.ctx.audio?.remoteHorn?.(at, hz, this.hornPlace(msg.from)) } catch { /* audio without a horn */ } }
+        break
+      }
       case 'cord':
         if (this.players.has(msg.from)) (this.botGear.get(msg.from)?.bungee ?? this.bungee).applyRemote(msg.from, msg.cord, this.clock.now() - msg.t)
         break

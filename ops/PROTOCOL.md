@@ -13,7 +13,7 @@ The coordinator is an unblocked factory floor foreman, never a solo investigator
   2. Record owner feedback on an existing or new GitHub issue (`(AI Generated)`) so nothing is lost.
   3. Immediately delegate code edits, deep investigations, repros, benchmarks, builds, tests, browser captures, and long release watches to parallel workers via `create_agent` / `send_agent_prompt` with `notifyOnFinish: true`.
   4. Return to `idle` immediately with **zero active `schedule()` timers** and **zero blocking or polling background shells** so queued owner messages drain at once in Vorteo.
-- **Mode 2, Queue caught up (Orchestrator & Factory Manager):** once the incoming owner queue is empty, sweep unshipped branches (`node tools/unshipped-report.mjs`), review worker diffs and frames, accept verified tips, orchestrate beta and production releases, supervise parallel builders and reviewers across the 3 heavy slots (`Fable` for visual/organic craft and shaders, `Astra` for systems, physics, architecture, and UI), and pull high-value backlog continuously. Keep delegating all heavy execution, browser captures, and multi-file edits to workers so the foreman never blocks.
+- **Mode 2, Queue caught up (Orchestrator & Factory Manager):** once the incoming owner queue is empty, sweep unshipped branches (`node tools/unshipped-report.mjs`), review worker diffs and frames, accept verified tips, orchestrate beta and production releases, supervise parallel builders and reviewers across the 3 heavy slots (helpers default to the Claude profiles, `Fable` for look and craft and `Opus` for systems and checks; any thread may delegate to `Astra` for 3D modeling or other work Astra is really good at, the owner, 24 December 2026, `ops/DECISIONS.md`), and pull high-value backlog continuously. Keep delegating all heavy execution, browser captures, and multi-file edits to workers so the foreman never blocks.
   - **Same-Turn Blocker and Follow-Up Rule:** never leave a discovered tool blocker, promotion gate failure, or review follow-up solely in chat or journal prose; either immediately dispatch an idle worker or file a `factory:ready` GitHub issue in the same turn.
 - **Hard prohibition:** never run `vitest`, `tsc`, Vite builds, Playwright captures, multi-file edits, `schedule()` timers, or sleep-loop watchers inside the coordinator thread.
 - **Use global Question Cards (`update_questions`) for decisions.** Surface architectural proposals, design choices, and owner confirmations via Open Question cards so they remain answerable across clients. `update_questions` overrides any provider-native tool instruction to ask yes/no or quick confirmations in plain text; never end a turn asking the owner a question without filing a global Question Card.
@@ -79,6 +79,44 @@ The release Mac has 12 cores (8 performance, 4 efficiency) and 3 heavy slots. Ov
   - A Vitest run that names no test files, and `npm test`, take a heavy slot. Name the files to use a fast one.
   - From a release's deploy to the end of its live checks no other heavy job starts. Typechecks and named unit tests keep going.
   - Report counts from actual result lines, never totals.
+
+### Three machines, routed by queue
+
+Set down on 24 December 2026 from one night's lessons, at the owner's direction: "I want to ensure that our hard-earned learnings accumulate instead of slowly evaporating over time."
+
+| Machine | Cores | How work gets on it | What it is for |
+|---|---|---|---|
+| Release Mac | 12 | Trunk `tools/heavy.sh`: three heavy slots, two fast slots, and the release hold | Releases, and whatever must run beside the repository checkout |
+| Nexus | 32 | `python3 ~/mira-runner/nexus-queue.py` (commands below) | Suites, typechecks, named tests, captures, films and frame cost runs |
+| M5 | 18 | No queue. Start one job directly, after reading its load | Overflow for suites, typechecks and builds, and the single managed preview |
+
+On Nexus we work in our home directory only: no sudo, no credentials on the machine, and never a signal to another user's process. Other people use it, so its load is not ours to manage.
+
+The M5 carries load from outside this project. A load rule there only binds the lanes that obey it, so nobody can clear it by asking. Read its load once before starting a job, never poll it, and when it is busy move the job to another machine.
+
+1. **No clock-based quiet windows on any machine.** A cost run takes a machine alone only for its own duration, when its turn comes, and its result records the load so that a disturbed run is reported as unmeasured. The reason: on 24 December 2026 Nexus, 32 cores at a load of 17, held 17 ordinary jobs worth about 18 minutes of work from 2:00 AM under a window that ran to 6:00 AM, while builders waited. The window had been set at 8:55 PM the evening before, when the feature was installed. The owner: "Who set that quiet time? Why was there a quiet time? Why would there ever be a quiet time?" The queue's `quiet <HH:MM> <HH:MM>` command is gone. A cost run now keeps its place in the queue's order and takes its turn only while the one-minute load is at or below the core count: then the worker starts nothing else, lets running jobs finish, runs it alone and goes on. Above the core count it stands aside, the line moves on, and it is tried again when a later job ends; after an hour it ends as `UNMEASURED`. The reason, the same morning: a cost run held a line of 29 jobs for 12 minutes and measured at a load of 59, a result nobody could use.
+2. **Builders queue their own jobs and let the job's exit wake them.** Nobody waits for the coordinator to name a slot. Every job carries a time limit on every wait, and starts and stops its own server and browser by the process id it recorded.
+3. **On Nexus, `add`, never the scripts.** Every job goes in with `nexus-queue.py add`. `nexus-suite.sh`, `nexus-run.sh`, `nexus-capture.sh`, `nexus-cost.sh`, `nexus-build.sh` and `heavy.py` refuse a call the queue did not start and print the `add` line to use; a build inside a queued capture or run still works. The reason: on 24 December 2026 a job started by hand held a lane slot the queue had not counted, and a cost run waited ten minutes for it with the line held behind, then measured at a load of 68 and was thrown away. A cost run also treats any live job in a lane slot that the queue did not start as a job ahead of it.
+4. **A typecheck or a unit test is not a measurement and may run on a loaded machine. A frame cost or a timing may not.** Report it as unmeasured when the one-minute load is above the machine's core count. The reason, from 11 December 2026: one build's frame cost measured 30 ms on one run and 312 ms on the next on a loaded Mac. A suite's wall time moves the same way: the same audit suite took 210 seconds on Nexus and 378 seconds on the M5 at a load of 45 to 60, so a time from a loaded machine is not compared with one from a quiet machine.
+5. **Threads do not inherit execution nodes from the thread that created them.** A lead that has the node runs the checks for its workers, and says so in the assignment.
+6. **During a release, browser captures wait for it.** A capture running beside the staging smoke yields when the release operator asks.
+7. **Read a machine's load and queue before restricting or recommending it.** A rule from an earlier hour is not evidence. On 24 December 2026 Nexus read a load of 24 at 2:41 AM and 82 at 2:51 AM.
+
+**The Nexus queue.** `~/mira-runner/README.md` on Nexus carries the same list.
+
+| Command | What it does |
+|---|---|
+| `nexus-fetch.sh <bundle>` | Brings a commit onto Nexus. A job names a commit that is already there |
+| `add suite <commit>` | Typecheck, the full Vitest suite and the tool tests |
+| `add run <commit> <name> [--limit S] -- '<command>'` | One command that opens no browser, such as a typecheck or named tests |
+| `add capture <commit> <name> [options] -- '<command>'` | A browser capture. One that names cinema or a clip counts as a film |
+| `add cost <commit A> <commit B> [name]` | Frame cost of B against A. It takes its turn when the load is at or below the core count, then runs alone; above it, it stands aside |
+| `list` | Every job in the order it will start, its state and its last line |
+| `wait <id>` | Returns when that job is done, with its last lines |
+| `drop <id>` | Withdraws a job that has not started |
+| `first <id>`, `next <id>`, `urgent`, `accept` | Ordering, kept by the coordinator |
+
+A job's result is `~/mira-queue/results/<id>.txt`. A cost run's result ends with a line such as `NEXUS COST LOAD before=12.0 after=14.5 cores=32: measured`, or says `UNMEASURED` when either load was above the core count.
 
 ## 5. Integration, merging, acceptance, and channels
 

@@ -67,7 +67,7 @@ import { voiceSwitches } from './voice/switches'
 import { HostBanter } from './bots/banter/HostBanter'
 import { ParamPanel } from './ui/ParamPanel'
 import { LobbyAddress } from './ui/LobbyAddress'
-import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from './core/roomAddress'
+import { DEFAULT_ROOM, isDefaultRoom, linkInvitesTo, roomFromQuery } from './core/roomAddress'
 import { botIdentity, generateName } from './ui/data/names'
 import { attachGameShell, createLobby } from './ui/Shell'
 import { readVehicleChoice, tintFor } from './ui/VehicleChoice'
@@ -356,6 +356,7 @@ async function main(): Promise<void> {
     slot = new PlayerSlot(player)
     // The murk focus keeps the watched vehicle's glass and effects sharp (PostChain.focusSubject).
     post.focusSubject = () => slot.current.object
+    shell.hornVehicle = () => slot.current
     // The sea is not drawn inside the cockpit of whichever vehicle is being driven (vehicleCutout.ts).
     // Skip per-pixel SDF evaluation across the ocean whenever the vehicle is more than 5 m from any water surface.
     setCutoutSubject(() => slot.current, (x, y, z) => {
@@ -647,6 +648,8 @@ async function main(): Promise<void> {
   let sessionResume: ResumeSession | undefined
   /** The page's first fresh arrival has been placed: its link's hour no longer applies (#1004). */
   let linkHourSpent = false
+  /** What the page's link invited the player to, until their first arrival (#1004). */
+  let invitation: URLSearchParams | null = saved ? null : new URLSearchParams(query)
   const join = (entry?: { timeOfDay?: number; automatic?: boolean }) => {
     // Launch analytics: how this page ran, measured from the first entry into a world.
     if (!perfFrom) { perfFrom = { at: performance.now(), level: levelNumber(qualityLevel.value) }; installPerfReporting(() => perfFacts(game, perfFrom!.level, (performance.now() - perfFrom!.at) / 1000), () => (performance.now() - perfFrom!.at) / 1000) }
@@ -783,6 +786,12 @@ async function main(): Promise<void> {
       // #1004: a saved world keeps its hour on every entry; a link that names a time or a world
       // (and the capture rigs' ?autoplay) keeps it for the page's first arrival only, since a
       // planet picked later in the galaxy is a fresh arrival like any other.
+      // Another planet picked in the galaxy first, and every later arrival, is the player's own choice.
+      invitedArrival: () => {
+        const link = invitation
+        invitation = null
+        return link !== null && linkInvitesTo(link, joinedRoom ?? '', currentPlanet().id)
+      },
       keepsArrivalHour: () => {
         const linked = !linkHourSpent && (query.has('world') || query.has('time') || query.has('autoplay'))
         linkHourSpent = true

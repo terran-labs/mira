@@ -127,6 +127,7 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | `fauna.detail` | 0 | 0 | 0 | 1 | 1 | 1 |
 | `water.mireNightGlow` | 0 | 0 | default | default | default | default |
 | `water.rippleSize` | 64 | 64 | 96 | 128 | 128 | 256 |
+| `water.riverStones` | 1 | 2 | default | default | default | default |
 | `sky.limbShafts` | 0 | 0 | 0 | default | default | default |
 | `post.clouds` | 0 | 0 | 0 | default | default | default |
 | `weather.cloudShadows` | 0 | 0 | 0 | default | default | default |
@@ -154,7 +155,7 @@ Resonant orbits (`lobby.resonantOrbits`, issue #421, 8 December 2026; Trojan sph
 
 Orbital stars (issue #437, 8 December 2026) use the sky dome's existing draw. The shader generates the star colours, the Milky Way and its dust rift without reading a texture. Bright daytime ground skips the starfield. On dark sky pixels, only directions near the galactic plane need the detailed band noise, and only clear views in the band need the finest stars. Bright stars have a narrow halo drawn on the dome; the post bloom pass excludes open sky by depth. Set `sky.orbitalStars` to zero to select the shipped starfield.
 
-The organic Milky Way (`sky.milkyWayLook`, beta preview, issue #510, 9 December 2026; `organicBand` in `src/world/sky/galacticSky.ts`) adds no draw, pass, texture or render target, and its settings are uniforms: switching it or dragging a slider builds nothing, because both bands are in the one sky shader behind a uniform branch. Where the band is drawn (within 30 degrees of the galactic plane, on sky pixels that already run the band) it takes 10 lattice noise lookups in place of the shipped band's 3, plus a few exponentials and smoothsteps. Its frame cost has not been measured. The airless shadow floor (`light.airlessFloor`, same issue) is a few multiplies on the CPU each frame into the hemisphere light's existing colours: no shader change.
+The organic Milky Way (`sky.milkyWayLook`, on by default, issue #510, 9 December 2026; `organicBand` in `src/world/sky/galacticSky.ts`) adds no draw, pass, texture or render target, and its settings are uniforms: switching it or dragging a slider builds nothing, because both bands are in the one sky shader behind a uniform branch. Where the band is drawn (within 30 degrees of the galactic plane, on sky pixels that already run the band) it takes 10 lattice noise lookups in place of the shipped band's 3, plus a few exponentials and smoothsteps. Its frame cost has not been measured. The airless shadow floor (`light.airlessFloor`, same issue) is a few multiplies on the CPU each frame into the hemisphere light's existing colours: no shader change.
 
 The sky material opts out of screen-space ambient occlusion. Otherwise Three r187 binds the occlusion map as a fifth texture in the colour-and-velocity pass, even though sky radiance never uses it. Both the AO and global illumination paths must compile the dome with its four sky maps. Surface materials still use occlusion (`tests/sky/sky-lighting-context.test.ts`).
 
@@ -172,6 +173,8 @@ Underwater focus is enabled from High upward. Both blur passes sleep on dry fram
 
 Sea, river and still water keep distinct material builder cache keys so each surface gets its own mode and wave bindings (#638, 11 December 2026). The correction adds no draw pass. The matched WebGPU check on the release Mac reported one water shader module and pipeline before and after. Reference phone cost was not measured.
 
+River beds (`src/world/water/riverBed.ts`, `#816`, 23 December 2026) lay stones over the ground within 52 m of the camera wherever a river runs. Computers and phones at Cinematic and Ultra work each stone out for each pixel, in the sizes `water.riverStones` allows. Phones up to High read one 512 x 512 texture of all three sizes instead, drawn in code when the ground material is built. On a Pixel 11 Pro at Medium (Chrome 158, WebGPU, canvas 369 x 717, thermal status 1, GPU medians of three 4 s readings, 23 December 2026) a frame at the owner's bend took 18.28 ms and one close to the bank 16.45 ms, against 17.83 and 15.93 for v26.12.2313 in the same session. Working the stones out for each pixel cost that phone 1.7 to 1.9 ms. Desktop frame cost is unmeasured.
+
 The mobile water tier uses a lighter surface path for open sea, rivers and still inland water (#445 and #151, 13 December 2026). The mobile underwater path retains capillary ripples. Underwater vegetation and reefs cull by view and distance on mobile (#445, 13 December 2026).
 
 The wide underwater focus (`post.underwaterFocusWidth`, issue #501, 9 December 2026, `src/fx/post/underwaterFocusWidth.ts`) changes only the reduced picture's first pass away from a waterline: four colour and four depth reads a reduced texel in place of one and one at half resolution (Cinematic, Ultra), the same four and four at quarter resolution (High). Texture reads a screen pixel, counted from the shaders: 5 previously and 6.5 wide at half resolution, 3.1 either way at quarter resolution. This width is a uniform, so changing it builds nothing. The closer ramp (`post.underwaterFocusNear` 9 m and `post.underwaterFocusFar` 32 m, graduated from 14 m and 60 m) softens more of the frame, so the composite's one blurred read is taken on more pixels; it was already counted. The force-field canopy, nozzle glows, wings, tank field, zorb shells, thruster plumes, headlight beams and lamp glare now fade with the water between them and the camera (`src/world/water/glowSight.ts`): above water a fragment pays one uniform compare, under water one exponential and an inverse square root. The focus's guard round the watched vehicle is sized from the vehicle's mesh bounds (`src/fx/post/focusGuard.ts`, never smaller than the 3.6 m it replaced): a walk of the vehicle's visible meshes on the CPU twice a second while the focus is on, nothing on the GPU. Not measured on the reference phone or an idle desktop.
@@ -188,7 +191,7 @@ The land shadow glides between sweeps (issue #416, 7 December 2026; `src/world/w
 
 Blue sunsets (`sky.blueSunset`, a world setting, issue #449, 8 December 2026) add no texture, sampler, uniform or shader code: the setting changes the two tints the sky already takes as uniforms (`glowTint`, the twilight tint), worked out on the CPU when the sky's settings change.
 
-The Martian sky (`sky.marsRealism`, issue #486 Phase 2, 9 December 2026; graduated to default 9 December 2026; `src/world/sky/marsSky.ts`) adds no draw, pass, render target, texture or sampler, and its settings are uniforms, so switching it or dragging its sliders builds no shader. In the sky's march one uniform branch adds two phase lobes for the dust in place of the shipped one (two inverse square roots and a few multiplies a sky pixel, outside the step loop) and a per-channel scale on the dust's extinction. The horizon haze band gains one smoothstep a hazed sky pixel. The ice wisps are in the sky's own shader behind a uniform amount that is 0 by default (`sky.marsCirrus`, 9 December 2026), on every other world and at Minimal and Low (`sky.marsWispsDrawn`, a `PRESET_TABLE` row): when raised on Mars, a sky pixel above the horizon away from the sun pays one noise lookup for the patch mask and, inside a patch, five more for the curl, the length and the fibres, an arc cosine, an exponential and an inverse square root. That is in place of the sky's flat cloud layer, which Mars does not draw with the preview on (its four octaves would have run wherever the coverage setting was raised). The disc's size is two uniforms in the existing disc term, and its sunset dimming one more multiply there. The wisps' debug view (`sky.marsWispsDebug`, `#493`) is two uniform branches in the wisps' block; on Mars the sun's look draws no air corona, lobe or fans (two existing strengths at 0) and the day stars' fade is a CPU number in existing uniforms. The land's aerial haze takes the dust's colour on the CPU, once a frame. None of it has been measured for frame cost on the reference phone or on desktop.
+The Martian sky (`sky.marsRealism`, issue #486 Phase 2, 9 December 2026; graduated to default 9 December 2026; `src/world/sky/marsSky.ts`) adds no draw, pass, render target, texture or sampler, and its settings are uniforms, so switching it or dragging its sliders builds no shader. In the sky's march one uniform branch adds two phase lobes for the dust in place of the shipped one (two inverse square roots and a few multiplies a sky pixel, outside the step loop) and a per-channel scale on the dust's extinction. The horizon haze band gains one smoothstep a hazed sky pixel. The ice wisps are in the sky's own shader behind a uniform amount (`sky.marsCirrus`, 0.5 by default since 20 December 2026, #493) that is 0 on every other world and at Minimal and Low (`sky.marsWispsDrawn`, a `PRESET_TABLE` row): when raised on Mars, a sky pixel above the horizon away from the sun pays one noise lookup for the patch mask and, inside a patch, five more for the curl, the length and the fibres, an arc cosine, an exponential and an inverse square root. That is in place of the sky's flat cloud layer, which Mars does not draw with the preview on (its four octaves would have run wherever the coverage setting was raised). The disc's size is two uniforms in the existing disc term, and its sunset dimming one more multiply there. The wisps' debug view (`sky.marsWispsDebug`, `#493`) is two uniform branches in the wisps' block; on Mars the sun's look draws no air corona, lobe or fans (two existing strengths at 0) and the day stars' fade is a CPU number in existing uniforms. The land's aerial haze takes the dust's colour on the CPU, once a frame. None of it has been measured for frame cost on the reference phone or on desktop.
 
 Aerial perspective from the planet's own air (`weather.aerialScattering`, issue #427, 8 December 2026; graduated to default 9 December 2026; `src/world/sky/aerialPerspective.ts`) runs at every level, inside the scene fog that every fogged surface already takes, so the land, the water, plants, rocks, vehicles and the Minimal picture all have it from the one place. It reads no texture and adds no pass, no render target and no buffer: two points along the curved sight line, two scalar exponentials for the air's density there, three per-channel exponentials and one inverse square root, with the sun's own air column read once a frame on the CPU from the sky's table. While it is on the shipped thin aerial layer (`weather.aerial`) and its sun glow stand down, so no surface is hazed twice; with it off the fog's sums are the shipped ones. The branch is by a uniform: switching the setting builds no shader. In Chrome on the M2 Max (built bundle, 8 December 2026) 50 off and on pairs across nine planets, WebGPU and WebGL 2, desktop and phone size and `?post=off`, built 0 shader modules, pipelines or programs between the two frames of a pair, with 0 page errors and 0 GL errors over 100 frames. At Ultra on Volcanic the most any one shader binds is what `main` binds, counted the same way on both builds: 17 textures and 16 samplers in one WebGPU bind group layout, 17 sampler uniforms in one WebGL 2 program (both shader stages together). It ships 2,235 bytes more JavaScript after gzip than `main` at `d300a5297` (index 1,669, the planet map worker 480, the terrain worker 83; `npm run build` of both, 8 December 2026). Its frame cost has not been measured: the shared M2 Max stood at a load of 27 to 31 all night, which is not evidence, and no phone was on the rig. `src/world/weather/fog.ts` is in the planet map worker's bundle, so a new import there is paid twice: the first build of this change imported the terminator's nodes into it and the worker grew by 38,501 bytes; passing the node in from `Environment.ts` removed that.
 
@@ -230,7 +233,7 @@ Lava banks (`lava.bankStyle`, issue #401, 6 December 2026; graduated to default 
 
 Its frame cost has not been measured on the reference phone or on an idle desktop.
 
-Alpine lake ground cover (#762, 19 December 2026; `src/world/terrain/groundcover.ts`, `src/world/terrain/sierraUndergrowth.ts`). On the glacial Alpine lake world only, the cover adds a short sward near the camera, bank sward, waterline fern and sedge drifts, ferns, shrubs and cushions, litter, and above the meadow heath and sedge turf, cushions, dwarf willow and stones by height zone. It adds no texture and no pass. All of it is instanced in the existing cover draws, and every world's cover fits one merged draw (`MAX_COVER_ROWS`, held by `tests/world/sierra-undergrowth.test.ts`; the lake world uses all 32 shapes). Three rows of the preset table place it by level: `cover.undergrowth` (none at Minimal and Low; phone Medium 0.42), `cover.tundra` (the high turf, cushions and willow; phone Medium 0.4) and `cover.lakeThin` (where cover starts to thin with distance; 0.5 of reach elsewhere). Drawn cover instances on seed 373048 at phone Medium (`gfx=2`, 19 December 2026, headless Chrome on the Apple M2 Max, `cover.stats()`): 1,087 at the launch pad, 667 at a bank pose and 1,337 at a tree-limit pose with `cover.tundra` at 0.6, and 982 there at 0.4 (after the integration merge, `eaf8e9469`). With phone Medium's undergrowth at 0.42 and its waterline drifts kept to the first 1.3 m above the water (19 December 2026, settled): 1,076 at the launch pad, 657 at the bank pose and 883 at the tree-limit pose. On a Pixel 11 Pro at phone Medium, turning all ground cover off (`cover.density` 0) saved 1.90 ms a frame (14.22 to 12.32 ms, the Alpine lead, 19 December 2026). The cost of this cover alone has not been measured on the reference phone.
+Alpine lake ground cover (#762, 19 December 2026; `src/world/terrain/groundcover.ts`, `src/world/terrain/elevationUndergrowth.ts`). On the glacial Alpine lake world only, the cover adds a short sward near the camera, bank sward, waterline fern and sedge drifts, ferns, shrubs and cushions, litter, and above the meadow heath and sedge turf, cushions, dwarf willow and stones by height zone. It adds no texture and no pass. All of it is instanced in the existing cover draws, and every world's cover fits one merged draw (`MAX_COVER_ROWS`, held by `tests/world/sierra-undergrowth.test.ts`; the lake world uses all 32 shapes). Three rows of the preset table place it by level: `cover.undergrowth` (none at Minimal and Low; phone Medium 0.42), `cover.tundra` (the high turf, cushions and willow; phone Medium 0.4) and `cover.lakeThin` (where cover starts to thin with distance; 0.5 of reach elsewhere). Drawn cover instances on seed 373048 at phone Medium (`gfx=2`, 19 December 2026, headless Chrome on the Apple M2 Max, `cover.stats()`): 1,087 at the launch pad, 667 at a bank pose and 1,337 at a tree-limit pose with `cover.tundra` at 0.6, and 982 there at 0.4 (after the integration merge, `eaf8e9469`). With phone Medium's undergrowth at 0.42 and its waterline drifts kept to the first 1.3 m above the water (19 December 2026, settled): 1,076 at the launch pad, 657 at the bank pose and 883 at the tree-limit pose. On a Pixel 11 Pro at phone Medium, turning all ground cover off (`cover.density` 0) saved 1.90 ms a frame (14.22 to 12.32 ms, the Alpine lead, 19 December 2026). The cost of this cover alone has not been measured on the reference phone. Those counts are unreliable, too high as well as too low: two layers shared one fern shape and one count, so the bank's ferns were often missing and were read with the waterline's number (#1007, fixed 24 December 2026). Counted again on that day at phone Medium (`webgl=1`, a phone page in headless Chrome on the Apple M2 Max, settled): 1,644 at the launch pad of seed 373048, 132 of them the bank's ferns and shrubs, and 1,108 at a lakeside view of seed 894493 (eye -181, 25.5, -730). The bank and tree-limit poses above were not recorded, so they were not counted again. The 1,644 cannot be compared with the 1,076: the count itself changed on 19 December (`183acca82`, taken from where the camera is), and the Alpine land and its undergrowth were reshaped after it. At High, that lakeside view on a phone page draws 268 undergrowth plants where it drew 128; on the WebGL 2 path, which never drew the bank's ferns, a view into the wood on the same seed draws 466 where it drew 215. A 200 frame desktop drive over the meadow at High (seed 349433) averaged 1,230,618 triangles a frame against 1,229,007 on v26.12.2313. No frame time was measured for it.
 
 Alpine lake shore granite (issue #762, 18 December 2026; reshaped as weathered granite by #821, 23 December 2026; `src/world/terrain/ShoreBoulders.ts`, planted by `shoreBoulderLayout.ts`, shapes from `graniteBoulders/weathered.ts`) is on the glacial basin only. Boulders, stones in the shallows and cobble aprons share the glacial erratics' lit material, instanced in blocks of 96 m: a boulder draws 500 triangles near, 180 at mid range and 80 beyond it to the rock draw distance; a cobble draws 80 near, 20 out to 90 m and nothing beyond. Both reaches scale with a stone's size: a boulder 2.5 m in radius or more takes the full `terrain.sierraShoreNear` (60 m at High and above, 0 at phone Minimal, 20 m at phone Medium) and mid reach of 50 m plus 1.5 times it, a smaller one a share of them in proportion to its radius, never under 35 percent; a cobble's near reach of 28 m scales the same way against 0.45 m. Solid boulders, which carry colliders, draw their near level within at least 12 m whatever the setting, so a player touching one sees the surface they collide with. Only near boulders cast a shadow. Which stones draw is an instance count (`terrain.sierraShoreStones`, a PRESET_TABLE row) over stones sorted by rank, so a stone a level leaves out costs nothing and a level change builds nothing; solid boulders and each islet's heart stone draw at every level. Budgets set by the lane on 19 December 2026, at the worst of four lake cameras (the opening view, two bank points and an islet) on the seeded basin: phone Minimal 12k, phone Medium 30k, phone High 45k, desktop High 70k, desktop Ultra 100k triangles of shore stone. Counted offline on seeds 894493 and 373048 (23 December 2026, revision 2, the four-camera rig, before and after #821): phone Minimal 3.4k before, 4.8k after; phone Medium 4.3k, 5.8k; phone High 4.8k, 7.2k; desktop High and Ultra 5.9k, 11.4k. The Alpine talus fans (`graniteBoulders/talus.ts`, drawn by `TerrainOutcroppings.ts`) use the same shapes, with stones whose core lies inside a cliff removed after planting (#821); at the worst camera standing in a fan they count 16.0k before and 20.7k after at phone Minimal, 19.9k and 27.2k at phone Medium, 23.9k and 33.0k at phone High and 28.6k and 44.2k at desktop High, most of the rise being solid blocks held at their near level within 12 m. Draws are unchanged: a block draws up to one mesh per boulder form and level present. Its frame cost has not been measured.
 
@@ -461,7 +464,7 @@ pass (issues #398 and #399, 6 December 2026).
 
 ## 6. Shaders, materials and assets
 
-The `vehicle.wetBounce` preview uses per-vehicle values on shared materials. Water contact supplies the wet line, and the local terrain palette supplies the reflected ground colour. Neither needs a texture lookup in the vehicle shader. Dry vehicles skip the wetness calculations. Ground bounce can still colour a dry underbody close to the ground. The frame-time delta has not been measured (issue #443, 8 December 2026).
+The `vehicle.wetBounce` setting, on by default, uses per-vehicle values on shared materials. Water contact supplies the wet line, and the local terrain palette supplies the reflected ground colour. Neither needs a texture lookup in the vehicle shader. Dry vehicles skip the wetness calculations. Ground bounce can still colour a dry underbody close to the ground. The frame-time delta has not been measured (issue #443, 8 December 2026).
 
 Showroom shaders have a budget of 15 user-defined fragment input locations across all four shading tiers. Double-sided materials also use `front_facing`, which counts toward the WebGPU limit of 16 on the tested device. An extra varying on the Buggy's stators exceeded that limit at tiers 2 and 3 during the stock desktop probe (8 December 2026, #443).
 
@@ -506,13 +509,32 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   screen through its flight to the selected planet. Keep the game canvas hidden and its
   loop throttled during that flight. Apply the destination world, join its room and warm its
   graphics once the cloud covers the view. Keep that cover through preparation.
-- **Vehicle geometry is generated in ordinary play and in the laboratory.** Cyber and Omega generate
-  their stock and optional configurations (#610, #611, #616, #617). Laboratory Tracks selection
-  generates the shared mechanical pod on demand (#621). The authored GLBs are archived in
-  `tools/models/`. The runtime asset gate rejects model requests, and
-  `tests/vehicles2/retired-kinds.test.ts` checks the published source tree for model files.
-  With `vehicles.newTrucks` enabled, guests can select Cyber and Omega and see them in shared rooms,
-  and selecting Rey requires authenticated creator access.
+- **Vehicle geometry is generated in ordinary play and in the laboratory, except Omega's sculpted
+  body.** Cyber generates its stock and optional configurations (#610, #611, #616, #617). Omega loads
+  its body and cabin from model files and generates its running gear and distant shapes (#783).
+  Laboratory Tracks selection generates the shared mechanical pod on demand (#621). Earlier authored
+  GLBs are archived in `tools/models/`. The runtime asset gate accepts only the model files listed
+  next, and `tests/vehicles2/retired-kinds.test.ts` keeps model files out of `public/`.
+- **Model files: Omega's five, and no others (owner, 24 December 2026, "Keep Omega, tighten the
+  rule", #1025).** The build carries five GLB files, 476.1 KiB in all. None is in the startup files.
+  A new one needs the owner's approval naming it. The game requests the shared Omega file and one body
+  when it builds an Omega (`src/vehicles/omega/stockBase.ts`). Entry preparation covers the standard
+  body. The Behemoth and Leviathan bodies are fetched and mounted the first time one appears in play,
+  outside that preparation, and what the mount costs is unmeasured (#1025).
+
+  | File, before its content hash | Size | Source |
+  |---|---:|---|
+  | `assets/vehicles/omega-base.glb` | 126.9 KiB | #783 |
+  | `assets/vehicles/omega-standard.glb` | 88.7 KiB | #783 |
+  | `assets/vehicles/omega-leviathan.glb` | 87.2 KiB | #783 |
+  | `assets/vehicles/omega-behemoth.glb` | 86.9 KiB | #783 |
+  | `assets/vehicles/omega-tracks.glb` | 86.3 KiB | #783 |
+
+  The owner approved them on 19 December 2026 (#783). Alpine cliffs are generated (#807). Their unused
+  model kit, four GLBs and a texture, 617,811 bytes, no longer ships (#957).
+
+  With `vehicles.newTrucks` enabled, guests can select Cyber and Omega and see them in shared rooms.
+  Rey is not open to every player yet.
 - **Everything adjustable is on the parameter registry** (`shared/params.ts`). Owner's
   decision (`AGENTS.md`, how the owner wants things built).
 - **PowerVR Tensor G5 mobile shader and culling rules (13 December 2026, `#445`, `#151`):**
@@ -576,8 +598,9 @@ bundle and a bitmap is a separate request and megabytes on a phone. What the bui
   and `vendor` groups, `maxSize` 480,000 bytes), so the loading bar counts files as they
   finish; the game's own code stays one file because its circular imports ran in the wrong
   order when split.
-- **No binary assets in ordinary play** (section 6). The About images load only after a
-  deliberate About entry.
+- **Few binary assets in ordinary play.** Today's exceptions are Omega's five model files in
+  section 6 and two Alpine texture packs (#762), 1.26 MiB for desktops and 477 KiB for phones. The
+  About images load only after a deliberate About entry.
 
 No byte or first-frame budget is set beyond these. `tools/startup-profile.mjs` measures where
 the time to the first frame goes (cold runs, empty cache, optional CPU and network throttling):
@@ -658,13 +681,28 @@ Enforced today, so a change need not re-prove it:
   regardless).
 - `tools/living-docs.mjs check`, in `tools/release.sh`: the tables in section 3 match the code.
 - `tools/build-size-check.mjs`, in `tools/release.sh` and `npm run test:tools` (settled owner
-  rule, 8 December 2026, `#476`): enforces zero video/gif binaries in deployed `dist/`, total
-  deployed `dist/` (excluding `.map` and `v/`) `<= 23.5 MiB` raw and `<= 10.5 MiB` gzip
-  (raised from 21.0 and 8.2 on 20 December 2026 for the terrain texture packs and their
-  decoder, `f05390542`, #762),
-  zero GLBs in the game and laboratory (#622), `<= 320 KiB` for the generated share card, and `<= 250 KiB` for any
-  other deployed image. Welcome/About stills stay lightweight WebP files loaded only after
-  deliberate entry, and external reference meshes stay outside git in `/tmp/`.
+  rule, 8 December 2026, `#476`): enforces the limits in the table below. `LIMITS` in that file
+  is the one place the numbers live, and the table is copied from it. The two totals were raised
+  from 21.0 MiB raw and 8.2 MiB gzip on 20 December 2026 for the terrain texture packs and their
+  decoder (`f05390542`, #762). Welcome/About stills stay lightweight WebP files loaded only
+  after deliberate entry, and external reference meshes stay outside git in `/tmp/`.
+
+<!-- generated:buildSize (from LIMITS in tools/build-size-check.mjs; do not edit, run: node tools/living-docs.mjs sync) -->
+| In deployed `dist/` (excluding `.map` and frozen `v/`) | Limit | In `tools/build-size-check.mjs` |
+|---|---|---|
+| Everything deployed, raw | `<= 23.5 MiB` | `LIMITS.maxTotalRawBytes` |
+| Everything deployed, gzip | `<= 10.5 MiB` | `LIMITS.maxTotalGzipBytes` |
+| Video and animation binaries (`.mp4`, `.mov`, `.webm`, `.avi`, `.gif`) | `0` | `VIDEO_RE` |
+| Any other GLB, or one that is uncompressed, Draco or textured | `0` | `inspectVehicleGlb` |
+| A model file that no deployed script names, or that an HTML page names | `0` | `MODEL_LOADERS`, #1025 |
+| The generated share card | `<= 320 KiB` | `LIMITS.maxShareCardBytes` |
+| Any other image | `<= 250 KiB` | `LIMITS.maxImageBytes` |
+| One vehicle GLB under `assets/vehicles/` | `<= 250 KiB` | `LIMITS.maxVehicleGlbBytes` |
+| All vehicle GLBs together | `<= 1.2 MiB` | `LIMITS.maxTotalVehicleGlbBytes` |
+| One mobile (512 px) terrain KTX2 pack | `<= 600 KiB` | `LIMITS.maxTerrainKtx2MobileBytes` |
+| One desktop (1024 px) terrain KTX2 pack | `<= 1.5 MiB` | `LIMITS.maxTerrainKtx2DesktopBytes` |
+| All terrain KTX2 packs together | `<= 2.5 MiB` | `LIMITS.maxTotalTerrainKtx2Bytes` |
+<!-- /generated:buildSize -->
 
 Done, for a change that adds, moves or removes cost (each from a rule above or in `AGENTS.md`):
 
