@@ -6,8 +6,14 @@ import { limb, point, unit } from './limb'
 import type { MireBuilder, MireModel, TreeFrogPose } from './types'
 
 const fern = color(0x388646), lime = color(0x95ce48), cream = color(0xffefb0)
-const honey = color(0xf4b737), moss = color(0x224937), black = color(0x101d21)
+const honey = color(0xf6ad42), moss = color(0x224937), black = color(0x101d21)
+const amber = color(0xffbf25)
 const stand = .019
+
+// The brow fades into the same green as the cheek beneath it.
+function leafGreen(x: number, z: number, height: number) {
+  return mix(fern,lime,.17+.64*smooth(height,-.19,.92)+.08*Math.sin(6*x+4*z))
+}
 
 export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale = 1) => {
   const root = new Group()
@@ -45,7 +51,7 @@ export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale =
     const cheek = smooth(t,.42,.77)
     const pale = 1-smooth(h,-.36+.16*cheek,-.19+.14*cheek)
     const stripe = smooth(h,-.33,-.18)*(1-smooth(h,-.16,.08))*(1-cheek)
-    const green = mix(fern,lime,.17+.64*smooth(h,-.19,.92)+.08*Math.sin(6*p.x+4*p.z))
+    const green = leafGreen(p.x,p.z,h)
     return mix(mix(green,moss,.76*stripe),cream,.92*pale)
   },{rings:15,nearRings:24,steps:3,grain:.02,fixedUp:[0,1,0],sockets:legs.map(l=>l.socket)})
 
@@ -101,14 +107,22 @@ export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale =
   const mask = new Sculpt(ctx,head,'Gold rim',false,skull)
   const gaze = new Sculpt(ctx,head,'Sunlit eyes',true,skull)
   for (const s of sides) {
-    mask.oval([.007,.006,.012*s],[.0094,.0096,.0084],fern,0,12)
+    const slices = ctx.mobile ? 5 : 8
+    const brow = Array.from({length:slices+1},(_,i)=>{
+      const a = Math.PI*i/slices
+      return [.007-.0094*Math.cos(a),.006,.012*s,.0096*Math.sin(a),.0084*Math.sin(a)]
+    })
+    mask.loft(brow,p=>{
+      const cheek = leafGreen(1.1+100*p.x,100*p.z,(p.y-.0002)/.0116)
+      return mix(cheek,fern,.85*smooth(p.z*s,.014,.020))
+    },{rings:12,steps:1})
     mask.oval([.018,.004,.005*s],[.0011,.0007,.001],moss,0,6)
     const lip = [[.011,-.002,.0187*s,.00031],[.018,-.001,.0133*s,.00032],
       [.02153,.00019,.0072*s,.00033],[.02246,.00041,.0039*s,.00031],[.02254,.00046,0,.00031]]
     mask.tube(lip,moss,5)
     mask.tube(lip.map(([x,y,z,r])=>[x-.00011,y-.00051,z,r*1.32]),cream,5,1)
     // Concentric rings turn from a round cornea into a horizontal pupil.
-    // The dark fibres cross between rings, inside the wet rim of the iris.
+    // Small dark flecks sit against the pupil, leaving the outer gold clear.
     const iris = [
       [13,4.6,4.9],[15.5,6.6,6.9],[17.1,6.94,7.12],[18.3,6.81,7.03],
       [19.2,6.43,6.79],[20.1,5.82,6.39],[20.9,5.06,6.01],[21.52,4.18,5.63],
@@ -118,14 +132,13 @@ export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale =
     (_p,h,f,t)=>{
       if (t>.79) return black
       const a = Math.atan2(f,h)
-      const net = Math.max(Math.cos(8*a+29*t),Math.sin(9*a-24*t))
-      const gleam = mix(honey,cream,.23+.24*h+.14*Math.cos(13*a))
-      return mix(gleam,black,t<.24 ? .82 : .66*smooth(net,.74,.995))
+      const fleck = t>.65 ? smooth(Math.cos(5*a+21*t),.83,.998) : 0
+      return mix(amber,black,t<.24 ? .83 : .54*fleck)
     },{axis:[-s,0,0],rings:9,nearRings:24,steps:1,near:true})
     gaze.oval([.012,.011,.02277*s],[.0008,.0008,.00054],0xfffbe4,0,5)
     // The translucent-looking rim rises from below, leaving the iris round.
     mask.over(fixed(root,lids))
-    mask.oval([.009,.002,.0148*s],[.0078,.00165,.0077],fern,0,10)
+    mask.oval([.009,.002,.0148*s],[.0078,.00165,.0077],mix(fern,lime,.28),0,10)
     mask.over(skull)
   }
   mask.finish()
