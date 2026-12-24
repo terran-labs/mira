@@ -77,8 +77,7 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx, root) => {
       : [[.018,0,0,start*.65],[0,0,0,start],[-.043,0,0,i ? .042 : .028],
         [-.077,0,0,end*.97],[-.096,0,0,end],[-.096-end*.73,0,0,end*.69],
         [-.096-end,0,0,.003]]
-    const coarse = i === 2 ? [profile[0],profile[1],profile[3],profile[5]]
-      : i === 0 ? [profile[1],profile[4],profile[5]] : [profile[1],profile[2],profile[4],profile[5]]
+    const coarse = i === 2 ? [profile[1],profile[3],profile[5]] : [profile[1],profile[4],profile[5]]
     s.loft(t === 2 ? coarse : profile,
       (p,top) => mix(mix(dune,milk,smooth(top,.18,1)),soot,i === 2 ? smooth(-p.x,.035,.078) : 0),
       {grain:FINE,rings:[11,7,4][t],steps:t ? 1 : 2})

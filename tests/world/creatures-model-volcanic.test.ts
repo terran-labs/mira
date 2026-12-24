@@ -9,7 +9,8 @@ import { basaltTortoise, cinderMoth, tortoiseLegs, volcanicMaterials } from '../
 
 const seeds = [373048,1,4242,90210]
 
-function fixture<T>(name: string, variant: number, build: (ctx: Coat, root: THREE.Group) => T) {
+function fixture<T>(name: string, variant: number, build: (ctx: Coat, root: THREE.Group) => T,
+  budgets = [6000,1600,400]) {
   const top = new THREE.Group(), root = new THREE.Group(), batch = new FaunaBatch()
   root.name = name
   top.add(root)
@@ -18,7 +19,6 @@ function fixture<T>(name: string, variant: number, build: (ctx: Coat, root: THRE
   const model = build({ mobile:false, batch, palette, random:randomStream(seeds[variant]) }, root)
   batch.build(top,palette.fur,palette.polished,false)
   const meshes = top.children.filter((m): m is THREE.SkinnedMesh => m instanceof THREE.SkinnedMesh && m.name.startsWith(name))
-  const budgets = [6000,1600,400]
   const bones = meshes[0].skeleton.bones
   const bound = new Set<number>()
   const draws: number[] = [], vertices: number[] = [], accents: number[] = []
@@ -108,7 +108,9 @@ it.each([0,1,2,3])('Cinder moth %i folds all four wings and returns to the same 
 
 it.each([0,1,2,3])('Basalt tortoise %i plants its feet, grazes and tucks under the rim', variant => {
   const { model, bounds, matrices, heat, dispose } = fixture('Basalt tortoise',variant,
-    (ctx,root) => basaltTortoise(ctx,root,variant))
+    // More than the usual 1,600 and 400: with fewer samples the glowing joints between its plates smear until the
+    // whole shell reads as lava from six metres off. There is one small herd in a world.
+    (ctx,root) => basaltTortoise(ctx,root,variant), [6000,2100,1500])
   const walk = { phases:[0,.5,.75,.25],duty:.76,stride:.35,speed:.24,lift:.064,bob:.01,bobRate:2,rock:0 }
   const member: CreatureMember = {
     spec:{ species:{ legs:tortoiseLegs,walk,fast:walk,radius:1.47,turnRadius:1.5,hurryOver:1 },
