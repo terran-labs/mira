@@ -175,15 +175,24 @@ describe('Archipelago stepped cascades and giant fern groves (#571)', () => {
     for (let frame = 0; frame <= levels.length * 2; frame++) {
       desktopFerns.update(frame ? lodFadeSeconds.value / 2 : 0)
       middle ||= levels[1].visible
-      const visible = new Set<string>()
+      const coverage = new Map<string, number>()
       for (const mesh of levels) if (mesh.visible) {
         const fade = mesh.geometry.getAttribute('lodFade')
         for (let i = 0; i < mesh.count; i++) {
           mesh.getMatrixAt(i, pose)
-          if (fade?.getX(i) !== 0) visible.add(pose.elements[12] + ',' + pose.elements[14])
+          const key = pose.elements[12] + ',' + pose.elements[14]
+          // The mask stores progress for the arriving mesh and -1 - progress
+          // for the leaving mesh, which keeps the complementary pixels.
+          const value = fade?.getX(i) ?? 1
+          const share = value < 0 ? 2 + value : value
+          coverage.set(key, (coverage.get(key) ?? 0) + share)
         }
       }
-      expect(visible.size, 'missing fern at frame ' + frame).toBe(sites.length)
+      expect(coverage.size, 'fern count at frame ' + frame).toBe(sites.length)
+      for (const site of sites) {
+        const key = Math.fround(site.x - bank.x) + ',' + Math.fround(site.z - bank.z)
+        expect(coverage.get(key), 'missing or doubled crown at frame ' + frame).toBeCloseTo(1, 6)
+      }
     }
     expect(middle).toBe(true)
     expect(firstStand.visible).toBe(false)
