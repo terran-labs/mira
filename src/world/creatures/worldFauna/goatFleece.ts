@@ -30,7 +30,7 @@ export function comb(ctx: Coat, patch: Patch, length: number) {
       const relief = .64 * wave + .36 * tuft
       if (trunk) {
         const across = x - y * (.47 - .28 * smooth(x, .3, .56)) + .016 * curl + .004 * tuft
-        uv.setXY(i, 1.03 * (-y - .38 * x + Math.abs(z)) + .019 * wave, 3.21 * across)
+        uv.setXY(i, 1.03 * (-y - .38 * x + Math.abs(z)) - .47 * Math.max(0, y - .52) * smooth(x, .24, .5) + .019 * wave, 3.21 * across + 1.55 * Math.max(0, x - .245) * smooth(y, .46, .73))
       } else {
         uv.setXY(i, uv.getX(i) * .4, uv.getY(i) + .04 * curl + .013 * tuft)
       }
@@ -91,7 +91,7 @@ export function comb(ctx: Coat, patch: Patch, length: number) {
       const sweep = trunk ? -.43 - .45 * crown + .21 * mane : chin ? -.12 : -.14
       along.set(sweep + .15 * curl + .24 * (random() - .5), -1, .19 * (random() - .5) + .3 * crown * n.z)
       along.addScaledVector(n, -along.dot(n)).normalize()
-      const len = length * (1 + .48 * mane) * (.48 + .69 * random()) * (1 - .42 * crown)
+      const len = length * (1 + .21 * mane) * (.48 + .69 * random()) * (1 - .42 * crown)
       const spread = len * (.032 + .052 * random()) * (level || ctx.mobile ? 1.27 : 1)
       width.crossVectors(along, n).addScaledVector(n, .78 * (random() - .5)).normalize().multiplyScalar(spread)
       // A narrow root tucked inside the wool and a pale tip that turns away from the skin.

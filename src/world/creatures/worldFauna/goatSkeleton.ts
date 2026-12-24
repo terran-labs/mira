@@ -25,6 +25,7 @@ export function goatSkeleton(root: THREE.Group, legs: readonly LegSpec[], hipHei
   const head = joint(upper, 'Poll', .093, .121)
   head.scale.setScalar(scale)
   const jaw = joint(head, 'Mandible', 0, -.042)
+  const beardRoot = joint(jaw, 'Beard', .111, -.13)
   const eyes = joint(head, 'Eyelids', .047, .002)
   const ears = sides.map(s => joint(head, s < 0 ? 'Left ear' : 'Right ear', -.062, .04, s * .067))
   const tail = joint(pelvis, 'Tail', -.175, .118)
@@ -46,7 +47,7 @@ export function goatSkeleton(root: THREE.Group, legs: readonly LegSpec[], hipHei
     cannon.attach(foot)
     return limb
   })
-  return { trunk, pelvis, loin, chest, base, middle, upper, head, jaw, eyes, ears, tail, tip, limbs, withers }
+  return { trunk, pelvis, loin, chest, base, middle, upper, head, jaw, beardRoot, eyes, ears, tail, tip, limbs, withers }
 }
 
 export type GoatSkeleton = ReturnType<typeof goatSkeleton>

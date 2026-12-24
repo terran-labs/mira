@@ -30,6 +30,7 @@ const BUILDS: Readonly<Record<GoatKind, GoatBuild>> = {
 }
 
 const wool = color(0xf3e2be), ivory = color(0xfff7e4), oat = color(0xbc9a70), umber = color(0x6b4935)
+const shell = color(0xe1bda1)
 const soot = color(0x292420), ash = color(0x817872), black = color(0x110f0f)
 
 const V = (x: number, y: number, z = 0) => new THREE.Vector3(x, y, z)
@@ -56,7 +57,10 @@ function goatHead(ctx: Coat, root: THREE.Group, bones: GoatSkeleton, build: Goat
   (p, h, f, t) => mix(oat, soot, .78 * smooth(t, .78, 1)), { rings: 10, steps: 1 })
   if (beard) {
     const fall = .186 * beard
-    chin.loft(snout([[.123, -.128, 0, .042, .039], [.111, -.172, 0, .061, .048],
+    chin.over(strand(root, jaw, [
+      { bone: bones.beardRoot, at: V(.64 + .111 * build.head, withers + .165 - .18 * build.head),
+        way: V(-.18, -1), soft: .061 * build.head * beard },
+    ])).loft(snout([[.123, -.128, 0, .042, .039], [.111, -.172, 0, .061, .048],
       [.094, -.18 - fall * .41, 0, .046, .037], [.083, -.18 - fall * .77, 0, .021, .018],
       [.077, -.18 - fall, 0, .002, .003]]),
     (p, h, f, t) => mix(oat, ivory, smooth(t, .05, .83)), { rings: 10, steps: 2 })
@@ -89,8 +93,11 @@ function goatHead(ctx: Coat, root: THREE.Group, bones: GoatSkeleton, build: Goat
     ear.loft([[0, 0, 0, .012, .014], [-.014, .025, s * .026, .021, .032],
       [-.029, .055, s * .065, .019, .036], [-.038, .096, s * .113, .012, .021],
       [-.043, .135, s * .14, .001, .003]],
-    (p, h, f, t) => mix(ivory, umber, .88 * smooth(h * s, .47, .89) * (1 - smooth(t, .54, .96))),
-    { rings: 10, steps: 2, axis: [0, 1, 0] })
+    (p, h, f, t) => {
+      const cup = smooth(h * s, .42, .98) * (1 - smooth(t, .61, .94))
+      const root = mix(oat, shell, smooth(t, .05, .43))
+      return mix(ivory, root, cup * (.8 + .13 * Math.cos(32 * f)))
+    }, { rings: 10, steps: 2, axis: [0, 1, 0], grain: 2.2 })
     ear.finish()
   }
   face.finish()
@@ -104,7 +111,7 @@ function goatLeg(ctx: Coat, root: THREE.Group, spec: LegSpec, limb: GoatSkeleton
   back: Hold, body: Sculpt, socket: Socket) {
   const { upper, lower, cannon, foot, blade } = limb
   const { fore, hipX, hipY, footX, footZ, ankle } = spec
-  const outer = Math.sign(hipZ), z = footZ, x = footX
+  const outer = Math.sign(spec.hipZ), z = footZ, x = footX
   const elbow = V(0, 0), wrist = V(0, 0)
   placeOf(lower, root, elbow)
   placeOf(cannon, root, wrist)
@@ -166,7 +173,9 @@ function goatBody(ctx: Coat, root: THREE.Group, b: GoatSkeleton, build: GoatBuil
     [-.565, .711, 0, .035, .035], [-.547, .715, 0, .118, .104], [-.495, .719, 0, .198, .158],
     [-.394, .718, 0, .238, .195], [-.276, .729, 0, .23, .191], [-.16, .729, 0, .229, .184],
     [-.047, .728 + .14 * hump, 0, .247 + .15 * hump, .188], [.068, .723 + .34 * hump, 0, .265 + .36 * hump, .199],
-    [.194, .72 + .5 * hump, 0, .272 + .5 * hump, .196], [.316, .72 + .46 * hump, 0, .264 + .5 * hump, .185],
+    [.13, .72 + .42 * hump, 0, .27 + .43 * hump, .199],
+    [.19, .72 + .48 * hump, 0, .272 + .49 * hump, .196],
+    [.254, .72 + .49 * hump, 0, .27 + .5 * hump, .191], [.316, .72 + .46 * hump, 0, .264 + .5 * hump, .185],
     [.397, y - .040, 0, .27 + .24 * hump, .172], [.46, y - .012, 0, .267, .159],
     [.509, y + .028, 0, .225, .141], [.552, y + .086, 0, .17, .119], ...skull,
   ]
@@ -202,12 +211,13 @@ export function mountainGoat(ctx: Coat, root: THREE.Group, kind: GoatKind, legs:
   land: (x: number, z: number) => number) {
   const build = BUILDS[kind], young = kind === 'kid'
   const bones = goatSkeleton(root, legs, hipHeight, build)
-  const { trunk, pelvis, loin, chest, base, middle, upper, head, jaw, ears, eyes, tail, tip, limbs } = bones
+  const { trunk, pelvis, loin, chest, base, middle, upper, head, jaw, beardRoot, ears, eyes, tail, tip, limbs } = bones
   goatBody(ctx, root, bones, build, legs)
   const lips = goatHead(ctx, root, bones, build)
   const neck = new Chain([base, middle, upper], head, limits.neck, [.5, .31, .19])
   const flag = new Chain([tail, tip], new THREE.Group(), limits.tail, [.65, .35])
   const place = V(0, 0), turn = new THREE.Quaternion(), wanted = new THREE.Quaternion(), aim = new THREE.Euler()
+  const down = V(0, -1), fall = V(0, -1)
   const glance = (t: number) => Math.tanh(2.8 * Math.sin(t * .47 + .7 * Math.sin(t * .72)))
   const watch = (t: number) => .29 * glance(t) + .13 * Math.sin(t * .36)
   function animate(t: number, look: DeerLook) {
@@ -216,7 +226,8 @@ export function mountainGoat(ctx: Coat, root: THREE.Group, kind: GoatKind, legs:
     const play = (look.play ?? 0) * (1 - pace), still = (1 - pace) * (1 - alert)
     const cycle = Math.PI * 2 * look.stride
     const breath = Math.sin(t * (young ? 2.25 : 1.54) + .31 * Math.sin(t * .52))
-    const chew = Math.sin(t * (young ? 8.7 : 6.6) + .35 * Math.sin(t))
+    const bite = t * (young ? 8.7 : 6.6) + .35 * Math.sin(t)
+    const chew = Math.sin(bite)
     const gaze = (still * watch(t - .09) + alert * look.turn) * (1 - dip)
     const bounce = young ? play * Math.max(0, Math.sin(t * 3.1)) ** 6 : 0
     const step = pace * Math.sin(cycle - .6)
@@ -226,7 +237,11 @@ export function mountainGoat(ctx: Coat, root: THREE.Group, kind: GoatKind, legs:
     chest.rotation.set(-.029 * step, .042 * step + .13 * still * watch(t - .31), -.143 * dip)
     chest.scale.z = 1 + .011 * breath
     for (const { blade } of limbs) {
-      if (blade) blade.rotation.z = Math.sign(blade.position.z) * .112 * step
+      if (blade) {
+        const side = Math.sign(blade.position.z)
+        blade.rotation.z = side * (.112 * step + .067 * dip)
+        blade.position.y = .12 - .017 * dip * (1 + .63 * side)
+      }
     }
     // The breast sinks first. The base slides down and forward between the blades,
     // spreading the reach over the back and the full length of the neck.
@@ -241,13 +256,30 @@ export function mountainGoat(ctx: Coat, root: THREE.Group, kind: GoatKind, legs:
       (.44 * carry + .02 * Math.sin(t * .93)) * (1 - dip) - dip * (.72 - .024 * chew), 'YZX')
     wanted.copy(turn).invert().multiply(turn.setFromEuler(aim))
     mouthToGround(neck, head, lips, wanted, limits.poll, land, smooth(dip, .66, 1))
-    jaw.rotation.z = -limits.jaw * .25 * (1 + chew) * (dip + .55 * easy)
+    const eating = dip + .55 * easy
+    jaw.rotation.set(.033 * eating * Math.cos(bite), .024 * eating * Math.sin(bite - .57),
+      -limits.jaw * .41 * (1 + chew) * eating)
+    if (build.beard) {
+      // In the jaw's frame gravity turns against both the neck and the bite. The
+      // hanging end trails the chew and footfalls, and gathers against the grass.
+      placeOf(jaw, root, place, turn)
+      const swing = .049 * eating * Math.sin(bite - .72) + .097 * pace * Math.sin(2 * cycle - 1.2)
+        - .13 * Math.sin(Math.PI * dip) - .12 * dip
+      fall.set(swing, -1, .055 * (watch(t - .26) - watch(t))).normalize().applyQuaternion(turn.invert())
+      beardRoot.quaternion.setFromUnitVectors(down, fall)
+      beardRoot.scale.y = 1
+      if (dip > .5) {
+        beardRoot.getWorldPosition(place)
+        const room = (place.y - land(place.x, place.z)) / (root.scale.y * build.head)
+        if (Number.isFinite(room)) beardRoot.scale.y = THREE.MathUtils.clamp(room / (.208 * build.beard), .38, 1)
+      }
+    }
     eyes.position.x = .047 + .008 * (watch(t) - watch(t - .2))
     const blink = smooth(Math.cos(t * 1.17 + .28 * Math.sin(t * .63)), .991, .9999)
     eyes.scale.y = (1 - .97 * blink) * (1 - .14 * easy)
     for (let i = 0; i < 2; i++) {
       const flick = Math.max(0, Math.cos(t * 1.71 + 2.6 * i + .7 * Math.sin(t * .6))) ** 42
-      ears[i].rotation.x = sides[i] * (.095 * Math.sin(t * .7 + i) + .5 * flick - .19 * alert + .24 * easy)
+      ears[i].rotation.x = sides[i] * (.095 * Math.sin(t * .7 + i) + .45 * flick + (i ? 0 : .28 * dip * Math.max(0, Math.cos(bite * .43)) ** 22) - .19 * alert + .24 * easy)
       ears[i].rotation.y = sides[i] * (.18 * Math.sin(t * .83 + i) + .18 * alert) + .33 * gaze
       limitTurn(ears[i].quaternion, limits.ear)
     }
