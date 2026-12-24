@@ -13,6 +13,13 @@ export const vibrateOnImpact = defineParam({ id: 'audio.vibrate', label: 'Vibrat
  * not. Off until the owner has felt it. With it off nothing here changes.
  */
 export const nativeHaptics = defineParam({ id: 'audio.nativeHaptics', label: 'Haptics in the Mira app (experiment)', group: 'Audio', scope: 'client', default: false })
+/**
+ * The owner, 23 December 2026, after the Pixel run showed the app's pulses play on a silenced
+ * phone where the browser's do not: "Add a setting, off by default". Off, the app stays still on
+ * a phone its owner silenced. Android honours it exactly (the app reads the ringer mode); an
+ * iPhone gives an app no way to read its switch, so there iOS decides either way.
+ */
+export const hapticsWhenSilenced = defineParam({ id: 'audio.hapticsWhenSilenced', label: 'Haptics when the phone is silenced', group: 'Audio', scope: 'client', default: false })
 /** How hard the grapple catching feels, 0..1 (#874): a firm tap, well under a hard landing. */
 export const GRAPPLE_FEEL = 0.45
 
@@ -45,17 +52,19 @@ export function hapticPulse(strength: number, nowMs: number = performance.now())
   lastPulse = nowMs
   const s = Math.min(1, strength)
   try {
-    if (native) native(s)
+    if (native) native(s, hapticsWhenSilenced.value)
     else nav!.vibrate(Math.round(HAPTIC_MS[0] + (HAPTIC_MS[1] - HAPTIC_MS[0]) * s))
   } catch { return false }
   return true
 }
 
 /** The app's own haptics, when this page runs inside a Mira app that has them (#874). */
-function appHaptic(): ((strength: number) => void) | undefined {
+function appHaptic(): ((strength: number, whenSilenced: boolean) => void) | undefined {
   const host = (globalThis as { MiraNative?: { haptic?: unknown } }).MiraNative
   // Called on the host itself: Android's bridge refuses a method taken off its object.
-  return typeof host?.haptic === 'function' ? strength => { (host as { haptic(s: number): void }).haptic(strength) } : undefined
+  return typeof host?.haptic === 'function'
+    ? (strength, whenSilenced) => { (host as { haptic(s: number, whenSilenced: boolean): void }).haptic(strength, whenSilenced) }
+    : undefined
 }
 
 /** The grapple caught something (#874). Part of the experiment: nothing while it is off. */

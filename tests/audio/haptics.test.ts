@@ -3,7 +3,7 @@
 // vibration the player switched off.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
-import { GRAPPLE_FEEL, HAPTIC_GAP_MS, HAPTIC_LANDING, HAPTIC_MS, grappleCatchPulse, hapticPulse, landingFeel, nativeHaptics, resetHaptics, vibrateOnImpact } from '../../src/audio/haptics'
+import { hapticsWhenSilenced, GRAPPLE_FEEL, HAPTIC_GAP_MS, HAPTIC_LANDING, HAPTIC_MS, grappleCatchPulse, hapticPulse, landingFeel, nativeHaptics, resetHaptics, vibrateOnImpact } from '../../src/audio/haptics'
 
 describe('landing haptics', () => {
   let vibrate: ReturnType<typeof vi.fn>
@@ -60,13 +60,23 @@ describe('haptics in the Mira app', () => {
   })
   it('sends the pulse to the app with its strength, and not to the browser as well', () => {
     expect(hapticPulse(0.6, 0)).toBe(true)
-    expect(haptic).toHaveBeenCalledWith(0.6)
+    expect(haptic).toHaveBeenCalledWith(0.6, false)
     expect(vibrate).not.toHaveBeenCalled()
+  })
+  // The bug this would catch: a game thumping on a phone its owner silenced without being asked to.
+  it('tells the app to stay still on a silenced phone unless the player chose otherwise', () => {
+    expect(hapticsWhenSilenced.def.default).toBe(false)
+    expect(hapticPulse(1, 0)).toBe(true)
+    expect(haptic).toHaveBeenLastCalledWith(1, false)
+    params.set(hapticsWhenSilenced.def.id, true)
+    expect(hapticPulse(1, 10_000)).toBe(true)
+    expect(haptic).toHaveBeenLastCalledWith(1, true)
+    params.set(hapticsWhenSilenced.def.id, false)
   })
   it('is felt on an iPhone, where the browser cannot vibrate at all', () => {
     vi.stubGlobal('navigator', {})
     expect(hapticPulse(7, 0)).toBe(true)
-    expect(haptic).toHaveBeenCalledWith(1)
+    expect(haptic).toHaveBeenCalledWith(1, false)
   })
   it('keeps the gap between pulses and the off switch', () => {
     expect(hapticPulse(1, 1000)).toBe(true)
@@ -84,6 +94,6 @@ describe('haptics in the Mira app', () => {
   })
   it('feels the grapple catch as a firm tap', () => {
     expect(grappleCatchPulse()).toBe(true)
-    expect(haptic).toHaveBeenCalledWith(GRAPPLE_FEEL)
+    expect(haptic).toHaveBeenCalledWith(GRAPPLE_FEEL, false)
   })
 })

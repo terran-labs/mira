@@ -10,6 +10,7 @@ import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Bitmap
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -208,8 +209,18 @@ class MainActivity : Activity() {
          * Strength sets how hard where the motor can vary it, and how long otherwise. The page
          * paces these; a pulse here is at most 55 ms, so nothing can be made to buzz.
          */
-        @JavascriptInterface fun haptic(strength: Float) {
+        /** An older page asks with the strength alone: it follows the phone's silent setting. */
+        @JavascriptInterface fun haptic(strength: Float) = haptic(strength, false)
+
+        /**
+         * One pulse. On a phone its owner silenced (ringer mode silent, which Do Not Disturb
+         * also sets on most phones) nothing plays unless the player turned on "Haptics when the
+         * phone is silenced" in the game (#874, the owner's choice on 23 December 2026). A phone
+         * set to vibrate has not been silenced.
+         */
+        @JavascriptInterface fun haptic(strength: Float, whenSilenced: Boolean) {
             if (!strength.isFinite() || strength <= 0f) return
+            if (!whenSilenced && getSystemService(AudioManager::class.java)?.ringerMode == AudioManager.RINGER_MODE_SILENT) return
             val s = strength.coerceAtMost(1f)
             val motor = getSystemService(VibratorManager::class.java)?.defaultVibrator ?: return
             if (!motor.hasVibrator()) return
