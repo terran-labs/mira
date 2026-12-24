@@ -1019,7 +1019,7 @@ export class Volcanics implements System {
       }
       let laid = !!ice
       if (ice && worldUv) lakeIce.add(ice)
-      else if (ice) laid = tuckStreamIce(ice, lakeIce, IN_STILL)
+      else if (ice) laid = tuckStreamIce(ice, lakeIce, ground, IN_STILL)
       if (ice && !laid) ice.dispose()
       if (ice && laid) {
         bakeIceShore(ice, worldUv ? this.sampler : undefined)
