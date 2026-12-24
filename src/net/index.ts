@@ -134,7 +134,9 @@ export interface NetAudio {
   /** Set by networking: called when the local horn sounds, with its pitch (#847). */
   onHornSounded?: (hz: number) => void
   /** Another player's horn, heard from their vehicle (#847). Optional, like `cue`. */
-  remoteHorn?(position: { x: number; y: number; z: number }, hz: number): void
+  remoteHorn?(position: { x: number; y: number; z: number }, hz: number, voice?: number): void
+  /** The local player's number in the room, which picks their horn's part in a musical convoy (#869). */
+  hornVoice?: number
   voiceContext?: AudioContext
   unlock?: GameAudio['unlock']
   attachSpeech?: GameAudio['attachSpeech']
@@ -2944,6 +2946,7 @@ export class NetClient implements System {
           if (isDefaultRoom(this.ctx.room)) this.saveAssignedSeat(canonicalRoom(this.ctx.room), msg.room)
         }
         this.id = msg.id
+        if (this.ctx.audio) this.ctx.audio.hornVoice = msg.id
         this.slot = msg.slot
         // The vehicle's own fall and underground rescue puts it back at this slot.
         this.ctx.player.spawnSlot = msg.slot
@@ -3066,7 +3069,7 @@ export class NetClient implements System {
         // Heard from where their vehicle is drawn here. One we cannot see is one we cannot hear.
         const at = msg.from !== this.id ? this.remotes.get(msg.from)?.vehicle.object.position : undefined
         const hz = cleanHornHz(msg.hz)
-        if (at && hz !== null) { try { this.ctx.audio?.remoteHorn?.(at, hz) } catch { /* audio without a horn */ } }
+        if (at && hz !== null) { try { this.ctx.audio?.remoteHorn?.(at, hz, msg.from) } catch { /* audio without a horn */ } }
         break
       }
       case 'cord':

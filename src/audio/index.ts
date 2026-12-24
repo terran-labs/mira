@@ -22,6 +22,19 @@ import { BiomeAmbience } from './BiomeAmbience'
 import { HORN_HZ, HORN_MAJOR, HORN_MINOR, synthCue, type Cue, type CueOptions } from './Cues'
 /** The least time between two horns from one vehicle, in seconds: a held key cannot machine-gun it. */
 export const HORN_GAP = 0.6
+/**
+ * Musical convoy (#869): the two notes of horn number `voice` on a chord whose root is `rootHz`.
+ * Three horns share the chord between them: the root and its third (the plain horn), the third
+ * and the fifth, and the fifth with the root above it, set an octave down so the three overlap
+ * in one register. Any two together are notes of the one chord. Writes into `into`.
+ */
+export function convoyHorn(voice: number, rootHz: number, minor: boolean, into: CueOptions): CueOptions {
+  const third = minor ? HORN_MINOR : HORN_MAJOR, part = Number.isFinite(voice) ? ((Math.trunc(voice) % 3) + 3) % 3 : 0
+  if (part === 1) { into.hz = rootHz * third; into.ratio = 1.5 / third }
+  else if (part === 2) { into.hz = rootHz * 0.75; into.ratio = 4 / 3 }
+  else { into.hz = rootHz; into.ratio = third }
+  return into
+}
 /** Metres above the surface at which a vehicle's bottom counts as going in (issue 498). */
 const ENTRY_BAND=.3
 /**
@@ -73,7 +86,7 @@ import { LandmarkVoice } from './landmarkVoice'
 import { landmarkResonance } from '../world/terrain/landmarkResonance'
 import { senseConvoy, senseRelief, type ConvoyVoice } from './scoreSenses'
 import { audioContext, declareAudioSession, hadGesture, markSoundStarted, onGesture } from './unlock'
-import { cuesVolume, worldVolume, remoteVolume, crossfade, effectsVolume, masterVolume, musicMuted, musicVolume, muted, panningModel, playOnSilent } from './params'
+import { hornConvoy, cuesVolume, worldVolume, remoteVolume, crossfade, effectsVolume, masterVolume, musicMuted, musicVolume, muted, panningModel, playOnSilent } from './params'
 import { voiceVolume, voiceRange } from '../../shared/params'
 import { VehicleLiquidFx, type LiquidFxSink } from '../world/water/vehicleWaterFx'
 import type { VoiceChannel } from '../../shared/voice'
@@ -1173,24 +1186,29 @@ export class GameAudio implements System {
     const now = context.currentTime
     if (now - this.hornAt < HORN_GAP) return
     this.hornAt = now
-    const hz = this.hornOptions.hz = this.score?.hornHz ?? HORN_HZ
-    this.hornOptions.ratio = this.score?.hornMinor ? HORN_MINOR : HORN_MAJOR
+    const hz = this.score?.hornHz ?? HORN_HZ
+    convoyHorn(hornConvoy.value ? this.hornVoice ?? 0 : 0, hz, this.score?.hornMinor === true, this.hornOptions)
     this.cue('horn', undefined, this.hornOptions)
     this.onHornSounded?.(hz)
   }
   /** Called each time the local horn actually sounds, with its pitch: networking relays it from here. */
   onHornSounded?: (hz: number) => void
   /**
+   * Which part of the chord this player's horn takes in a musical convoy (#869): networking
+   * sets it to the player's number in the room, the same number others hear them by.
+   */
+  hornVoice?: number
+  /**
    * Another player's horn, heard from their vehicle at `position`. `hz` is the pitch they heard.
    * A listener whose own music is playing hears it on their own chord instead, so it is in key
    * for them too; with the music off it sounds at the sender's pitch. Follows the air, the
-   * cue limit, pause and mute like any other positioned cue.
+   * cue limit, pause and mute like any other positioned cue. `voice` is the sender's number in
+   * the room: in a musical convoy (#869) it picks their part of the chord.
    */
-  remoteHorn(position: Position, hz: number): void {
+  remoteHorn(position: Position, hz: number, voice = 0): void {
     if (this.context?.state !== 'running' || this.paused || !this.enabled) return
     const sent = Number.isFinite(hz) ? Math.min(1100, Math.max(200, hz)) : HORN_HZ
-    this.remoteHornOptions.hz = this.score?.hornHz ?? sent
-    this.remoteHornOptions.ratio = this.score?.hornMinor ? HORN_MINOR : HORN_MAJOR
+    convoyHorn(hornConvoy.value ? voice : 0, this.score?.hornHz ?? sent, this.score?.hornMinor === true, this.remoteHornOptions)
     this.cue('horn', position, this.remoteHornOptions, true)
   }
   private readonly remoteHornOptions: CueOptions = { hz: HORN_HZ }

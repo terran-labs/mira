@@ -90,6 +90,12 @@ export const worldVolume = mix('world', 'World ambience', 0.45)
 export const cuesVolume = mix('cues', 'Game and UI cues', 0.5)
 export const remoteVolume = mix('remote', 'Other vehicles', 0.65)
 /** The water entry splash against the other cues (src/audio/Cues.ts, splash). Added 30 November 2026 with the synthesised splash. */
+/**
+ * Musical convoy (#869, an experiment the owner chose on 23 December 2026): each player's horn
+ * takes a different note of the chord the music is on, so a group honking together plays the
+ * chord. Off until the owner has heard it.
+ */
+export const hornConvoy = defineParam({ id: 'audio.hornConvoy', label: 'Horns in a group play a chord', group: 'Audio', scope: 'client', default: false })
 export const splashVolume = defineParam({ id: 'audio.splash', label: 'Water splash volume', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
 /**
  * Vehicles running into each other (src/audio/Impacts.ts, vehicleClash): loudness against the
