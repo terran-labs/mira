@@ -962,9 +962,12 @@ it('one set of bodies stands in for the nearest band, on its ground, across the 
   try {
     const { homes } = fauna.goats()!
     expect(marks()).toBe(homes.length)
-    // Same skeleton size as the deer: a different one would build a pipeline when a goat walks into view.
-    const bones = new Set((scene.getObjectsByProperty('isSkinnedMesh', true) as THREE.SkinnedMesh[]).map(mesh => mesh.skeleton.bones.length))
-    expect([...bones]).toHaveLength(1)
+    // Each has the skeleton size of its own batch's warm-up copy, in every material it wears. Any other would
+    // build a pipeline when a goat walks into view.
+    const skins = scene.getObjectsByProperty('isSkinnedMesh', true) as THREE.SkinnedMesh[]
+    const warmed = new Set(skins.filter(mesh => mesh.name === 'Wildlife warm-up').map(mesh => `${mesh.parent!.id} ${(mesh.material as THREE.Material).id} ${mesh.skeleton.bones.length}`))
+    for (const mesh of skins) expect(warmed, mesh.name).toContain(`${mesh.parent!.id} ${(mesh.material as THREE.Material).id} ${mesh.skeleton.bones.length}`)
+    expect(skins.some(mesh => /^Mountain goat/.test(mesh.name)) && skins.some(mesh => /deer/i.test(mesh.name)), 'goats and deer both looked at').toBe(true)
     for (const home of homes) for (const tile of [0, data.size]) {
       camera.position.set(home.x + tile, sampler.heightAt(home.x, home.z) + 20, home.z - tile)
       step(.5)

@@ -402,6 +402,54 @@ describe('a limb that is not walking', () => {
   })
 })
 
+describe('nothing twitches', () => {
+  /** The most any of these turns between two moments of a slow, even change, some ten of them to a frame of play. */
+  const jump = (nodes: THREE.Object3D[], steps: number, at: (f: number) => void) => {
+    let most = 0
+    const before = nodes.map(() => new THREE.Quaternion())
+    for (let i = 0; i <= steps; i++) {
+      at(i / steps)
+      nodes.forEach((node, k) => {
+        expect(Number.isFinite(node.quaternion.x + node.quaternion.w)).toBe(true)
+        expect(node.quaternion.length()).toBeCloseTo(1, 6)
+        if (i) most = Math.max(most, before[k].angleTo(node.quaternion))
+        before[k].copy(node.quaternion)
+      })
+    }
+    return most
+  }
+
+  it('in a neck that goes down, comes up and swings round, through every limit on the way', () => {
+    const level = new THREE.Quaternion(), lips = V(.1, -.05), nodes = [...one.neck, one.head]
+    const chest = { joint: one.chest, rest: one.chest.position.clone(), most: .2 }
+    for (const yaw of [0, .5, 1.4]) for (const land of [.02, .25, .5]) {
+      expect(jump(nodes, 1500, f => { one.run.spread(yaw * f, -1.6 * f); mouthToGround(one.run, one.head, lips, level, 1, () => land, f, 0, chest) })).toBeLessThan(.06)
+    }
+    one.chest.position.copy(chest.rest)
+    rest()
+  })
+
+  it('in a limb that reaches past its length and folds right up, with every bone ending where the next begins', () => {
+    const legs = one.legs[0], bones = [legs.upper, legs.lower, legs.cannon, legs.foot], spec = LEGS[0], turn = new THREE.Quaternion()
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), q = new THREE.Quaternion(), lengths = [spec.upper, spec.lower, spec.cannon]
+    expect(jump(bones, 3000, f => {
+      padTurn(V(.6 * f, 1, .5 * f), V(1, 0, .8 * f), turn)
+      solveLimb(legs, one.root, spec, { at: V(spec.footX + 1.1 * f, .5 * f, spec.footZ + .3 * f), turn, pad: V(.05 * f), pole: V(-1, 0, .3), limit: .9 })
+      lengths.forEach((length, i) => {
+        placeOf(bones[i], one.root, a, q)
+        a.add(new THREE.Vector3(0, -length, 0).applyQuaternion(q))
+        placeOf(bones[i + 1], one.root, b, q)
+        if (i === 2) b.add(new THREE.Vector3(0, spec.ankle, 0).applyQuaternion(q))
+        expect(a.distanceTo(b)).toBeLessThan(1e-6)
+      })
+    })).toBeLessThan(.06)
+    // A pole along the limb and toes along the surface's own normal say nothing, and break nothing.
+    placeOf(legs.upper, one.root, a)
+    expect(solveLimb(legs, one.root, spec, { at: V(a.x + .5, a.y), turn: padTurn(V(0, 0, 1), V(0, 0, 1), turn), pole: V(1) })).toBeLessThan(1e-6)
+    for (const bone of bones) expect(bone.quaternion.length()).toBeCloseTo(1, 6)
+  })
+})
+
 describe('feet on a slope', () => {
   it('puts a chain of leg bones exactly where the old side by side ones go', () => {
     const old = animal({ ...coat, batch: new FaunaBatch() }, new THREE.Group(), 'Side by side', false), ground = (x: number, z: number) => .2 * x + .1 * z

@@ -90,12 +90,20 @@ export function trunkHeight(member: CreatureMember): number {
   return mid / legs.length
 }
 
+/** Some direction square to `way`. */
+function square(way: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
+  return Math.abs(way.x) < .9 ? out.set(1, 0, 0).addScaledVector(way, -way.x) : out.set(0, 1, 0).addScaledVector(way, -way.y)
+}
+
 /** Find the knee: two bones from `hip` towards `joint`, bent the way `pole` points. Returns how far they reach. */
 function bendTo(spec: LimbSpec, pole: THREE.Vector3): number {
   line.subVectors(joint, hip)
   const d = Math.min(spec.upper + spec.lower - 1e-4, Math.max(Math.abs(spec.upper - spec.lower) + 1e-4, line.length()))
   line.normalize()
-  pole.addScaledVector(line, -pole.dot(line)).normalize()
+  pole.addScaledVector(line, -pole.dot(line))
+  // Pointing straight along the limb it says nothing. Any side will do, as long as there is one.
+  if (pole.lengthSq() < 1e-12) square(line, pole)
+  pole.normalize()
   const along = (spec.upper * spec.upper - spec.lower * spec.lower + d * d) / (2 * d)
   knee.copy(hip).addScaledVector(line, along).addScaledVector(pole, Math.sqrt(Math.max(0, spec.upper * spec.upper - along * along)))
   return d
@@ -119,7 +127,7 @@ export interface LimbGoal {
   turn: THREE.Quaternion
   /** The point of the last bone, in its own frame, that goes to `at`: a palm, a heel, a toe. Its origin when left out. */
   pad?: THREE.Vector3
-  /** The way the elbow or the knee points. */
+  /** The way the elbow or the knee points. Keep it well off the line from the hip to the goal, or the knee swings round. */
   pole: THREE.Vector3
   /** How far the last bone may turn from the one above it, radians. */
   limit?: number
@@ -129,12 +137,12 @@ export interface LimbGoal {
 export function padTurn(normal: THREE.Vector3, ahead: THREE.Vector3, out: THREE.Quaternion): THREE.Quaternion {
   by.copy(normal).normalize()
   bx.copy(ahead).addScaledVector(by, -ahead.dot(by))
-  if (bx.lengthSq() < 1e-8) bx.set(by.y, -by.x, 0)
+  if (bx.lengthSq() < 1e-8) square(by, bx)
   bx.normalize()
   return out.setFromRotationMatrix(basis.makeBasis(bx, by, bz.crossVectors(bx, by)))
 }
 
-const wrist = new THREE.Quaternion(), short = new THREE.Vector3(), held = new THREE.Quaternion()
+const wrist = new THREE.Quaternion(), short = new THREE.Vector3(), held = new THREE.Quaternion(), out = new THREE.Vector3()
 
 /**
  * Put a limb where it is wanted: a palm on a child's heel, a paw in the water, a hoof held up. The limb hangs
@@ -158,11 +166,15 @@ export function solveLimb(limb: Omit<LegJoints, 'cannon'> & { cannon?: THREE.Obj
     if (long) {
       // The third bone stands over the pad and leans towards the hip until the other two can reach.
       line.subVectors(hip, ankle).normalize()
-      for (let lean = .3; ; lean += .175) {
-        const t = Math.min(1, lean)
+      const reaches = (t: number) => {
         cannon.copy(heel).multiplyScalar(1 - t).addScaledVector(line, t).normalize()
-        joint.copy(ankle).addScaledVector(cannon, long)
-        if (t >= 1 || joint.distanceTo(hip) <= spec.upper + spec.lower - 1e-4) break
+        return joint.copy(ankle).addScaledVector(cannon, long).distanceTo(hip) <= spec.upper + spec.lower - 1e-4
+      }
+      // Just as far as it has to, and not in steps: a limb held out at its full length must not jump.
+      if (!reaches(.3)) {
+        let near = .3, far = 1
+        for (let k = 0; k < 16; k++) { const t = (near + far) / 2; if (reaches(t)) far = t; else near = t }
+        reaches(far)
       }
     }
     pole.copy(goal.pole)
@@ -171,8 +183,8 @@ export function solveLimb(limb: Omit<LegJoints, 'cannon'> & { cannon?: THREE.Obj
     short.copy(hip).addScaledVector(line, d).sub(joint)
     joint.add(short); ankle.add(short); sole.add(short)
     // The bones keep one side out, square to the plane they bend in, however far the limb folds.
-    if (spec.fore) bz.crossVectors(pole, line).normalize()
-    else bz.crossVectors(line, pole).normalize()
+    if (spec.fore) out.crossVectors(pole, line).normalize()
+    else out.crossVectors(line, pole).normalize()
     lay(limb.upper, hip, knee)
     lay(limb.lower, knee, joint)
     if (limb.cannon) lay(limb.cannon, joint, ankle)
@@ -193,10 +205,12 @@ export function solveLimb(limb: Omit<LegJoints, 'cannon'> & { cannon?: THREE.Obj
   return sole.distanceTo(goal.at)
 }
 
-/** Aim a bone's -Y from `a` to `b` with its +Z along `bz`. */
+/** Aim a bone's -Y from `a` to `b` with its +Z as near `out` as that allows. */
 function lay(node: THREE.Object3D, a: THREE.Vector3, b: THREE.Vector3): void {
   by.subVectors(a, b).normalize()
-  bx.crossVectors(by, bz).normalize()
+  bx.crossVectors(by, out)
+  if (bx.lengthSq() < 1e-12) square(by, bx)
+  bz.crossVectors(bx.normalize(), by)
   node.position.copy(a)
   node.quaternion.setFromRotationMatrix(basis.makeBasis(bx, by, bz))
 }
