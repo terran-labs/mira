@@ -39,7 +39,7 @@ import { DRY_POCKETS, dryPockets, pocketSurface } from './dryPocket'
 import type { Game } from '../../core/Game'
 import type { Terrain } from '../Terrain'
 import { paletteFor } from '../terrain/palettes'
-import { cameraInLava, cameraInWater, cameraInWaterNode, liquidDaylight } from './daylight'
+import { cameraInLava, cameraInPocket, cameraInWater, cameraInWaterNode, liquidDaylight } from './daylight'
 import { LENS_BAND, drawnSeaNearNow, lensBlend, lensCoverNow, lensNearSeaNow, mediumHere, resetDrawnSea, setLensCamera, setLensCockpitDry, setLensPlane, undersideHaze, waterSplitView } from './drawnSurface'
 import { activeCockpitTopY, isInsideActiveCockpit, outsideCockpit, syncCutout } from './vehicleCutout'
 import { callLavaMedium } from './lavaMedium'
@@ -1035,8 +1035,9 @@ export class Underwater {
   private lastCamY = 0
   private lastCamZ = 0
   /**
-   * How deep under the sea the camera is while it stands in a seabed dome's air pocket, else 0,
-   * and the fog node's pocket uniforms to match (#542).
+   * How deep under the sea the camera is while it stands in a seabed dome's air pocket, or in the
+   * lens's waterline band just under its moonpool's water, else 0, and the fog node's pocket
+   * uniforms to match (#542). Deeper in the moonpool the camera is simply under water.
    */
   private pocketCamera(p: { x: number; y: number; z: number }, kind: 'water' | 'lava' | null): number {
     let found = -1
@@ -1044,7 +1045,7 @@ export class Underwater {
       const pockets = dryPockets()
       for (let i = 0; i < pockets.length; i++) {
         const q = pockets[i]
-        if ((p.x - q.x) ** 2 + (p.z - q.z) ** 2 < q.radius * q.radius) { found = i; break }
+        if ((p.x - q.x) ** 2 + (p.z - q.z) ** 2 < q.radius * q.radius && p.y > q.waterY - LENS_BAND) { found = i; break }
       }
     }
     const sea = found >= 0 ? (this.terrain.liquidLevelAt?.(p.x, p.z) ?? seaLevel()) : -Infinity
@@ -1101,13 +1102,15 @@ export class Underwater {
     // In a seabed dome's air under the sea (#542): dry for the lens, the droplets and the sound,
     // but everything beyond the glass is seen through the sea above the dome.
     const pocketDepth = this.pocketCamera(p, kind)
-    const split = inCockpit ? (setLensPlane(false), false) : this.lensPlane(kind, surface)
+    // No waterline split in a dome: its per-pixel medium would show every pixel above the moonpool
+    // as open air (sky beyond the glass). The pocket path clears the dome's air and fogs the sea.
+    const split = inCockpit || pocketDepth > 0 ? (setLensPlane(false), false) : this.lensPlane(kind, surface)
     const nearSea = lensNearSeaNow()
     const effectiveWash = inCockpit ? 0 : wash
     // The look deepens over the first 0.45 m below the lens, eased, and follows at a bounded
     // rate, so it arrives with the camera during the one-second crossing. Only the lens's depth
     // drives it: no murk is added for the crossing itself (issue 501).
-    const target = wet ? underwaterRamp(depth) : pocketDepth > 0 ? 1 : 0
+    const target = pocketDepth > 0 ? 1 : wet ? underwaterRamp(depth) : 0
     if (jumped && !wet && !split && (kind === null || !nearSea)) {
       this.blend.value = 0
     } else {
@@ -1116,7 +1119,7 @@ export class Underwater {
       this.blend.value += Math.max(-step, Math.min(step, target - this.blend.value))
     }
     cameraAmounts.set(this.game.camera, this.blend.value)
-    lensBlend.value = pocketDepth > 0 ? 0 : this.blend.value
+    lensBlend.value = pocketDepth > 0 && !wet ? 0 : this.blend.value
     const mKind = wet ? kind : null, mDepth = wet ? depth : 0
     medium.kind = mKind
     medium.depth = mDepth
@@ -1129,6 +1132,7 @@ export class Underwater {
     const cover = inSurfaceBand ? lensCoverNow(this.game.camera) : null
     const lavaCross = cover === 'split' || cover === 'under'
     cameraInWater.value = (wet && kind === 'water') || pocketDepth > 0 ? 1 : 0
+    cameraInPocket.value = pocketDepth > 0 ? 1 : 0
     cameraInLava.value = (wet || lavaCross) && kind === 'lava' ? 1 : 0
 
     const sky = this.findSky()
@@ -1325,6 +1329,7 @@ export class Underwater {
     mireGlowUniforms.strength.value = 0
     this.restore()
     cameraInWater.value = 0
+    cameraInPocket.value = 0
     cameraInLava.value = 0
     this.blend.value = 0
     this.lava.value = 0
