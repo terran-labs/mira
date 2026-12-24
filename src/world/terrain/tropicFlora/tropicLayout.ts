@@ -10,6 +10,7 @@ import { HeightSampler } from '../sampler'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import { buildSpaceCrabColonies } from '../SpaceCrabs'
 import { sampleGrid } from '../surface'
+import { spaceBaseDiscs } from '../../architecture/baseFootprint'
 
 export type TropicCanopyKind = 'sunscroll' | 'cathedral-fig'
 export type TropicLagoonKind = 'tidewheel' | 'moonfire'
@@ -86,8 +87,9 @@ export function buildTropicFloraLayout(
 
   // Reserve space bases and graded approach ramps (#542)
   for (const sb of data.spaceBases ?? []) {
-    const r = Math.max(sb.footprintRadius, sb.gradeRadius ?? 0)
-    occ.register({ x: sb.x, z: sb.z, radius: r, clearance: TROPIC_SPACEBASE_MARGIN, category: 'spaceBase' })
+    for (const d of spaceBaseDiscs(sb)) {
+      occ.register({ x: d.x, z: d.z, radius: d.r, clearance: TROPIC_SPACEBASE_MARGIN, category: 'spaceBase' })
+    }
   }
 
   // Reserve beach space-crab colonies and their routes (#707)

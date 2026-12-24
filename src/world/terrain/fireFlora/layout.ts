@@ -6,6 +6,7 @@ import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import type { HeightSampler } from '../sampler'
 import { materializationPointOf } from '../spawn'
 import type { Species } from './plants'
+import { spaceBaseDiscs } from '../../architecture/baseFootprint'
 
 export interface FireSite {
   x: number
@@ -33,7 +34,7 @@ export function fireSites(sampler: HeightSampler, liquid: (x: number, z: number)
   const arrival = materializationPointOf(sampler)
   reserve(arrival, 38)
   for (const base of data.spaceBases ?? []) {
-    reserve(base, Math.max(base.footprintRadius, base.gradeRadius ?? 0, base.plinthRadius) + 8)
+    for (const d of spaceBaseDiscs(base)) reserve(d, d.r + 8)
     if (base.featured) reserve(base.featured, 38)
   }
   for (const cave of data.caves ?? []) reserve(cave, cave.clearRadius + 4)

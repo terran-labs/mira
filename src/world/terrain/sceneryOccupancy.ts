@@ -3,6 +3,7 @@ import { wrapDelta } from '../../../shared/wrap'
 import { SPAWN_BLEND_RADIUS, type TerrainData } from './generate'
 import { ROAD_FLAT_HALF } from './roadConstants'
 import { underInsetRoof } from './terrainInsets'
+import { spaceBaseDiscs } from '../architecture/baseFootprint'
 
 export interface Footprint {
   x: number
@@ -180,7 +181,8 @@ export function structuralOccupancy(data: TerrainData, wrecks: readonly { x: num
   for (const arch of data.arches ?? []) reserve(arch, arch.halfSpan + 2 * arch.pierRadius, 'arch')
   for (const structure of data.architectures ?? []) reserve(structure, structure.radius * structure.scale, 'architecture')
   for (const base of data.spaceBases ?? []) {
-    reserve(base, Math.max(base.gradeRadius ?? 0, base.footprintRadius, base.plinthRadius), 'spaceBase', 6)
+    // Only the ground the base stands on, so scenery returns between its roads and domes (#542).
+    for (const d of spaceBaseDiscs(base)) reserve(d, d.r, 'spaceBase', 6)
     if (base.featured) reserve(base.featured, 36, 'spaceBase')
   }
   for (const wreck of wrecks) reserve(wreck, wreck.radius, 'wreck', 2)

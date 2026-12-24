@@ -47,6 +47,7 @@ import {
 import { isFreshwaterWorld, usesGlacialBasinPasses } from './worldTraits'
 import { sierraBasinFrame } from './glacialBasinFrame'
 import { sierraBankThicketSites } from './glacialShore'
+import { spaceBaseDiscs } from '../architecture/baseFootprint'
 
 /** #762: the bank willow was hidden in new Alpine worlds until its generated replacement existed (now in trees.ts). */
 export const SIERRA_BANK_WILLOW_HIDDEN = false
@@ -397,9 +398,10 @@ export const forestPass: TerrainPass = {
     const rawSpaceBases = data.spaceBases ?? []
     for (let bi = 0; bi < rawSpaceBases.length; bi++) {
       const sb = rawSpaceBases[bi]
-      // Clear of the base and its graded approach lanes (#542).
-      const sr = Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + 6
-      caves.push({ x: sb.x, z: sb.z, r2: sr * sr })
+      // Clear of the ground the base stands on and of each ramp's run-out (#542). Trees return
+      // to the graded land between its roads.
+      if (sb.featured) caves.push({ x: sb.featured.x, z: sb.featured.z, r2: 36 * 36 })
+      for (const d of spaceBaseDiscs(sb)) caves.push({ x: d.x, z: d.z, r2: (d.r + 6) ** 2 })
     }
     const arches = data.arches ?? []
     const archPiers: { x: number; z: number; pr2: number }[] = []
