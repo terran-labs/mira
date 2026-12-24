@@ -2233,9 +2233,30 @@ export function buildSpaceBaseThreeGroup(built: BuiltSpaceBase): THREE.Group {
 
 // Guard surfaces collide with chassis but do not supply ground to suspension rays.
 const GROUP_BASE_GUARD = 0x0010
-const attachedGuards = new WeakMap<RAPIER.Collider, RAPIER.Collider>()
+/** A face whose normal rises less than this (45 degrees) is a wall: nobody drives on it. */
+const WALL_NORMAL_Y = Math.SQRT1_2
+/** The other solids of a base, moved and removed with its road surface. */
+const companions = new WeakMap<RAPIER.Collider, readonly RAPIER.Collider[]>()
 
-/** Attach the road/structure collider and its optional separate guard contact surface. */
+/** The faces of a base people drive on, and its walls, towers, kerbs and undersides, over the same vertices. */
+export function splitWalls({ vertices, indices }: TriangleMeshData): { road: Uint32Array; walls: Uint32Array } {
+  const road: number[] = [], walls: number[] = []
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = indices[i] * 3, b = indices[i + 1] * 3, c = indices[i + 2] * 3
+    const ux = vertices[b] - vertices[a], uy = vertices[b + 1] - vertices[a + 1], uz = vertices[b + 2] - vertices[a + 2]
+    const vx = vertices[c] - vertices[a], vy = vertices[c + 1] - vertices[a + 1], vz = vertices[c + 2] - vertices[a + 2]
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx
+    const list = Math.abs(ny) < WALL_NORMAL_Y * Math.hypot(nx, ny, nz) ? walls : road
+    list.push(indices[i], indices[i + 1], indices[i + 2])
+  }
+  return { road: new Uint32Array(road), walls: new Uint32Array(walls) }
+}
+
+/**
+ * Attach a base's solids: the road surface, whose handle stands for the base, its walls and its guard rails.
+ * Walls and rails are slippery. With the road's grip, a truck pressed into the corner between a rail and a wall
+ * was held harder the harder it pulled, and nothing but the Zorb got it out (#1115).
+ */
 export function attachSpaceBaseCollider(
   world: RAPIER.World,
   built: BuiltSpaceBase,
@@ -2243,42 +2264,41 @@ export function attachSpaceBaseCollider(
   yaw = 0,
 ): RAPIER.Collider {
   const halfYaw = yaw * 0.5
-  const desc = (mesh: TriangleMeshData) => RAPIER.ColliderDesc.trimesh(
-    mesh.vertices, mesh.indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES,
+  const desc = (vertices: Float32Array, indices: Uint32Array) => RAPIER.ColliderDesc.trimesh(
+    vertices, indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES,
   )
     .setTranslation(origin.x, origin.y, origin.z)
     .setRotation({ x: 0, y: Math.sin(halfYaw), z: 0, w: Math.cos(halfYaw) })
-  const surface = world.createCollider(desc(built.collider)
+  const slippery = (vertices: Float32Array, indices: Uint32Array, group: number) => world.createCollider(desc(vertices, indices)
+    .setCollisionGroups(groups(group, GROUP_ALL))
+    .setFriction(0.08)
+    .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Multiply)
+    .setRestitution(0)
+    .setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Min))
+  const { collider } = built, { road, walls } = splitWalls(collider), { guards } = collider
+  const surface = world.createCollider(desc(collider.vertices, road)
     .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
     .setFriction(0.9))
-  const guards = built.collider.guards
-  if (guards) {
-    const rail = world.createCollider(desc(guards)
-      .setCollisionGroups(groups(GROUP_BASE_GUARD, GROUP_ALL))
-      .setFriction(0.08)
-      .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Multiply)
-      .setRestitution(0)
-      .setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Min))
-    attachedGuards.set(surface, rail)
-  }
+  const others: RAPIER.Collider[] = []
+  if (walls.length) others.push(slippery(collider.vertices, walls, GROUP_TERRAIN))
+  if (guards) others.push(slippery(guards.vertices, guards.indices, GROUP_BASE_GUARD))
+  companions.set(surface, others)
   return surface
 }
 
-/** A world wrap moves the road and its guard to the same tile without recreating either. */
+/** A world wrap moves the road and its companions to the same tile without recreating them. */
 export function translateSpaceBaseCollider(
   surface: RAPIER.Collider,
   position: { readonly x: number; readonly y: number; readonly z: number },
 ): void {
   surface.setTranslation(position)
-  const rail = attachedGuards.get(surface)
-  if (rail?.isValid()) rail.setTranslation(position)
+  for (const other of companions.get(surface) ?? []) if (other.isValid()) other.setTranslation(position)
 }
 
-/** Remove both fixed colliders while keeping the primary handle as the base identity. */
+/** Remove every solid of the base; the road's handle is the base's identity. */
 export function removeSpaceBaseCollider(world: RAPIER.World, surface: RAPIER.Collider): void {
-  const rail = attachedGuards.get(surface)
-  if (rail?.isValid()) world.removeCollider(rail, true)
-  attachedGuards.delete(surface)
+  for (const other of companions.get(surface) ?? []) if (other.isValid()) world.removeCollider(other, true)
+  companions.delete(surface)
   if (surface.isValid()) world.removeCollider(surface, true)
 }
 
