@@ -295,7 +295,7 @@ function chamfer(field: Float32Array, n: number, cell: number): void {
   }
 }
 
-function buildGrid(world: CreatureWorld, spec: GroupSpec): Grid {
+export function buildGrid(world: CreatureWorld, spec: GroupSpec): Grid {
   const { cell } = spec, { x, z, radius } = spec.home
   const n = Math.max(8, Math.ceil(2 * radius / cell))
   const x0 = x - n * cell / 2, z0 = z - n * cell / 2
