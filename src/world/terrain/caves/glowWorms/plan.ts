@@ -83,6 +83,8 @@ const CELL = 0.5
 const MOUTH_BARE = 7
 const MOUTH_FULL = 24
 const WASH_CELL = 1.7
+/** How far a light sits off the rock field it was found on (m). */
+const OFF_ROCK = 0.12
 
 function hash(x: number, y: number, seed: number): number {
   let h = (Math.imul(x | 0, 0x27d4eb2d) ^ Math.imul(y | 0, 0x165667b1) ^ Math.imul(seed | 0, 0x9e3779b1)) >>> 0
@@ -228,7 +230,9 @@ export function* planGlowWormSteps(
         const bright = 0.28 + 0.72 * r1 * r1 * r1
         const still = shelter * (wet ? 1 : 0.6)
         const thread = look.thread * (0.25 + 0.75 * r2) * (0.35 + 0.65 * still)
-        pos.push(_w.x - c.centreX + nx * 0.05, roof + ny * 0.05, _w.z - c.centreZ + nz * 0.05)
+        // Out along the normal: the drawn rock is a metre grid's reading of this field, so it
+        // stands a little proud of it in places and would cut a light in half.
+        pos.push(_w.x - c.centreX + nx * OFF_ROCK, roof + ny * OFF_ROCK, _w.z - c.centreZ + nz * OFF_ROCK)
         nrm.push(nx, ny, nz)
         dat.push(hash(i * 16 + k, j * 16 + k, seed + 41), bright, thread, wet && level < roof - 0.5 ? level : NO_WATER)
       }

@@ -1,7 +1,8 @@
 /**
  * Cave glow worm captures (#1003). A capture for review, not a check.
  *
- *   tools/heavy.sh node tools/glow-worm-shots.mjs <built checkout> <out dir> [--world=archipelago.8526] [--looks=1,2,3] [--sizes=desktop,phone] [--mirror=0]
+ *   on Nexus: add capture <commit> <name> -- 'node tools/glow-worm-shots.mjs - "$NEXUS_OUT"'  (its server is $NEXUS_URL)
+ *   elsewhere: node tools/glow-worm-shots.mjs <built checkout> <out dir> [--world=archipelago.8526] [--looks=1,2,3] [--sizes=desktop,phone] [--mirror=0]
  *
  * One cave, one set of poses, every look: so the frames differ only in the look. The cave is the
  * one whose colony has the most lights, and every place the camera stands comes from the game's
@@ -19,7 +20,8 @@
  * is not in a dark cave. The interface is hidden.
  *
  * A phone frame is a phone page: a phone's user agent, and the take fails unless the game runs its
- * mobile profile (the mobile row of gfx.glowWormShare is what the page must hold).
+ * mobile profile: asked of src/core/quality.ts on a development server, and read from the mobile
+ * row of gfx.glowWormShare on a built page, which cannot be asked.
  *
  * Per run: the frames, what was built after entry (none is right), the page's errors and each
  * colony's counts, in report-<time>.json beside the PNGs. Resumable: a frame already there is skipped.
@@ -27,7 +29,6 @@
 import { chromium } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
-import { serveStable } from './serve-stable.mjs'
 
 const [dir = '.', out = '/tmp/mira-1003/frames', ...flags] = process.argv.slice(2)
 const flag = (name, fallback) => flags.find((f) => f.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback
@@ -47,8 +48,9 @@ const ticks = async (page, n) => {
   await page.waitForFunction(({ from, n }) => window.mira.game.tick >= from + n, { from, n }, { timeout: 120000 })
 }
 
-const app = await serveStable({ dir, port: 0 })
-const base = `http://beta.localhost:${app.server.address().port}/`
+const served = process.env.NEXUS_URL
+const app = served ? null : await (await import('./serve-stable.mjs')).serveStable({ dir, port: 0 })
+const base = served ?? `http://beta.localhost:${app.server.address().port}/`
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 const report = []
 let failed = false
@@ -101,10 +103,12 @@ try {
       }, HOUR)
       // The profile the game runs, read from the level's own row for this feature.
       row.share = await page.evaluate(() => window.mira.params.get('gfx.glowWormShare').value)
-      if (phone && gfx === '2' && Math.abs(row.share - MOBILE_SHARE_AT_MEDIUM) > 1e-6) {
-        throw new Error(`the game does not run its mobile profile on the phone page: gfx.glowWormShare is ${row.share}`)
-      }
-      row.profile = phone && gfx === '2' ? 'mobile' : `not checked (share ${row.share})`
+      if (served) {
+        row.profile = await page.evaluate(async () => (await import('/src/core/quality.ts')).resolvedQualityProfile())
+      } else if (gfx === '2') {
+        row.profile = Math.abs(row.share - MOBILE_SHARE_AT_MEDIUM) < 1e-6 ? 'mobile' : 'desktop'
+      } else row.profile = 'not known'
+      if (phone && row.profile !== 'mobile') throw new Error(`the game runs its ${row.profile} profile on a phone page`)
       if (mirror !== '') await page.evaluate((v) => window.mira.params.set('gfx.glowWormMirror', v), Number(mirror))
 
       const sites = await page.evaluate(() => window.mira.terrain.glowWorms.sites())
@@ -182,7 +186,7 @@ try {
 } finally {
   await writeFile(`${out}/report-${new Date().toISOString().replace(/[:.]/g, '-')}.json`, JSON.stringify(report, null, 1))
   await browser.close()
-  await app.close?.()
+  await app?.close?.()
 }
 for (const r of report) {
   if (r.errors.length || r.builtInPlay?.length) failed = true

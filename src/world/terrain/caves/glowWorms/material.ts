@@ -24,7 +24,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, abs, attribute, cameraPosition, cross, exp, float, floor, fract, max, mix, modelWorldMatrix, normalize,
+  Fn, If, abs, attribute, cameraPosition, cross, exp, float, floor, fract, fwidth, max, mix, modelWorldMatrix, normalize,
   positionGeometry, renderGroup, sin, smoothstep, time, uniform, uv, varying, vec2, vec3, vec4,
 } from 'three/tsl'
 import { applyCurve } from '../../../curve'
@@ -189,13 +189,17 @@ export function createGlowWormMaterial(): THREE.MeshBasicNodeMaterial {
           const ray = image.sub(cameraPosition).toVar()
           const path = ray.length().max(1e-3).toVar()
           const hit = cameraPosition.add(ray.mul(eyeAbove.div(cameraPosition.y.sub(image.y)))).toVar()
-          const glance = float(1).sub(eyeAbove.div(hit.sub(cameraPosition).length().max(1e-3))).clamp(0, 1)
+          const hitDist = hit.sub(cameraPosition).length().max(1e-3).toVar()
+          const glance = float(1).sub(eyeAbove.div(hitDist)).clamp(0, 1)
+          // The image is as far off as the whole path, but its quad is drawn on the water, nearer:
+          // it is made smaller by that ratio, so it covers the angle the image does.
+          const nearer = hitDist.div(path).toVar()
           const fresnel = glance.mul(glance).mul(glance).mul(0.82).add(0.18)
           // Ripples: the image wanders a little and is drawn out toward the eye.
-          const wander = sin(time.mul(1.1).add(seed.mul(60))).mul(path.mul(0.0035))
+          const wander = sin(time.mul(1.1).add(seed.mul(60))).mul(hitDist.mul(0.0035))
           const core = max(float(GLOW_WORM_CORE), path.mul(GLOW_WORM_MIN_ANGLE)).min(path.mul(0.02)).toVar()
           const spread = float(GLOW_WORM_CORE).div(core).toVar()
-          const half = core.mul(u.light.y)
+          const half = core.mul(u.light.y).mul(nearer)
           const local = hit.sub(centre).add(aPos).add(vec3(0, 0.04, 0)).add(side.mul(wander))
           const stretch = glance.mul(1.2).add(1.1)
           out.xyz.assign(local.add(side.mul(corner.x).add(upward.mul(corner.y).mul(stretch)).mul(half.mul(2))))
@@ -222,6 +226,8 @@ export function createGlowWormMaterial(): THREE.MeshBasicNodeMaterial {
   const shaded = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     const k = vLit.x, lit = vLit.y
+    // How much of a quad one pixel covers. Taken here because a derivative may not sit in a branch.
+    const pixel = fwidth(uv().y).toVar()
     If(lit.greaterThan(0.0005), () => {
       const p = uv().mul(2).sub(1).toVar()
       const r2 = p.dot(p).toVar()
@@ -233,9 +239,7 @@ export function createGlowWormMaterial(): THREE.MeshBasicNodeMaterial {
           const size = u.light.y
           const core = exp(r2.mul(size).mul(size).mul(-1.4))
           const edge = float(1).sub(r2).toVar()
-          // A reflection keeps its core and a fifth of its halo: thousands of full halos laid on
-          // the water add up to a smear (seen in the first captures).
-          const halo = edge.mul(edge).mul(edge).mul(u.light.z).mul(k.greaterThan(1.5).select(float(0.2), float(1)))
+          const halo = edge.mul(edge).mul(edge).mul(u.light.z)
           out.xyz.assign(mix(tint, vec3(1), core.mul(0.45)))
           out.w.assign(core.add(halo).mul(lit).mul(u.light.x))
         })
@@ -252,7 +256,14 @@ export function createGlowWormMaterial(): THREE.MeshBasicNodeMaterial {
           const off = abs(fract(across).sub(0.5).add(h2.sub(0.5).mul(0.6))).toVar()
           const metres = down.mul(vLit.w)
           const thread = float(1).sub(smoothstep(0.0, 0.07, off))
-          const bead = float(1).sub(smoothstep(0.0, 0.2, off)).mul(float(1).sub(smoothstep(0.1, 0.34, abs(fract(metres.mul(85).add(h2.mul(7))).sub(0.5)))))
+          // Droplets a centimetre or two apart, each thread at its own spacing and each droplet its
+          // own size. Where they are finer than a pixel the thread shows their average instead, so
+          // they never alias into a grid of dots.
+          const along = metres.mul(h2.mul(45).add(50)).add(h1.mul(17)).toVar()
+          const drop = fract(sin(floor(along).mul(91.7).add(index.mul(7.3)).add(vLit.z.mul(53.1))).mul(15731.7))
+          const beads = float(1).sub(smoothstep(0.0, 0.2, off)).mul(float(1).sub(smoothstep(0.08, 0.36, abs(fract(along).sub(0.5))))).mul(drop.mul(0.8).add(0.2))
+          const finer = smoothstep(0.25, 0.7, pixel.mul(vLit.w).mul(h2.mul(45).add(50)))
+          const bead = mix(beads, thread.mul(0.25), finer).toVar()
           // Lit by the larva above it: strong for the first hand's width, then failing.
           const fall = float(1).div(metres.mul(metres).mul(380).add(1))
           const tip = float(1).sub(smoothstep(reach.mul(0.82), reach, down))
