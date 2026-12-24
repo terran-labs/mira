@@ -3,6 +3,7 @@ import { faceDirection, vec3 } from 'three/tsl'
 import { reyClothValue } from './params'
 import { retire } from '../../core/retire'
 import type { ReyPoseInput, ReyRig } from './ReyRig'
+import type { ReyStopMotion } from './footGait'
 import { tailSurface } from './tail'
 
 const LINEN = '#eee0c8'
@@ -179,7 +180,7 @@ export class ReyDrape {
     this.tow = source.tow
   }
 
-  update(p: ReyPoseInput, gather = 0, _tailDeflection = 0): void {
+  update(p: ReyPoseInput, gather = 0, _tailDeflection = 0, follow?: ReyStopMotion): void {
     const dt = bounded(p.dt, 0, 0.1)
     const forward = bounded(p.forwardSpeed, -20, 60)
     const speed = bounded(p.speed, 0, 60)
@@ -217,21 +218,21 @@ export class ReyDrape {
     this.rig.chest.getWorldQuaternion(this.orientation).invert()
     this.gravity.set(0, -1, 0).applyQuaternion(this.orientation)
     const safeGather = bounded(gather, 0, 1)
-    this.writeCape(speed, safeGather)
+    this.writeCape(speed, safeGather, follow)
     this.writeTail()
     this.position.needsUpdate = true
     this.object.geometry.computeVertexNormals()
   }
 
-  private writeCape(speed: number, gather: number): void {
+  private writeCape(speed: number, gather: number, follow?: ReyStopMotion): void {
     const { width, shoulder, drop } = this.detail
     const columns = width + 1
     const { depth: foldDepth, hemRise, waveSin, waveCos } = this.capeFolds
     // Keep a rearward minimum against the moving limbs, including reverse motion.
     const reach = 0.18 * this.tow + this.clearance
     const pitch = clamp(0.27 + this.lift + 0.38 * this.gravity.z + reach, 0.23 + reach, 1.24)
-    const fall = Math.cos(pitch)
-    const trail = Math.sin(pitch)
+    const baseFall = Math.cos(pitch)
+    const baseTrail = Math.sin(pitch)
     const drift = clamp(this.drift + this.gravity.x * 0.16, -0.25, 0.25)
     const airflow = Math.min(1, speed / 22)
     const flutter = 0.008 + airflow * 0.049
@@ -279,8 +280,16 @@ export class ReyDrape {
         // The hem curls upward and trails behind the boots; the center gets more tail clearance.
         const hemCurl = hemRise[index] + .28 * (waveWeight + wave) * t * t
         const rearClearance = t * t * (.065 - .023 * edge)
+        // A wave travels from shoulder to hem. Keep the middle behind the
+        // tail, let the loose corners fan out and curl around the thighs.
+        const carry = follow?.sample(.04 + t * .12) ?? 0
+        const sweep = carry * (follow?.forward ?? 0)
+        const angle = pitch - sweep * (.38 + .52 * edge * edge) * t
+        const fall = sweep ? Math.cos(angle) : baseFall
+        const trail = sweep ? Math.sin(angle) : baseTrail
+        const flare = carry * (.14 * u + .18 * (follow?.across ?? 0))
         this.write(index, this.torsoMatrix,
-          shoulderX + (drift + .028 - edgeTuck + .36 * wave * edge) * t * t + u * widthChange,
+          shoulderX + (drift + .028 - edgeTuck + .36 * wave * edge + flare) * t * t + u * widthChange,
           shoulderY - length * fall + fold * (.55 * slack + trail * t) + (belly + wave) * trail - .060 * t * t * trail + hemCurl,
           shoulderZ + length * trail + fold * (slack + fall * t) + (belly + wave) * fall + rearClearance)
       }

@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import type { ReyPoseInput } from './ReyRig'
+import type { ReyStopMotion } from './footGait'
 import { reyTailResponse } from './params'
 
 const links = 5
@@ -75,7 +76,7 @@ export class ReyTail {
     }
   }
 
-  update(p: ReyPoseInput, deflection = 0, climbing = false) {
+  update(p: ReyPoseInput, deflection = 0, climbing = false, follow?: ReyStopMotion) {
     const dt = clamp(p.dt || 0, 0, .1), speed = clamp(p.speed || 0, 0, 30)
     const board = clamp(p.boardBlend || 0, 0, 1), glide = clamp(p.glideBlend || 0, 0, 1)
     const steer = clamp(p.steer || 0, -1, 1), fall = clamp(-(p.verticalSpeed || 0) / 9, 0, 1)
@@ -97,7 +98,13 @@ export class ReyTail {
       // trail it behind a gliding body. A landing briefly presses it down.
       const pitch = .042 - board * .17 - glide * .22 - fall * .10 + clamp(p.crouch || 0, 0, 1) * .08
       const lift = this.lift[i].follow(climbing ? 0 : pitch * (.65 + u), frequency, dt, reset)
-      bone.rotation.set(lift, sway * u, sway * (1 - u) + (i === 0 ? deflection : 0))
+      // Sweep around the outside of the catching thigh before the tip curls
+      // forward. Rotating the links preserves their lengths and the floor solve.
+      const carry = follow?.sample(.07 + u * .20) ?? 0
+      const outside = follow ? follow.side * follow.forward + follow.across : 0
+      bone.rotation.set(lift + carry * (follow?.forward ?? 0) * (.045 + .32 * u),
+        sway * u + carry * outside * .11,
+        sway * (1 - u) + carry * outside * .21 * (1 - u) + (i === 0 ? deflection : 0))
       bone.updateMatrix()
       this.delta.subVectors(bind[i + 1], bind[i])
       if (i >= 2 && p.terrain && !climbing && !board && !p.swimming) {

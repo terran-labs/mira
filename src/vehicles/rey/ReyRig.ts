@@ -88,7 +88,7 @@ export class ReyRig extends ReySkeleton {
     sculpt.update(this.lastPose?.boardBlend)
     if (this.lastPose && drape) {
       if (previousDrape) drape.copyMotionFrom(previousDrape)
-      drape.update({ ...this.lastPose, dt: 0, reset: !previousDrape }, this.transferGather)
+      drape.update({ ...this.lastPose, dt: 0, reset: !previousDrape }, this.transferGather, 0, this.motion.follow)
     }
   }
 
@@ -143,8 +143,8 @@ export class ReyRig extends ReySkeleton {
       if (this.transferGather < .005) this.transferGather = 0
       if (Math.abs(this.transferTail) < .005) this.transferTail = 0
     }
-    this.tail.update(p, this.transferTail)
-    drape?.update(p, this.transferGather)
+    this.tail.update(p, this.transferTail, false, this.motion.follow)
+    drape?.update(p, this.transferGather, 0, this.motion.follow)
   }
 
   /** Transfers pose the joints directly while vehicle physics stays in the active slot. */

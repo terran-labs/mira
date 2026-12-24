@@ -1,7 +1,8 @@
 import { expect, it, onTestFinished } from 'vitest'
 import * as T from 'three/webgpu'
+import { params } from '../../shared/params'
 import { ReyRig, type ReyPoseInput } from '../../src/vehicles/rey/ReyRig'
-import { REY_REST_HEIGHT, reyPivotAngle, reyRunAt } from '../../src/vehicles/rey/params'
+import { REY_REST_HEIGHT, reyPivotAngle, reyRunAt, reyStopFollow } from '../../src/vehicles/rey/params'
 import { ReyFootGait, type ReyTerrainProbe } from '../../src/vehicles/rey/footGait'
 
 const slope: ReyTerrainProbe = (x, z, _, hit) => {
@@ -156,6 +157,28 @@ it.each(['walk', 'run', 'flight'] as const)('finishes a %s on the slope with one
   expect(landings.length).toBeGreaterThan(0)
   expect(new Set(landings).size).toBe(landings.length)
   if (mode === 'flight') expect(landings).toHaveLength(2)
+})
+
+it('keeps both leg solves identical while the shoulders carry through a run stop', () => {
+  const rig = fixture(), original = reyStopFollow.value
+  onTestFinished(() => { params.set(reyStopFollow.def.id, original) })
+  function replay(amount: number) {
+    params.set(reyStopFollow.def.id, amount)
+    const frames: T.Vector3[][] = []
+    for (let i = -60; i < 60; i++) {
+      const speed = i < 0 ? reyRunAt.value * 1.6 : 0
+      const z = -Math.min(i, 0) * speed * pose.dt
+      rig.object.position.set(0, REY_REST_HEIGHT - .12 * z, z)
+      rig.update({ ...pose, speed, forwardSpeed: speed, reset: i === -60 })
+      if (i >= 0) frames.push([rig.leftLeg, rig.rightLeg].flatMap(leg =>
+        [leg.hip, leg.knee, leg.ankle, leg.toes].map(bone => bone.getWorldPosition(new T.Vector3()))))
+    }
+    return frames
+  }
+  const rest = replay(0)
+  replay(reyStopFollow.def.max!).forEach((points, frame) => {
+    points.forEach((p, i) => expect(p.distanceTo(rest[frame][i])).toBeLessThan(1e-6))
+  })
 })
 
 it('holds a world target as both neck joints follow, without dragging either sole', () => {

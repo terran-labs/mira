@@ -1,5 +1,5 @@
 import { Quaternion, Vector3 } from 'three/webgpu'
-import { REY_REST_HEIGHT, reyBrakeReach, reyGaitLift, reyGaitStep, reyGatherTime, reyPivotAngle, reyPivotTime, reyWalkSpeed, reyRunAt } from './params'
+import { REY_REST_HEIGHT, reyBrakeReach, reyGaitLift, reyGaitStep, reyGatherTime, reyPivotAngle, reyPivotTime, reyStopFollow, reyWalkSpeed, reyRunAt } from './params'
 
 export interface ReyGroundContact {
   readonly point: Vector3
@@ -67,8 +67,49 @@ export class ReyGaitFoot {
   }
 }
 
+/** A single braking impulse travels up the spine and out through the cloth
+ * and tail. Each samples the same arrival at a different delay, even at a
+ * detail switch. Nothing here feeds back into the support solve. */
+export class ReyStopMotion {
+  private pace = 0
+  private age = 0
+  private amplitude = 0
+  side = 1
+  forward = 1
+  across = 0
+
+  reset(): void { this.pace = this.amplitude = 0 }
+
+  advance(dt: number, speed: number): void {
+    // By touchdown the reported velocity has usually fallen almost to zero.
+    this.pace = Math.max(speed, this.pace * Math.exp(-dt * 1.3))
+    this.age += dt
+    if (this.age > .88) this.amplitude = 0
+  }
+
+  begin(side: number, direction: Vector3, forward: Vector3): void {
+    this.age = 0
+    this.side = side
+    this.forward = direction.dot(forward)
+    this.across = direction.z * forward.x - direction.x * forward.z
+    const scale = Math.min(1, this.pace / (1.15 * reyRunAt.value))
+    this.amplitude = scale * scale * reyStopFollow.value
+    this.pace = 0
+  }
+
+  sample(delay = 0): number {
+    const t = this.age - delay
+    if (!this.amplitude || t <= 0 || t >= .59) return 0
+    const bend = t < .15 ? smooth(t / .15)
+      : t < .37 ? 1 - 1.24 * smooth((t - .15) / .22)
+      : -.24 * (1 - smooth((t - .37) / .22))
+    return this.amplitude * bend
+  }
+}
+
 /** The cycle follows displacement. Faster travel lengthens each step by adding flight time. */
 export class ReyFootGait {
+  readonly follow = new ReyStopMotion()
   readonly left = new ReyGaitFoot(-1)
   readonly right = new ReyGaitFoot(1)
   readonly rootStep = new Vector3()
@@ -119,6 +160,7 @@ export class ReyFootGait {
   get placing(): ReyGaitFoot | undefined { return this.placingFoot }
 
   reset(): void {
+    this.follow.reset()
     this.ready = false
     this.rootStep.set(0, 0, 0)
     this.moving = false
@@ -275,7 +317,10 @@ export class ReyFootGait {
       return
     }
     const reach = reyBrakeReach.value * (.20 + .80 * this.recentRun) / (1 + Math.abs(this.climbGrade(support)))
-    if (this.place(free, 'brake', reach, root, rotation, probe)) this.gather = support
+    if (this.place(free, 'brake', reach, root, rotation, probe)) {
+      this.gather = support
+      this.follow.begin(free.side, this.direction, this.forward)
+    }
   }
 
   /** Use actual heading on both local and interpolated riders. A held nudge
@@ -559,6 +604,7 @@ export class ReyFootGait {
     this.runBlend += (Number(this.running) - this.runBlend) * (1 - Math.exp(-12 * dt))
 
     this.compression *= Math.exp(-12 * dt)
+    this.follow.advance(dt, speed)
     if (speed < 0.22 && (reseat || translation <= dt * 0.22)) {
       if (this.moving) this.stop(root, rotation, probe)
       this.moving = false

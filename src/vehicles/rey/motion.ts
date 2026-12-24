@@ -137,6 +137,7 @@ export class ReyMotion {
   }
 
   private readonly gait = new ReyFootGait()
+  get follow() { return this.gait.follow }
   /** Boots that have come down so far, for the footstep sound (#883). */
   get footfalls(): number { return this.gait.footfalls }
   /** Where the newest of them landed, for the print it leaves (#887). */
@@ -215,7 +216,11 @@ export class ReyMotion {
     const walkLoad = -Math.sin(phase + .32) * Math.sqrt(this.strideWeight) * (1 - .55 * run)
     const support = (walkLoad + this.gait.pivotLoad * (1 - this.strideWeight)) * (1 - blend)
     const glance = Math.abs(steer) > Math.abs(this.gait.pivotTurn) ? steer : -this.gait.pivotTurn
-    this.look(p, glance, dt, rig.detail !== 2 && reyEyeMotion.value && !p.towed && !glide)
+    const follow = this.follow
+    const carry = follow.sample() * (1 - blend) * (1 - glide)
+    const brace = Math.max(0, carry, follow.sample(.12)) * (1 - blend)
+    // Keep steering and explicit targets. Defer a wandering glance through the catch.
+    this.look(p, glance, dt, rig.detail !== 2 && reyEyeMotion.value && !p.towed && !glide && (!!p.attention || brace < .02))
     rig.boardAnchor.position.set(0, REY_BOARD_Y, 0)
     rig.boardAnchor.rotation.set(0, 0, p.physicalBank ? 0 : -carve)
 
@@ -254,10 +259,12 @@ export class ReyMotion {
     this.breath = (this.breath + dt * (1.85 + this.effort * 2.4)) % (2 * Math.PI)
     const inhale = Math.sin(this.breath) * (.009 + this.effort * .014)
     const turn = this.chestYaw * .24 + swing * .19 - stanceYaw * (p.towed ? 1 : .31)
-    const bow = -crouch * .115 - run * this.strideWeight * .075 - braking * .10
-    rig.torso.rotation.set(bow * .32, turn * .24, -support * .024)
-    rig.back.rotation.set(bow * .43 + inhale * .36, turn * .36, -support * .036)
-    rig.chest.rotation.set(bow * .25 + inhale, turn * .40, -support * .022)
+      - follow.side * carry * follow.forward * .20
+    const bow = -crouch * .115 - run * this.strideWeight * .075 - braking * .10 - carry * follow.forward * .31
+    const tilt = -support * .082 - carry * follow.across * .23
+    rig.torso.rotation.set(bow * .32, turn * .24, tilt * .29)
+    rig.back.rotation.set(bow * .43 + inhale * .36, turn * .36, tilt * .44)
+    rig.chest.rotation.set(bow * .25 + inhale, turn * .40, tilt * .27)
     rig.jaw.rotation.x = -.022 * this.effort * (1 - Math.cos(this.breath))
     rig.leftArm.clavicle.rotation.set(0, -swing * .06, -twist * .07)
     rig.rightArm.clavicle.rotation.set(0, -swing * .06, -twist * .07 + this.waveWeight * .14)
@@ -276,11 +283,14 @@ export class ReyMotion {
     } else {
       const strafe = lateralSpeed / Math.max(1, speed)
       const longitudinal = forwardSpeed / Math.max(1, speed)
+      // The opposite hand overtakes the braking knee. Its return lags the ribs.
+      const through = follow.sample(.07) * (1 - blend) * (1 - glide)
       const armSwing = swing * longitudinal * (0.38 + this.strideWeight * 0.25)
-      const armX = (1 - blend) * 0.07 + glide * 0.35
+        - through * follow.side * follow.forward * .77
+      const armX = (1 - blend) * 0.07 + glide * 0.35 + through * follow.forward * .31
       const armZ = 0.14 + blend * 0.94 + load * 0.29 + glide * 1.15 + Math.abs(strafe) * this.strideWeight * 0.16
       // Arms extend along -Y. Positive pitch swings the hands toward -Z.
-      const elbow = 0.22 + this.strideWeight * 0.38 + blend * 0.28
+      const elbow = 0.22 + this.strideWeight * 0.38 + blend * 0.28 + brace * .38
       rig.leftArm.shoulder.rotation.set(armX - armSwing + blend * steer * 0.22, 0, -armZ + twist * strafe * 0.12)
       rig.rightArm.shoulder.rotation.set(armX + armSwing - blend * steer * 0.22, 0, armZ + twist * strafe * 0.12)
       rig.leftArm.elbow.rotation.set(elbow - twist * .23 + run * .24, 0, 0)
@@ -308,8 +318,9 @@ export class ReyMotion {
 
     // Decide the skull's rider-space orientation first. Let the neck catch up
     // without pulling the gaze off target when the shoulders roll or twist.
-    rig.head.rotation.set(this.headPitch - .08 - boardLean * .4 - walkLean * .2,
-      this.headYaw + stanceYaw * .14, carve * .07, 'YXZ')
+    const steady = p.attention || p.towed ? 0 : Math.min(1, brace * 1.7)
+    rig.head.rotation.set(this.headPitch - .08 * (1 - steady) - boardLean * .4 - walkLean * .2,
+      this.headYaw + stanceYaw * .14 - steady * follow.across * .48, carve * .07, 'YXZ')
     this.skull.copy(rig.head.quaternion)
     if (p.towed || glide > 0) {
       if (!p.towed) {
