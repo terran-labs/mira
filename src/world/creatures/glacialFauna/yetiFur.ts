@@ -5,6 +5,7 @@ import { groom } from '../worldFauna/groom'
 import { smooth, type Coat } from '../worldFauna/sculpt'
 
 const distantWool = new THREE.Vector3(.49, .39, .27)
+const fir = new THREE.Vector3(.134, .139, .045)
 
 interface YetiFur {
   forest: boolean
@@ -23,7 +24,9 @@ interface YetiFur {
 export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
   const { detail, width, length, shoulder, wrist, head, size, girth } = fit
   const locks = (total: number) => {
-    const fringe = Math.round(.064 * total)
+    // The beard shares the brow comb and trades a few locks for its undercoat.
+    if (fit.forest) total -= Math.min(160, Math.round(.28 * total))
+    const fringe = Math.round((fit.forest ? .104 : .064) * total)
     return brow ? fringe : total - fringe
   }
   const pressure = (x: number, y: number, z: number) => fit.pack && !brow ? packPressure(x, y, z, girth) : 0
@@ -32,10 +35,11 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
   // The brow is in skull space. The rest of the skin is in the root's frame.
   const coat = (x: number, y: number, z: number) => {
     if (brow) {
+      if (fit.forest && y < -.134) return 1.18 * smooth(-y, .135, .256)
       const hairline = .11 + .018 * Math.sin(39*z + 9*x) + .012 * Math.sin(71*z)
       return (.16 + .59 * smooth(Math.abs(z), .145, .31)) * smooth(y, hairline - .033, hairline + .084)
     }
-    const sleeve = smooth(Math.abs(z) / girth, .435, .53)
+    const sleeve = fit.forest ? smooth(Math.abs(z) / girth, .49, .61) : smooth(Math.abs(z) / girth, .435, .53)
     // Each edge recedes at a different height around the limb. Thin the
     // last locks as well as shortening them, leaving the palms bare.
     const edge = .047 * Math.sin(16 * x + 15 * z) + .022 * Math.sin(44 * z - 21 * x)
@@ -54,9 +58,16 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
     const hem = belly * (.54 + .23 * Math.sin(19 * z + 13 * y) + .21 * Math.sin(49 * z - 9 * y))
     const fringe = smooth(y, head.y + (.1 + edge) * size, head.y + (.27 + edge) * size)
     if (fit.forest) {
-      const breast = smooth(x, .08, .35) * (1 - sleeve) * smooth(y, .99, 1.53) * (1 - hood)
+      // Let the belly overhang the thighs. A little hair on the backs of the hands
+      // follows the wrist, with the finger pads and the undersides left bare.
+      const front = smooth(x, -.083, .276) * (1 - sleeve)
+      const apron = smooth(y, shoulder - 1.22, shoulder - .98) * (1 - smooth(y, shoulder - .75, shoulder - .39))
       const face = cheek * smooth(y, shoulder, head.y) * (1 - fringe)
-      return base * (.78 + .45 * back + .32 * collar + .6 * drape) * (1 - .72 * breast) * (1 - face)
+      const handBack = (1 - smooth(x, -.061, .035)) * sleeve
+      const wristFade = smooth(y + .43 * edge, wrist - .11 * handBack, wrist + .245 - .18 * handBack)
+      const heel = smooth(y + edge - .16 * x, .135, .405)
+      return heel * (1 - sleeve * (1 - wristFade)) * (1 - face) *
+        (.94 + .24 * back + .29 * collar + .28 * drape + front * (.47 + .62 * apron))
     }
     return base * (1 - pressure(x, y, z)) * (mane + drape + hem)
       * (1 - .975 * cheek * smooth(y, shoulder, head.y) * (1 - fringe))
@@ -105,15 +116,24 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
       const len = length * Math.max(.08, coat(p.x, p.y, p.z)) * (.55 + .67 * random()) * (1 - .31 * crown)
       hair.spread = width * (hair.level ? 1.83 : nearWidth)
       if (fit.forest) {
-        // Neighbouring locks share a dark channel or a weathered tip.
+        const beard = brow && p.y < -.134
         const mat = .5 + .5 * Math.sin(36 * p.z + 17 * p.x + 4 * p.y + .55 * curl)
-        hair.lift = .62
-        hair.flare = .06 * crown
-        hair.spread *= 1.17
-        hair.shade.multiplyScalar(.69 + .51 * mat)
-        hair.shade.y *= 1 + .16 * mat
-        hair.tip = 1.15
-        return len * (.75 + .33 * mat)
+        const shoulderSun = smooth(Math.abs(p.z) / girth, .27, .59) * smooth(p.y, wrist, wrist + .26)
+        const moss = !brow && p.x < -.174 && p.y > wrist + .54 && mat > .89
+        const needle = moss && curl > .89
+        // Taper over the heels and finger joints. A lock on a downward
+        // facing patch still hangs down instead of projecting off the edge.
+        const limit = brow ? .31 : Math.abs(p.z) > girth * .54 ? p.y - wrist + .24 : p.y - .087
+        along.y = Math.min(along.y, -.69)
+        if (beard) along.x = -.11
+        along.normalize()
+        hair.lift = beard ? .43 : .86
+        hair.flare = -.08 * crown
+        hair.spread *= needle ? .22 : 1.045
+        hair.shade.multiplyScalar(.69 + .49 * mat)
+        if (moss) hair.shade.lerp(fir, needle ? .96 : .62)
+        hair.tip = 1.37 + .63 * shoulderSun + .22 * mat
+        return Math.max(.005, Math.min(limit, len * (.71 + .41 * mat)))
       }
       hair.flare = .31 * crown
       hair.lift = 1.04

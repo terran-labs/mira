@@ -10,12 +10,12 @@ import { FaunaBatch } from './worldFauna/batch'
 import { color, joint, materials, randomStream, smooth, type Coat } from './worldFauna/sculpt'
 
 const peat: BipedPalette = {
-  fur: color(0x483429), pale: color(0x866d4a), under: color(0x251e1b), mantle: color(0x3e3427),
-  skin: color(0x201917), skinLight: color(0x614536), face: color(0x31211a), faceLight: color(0x745341),
+  fur: color(0x543629), pale: color(0xab794c), under: color(0x36221e), mantle: color(0x54392a),
+  skin: color(0x49332b), skinLight: color(0x946e51), face: color(0x36241e), faceLight: color(0x936348),
   mantled: .66, ruff: .91, round: 1,
 }
 
-function study(hip: number, stride: number, build: BipedBuild) {
+function study(hip: number, stride: number, speed: number, build: BipedBuild) {
   // The longer femur and tibia leave the knee flexed at midstance. Both
   // gaits point to this walk, including when a visitor drives close.
   const length = (hip - .1 + .115) / 1.02
@@ -23,23 +23,23 @@ function study(hip: number, stride: number, build: BipedBuild) {
     ...l, hipY: hip, upper: l.upper * length, lower: l.lower * length, cannon: l.cannon * length,
     hipZ: l.hipZ * build.girth, footZ: l.footZ * build.girth,
   }))
-  const walk = { ...YETI.walk, stride, speed: 1.04, duty: .65, lift: .16, bob: .036 }
+  const walk = { ...YETI.walk, stride, speed, duty: .65, lift: .16, bob: .036 }
   const species: SpeciesSpec = { ...YETI, legs, walk, fast: walk, radius: .73, turnRadius: 1.65 }
   return { species, build, hip }
 }
 
 /** Compare the reach and slope of the shoulder without changing the camera or scale. */
 const forms = [
-  study(1.21, 1.58, { tall: 1.03, girth: .96, head: .91, eye: .77, arm: 1.14, shag: .075,
-    stoop: 1.14, grey: 0, forest: { waist: .84, brow: .033, drop: .045 } }),
-  study(1.34, 1.77, { tall: 1.01, girth: .83, head: .82, eye: .79, arm: 1.27, shag: .069,
-    stoop: .84, grey: 0, forest: { waist: .73, brow: .029, drop: .064 } }),
-  study(1.28, 1.69, { tall: 1.09, girth: .91, head: .87, eye: .75, arm: 1.235, shag: .085,
-    stoop: 1.48, grey: 0, forest: { waist: .76, brow: .038, drop: .08 } }),
+  study(1.32, 1.77, .84, { tall: 1.02, girth: 1.11, head: .91, eye: .79, arm: 1.29, shag: .099,
+    stoop: .87, grey: 0, forest: { waist: 1.29, brow: .037, drop: .06 } }),
+  study(1.34, 1.77, 1.04, { tall: 1.01, girth: .95, head: .866, eye: .79, arm: 1.27, shag: .095,
+    stoop: .84, grey: 0, forest: { waist: 1.21, brow: .036, drop: .064 } }),
+  study(1.49, 1.88, 1.04, { tall: 1.12, girth: .891, head: .86, eye: .79, arm: 1.435, shag: .094,
+    stoop: .84, grey: 0, forest: { waist: 1.15, brow: .035, drop: .07 } }),
 ]
 export type BigfootStudy = 0 | 1 | 2
 /** The stand and forest use the same build unless comparing the three studies. */
-export const BIGFOOT_BUILD: BigfootStudy = 2
+export const BIGFOOT_BUILD: BigfootStudy = 1
 export function bigfootSpecies(study: BigfootStudy = BIGFOOT_BUILD) { return forms[study].species }
 
 export function bigfoot(ctx: Coat & { detail?: number }, root: THREE.Group, study: BigfootStudy = BIGFOOT_BUILD) {

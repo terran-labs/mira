@@ -183,15 +183,16 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: B
     [0, 1.98, .495, .638], [0, 2.09, .479, .603], [.021, 2.16, .469, .534], [.038, 2.206, .456, .483]]
     .map(([x, h, d, w]) => {
       if (!forest) return [x, y(h), 0, d * g, w * g]
-      const taper = smooth(h, 1.02, 1.30) * (1 - smooth(h, 1.47, 1.93))
-      const waist = 1 - taper * (1 - forest.waist)
-      return [x * (1 - taper), y(h), 0, d * g * waist, w * g * waist]
+      const belt = smooth(h, .94, 1.25) * (1 - smooth(h, 1.49, 1.93))
+      const width = 1 + belt * (forest.waist - 1)
+      return [x, y(h), 0, d * g * (1 + .52 * (width - 1)), w * g * width]
     })
   const crown = [[-.188, -.04, .435, .435], [-.122, .046, .407, .432], [-.066, .15, .359, .389],
     [-.042, .249, .279, .311], [-.036, .324, .189, .226], [-.024, .362, .082, .096], [.01, .378, .019, .025]]
     .map(([x, h, d, w]) => {
       const extra = (size - 1) * (1 - smooth(h, -.05, .215))
-      return [hx + x*size + .13*extra, hy + h*size, 0, d*size - .10*extra, w*ruff - .042*extra]
+      const rise = forest ? .145 * smooth(h, .09, .39) : 0
+      return [hx + x*size + .13*extra, hy + (h + rise)*size, 0, d*size - .10*extra, w*ruff - .042*extra]
     })
   skin.loft([...trunk, ...crown], body, { ...outline(27, 36), fixedUp: [-1, 0, 0], sockets: [...hips, ...shoulders] })
 
@@ -287,6 +288,7 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: BipedPalette, build:
   const skin = new Sculpt(ctx, skull, 'Face', false, jawSkin)
   const wet = new Sculpt(ctx, skull, 'Nose', true, jawSkin)
   const glass = new Sculpt(ctx, gaze, 'Eyes', true, fixed(root, gaze))
+  const forest = build.forest
   const e = .079 * Math.sqrt(build.eye)
   const iris = color(look === LOOKS[1] ? 0x50869d : 0x995528), pupil = color(0x120f15), sky = color(0xe2f3ff)
   // Flat bridge, broad cheeks. Jaw shares rise towards the outer cheek, so the
@@ -304,17 +306,32 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: BipedPalette, build:
   skin.over(smile).loft([[.154, .161, 0, .074, .118], [.171, .124, 0, .115, .222], [.173, .061, 0, .119, .284],
     [.17, -.022, 0, .111, .317], [.174, -.086, 0, .123, .32], [.184, -.14, 0, .14, .292],
     [.183, -.192, 0, .128, .253], [.178, -.223, 0, .104, .19], [.17, -.229, 0, .083, .149], [.154, -.233, 0, .065, .08]],
-  (p, h, f) => mix(look.face, look.faceLight, smooth(h, -.08, .87)*(.42+.5*(1-smooth(p.y, -.18, .03))+.12*Math.abs(f))),
+  (p, h, f) => {
+    const tint = mix(look.face, look.faceLight, smooth(h, -.08, .87)*(.42+.5*(1-smooth(p.y, -.18, .03))+.12*Math.abs(f)))
+    if (forest) p.y += .35 * Math.min(0, p.y + .044)
+    return tint
+  },
   { rings: 16, nearRings: ctx.mobile ? 26 : 32, steps: 2 })
-  skin.tube([[.297, -.126, -.135, .003], [.31, -.149, -.096, .008], [.317, -.163, -.05, .009],
-    [.319, -.167, 0, .009], [.317, -.163, .05, .009], [.31, -.149, .096, .008], [.297, -.126, .135, .003]], 0x341e1c, 8, 2)
-  wet.oval([.313, -.093, 0], [.029, .028, .058], 0x322322, 0, 10)
   const ruff = new Sculpt(ctx, skull, 'Hood', false, back)
   const hood = mix(frost, look.fur, .22)
+  if (forest) {
+    skin.tube([[.309,-.172,-.093,.004],[.318,-.193,-.048,.008],[.32,-.197,0,.009],
+      [.318,-.193,.048,.008],[.309,-.172,.093,.004]],0x30191a,8,2)
+    wet.oval([.303, -.112, 0], [.041, .049, .097], 0x3a2722, 0, 10)
+    // Let the beard follow the jaw at the chin and fall back against the throat.
+    ruff.over(jawSkin).loft([[.11,-.146,0,.109,.259],[.158,-.212,0,.143,.244],
+      [.136,-.307,0,.149,.211],[.06,-.405,0,.124,.173],[-.02,-.497,0,.083,.118]],
+      hood, { rings: 9, steps: 1 })
+    ruff.over(back)
+  } else {
+    skin.tube([[.297, -.126, -.135, .003], [.31, -.149, -.096, .008], [.317, -.163, -.05, .009],
+      [.319, -.167, 0, .009], [.317, -.163, .05, .009], [.31, -.149, .096, .008], [.297, -.126, .135, .003]], 0x341e1c, 8, 2)
+    wet.oval([.313, -.093, 0], [.029, .028, .058], 0x322322, 0, 10)
+  }
   const lid = new Sculpt(ctx, lids,'Eyelids', false, strand(root, skull, [link(lids, at(lids, root).add(new V(-.155*build.head, 0, 0)), ahead, .06*build.head)]))
   for (const s of sides) {
     const brow = build.forest?.brow ?? 0
-    const z = s*.143, lift = e-.079 - brow * .31
+    const z = s*.143, lift = e-.079 + brow * .29
     ruff.loft([[.222, .112+lift, 0, .075+brow, .045], [.24, .13+lift, s*.093, .083+brow, .053+brow*.48],
       [.214, .115+lift, s*.196, .092+brow, .062+brow*.33], [.153, .057, s*.283, .085, .066], [.079, -.06, s*.327, .04, .04]],
     (p, h) => mix(hood, look.under, .57*(1-smooth(p.y, .031, .13))), { rings: 9, nearRings: ctx.mobile ? 12 : 16, steps: 2, axis:[1, 0, 0] })
@@ -325,6 +342,8 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: BipedPalette, build:
       const ring = smooth(t, .26, .56) * (1 - smooth(t, .7, .86))
       const shade = mix(pupil, iris, ring * (.7 - .28 * h))
       // The pale upper sky reflected across the cornea, under the sun glint.
+      // Coarse rings miss the reflection on the near cornea.
+      if (forest && t > .8 && Math.hypot(p.y / e - .55, (p.z-z) / e - .29) < .165) return sky
       const light = Math.hypot((p.y / e - .31), ((p.z - z) / e - .23))
       return mix(shade, sky, smooth(t, .78, .91) * (1 - smooth(light, .035, .18)))
     },
@@ -333,7 +352,8 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: BipedPalette, build:
     lid.loft([[-.012, .28*e, z-1.15*e, .018, .012], [-.012, .69*e, z-.79*e, .88*e, .021],
       [-.012, 1.045*e, z, 1.29*e, .026], [-.012, .69*e, z+.79*e, .88*e, .021], [-.012, .28*e, z+1.15*e, .018, .012]],
       p => mix(look.face, look.faceLight, .32 + .58 * smooth(p.y, .035, .078)), { rings: 7, nearRings: 12, steps: 2, fixedUp:[1, 0, 0], near:'only' })
-    wet.oval([.337, -.101, s*.027], [.006, .008, .011], 0x100d0d, 0, 6, true)
+    if (forest) wet.oval([.338, -.123, s*.047], [.009, .011, .019], 0x140d0e, 0, 6, true)
+    else wet.oval([.337, -.101, s*.027], [.006, .008, .011], 0x100d0d, 0, 6, true)
   }
   ruff.finish(true, fringe)
   lid.finish(true)
