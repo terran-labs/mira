@@ -8,10 +8,13 @@
  * player's speakers.
  */
 import { describe, expect, it, vi } from 'vitest'
-import { HORN_MS_PER_MINUTE, HORN_RELAY_MS, HORNS_PER_MINUTE, Room, type Peer } from '../../server/room'
+import { HORN_RELAY_MS, Room, type Peer } from '../../server/room'
+import { hornsPerMinute, hornSecondsPerMinute } from '../../src/audio/hornLimits'
 import { cleanHornHz, cleanHornMs, encodeState, HORN_HOLD_MS, HORN_HZ_MAX, HORN_HZ_MIN, HORN_TOOT_MS, PROTOCOL_VERSION, type ServerMessage } from '../../shared/protocol'
 import { NetClient } from '../../src/net/index'
 import { emptyInputLike } from './helpers'
+
+const HORNS_PER_MINUTE = hornsPerMinute.def.default as number, HORN_MS_PER_MINUTE = (hornSecondsPerMinute.def.default as number) * 1000
 
 type Heard = Peer & { got: ServerMessage[] }
 const peer = (): Heard => {

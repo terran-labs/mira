@@ -90,6 +90,7 @@ import { KeyFailures, cleanKeyHash, cleanRole, isReservedName, keyMatches, parse
 import { KIND_ALPINE, TERRAIN_PARAM_IDS } from '../src/world/terrain/settings'
 import { sunDayLength } from '../src/world/sky/dayParams'
 import { laserInterval, laserLifetime, laserSpeed, laserWaterRange, laserWaterSpeed, lasersAllowed, underwaterSeconds } from '../src/gear/params'
+import { hornsPerMinute, hornSecondsPerMinute } from '../src/audio/hornLimits'
 import { bungeeAllowed, bungeeLength, bungeeSnap, bungeeVehicles } from '../src/gear/bungee/params'
 import { bigRedAllowed, bigRedCooldown, bigRedSpeed, bigRedWaterSpeed } from '../src/gear/bigRedParams'
 import { thunderFlareHeight, thunderFuseArm, thunderLife as thunderLifeParam } from '../src/gear/thunderParams'
@@ -311,13 +312,10 @@ const CHARGE_RELAY_MS = 80
  * so only a script is ever refused for it.
  */
 export const HORN_RELAY_MS = 100
-/** The most horns one vehicle may have relayed in any minute, and the most ms they may sound between them: nobody becomes a car alarm. */
-export const HORNS_PER_MINUTE = 40
-export const HORN_MS_PER_MINUTE = 20_000
 const hornMs = (horns: readonly { ms: number }[]): number => horns.reduce((sum, horn) => sum + horn.ms, 0)
 /** The longest the last of these may sound: one press's limit, or what the others leave of the minute's. */
-const hornLongest = (horns: readonly { ms: number }[]): number =>
-  Math.min(HORN_HOLD_MS, HORN_MS_PER_MINUTE - hornMs(horns) + horns[horns.length - 1].ms)
+const hornLongest = (horns: readonly { ms: number }[], minuteMs: number): number =>
+  Math.min(HORN_HOLD_MS, Math.max(HORN_TOOT_MS, minuteMs - hornMs(horns) + horns[horns.length - 1].ms))
 /** Seconds a `held` stuck report keeps a player off the hill if its `freed` never arrives. */
 const HELD_STUCK_S = 600
 /**
@@ -2467,7 +2465,7 @@ export class Room {
     this.endHorn(player)
     const horns = player.horns ??= []
     while (horns.length && now - horns[0].at >= 60_000) horns.shift()
-    if (horns.length >= HORNS_PER_MINUTE || hornMs(horns) + HORN_TOOT_MS > HORN_MS_PER_MINUTE) return
+    if (horns.length >= this.paramNumber(hornsPerMinute.def) || hornMs(horns) + HORN_TOOT_MS > this.paramNumber(hornSecondsPerMinute.def) * 1000) return
     if (horns.length && now - horns[horns.length - 1].at < HORN_RELAY_MS) return
     horns.push({ at: now, ms: HORN_TOOT_MS })
     const hold = msg.hold === true
@@ -2480,7 +2478,7 @@ export class Room {
   private endHorn(player: Player, ms: number | null = null): void {
     if (!this.hornsHeld.delete(player)) return
     const horns = player.horns!, horn = horns[horns.length - 1]
-    horn.ms = Math.min(hornLongest(horns), ms ?? cleanHornMs(this.now() - horn.at)!)
+    horn.ms = Math.min(hornLongest(horns, this.paramNumber(hornSecondsPerMinute.def) * 1000), ms ?? cleanHornMs(this.now() - horn.at)!)
     this.broadcast({ type: 'horn', from: player.info.id, end: horn.ms }, this.peerOf(player))
   }
   /**
@@ -2488,9 +2486,11 @@ export class Room {
    * the room passes on, out of their minute's share, muted, paused, or gone silent.
    */
   private tickHorns(now: number): void {
+    if (!this.hornsHeld.size) return
+    const minuteMs = this.paramNumber(hornSecondsPerMinute.def) * 1000
     for (const player of this.hornsHeld) {
       const horns = player.horns!, st = player.lastState
-      if (now - horns[horns.length - 1].at >= hornLongest(horns) || player.info.muted || !st || st.paused || now - player.lastStateAt > RESPONDING_MS) this.endHorn(player)
+      if (now - horns[horns.length - 1].at >= hornLongest(horns, minuteMs) || player.info.muted || !st || st.paused || now - player.lastStateAt > RESPONDING_MS) this.endHorn(player)
     }
   }
 
