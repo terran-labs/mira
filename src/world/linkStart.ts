@@ -59,10 +59,15 @@ export interface LinkWorld {
   opens: boolean
   /** Set the planet's hour, as the sky card's slider does. */
   setHour(planetHour: number): void
+  /** The screen's width over its height: an animal is put where this screen shows it left of the vehicle. */
+  aspect?: number
 }
 
-/** A start a link gives: a place and a heading, and whether it is under the water. */
-export type LinkPoint = SpawnPoint & { under?: boolean }
+/**
+ * A start a link names: the line the chase camera is given there when that is not the vehicle's heading,
+ * and whether it is under the water.
+ */
+export type LinkPoint = SpawnPoint & { look?: number; tip?: number; arm?: number; under?: boolean }
 
 export interface LinkStart {
   /** The link names a start of its own. */
@@ -92,9 +97,9 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
   let taken = false
 
   const meet = (name: string, world: LinkWorld): LinkPoint | undefined => {
-    const { terrain, kind } = world, floats = kind === 'hovercraft' || kind === 'jet'
+    const { terrain, kind, aspect } = world, floats = kind === 'hovercraft' || kind === 'jet'
     const dives = world.dives === true
-    let start = terrain.meetStart?.(name, floats, dives)
+    let start = terrain.meetStart?.(name, floats, aspect, dives)
     if (!start) {
       log(`[meet] no ${name} lives in this world; starting at the pad`)
       return undefined
@@ -105,7 +110,7 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
     if (world.opens) {
       for (let round = 0; round < 2; round++) {
         world.setHour(planetHourFor(start.animal.x, terrain.wrapSize ?? terrain.size, hour))
-        start = terrain.meetStart?.(name, floats, dives) ?? start
+        start = terrain.meetStart?.(name, floats, aspect, dives) ?? start
       }
       light = `; it is ${clockOf(hour)} by the sun there`
     }

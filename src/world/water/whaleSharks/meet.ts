@@ -15,10 +15,10 @@ import { newPose, whaleSharkPose } from './pose'
 
 /**
  * Seconds after the first sight of the sea that the shark reaches the place the start is beside,
- * and how far off its bow the start lies, radians. Off its left bow: the vehicle is turned so the
- * place shows left of the middle (`meetAside`), and from that side the shark comes into the
- * picture near the middle and crosses to the left as it passes. From the right bow it would
- * arrive from outside the left edge.
+ * and how far off its bow the camera stands, radians. Off its left bow: the camera's line is turned
+ * so the place shows left of the middle (`MEET_AT`), and from that side the shark comes into the
+ * picture near the middle and crosses to the left as it passes, some 12 m from the vehicle. From
+ * the right bow it would arrive from outside the left edge.
  */
 export const SHARK_PASSES = 4, SHARK_BOW = 40 * Math.PI / 180
 

@@ -17,7 +17,7 @@
 import * as THREE from 'three/webgpu'
 import type { CreatureMember, LegSpec } from './plan'
 import { creatureHip, type CreatureGround, type CreaturePose } from './pose'
-import { limitTurn, placeOf } from './chain'
+import { limitTurn, placeOf, standsOn } from './chain'
 
 export interface LegJoints {
   upper: THREE.Object3D
@@ -58,7 +58,11 @@ const slope = (before: number, here: number, after: number, reach: number) => {
   return a * b <= 0 ? 0 : Math.abs(a) < Math.abs(b) ? a : b
 }
 
-/** Which way the ground faces under a foot, in the world. */
+/**
+ * Which way the ground faces under a foot, in the world. Remembered for as long as the foot stays where it is and
+ * `ground` is the same function: heights that change under a standing animal are not felt until it steps, or until
+ * the rig is handed a new function.
+ */
 function underfoot(leg: LegJoints, ground: CreatureGround, x: number, z: number, reach: number): THREE.Vector3 {
   let at = felt.get(leg)
   if (!at) felt.set(leg, at = { x: NaN, z: NaN, up: new THREE.Vector3(0, 1, 0) })
@@ -88,6 +92,26 @@ export function trunkHeight(member: CreatureMember): number {
   let mid = 0
   for (const leg of legs) mid += leg.hipY
   return mid / legs.length
+}
+
+const shin = new THREE.Vector3()
+
+/**
+ * Stand the third bone, `length` long, on `ankle`: along `stand`, folded `fold` forward, and leaning a share `t`
+ * of the way to the hip. Sets `joint`, its upper end, and returns how far that is from the hip.
+ */
+function leanTo(t: number, length: number, stand: THREE.Vector3, fold: number): number {
+  cannon.copy(stand).multiplyScalar(1 - t).addScaledVector(line, t)
+  cannon.x += fold * (1 - t)
+  return joint.copy(ankle).addScaledVector(cannon.normalize(), length).distanceTo(hip)
+}
+
+/** Lean it just as far as the other two bones need to reach it, and not in steps: a limb at full stretch must not jump. */
+function raise(length: number, reach: number, stand: THREE.Vector3, fold: number): void {
+  if (leanTo(.3, length, stand, fold) <= reach) return
+  let near = .3, far = 1
+  for (let k = 0; k < 16; k++) { const t = (near + far) / 2; if (leanTo(t, length, stand, fold) <= reach) far = t; else near = t }
+  leanTo(far, length, stand, fold)
 }
 
 /** Some direction square to `way`. */
@@ -151,6 +175,8 @@ const wrist = new THREE.Quaternion(), short = new THREE.Vector3(), held = new TH
  * walking. To leave a stance, start from where `placeOf(limb.foot, root, ...)` says the foot is and move the goal.
  */
 export function solveLimb(limb: Omit<LegJoints, 'cannon'> & { cannon?: THREE.Object3D }, root: THREE.Object3D, spec: LimbSpec, goal: LimbGoal): number {
+  // A goal that is nowhere leaves the limb as it was, and out of the bones.
+  if (!Number.isFinite(goal.at.x + goal.at.y + goal.at.z + goal.turn.x + goal.turn.y + goal.turn.z + goal.turn.w)) return Infinity
   const long = spec.cannon ?? 0, chained = limb.upper.parent !== root
   placeOf(limb.upper, root, hip)
   seat.copy(limb.upper.position)
@@ -164,18 +190,11 @@ export function solveLimb(limb: Omit<LegJoints, 'cannon'> & { cannon?: THREE.Obj
     ankle.copy(sole).addScaledVector(heel, spec.ankle ?? 0)
     joint.copy(ankle)
     if (long) {
-      // The third bone stands over the pad and leans towards the hip until the other two can reach.
       line.subVectors(hip, ankle).normalize()
-      const reaches = (t: number) => {
-        cannon.copy(heel).multiplyScalar(1 - t).addScaledVector(line, t).normalize()
-        return joint.copy(ankle).addScaledVector(cannon, long).distanceTo(hip) <= spec.upper + spec.lower - 1e-4
-      }
-      // Just as far as it has to, and not in steps: a limb held out at its full length must not jump.
-      if (!reaches(.3)) {
-        let near = .3, far = 1
-        for (let k = 0; k < 16; k++) { const t = (near + far) / 2; if (reaches(t)) far = t; else near = t }
-        reaches(far)
-      }
+      // It stands as it does in a stride for as long as the pad lies on something a foot can stand on, so a leg
+      // goes from walking to this without a jump. On anything steeper, a wall or a flank, it stands off the pad.
+      const over = THREE.MathUtils.smoothstep(Math.acos(Math.min(1, Math.max(-1, heel.y))), TREAD_LIMIT, 2.2 * TREAD_LIMIT)
+      raise(long, spec.upper + spec.lower - 1e-4, shin.copy(UP).lerp(heel, over).normalize(), 0)
     }
     pole.copy(goal.pole)
     const d = bendTo(spec, pole)
@@ -217,23 +236,18 @@ function lay(node: THREE.Object3D, a: THREE.Vector3, b: THREE.Vector3): void {
 
 /**
  * Put one leg between its hip and its sole, both in the animal's frame. `fold` is how far the cannon folds,
- * forward positive, and `up` is the way the foot's own bone stands on the sole.
+ * forward positive, and `up` is the way the foot's own bone stands on the sole. A body that bends has a `smooth`
+ * leg. The others keep the steps they have always leaned in, so that not one of them moves.
  */
-function placeLeg(leg: LegJoints, spec: LegSpec, fold: number, up: THREE.Vector3): void {
+function placeLeg(leg: LegJoints, spec: LegSpec, fold: number, up: THREE.Vector3, smooth: boolean): void {
   ankle.copy(sole).addScaledVector(up, spec.ankle)
   line.subVectors(hip, ankle)
   const span = line.length()
   if (span > 1e-6) line.multiplyScalar(1 / span)
   else line.copy(UP)
   const reach = spec.upper + spec.lower - 1e-4
-  for (let lean = .3; ; lean += .175) {
-    const t = Math.min(1, lean)
-    cannon.copy(UP).multiplyScalar(1 - t).addScaledVector(line, t)
-    cannon.x += fold * (1 - t)
-    cannon.normalize()
-    joint.copy(ankle).addScaledVector(cannon, spec.cannon)
-    if (t >= 1 || joint.distanceTo(hip) <= reach) break
-  }
+  if (smooth) raise(spec.cannon, reach, UP, fold)
+  else for (let lean = .3; ; lean += .175) if (leanTo(Math.min(1, lean), spec.cannon, UP, fold) <= reach || lean >= 1) break
   bendTo(spec, pole.set(spec.fore ? -1 : 1, 0, 0))
   aim(leg.upper, hip, knee)
   aim(leg.lower, knee, joint)
@@ -243,8 +257,8 @@ function placeLeg(leg: LegJoints, spec: LegSpec, fold: number, up: THREE.Vector3
 
 const above = new THREE.Matrix4(), local = new THREE.Matrix4()
 
-/** Whether an animal's legs hang from joints of its body, and have to wait for them. */
-const inChain = (rig: CreatureRig) => rig.legs.length > 0 && rig.legs[0].upper.parent !== rig.root
+/** Whether a leg hangs from a joint of the body, and has to wait for it. */
+const waits = (leg: LegJoints, rig: CreatureRig) => leg.upper.parent !== rig.root
 
 /** A bone's place was worked out in the animal's frame. Put it there from whatever joint the bone hangs from. */
 function hang(node: THREE.Object3D, root: THREE.Object3D): void {
@@ -262,7 +276,7 @@ function hang(node: THREE.Object3D, root: THREE.Object3D): void {
 export function standLeg(leg: LegJoints, spec: LegSpec): void {
   hip.set(spec.hipX, spec.hipY, spec.hipZ)
   sole.set(spec.footX, 0, spec.footZ)
-  placeLeg(leg, spec, 0, UP)
+  placeLeg(leg, spec, 0, UP, false)
   leg.foot.quaternion.identity()
 }
 
@@ -273,7 +287,8 @@ export function applyCreaturePose(rig: CreatureRig, member: CreatureMember, pose
   rig.root.position.set(pose.x, pose.y, pose.z)
   rig.root.rotation.y = pose.yaw
   rig.trunk.rotation.set(pose.roll, 0, pose.pitch)
-  if (!inChain(rig)) solveLegs(rig, member, pose)
+  standsOn(rig.root, pose)
+  solveLegs(rig, member, pose, false)
 }
 
 /**
@@ -282,17 +297,18 @@ export function applyCreaturePose(rig: CreatureRig, member: CreatureMember, pose
  * the body until every leg reaches from the trunk's own pivots, so let a hip wander a few centimetres, not more.
  */
 export function applyCreatureLegs(rig: CreatureRig, member: CreatureMember, pose: CreaturePose): void {
-  if (inChain(rig)) solveLegs(rig, member, pose)
+  solveLegs(rig, member, pose, true)
 }
 
-function solveLegs(rig: CreatureRig, member: CreatureMember, pose: CreaturePose): void {
+function solveLegs(rig: CreatureRig, member: CreatureMember, pose: CreaturePose, chain: boolean): void {
   const species = member.spec.species, scale = member.spec.scale
   if (!(scale > 0) || !Number.isFinite(scale)) return
-  const inv = 1 / scale, chain = inChain(rig)
+  const inv = 1 / scale
   // Far off, a hoof is a pixel or two.
   const tread = rig.root.userData.level === 2 ? undefined : rig.tread
   for (let i = 0; i < rig.legs.length; i++) {
     const spec = species.legs[i], foot = pose.feet[i], leg = rig.legs[i]
+    if (waits(leg, rig) !== chain) continue
     // Everything below is in the root's frame at unit scale.
     creatureHip(pose, member, i, world)
     let dx = world.x - pose.x, dz = world.z - pose.z
@@ -314,7 +330,7 @@ function solveLegs(rig: CreatureRig, member: CreatureMember, pose: CreaturePose)
       if (lies < 1) tilt.slerp(IDENTITY, 1 - lies)
       heel.copy(UP).applyQuaternion(tilt)
     }
-    placeLeg(leg, spec, (spec.fore ? rig.fold[0] : -rig.fold[1]) * lifted, heel)
+    placeLeg(leg, spec, (spec.fore ? rig.fold[0] : -rig.fold[1]) * lifted, heel, chain)
     const fx = foot.hx * pose.hx + foot.hz * pose.hz, fz = foot.hz * pose.hx - foot.hx * pose.hz
     // Toe down while the foot is carried, level as it lands.
     leg.foot.rotation.set(0, Math.atan2(-fz, fx), -(spec.fore ? .9 : .55) * lifted, 'YZX')

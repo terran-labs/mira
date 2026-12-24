@@ -6,8 +6,9 @@
  *   node tools/creature-vertices.mjs write <folder> [planet,planet,...]
  *   node tools/creature-vertices.mjs compare <before> <after>
  *
- * Every family mounts in its own world, as in the game, on a clock the tool sets. Each moment is reached with
- * the camera beside each animal in turn, so all of them are awake and posed. A vertex is placed as the vertex
+ * Every family mounts by itself in its own world, on a clock the tool sets, so that no family's animals react to a
+ * camera on its way to another's. Each moment is reached with the camera beside each animal in turn, so all of them
+ * are awake and posed. A vertex is placed as the vertex
  * shader places it: its bones, its weights and its bind pose, all three levels of detail. Places are kept in
  * metres from the animal's root.
  */
@@ -41,64 +42,75 @@ function write(folder: string, worlds: readonly string[]): void {
     // Every animal awake, however far off it lives.
     ;(faunaRange as { value: number }).value = 40
     const data = generateTerrain(SEED, currentTerrainSettings()), sampler = new HeightSampler(data)
-    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
     const water = (x: number, z: number) => sampler.heightAt(x, z) < 0 ? 0 : NaN
-    const cast = createCast({
-      data, sampler, game: { scene, camera, isPaused: false, add() {}, remove() {} } as unknown as Game, liquidHeightAt: () => 0,
-      grove: { waterAt: water, grottos: [] },
-    })
-    // The game goes on without a family that fails to mount. Here a missing animal would pass for one that did not move.
-    const wanted = CAST.filter(family => family.matches(data)).map(family => family.id)
-    if (!cast || wanted.some(id => !cast.ids.includes(id))) throw Error(`${world} should have ${wanted.join(', ')}, and has ${cast?.ids.join(', ') ?? 'nobody'}`)
-    const meshes = (scene.getObjectsByProperty('isSkinnedMesh', true) as THREE.SkinnedMesh[]).filter(m => m.name !== 'Wildlife warm-up')
-    const rootOf = (mesh: THREE.SkinnedMesh) => {
-      let root: THREE.Object3D = mesh.skeleton.bones[0]
-      while (root.parent !== mesh.parent) root = root.parent!
-      return root
-    }
-    const roots = [...new Set(meshes.map(rootOf))], rows: Row[] = [], chunks: Float32Array[] = []
-    const at = new THREE.Vector3(), v = new THREE.Vector3(), sum = new THREE.Vector3()
-    let total = 0, seconds = 0
-    for (const moment of MOMENTS) {
-      clock = EPOCH + moment
-      const tick = () => { cast.update(seconds += .05); clock += .05 }
-      tick()
-      for (const root of roots) {
-        root.getWorldPosition(at)
-        camera.position.set(at.x + 3, at.y + 2, at.z + 3)
-        camera.updateMatrixWorld()
+    const families = CAST.filter(family => family.matches(data)), rows: Row[] = [], chunks: Float32Array[] = [], named = new Map<string, number>()
+    let total = 0, animals = 0
+    for (const family of families) {
+      clock = EPOCH
+      const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+      const cast = createCast({
+        data, sampler, game: { scene, camera, isPaused: false, add() {}, remove() {} } as unknown as Game, liquidHeightAt: () => 0,
+        grove: { waterAt: water, grottos: [] },
+      }, [family])
+      // The game goes on without a family that fails to mount. Here a missing animal would pass for one that did not move.
+      if (!cast) throw Error(`${world} should have ${family.id}, and has nobody`)
+      const meshes = (scene.getObjectsByProperty('isSkinnedMesh', true) as THREE.SkinnedMesh[]).filter(m => m.name !== 'Wildlife warm-up')
+      const rootOf = (mesh: THREE.SkinnedMesh) => {
+        let root: THREE.Object3D = mesh.skeleton.bones[0]
+        while (root.parent !== mesh.parent) root = root.parent!
+        return root
+      }
+      const roots = [...new Set(meshes.map(rootOf))]
+      const at = new THREE.Vector3(), v = new THREE.Vector3(), sum = new THREE.Vector3()
+      let seconds = 0
+      animals += roots.length
+      for (const moment of MOMENTS) {
+        clock = EPOCH + moment
+        const tick = () => { cast.update(seconds += .05); clock += .05 }
         tick()
-      }
-      for (const root of roots) root.visible = true
-      scene.updateMatrixWorld(true)
-      const named = new Map<string, number>()
-      for (const mesh of meshes) {
-        const { position, skinIndex, skinWeight } = mesh.geometry.attributes, { bones, boneInverses } = mesh.skeleton
-        const matrices = bones.map((bone, i) => bone.matrixWorld.clone().multiply(boneInverses[i]))
-        rootOf(mesh).getWorldPosition(at)
-        const out = new Float32Array(position.count * 3)
-        for (let i = 0; i < position.count; i++) {
-          sum.set(0, 0, 0)
-          for (let k = 0; k < 4; k++) {
-            const weight = skinWeight.getComponent(i, k)
-            if (weight) sum.addScaledVector(v.fromBufferAttribute(position as THREE.BufferAttribute, i).applyMatrix4(matrices[skinIndex.getComponent(i, k)]), weight)
-          }
-          sum.sub(at).toArray(out, i * 3)
+        // Every band of goats is drawn with the same bodies, which are nowhere until somebody comes to its home.
+        const home = cast.goats()?.homes[0]
+        if (home) {
+          camera.position.set(home.x + 3, sampler.heightAt(home.x, home.z) + 2, home.z + 3)
+          camera.updateMatrixWorld()
+          tick()
         }
-        const nth = named.get(mesh.name) ?? 0
-        named.set(mesh.name, nth + 1)
-        rows.push({ key: `${world} | ${mesh.name} | ${nth} | ${moment} s`, at: total, count: position.count })
-        chunks.push(out)
-        total += out.length
+        for (const root of roots) {
+          root.getWorldPosition(at)
+          camera.position.set(at.x + 3, at.y + 2, at.z + 3)
+          camera.updateMatrixWorld()
+          tick()
+        }
+        for (const root of roots) root.visible = true
+        scene.updateMatrixWorld(true)
+        for (const mesh of meshes) {
+          const { position, skinIndex, skinWeight } = mesh.geometry.attributes, { bones, boneInverses } = mesh.skeleton
+          const matrices = bones.map((bone, i) => bone.matrixWorld.clone().multiply(boneInverses[i]))
+          rootOf(mesh).getWorldPosition(at)
+          const out = new Float32Array(position.count * 3)
+          for (let i = 0; i < position.count; i++) {
+            sum.set(0, 0, 0)
+            for (let k = 0; k < 4; k++) {
+              const weight = skinWeight.getComponent(i, k)
+              if (weight) sum.addScaledVector(v.fromBufferAttribute(position as THREE.BufferAttribute, i).applyMatrix4(matrices[skinIndex.getComponent(i, k)]), weight)
+            }
+            sum.sub(at).toArray(out, i * 3)
+          }
+          const name = `${mesh.name} | ${moment}`, nth = named.get(name) ?? 0
+          named.set(name, nth + 1)
+          rows.push({ key: `${world} | ${mesh.name} | ${nth} | ${moment} s`, at: total, count: position.count })
+          chunks.push(out)
+          total += out.length
+        }
       }
+      cast.dispose()
     }
-    cast.dispose()
     const all = new Float32Array(total)
     let offset = 0
     for (const chunk of chunks) { all.set(chunk, offset); offset += chunk.length }
     writeFileSync(join(folder, `${world}.bin`), all)
     writeFileSync(join(folder, `${world}.json`), JSON.stringify(rows))
-    console.log(`${world}: ${cast.ids.join(', ')}; ${roots.length} animals, ${meshes.length} meshes, ${total / 3} places at ${MOMENTS.length} moments`)
+    console.log(`${world}: ${families.map(family => family.id).join(', ')}; ${animals} animals, ${rows.length / MOMENTS.length} meshes, ${total / 3} places at ${MOMENTS.length} moments`)
   }
 }
 

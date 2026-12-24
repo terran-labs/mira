@@ -1,4 +1,5 @@
 import type * as THREE from 'three/webgpu'
+import type { Gaze } from '../gaze'
 import type { LegSpec, CreatureMember } from '../plan'
 import type { CreaturePose } from '../pose'
 import type { CreatureRig, LegJoints } from '../rig'
@@ -49,6 +50,8 @@ export interface SmallLook {
   alert: number
   /** Where the alert head turns, radians from straight ahead. */
   turn: number
+  /** The same turn as the eyes, head, neck and chest each get to it, eased. `turn` is the head's. */
+  gaze?: Gaze
   /** Sitting easy, 0 to 1. */
   rest: number
   /** How fast it is going against its cruise, 0 to 1, and strides taken. */
