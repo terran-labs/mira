@@ -146,6 +146,9 @@ html .mira-shell.exploration-ui .galaxy-ui .build-banner.update-banner .update-b
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
+/* No Reload when it would load this same build again (a refused newer world, #1036). The glass
+   button's own display would otherwise outrank the hidden attribute. */
+html .mira-shell.exploration-ui .galaxy-ui .build-banner.update-banner .update-banner-actions > .update-reload.liquid-glass[hidden] { display: none; }
 html .mira-shell.exploration-ui .update-banner .update-banner-actions > .update-reload.liquid-glass::before { content: none; }
 html .mira-shell.exploration-ui .update-banner .update-banner-actions > .update-reload.liquid-glass::after {
   content: "";

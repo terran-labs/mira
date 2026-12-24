@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { consumeLocalReloadView, consumeUpdateReload, openUpdatesWhenReady, reloadForUpdate, rememberLocalReloadView } from '../../src/ui/updates/updateReload'
 import { UpdateNotice } from '../../src/ui/updates/UpdateNotice'
+import { NEWER_WORLD_EVENT } from '../../src/core/newerLink'
 
 class NoticeElement extends EventTarget {
   innerHTML = ''
@@ -93,4 +94,43 @@ it.each([false, true])('opens once after reload with a pending world entry of %s
   }
   boot()
   expect(shell.showUpdates).toHaveBeenCalledOnce()
+})
+
+// #1036. The bugs: a refused world's notice offering a Reload that loads this same build and the
+// same refusal (a link from the beta opened on production); and a later, unrelated update notice
+// still carrying the refused world's sentence.
+function refusedWorldNotice(live: string | null) {
+  vi.stubEnv('DEV', false)
+  vi.stubGlobal('document', { createElement: () => new NoticeElement() })
+  vi.stubGlobal('window', new EventTarget())
+  vi.stubGlobal('fetch', live
+    ? vi.fn().mockResolvedValue({ ok: true, json: async () => ({ versions: [live] }) })
+    : vi.fn().mockRejectedValue(new Error('Offline')))
+  vi.stubGlobal('sessionStorage', { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() })
+  const notice = new UpdateNotice(new AbortController().signal, undefined, vi.fn())
+  window.dispatchEvent(new Event(NEWER_WORLD_EVENT))
+  const reload = notice.banner.querySelector('.update-reload') as unknown as NoticeElement
+  const summary = notice.banner.querySelector('.update-banner-summary') as unknown as NoticeElement
+  return { notice, reload, summary }
+}
+
+it('offers no Reload for a refused world when no newer version is live, and says the version is not out', async () => {
+  const { notice, reload, summary } = refusedWorldNotice(null)
+  await vi.waitFor(() => expect(notice.banner.hidden).toBe(false))
+  expect(summary.textContent).toBe(UpdateNotice.NEWER_NOT_OUT)
+  expect(reload.hidden).toBe(true)
+  expect(notice.chip.hidden).toBe(true)
+  // Another notice takes over: its Reload is back and the refused world's sentence is gone.
+  await notice.show('99.12.3100')
+  expect(reload.hidden).toBe(false)
+  expect(notice.chip.hidden).toBe(false)
+  expect(summary.textContent).toBe('')
+})
+
+it('offers Reload for a refused world when a newer version is live', async () => {
+  const { notice, reload, summary } = refusedWorldNotice('99.12.3100')
+  await vi.waitFor(() => expect(notice.banner.hidden).toBe(false))
+  expect(notice.version).toBe('99.12.3100')
+  expect(summary.textContent).toBe(UpdateNotice.NEWER_WORLD)
+  expect(reload.hidden).toBe(false)
 })

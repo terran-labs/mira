@@ -17,7 +17,7 @@ import { PhysicsGate } from './core/physicsGate'
 import { initPhysics } from './core/physics'
 import { initializeFrozenResources } from './core/frozenResources'
 import { ResumeSession, RESUME_KEY } from './core/resume'
-import { applyStartWorld, type PublicWorldPreset } from './core/startWorld'
+import { applyStartWorld, refuseNewerLink, type PublicWorldPreset } from './core/startWorld'
 import { createWorldEntry, freshVehicle, seatAfterRebuild } from './core/worldEntry'
 import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, freshAlpineWorldCode, randomSeed } from './world/planets'
 import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
@@ -109,6 +109,9 @@ async function main(): Promise<void> {
   // address now, before anything captures the URL, so no reload, saved session or shared link
   // carries it. Kept only for a deliberate playtest visit with an allowed shape and finish.
   const ufoVisit = takeUfoVisit(query)
+  // A link from a newer Mira than this one is set aside whole, room included, before anything reads
+  // the address: the player stays in the ordinary lobby with the notice (#1036, core/startWorld.ts).
+  refuseNewerLink(query)
   let ufoSession: ReturnType<typeof phoneHome.mount> | undefined
   /** The visit's craft is here: automatic idle cruising waits, so a hands-off visitor still watches it. */
   let ufoVisitHold = false

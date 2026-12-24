@@ -61,7 +61,8 @@ describe('local saved worlds', () => {
   // save failing to load over the new field.
   it('recognises a save from a newer version, keeps it exactly and still loads every other save', () => {
     const { data, store } = fixture(), old = store.save(values).entry
-    expect(old.linkVersion).toBeUndefined()
+    // A save is stamped with the newest link version this build knows, and not at all while there is none.
+    expect(old.linkVersion).toBe(currentLinkVersion() || undefined)
     expect(savedWorldIsNewer(old)).toBe(false)
     const id = '8c378f18-14eb-4567-997d-35f1590884c4'
     const newerValues = { 'world.seed': 77, 'terrain.look': 2, 'terrain.height': 250, 'terrain.notYetKnown': 3, 'world.enabled': true }

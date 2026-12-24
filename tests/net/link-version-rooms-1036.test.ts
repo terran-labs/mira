@@ -76,7 +76,7 @@ describe('every versioned world setting, as the room server meets it', () => {
     expect(LINK_VERSIONS.flatMap(roomProblems)).toEqual([])
   })
 
-  // The table is empty until the first lane merges its row, so the check is proved on rows it must reject.
+  // The rows in the table pass, so the check is also proved on rows it must reject.
   it('names a setting the room does not declare', () => {
     expect(roomProblems({ version: 1, id: 'terrain.noSuchSetting1036', value: 1, legacy: 0 }))
       .toEqual(['terrain.noSuchSetting1036: the room does not declare this setting'])
