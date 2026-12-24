@@ -141,10 +141,10 @@ Why: in the 12 hours to 11:23 on 24 December 2026, 700 runs took a median of 26 
 those hours half of them had waited over 18 minutes behind captures. Of the 578 that asked for 900 s or less
 none took over 300. Held by `tests/fast.sh` (#1066).
 
-## Captures on another Mac: the M5
+## Captures and short runs on another Mac: the M5
 
-`nexus-away.py` runs on the M5 and takes captures from this same line, so nobody queues anything twice. When a
-capture has run there, its log, its pictures and its result are where a Nexus one's would be, `wait` returns as
+`nexus-away.py` runs on the M5 and takes jobs from this same line, so nobody queues anything twice. It has two
+lanes, captures and short runs, and each is opened on the coordinator's word with `--take`. When a capture has run there, its log, its pictures and its result are where a Nexus one's would be, `wait` returns as
 usual, and the result has one line more: `made on the M5 and not on Nexus`. The two Macs have different graphics
 processors, so compare pictures only with others from the same machine.
 
@@ -154,22 +154,43 @@ keep a capture on Nexus. The coordinator's list `away add <issue>` names the iss
 
 The M5 belongs to other work too:
 
-- A capture starts there only when the processors were at least 40 percent idle over the last 30 seconds, and
-  a second beside it at 60 percent. The load average says nothing there: it read 40 with half the Mac idle.
+- A job starts there only when the processors were at least 40 percent idle over the last 30 seconds. One
+  capture at a time, beside nothing else of ours; a short run may start beside one other job from 60 percent.
+- Nothing starts while its one-minute load is above 18. That is strict, since the load there once read 40 with half
+  the Mac idle, and it is meant to be: the owner's own builds go first.
 - Nothing starts while it runs on its battery: then somebody has it with them.
 - Nothing starts while somebody measures time there: `touch ~/mira-lent/timing` before, remove it afterwards.
 - Never sent: anything that measures time, a build, a smoke test, a film, and a capture whose command or
   script names a path in the Nexus home folder. Put what it needs in `--with` and it can go.
-- A name is one plain folder: letters, digits, dots, dashes and underscores. `add` refuses anything else, and the
-  worker deletes only the folder of a job it made itself, never one that was there before.
+- A name is one plain folder: letters, digits, dots, dashes and underscores. `add` refuses anything else. On the M5
+  the worker names a job's folders itself, by the time and a count, and those are all it ever deletes.
+- Whoever can add a job to this queue can run something on the owner's laptop. So only our own threads add to it.
 - Everything stays in the home folder. The M5 reaches Nexus by an SSH entry it already had.
 
 `list` says what the M5 is doing and how many of the waiting captures could go there. If it goes silent for ten
 minutes its jobs come back to the line here, once, and run on Nexus. To start it, on the M5:
 
-    python3 ~/mira-runner/nexus-away.py m5 --hours 12     # `touch ~/mira-lent/drain` ends it after its last job
+    python3 ~/mira-runner/nexus-away.py m5 --take captures --hours 12     # or runs, or captures,runs
 
-It is installed like the runner here, after a `git -C ~/mira fetch nexus:mira <commit>`. Held by `tests/away.sh`.
+It says its PID in its first line. SIGTERM to that PID ends it and hands its jobs back at once; `touch
+~/mira-lent/drain` ends it after its last job. A second copy ends at once. After a crash or a restart of the M5 wait
+ten minutes, or hand the lost jobs back with `nexus-queue.py returned <id> again`, before you start it again. It is
+installed like the runner here, after a `git -C ~/mira fetch nexus:mira <commit>`. Held by `tests/away.sh`.
+
+**Which short runs go there.** One made only of typechecks, named tests and scripts in `tools/`, joined with `&&`, that
+asks for 900 s or less:
+
+    add run <commit> <name> -- 'npx tsc --noEmit && npx vitest run tests/a.test.ts tests/ui/b.test.ts'
+
+Anything else stays on Nexus: `;`, `|`, `2>&1`, `$`, `*`, a variable in front, `--with`, `--here`, an absolute path, and
+a name or a command that speaks of time or cost. So write a check without a tail or a redirect. The log keeps
+everything, and `wait` prints its last 40 lines.
+
+A short run there has four test workers and the lowest priority, and macOS holds it to its own folders (the rules
+are in `nexus_short.py`): it cannot write anywhere else, read the rest of the home folder, reach another machine,
+signal somebody else's process or open a browser. After 300 s it is stopped. Only a pass counts: one that fails or
+takes too long there comes back to its place in the line and runs here. Its result says `made on the M5 and not on
+Nexus`, with the time and the memory it took. Held by `tests/short.sh`.
 
 ## No quiet times
 
@@ -224,7 +245,8 @@ home folder with stand-in scripts and touch nothing real. On Nexus, from a check
     bash tools/nexus/tests/gate.sh "$PWD/tools/nexus/nexus-queue.py"    # ends GATE TEST PASS 18/18
     bash tools/nexus/tests/fast.sh "$PWD/tools/nexus/nexus-queue.py"    # ends FAST TEST PASS 10/10
     bash tools/nexus/tests/stale.sh "$PWD/tools/nexus/nexus-queue.py"   # ends STALE TEST PASS 18/18
-    bash tools/nexus/tests/away.sh "$PWD/tools/nexus/nexus-queue.py"    # ends AWAY TEST PASS 16/16
+    bash tools/nexus/tests/away.sh "$PWD/tools/nexus/nexus-queue.py"    # ends AWAY TEST PASS 17/17
+    bash tools/nexus/tests/short.sh "$PWD/tools/nexus/nexus-queue.py"   # ends SHORT TEST PASS 12/12
     bash tools/nexus/tests/fetch.sh "$PWD/tools/nexus/nexus-queue.py"   # ends FETCH TEST PASS 3/3
     bash tools/nexus/tests/strays.sh "$PWD/tools/nexus/nexus-queue.py"  # ends STRAYS TEST PASS
     bash tools/nexus/tests/result.sh "$PWD/tools/nexus/nexus-queue.py"  # ends RESULT TEST PASS

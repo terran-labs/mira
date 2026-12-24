@@ -1,27 +1,27 @@
 #!/bin/bash
 # away.sh <nexus-queue.py>: another Mac makes captures from this line and sends them back. Two throwaway home folders
 # play the two machines; a stand-in `ssh` runs its command in the first one, a stand-in `top` reads how idle the second
-# is from a file. Checked: nothing starts there while it is busy, one capture from 40 percent idle and two from 60; what
-# may not go stays; the commit and the files arrive; the result is where any other would be and says where it was made;
+# is from a file. Checked: nothing starts there while it is busy, one capture at a time from 40 percent idle, and only one
+# worker; what may not go stays; the commit and the files arrive; the result is where any other would be and says where it was made;
 # the queue's own worker leaves that issue alone and counts the lent job as none of its own; a job whose Mac went
 # silent comes back.
-# And no name can make the worker there delete anything but the folder of a job it made: a capture named `..` would once
-# have taken the whole home folder, on a Mac that is not ours.
+# And no name can make the worker there delete anything but folders it made and named itself: a capture named `..` would
+# once have taken the whole home folder, on a Mac that is not ours. Short runs there have a test of their own, short.sh.
 NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; REAL_HOME="$HOME"; N="$(mktemp -d)"; M="$(mktemp -d)"; B="$(mktemp -d)"
 unset NEXUS_BUSY_LIMIT NEXUS_LOAD_LIMIT NEXUS_QUEUE_JOB
-export NEXUS_FAST_SLOTS=0 NEXUS_LOAD_FOR_TEST=5 NEXUS_SILENT_S=12 NEXUS_AWAY_LOOK_S=1 NEXUS_AWAY_EMPTY_S=1 PATH="$B:$PATH"
+export NEXUS_FAST_SLOTS=0 NEXUS_LOAD_FOR_TEST=5 NEXUS_AWAY_LOAD_FOR_TEST="$B/load" NEXUS_SILENT_S=12 NEXUS_AWAY_LOOK_S=1 NEXUS_AWAY_EMPTY_S=1 PATH="$B:$PATH"
 printf '#!/bin/bash\nwhile [ "$1" = -o ]; do shift 2; done; shift\n[ ! -e "%s/cut" ] || exit 255\ncd "%s" && HOME="%s" exec bash -c "$*"\n' "$B" "$N" "$N" > "$B/ssh"
 printf '#!/bin/bash\nfor i in 1 2 3; do echo "CPU usage: 1.0%% user, 1.0%% sys, $(cat "%s/idle")%% idle"; done; sleep 0.3\n' "$B" > "$B/top"
 printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 %%s 1 1 1\\n" "$(cat "%s/cores")"\n' "$B" > "$B/iostat"
-printf '#!/bin/bash\necho "Now drawing from \x27$(cat "%s/power")\x27"\n' "$B" > "$B/pmset"; echo 'AC Power' > "$B/power"; chmod +x "$B"/*
-mkdir -p "$N/mira-runner" "$N/mira-queue/waiting" "$N/scripts" "$M/mira-runner"; cp "$NEW" "$N/mira-runner/nexus-queue.py"
+printf '#!/bin/bash\necho "Now drawing from \x27$(cat "%s/power")\x27"\n' "$B" > "$B/pmset"; echo 'AC Power' > "$B/power"; echo 5 > "$B/load"; chmod +x "$B"/*
+mkdir -p "$N/mira-runner" "$N/mira-queue/waiting" "$N/scripts" "$M/mira-runner"; cp "$NEW" "$HERE/nexus_short.py" "$N/mira-runner/"
 # The stand-in capture proves it had the commit and the file, and writes a picture.
 cat > "$M/mira-runner/nexus-capture.sh" <<'SH'
 #!/bin/bash
 C="$1" NAME="$2"; O="$HOME/mira-out/$NAME"; mkdir -p "$O"
 git -C "$HOME/mira" cat-file -e "$C^{commit}" && echo "has the commit"
 for a in "$@"; do case "$a" in *.mjs) cat "$a" > "$O/copy.txt" ;; esac; done
-echo $$ >> "$HOME/started"; sleep "${@: -1}"; echo "picture of $NAME" > "$O/$NAME.png"; echo "NEXUS CAPTURE DONE $C rc=0 wall=1s out=$O"
+echo $$ >> "$HOME/started"; sleep "${@: -1}"; echo "a picture" > "$O/look.png"; echo "NEXUS CAPTURE DONE $C rc=0 wall=1s out=$O"
 SH
 for s in capture run suite; do printf '#!/bin/bash\nsleep 1; echo "NEXUS CAPTURE DONE $1 rc=0 wall=1s"\n' > "$N/mira-runner/nexus-$s.sh"; done
 git init -q "$N/mira"; G() { git -C "$N/mira" -c user.name=t -c user.email=t@t "$@"; }
@@ -32,7 +32,7 @@ Q add --here capture "$C" 901-stays -- 1 > /dev/null; Q add capture "$C" 902-cos
 O=$(Q add capture "$C" 905-other -- 5 | tail -1); sleep 0.1
 A=$(Q add capture "$C" 900-one --with "$N/scripts/look.mjs" -- 4 | tail -1); sleep 0.1; A2=$(Q add capture "$C" 900-two -- 5 | tail -1)
 # Names that are not one plain folder: refused by add, and never deleted by the worker when they reach it another way.
-mkdir -p "$N/keep" "$N/mira-out" "$M/keep/deep" "$M/mira-out/911-mine"; echo safe | tee "$M/keep/deep/file" > "$M/mira-out/911-mine/file"; ln -s "$N/keep" "$N/mira-out/910-link"; ln -s "$M/keep" "$M/mira-out/910-link"
+mkdir -p "$N/keep" "$N/mira-out" "$M/keep/deep" "$M/mira-out/911-mine"; echo safe | tee "$M/keep/deep/file" > "$M/mira-out/911-mine/file"; ln -s "$N/keep" "$N/mira-out/910-link"; ln -s "$M/keep" "$M/mira-out/910-link"; mkdir -p "$M/mira-lent" "$M/mira-out/1224-130000-1"; ln -s "$M/keep" "$M/mira-lent/1224-130000-9"
 for name in .. . / '' "$N/keep" ../keep 909/../.. 910-link '909 b' .909 "909
 b"; do HOME="$N" python3 -I "$NEW" add capture "$C" "$name" -- 1 > /dev/null 2> "$N/said.txt" && echo "added [$name]"; grep -q 'cannot be a name' "$N/said.txt" && echo refused; done > "$N/names.txt"
 HOME="$N" python3 -I "$NEW" drop ../done/x > /dev/null 2>&1 && echo dropped >> "$N/names.txt"
@@ -43,25 +43,24 @@ away.PLACE.mkdir(exist_ok=True)
 # It only writes down what it would delete: with the guard broken this test must not become the accident.
 away.shutil.rmtree = lambda path, **_: print('WOULD DELETE', path)
 away.Path.unlink = lambda path, **_: print('WOULD DELETE', path)
-for job, name in [('1', n) for n in ('..', '.', '/', '', sys.argv[2], '../keep', '909/../..', '910-link')] + [(i, '909-ok') for i in ('..', '../keep', sys.argv[2], '/')]:
-    away.clean({'id': job, 'args': ['c', name]})
-    try:
-        away.prepare({'id': job, 'args': ['c', name], 'commits': []})
-        print('PREPARED', job, name)
-    except ValueError:
-        print('refused')
-try:
-    away.prepare({'id': '2', 'args': ['c', '911-mine'], 'commits': []})
-    print('PREPARED over a folder that was there')
-except RuntimeError:
-    print('refused')
+away.time.strftime = lambda *_: '1224-130000'
+for mark in ('..', '.', '/', '', None, sys.argv[2], '../keep', '909/../..', '911-mine', '910-link', '1224-130000-1/../..', '1224-130000-9', '1224-130000-1\n'):
+    away.clean(mark)  # the last but one has the right shape and is a link to somewhere else
+for name in ('..', '.', '/', '', sys.argv[2], '../keep', '909/../..', '909 b'):
+    for job in ({'id': '1', 'args': ['c', name, '--', '1']}, {'id': name, 'args': ['c', '909-ok', '--', '1']}):
+        try:
+            away.prepare({**job, 'type': 'capture', 'commits': []}, '1224-130000-7')
+            print('PREPARED', job)
+        except ValueError:
+            print('refused')
+print('made', away.new_mark())  # the first one is there already, and is not this job's
 PY
 has() { ls "$N/mira-queue/$1" 2>/dev/null | grep -c "$2"; }
 until_() { local n=0; until eval "$1" || [ $n -gt 100 ]; do sleep 0.3; n=$((n + 1)); done; }
 echo 5 > "$B/cores"; echo 20 > "$B/idle"
 HOME="$N" python3 -I "$NEW" work --hours 0.05 --memory 40 > "$N/work.log" 2>&1 & W=$!
-HOME="$M" python3 -I "$HERE/nexus-away.py" m5 --hours 1 > "$M/away.log" 2>&1 & AWAY=$!
-sleep 4; Q list > "$N/list-busy.txt"; touch "$M/mira-lent/timing"; echo 95 > "$B/idle"; sleep 3; ls "$N/mira-queue/running" > "$N/running-busy.txt"
+HOME="$M" python3 -I "$HERE/nexus-away.py" m5 --take captures --hours 1 > "$M/away.log" 2>&1 & AWAY=$!
+sleep 4; HOME="$M" python3 -I "$HERE/nexus-away.py" m5 --take captures > "$M/second.txt" 2>&1; echo "rc=$?" >> "$M/second.txt"; Q list > "$N/list-busy.txt"; touch "$M/mira-lent/timing"; echo 95 > "$B/idle"; sleep 3; ls "$N/mira-queue/running" > "$N/running-busy.txt"
 echo 'Battery Power' > "$B/power"; rm "$M/mira-lent/timing"; sleep 4; ls "$N/mira-queue/running" > "$N/running-battery.txt"; Q list > "$N/list-battery.txt"
 echo 20 > "$B/idle"; sleep 2; echo 'AC Power' > "$B/power"; Q away add 900 > /dev/null; sleep 1.5
 echo 45 > "$B/idle"; until_ '[ "$(has running "$A")" = 1 ]'; sleep 1.5; Q list > "$N/list-one.txt"; wc -l < "$M/started" > "$N/started-one.txt"
@@ -69,9 +68,9 @@ echo 45 > "$B/idle"; until_ '[ "$(has running "$A")" = 1 ]'; sleep 1.5; Q list >
 echo 20 > "$B/idle"; echo 90 > "$B/cores"; until_ '[ "$(has done "$O")" = 1 ]'; sleep 3; has waiting "$A2" > "$N/left.txt"
 echo 45 > "$B/idle"; until_ '[ "$(has done "$A2")" = 1 ]'; echo 85 > "$B/idle"
 echo 5 > "$B/cores"; until_ '[ "$(grep -c "cores are busy" "$N/work.log")" = 2 ]'; T1=$(Q add capture "$C" 906-a -- 8 | tail -1); until_ 'grep -q "906-a started" "$M/away.log"'; T2=$(Q add capture "$C" 906-b -- 4 | tail -1)
-until_ 'grep -q "906-b started" "$M/away.log"'; ls "$N/mira-queue/running" > "$N/running-two.txt"; until_ '[ "$(has done "$T2")" = 1 ]'
-# A folder of that name is there already: the job goes back and the folder stays.
-D=$(Q add capture "$C" 911-mine -- 1 | tail -1); until_ 'grep -q "911-mine is here already" "$M/away.log"'
+until_ '[ "$(has done "$T2")" = 1 ]'
+# A folder of that name is there already: the job has one of its own there, and that folder stays as it was.
+D=$(Q add capture "$C" 911-mine -- 1 | tail -1); until_ '[ "$(has done "$D")" = 1 ]'
 # Nexus cannot be reached when a job ends there: the result waits and arrives afterwards.
 K=$(Q add capture "$C" 908-cut -- 2 | tail -1); until_ 'grep -q "908-cut started" "$M/away.log"'; touch "$B/cut"; sleep 4; has done "$K" > "$N/cut.txt"; rm "$B/cut"; until_ '[ "$(has done "$K")" = 1 ]'
 # The other Mac dies in the middle of a job.
@@ -90,19 +89,20 @@ away, work = read(m / 'away.log'), read(n / 'work.log')
 names, there = read(n / 'names.txt').split('\n'), read(m / 'names.txt').split('\n')
 checks = {
     'a name that is not one plain folder is refused by add, a link too, and so is an id that is a path': names.count('refused') == 11 and len([x for x in names if x]) == 11,
-    'the worker there refuses it as well and deletes nothing': there.count('refused') == 13 and not any(w in x for x in there for w in ('PREPARED', 'Traceback', 'WOULD DELETE')),
-    'nor does a job fill or delete a folder that was there before it': 'goes back: ' in away and '911-mine is here already' in away and read(m / 'mira-out/911-mine/file').strip() == 'safe' and 'host' not in name['911-mine'],
+    'the worker there refuses it as well and deletes nothing': there.count('refused') == 16 and sum('nothing deleted: ' in x for x in there) == 13 and 'made 1224-130000-2' in there and not any(w in x for x in there for w in ('PREPARED', 'Traceback', 'WOULD DELETE')),
+    'nor does a job fill or delete a folder that was there before it': [p.name for p in (m / 'mira-out/911-mine').iterdir()] == ['file'] and read(m / 'mira-out/911-mine/file').strip() == 'safe' and name['911-mine'].get('host') == 'm5' and (n / 'mira-out/911-mine/look.png').exists(),
     'nothing goes while the other Mac is busy or measures time, and list says why': read(n / 'running-busy.txt').strip() == '' and 'M5: 0 running, 20 percent idle, the next one starts at 40' in read(n / 'list-busy.txt'),
     'nothing goes while the other Mac runs on its battery': read(n / 'running-battery.txt').strip() == '' and 'nothing starts on battery power' in read(n / 'list-battery.txt'),
     'an issue on the away list goes first, though another waits longer': name['905-other']['added'] < done[a]['added'] and '900-one started' in away and '905-other' not in away,
     'one capture at a time from 40 percent idle': read(n / 'started-one.txt').strip() == '1' and re.search(rf'running  {re.escape(a)} .*on the M5', read(n / 'list-one.txt')) is not None,
-    'a second one beside it from 60 percent': t1 in read(n / 'running-two.txt') and t2 in read(n / 'running-two.txt'),
+    'and never two, however idle it is': re.findall(r'906-[ab] (?:started|ended)', away) == ['906-a started', '906-a ended', '906-b started', '906-b ended'],
+    'a second worker ends at once and names the first': 'one runs already, pid ' in read(m / 'second.txt') and 'rc=1' in read(m / 'second.txt'),
     'a job for here, one that measures, one that reads this folder and a run stay here': all('host' not in name[k] and name[k]['rc'] == 0 for k in ('901-stays', '902-cost', '903-far', '904-run')),
     'it stays with one issue: its captures wait for it while the rest start here': done[a].get('host') == done[a2].get('host') == 'm5' and read(n / 'left.txt').strip() == '1' and 'host' not in done[other] and '905-other started' in work,
     'the lent job had its commit and its file': 'has the commit' in read(n / f'mira-queue/results/{a}.log') and read(n / 'mira-out/900-one/copy.txt').strip() == 'console.log("look 900")',
-    'its result is where any other would be, pictures included': done[a]['rc'] == 0 and 'NEXUS CAPTURE DONE' in read(n / 'told.txt') and 'out/900-one.png' in read(n / 'tgz.txt'),
+    'its result is where any other would be, pictures included': done[a]['rc'] == 0 and 'NEXUS CAPTURE DONE' in read(n / 'told.txt') and 'out/look.png' in read(n / 'tgz.txt'),
     'and says where it was made': 'made on the M5 and not on Nexus' in read(n / 'told.txt') and f'out={n}/mira-out/900-one' in read(n / 'told.txt'),
-    'nothing of it is left on the other Mac': not (m / 'mira-out/900-one').exists() and not (m / f'mira-lent/{a}').exists() and not (m / f'mira-lent/{a}.log').exists(),
+    'nothing is left on the other Mac but the job it died in': all(len([p for p in (m / f).iterdir() if re.fullmatch(r'\d{4}-\d{6}-\d+', p.name) and not p.name.startswith('1224-130000-')]) == 1 for f in ('mira-lent', 'mira-out')),
     'a result waits there while Nexus cannot be reached': read(n / 'cut.txt').strip() == '0' and done.get(cut, {}).get('host') == 'm5' and done[cut]['rc'] == 0,
     'a job whose Mac went silent comes back and is made here': 'was lost from the M5 and waits here again' in work and done.get(lost, {}).get('rc') == 0 and 'host' not in done[lost] and done[lost].get('here') is True,
 }

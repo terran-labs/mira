@@ -12,7 +12,8 @@
         film or run replaces an older waiting one of the same branch and name. `add --base ...` says that an
         older commit is meant, the "before" of a comparison, so the job is never skipped as stale. An issue may
         have 8 jobs waiting, short runs not counted: put several captures into one job. `add --here ...` keeps a
-        capture on Nexus; otherwise another Mac may take it (nexus-away.py) and send the result back here
+        capture or a run on Nexus; otherwise another Mac may take it (nexus-away.py) and send the result back here.
+        A run can go only when it is typechecks, named tests and scripts in tools/, joined with && and nothing else
   list                  every job in the order it will start, its state and its last line
   stale [tips file]     waiting jobs that probably need not run: on a commit that is no longer a branch's tip,
                         or the same command twice on one commit. It only lists; the worker skips a stale one when
@@ -55,6 +56,9 @@ One file per job moves through ~/mira-queue/waiting, running and done. The resul
 ~/mira-queue/results/X.txt (the last lines) and X.tgz (everything it kept, for one transfer to the host)."""
 import fcntl, json, os, re, signal, subprocess, sys, tarfile, time
 from pathlib import Path
+
+sys.path.append(os.path.dirname(os.path.realpath(__file__)))  # python3 -I leaves this folder out
+import nexus_short
 
 HOME = Path.home()
 ROOT, RUNNER = HOME / 'mira-queue', HOME / 'mira-runner'
@@ -290,9 +294,9 @@ def show():
     short = [j for j in order if may_be_fast(j)]
     print(f"fast lane: {sum(bool(j.get('fast')) for j in jobs(RUNNING))} of {FAST_SLOTS} running, {len(short)} waiting" + (f", the oldest for {(time.time() - min(j['added'] for j in short)) / 60:.0f} minutes" if short else '') + '. It does not wait for the cores, only for the load')
     for host in hosts():
-        note, able = note_of(host), sum(may_be_lent(j) for j in order)
+        note, able, runs = note_of(host), sum(may_be_lent(j) for j in order), sum(may_be_lent(j, 'run') for j in order)
         ago = time.time() - note.get('seen', 0)
-        print(f"{host.upper()}: " + (note.get('say') or 'ready' if ago < 180 else f'no word for {ago / 60:.0f} minutes') + f", {able} of the waiting captures could go there")
+        print(f"{host.upper()}: " + (note.get('say') or 'ready' if ago < 180 else f'no word for {ago / 60:.0f} minutes') + f", {able} of the waiting captures and {runs} of the short runs could go there")
     try:
         gate = json.loads(GATE.read_text())
         if time.time() - gate['seen'] < 60:  # an older one was left by a worker that is gone
@@ -406,28 +410,34 @@ def texts_of(job):
     return found
 
 
-def may_be_lent(job):
-    return job['type'] == 'capture' and not job.get('here') and is_folder_name(job['args'][1]) and not NOT_LENT.search(f"{job.get('name', '')} {job['args'][-1]}") and not any(ONLY_HERE.search(t) for t in texts_of(job))
+def may_be_lent(job, kind='capture'):
+    """Whether another Mac may do this job: a capture, or a short run made of typechecks, named tests and our own tools
+    alone, with nothing sent along that is in no commit (nexus_short.py). Nothing that measures time goes."""
+    if job['type'] != kind or job.get('here') or not is_folder_name(job['args'][1]) or NOT_LENT.search(f"{job.get('name', '')} {job['args'][-1]}"):
+        return False
+    if kind == 'run':
+        return may_be_fast(job) and not {'--with', '--server'} & set(job['args']) and bool(nexus_short.commands(job['args'][-1]))
+    return kind == 'capture' and not any(ONLY_HERE.search(t) for t in texts_of(job))
 
 
 def issues_away():
     """The issues another Mac is making pictures for now."""
-    away = {lane(j) for j in jobs(RUNNING) if j.get('host')}
+    away = {lane(j) for j in jobs(RUNNING) if j.get('host') and j['type'] == 'capture'}  # a typecheck there says nothing about pictures
     for note in map(note_of, hosts()):
         if note.get('lane') and time.time() - note.get('last', 0) < ITS_ISSUE_S and time.time() - note.get('seen', 0) < 120:
             away.add(note['lane'])
     return away
 
 
-def lend(host):
-    """Hand the first capture that may go to the worker on another Mac and print it as JSON, or print nothing."""
+def lend(host, kind):
+    """Hand the first capture or short run that may go to the worker on another Mac and print it as JSON, or nothing."""
     beat(host)
     its = note_of(host).get('lane') if note_of(host).get('lane') in issues_away() else None
     here = {lane(j) for j in jobs(RUNNING) + jobs(DONE)[-400:] if j.get('type') == 'capture' and not j.get('host') and 'started' in j and time.time() - j.get('finished', time.time()) < SAME_PLACE_S}
-    can = [j for j in in_order()[0] if may_be_lent(j)]
+    can = [j for j in in_order()[0] if may_be_lent(j, kind)]
     wanted = {'#' + i for i in listed('away')}  # the coordinator's list of issues that go there first
     free = [j for j in can if lane(j) not in here | issues_away()]
-    for job in [j for j in can if lane(j) in wanted] + [j for j in can if lane(j) == its] + free:
+    for job in can if kind == 'run' else [j for j in can if lane(j) in wanted] + [j for j in can if lane(j) == its] + free:
         jid, why = job['id'], outdated(job)
         try:
             os.rename(WAITING / f'{jid}.json', RUNNING / f'{jid}.json')
@@ -438,7 +448,8 @@ def lend(host):
             continue
         job.update(host=host, started=time.time())
         put(RUNNING / f'{jid}.json', job)
-        beat(host, lane=lane(job), last=time.time())
+        if kind == 'capture':
+            beat(host, lane=lane(job), last=time.time())
         names = {w for t in texts_of(job) for w in re.findall(r'\b[0-9a-f]{7,40}\b', t) if re.search(r'\d', w) and re.search('[a-f]', w)}
         commits = {job['args'][0], *filter(None, (git('rev-parse', '-q', '--verify', w + '^{commit}') for w in sorted(names)[:40]))}
         return print(json.dumps({**job, 'commits': sorted(commits)}))
@@ -446,15 +457,21 @@ def lend(host):
 
 def returned(jid, rc):
     """A lent job is back: its log is in results/ and its pictures are in ~/mira-out already. `again` puts it back
-    in the line, for this machine only."""
+    in the line, for this machine only. So does a run that did not pass there, whatever the reason: it runs again here,
+    and only that result is told to anybody. `slow` is one that was stopped at the limit of the fast lane."""
     job = json.loads((RUNNING / f'{jid}.json').read_text())
     if not job.get('host'):
         sys.exit(f'{jid} was not lent')
     if rc == 'again':
         return come_back(job, 'came back undone')
+    if job['type'] == 'run' and rc != '0':
+        return come_back({**job, **({'slow': True} if rc == 'slow' else {})}, f'was still going after {FAST_LIMIT_S:.0f} s there, so it came back' if rc == 'slow' else f'did not pass there (rc={rc}), so it came back')
     log = RESULTS / f'{jid}.log'
-    text = re.sub(r'(?<=out=)\S+(?=/mira-out/)', str(HOME), log.read_text(errors='replace'))
-    log.write_text(re.sub(r'(?m)^(?=NEXUS CAPTURE )', f"made on the {job['host'].upper()} and not on Nexus: compare its pictures with others made there\n", text, count=1))
+    text = log.read_text(errors='replace')
+    there = re.search(r'(?m)^NEXUS CAPTURE .*out=(\S+)$', text)
+    if there:  # the folder has another name there
+        text = text.replace(there[1], str(HOME / 'mira-out' / job['args'][1]))
+    log.write_text(re.sub(r'(?m)^(?=NEXUS CAPTURE )', f"made on the {job['host'].upper()} and not on Nexus: compare its pictures with others made there\n" if job['type'] == 'capture' else f"made on the {job['host'].upper()} and not on Nexus\n", text, count=1))
     finish(job, log, int(rc))
 
 
@@ -995,8 +1012,8 @@ elif what == 'quiet':
         sys.exit('there are no quiet times any more: a cost run takes its turn like any other job and has the box to itself only while it runs')
     (ROOT / 'quiet').unlink(missing_ok=True)  # one left by an older version
     print('no quiet time is set, and none can be')
-elif what == 'lend' and rest:  # these three are nexus-away.py's
-    lend(rest[0])
+elif what == 'lend' and len(rest) == 2:  # these three are nexus-away.py's
+    lend(*rest)
 elif what == 'beat' and rest:
     beat(rest[0], say=' '.join(rest[1:]))
 elif what == 'returned' and len(rest) == 2:
