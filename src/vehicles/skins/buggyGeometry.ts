@@ -4,6 +4,7 @@ import { markSharedGeometry, mergeStatic, mergedMaterial, mergedSurfaces } from 
 import { setRole } from './showroom'
 
 import { BUGGY_TYRE_PROFILE, BUGGY_TYRE_SEGMENTS } from './buggyTread'
+import { foil, study } from '../buggygen/study'
 
 /** The approved smooth tyre profile, generated in the wheel frame with axle along X.
  * Same dimensions and chrome ring as the lab study; the shared tyre role supplies tread.
@@ -135,12 +136,42 @@ function getDistantBodyTemplate(far: boolean): CachedDistantBodyTemplate {
   const add = (geometry: THREE.BufferGeometry, material: THREE.MeshStandardMaterial) => {
     const m = new THREE.Mesh(geometry, material); m.castShadow = m.receiveShadow = true; root.add(m); return m
   }
-  add(hull(BODY_SECTIONS), paint)
+  const sections = study ? BODY_SECTIONS.map(([z, w, bottom, top]) => [
+    z, Math.abs(z) < .8 ? .88 + study.flare : w, bottom,
+    top + (z === 1.3 ? study.shoulder : z === -1.25 ? .65 * study.shoulder : 0),
+  ]) : BODY_SECTIONS
+  add(hull(sections), paint)
   // The raised rear wing has daylight under it, rather than filling the gap with bodywork.
-  add(new THREE.BoxGeometry(1.5, .06, .38).translate(0, .98, 1.7), paint)
-  for (const x of [-.62, .62]) add(new THREE.BoxGeometry(.1, .38, .16).translate(x, .78, 1.78), paint)
-  // Centre stripe follows the hood and rear deck without a separate draw.
-  add(hull(BODY_SECTIONS.map(([z, width, bottom, top]) => [z, Math.min(.18, width * .35), top - .02, top + .006])), stripe)
+  if (study) {
+    const blade = new THREE.BoxGeometry(1.38, .05, .5, 6)
+    const p = blade.attributes.position
+    for (let i = 0; i < p.count; i++) {
+      const [x, y, z] = foil(p.getX(i), .968 + p.getY(i) + .12 * p.getZ(i), 1.795 + p.getZ(i))
+      p.setXYZ(i, x, y, z)
+    }
+    blade.computeVertexNormals()
+    add(blade, paint)
+    for (const side of [-1, 1]) {
+      const [x, y, z] = foil(side * .62, .97, 1.78)
+      add(new THREE.BoxGeometry(.1, y - .56, .16).translate(x, (y + .56) / 2, z), paint)
+    }
+    // A thin ribbon following the deck leaves the budget for the cambered blade.
+    const vertices: number[] = [], faces: number[] = []
+    for (const [z, , , top] of sections) {
+      const i = vertices.length / 3
+      vertices.push(-study.stripe, top + .006, z, study.stripe, top + .006, z)
+      if (i) faces.push(i - 2, i, i - 1, i - 1, i, i + 1)
+    }
+    const ribbon = new THREE.BufferGeometry()
+    ribbon.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3))
+    ribbon.setIndex(faces)
+    ribbon.computeVertexNormals()
+    add(ribbon, stripe)
+  } else {
+    add(new THREE.BoxGeometry(1.5, .06, .38).translate(0, .98, 1.7), paint)
+    for (const x of [-.62, .62]) add(new THREE.BoxGeometry(.1, .38, .16).translate(x, .78, 1.78), paint)
+    add(hull(BODY_SECTIONS.map(([z, width, bottom, top]) => [z, Math.min(.18, width * .35), top - .02, top + .006])), stripe)
+  }
   // At distance the energy canopy is a solid accent silhouette, sharing the body's draw.
   add(hull([[-.83, .16, .67, .75], [-.4, .48, .67, 1.03], [.5, .49, .7, 1.05], [.9, .22, .7, .78]]), stripe)
   if (!far) {
