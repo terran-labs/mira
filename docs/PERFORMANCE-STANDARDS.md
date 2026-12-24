@@ -515,9 +515,10 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
 - **Model files shipping now, under owner review (24 December 2026).** The v26.12.2400 build carries
   nine GLB files, 575.7 KiB in all. This records what ships. It is not a standing rule: on
   24 December 2026 the owner said "It feels wrong to bundle GLBs inside the game" and asked for a
-  proposal. None is in the startup files. The game requests a truck's files when it builds an Omega
-  and the cliff files when an Alpine world needs them (`src/vehicles/omega/stockBase.ts`,
-  `src/world/terrain/heroCliffKitLoad.ts`).
+  proposal. None is in the startup files. The game requests the shared Omega file and one body
+  when it builds an Omega (`src/vehicles/omega/stockBase.ts`). Entry preparation covers the standard
+  body. The Behemoth and Leviathan bodies are fetched and mounted the first time one appears in play,
+  outside that preparation, and what the mount costs is unmeasured (#1025).
 
   | File, before its content hash | Size | Source |
   |---|---:|---|
@@ -531,8 +532,10 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   | `assets/terrain/cliffs/alpine-cliff-face-lod1.glb` | 16.3 KiB | #762 |
   | `assets/terrain/cliffs/alpine-cliff-wing-lod1.glb` | 12.4 KiB | #762 |
 
-  The owner approved Omega's five files on 19 December 2026 (#783). The four cliff files ship without
-  a recorded approval of their own, and #957 removes them.
+  The owner approved Omega's five files on 19 December 2026 (#783). The four cliff files ship
+  without a recorded approval of their own, and nothing can request them: Alpine cliffs are generated
+  (#807), and that recipe never loads the kit (`src/world/terrain/TerrainOutcroppings.ts`). With their
+  texture, `alpine-cliff-maps.ktx2`, 617,811 bytes of the build are unreachable. #957 removes them.
 
   With `vehicles.newTrucks` enabled, guests can select Cyber and Omega and see them in shared rooms.
   Rey is not open to every player yet.
@@ -599,9 +602,9 @@ bundle and a bitmap is a separate request and megabytes on a phone. What the bui
   and `vendor` groups, `maxSize` 480,000 bytes), so the loading bar counts files as they
   finish; the game's own code stays one file because its circular imports ran in the wrong
   order when split.
-- **Few binary assets in ordinary play.** Today's exceptions are the nine model files in section 6
-  and three Alpine texture packs (#762): 1.26 MiB for desktops, 477 KiB for phones, and 504 KiB
-  for the cliff faces. The About images load only after a deliberate About entry.
+- **Few binary assets in ordinary play.** Today's exceptions are Omega's five model files in
+  section 6 and two Alpine texture packs (#762), 1.26 MiB for desktops and 477 KiB for phones. The
+  cliff models and their 504 KiB texture also ship but are never requested (section 6). The About images load only after a deliberate About entry.
 
 No byte or first-frame budget is set beyond these. `tools/startup-profile.mjs` measures where
 the time to the first frame goes (cold runs, empty cache, optional CPU and network throttling):
