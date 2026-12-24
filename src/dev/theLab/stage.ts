@@ -117,7 +117,7 @@ export class Stage {
       const scene = new THREE.Scene()
       const palette = paletteFor(look)
       const nightGlade = exhibit.id === 'fireflies'
-      const underwater = (exhibit.category === 'Creatures' && !nightGlade && !model.dry) || /kelp|seagrass|seaweed|lantern-plume/.test(exhibit.id)
+      const underwater = (exhibit.category === 'NPCs' && !nightGlade && !model.dry) || /kelp|seagrass|seaweed|lantern-plume/.test(exhibit.id)
       scene.background = new THREE.Color(underwater ? 0xc6dbd6 : 0xf5e7cb)
         .lerp(new THREE.Color(underwater ? palette.seaDeep : palette.groundDark), .06)
       const day = scene.background.clone(), dark = () => nightGlade || ((underwater || Boolean(model.dry)) && model.daylight !== undefined && model.daylight < .1)

@@ -101,6 +101,11 @@ export function mountCollection(category: Category, signal: AbortSignal) {
     const look = Number(biome.value)
     const version = ++request
     const url = new URL(location.href)
+    if (category === 'NPCs') {
+      // A link from when this page was called Creatures, copied on, carries the name the page has now.
+      url.searchParams.set('section', 'npcs')
+      url.searchParams.delete('tab')
+    }
     url.searchParams.set('item', exhibit.id)
     url.searchParams.set('biome', RECIPE_IDS[look])
     url.searchParams.set('lineup', lineup.checked ? '1' : '0')

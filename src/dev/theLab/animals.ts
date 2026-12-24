@@ -337,5 +337,5 @@ export const ANIMALS: readonly Animal[] = [
 ]
 
 export const exhibits: Exhibit[] = ANIMALS.map(animal => ({
-  id: animal.id, label: animal.name, category: 'Creatures', single: true, build: () => standAnimal(animal),
+  id: animal.id, label: animal.name, category: 'NPCs', single: true, build: () => standAnimal(animal),
 }))
