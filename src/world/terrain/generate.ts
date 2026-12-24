@@ -43,6 +43,7 @@ import { alpineTurnoutPass } from './alpineTurnout'
 import { alpineAscentPass, type AlpineAscentRegion } from './alpineAscent'
 import { alpineLandformPass } from './alpineLandform'
 import { alpineGeomorphPass } from './alpineGeo/pass'
+import { alpineGlaciatedPass, glaciatedRange, hornHeightFor, type AlpineLandforms } from './alpineGeo/landformPass'
 import { type Road, roadsPass } from './roads'
 import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, alpineRevision, hasMarsOceans, isLandlocked, massifArchetype, type TerrainSettings } from './settings'
 import { massifRelief } from './massif'
@@ -349,6 +350,8 @@ export interface TerrainData {
   waterBodies?: WaterBody[]
   /** A landlocked world's lakes and tarns (inlandLakes.ts), also among its pools. */
   inlandLakes?: InlandLake[]
+  /** The glaciated Alpine range's cirques (alpineGeo/landformPass.ts, #1009). Absent on every other world. */
+  alpineLandforms?: AlpineLandforms
   /** Seed-driven natural stone and ice arches placed across terrain and roads. See archLayout.ts. */
   arches?: ArchPlacement[]
   /** Seed-driven secondary monolith architecture and angular ramps. See architectureLayout.ts. */
@@ -1153,6 +1156,8 @@ function evalSummit(
 
 /** Mars keeps its dry landforms and inland drainage before the sea fills the low basins. */
 function terrainGenerationSettings(settings: TerrainSettings): TerrainSettings {
+  // The glaciated Alpine range (#1009) brings its central horn into proportion with its summits.
+  if (glaciatedRange(settings)) return { ...settings, volcanoHeight: hornHeightFor(settings) }
   return hasMarsOceans(settings) ? { ...settings, dry: 1 } : settings
 }
 
@@ -1542,7 +1547,7 @@ export const shapePass: TerrainPass = {
  * import this one: resolving at call time keeps the import cycle harmless.
  */
 export function defaultPasses(): TerrainPass[] {
-  return [shapePass, alpineGeomorphPass, roadsPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, forestPass]
+  return [shapePass, alpineGeomorphPass, alpineGlaciatedPass, roadsPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, forestPass]
 }
 
 /**

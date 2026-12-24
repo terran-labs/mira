@@ -502,10 +502,33 @@ export const alpineRevisionParam = defineParam<number>({
  * the crag field is taken as uplift and carved by stream-power erosion into dendritic ridges, couloirs
  * and arêtes, glaciated above the snowline into troughs and cirques, with scree aprons at the foot.
  * Fresh Alpine worlds stamp this on. Missing values in old saves retain the original ground.
+ *
+ * 2 is the glaciated range (#1009): the same pass grows lower, broader massifs and runs two ice ages
+ * over them (alpineGeo/glaciate.ts), for U-shaped valleys, hanging valleys, cirques and shoulders,
+ * with the central horn brought into proportion. Worlds and links made with 1 keep 1.
  */
 export const alpineGeomorph = defineParam<number>({
-  id: 'terrain.alpineGeomorph', label: 'Alpine geomorphology (#807)',
-  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
+  id: 'terrain.alpineGeomorph', label: 'Alpine mountains: 0 crags, 1 eroded ranges, 2 glaciated range',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 2, step: 1,
+})
+
+/** The glaciated range's height over its valley floor, metres (#1009; alpineGeomorph 2 only). */
+export const alpineSummit = defineParam<number>({
+  id: 'terrain.alpineSummit', label: 'Glaciated range: summit height over the valley (m)',
+  group: 'Terrain', scope: 'world', deferred: true, default: 170, min: 80, max: 320, step: 5,
+})
+
+/** The central horn's height as a multiple of the range's summits (#1009; alpineGeomorph 2 only). */
+export const alpineHorn = defineParam<number>({
+  id: 'terrain.alpineHorn', label: 'Glaciated range: central horn, as a multiple of the summits',
+  group: 'Terrain', scope: 'world', deferred: true, default: 1.5, min: 0.8, max: 4, step: 0.05,
+})
+
+/** How much of the glaciated range is rock: 0 broad green alps with a few tops, 1 craggy, with rock
+ * low on every massif and cirques cut into most of it (#1009). */
+export const alpineRock = defineParam<number>({
+  id: 'terrain.alpineRock', label: 'Glaciated range: how rocky (0 broad alps, 1 craggy)',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0.5, min: 0, max: 1, step: 0.05,
 })
 
 /** Saved vehicles rely on the original ground. 0 keeps the stock terrain,

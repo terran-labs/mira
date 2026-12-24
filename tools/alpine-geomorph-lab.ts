@@ -5,12 +5,15 @@
  * mountains (slope spread, crest sharpness, drainage). A tool for comparing landform
  * algorithms, not a check.
  *
- *   npx tsx tools/alpine-geomorph-lab.ts /tmp/out --seed=4 [--geomorph=0|1] [--tag=before]
+ *   npx tsx tools/alpine-geomorph-lab.ts /tmp/out --seed=4 [--geomorph=0|1|2] [--tag=before]
+ *     [--set=terrain.alpineSummit:170,...]   world settings, for the glaciated range (#1009)
+ *     [--view=name,x,y,z,dirX,dirZ,pitch]    an extra panorama from a named pose; repeatable
  */
 import { mkdir, writeFile } from 'node:fs/promises'
 import sharp from 'sharp'
 import { defaultPasses, generateTerrain } from '../src/world/terrain/generate'
 import { alpineGeomorph } from '../src/world/terrain/alpineGeo/geomorph'
+import { glaciatedTuning } from '../src/world/terrain/alpineGeo/landformPass'
 import { applyPlanet } from '../src/world/planets'
 import { params } from '../shared/params'
 import { currentTerrainSettings } from '../src/world/terrain/settings'
@@ -28,12 +31,20 @@ applyPlanet('alpine', seed, { nameSeed: 0, fresh: true })
 for (const [id, value] of Object.entries({ ...ALPINE_SIERRA_SETTINGS, 'terrain.alpineGeomorph': geomorph })) {
   try { params.set(id, value) } catch { /* not every value is registered in Node */ }
 }
+for (const kv of flag('set', '').split(',').filter(Boolean)) { const [id, v] = kv.split(':'); params.set(id, Number(v)) }
 const settings = { ...currentTerrainSettings(), alpineGeomorph: geomorph }
 // --tune=key:value,... overrides the pass's tuning (GEOMORPH in alpineGeo/geomorph.ts), for
 // comparing approaches: streamPower:0 is the analytic erosion filter alone on the crag relief,
 // gullyDepth:0 the stream-power landscape alone.
 const tune = Object.fromEntries(flag('tune', '').split(',').filter(Boolean).map(kv => { const [k, v] = kv.split(':'); return [k, Number(v)] }))
-const passes = defaultPasses().map(p => p.name !== 'alpineGeomorph' || !geomorph ? p : {
+// The glaciated range (2) runs its own pass with its own tuning: the stock pass list as it is.
+const passes = geomorph === 2 ? defaultPasses().map(p => p.name !== 'alpineGlaciated' || !Object.keys(tune).length ? p : {
+  name: p.name,
+  run: (d: Parameters<typeof p.run>[0]) => {
+    const { volcano } = d.layout
+    alpineGeomorph(d, { seed: d.seed, pads: d.layout.spawns, padClear: 60, keep: [{ x: volcano.x, z: volcano.z, radius: volcano.radius * 1.15 }], timings: d.timings }, { ...glaciatedTuning(d.settings), ...tune })
+  },
+}) : defaultPasses().map(p => p.name !== 'alpineGeomorph' || !geomorph ? p : {
   name: p.name,
   run: (d: Parameters<typeof p.run>[0]) => {
     const { volcano } = d.layout
@@ -69,7 +80,7 @@ function shade(x: number, z: number, y: number, dist: number): [number, number, 
   if (y < 0.4) base = [40, 70, 90]
   else if (y > SNOW + 40 * (steep - 0.3) && steep < 0.45) base = [235, 238, 242]
   else if (steep > 0.35) base = [128, 124, 118]
-  else if (y < 140) base = [62, 92, 58]
+  else if (y < Math.min(140, 0.5 * top)) base = [62, 92, 58]
   else base = [118, 116, 100]
   const light = 0.28 + 0.85 * lambert
   const haze = 1 - Math.exp(-dist / 2600)
@@ -157,6 +168,11 @@ console.log(`plan: --plan=${px.toFixed(1)},${pz.toFixed(1)},${pdx.toFixed(4)},${
 const over = lake.radius * 0.8, toShore = lake.radius + 18 - over
 await panorama(`lake-seed${seed}-${tag}.png`, { x: px + pdx * toShore, z: pz + pdz * toShore, y: lake.surface + 9 }, pdx, pdz, 0.12, 62)
 await panorama(`valley-seed${seed}-${tag}.png`, { x: px, z: pz, y: lake.surface + 120 }, pdx, pdz, -0.02, 70)
+for (const view of flags.filter(f => f.startsWith('--view='))) {
+  const [name, ...v] = view.slice(7).split(',')
+  const [x, y, z, dx, dz, pitch] = v.map(Number)
+  await panorama(`${name}-seed${seed}-${tag}.png`, { x, y: Math.max(y, height(x, z) + 2.2), z }, dx, dz, pitch, 70)
+}
 const pad = data.layout.spawns[0]
 
 // Shape measurements over mountain ground (above 120 m).
