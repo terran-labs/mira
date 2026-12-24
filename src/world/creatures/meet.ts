@@ -34,6 +34,12 @@ export interface Whereabouts {
    * from the place a dolphin leaps, 25 to 40 from a great whale at its breath.
    */
   reach?: number
+  /**
+   * How far the thing itself reaches from its middle towards (dx, dz), a unit vector, metres.
+   * A wide thing (an ice slab) is met that much further out, so its band is measured from its
+   * edge and not its middle. An animal has none.
+   */
+  edge?(dx: number, dz: number): number
   /** Where the others of its herd are: no start is put within 5 m of one. */
   herd?: readonly { x: number; z: number }[]
   /**
@@ -88,14 +94,22 @@ export type MeetAnimal = keyof typeof MEET
 export const MEET_ANIMALS = Object.keys(MEET) as MeetAnimal[]
 /** The vehicle a link is given when it names an animal of the water and no vehicle of its own. */
 export const MEET_BOAT = 'hovercraft'
-export const meetAfloat = (name: string): boolean => (MEET as Record<string, { afloat?: boolean }>)[name]?.afloat === true
+export const meetAfloat = (name: string): boolean => (MEET as Record<string, { afloat?: boolean }>)[name]?.afloat === true || PLACES_AFLOAT.includes(name)
 /** True for an animal of the hot vents, which the terrain answers for. */
 export const meetAtVent = (name: string): boolean => (MEET as Record<string, { at?: string }>)[name]?.at === 'vent'
 /**
- * Places the link also accepts that are not animals, such as an ice floe to land on. The terrain
- * answers for each by name at the top of its `meetStart`; none needs a family or a line in MEET.
+ * Places the link also accepts that are not animals, such as an ice slab to start beside. The
+ * terrain answers for each by name at the top of its `meetStart`; none needs a family or a line
+ * in MEET.
  */
 export const MEET_PLACES: readonly string[] = ['floe']
+/** The places met from the water: a link that names one and no vehicle is given the boat, as for an animal of the water. */
+const PLACES_AFLOAT: readonly string[] = ['floe']
+/**
+ * How far from the edge of an ice slab its link starts, metres: beside it on the open water,
+ * where it reads as a slab. On it, the picture is a white plain (the lane lead, 24 December 2026).
+ */
+export const MEET_SLAB = 10, MEET_SLAB_REACH = 15
 
 /** The link for an animal: what a laboratory stand or the preview page puts after the address. */
 export const meetLink = (animal: MeetAnimal): string => `?planet=${MEET[animal].planet}&seed=${MEET[animal].seed}&meet=${animal}`
@@ -148,7 +162,7 @@ export type MeetSearch = 'near' | 'wide' | 'flattest' | 'steepest'
 /** A start beside an animal: a place, the height of the surface there, and a heading (radians about +Y, 0 faces -Z). */
 export interface MeetSpot {
   x: number; y: number; z: number; heading: number
-  /** Metres from the animal, and the search that found the place. */
+  /** Metres from the animal (from the edge of a wide thing, `Whereabouts.edge`), and the search that found the place. */
   distance: number
   by: MeetSearch
   /** False when no place in reach had the animal in view, and this is the best of those that did not. */
@@ -479,7 +493,9 @@ function search(animal: Whereabouts, was: { x: number; y: number; z: number } | 
     for (let k = 0; k < around; k++) {
       // Fan out from straight ahead of the animal: 0, one step to one side, one to the other, two...
       const turn = (k + 1 >> 1) * (k & 1 ? 1 : -1) * Math.PI * 2 / around
-      const ox = Math.cos(facing + turn) * radius, oz = Math.sin(facing + turn) * radius
+      // A wide thing is met from its edge: that much further out on this bearing.
+      const cx = Math.cos(facing + turn), cz = Math.sin(facing + turn), out = radius + (animal.edge?.(cx, cz) ?? 0)
+      const ox = cx * out, oz = cz * out
       const x = size ? wrapCoord(animal.x + ox, size) : animal.x + ox, z = size ? wrapCoord(animal.z + oz, size) : animal.z + oz
       const y = meetSurface(ground, x, z, onWater, tally, footing, bench)
       if (!Number.isFinite(y)) continue
@@ -499,7 +515,7 @@ function search(animal: Whereabouts, was: { x: number; y: number; z: number } | 
         apart = Math.abs(Math.atan2(-ox * (wz - oz) + oz * (wx - ox), -ox * (wx - ox) - oz * (wz - oz)))
       }
       // Back along the way out is the animal; off that by enough that it shows beside the hull.
-      const heading = Math.atan2(ox, oz) - meetAside(radius)
+      const heading = Math.atan2(ox, oz) - meetAside(out)
       let alone = 0
       if (inView) {
         // Room behind for the chase camera, or the animal is out of the picture however well the place sees it.

@@ -16,7 +16,7 @@ import { goatBands, goatLinger, goatPace, goatScurry } from '../../shared/faunaP
 import { CAST } from '../../src/world/creatures/cast'
 import { planResidents, Residents } from '../../src/world/creatures/glacialFauna/residents'
 import {
-  MEET, MEET_ANIMALS, MEET_ASIDE, MEET_BIG, MEET_DRAUGHT, MEET_FURTHEST, MEET_HERD, MEET_LEVEL, MEET_NEAREST, MEET_SHOW, MEET_SHOW_BY, MEET_SHOW_FROM, MEET_SHOW_REACH, MEET_SMALL, MEET_STAND, MEET_SWIMMER, meetAfloat, meetAnimal, meetAside, meetAtVent, meetBand,
+  MEET, MEET_ANIMALS, MEET_ASIDE, MEET_BIG, MEET_DRAUGHT, MEET_FURTHEST, MEET_HERD, MEET_LEVEL, MEET_NEAREST, MEET_SHOW, MEET_SHOW_BY, MEET_SHOW_FROM, MEET_SHOW_REACH, MEET_SLAB, MEET_SLAB_REACH, MEET_SMALL, MEET_STAND, MEET_SWIMMER, meetAfloat, meetAnimal, meetAside, meetAtVent, meetBand,
   meetCameraRoom, meetFind, headingOf, meetLink, meetRefused, meetSees, meetSeesHerd, meetStartAt, meetSurface, meetWithin, planWhereabouts, startAsked, startLink, startNear, swimWhereabouts,
   type MeetAnimal, type MeetGround, type Whereabouts,
 } from '../../src/world/creatures/meet'
@@ -662,5 +662,60 @@ describe('in the worlds the table names', () => {
       // A dolphin is in open water, so a vehicle that floats starts on it.
       expect(home.ground.liquidHeightAt(got.spot!.x, got.spot!.z)).toBeGreaterThan(home.ground.heightAt(got.spot!.x, got.spot!.z) + MEET_DRAUGHT)
     }
+  })
+})
+
+/**
+ * A wide thing that is not an animal: the ice slab of `?meet=floe` (#1019). The bug this holds
+ * off: a start on the slab's own top, where the picture is a white plain and no slab, or one
+ * measured from its middle, which on a long slab is in the ice on one bearing and far off on another.
+ */
+describe('an ice slab', () => {
+  // A slab 40 m long and 24 m wide on an open sea, its top half a metre up.
+  const edge = (dx: number, dz: number) => 1 / Math.hypot(dx / 20, dz / 12)
+  const over = (x: number, z: number) => Math.hypot(x / 20, z / 12) < 1
+  const off = (x: number, z: number, r: number) => {
+    if (over(x, z)) return false
+    for (let k = 0; k < 8; k++) if (over(x + Math.cos(k * Math.PI / 4) * r, z + Math.sin(k * Math.PI / 4) * r)) return false
+    return true
+  }
+  const slab = (a: number): Whereabouts => ({ x: 0, y: .5, z: 0, hx: Math.cos(a), hz: Math.sin(a), afloat: true, keep: MEET_SLAB, reach: MEET_SLAB_REACH, edge })
+
+  it('is met from the open water 10 to 15 m from its edge, turned to it, on every side', () => {
+    const sea: MeetGround = { heightAt: () => -30, liquidHeightAt: () => 0, lavaAt: () => false, upAt: () => 1, clear: off }
+    for (let turn = 0; turn < 12; turn++) {
+      const ice = slab(turn * Math.PI / 6), spot = meetStartAt(ice, sea, true)!
+      expect(spot, `side ${turn}`).toBeDefined()
+      const d = Math.hypot(spot.x, spot.z), from = d - edge(spot.x / d, spot.z / d)
+      expect(from).toBeGreaterThanOrEqual(MEET_SLAB - 1e-6)
+      expect(from).toBeLessThanOrEqual(MEET_SLAB_REACH + 1e-6)
+      expect(spot.distance).toBeCloseTo(from, 6)
+      expect(spot.by).toBe('near')
+      expect(spot.y, 'on the water, not on the slab').toBe(0)
+      expect(off(spot.x, spot.z, 3)).toBe(true)
+      expect(facesIt(ice, spot)).toBeCloseTo(Math.cos(meetAside(d)), 3)
+      expect(meetCameraRoom(sea, spot.x, spot.y, spot.z, spot.heading)).toBe(true)
+    }
+  })
+
+  it('gives a vehicle that does not float the shelf ice beside it, and never the slab', () => {
+    // Shelf ice east of x = 34, fourteen metres from the slab's eastern edge; open water everywhere else.
+    const shelf: MeetGround = {
+      heightAt: (x) => x > 34 ? .4 : -30, liquidHeightAt: (x) => x > 34 ? -Infinity : 0, lavaAt: () => false, upAt: () => 1, clear: off,
+    }
+    const wheels = meetStartAt(slab(0), shelf, false)!
+    expect(wheels).toBeDefined()
+    expect(wheels.y).toBe(.4)
+    expect(wheels.x).toBeGreaterThan(34)
+    expect(facesIt(slab(0), wheels)).toBeGreaterThan(.9)
+    // And the boat still starts on the water there.
+    const boat = meetStartAt(slab(0), shelf, true)!
+    expect(boat.y).toBe(0)
+    expect(off(boat.x, boat.z, 3)).toBe(true)
+  })
+
+  it('is a place the link knows, and brings the boat when the link names no vehicle', () => {
+    expect(meetAnimal('floe')).toBe('floe')
+    expect(meetAfloat('floe')).toBe(true)
   })
 })

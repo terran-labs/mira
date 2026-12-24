@@ -113,7 +113,7 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
 import { createCast, hasCast, type CastHandle } from '../creatures/cast'
-import { MEET_LATER, meetAtVent, meetBand, meetFind, meetRefused, startNear, type MeetGround } from '../creatures/meet'
+import { MEET_LATER, MEET_SLAB, MEET_SLAB_REACH, meetAtVent, meetBand, meetFind, meetRefused, startNear, type MeetGround } from '../creatures/meet'
 import type { MeetRefusal, MeetStart, StartPlace } from '../Terrain'
 import { dayNow } from '../sky/dayCycle'
 import { hasGlacialBasin } from './worldTraits'
@@ -2104,11 +2104,8 @@ export class ProceduralTerrain implements Terrain {
    * one does and nowhere round it is fit to start on.
    */
   meetStart(animal: string, floats = false): MeetStart | MeetRefusal | undefined {
-    // A place and not an animal (MEET_PLACES): the widest ice floe (#1019).
-    if (animal === 'floe') {
-      const on = this.iceTop > -Infinity ? floeArrival() : null
-      return on ? { position: new THREE.Vector3(on.x, on.y, on.z), heading: on.heading, animal: on } : undefined
-    }
+    // A place and not an animal (MEET_PLACES): the widest ice slab (#1019).
+    if (animal === 'floe') return this.meetSlab(floats)
     if (meetAtVent(animal)) {
       // On the surface straight above the first vent: its animals are on the bed, and the way to them is down.
       // The sea bed is built late in the entry (#151), often after this is asked: its plan is asked for, not its meshes.
@@ -2138,6 +2135,49 @@ export class ProceduralTerrain implements Terrain {
     // What the place is, when the family said (the narwhals' next surfacing), before how it was found.
     const note = at.note && searched ? `${at.note}; ${searched}` : at.note ?? searched
     return { position: new THREE.Vector3(spot.x, spot.y, spot.z), heading: spot.heading, animal: at, note }
+  }
+
+  /**
+   * A start beside the widest ice slab: on the open water 10 to 15 m from its edge
+   * (`MEET_SLAB`), turned to it, by the search every animal's start is found by. A vehicle that
+   * does not float is offered the nearest shelf ice or shore that will do. Never on the slab or
+   * on a neighbour: from its own top a slab is a white plain. A slab drifts, so this is asked
+   * when the vehicle is placed and not before.
+   */
+  private meetSlab(floats: boolean): MeetStart | MeetRefusal | undefined {
+    const floes = this.iceTop > -Infinity ? activeFloes() : null, on = floes ? floeArrival() : null
+    if (!floes || !on) return undefined
+    const over = (x: number, z: number): boolean => floes.topAt(x, z) > -Infinity
+    // Its edge on a bearing, from its middle: the outline is convex, so the first step off it is the edge.
+    const edges = new Map<number, number>()
+    const edge = (dx: number, dz: number): number => {
+      const key = Math.round(Math.atan2(dz, dx) * 1e4)
+      let d = edges.get(key)
+      if (d === undefined) {
+        d = 0
+        while (d < 200 && over(on.x + dx * (d + .5), on.z + dz * (d + .5))) d += .5
+        edges.set(key, d)
+      }
+      return d
+    }
+    const ground = this.meetGround(), clear = this.startClear
+    const onSlab = (x: number, z: number, r: number): boolean => {
+      if (over(x, z)) return true
+      for (let k = 0; k < 8; k++) if (over(x + Math.cos(k * Math.PI / 4) * r, z + Math.sin(k * Math.PI / 4) * r)) return true
+      return false
+    }
+    const found = meetFind(
+      // It 'faces' its nearest rim, so that side is tried first: `floeArrival` gives that heading, and a heading's forward is (-sin, -cos).
+      { x: on.x, y: on.y, z: on.z, hx: -Math.sin(on.heading), hz: -Math.cos(on.heading), afloat: true, keep: MEET_SLAB, reach: MEET_SLAB_REACH, edge },
+      { ...ground, clear: (x, z, r) => clear(x, z, r) && !onSlab(x, z, r) }, floats)
+    if (!found) return undefined
+    const { spot, animal: at } = found, why = meetRefused(found.refused)
+    if (!spot) return { animal: at, refused: why || 'no place was tried' }
+    const far = spot.by === 'near' ? '' : `; nothing fit ${MEET_SLAB} to ${MEET_SLAB_REACH} m from it${why ? `: ${why}` : ''}`
+    return {
+      position: new THREE.Vector3(spot.x, spot.y, spot.z), heading: spot.heading, animal: at,
+      note: `the widest ice slab, ${Math.round(spot.distance)} m from its edge${far}`,
+    }
   }
 
   /**
