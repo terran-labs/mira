@@ -11,7 +11,7 @@
  *
  * - 0, trilithon: two slender legs and a lintel, 35.2 m to the top, and between them a tall
  *   recessed panel with the doorway cut through its foot and the sign over the door.
- * - 1, obelisk pair: an arched door frame standing between two obelisks that lean over it, 47 m
+ * - 1, obelisk pair: an arched door frame standing between two obelisks that lean over it, 39 m
  *   to their tips, and a keystone floating between the tips, held by nothing.
  * - 2, slab: one slab 3.8 m thick, plumb on both sides, its top cut on a rake from 40 m down to
  *   33.5 m, the doorway cut through it off centre and its cut face polished.
@@ -257,14 +257,18 @@ function pierced(k: Kit, o: PierceOptions): void {
   const { T, deep, stone } = o
   const R = HW + 1
   const steps = k.detail === 0 ? 32 : k.detail === 1 ? 16 : 10
-  const angles: number[] = []
-  for (let i = 0; i <= steps; i++) angles.push((i / steps) * Math.PI)
+  // A chord between points on the circle would shave the opening at its midpoint.
+  // Put each corner at the intersection of adjacent tangents instead. The first
+  // tangent continues the jamb and the one at the crown is level at every LOD.
+  const cornerRadius = 1 + HW / Math.cos(Math.PI / (2 * steps))
+  const angles: number[] = [0, Math.PI]
+  for (let i = 0; i < steps; i++) angles.push(((i + 0.5) / steps) * Math.PI)
   const jambY = [deep, 0]
   // A frame through every corner of the outline, so the corner is a vertex and not a chord.
   for (const [vx, vy] of o.outline ?? []) {
     if (vy > SPRING + 0.05) {
       const a = Math.atan2(vy - SPRING, vx)
-      if (angles.every(b => Math.abs(a - b) > 0.01)) angles.push(a)
+      if (angles.every(b => Math.abs(a - b) > 1e-5)) angles.push(a)
     } else if (vy > deep + 0.05 && jambY.every(y => Math.abs(y - vy) > 0.05)) jambY.push(vy)
   }
   angles.sort((a, b) => b - a)
@@ -272,7 +276,10 @@ function pierced(k: Kit, o: PierceOptions): void {
   const frames: Frame[] = []
   const zAxis: V3 = [0, 0, 1]
   for (const y of jambY) frames.push({ o: [-R, y, 0], u: [1, 0, 0], v: zAxis })
-  for (const a of angles) frames.push({ o: [R * Math.cos(a), SPRING + R * Math.sin(a), 0], u: [-Math.cos(a), -Math.sin(a), 0], v: zAxis })
+  for (const a of angles) {
+    const r = a === 0 || a === Math.PI ? R : cornerRadius
+    frames.push({ o: [r * Math.cos(a), SPRING + r * Math.sin(a), 0], u: [-Math.cos(a), -Math.sin(a), 0], v: zAxis })
+  }
   for (let i = jambY.length - 1; i >= 0; i--) frames.push({ o: [R, jambY[i], 0], u: [-1, 0, 0], v: zAxis })
   const reach = frames.map(f => (o.outline ? Math.max(0.15, castOut(o.outline, f.o[0], f.o[1], -f.u[0], -f.u[1])) : (o.band ?? 0.2)))
 
@@ -646,43 +653,36 @@ function trilithon(k: Kit, world: ArchWorld, recipes: readonly RecipeId[]): Buil
   return { terraces, depth: T * 2, ledges: [head + ly * 2, 0, head - gap, head] }
 }
 
-/** 1: an arched door frame between two leaning obelisks, 47 m to their tips, and a keystone floating between the tips. */
+/** 1: a shallow curved hood between two blades, with a keystone hanging clear of their tips. */
 function obelisks(k: Kit, world: ArchWorld, recipes: readonly RecipeId[]): Built {
-  // The web's top follows the contract's crown, so a taller opening keeps its 2.2 m of stone over it.
-  const T = 1.5, lean = 0.11, foot = 9.2, tall = 44, webTop = H + 2.2
+  const T = 1.65, lean = 0.115, foot = 9.6, tall = 36, webTop = H + 3.35
   const inner = (y: number): number => foot - lean * Math.max(0, y)
   const half = (y: number): number => 2.4 - (1.4 * clamp(y, 0, tall)) / tall
   const glass: Paint = { c: mixc(k.C.body, k.C.obsidian, 0.5), gloss: 0.5, course: 1 }
   const block: Paint = { c: k.C.body, gloss: 0.35, course: 1 }
   const sockTop = 1.3, sockIn = 8, sockX = 3.5, sockZ = 3.6
-  const left = Math.ceil(recipes.length / 2)
+  const bronze: Paint = { c: k.C.rim, gloss: 0.68 }
   for (const side of [-1, 1] as const) {
     const cx = (y: number): number => side * (inner(y) + half(y))
     const deep = anchorY(k.ground, cx(0), 0, 3.4)
     prism(k, [level(cx(0), deep, 0, half(0), half(0)), level(cx(0), 0, 0, half(0), half(0)), level(cx(tall), tall, 0, half(tall), half(tall)), level(side * (inner(tall) + 0.6), tall + 3, 0, 0.03, 0.03)], 1, 1, {
-      c: 0.05, g: 0.035, glow: side < 0 ? 1 : -1, glowFrom: 1, paint: glass,
+      c: 0.12, g: 0.025, glow: side < 0 ? 1 : -1, glowFrom: 1, paint: glass, capEnd: true,
+      face: f => f === (side < 0 ? 1 : 3) ? bronze : undefined,
     })
-    // Four boxes along the obelisk's own axis, leaning with it, each as slim as the obelisk at its own top.
+    // Lean the boxes with the spine, including the last three metres of the taper.
     const turn = side * Math.atan2(Math.abs(cx(0)) - Math.abs(cx(tall)), tall)
-    for (let i = 0; i < 4; i++) {
-      const y0 = (tall * i) / 4, y1 = (tall * (i + 1)) / 4
-      k.box([(cx(y0) + cx(y1)) / 2, (y0 + y1) / 2, 0], [half(y1), (y1 - y0) / 2 + 0.1, half(y1)], [0, 0, Math.sin(turn / 2), Math.cos(turn / 2)])
+    for (let i = 0; i < 6; i++) {
+      const y0 = (tall * i) / 6, y1 = (tall * (i + 1)) / 6
+      k.box([(cx(y0) + cx(y1)) / 2, (y0 + y1) / 2, 0], [half(y1), (y1 - y0) / (2 * Math.cos(turn)), half(y1)], [0, 0, Math.sin(turn / 2), Math.cos(turn / 2)])
+    }
+    for (let i = 0; i < 3; i++) {
+      const r = [0.62, 0.32, 0.1][i]
+      k.box([cx(tall) - side * 0.4 * (i + 0.5) / 3, tall + i + 0.5, 0], [r, 0.5, r])
     }
     // The socket it rises from, let into the door frame's foot.
     const sx = side * (sockIn + sockX)
     prism(k, [level(sx, anchorY(k.ground, sx, 0, 3.6), 0, 1, 1), level(sx, sockTop, 0, 1, 1)], sockX, sockZ, { c: 0.08, paint: block, capEnd: true })
     k.box([sx, sockTop / 2, 0], [sockX, sockTop / 2, sockZ])
-    for (const face of [1, -1] as const) {
-      // The sign: a column of glyphs down the obelisk's face, the first half of the list on the
-      // left obelisk as it is seen, the rest on the right. Each sits on the leaning, tapering face.
-      const onLeft = side * face < 0
-      const list = recipes.map((recipe, index) => ({ recipe, index })).filter(e => (e.index < left) === onLeft)
-      list.forEach((e, row) => {
-        const yc = 18 - row * 2.6
-        const at: Place = (x, y, lift) => [cx(yc + y) + face * x, yc + y, face * (half(yc + y) + lift)]
-        glyph(k, e.recipe, e.index, 1.25, at, [0, 0.03, face * 0.9995])
-      })
-    }
   }
   // The door is cut through a web that spans from obelisk to obelisk and is let a hand into
   // each, so the pair and the doorway are one piece.
@@ -690,14 +690,42 @@ function obelisks(k: Kit, world: ArchWorld, recipes: readonly RecipeId[]): Built
   const low = deep - 1, e = 0.25
   pierced(k, { T, deep, stone: block, outline: [[-(inner(0) + e - lean * low), low], [inner(0) + e - lean * low, low], [inner(webTop) + e, webTop], [-(inner(webTop) + e), webTop]] })
   const web = (y: number): number => inner(y) + e
-  // Small type to one side of the crown on the web, well clear of the ground cover.
-  for (const face of [1, -1] as const) plate(k, world.designation, -4.6, H + 1.15, face * T, face, 3.6, 0.46)
   pierceColliders(k, web, web, webTop, T)
+  for (const face of [1, -1] as const) {
+    glyphRow(k, recipes, H + 2.3, face * T, face, 1.1, 13)
+    plate(k, world.designation, 0, H + 1.15, face * T, face, 6.4, 0.8)
+  }
+  // Bow the roof across the opening. The lower edge interlocks with the web.
+  // A returned bronze lip shelters the world marks on either side.
+  const span = web(webTop), rise = 1.9, n = [24, 12, 6][k.detail]
+  const roof = (t: number) => 0.45 + rise * (1 - t * t)
+  const frames = Array.from({ length: n + 1 }, (_, i) => across(span * (2 * i / n - 1), webTop, 0))
+  const profile = (i: number): Profile => {
+    const h = roof(2 * i / n - 1), d = T + 0.3
+    return k.detail === 2 ? [[-d, -0.1], [d, -0.1], [d, h], [-d, h]] : [
+      [-T, -0.15], [T, -0.15], [d, 0.03], [d, 0.16], [T, 0.26],
+      [T, h - 0.1], [T - 0.12, h], [-T + 0.12, h], [-T, h - 0.1],
+      [-T, 0.26], [-d, 0.16], [-d, 0.03],
+    ]
+  }
+  k.b.sweep(frames, profile(0), edge => k.detail !== 2 && (edge === 2 || edge === 10) ? bronze : block,
+    { sectionAt: profile, smoothAlong: true, capStart: true, capEnd: true })
+  k.seal()
+  for (let i = 0; i < 6; i++) {
+    const h = roof(Math.max(Math.abs(i - 3), Math.abs(i - 2)) / 3)
+    k.box([(i - 2.5) * span / 3, webTop + h / 2, 0], [span / 6, h / 2, T])
+  }
   // The keystone: a spindle of the same glass, pointed at both ends, resting on nothing.
-  const ky = tall + 1.1
+  const ky = tall + 0.9
   // Large enough to read between the tips from 150 m down the approach.
-  prism(k, [across(-4.6, ky, 0, 0.04), across(0, ky, 0), across(4.6, ky, 0, 0.04)], 1.4, 2.1, { c: 0.1, g: 0.05, glow: 1, paint: glass })
-  k.box([0, ky, 0], [2.4, 1.2, 0.9])
+  prism(k, [across(-4.6, ky, 0, 0.04), across(0, ky, 0), across(4.6, ky, 0, 0.04)], 1.4, 2.1, {
+    c: 0.1, g: 0.05, glow: 1, paint: glass, capStart: true, capEnd: true,
+    face: face => face === 0 ? bronze : undefined,
+  })
+  for (let i = -2; i <= 2; i++) {
+    const scale = 1 - (Math.abs(i) + 0.5) * 1.6 / 4.6
+    k.box([i * 1.6, ky, 0], [0.8, 2.1 * scale, 1.4 * scale])
+  }
   const terraces = footing(k, world, ARCH_DECK_HALF_WIDTH, ARCH_DECK_BACK)
   return { terraces, depth: T * 2, ledges: [webTop, 0, sockTop, sockTop] }
 }
@@ -716,17 +744,28 @@ function slab(k: Kit, world: ArchWorld, recipes: readonly RecipeId[]): Built {
   pierced(k, { T, deep, outline, stone: { c: k.C.body, gloss: 0.35, course: 1 } })
   // Boxes a hand inside the slab on every side, never proud of it.
   pierceColliders(k, () => -xl - 0.1, () => xr - 0.1, topRight, T)
-  // The wedge under the rake, in three steps that stay under the cut.
+  // Fill the wedge below the raked roof.
   const fall = (topRight - topLeft) / (xr - xl)
-  for (let i = 0; i < 3; i++) {
-    const y0 = topRight + ((topLeft - topRight) * i) / 3, y1 = topRight + ((topLeft - topRight) * (i + 1)) / 3
+  // One rotated box follows the slope so the roof presents no steps to a wheel.
+  const angle = Math.atan(fall), half = 0.25
+  k.box([(xl + xr) / 2 + Math.sin(angle) * half, (topLeft + topRight) / 2 - Math.cos(angle) * half, 0],
+    [(xr - xl) / (2 * Math.cos(angle)) - 0.15, half, T], [0, 0, Math.sin(angle / 2), Math.cos(angle / 2)])
+  for (let i = 0; i < 6; i++) {
+    const y0 = topRight + ((topLeft - topRight) * i) / 6, y1 = topRight + ((topLeft - topRight) * (i + 1)) / 6
     const x1 = xl + (y1 - topLeft) / fall
     if (x1 - xl > 0.4) k.box([(xl + x1) / 2, (y0 + y1) / 2, 0], [(x1 - xl) / 2 - 0.1, (y1 - y0) / 2, T])
   }
   for (const side of [1, -1] as const) {
-    glyphRow(k, recipes, H + 1.9, side * T, side, 1.0, 13)
-    // Small type low on the broad pier, at about eye height from the deck.
-    plate(k, world.designation, -10.25, 2.4, side * T, side, 3.6, 0.46)
+    glyphRow(k, recipes, H + 2.3, side * T, side, 1.1, 13)
+    plate(k, world.designation, 0, H + 1.15, side * T, side, 6.4, 0.8)
+    if (k.detail === 2) continue
+    // One long folded inlay ties the cut roof to the broad pier. It returns down
+    // the left side, stopping in the stone before it meets the damp course.
+    const x = xl + 1, z = side * (T + 0.045), y = topLeft + fall - 1.3
+    const fold: V3[] = [[x, 1.2, z], [x, y, z], [xr - 0.8, topRight - fall * 0.8 - 1.3, z]]
+    ribbon(k, fold, [0, 0, side], 0.52, { c: k.C.obsidian, gloss: 0.3 }, MARK_STONE)
+    const lip = fold.map(([x, y, z]): V3 => [x, y, z + side * 0.04])
+    ribbon(k, lip, [0, 0, side], 0.19, { c: k.C.rim, gloss: 0.7 }, MARK_STONE)
   }
   const terraces = footing(k, world, ARCH_DECK_HALF_WIDTH, ARCH_DECK_BACK)
   return { terraces, depth: T * 2, ledges: [topLeft - fall * xl, fall, -100, -100] }

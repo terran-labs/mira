@@ -9,9 +9,11 @@
  * Only the isolated 'own' option builds a separate arch, facing the sun.
  * A failed world prints FAILED and the job goes on to the next, exiting 3 at the end.
  * The camera poses are shared by all looks:
- * fails prints FAILED and the job goes on to the next, exiting 3 at the end. Every camera is worked out from the look's height, the lens and the screen's shape:
+ *   middle    30 m from the gateway
+ *   near      the whole doorway from the deck
+ *   inside    alongside the right jamb, looking out through the opening
  *   wide      the whole monument with sky over it, eye at driver height
- *   approach  from 150 m down the approach
+ *   outer, approach, inner    from 197, 150 and 124 m down the approach
  *   far       from 650 m through a long lens: the far level of detail
  *   sign      the glyph row and plate, from the forecourt
  *   foot      where a pier meets the deck and the ground
@@ -31,16 +33,16 @@ import { spawn } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 
-const [outArg = '/tmp/world-arch-monolith', worldsArg = 'alpine:1,desert:1,archipelago:1', sizesArg = 'desktop,phone', looksArg = '0,1,2', hoursArg, siteArg = 'real'] = process.argv.slice(2)
+const [outArg = '/tmp/world-arch-monolith', worldsArg = 'alpine:373048,desert:558900,ice:526290', sizesArg = 'desktop,phone', looksArg = '0,1,2', hoursArg, siteArg = 'real'] = process.argv.slice(2)
 // NEXUS_OUT, when set, is where the frames go; pass `-` for the first argument then.
 const out = process.env.NEXUS_OUT || outArg
 const SIZES = { desktop: { width: 1440, height: 900, scale: 1 }, phone: { width: 412, height: 915, scale: 2 } }
 const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
 // 17.3 and 18.6 were both night on Alpine (24 December), so the low-sun hour is found from the sun itself.
 const HOURS = (hoursArg ?? 'day:14,golden:auto,night:19').split(',').map(h => { const [label, hour] = h.split(':'); return [label, hour === 'auto' ? 'auto' : Number(hour)] })
-const comparison = ['approach', 'middle', 'near', 'inside']
+const comparison = ['outer', 'approach', 'inner', 'middle', 'near', 'inside']
 const SHOTS = { day: ['wide', ...comparison, 'foot'], golden: ['wide', 'approach', 'sign'], night: ['wide', ...comparison], study: ['wide', 'sign', 'foot', 'near'] }
-const FRAMED = new Set(['wide', 'approach', 'far'])
+const FRAMED = new Set(['wide', 'outer', 'approach', 'inner', 'far'])
 const LOOK_NAMES = ['trilithon', 'obelisks', 'slab']
 const looks = looksArg.split(',').map(Number)
 await mkdir(out, { recursive: true })
@@ -204,10 +206,12 @@ const aim = ({ shot, look }) => {
   const ledgeY = look === 0 ? 31 : look === 1 ? H + 0.6 : Ht - 4
   const spec = {
     wide: { cam: [-0.28 * dWide, 'eye', 0.96 * dWide], at: [0, Ht * 0.48, 0], fov: 50 },
-    approach: { cam: [-14, 'eye', 150], at: [0, Ht * 0.46, 0], fov: 50 },
+    outer: { cam: [0, 'eye', 197], at: [0, Ht * 0.46, 0], fov: 50 },
+    approach: { cam: [0, 'eye', 150], at: [0, Ht * 0.46, 0], fov: 50 },
+    inner: { cam: [0, 'eye', 124], at: [0, Ht * 0.46, 0], fov: 50 },
     far: { cam: [-70, 'eye', 650], at: [0, Ht * 0.5, 0], fov: 18 },
     middle: { cam: [-5, 1.65, 29.6], at: [0, 11, 0], fov: 67 },
-    near: { cam: [0, 1.6, 12], at: [0, 6, 0], fov: 77 },
+    near: { cam: [0, 1.6, 12], at: [0, 6, 0], fov: Math.max(77, Math.atan(0.82 / aspect) * 360 / Math.PI) },
     inside: { cam: [5.55, 1.6, 1.4], at: [6.8, 1.9, -0.35], fov: 76 },
     sign: { cam: [-4, 2.4, 21], at: [0, H + 2, 2], fov: 46 },
     foot: { cam: [-17, 1.5, 11], at: [-9.5, 1.2, 2.5], fov: 46 },
@@ -236,7 +240,7 @@ const aim = ({ shot, look }) => {
   let c, y, t = window.archWorld(spec.at[0], spec.at[2]), raised = 0, bearing = null
   const targetY = site.y + spec.at[1]
   const found = shot === 'far' ? search([650, 600, 550, 500, 450, 400], sweep(10))
-    : shot === 'approach' ? search([150], [-5, 5, 0, -12, 12, -20, 20, -30, 30]) : null
+    : ['outer', 'approach', 'inner'].includes(shot) ? search([spec.cam[2]], [0, -5, 5, -12, 12, -20, 20, -30, 30]) : null
   // No clear sight line: no frame. A raised camera is not a sight line (the first far takes were the inside of a cliff).
   if (shot === 'far' && !found) return { skip: true }
   if (found) {
@@ -295,6 +299,9 @@ const check = async () => {
   const car = at ? new V(at.x + window.archImage.x, at.y, at.z + window.archImage.z).project(cam) : null
   return {
     camera: [cam.position.x, cam.position.y, cam.position.z].map(v => +v.toFixed(1)), image: window.archImage,
+    quality: s.params.get('gfx.quality').value, bases: s.params.get('world.spaceBases').value,
+    seedInGame: s.params.get('world.seed').value, sunHour: s.params.get('sun.timeOfDay').value,
+    pictureVisible: !!s.worldArch?.view?.apertureMesh?.visible,
     inside, behind, reach: [+maxX.toFixed(2), +maxY.toFixed(2)], draws: shown - hidden, level,
     buggyInFrame: car ? Math.abs(car.x) <= 0.95 && Math.abs(car.y) <= 0.95 && car.z < 1 : null,
     buggyUp: q ? +(1 - 2 * (q.x * q.x + q.z * q.z)).toFixed(3) : null,
@@ -355,7 +362,10 @@ try {
           const m = window.mira
           window.archOnBefore = { ...window.gpuBuilt }
           let error = null
-          try { m.params.set('world.arch', true) } catch (e) { error = String(e) }
+          try {
+            m.params.set('world.spaceBases', 2)
+            m.params.set('world.arch', true)
+          } catch (e) { error = String(e) }
           return { arch: m.params.get?.('world.arch')?.value ?? null, error }
         })
         try {
@@ -405,7 +415,8 @@ try {
             const seen = await page.evaluate(check)
             // The wide frame must also hold the buggy, standing level on the deck.
             const buggyOk = shot !== 'wide' || (seen.buggyInFrame === true && seen.buggyUp > 0.97 && seen.buggyAboveFoot > 0.2 && seen.buggyAboveFoot < 1.3)
-            const ok = seen.draws > 0 && (!FRAMED.has(shot) || seen.inside) && buggyOk
+            const matched = siteArg === 'own' || (seen.seedInGame === Number(seed) && seen.bases === 2)
+            const ok = matched && seen.draws > 0 && (!FRAMED.has(shot) || seen.inside) && buggyOk
             const file = `${out}/${planet}-${sizeName}-${label}-${LOOK_NAMES[look]}-${shot}${ok ? '' : '-FAILED'}.png`
             await page.screenshot({ path: file })
             if (!ok) failed++

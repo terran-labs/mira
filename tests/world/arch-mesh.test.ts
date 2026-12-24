@@ -21,8 +21,8 @@ const SITES: readonly { name: string; world: ArchWorld }[] = [
   { name: 'a wet site', world: { look: 3, designation: 'OSTRATHE IV-2210', wet: true, ground: (_x, z) => Math.min(0.5, -4 + Math.max(0, z - 20) * 0.12) } },
 ]
 
-/** Is `p` inside a box collider, given in the collider's own turned frame? */
-function insideBox(p: readonly [number, number, number], box: { p: readonly number[]; h: readonly number[]; q?: readonly number[] }): boolean {
+/** Does the box contain the point, or overlap a ball centred there? */
+function insideBox(p: readonly [number, number, number], box: { p: readonly number[]; h: readonly number[]; q?: readonly number[] }, radius = 0): boolean {
   let x = p[0] - box.p[0], y = p[1] - box.p[1], z = p[2] - box.p[2]
   if (box.q) {
     // Turn the point by the conjugate, into the box's axes.
@@ -30,6 +30,12 @@ function insideBox(p: readonly [number, number, number], box: { p: readonly numb
     const tx = 2 * (qy * z - qz * y), ty = 2 * (qz * x - qx * z), tz = 2 * (qx * y - qy * x)
     const rx = x + qw * tx + (qy * tz - qz * ty), ry = y + qw * ty + (qz * tx - qx * tz), rz = z + qw * tz + (qx * ty - qy * tx)
     x = rx; y = ry; z = rz
+  }
+  if (radius > 0) {
+    const dx = Math.max(0, Math.abs(x) - box.h[0])
+    const dy = Math.max(0, Math.abs(y) - box.h[1])
+    const dz = Math.max(0, Math.abs(z) - box.h[2])
+    return dx * dx + dy * dy + dz * dz < radius * radius - 1e-6
   }
   return Math.abs(x) < box.h[0] && Math.abs(y) < box.h[1] && Math.abs(z) < box.h[2]
 }
@@ -63,6 +69,24 @@ describe('world arch monolith', () => {
           const x = lod.position[i], y = lod.position[i + 1]
           if (Math.abs(x) < HW - 0.1 && y > -HH + 0.1 && y < archOpeningTop(x) - 0.1) throw new Error(`vertex in the opening at ${x.toFixed(2)}, ${y.toFixed(2)}, ${lod.position[i + 2].toFixed(2)}`)
         }
+        // Looking at the vertices alone misses a chord cutting across the far picture.
+        for (let i = 0; i < lod.index.length; i++) {
+          const a = lod.index[i] * 3, b = lod.index[i % 3 === 2 ? i - 2 : i + 1] * 3
+          const x = (lod.position[a] + lod.position[b]) / 2
+          const y = (lod.position[a + 1] + lod.position[b + 1]) / 2
+          const z = (lod.position[a + 2] + lod.position[b + 2]) / 2
+          if (Math.abs(z) > shape.aperture.depth / 2 || y <= -HH + 1e-5 || Math.abs(x) >= HW) continue
+          if (Math.hypot(x, Math.max(0, y - (HH - HW))) < HW - 1e-5) throw new Error(`edge clips view at ${x}, ${y}`)
+        }
+      }
+    })
+
+    it(`look ${look} on ${site.name}: a jet in its default Zorb clears the throat`, () => {
+      const radius = 5.95 // Jet clearance specified in the opening contract.
+      for (const box of shape.colliders) {
+        // Closest approach to upright and leaning piers is abreast of their centre.
+        const z = Math.max(-shape.aperture.depth / 2, Math.min(shape.aperture.depth / 2, box.p[2]))
+        if (insideBox([0, radius - HH, z], box, radius)) throw new Error(`Zorb hits box at ${box.p}`)
       }
     })
 
