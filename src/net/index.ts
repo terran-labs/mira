@@ -2740,6 +2740,8 @@ export class NetClient implements System {
       return
     }
     const s = this.vehicleState(this.ctx.player)
+    // A wave's timer runs in the physics step, which a pause stops: a paused rider is not waving (#889).
+    if (this.ctx.player.kind === 'rey') s.hoverSub = false
     this.conn.send(encodeState({ id: 0, t: this.clock.now(), ...s, p: this.canonical(s.p), v: [0, 0, 0], w: [0, 0, 0], paused: true, userPaused: this.pauseReason === 'user' }) as Uint8Array<ArrayBuffer>)
     this.stats.heartbeats++
   }

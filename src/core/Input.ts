@@ -86,6 +86,9 @@ class ThrottleAxis {
   }
 }
 
+/** How long a wave request waits for a rider to take it, in milliseconds: a few frames, no more (#889). */
+export const WAVE_REQUEST_MS = 400
+
 export class Input {
   readonly state: InputState = emptyInput()
   /** Additive UI controls. Special and zorb remain toggles on state; see `toggleZorb`. */
@@ -516,16 +519,20 @@ export class Input {
   private flipRequested = false
 
   /** Ask for a wave (the N key, or the accessory row): a rider that can wave takes it next step (#889). */
-  requestWave(): void {
+  requestWave(now = performance.now()): void {
     this.waveRequested = true
+    this.waveRequestedAt = now
   }
 
   /** Whether a wave was asked for since the last call. The local rider calls this each step. */
-  takeWave(): boolean {
-    const asked = this.waveRequested
+  takeWave(now = performance.now()): boolean {
+    // A press is for now. One made where it could not act (another vehicle, inside the Zorb, while
+    // paused) must not fire a wave later, when the player has forgotten it.
+    const asked = this.waveRequested && now - this.waveRequestedAt <= WAVE_REQUEST_MS
     this.waveRequested = false
     return asked
   }
+  private waveRequestedAt = 0
   private waveRequested = false
 
   /**

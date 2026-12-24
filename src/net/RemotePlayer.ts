@@ -124,7 +124,9 @@ export class RemotePlayer {
     if (src.zorb !== undefined) dst.zorb = src.zorb
     if (this.vehicle.kind === 'hovercraft') this.vehicle.wingsOpen = s.hoverSub && !s.input.zorb
     // The same bit from a rider is a wave (#889, net/index.ts).
-    else if (this.vehicle.kind === 'rey') this.vehicle.waving = Boolean(s.hoverSub) && !s.input.zorb
+    // It ends with the news of it: a waver who pauses, hides the tab or drops off mid-wave sends
+    // no "arm down", so a paused or stale rider is never left waving.
+    else if (this.vehicle.kind === 'rey') this.vehicle.waving = Boolean(s.hoverSub) && !s.input.zorb && !s.paused && s.mode !== 'stale'
 
     const body = this.vehicle.body
     const at = body.translation()

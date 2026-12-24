@@ -6,6 +6,7 @@
 import { describe, expect, it, onTestFinished } from 'vitest'
 import * as T from 'three/webgpu'
 import type { Input } from '../../src/core/Input'
+import { Input as RealInput, WAVE_REQUEST_MS } from '../../src/core/Input'
 import { ReyRig, type ReyPoseInput } from '../../src/vehicles/rey/ReyRig'
 import { ReyMotion } from '../../src/vehicles/rey/motion'
 import { accessoriesOf, newAccessoryState } from '../../src/vehicles/accessories'
@@ -82,6 +83,19 @@ describe('asking for a wave', () => {
     for (const kind of ['buggy', 'jet', 'omega', 'cyber', 'hovercraft', 'tank']) {
       expect(accessoriesOf(kind).some(a => a.id === 'wave')).toBe(false)
     }
+  })
+
+  it('a wave asked for where it could not act does not fire later', () => {
+    const input = new RealInput(new EventTarget() as unknown as Window)
+    // Taken at once: a wave.
+    input.requestWave(1000)
+    expect(input.takeWave(1016)).toBe(true)
+    expect(input.takeWave(1032)).toBe(false)
+    // Pressed in another vehicle or inside the Zorb, then taken seconds later by Rey: nothing.
+    input.requestWave(2000)
+    expect(input.takeWave(2000 + WAVE_REQUEST_MS + 1)).toBe(false)
+    // And the stale press is gone, not waiting for a luckier moment.
+    expect(input.takeWave(2000 + WAVE_REQUEST_MS + 2)).toBe(false)
   })
 
   it('no two of Rey\'s rows share a key', () => {
