@@ -13,11 +13,20 @@ import { RAPIER, groups, GROUP_ALL, GROUP_TERRAIN } from '../../core/physics'
 import { scenerySpringPhysics } from '../../../shared/previewParams'
 import { chainShape, geometryPoints, plantChain, plantChainContact, type ChainShape } from './plantChain'
 import { SpringFlora } from './springFlora'
+import type { HardShape } from './hardParts'
+import { type HardCapsule, hardCapsules, hardFootprint } from './vegetationContact'
 
 const TRUNK_CELL = 32
 const TRUNK_WAKE = 65
 const TRUNK_WAKE_SQ = TRUNK_WAKE * TRUNK_WAKE
-const TRUNK_HYSTERESIS_SQ = 12 * 12
+const TRUNK_HYSTERESIS = 12
+const TRUNK_HYSTERESIS_SQ = TRUNK_HYSTERESIS * TRUNK_HYSTERESIS
+/**
+ * Metres past a tree's root cage inside which its roots have colliders (issue 1011). A cage is up
+ * to thirty capsules, so only the trees a vehicle can reach before the next sync carry theirs: the
+ * sync runs again every TRUNK_HYSTERESIS metres, which leaves 18 m of warning at any speed.
+ */
+const ROOT_WAKE = 30
 
 /** Live AstraFloraPhysics instances with solid trunk colliders, queried by bot steering (#710, #798). */
 const activeFloraPhysics = new Set<AstraFloraPhysics>()
@@ -47,6 +56,12 @@ export interface SolidTrunkSite {
   radius: number
   /** Full vertical height (m) of the trunk capsule above `y`. */
   height: number
+  /**
+   * The trunk and roots as its generator draws them, and how this one is planted (issue 1011).
+   * With it, the colliders follow the drawn trunk and every root; `radius` and `height` are then
+   * only the fallback for a shape with no trunk recorded.
+   */
+  hard?: { shape: HardShape; girth: number; scale: number; yaw: number }
 }
 
 export interface SpringPlantSite {
@@ -70,10 +85,18 @@ export interface SpringPlantSite {
 }
 
 interface ActiveTrunk {
-  collider: RAPIER.Collider
+  /** The trunk and its stems. */
+  colliders: RAPIER.Collider[]
+  /** Its roots, while a vehicle is within ROOT_WAKE of its cage. */
+  roots: RAPIER.Collider[] | null
   wx: number
   wz: number
 }
+
+const TRUNK_ROLES = ['trunk', 'stem'] as const
+const ROOT_ROLES = ['root'] as const
+const _axis = new THREE.Vector3()
+const _capQ = new THREE.Quaternion()
 
 const cachedShapes = new Map<string, ChainShape>()
 
@@ -124,6 +147,8 @@ export class AstraFloraPhysics {
   private readonly activeTrunks = new Map<number, ActiveTrunk>()
   private cellsPerSide = 1
   private maxTrunkRadius = 0
+  /** What a bot steers round, by trunk: the root cage's reach where it has one, else the trunk. */
+  private footprints = new Float32Array(0)
   private lastX = NaN
   private lastZ = NaN
   private springs?: SpringFlora
@@ -168,9 +193,12 @@ export class AstraFloraPhysics {
     this.cellsPerSide = Math.max(1, Math.round(worldSize / TRUNK_CELL))
     const half = worldSize * 0.5
     let maxR = 0
+    this.footprints = new Float32Array(trunks.length)
     for (let i = 0; i < trunks.length; i++) {
       const t = trunks[i]
-      if (t.radius > maxR) maxR = t.radius
+      const foot = t.hard ? Math.max(t.radius, hardFootprint(t.hard.shape, t.hard.girth, t.hard.scale, true)) : t.radius
+      this.footprints[i] = foot
+      if (foot > maxR) maxR = foot
       const key = this.cellKey(Math.floor((t.x + half) / TRUNK_CELL), Math.floor((t.z + half) / TRUNK_CELL))
       let bucket = this.trunkCells.get(key)
       if (!bucket) this.trunkCells.set(key, (bucket = []))
@@ -249,7 +277,7 @@ export class AstraFloraPhysics {
           if (dz > half || dz < -half) dz -= size * Math.round(dz * invSize)
         }
         if (dx * dx + dz * dz > TRUNK_WAKE_SQ) {
-          world.removeCollider(existing.collider, true)
+          this.drop(world, existing)
           this.activeTrunks.delete(i)
         }
       }
@@ -274,20 +302,39 @@ export class AstraFloraPhysics {
         if (dx * dx + dz * dz > TRUNK_WAKE_SQ) continue
         const wx = px + dx
         const wz = pz + dz
-        const existing = this.activeTrunks.get(i)
-        if (existing) {
-          if (existing.wx === wx && existing.wz === wz) continue
-          world.removeCollider(existing.collider, true)
+        let existing = this.activeTrunks.get(i)
+        if (existing && (existing.wx !== wx || existing.wz !== wz)) {
+          this.drop(world, existing)
           this.activeTrunks.delete(i)
+          existing = undefined
         }
-        const halfH = Math.max(0.15, (t.height - t.radius * 2) * 0.5)
-        const desc = RAPIER.ColliderDesc.capsule(halfH, t.radius)
-          .setTranslation(wx, t.y + halfH + t.radius, wz)
-          .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
-          .setFriction(0.15)
-          .setRestitution(0.15)
-        const collider = world.createCollider(desc)
-        this.activeTrunks.set(i, { collider, wx, wz })
+        const hard = t.hard
+        if (!existing) {
+          const colliders: RAPIER.Collider[] = []
+          const capsules = hard ? hardCapsules(hard.shape, hard.girth, hard.scale, hard.yaw, TRUNK_ROLES) : []
+          for (const c of capsules) colliders.push(this.capsule(world, c, wx, t.y, wz))
+          if (!colliders.length) {
+            const halfH = Math.max(0.15, (t.height - t.radius * 2) * 0.5)
+            colliders.push(world.createCollider(RAPIER.ColliderDesc.capsule(halfH, t.radius)
+              .setTranslation(wx, t.y + halfH + t.radius, wz)
+              .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+              .setFriction(0.15)
+              .setRestitution(0.15)))
+          }
+          existing = { colliders, roots: null, wx, wz }
+          this.activeTrunks.set(i, existing)
+        }
+        if (!hard) continue
+        // Roots only for the trees a vehicle can reach before the next sync.
+        const rootWake = ROOT_WAKE + this.footprints[i]
+        const near = dx * dx + dz * dz <= rootWake * rootWake
+        if (near && !existing.roots) {
+          existing.roots = hardCapsules(hard.shape, hard.girth, hard.scale, hard.yaw, ROOT_ROLES)
+            .map(c => this.capsule(world, c, wx, t.y, wz))
+        } else if (!near && existing.roots) {
+          for (const c of existing.roots) world.removeCollider(c, true)
+          existing.roots = null
+        }
       }
     }
     if (all) {
@@ -300,6 +347,31 @@ export class AstraFloraPhysics {
         }
       }
     }
+  }
+
+  /** One recorded capsule of a tree rooted at (wx, y, wz), as a static low-friction collider. */
+  private capsule(world: RAPIER.World, c: HardCapsule, wx: number, y: number, wz: number): RAPIER.Collider {
+    _capQ.setFromUnitVectors(_up, _axis.set(c.ax, c.ay, c.az))
+    return world.createCollider(RAPIER.ColliderDesc.capsule(c.halfHeight, c.radius)
+      .setTranslation(wx + c.x, y + c.y, wz + c.z)
+      .setRotation(_capQ)
+      .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+      // Slippery, as the trunks were: a hull against a root slides round it and backs off it freely.
+      .setFriction(0.15)
+      .setRestitution(0.15))
+  }
+
+  private drop(world: RAPIER.World, trunk: ActiveTrunk): void {
+    for (const c of trunk.colliders) world.removeCollider(c, true)
+    if (trunk.roots) for (const c of trunk.roots) world.removeCollider(c, true)
+    trunk.roots = null
+  }
+
+  /** How many colliders its streamed trees hold now, trunks and roots: for the cost report. */
+  get activeColliderCount(): number {
+    let n = 0
+    for (const t of this.activeTrunks.values()) n += t.colliders.length + (t.roots?.length ?? 0)
+    return n
   }
 
   /** Step jointed SpringFlora physics for the player and all nearby vehicles. */
@@ -333,7 +405,7 @@ export class AstraFloraPhysics {
         if (!bucket) continue
         for (let b = 0; b < bucket.length; b++) {
           const t = trunks[bucket[b]]
-          const r = t.radius
+          const r = this.footprints[bucket[b]]
           if (r <= 0) continue
           const reach = queryRadius + r
           let dx = t.x - x
@@ -353,13 +425,12 @@ export class AstraFloraPhysics {
   clear(): void {
     activeFloraPhysics.delete(this)
     if (this.world && this.activeTrunks.size > 0) {
-      for (const existing of this.activeTrunks.values()) {
-        this.world.removeCollider(existing.collider, true)
-      }
+      for (const existing of this.activeTrunks.values()) this.drop(this.world, existing)
     }
     this.activeTrunks.clear()
     this.trunkCells.clear()
     this.trunks = []
+    this.footprints = new Float32Array(0)
     this.maxTrunkRadius = 0
     this.lastX = NaN
     this.lastZ = NaN

@@ -19,7 +19,7 @@ import { usePlantIrradiance } from '../vegBlend'
 import { createGlacialFloraAtlas, type GlacialAtlasResult } from './glacialAtlas'
 import { createGlacialFloraMaterial } from './glacialMaterial'
 import { isGlacialWorld, planGlacialFlora, type PlacedGlacialPlant } from './glacialPlacement'
-import { species, buildGlacialVariants, type BuiltGlacialVariant } from './glacialSpecies'
+import { species, buildGlacialVariants, glacialHardShape, type BuiltGlacialVariant } from './glacialSpecies'
 
 const CELL = 32
 const STRIDE = 8
@@ -308,6 +308,8 @@ export class GlacialFlora implements System {
           z: p.z,
           radius: 0.62 * p.girth,
           height: 7.5 * p.height,
+          // Its drawn, twisting trunk and roots (issue 1011); the numbers above are the fallback.
+          hard: { shape: glacialHardShape('bristlecone'), girth: p.girth, scale: p.height, yaw: p.yaw },
         })
       } else if (p.kind === 'sunrose') {
         springs.push({

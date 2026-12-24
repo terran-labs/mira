@@ -26,7 +26,7 @@ import {
   createTropicLagoonMaterial,
   TROPIC_UNIFORMS,
 } from './tropicMaterial'
-import { grow, species } from './tropicSpecies'
+import { grow, species, tropicHardShape } from './tropicSpecies'
 
 type Site = TropicFloraLayout['canopy' | 'lagoon'][number]
 type Candidate = { site: Site; position: THREE.Vector3; distance: number; tilt: THREE.Quaternion }
@@ -257,6 +257,8 @@ export class TropicFlora implements System {
             z: site.z,
             radius: 0.85 * site.scale,
             height: 6.2 * site.scale,
+            // Its drawn trunk and every prop root (issue 1011); the numbers above are the fallback.
+            hard: { shape: tropicHardShape(1), girth: site.scale, scale: site.scale, yaw: site.yaw },
           })
         } else if (sunscrollShape) {
           springs.push({

@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import { rng } from '../noise'
+import { HardParts, type HardShape } from '../hardParts'
 
 export const species = ['spire', 'crown', 'lantern', 'lotus', 'pad'] as const
 export type Kind = typeof species[number]
@@ -24,6 +25,8 @@ export function grow(kind: Kind, tier: Tier, seed: number) {
   const pick = (hero: number, mid: number, far: number) => [hero, mid, far][tier]
   const random = rng(seed)
   const pos: number[] = [], pigment: number[] = [], glow: number[] = [], tissue: number[] = [], index: number[] = []
+  /** The trunks and stems it draws, for the colliders (issue 1011). */
+  const hard = new HardParts()
   function patch(nx: number, ny: number, point: (u: number, v: number) => Sample) {
     for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) {
       const u = i / nx, v = j / ny, k = pos.length / 3
@@ -46,9 +49,12 @@ export function grow(kind: Kind, tier: Tier, seed: number) {
   if (tall || kind === 'crown') {
     const neck = tall ? 6.9 : 3.1
     const axis = (v: number) => polar(v * 3.9, (tall ? .55 : .22) * sin(PI * v), v * neck - .18)
+    const girth = (v: number) => (tall ? .48 : .34) + .77 * (1 - v) ** 6 + .45 * v ** 5
+    // Its ribs stand to 1.19 of the radius (.92 + .27); a hull stops on their crests.
+    hard.record('trunk', axis, v => girth(v) * 1.19)
     patch(pick(64, 32, 12), pick(19, 11, 5), (u, v) => {
       const rib = (.5 + .5 * cos(8 * tau * u)) ** 2
-      const r = (tall ? .48 : .34) + .77 * (1 - v) ** 6 + .45 * v ** 5
+      const r = girth(v)
       return {
         p: polar(tau * u + 2 * v, r * (.92 + .27 * rib), 0).add(axis(v)),
         tint: color(0x20132c).lerp(color(0x337665), rib * .84 + .15 * v),
@@ -121,11 +127,13 @@ export function grow(kind: Kind, tier: Tier, seed: number) {
         return polar(a, reach * (.61 * t - .17 * sin(t * tau) + .39 * t ** 6),
           -.14 + h * (1.49 * v - .49 * v ** 3) + .45 * sin(v * PI) - .12 * v ** 9, .44 * sin(t * tau))
       }
+      const thick = (t: number) => .045 + .135 * (1 - t) ** 3 + .059 * t ** 12
+      hard.record('stem', stem, thick)
       patch(pick(9, 6, 3), pick(23, 12, 6), (u, t) => {
         const tangent = stem(t + .001).sub(stem(t - .001)).normalize()
         const side = polar(a, 0, 0, 1)
         const front = tangent.clone().cross(side).normalize()
-        const r = .045 + .135 * (1 - t) ** 3 + .059 * t ** 12
+        const r = thick(t)
         return {
           p: stem(t).addScaledVector(front, cos(u * tau) * r)
             .addScaledVector(front.cross(tangent), sin(u * tau) * r),
@@ -195,5 +203,16 @@ export function grow(kind: Kind, tier: Tier, seed: number) {
     geo.setAttribute(name, new T.Float32BufferAttribute(data, name === 'tissue' ? 4 : 3))
   geo.computeVertexNormals()
   geo.computeBoundingBox()
+  geo.userData.hard = hard.shape()
+  if (tier === 0 && !hardShapes.has(kind)) hardShapes.set(kind, geo.userData.hard as HardShape)
   return geo
+}
+
+const hardShapes = new Map<string, HardShape>()
+/**
+ * A species' trunks and roots as its closest level draws them, whatever level is on screen: a
+ * collider must not change with the level of detail or the device (issue 1011).
+ */
+export function mireHardShape(kind: Kind): HardShape {
+  return hardShapes.get(kind) ?? (grow(kind, 0, 802).userData.hard as HardShape)
 }
