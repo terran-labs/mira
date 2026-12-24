@@ -236,13 +236,14 @@ export function standAnimal(animal: Animal): Model {
   const land = animal.lives === 'land'
   let patch: Patch | undefined
 
-  const step = (dt: number) => {
-    now += dt
-    // An animal looks for the ground under its mouth where it is in its own world, and the stand has moved that.
-    live.scene.removeFromParent()
-    live.run(EPOCH + now, dt)
-    shift.add(live.scene)
-  }
+  /**
+   * Off the stand and back into its own world, which is where an animal has to be to look for the ground under its
+   * mouth. A family keeps its own matrices and nothing refreshes those when what it hangs from changes, so they
+   * would still say where the stand had it.
+   */
+  const home = () => { live.scene.removeFromParent(); live.scene.updateMatrixWorld(true) }
+  const play = (dt: number) => { home(); live.run(EPOCH + now, dt); shift.add(live.scene) }
+  const step = (dt: number) => { now += dt; play(dt) }
   /**
    * The game's camera straight above the animal, near enough for the level asked for. Animals look up at a visitor
    * who keeps still, and here there is none: so it bobs, faster than anybody they would call quiet.
@@ -271,11 +272,11 @@ export function standAnimal(animal: Animal): Model {
     now = moment.at - LEAD
     left = moment.lasts
     // Asked where it is in its own world, not on the stand.
-    live.scene.removeFromParent()
+    home()
     const { x, y, z } = live.life.at(EPOCH + now)
     live.camera.position.set(x, y + heights[0], z)
     live.camera.updateMatrixWorld()
-    step(0); live.run(EPOCH + now); watch(.05)
+    play(0); play(1); watch(.05)
     while (now < moment.at) { step(.05); watch(.05) }
     settleLevel()
   }

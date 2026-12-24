@@ -5,10 +5,11 @@
 import { afterAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { ANIMALS } from '../../src/dev/theLab/animals'
-import { standAnimal } from '../../src/dev/theLab/animalStand'
+import { groundOf, standAnimal } from '../../src/dev/theLab/animalStand'
 import { exhibits } from '../../src/dev/theLab/catalog'
 import type { Model } from '../../src/dev/theLab/types'
 import { CAST } from '../../src/world/creatures/cast'
+import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 
 it('has an entry for every family the game can mount', () => {
   // Some have a stand of their own instead, under the name the cast knows them by: the Waft.
@@ -48,6 +49,42 @@ describe('on the stand', () => {
         for (const name of own) expect(name).toMatch(new RegExp(`, ${value} `))
         for (const name of coats()) expect([animal.body, ...animal.beside ?? []]).toContain(name.split(', ')[0])
       }
+    }
+  })
+
+  // The stand moves the animal's world. A buck there once took the ground for eleven metres over its head, held its
+  // mouth up to it and threw its face round from one frame to the next.
+  it.each(ANIMALS.filter(animal => animal.id === 'goat-nanny' || animal.id === 'deer-buck'))('$name grazes with its mouth and its feet on the ground of its own world', animal => {
+    const model = standAnimal(animal)
+    stood.push(model)
+    const { sampler } = groundOf(animal.world)
+    const [pose] = model.choices!()
+    expect(pose.options.map(each => each.value)).toContain('grazing')
+    pose.set('grazing')
+    const root = model.object.getObjectByName(animal.body)!, head = root.getObjectByName('Poll')!, bones = new Set<THREE.Object3D>()
+    head.traverse(bone => bones.add(bone))
+    let world: THREE.Object3D = root
+    while (world.parent && world.parent.parent?.parent !== model.object) world = world.parent
+    const at = new THREE.Vector3()
+    for (let frame = 0; frame < 120; frame++) {
+      model.update!(1 / 60)
+      if (frame % 15) continue
+      model.object.updateMatrixWorld(true)
+      const into = world.matrixWorld.clone().invert()
+      let mouth = Infinity, foot = Infinity
+      model.object.traverse(node => {
+        const mesh = node as THREE.SkinnedMesh
+        if (!mesh.isSkinnedMesh || !seen(mesh) || !mesh.name.startsWith(`${animal.body}, `)) return
+        const placed = skinPlacer(mesh, into), { skinIndex } = mesh.geometry.attributes
+        for (let i = 0; i < skinIndex.count; i++) {
+          placed(i, at)
+          const over = at.y - sampler.heightAt(at.x, at.z)
+          if (bones.has(mesh.skeleton.bones[skinIndex.getX(i)])) mouth = Math.min(mouth, over)
+          else foot = Math.min(foot, over)
+        }
+      })
+      expect(Math.abs(foot), `a hoof, frame ${frame}`).toBeLessThan(.06)
+      expect(Math.abs(mouth), `the mouth, frame ${frame}`).toBeLessThan(.1)
     }
   })
 })
