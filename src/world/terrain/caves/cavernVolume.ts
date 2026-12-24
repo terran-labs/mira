@@ -693,10 +693,13 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           // hiding one mesh at a time on Ice 7 and Alpine 894493). Walls, undersides and the damp
           // margin of the stream stay rock.
           if (c.springSurvey && real && skin < 0.98 && nY > 0.38 && s < c.portal + 2) {
-            const sky = smoothstep(0.05, -0.4, surfaceField(data, c, world.x, world.z))
+            // Rock within a stride of where the hillside lay has no roof either, whatever the cut
+            // does at that exact spot: without this the shallow end of the trench kept shards of
+            // cave rock between the islands of ground the cut leaves standing (Ice 7 frames).
+            const sky = Math.max(smoothstep(0.05, -0.4, surfaceField(data, c, world.x, world.z)), smoothstep(1.4, 0.3, original - y))
             if (sky > 0) {
               const bank = Math.abs(t - centreline(c, s))
-              const damp = smoothstep(3.1, 0.5, y - floorY) * smoothstep(4.7, 2.1, bank)
+              const damp = smoothstep(3.1, 0.5, y - floorY) * smoothstep(3.4, 1.6, bank)
               skin = Math.max(skin, 0.98 * sky * smoothstep(0.38, 0.72, nY) * (1 - damp))
             }
           }
