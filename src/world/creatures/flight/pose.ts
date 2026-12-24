@@ -55,6 +55,12 @@ const SHAPES: readonly (readonly number[])[] = []
 const G = 9.81
 const scratch = {} as FlightSample
 
+/** An angle brought into (-pi, pi]. */
+function shortest(a: number): number {
+  a %= Math.PI * 2
+  return a > Math.PI ? a - Math.PI * 2 : a <= -Math.PI ? a + Math.PI * 2 : a
+}
+
 /** The segment of the circuit that holds time `t` (already within one period). */
 function segmentAt(knots: readonly Knot[], t: number): number {
   let lo = 0, hi = knots.length - 2
@@ -83,8 +89,12 @@ export function flightPose(path: FlightPath, seconds: number, out: FlightPose): 
   out.speed = Math.hypot(hv, p.vy)
   // With speed, face the way it is going; without, the way the plan says it sits or hangs.
   const w = Math.min(1, Math.max(0, (hv - .4) / 2.6))
-  const fx = a.fx + (b.fx - a.fx) * e, fz = a.fz + (b.fz - a.fz) * e
-  const dx = (hv > 1e-6 ? p.vx / hv : 0) * w + fx * (1 - w), dz = (hv > 1e-6 ? p.vz / hv : 0) * w + fz * (1 - w)
+  // Blend headings as angles, the short way round: blending the vectors would pass through
+  // nothing and flip when a bird leaves a perch the way it came.
+  const ya = Math.atan2(-a.fz, a.fx)
+  const planned = ya + shortest(Math.atan2(-b.fz, b.fx) - ya) * e
+  const yaw = hv > 1e-6 ? planned + shortest(Math.atan2(-p.vz, p.vx) - planned) * w : planned
+  const dx = Math.cos(yaw), dz = -Math.sin(yaw)
   out.yaw = Math.atan2(-dz, dx)
   out.pitch = Math.atan2(p.vy, Math.max(hv, 1.5)) * w
   // Sideways pull to the bird's right is acceleration along (-dz, dx) rotated: right = (sin yaw.., ) = (-(-dz)... ) kept explicit below.

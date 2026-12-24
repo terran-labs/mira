@@ -200,11 +200,12 @@ class Circuit {
 
   /** Fly in a line to a point at `speed`, with a knot every sixty metres or so. */
   to(x: number, y: number, z: number, speed: number, mode: FlightMode) {
+    // A hop too short to fly would put two knots almost on top of each other and kink the curve.
+    if (Math.sqrt((x - this.x) ** 2 + (y - this.y) ** 2 + (z - this.z) ** 2) < 10) return
+    this.comeRound(x, z, speed, mode === MODE_STOOP ? MODE_GLIDE : mode)
     const dx = x - this.x, dy = y - this.y, dz = z - this.z
     const d = Math.sqrt(dx * dx + dy * dy + dz * dz)
-    // A hop too short to fly would put two knots almost on top of each other and kink the curve.
     if (d < 10) return
-    if (this.comeRound(x, z, speed, mode === MODE_STOOP ? MODE_GLIDE : mode)) { this.to(x, y, z, speed, mode); return }
     this.face(dx, dz)
     const parts = Math.max(1, Math.ceil(d / 60))
     const x0 = this.x, y0 = this.y, z0 = this.z
@@ -220,10 +221,9 @@ class Circuit {
    * A bird with speed cannot turn on the spot. When the next point lies abeam or behind, fly
    * quarter turns toward it first, at a radius its speed can hold, and report that it did.
    */
-  private comeRound(x: number, z: number, speed: number, mode: FlightMode): boolean {
+  private comeRound(x: number, z: number, speed: number, mode: FlightMode): void {
     const last = this.knots[this.knots.length - 1]
-    if (!last || last.still) return false
-    let turned = false
+    if (!last || last.still) return
     for (let n = 0; n < 2; n++) {
       const dx = x - this.x, dz = z - this.z
       const d = Math.sqrt(dx * dx + dz * dz)
@@ -235,9 +235,7 @@ class Circuit {
       this.t += 1.5708 * r / speed
       this.fx = nx; this.fz = nz
       this.push(mode, false)
-      turned = true
     }
-    return turned
   }
 
   /** Hang in one place for `seconds` (a hawk kiting into the wind). */
@@ -453,7 +451,14 @@ function lift(world: FlightWorld, c: Circuit): void {
       if (!a.still && short + 1 > raise[i]) raise[i] = short + 1
       if (!b.still && short + 1 > raise[i + 1]) raise[i + 1] = short + 1
     }
-    for (let i = 0; i < raise.length; i++) if (raise[i] > 0) { c.knots[i].y += raise[i]; moved = true }
+    for (let i = 0; i < raise.length; i++) {
+      let up = 0
+      for (let j = Math.max(0, i - 3); j <= Math.min(raise.length - 1, i + 3); j++) {
+        const share = raise[j] * (1 - Math.abs(i - j) / 4)
+        if (share > up) up = share
+      }
+      if (up > 0 && !c.knots[i].still) { c.knots[i].y += up; moved = true }
+    }
     if (!moved) break
   }
 }
