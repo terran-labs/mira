@@ -10,7 +10,7 @@ import { planCreatures, type CreatureMember, type CreaturePlan } from '../plan'
 import { creaturePose, creatureStanding, newCreaturePose, type CreaturePose } from '../pose'
 import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitPlay, visitPose, type CreatureVisit } from '../visit'
 import { heedVehicle } from '../makeWay'
-import { applyBubbleRide, comingWalk, FURTHEST, newBubbleRide, stepBubbleRide, turnRate, type BubbleRide, type Companion, type Heading, type Rammer, type Walk } from '../bubbleRide'
+import { applyBubbleRide, FURTHEST, newBubbleRide, stepBubbleRide, turnRate, type BubbleRide, type Companion, type Heading, type Place, type Rammer, wayAhead } from '../bubbleRide'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { creatureRoom, followCreatureTrip, planHold, proposeCreatureTrip, type CreatureTripState } from '../events'
 import { ASIDE_NEAR, ASIDE_SPEED, CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_VISIT, GOATS_PER_BAND, GOAT_ASIDE_FAR } from '../../../../shared/creatureEvents'
@@ -158,8 +158,8 @@ interface Deer extends Watcher, Shielded, CreatureTripState {
   aside?: number
   /** Where its field has carried it out of the way of a vehicle, for one that never pushes. */
   ride?: BubbleRide
-  /** The walk it has before it, with a vehicle parked near, and when it last looked. */
-  coming?: Walk
+  /** Where it will be over the next few seconds, with a vehicle parked near, and when it last looked. */
+  way?: Place[]
   looked?: number
   /** How far down its head is, eased, for one that may be asked to move in the middle of a mouthful. */
   feed?: number
@@ -1048,17 +1048,17 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       let dodging = false
       if (of.sidesteps) {
         const ride = deer.ride ??= newBubbleRide(), { species, scale } = member.spec
-        // With one parked near it knows which way it goes next, and is out of its way before it sets off. A few times a second will do.
-        if (!rammers.some(v => Math.hypot(v.vx,v.vz) < goatHeed.value && distW(pose.x,pose.z,v.x,v.z) < FURTHEST)) deer.coming = deer.looked = undefined
+        // With one parked near it knows where its own way leads, and makes room before it sets off. A few times a second will do.
+        if (!rammers.some(v => Math.hypot(v.vx,v.vz) < goatHeed.value && distW(pose.x,pose.z,v.x,v.z) < FURTHEST)) deer.way = deer.looked = undefined
         else if (!(Math.abs(shown-(deer.looked ?? NaN)) < .25)) {
           deer.looked = shown
-          deer.coming = comingWalk(ahead => {
-            if (!deer.trip || visitPose(plan.groups[group],deer.trip,shown+ahead,land,soon) < 0) creaturePose(plan,group,index,shown+ahead,land,soon)
+          deer.way = wayAhead(t => {
+            if (!deer.trip || visitPose(plan.groups[group],deer.trip,t,land,soon) < 0) creaturePose(plan,group,index,t,land,soon)
             return soon
-          },dxW)
+          },shown)
         }
         dodging = stepBubbleRide(ride,pose,{
-          next: deer.coming,
+          way: deer.way, now: shown,
           radius: species.radius*scale, scale, ahead: goatAhead.value*PROMPT[index], pace: goatPace.value, least: goatHeed.value, field: faunaShield.value > 0, band: companions, self: index,
         },rammers,paused || frozen ? 0 : dt,dxW,(dx,dz) => land(pose.x+dx,pose.z+dz)-land(pose.x,pose.z))
         if (dodging) applyBubbleRide(ride,member,land,pose)
