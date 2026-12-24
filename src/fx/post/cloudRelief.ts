@@ -31,25 +31,7 @@ export function cloudShapeStep(setting: unknown, look = 2): 0 | 1 | 2 | 3 {
   return look >= 2 && n > 0 ? Math.min(3, n) as 1 | 2 | 3 : 0
 }
 
-// How solid a cloud is ------------------------------------------------------------------------
-
-/** Extinction per metre of full-density cloud along a sight line. */
-export const CLOUD_EXTINCTION = 0.04
-/** Density a cloud's body is raised to with cloudBody at 1: a sight line is mostly absorbed in about 25 m. */
-export const BODY_DENSITY = 1
-/** A deck thinner than this is on its way to no cloud at all, and takes only its share of the body. */
-const BODY_FADE = 0.1
-
-/**
- * The deck's density with `body` (0 to 1) of post.cloudBody. Never less than the deck had, so a planet whose
- * air already makes heavy cloud (Mire) gets no heavier, and none where there is none. Built in from shape 1 up:
- * pass `body` as 0 under that.
- */
-export function cloudBodyDensity(density: number, body: number, air = 1): number {
-  if (!(density > 0) || !(body > 0)) return density
-  const solid = BODY_DENSITY * Math.max(0, Math.min(1, air)) * Math.min(1, density / BODY_FADE)
-  return density + Math.max(0, solid - density) * Math.min(1, body)
-}
+// What counts as a body (its density is cloudMedium.ts cloudBodyDensity) -----------------------
 
 /**
  * The density at which cloud starts to be a body, with a lit side, a dark side and an edge, and at which it is one.

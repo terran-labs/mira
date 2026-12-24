@@ -3,7 +3,9 @@
  * a heavy deck is never made heavier, and with the settings at 0 the deck keeps its own density.
  */
 import { describe, expect, it } from 'vitest'
-import { BODY_DENSITY, cloudBodyDensity, cloudCarve, cloudShapeStep, sunTaps } from '../../src/fx/post/cloudRelief'
+import { kindTop } from '../../src/fx/post/cloudLook'
+import { BODY_DENSITY, CLOUD_EXTINCTION, DENSITY_FOOT, DENSITY_RISE, cloudBodyDensity, cloudSolidity } from '../../src/fx/post/cloudMedium'
+import { cloudCarve, cloudShapeStep, sunTaps } from '../../src/fx/post/cloudRelief'
 
 describe('cloud relief (#954)', () => {
   it('builds the deck as it was unless a whole shape is asked for, and never in the look that has none', () => {
@@ -32,6 +34,18 @@ describe('cloud relief (#954)', () => {
     expect(cloudBodyDensity(0, 1)).toBe(0)
     // Fading a deck out never pops: a trace of cloud takes a trace of body.
     expect(cloudBodyDensity(1e-4, 1)).toBeLessThan(0.01)
+  })
+
+  it('makes a painted column as solid as the march makes it, and leaves a gap clear', () => {
+    for (const kind of [0, 0.3, 0.5, 0.8, 1]) for (const density of [0.05, 0.16, 1]) {
+      expect(cloudSolidity(0, kind, 0.5, density, 208)).toBe(0)
+      expect(cloudSolidity(1, kind, 0.5, 0, 208)).toBe(0)
+      // The march's own steps, straight up through a column that is all cloud.
+      const top = kindTop(kind, 0.5), steps = 400
+      let depth = 0
+      for (let i = 0; i < steps; i++) depth += CLOUD_EXTINCTION * density * (DENSITY_FOOT + DENSITY_RISE * top * (i + 0.5) / steps) * 208 * top / steps
+      expect(cloudSolidity(1, kind, 0.5, density, 208)).toBeCloseTo(1 - Math.exp(-depth), 6)
+    }
   })
 
   it('only ever carves, so no cloud stands where the deck without domes and lumps is clear', () => {

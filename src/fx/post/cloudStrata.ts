@@ -56,10 +56,11 @@ import {
   postCloudBillowDomes, postCloudBillowLumps, postCloudBody, postCloudBodySun, postCloudSelfShadow, postCloudSilverEdge,
 } from './params'
 import {
-  BASE_DARK, BLEED_LESS, CELL_FADE, CELL_MIDDLE, CLOUD_EXTINCTION, DOME_CUT, DOME_TOP, FILL_LESS, FOLD_FROM, FOLD_SKY, FOLD_SUN, FOLD_TO, FOLD_WEIGHTS, HEAD_GAIN,
+  BASE_DARK, BLEED_LESS, CELL_FADE, CELL_MIDDLE, DOME_CUT, DOME_TOP, FILL_LESS, FOLD_FROM, FOLD_SKY, FOLD_SUN, FOLD_TO, FOLD_WEIGHTS, HEAD_GAIN,
   LOW_KEEPS, LOW_SUN_FROM, LOW_SUN_TO, LUMP_CUT, LUMP_TOP, LUMP_WEIGHTS, NEAR_LEAST, NEAR_MOST, NEAR_TAP, OVER_LESS, RIM_CAP, RIM_GAIN, RIM_PHASE, SHADE_SOFT, SOLID_FROM, SOLID_TO, SUN_TAPS,
-  cloudBodyDensity, cloudShapeStep, solidShare,
+  cloudShapeStep, solidShare,
 } from './cloudRelief'
+import { CLOUD_EXTINCTION, DENSITY_FOOT, DENSITY_RISE, cloudBodyDensity } from './cloudMedium'
 
 type N = any
 
@@ -874,7 +875,7 @@ export function cloudVolumeStrata(
                 const wisps = detailNode.sample(place.mul(DETAIL_TILES).add(vec3(0, evDetail, 0))).level(float(0)).rgb
                 kept.assign(cloudAtlasDetailF16({ wisps, denseIn: dense, hbIn: hb, detailWeightIn: detailWeight }))
               })
-              result.assign(kept.mul(deckDensity).mul(hb.min(1).mul(0.6).add(0.7)))
+              result.assign(kept.mul(deckDensity).mul(hb.min(1).mul(DENSITY_RISE).add(DENSITY_FOOT)))
             }
           })
         } else {
@@ -898,7 +899,7 @@ export function cloudVolumeStrata(
                   // Eats most where the cloud is thin (its edge) and leaves the core whole.
                   kept.assign(clamp(dense.sub(eaten.mul(float(1).sub(dense))).div(float(1).sub(eaten.mul(0.6))), 0, 1))
                 })
-                result.assign(kept.mul(deckDensity).mul(hb.min(1).mul(0.6).add(0.7)))
+                result.assign(kept.mul(deckDensity).mul(hb.min(1).mul(DENSITY_RISE).add(DENSITY_FOOT)))
               }
             })
           })
