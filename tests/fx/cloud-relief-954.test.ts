@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { kindTop } from '../../src/fx/post/cloudLook'
-import { BODY_DENSITY, CLOUD_EXTINCTION, DENSITY_FOOT, DENSITY_RISE, cloudBodyDensity, cloudSolidity } from '../../src/fx/post/cloudMedium'
+import { BODY_DENSITY, CLOUD_EXTINCTION, DENSITY_FOOT, DENSITY_RISE, cloudBody, cloudBodyDensity, cloudSolidity } from '../../src/fx/post/cloudMedium'
 import { cloudCarve, cloudShapeStep, sunTaps } from '../../src/fx/post/cloudRelief'
 import { EXTINCTION } from '../../src/fx/post/cloudStrata'
 
@@ -47,6 +47,17 @@ describe('cloud relief (#954)', () => {
       let depth = 0
       for (let i = 0; i < steps; i++) depth += CLOUD_EXTINCTION * density * (DENSITY_FOOT + DENSITY_RISE * top * (i + 0.5) / steps) * 208 * top / steps
       expect(cloudSolidity(1, kind, 0.5, density, 208)).toBeCloseTo(1 - Math.exp(-depth), 6)
+    }
+  })
+
+  it('never tells a painted deck there is more cloud than the weather map has', () => {
+    expect(cloudBody.number(0)).toBe(0)
+    let last = 0
+    for (const cover of [0.1, 0.3, 0.5, 0.8]) {
+      const solid = cloudBody.number(cover)
+      expect(solid).toBeGreaterThan(last)
+      expect(solid).toBeLessThanOrEqual(cover)
+      last = solid
     }
   })
 
