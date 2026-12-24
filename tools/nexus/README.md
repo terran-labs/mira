@@ -19,6 +19,7 @@ AGENTS.md and ops/PROTOCOL.md section 4.
 | `add capture <commit> <name> [options] -- '<command>'` | A browser capture; one that names cinema or a clip is a film |
 | `add cost <commit A> <commit B> [name]` | Frame cost of B against A |
 | `add rest <commit>` | A release's local checks on a built commit: the Workers runtime, the two player smoke test and the startup profile |
+| `add --by <thread id> ...` | Any of the above, with the thread that queued it on record (`echo $PASEO_AGENT_ID` on the Mac). `tools/nexus-collector.mjs` reads it, so the result finds its thread |
 | `list` | Every job in the order it will start, its state and its last line |
 | `wait <id>` | Returns when that job is done, with its last lines |
 | `drop <id>` | Withdraws a job that has not started |

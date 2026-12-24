@@ -7,7 +7,8 @@
   add run <commit> <name> [--limit S] -- '<command that opens no browser>'
   add cost <commit A> <commit B> [name] [nexus-cost.mjs options]
   add rest <commit>
-        prints the job id. The commit must already be on Nexus (nexus-fetch.sh). A suite, capture,
+        prints the job id. `add --by <thread id> ...` records which Vorteo thread queued it, so that its result
+        can find its way back. The commit must already be on Nexus (nexus-fetch.sh). A suite, capture,
         film or run replaces an older waiting one of the same branch and name.
   list                  every job in the order it will start, its state and its last line
   stale [tips file]     waiting jobs that probably need not run: on a commit that is no longer a branch's tip,
@@ -163,7 +164,7 @@ def kind_of(kind, args):
     return 'film' if kind == 'capture' and re.search(r'cinema|clip|recordVideo', args[-1], re.I) else kind
 
 
-def add(kind, args):
+def add(kind, args, by=None):
     commits = 2 if kind == 'cost' else 1
     if kind not in SCRIPT or len(args) < commits:
         sys.exit(__doc__)
@@ -185,7 +186,7 @@ def add(kind, args):
     while any((d / f'{jid}.json').exists() for d in (WAITING, RUNNING, DONE)):
         n += 1
         jid = re.sub(r'(~\d+)?$', f'~{n}', jid, count=1)
-    job = describe({'id': jid, 'kind': 'v2', 'type': kind, 'args': args, 'added': time.time()})
+    job = describe({'id': jid, 'kind': 'v2', 'type': kind, 'args': args, 'added': time.time(), 'by': by})
     for old in jobs(WAITING):
         if old.get('type') != kind or not old.get('name', '') == job['name']:
             continue
@@ -679,7 +680,10 @@ for folder in (WAITING, RUNNING, DONE, RESULTS):
     folder.mkdir(parents=True, exist_ok=True)
 what, rest = (sys.argv[1] if len(sys.argv) > 1 else ''), sys.argv[2:]
 if what == 'add' and rest:
-    add(rest[0], rest[1:])
+    by = rest[1] if rest[0] == '--by' and len(rest) > 2 else None
+    if not by:
+        print('no --by <thread id>: nobody can be told when this job ends', file=sys.stderr)
+    add(*((rest[2], rest[3:]) if by else (rest[0], rest[1:])), by=by)
 elif what == 'list':
     show()
 elif what == 'stale':
