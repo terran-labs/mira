@@ -191,6 +191,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     Array.from({ length: PENGUIN_FILE_MOST }, (_, k) => make(buildPenguin, plan.files[i]?.members[k]?.scale ?? 1, `Penguin ${i}.${k}`, newPenguinPose(), true)))
   const seals = Array.from({ length: SEALS }, (_, i) => make(buildSeal, plan.seals[i]?.scale ?? 1, `Weddell seal ${i}`, newSealPose()))
   const foxes = Array.from({ length: FOXES }, (_, i) => [0, 1].map(w => make(buildFox, plan.foxes[i]?.scales[w] ?? 1, `Arctic fox ${i}.${w}`, newFoxPose(), false, furred))).flat()
+  for (const { root } of foxes) root.userData.onLegs = true
   const footing = (x: number, z: number) => world.ground(x, z) // read late: the ice is planned anew with the sea
   smoothBatch.build(group, skin.fur, skin.polished, !mobile, footing)
   furBatch.build(group, fur.fur, skin.polished, !mobile, footing)

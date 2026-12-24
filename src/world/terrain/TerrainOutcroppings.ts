@@ -164,11 +164,11 @@ export class TerrainOutcroppings implements System {
   readonly group = new THREE.Group()
   private readonly recipeAssets = new Map<string, RecipeAssets>()
   private activeRecipe: OutcropRecipe | null = null
+  /** What stands, as laid out: compared before a reshape rebuilds any of it. Put another list here and rockOver() answers for that one. */
+  private items: readonly TerrainOutcropping[] = []
   private batches: ArchetypeBatch[] = []
   private readonly candidates: MobilePick[] = []
   private talus?: ShoreBoulders
-  /** What stands, as laid out: compared before a reshape rebuilds any of it. */
-  private items: readonly TerrainOutcropping[] = []
   private stones: readonly GraniteInstance[] = []
   private snow = ''
   /** The cliffs' talus as drawn, collided and listed for bots: one array feeds all three (#821). */
@@ -246,7 +246,10 @@ export class TerrainOutcroppings implements System {
 
   /** Whether a cliff's rock stands above the ground within `r` of a spot: all of it, where obstacles() has a circle in the middle (#820). */
   rockOver(x: number, z: number, r: number): boolean {
-    return this.cliffRock?.over(x, z, r) ?? false
+    if (!this.cliffView) return false // Only Alpine has these cliffs.
+    // Made when first asked about a list, so whatever lays the cliffs out anew need not remember it.
+    if (this.cliffRock?.cliffs !== this.items) this.cliffRock = new CliffRock(this.items, this.batches[0].mesh.geometry, this.sampler)
+    return this.cliffRock.over(x, z, r)
   }
 
   /**
@@ -341,10 +344,7 @@ export class TerrainOutcroppings implements System {
     const { geometries, matBundle } = this.ensureRecipeAssets(recipe)
     matBundle.syncTerrain?.(data)
     matBundle.bakeContacts?.(this.sampler, items, geometries[0])
-    if (procedural) {
-      this.cliffView = new CliffView()
-      this.cliffRock = new CliffRock(items, geometries[0], this.sampler)
-    }
+    if (procedural) this.cliffView = new CliffView()
 
     if (procedural) this.setTalus(debris, fallen)
     this.setSolids(items, debris, procedural ? [geometries[0], geometries[0], geometries[0], geometries[0]] : geometries)
@@ -398,8 +398,6 @@ export class TerrainOutcroppings implements System {
     this.lastActive = sites.length > 0
     if (!this.talusStands(debris, changed)) this.setTalus(debris, fallen)
     const shell = assets.geometries[0]
-    // The animals plan round the cliffs that stand now, not those the stroke moved or took away (#820).
-    this.cliffRock = new CliffRock(sites, shell, this.sampler)
     this.setSolids(sites, debris, [shell, shell, shell, shell])
     this.fillBatches(sites, true)
     this.refreshVisibility()

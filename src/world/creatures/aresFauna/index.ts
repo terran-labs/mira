@@ -141,6 +141,7 @@ export function createAresFauna(ctx: WorldFaunaContext): AresFaunaHandle {
   const tumblers: Tumbler[] = []
   for (let i = 0; i < TUMBLERS; i++) {
     const root = joint(top, TUMBLER_NAMES[i])
+    root.userData.onLegs = true
     const model = rustTumbler({ mobile, palette, batch, random: randomStream(data.seed ^ (0x7ab1 + i * 0x9e3)) }, root)
     tumblers.push({ root, model, state: newTumblerState(), drawn: { curl: 0, roll: 0, stride: 0, trot: 0, stand: 0, yaw: 0, pitch: 0, blink: 0 }, eased: false, peek: 0, ...newShield(.42) })
   }

@@ -65,6 +65,7 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
     const root = joint(top, name + ' ' + (i + 1))
     const model = bear ? blackBear(coat, root, bearKinds[i]) : elk(coat, root, elkKinds[i])
     const frame = frames[g][i], gaze = { side: 0, weight: 0 }
+    root.userData.stance = frame.body
     const mark: WildlifeMark = { x: 0, z: 0, kind: bear ? 'bear' : 'elk', groupId: group.id }
     return { i, root, bear, model, frame, member, gaze, mark, distance: 0 }
   }))

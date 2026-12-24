@@ -81,7 +81,7 @@ const ON_ROCK: readonly CreatureActivity[] = ['look', 'rest', 'look', 'graze', '
  */
 export const GOAT_MAX_SLOPE = .86
 /** The steepest they stop on, about 29 degrees: a goat finds a level perch, and has room to turn round there. */
-const PERCH_SLOPE = .55
+export const PERCH_SLOPE = .55
 /** Least distance between two bands' homes, metres. Shelves are cut near one another, and most should have goats. */
 export const GOAT_SPACING = 300
 /** A band with only a natural bench to live on keeps this many times further from the others. */

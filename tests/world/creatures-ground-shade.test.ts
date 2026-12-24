@@ -36,6 +36,66 @@ it('lays each standing animal a shade on its own ground, under every heading and
   shade.dispose()
 })
 
+/** An animal on its feet at (12, 5, -7), and the ground as a height over the plane they stand on, by metres ahead and to the right. */
+function standing(yaw: number, pitch: number, roll: number, over: (ahead: number, right: number) => number, scale = 1) {
+  const root = new THREE.Group()
+  root.position.set(12, 5, -7); root.rotation.y = yaw; root.scale.setScalar(scale)
+  root.userData.stance = { pitch, roll }
+  const tilt = new THREE.Matrix4().makeRotationY(yaw).multiply(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(roll, 0, pitch)))
+  const [ahead, up, right] = [0, 1, 2].map(i => new THREE.Vector3().setFromMatrixColumn(tilt, i))
+  const plane = (x: number, z: number) => 5 - (up.x * (x - 12) + up.z * (z + 7)) / up.y
+  const ground = (x: number, z: number) => {
+    const at = new THREE.Vector3(x - 12, plane(x, z) - 5, z + 7)
+    return plane(x, z) + over(at.dot(ahead), at.dot(right))
+  }
+  return { root, plane, ground }
+}
+const RIM = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]] as const
+
+it.each([
+  ['open ground', () => 0],
+  ['a ledge with the drop on its right', (_: number, right: number) => right > .3 ? -20 : 0],
+  ['a ledge with the drop ahead', (ahead: number) => ahead > .5 ? -20 : 0],
+  ['a shelf under a wall', (_: number, right: number) => right < -.2 ? 6 : 0],
+] as const)('lies flat under the feet of an animal on %s', (where, over) => {
+  for (const yaw of [0, .7, 2.4, -1.9]) for (const [pitch, roll] of [[0, 0], [.35, 0], [0, -.3], [-.3, .25]]) {
+    const { root, plane, ground } = standing(yaw, pitch, roll, over), shade = new GroundShade([plan], ground, true)
+    shade.begin(); shade.lay(0, root, 0, 0); shade.end()
+    for (const [x, z] of RIM) {
+      const p = on(shade, 0, x, z)!
+      expect(p.y - plane(p.x, p.z)).toBeGreaterThan(0)
+      // Under a wall it may lie a little higher, never up at the belly.
+      expect(p.y - plane(p.x, p.z)).toBeLessThan(plan.wide * .6)
+    }
+    if (where !== 'a shelf under a wall') expect(on(shade, 0, 0, 0)!.y - 5).toBeLessThan(.04)
+    shade.dispose()
+  }
+})
+
+it('lies over a rock that stands up between the front feet and the back', () => {
+  const { root, ground } = standing(.7, .1, 0, ahead => Math.abs(ahead) < .25 ? .12 : 0), shade = new GroundShade([plan], ground, true)
+  shade.begin(); shade.lay(0, root, 0, 0); shade.end()
+  for (const x of [-.2, 0, .2]) { const p = on(shade, 0, x, 0)!; expect(p.y).toBeGreaterThan(ground(p.x, p.z)) }
+  shade.dispose()
+})
+
+it('stays on the ground and fades as an animal is carried off its feet', () => {
+  const { root, ground } = standing(.7, 0, 0, () => 0), shade = new GroundShade([plan], ground, true)
+  const strength = () => (shade.mesh.geometry.attributes.aShade as THREE.BufferAttribute).getX(0)
+  const step = (up: number) => { root.position.y = 5 + up; shade.begin(); shade.lay(0, root, 0, 0); shade.end(); return on(shade, 0, 0, 0) }
+  step(0); const full = strength()
+  expect(step(.5)!.y - 5).toBeLessThan(.3)
+  expect(strength()).toBeLessThan(full * .75)
+  expect(strength()).toBeGreaterThan(0)
+  expect(step(2)).toBeNull()
+  expect(step(0)).not.toBeNull()
+  // It turns its shade with it, standing on the same spot.
+  const before = on(shade, 0, 1, 0)!
+  root.userData.stance.pitch = .3; step(0)
+  expect(on(shade, 0, 1, 0)!.y).toBeGreaterThan(before.y + .1)
+  shade.dispose()
+})
+
 it('takes the shade up when an animal flies, swims under the ice, hides or the setting is off', () => {
   const root = new THREE.Group(), shade = new GroundShade([plan], () => 0, true)
   const step = () => { shade.begin(); shade.lay(0, root, 0, 0); shade.end(); return on(shade, 0, 0, 0) }
@@ -67,6 +127,21 @@ it('measures a body by its bulk, not by one long thin part', () => {
   const n = box.attributes.position.count
   const both = footprintOf([...box.index!.array, ...[...tail.index!.array].map(i => i + n)], (i, out) => i < n ? read(box)(i, out) : read(tail)(i - n, out))
   expect(both.long).toBeLessThan(body.long * 1.35)
+})
+
+it('shows beside the trunk of an animal on thin legs with a long thin neck', () => {
+  const trunk = new THREE.CapsuleGeometry(.2, .6, 8, 24).rotateZ(Math.PI / 2).translate(0, .8, 0), parts: THREE.BufferGeometry[] = [trunk]
+  for (const x of [-.35, .35]) for (const z of [-.1, .1]) parts.push(new THREE.CylinderGeometry(.03, .03, .7, 12).translate(x, .35, z))
+  parts.push(new THREE.CylinderGeometry(.06, .06, .8, 12).translate(.5, 1.2, 0))
+  const index: number[] = [], at: THREE.Vector3[] = []
+  for (const g of parts) {
+    const from = at.length, p = g.attributes.position as THREE.BufferAttribute
+    for (let i = 0; i < p.count; i++) at.push(new THREE.Vector3().fromBufferAttribute(p, i))
+    for (const i of g.index!.array) index.push(from + i)
+  }
+  const { wide } = footprintOf(index, (i, out) => { out.copy(at[i]) }, true)
+  expect(wide).toBeGreaterThan(.2 * 1.5)
+  expect(wide).toBeLessThan(.2 * 2.2)
 })
 
 it('can be seen round a body lying on the ground, and is fainter under one on long legs', () => {

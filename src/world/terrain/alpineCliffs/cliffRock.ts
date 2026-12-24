@@ -20,6 +20,8 @@ interface Standing extends Footprint { cliff: TerrainOutcropping; cos: number; s
  * once on a grid, and each question is turned into the cliff's own frame. Rock that lies under the ground,
  * as most of a cliff's uphill side does, blocks nothing. Pass the finest shell: it is the same on every
  * device, so the animals of every player in a room walk the same way.
+ *
+ * No cliff tilts today, and a tilt would be ignored here.
  */
 export class CliffRock {
   /** The highest rock at each grid point and the dip there (buttress.ts), in the shell's own units. */
@@ -31,7 +33,7 @@ export class CliffRock {
   private readonly stepZ: number
   private readonly near: SceneryOccupancy<Standing>
 
-  constructor(cliffs: readonly TerrainOutcropping[], shell: BufferGeometry, private readonly sampler: HeightSampler) {
+  constructor(readonly cliffs: readonly TerrainOutcropping[], shell: BufferGeometry, private readonly sampler: HeightSampler) {
     const at = shell.getAttribute('position'), cavity = shell.getAttribute('cliffCavity'), index = shell.index!
     let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, reach = 0
     for (let i = 0; i < at.count; i++) {

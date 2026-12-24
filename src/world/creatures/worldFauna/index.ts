@@ -156,7 +156,6 @@ interface Deer extends Watcher, Shielded, CreatureTripState {
   /** Set by a body with a way of drinking of its own, one that reads `drink` and `waterY`: its shield is then fitted to that as well. */
   drinks?: boolean
   pose: CreaturePose
-  shade: THREE.Mesh
   /** A small dark patch under each planted hoof, where shadows are drawn at all. */
   hooves: THREE.Mesh[]
   phase: number
@@ -194,7 +193,6 @@ interface Small extends Watcher, Shielded, SmallAnimal {
   index: number
   root: THREE.Group
   pose: CreaturePose
-  shade: THREE.Mesh
   phase: number
   range: number
   /** Curious hop or scurry over to a quiet nearby player and back. */
@@ -208,25 +206,6 @@ const SMALL = [
   [['Chipmunk','chipmunk',0x4b8a3,.125]],
   [['Beaver on the bank','beaver',0x19f27,.59]],
 ] as const
-
-/** How far a grazer's flat shade is drawn across the body, along it and to each side. */
-const SHADE = [.86,.36] as const
-/**
- * How high that shade lies over the hooves' ground, in metres. The shade is flat, and rock often stands up between
- * the front and the back hooves: it would come through the middle of the shade as a bright bar. Beside a wall it
- * still stays well below the belly.
- */
-function shadeHeight(pose: CreaturePose, scale: number, land: CreatureGround): number {
-  const cp = Math.cos(pose.pitch), sp = Math.sin(pose.pitch), cr = Math.cos(pose.roll), sr = Math.sin(pose.roll)
-  let up = .012*scale
-  for (let i = -2; i <= 2; i++) for (let j = -1; j <= 1; j++) {
-    const x = i*.3*SHADE[0], z = j*.5*SHADE[1]
-    const on = x*cp*scale, out = (x*sp*sr + z*cr)*scale
-    const rock = land(pose.x + on*pose.hx - out*pose.hz, pose.z + on*pose.hz + out*pose.hx)
-    up = Math.max(up, rock + .02 - pose.y - (x*sp*cr - z*sr)*scale)
-  }
-  return Math.min(up,.25*scale)
-}
 
 /** Current look weight without mutating watcher state (used while paused / capturing, #796). */
 function attentionAt(actor: Watcher, seconds: number): number {
@@ -306,7 +285,7 @@ export interface WorldFaunaRecipe {
 /**
  * Local scenery only. No bodies, interaction targets, or separate animation loop.
  * `clear` is false where a trunk or a solid rock fills the disc; it is asked once, while the
- * deer plan their round, never per frame.
+ * deer plan their round, and by a goat that steps aside from a vehicle.
  * `frame` is the basin's frame (sierraBasinFrame.ts): every home, the pad and the swimmer's lake
  * lane are placed through it. It defaults to the identity, today's fixed coordinates.
  * `cover` is the meadow's plant cover, 0 bare to 1 dense (cover.ts); the small animals favour
@@ -356,19 +335,14 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   const shadeMaterial = scenery(new THREE.MeshBasicNodeMaterial({
     vertexColors:true, transparent:true, depthWrite:false, polygonOffset:true, polygonOffsetFactor:-2,
   }),mobile)
-  /** Everything about a hoofed animal but its sculpt: root, shades, shield and state. */
-  const grazer = (top: THREE.Group, member: CreatureMember, name: string, shadeName: string, wander: number,
+  /** Everything about a hoofed animal but its sculpt: root, hoof shades, shield and state. */
+  const grazer = (top: THREE.Group, member: CreatureMember, name: string, wander: number,
     sculpt: (root: THREE.Group) => Pick<Deer,'rig'|'animate'|'drinks'>, shield: Omit<Shielded,'shieldState'|'shieldOffsetX'>): Deer => {
     const root = joint(top,name)
     root.position.set(member.x, land(member.x, member.z), member.z)
     root.scale.setScalar(member.spec.scale)
     const {rig,animate,drinks} = sculpt(root)
-    const patch = new THREE.Mesh(shade,shadeMaterial)
-    patch.name = shadeName
-    patch.position.y = .012
-    patch.scale.set(SHADE[0],1,SHADE[1])
-    root.add(patch)
-    registerAcrossWater(patch,'above')
+    const pose = root.userData.stance = newCreaturePose(member.spec.species.legs.length)
     const hooves = mobile ? [] : member.spec.species.legs.map(() => {
       const contact = new THREE.Mesh(shade,shadeMaterial)
       contact.name = 'Hoof shade'
@@ -379,13 +353,13 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       return contact
     })
     return {
-      member,root,rig,animate,drinks,pose:newCreaturePose(member.spec.species.legs.length),shade:patch,hooves,phase:wander,
+      member,root,rig,animate,drinks,pose,hooves,phase:wander,
       shieldState: createCreatureShieldState(), shieldOffsetX: 0, ...shield,
     }
   }
   const herd: Deer[] = plan.groups[0].members.map((member,i) => {
     const [name,kind,salt] = DEER[i], isBuck = kind === 'buck', isFawn = kind === 'fawn'
-    return grazer(group,member,name,'Deer shade',poses()*36,
+    return grazer(group,member,name,poses()*36,
       root => muleDeer({...ctx,random:randomStream(seed ^ salt)},root,kind,member.spec.species.legs,trunkHeight(member),grass), {
         // Tight silhouette-hugging ellipsoid just beyond the animal's physical body and antlers.
         shieldRadius: isBuck ? .86 : isFawn ? .54 : .78,
@@ -441,21 +415,14 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       const animal = kind === 'beaver' ? bankBeaver(shaped,root,legs,hips)
         : kind === 'chipmunk' ? chipmunk(shaped,root,legs,hips)
           : cottontail(shaped,root,kind === 'kit',legs,hips)
-      const patch = new THREE.Mesh(shade,shadeMaterial)
-      patch.name = `${name} shade`
-      patch.position.y = .006
-      // The shade is a unit disc: stretch it to the body.
-      patch.scale.set(member.spec.species.radius*.9,1,member.spec.species.radius*.42)
-      root.add(patch)
-      registerAcrossWater(patch,'above')
-      const s = member.spec.scale
+      const pose = root.userData.stance = newCreaturePose(legs.length), s = member.spec.scale
       const [sRad, sRx, sRy, sRz, sOffY] = kind === 'beaver'
         ? [.48, .54, .32, .34, .24]
         : kind === 'chipmunk'
           ? [.20, .22, .18, .16, .11]
           : [.27 * s, .30 * s, .25 * s, .22 * s, .16 * s]
       small.push({
-        ...animal,member,group:g,index:m,root,pose:newCreaturePose(legs.length),shade:patch,
+        ...animal,member,group:g,index:m,root,pose,
         phase:poses()*36,range:Math.max(24,(mobile ? 86 : 156)*length),
         shieldState: createCreatureShieldState(),
         shieldRadius: sRad, shieldRx: sRx, shieldRy: sRy, shieldRz: sRz, shieldOffsetX: 0, shieldOffsetY: sOffY,
@@ -660,19 +627,21 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       shieldRadius: 0.42, shieldRx: 0.48, shieldRy: 0.26, shieldRz: 0.24, shieldOffsetX: 0, shieldOffsetY: 0.10,
     })
   }
-  batch.build(group,palette.fur,palette.polished,!mobile)
+  // What lies under a swimmer is the lake's bed: it keeps no shade there.
+  for (const { root } of actors) root.userData.afloat = true
+  batch.build(group,palette.fur,palette.polished,!mobile,land)
   if (goatCountry) {
     // Built even in a world whose hills hold no band yet: a setting may ask for one in play, and
     // nothing may be sculpted or compiled then.
     for (const [i,spec] of GOAT_MEMBERS.entries()) {
       const [name,kind,salt] = GOATS[i]
       const member: CreatureMember = goatHerd.plan.groups[0]?.members[i] ?? { spec, legs: [], x: 0, z: 0, hx: 1, hz: 0, seed: salt }
-      flock.push(grazer(goatTop,member,name,'Goat shade',(i*9.7+(seed>>>0)%36)%36,
+      flock.push(grazer(goatTop,member,name,(i*9.7+(seed>>>0)%36)%36,
         root => mountainGoat({...ctx,batch:goatBatch,random:randomStream(seed ^ salt)},root,kind,spec.species.legs,trunkHeight(member),grass),
         // Fitted to the sculpt below, like the deer's.
         { shieldRadius: .8*spec.scale, shieldRx: .9*spec.scale, shieldRy: .7*spec.scale, shieldRz: .5*spec.scale, shieldOffsetY: .6*spec.scale, touching: new Set() }))
     }
-    goatBatch.build(goatTop,palette.fur,palette.polished,!mobile,undefined,batch.bones)
+    goatBatch.build(goatTop,palette.fur,palette.polished,!mobile,land,batch.bones)
   }
   const hoofed = [...herd,...flock]
   // Pre-seed a small pool of real CreatureShieldVisual meshes (up to 2 idle) and warm the primary
@@ -703,7 +672,8 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     if (disposed) return
     yield* batch.warmMeshes(camera)
     if (flock.length) yield* goatBatch.warmMeshes(camera)
-    if (herd.length > 0) yield herd[0].shade
+    const contact = hoofed[0]?.hooves[0]
+    if (contact) yield contact
     for (const ripple of ripples) yield ripple
     const warmShield = shieldPool[0]
     if (warmShield) {
@@ -1105,7 +1075,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         }
         dodging = stepBubbleRide(ride,pose,{
           way: deer.way, now: shown,
-          radius: species.radius*scale, scale, ahead: goatAhead.value*PROMPT[index], pace: goatPace.value, least: goatHeed.value, field: faunaShield.value > 0, band: companions, self: index,
+          radius: species.radius*scale, scale, ahead: goatAhead.value*PROMPT[index], pace: goatPace.value, least: goatHeed.value, field: faunaShield.value > 0, band: companions, self: index, clear,
         },rammers,paused || frozen ? 0 : dt,dxW,(dx,dz) => land(pose.x+dx,pose.z+dz)-land(pose.x,pose.z))
         if (dodging) applyBubbleRide(ride,member,land,pose)
       }
@@ -1129,10 +1099,6 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         patch.visible = close && foot.stance === 1 && distance < 45*45
         if (patch.visible) patch.position.set(foot.x+of.offsetX,foot.y+.014,foot.z+of.offsetZ)
       }
-      // The soft shade under an animal is lost in the grass by the far level: one draw fewer.
-      deer.shade.visible = root.userData.level < 2
-      deer.shade.rotation.set(pose.roll,0,pose.pitch)
-      if (deer.shade.visible) deer.shade.position.y = shadeHeight(pose,member.spec.scale,land)/member.spec.scale
       // A deer looks up only while it is standing; one on the move keeps its own counsel.
       let curiosity = pose.moving ? 0 : (frozen ? attentionAt(deer,simTime) : attention(deer,simTime,gentle,distance,13,phase))
       if (!frozen && pose.moving) deer.quietSince = undefined
@@ -1285,8 +1251,6 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       }
       animal.posture(pose,member,look)
       applyCreaturePose(animal.rig,member,pose)
-      animal.shade.visible = root.userData.level < 2
-      animal.shade.rotation.set(pose.roll,0,pose.pitch)
       animal.animate(shown%3600+phase,look)
       applyCreatureLegs(animal.rig,member,pose)
     }
@@ -1498,13 +1462,11 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     shieldVehicleCooldowns.clear()
     for (const r of ripples) unregisterAcrossWater(r)
     for (const deer of hoofed) {
-      unregisterAcrossWater(deer.shade)
       for (const patch of deer.hooves) unregisterAcrossWater(patch)
       deer.shieldVisual?.dispose()
       deer.shieldVisual = undefined
     }
     for (const animal of small) {
-      unregisterAcrossWater(animal.shade)
       animal.shieldVisual?.dispose()
       animal.shieldVisual = undefined
     }

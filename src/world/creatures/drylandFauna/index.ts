@@ -84,6 +84,8 @@ function create(ctx: WorldFaunaContext): DrylandsHandle {
       model.pose({ ...frame.look, greet: 1 })
       moment.reach = model.nose.getWorldPosition(new T.Vector3()).x
     }
+    // Built standing, for the shade under it.
+    if (role !== 'owl') { model.pose(frame.look); root.userData.onLegs = true }
     const head = role === 'owl' ? root.getObjectByName('crown') : undefined
     return { role, root, model, frame, head, nose: model.nose }
   })
