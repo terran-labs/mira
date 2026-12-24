@@ -655,14 +655,21 @@ export function turnOnSpot(member: MemberSpec, x: number, z: number, ax: number,
 
 /** How far a crest may stand above the ground a body length ahead and behind, as a share of that length. */
 const MAX_CREST = .2
+/**
+ * The steepest ground a contour group walks and bounds over, as rise over run under the length of a body.
+ * With the legs at their limit on a slope the trunk comes down, and a bound rocks it besides: measured on
+ * carved shelves, a bounding belly is 25 cm clear at .5 and in the rock at .85, a walking kid's not until .85.
+ */
+const WALK_SLOPE = .8, BOUND_SLOPE = .72
 
 /**
  * Whether the ground along a path, and a foot's width to either side of it, rises and falls no
  * faster than the group walks. The walkability grid looks every half cell; a ledge between
  * its samples shows up here, where the feet will actually land. On a hillside no crest may stand up
- * under the trunk either: with its feet reaching down either side, the belly would meet the rock.
+ * under the trunk either: with its feet reaching down either side, the belly would meet the rock. Given
+ * `bounds`, whether it may be taken at a bound as well.
  */
-function even(world: CreatureWorld, spec: GroupSpec, path: CreaturePath, half: number): boolean {
+function even(world: CreatureWorld, spec: GroupSpec, path: CreaturePath, half: number, bounds = false): boolean {
   const { maxSlope } = spec
   const every = Math.max(1, Math.round(.2 / path.ds)), run = every * path.ds
   const most = maxSlope * run * 1.25 + .02
@@ -677,7 +684,9 @@ function even(world: CreatureWorld, spec: GroupSpec, path: CreaturePath, half: n
   const body = half / .3
   for (let i = 0; i < path.n; i += every) {
     const x = path.x[i], z = path.z[i], fx = path.hx[i] * body, fz = path.hz[i] * body
-    if (world.ground(x, z) - (world.ground(x + fx, z + fz) + world.ground(x - fx, z - fz)) / 2 > MAX_CREST * body) return false
+    const fore = world.ground(x + fx, z + fz), hind = world.ground(x - fx, z - fz)
+    if (world.ground(x, z) - (fore + hind) / 2 > MAX_CREST * body) return false
+    if (Math.abs(fore - hind) > 2 * (bounds ? BOUND_SLOPE : WALK_SLOPE) * body) return false
   }
   return true
 }
@@ -866,6 +875,8 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
             if (d > 1e-6 && (hx * dx + hz * dz) / d < .5) { sx = dx / d; sz = dz / d }
           }
           const ahead = m ? built[0].legs[pass ? 0 : s] : undefined
+          // Where the leader of a hillside band bounds, those behind it have to be able to.
+          const bounds = Boolean(spec.contour && ahead?.gait.bound)
           if (ahead) {
             // A follower walks the leader's own line, in file behind it as deer do, leaving
             // its spot at one end and peeling off to its spot at the other. The pause before
@@ -884,6 +895,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
             points.push(gx, gz)
             face(points)
             path = pursue(g, points, x, z, sx, sz, turn, Math.max(2 * ds, 1.5 * turn), ds, need)
+            if (path && spec.contour && !even(world, spec, path, radii[m] * .3, bounds)) path = undefined
           }
           for (const [taut, tight] of [[true, 1], [false, 1], [false, .5], [false, .28]] as const) {
             if (path) break
@@ -895,7 +907,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
             path = pursue(g, points, x, z, sx, sz, turn * tight, Math.max(2 * ds, 1.5 * turn * tight), ds, need, m ? 0 : 1)
             // A line that crosses a ledge is no line: try the next way round.
             // A swimmer never touches the bed it passes over.
-            if (path && spec.swim === undefined && !even(world, spec, path, radii[m] * .3)) path = undefined
+            if (path && spec.swim === undefined && !even(world, spec, path, radii[m] * .3, bounds)) path = undefined
             if (path) break
           }
           release()
@@ -909,7 +921,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
               if (points.length < 4) points.push(cellX(g, goal), cellZ(g, goal))
               face(points)
               path = pursue(g, points, x, z, sx, sz, turn * tight, Math.max(2 * ds, 1.5 * turn * tight), ds, need, m ? 0 : 1)
-              if (path && spec.swim === undefined && !even(world, spec, path, radii[m] * .3)) path = undefined
+              if (path && spec.swim === undefined && !even(world, spec, path, radii[m] * .3, bounds)) path = undefined
               if (path) break
             }
           }
@@ -918,14 +930,15 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
           // else travels at exactly that speed, so the gaps in the file never close: a
           // short-legged follower has to trot where the leader walks.
           const lead = m ? built[0].legs[s] : undefined
+          const gentle = !spec.contour || bounds || even(world, spec, path, radii[m] * .3, true)
           let gait = species.walk, speed = gait.speed * scale
           if (!lead) {
-            if (path.length > species.hurryOver * scale && unit(s, 60, seed) < (spec.hurry ?? .25)) gait = species.fast
+            if (path.length > species.hurryOver * scale && unit(s, 60, seed) < (spec.hurry ?? .25) && gentle) gait = species.fast
             // Never faster than the slowest member can follow.
             speed = Math.min(gait.speed * scale, pace)
           } else {
             speed = lead.speed
-            if (speed > 1.25 * species.walk.speed * scale) gait = species.fast
+            if (speed > 1.25 * species.walk.speed * scale && gentle) gait = species.fast
           }
           const leg = legOn(path, gait, scale, speed, to)
           if (path.hx[0] !== hx || path.hz[0] !== hz) leg.turn = turnOnSpot(member, x, z, hx, hz, path.hx[0], path.hz[0], s)

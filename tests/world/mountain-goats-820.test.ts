@@ -118,7 +118,7 @@ function follow(member: CreatureMember, ground: CreatureGround, from: number, to
  * One goat through one drive, as the fauna plays it: it looks up a few times a second, and a step aside
  * begins on the next half second. Returns the trips it made.
  */
-function drivenPast(plan: CreaturePlan, g: number, m: number, ground: CreatureGround, vehicle: (t: number) => Passing, from: number, to: number,
+function drivenPast(plan: CreaturePlan, g: number, m: number, ground: CreatureGround, vehicles: (t: number) => Passing[], from: number, to: number,
   label: string, look: (at: CreaturePose, t: number, trip?: CreatureVisit, pending?: CreatureVisit) => void) {
   const band = plan.groups[g], made: CreatureVisit[] = []
   let trip: CreatureVisit | undefined, pending: CreatureVisit | undefined, think = from
@@ -129,11 +129,15 @@ function drivenPast(plan: CreaturePlan, g: number, m: number, ground: CreatureGr
     if (trip) visitPose(band, trip, t, ground, out)
     if (pending || t < think) return
     think = t + .2
-    const p = vehicle(t), speed = Math.hypot(p.vx, p.vz)
-    const notice = speed < goatHeed.def.default ? 0 : Math.min(GOAT_ASIDE_FAR, goatAside.def.default + goatAhead.def.default * speed)
-    const heed = heedVehicle(band, m, trip, t, p, notice)
-    if (heed) pending = planMakeWay(plan, PLAN, g, m, Math.ceil(t * 2) / 2 + .5, heed, p, 7, trip)
-    if (heed && !pending) think = t + 1
+    for (const p of vehicles(t)) {
+      const speed = Math.hypot(p.vx, p.vz)
+      const notice = speed < goatHeed.def.default ? 0 : Math.min(GOAT_ASIDE_FAR, goatAside.def.default + goatAhead.def.default * speed)
+      const heed = heedVehicle(band, m, trip, t, p, notice)
+      if (!heed) continue
+      pending = planMakeWay(plan, PLAN, g, m, Math.ceil(t * 2) / 2 + .5, heed, p, 7, trip)
+      if (!pending) think = t + 1
+      break
+    }
   }, t => bounding(band, m, t, trip && t < trip.end ? trip : undefined), (at, t) => look(at, t, trip, pending))
   return made
 }
@@ -188,7 +192,7 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
       const from = meet - 55 / speed - 1, leg = creatureStep(band, m, undefined, meet - 2, spot)?.leg
       doing[!leg ? 'standing' : leg.gait.bound ? 'bounding' : 'walking']++
       let hit = false
-      drivenPast(plan, g, m, ground, vehicle, from, meet + 25 / speed + 2, label, (at, t, trip, pending) => {
+      drivenPast(plan, g, m, ground, t => [vehicle(t)], from, meet + 25 / speed + 2, label, (at, t, trip, pending) => {
         const p = vehicle(t), gap = Math.hypot(at.x - p.x, at.z - p.z)
         if (gap < reach) hit = true
         const halting = pending || (trip && creatureStep(band, m, trip, t, spot)?.leg === trip.halt?.leg)
@@ -211,14 +215,15 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
     for (const [g, band] of plan.groups.entries()) for (const [m, member] of band.members.entries()) for (let t = epoch; t < epoch + band.cycle; t += 31) {
       if (creatureStanding(plan, g, m, t, at) < 0) continue
       const reach = member.spec.species.radius * member.spec.scale + 1.5, x = at.x, z = at.z, label = `band ${g} member ${m} from ${t - epoch}`
-      // The first comes at it along x. The second, fifteen seconds behind, comes at the very spot it went to.
+      // The first comes at it along x. The second is some way behind, coming at the very spot it went to.
       const first = (s: number): Passing => ({ x: x - 20 + 2 * (s - t), z, vx: 2, vz: 0, clear: reach + .5 })
       let aside: CreatureVisit | undefined
-      const second = (s: number): Passing => ({ x: aside!.far.x, z: aside!.far.z - 34 + 2 * (s - t), vx: 0, vz: 2, clear: reach + .5 })
-      const made = drivenPast(plan, g, m, ground, s => aside && s > t + 12 ? second(s) : first(s), t, t + 30, label, (now, s, trip, pending) => {
+      const second = (s: number): Passing => ({ x: aside!.far.x, z: aside!.far.z - 40 + 2 * (s - aside!.start), vx: 0, vz: 2, clear: reach + .5 })
+      const both = (s: number) => aside ? [first(s), second(s)] : [first(s)]
+      const made = drivenPast(plan, g, m, ground, both, t, t + 36, label, (now, s, trip, pending) => {
         aside ??= trip
-        const p = aside && s > t + 12 ? second(s) : first(s), halting = pending || (trip && creatureStep(band, m, trip, s, spot)?.leg === trip.halt?.leg)
-        if (Math.hypot(now.x - p.x, now.z - p.z) < NEAR && !halting && now.speed > .1 && bounding(band, m, s, trip)) throw Error(`Bounded beside it, ${label}, ${(s - t).toFixed(1)} s`)
+        const halting = pending || (trip && creatureStep(band, m, trip, s, spot)?.leg === trip.halt?.leg)
+        for (const p of both(s)) if (Math.hypot(now.x - p.x, now.z - p.z) < NEAR && !halting && now.speed > .1 && bounding(band, m, s, trip)) throw Error(`Bounded beside it, ${label}, ${(s - t).toFixed(1)} s`)
       })
       if (made.length > 1) again++
     }

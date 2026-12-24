@@ -22,12 +22,14 @@ export const NEAR = 12
 const SETTLED = 1
 /** Seconds ahead that a goat considers what it is about to do. It sets off up to one second after deciding. */
 const FORESIGHT = 3
+/** As fast as any of them bounds, metres a second. */
+const STRIDES = 3.5
 /** The longest one trip waits for a vehicle, seconds. Another follows it while the vehicle is still there. */
 const PATIENCE = 30
 /** How much further than it must a goat walks off the line, and how much less will do once it is on its way, metres. */
 const ROOM = .25, ENOUGH = .4
-/** The most a way there or back may cost it (metres, more on a slope): further round than this is no step aside. */
-const WAY_ROUND = 45
+/** The most a way there, and a way back, may cost it (metres, more on a slope): further round than this is no step aside. */
+const WAY_OUT = 30, WAY_BACK = 150
 const LEAST = CREATURE_TRIP_LIMITS[CREATURE_ASIDE].least
 
 /** A vehicle and the way it is going. */
@@ -120,9 +122,9 @@ function nowhere(group: CreatureGroup, index: number, at: CreatureSeat): Creatur
 export function planAside(group: CreatureGroup, index: number, origin: Origin, start: number, tx: number, tz: number,
   when: { end: number } | { until: number }): CreatureVisit | undefined {
   const { seat: home, halt, pausing, prior, ways } = origin
-  const way = (a: CreatureSeat, x: number, z: number) => {
+  const way = (a: CreatureSeat, x: number, z: number, most: number) => {
     const key = `${a.x},${a.z},${x},${z}`
-    if (!ways.has(key)) ways.set(key, sideTrip(group, index, a.x, a.z, a.hx, a.hz, x, z, WAY_ROUND))
+    if (!ways.has(key)) ways.set(key, sideTrip(group, index, a.x, a.z, a.hx, a.hz, x, z, most))
     return ways.get(key)
   }
   const spec = group.members[index].spec, { scale } = spec, { walk } = spec.species
@@ -130,7 +132,7 @@ export function planAside(group: CreatureGroup, index: number, origin: Origin, s
   if (!group.aside || !(wide <= GOAT_ASIDE_WALK)) return
   // Never out of a walk, there or back.
   const pace = group.aside.pace * Math.sqrt(scale)
-  const outPath = wide < .3 ? undefined : way(home, tx, tz)
+  const outPath = wide < .3 ? undefined : way(home, tx, tz, WAY_OUT)
   if (!outPath && wide >= .3) return
   const far = outPath ? pathSeat(outPath, true, { x: 0, z: 0, hx: 1, hz: 0 }) : home
   const out = outPath ? legOn(outPath, walk, scale, pace, 0) : nowhere(group, index, home), before = pausing + span(out)
@@ -140,9 +142,9 @@ export function planAside(group: CreatureGroup, index: number, origin: Origin, s
   for (const rest of roundRests(group, index, start, 5)) {
     const latest = Math.min(rest.leave - SETTLED, GOAT_TRIP_MAX)
     const beeline = Math.sqrt((far.x - rest.seat.x) ** 2 + (far.z - rest.seat.z) ** 2) / pace
-    if (given === undefined ? latest < before + LEAST + beeline : given < rest.arrive || given > latest) continue
+    if (given === undefined ? latest < Math.max(rest.arrive, before + LEAST + beeline) : given < rest.arrive || given > latest) continue
     const there = Math.abs(far.x - rest.seat.x) + Math.abs(far.z - rest.seat.z) < 1e-6
-    const backPath = there ? undefined : way(far, rest.seat.x, rest.seat.z)
+    const backPath = there ? undefined : way(far, rest.seat.x, rest.seat.z, WAY_BACK)
     if (!there && !backPath) continue
     const back = backPath ? legOn(backPath, walk, scale, pace, 0) : nowhere(group, index, far)
     const returned = pathSeat(back.path, true, { x: 0, z: 0, hx: 1, hz: 0 })
@@ -206,7 +208,8 @@ export function heedVehicle(group: CreatureGroup, index: number, trip: CreatureV
   if (!Number.isFinite(speed + p.x + p.z + p.clear + now)) return
   const standing = !whereabouts(group, index, trip, now, at)
   const rx = at.x - p.x, rz = at.z - p.z, off = Math.sqrt(rx * rx + rz * rz)
-  if (off > Math.max(notice, NEAR)) return
+  // Near enough to answer, or for its next bounds to bring it near.
+  if (off > Math.max(notice, NEAR + FORESIGHT * (speed + STRIDES))) return
   const along = speed > .2 ? (rx * p.vx + rz * p.vz) / speed : 0
   const heed = {
     gone: now + (speed > .2 ? Math.min(PATIENCE, Math.max(0, along + NEAR) / speed) : 20),
@@ -219,12 +222,12 @@ export function heedVehicle(group: CreatureGroup, index: number, trip: CreatureV
   const clear = aside ? p.clear - ENOUGH : p.clear
   // Nor does one already walking to a spot that is clear: it is doing what it can.
   const reach = aside ? Math.abs(p.vx * (aside.far.z - p.z) - p.vz * (aside.far.x - p.x)) / speed : 0
-  const most = Math.min(16, (off + p.clear) / speed + 1), step = Math.min(.25, 1.5 / speed)
+  const most = off > notice ? FORESIGHT : Math.min(16, (off + p.clear) / speed + 1), step = Math.min(.25, 1.5 / speed)
   for (let ahead = 0; ahead <= most; ahead += step) {
     const doing = whereabouts(group, index, trip, now + ahead, at)
     if (aside && doing && (doing.leg === aside.halt?.leg || doing.leg === aside.out) && reach >= clear) continue
     const gx = at.x - p.x - p.vx * ahead, gz = at.z - p.z - p.vz * ahead, gap = gx * gx + gz * gz
-    if (gap < clear * clear && gx * p.vx + gz * p.vz > 0) return heed
+    if (off <= notice && gap < clear * clear && gx * p.vx + gz * p.vz > 0) return heed
     if (ahead <= FORESIGHT && gap < NEAR * NEAR && doing?.leg.gait.bound && !doing.leg.still) return heed
   }
 }
