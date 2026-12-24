@@ -24,10 +24,11 @@ AGENTS.md and ops/PROTOCOL.md section 4.
 | `add --here capture ...` | Keeps a capture on Nexus; otherwise the M5 may make it |
 | `list` | Every job in the order it will start, its state and its last line |
 | `wait <id>` | Returns when that job is done, with its last lines |
-| `drop <id>` | Withdraws a job that has not started |
-| `first <id>`, `next <id>` | Puts a waiting job with the release, or right behind it |
+| `drop <id> [why]` | Withdraws a job that has not started. Its result says `NEXUS DROPPED` and why |
+| `next <id>` | Puts a waiting job right behind the release's |
+| `first <id>` | Puts it with the release's. Only for a job added with `--by` a thread on the list `operator` |
 | `release <id>` | The release operator names the suite a release needs: it waits at the gate 15 minutes at most |
-| `urgent`, `accept` | The coordinator's lists of branches and issues that go first |
+| `urgent`, `accept`, `operator` | The coordinator's lists: branches that go with the release, issues that go before other work, and threads whose jobs may be marked `first` |
 | `work [--hours H] [--memory GiB]` | Runs jobs for H hours, then finishes what is running |
 | `drain` | The worker starts nothing more and ends with its last job |
 
@@ -72,7 +73,8 @@ The report never decides a promotion; somebody reads its line first. Held by `te
 
 - `release`: marked `first` or `urgent`, or a suite or rest on a `release/` branch. It goes first.
 - `next`: marked with `next`. After release work. `next by age` is any job that has waited three hours: it stands
-  with these, the oldest first, so one marked a moment ago goes behind it. What cannot wait is marked `first`.
+  with these, the oldest first, so one marked a moment ago goes behind it. What cannot wait for that is the coordinator's
+  decision: a branch on the list `urgent`, or a thread on the list `operator`, whose jobs may be marked `first`.
 - `to accept`: its issue or its own id is on the `accept` list. `to accept by age` is any job that has waited 90
   minutes.
 - `in turn`: everything else. It counts as 30 minutes younger than it is, so accepted work that arrives
@@ -280,12 +282,12 @@ Change it here, in `tools/nexus/`, never on Nexus alone. The tests run the queue
 home folder with stand-in scripts and touch nothing real. On Nexus, from a checkout of the commit:
 
     bash tools/nexus/tests/turn.sh  "$PWD/tools/nexus/nexus-queue.py"   # ends TURN TEST PASS 9/9
-    bash tools/nexus/tests/aside.sh "$PWD/tools/nexus/nexus-queue.py"   # ends ASIDE TEST PASS 7/7
+    bash tools/nexus/tests/aside.sh "$PWD/tools/nexus/nexus-queue.py"   # ends ASIDE TEST PASS 9/9
     bash tools/nexus/tests/direct.sh "$PWD/tools/nexus/nexus-queue.py"  # ends DIRECT TEST PASS 14/14
     bash tools/nexus/tests/gate.sh "$PWD/tools/nexus/nexus-queue.py"    # ends GATE TEST PASS 18/18
     bash tools/nexus/tests/fast.sh "$PWD/tools/nexus/nexus-queue.py"    # ends FAST TEST PASS 10/10
     bash tools/nexus/tests/stale.sh "$PWD/tools/nexus/nexus-queue.py"   # ends STALE TEST PASS 18/18
-    bash tools/nexus/tests/age.sh "$PWD/tools/nexus/nexus-queue.py"     # ends AGE TEST PASS 5/5
+    bash tools/nexus/tests/age.sh "$PWD/tools/nexus/nexus-queue.py"     # ends AGE TEST PASS 9/9
     bash tools/nexus/tests/away.sh "$PWD/tools/nexus/nexus-queue.py"    # ends AWAY TEST PASS 28/28
     bash tools/nexus/tests/short.sh "$PWD/tools/nexus/nexus-queue.py"   # ends SHORT TEST PASS 12/12
     bash tools/nexus/tests/fetch.sh "$PWD/tools/nexus/nexus-queue.py"   # ends FETCH TEST PASS 3/3

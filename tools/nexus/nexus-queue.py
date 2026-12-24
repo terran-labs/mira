@@ -20,12 +20,14 @@
                         it reaches the front, and its result says NEXUS SKIPPED stale and why. With the output of
                         `git ls-remote origin 'refs/heads/*'` from the host it checks against the remote itself
   wait <id>             return when that job is done, with its last lines
-  drop <id>             withdraw a job that has not started
-  first <id>            put a waiting job ahead of everything, with the release
+  drop <id> [why]       withdraw a job that has not started. Its result says NEXUS DROPPED and why
+  first <id>            the release operator only: put a waiting job ahead of everything, with the release. It must
+                        have been added with --by <a thread on the list `operator`>. Everybody else has `next`
   next <id>             put a waiting job right behind the release's
   release <id>          the release operator only: this waiting suite of a release branch is the one a release needs.
                         It waits at the gate like the rest, but 15 minutes at most, then it starts anyway
   urgent [add|remove <branch>...]  branches whose jobs go with the release, for a fault that is live
+  operator [add|remove <thread id>...]  the threads whose jobs may be marked first; the coordinator keeps the list
   accept [add|remove <issue or job id>...]   the issues, or single jobs, that go before other work
   away [add|remove <issue>...]      the issues whose captures another Mac takes first
                         The coordinator keeps these lists. Without add or remove they are only shown
@@ -191,6 +193,15 @@ def listed(name):
         return set((ROOT / name).read_text().split())
     except FileNotFoundError:
         return set()
+
+
+def waiting_job(jid):
+    """The job of this id while it waits. It may start or end at any moment, so one that is gone is said and is no traceback."""
+    try:
+        return json.loads((WAITING / f'{jid}.json').read_text())
+    except FileNotFoundError:
+        state = next((said for d, said in ((RUNNING, 'is running already'), (DONE, 'has ended already')) if (d / f'{jid}.json').exists()), None)
+        sys.exit(f'{jid} {state}, so nothing was changed' if state else f'no job {jid}')
 
 
 def in_order():
@@ -624,7 +635,7 @@ def finish(job, log, rc, note=''):
     (RESULTS / f"{job['id']}.txt").write_text('\n'.join(text.strip().splitlines()[-40:] + [f"rc={rc}"]) + '\n')
     put(DONE / f"{job['id']}.json", job)
     (RUNNING / f"{job['id']}.json").unlink(missing_ok=True)
-    print(f"[queue {time.strftime('%H:%M:%S')}] {job['id']} ended rc={rc}", flush=True, file=sys.stderr if rc == 'replaced' else sys.stdout)
+    print(f"[queue {time.strftime('%H:%M:%S')}] {job['id']} ended rc={rc}", flush=True, file=sys.stderr if rc in ('replaced', 'dropped') else sys.stdout)
 
 
 class Box:
@@ -869,7 +880,9 @@ def work(hours, memory):
             kinds, fresh = [slot_kind(j) for j in now], [slot_kind(j) for j in now if time.time() - j.get('started', 0) < 25]
             started, held = 0, False
             order, accept = in_order()
-            release = [j for j in order if rank(j, accept)[0][0] == 0]
+            by, why = holds(box)
+            # Those that could start now. One that the gate holds as well would only take the box from a measurement.
+            release = [j for j in order if rank(j, accept)[0][0] == 0 and (not why or may_pass_gate(j))]
             for jid, (job, child, log, _) in list(live.items()):
                 if job['type'] == 'cost' and release:  # a release does not wait for a measurement: it runs again later
                     os.killpg(child.pid, signal.SIGTERM)
@@ -884,7 +897,6 @@ def work(hours, memory):
                     kinds.remove('cost')
                     print(f"[queue {time.strftime('%H:%M:%S')}] {jid} was cut off for {release[0]['id']} and waits again", flush=True)
             line, cost_next = order, False
-            by, why = holds(box)
             if why:
                 if not gate or gate['by'] != by:  # once for each hold, and again when what holds it changes
                     print(f"[queue {time.strftime('%H:%M:%S')}] held: {why}, so no new job starts; {len(kinds)} running finish, {len(order)} wait", flush=True)
@@ -1010,10 +1022,18 @@ elif what == 'wait' and rest:
         time.sleep(2)
     print((RESULTS / f'{rest[0]}.txt').read_text(), end='')
 elif what == 'drop' and rest:
-    (WAITING / f'{rest[0]}.json').unlink()
+    job = waiting_job(rest[0])
+    try:  # as a replaced one goes: it leaves a result, so whoever added it can find out
+        os.rename(WAITING / f'{rest[0]}.json', RUNNING / f'{rest[0]}.json')
+    except FileNotFoundError:
+        waiting_job(rest[0])  # it has just started, and this says so and ends
+    finish(job, None, 'dropped', f"NEXUS DROPPED {rest[0]}: withdrawn before it started, {'because ' + ' '.join(rest[1:]) if rest[1:] else 'no reason given'}")
     print(f'{rest[0]} withdrawn')
 elif what in ('first', 'next') and rest:
-    job = json.loads((WAITING / f'{rest[0]}.json').read_text())
+    job = waiting_job(rest[0])
+    if what == 'first' and job.get('by') not in listed('operator'):  # on 24 December 2026 ten lanes had marked their own work so
+        sys.exit(f"`first` is for the release operator's jobs, and {rest[0]} was added {'by ' + job['by'] if job.get('by') else 'without --by'}. Nothing was changed.\n"
+                 f'To go right behind the release: python3 ~/mira-runner/nexus-queue.py next {rest[0]}\nWhat cannot wait for that is a question for the coordinator.')
     put(WAITING / f'{rest[0]}.json', {**job, what: True})
     print(f'{rest[0]} goes {what}')
 elif what == 'release' and rest:
@@ -1023,12 +1043,12 @@ elif what == 'release' and rest:
     if state != WAITING:  # on a quiet box it starts within seconds of `add`
         print(f"{rest[0]} {'is running already' if state == RUNNING else 'has ended already'}, so there is nothing to speed up. Go on with: wait {rest[0]}")
         sys.exit(0)
-    job = json.loads((WAITING / f'{rest[0]}.json').read_text())
+    job = waiting_job(rest[0])
     if not release_suite(job):
         sys.exit(f"{rest[0]} is not the suite of a release branch ({job.get('type')}, {job.get('branch') or 'no branch'}), so it waits at the gate like every other job")
     put(WAITING / f'{rest[0]}.json', {**job, 'release': True})
     print(f'{rest[0]} is a release\'s: it starts at {time.strftime("%H:%M", time.localtime(job["added"] + RELEASE_WAITS_S))} at the latest, or when no other suite runs after that')
-elif what in ('accept', 'urgent', 'away'):
+elif what in ('accept', 'urgent', 'away', 'operator'):
     if rest:  # by name, so that nobody clears the coordinator's list while adding to it
         if rest[0] not in ('add', 'remove') or len(rest) < 2:
             sys.exit(f'the coordinator keeps this list: {what} add <...>, {what} remove <...>, or {what} alone to see it')

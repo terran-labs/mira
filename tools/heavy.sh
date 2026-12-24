@@ -4,8 +4,8 @@
 # This machine is also the Host the owner talks to. A full unit suite, a build and a browser capture
 # do not run here (#1050, 24 December 2026, the owner: "This box needs to be responsive at all times."):
 # they are refused with the exact `nexus-queue.py add` line that queues them on Nexus. Work that needs
-# this machine says which it is, MIRA_HEAVY_NEEDS_MAC=pixel|shader-probe|owner-preview, and a release's
-# own deploy checks are let through. What is left runs one at a time.
+# this machine says which it is, MIRA_HEAVY_NEEDS_MAC=pixel|shader-probe|owner-preview, each good only
+# for its own kind of job, and a release's own deploy checks are let through; heavy.log names both. What is left runs one at a time.
 #
 #   tools/heavy.sh npx vitest run tests/net/wire.test.ts
 #   MIRA_HEAVY_NEEDS_MAC=shader-probe tools/heavy.sh node tools/gl-error-probe.mjs ...
@@ -22,7 +22,7 @@
 # runs (tsc, npm run typecheck, vitest with its test files named, npm run test:tools,
 # node --test, python3 *.test.py) without queuing behind the main browser/build slots
 # (MIRA_HEAVY_SLOTS, default 1). A vitest run that names no files, and npm test, are the full
-# suite: refused here, and under MIRA_HEAVY_NEEDS_MAC or a release they take the heavy slot. Set
+# suite: refused here, whatever the job names as its reason. Set
 # MIRA_HEAVY_LANE=fast or MIRA_HEAVY_LANE=heavy (or MIRA_HEAVY_FAST=1) to override. Fast
 # jobs still pause for a release waiting at its gate hold, and keep running through its quiet
 # phase (deploy, smoke test, public check), when no other heavy job starts (tools/heavy.py).
@@ -33,8 +33,8 @@
 # processor for the Vorteo server, the preview broker and the owner (three and two until #1050).
 # The trunk's short landing gate may bypass.
 # Rollout requires draining every old wrapper and queued waiter first: a wrapper that started under
-# the old file still counts three and two slots until it ends, so wait until `status` lists no job
-# and no waiter in slot 2, slot 3 or fast 2 before relying on the new count. All callers use
+# the old file still counts its old slots until it ends, and the new `status` shows neither slot 3
+# nor fast 2. So change the files when the old `status` lists no job and no waiter. All callers use
 # the absolute trunk helper, so old worktrees cannot silently revive the old semaphore.
 # Kernel locks cannot expire beneath a live job. Children inherit the lock descriptor,
 # so killing a wrapper does not release a still-running command's slot.

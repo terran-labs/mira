@@ -1,7 +1,8 @@
 #!/bin/bash
 # aside.sh <nexus-queue.py>: a cost run takes its turn only while the load is at or below the core count.
 # Above it, it stands aside and the line moves on; it is tried again when a later job ends; after its
-# limit of standing aside it ends as UNMEASURED. In a throwaway home folder with stand-in scripts.
+# limit of standing aside it ends as UNMEASURED. One that runs is cut off for a release's suite only when that suite
+# could start. In a throwaway home folder with stand-in scripts.
 NEW="$1"; H="$(mktemp -d)"; REAL_HOME="$HOME"
 export NEXUS_FAST_SLOTS=0  # the fast lane has its own test
 export HOME="$H" PATH="$H/bin:$PATH"; mkdir -p "$H/bin" "$H/mira-runner" "$H/mira-queue/waiting"
@@ -22,6 +23,15 @@ J cost-1 cost 40; J run-a run 30; J run-b run 20
 ( sleep 20; echo 99 > "$H/load"; J cost-never cost 0 ) &
 NEXUS_ASIDE_RETRY_S=3 NEXUS_ASIDE_LIMIT_S=8 Q work --hours 0.012 --memory 40 | tee "$H/work.log" | cut -c1-150
 wait
+# The load goes past the gate's limit while cost-held runs, and a release's suite arrives: the suite could not start, so
+# the measurement runs to its end. With the gate open the same suite does cut off cost-cut.
+echo 5 > "$H/load"; N=$(date +%s); J cost-held cost 1
+R() { J "$1" suite 0; sed -i.bak 's/"branch":"b"/"branch":"release\/beta-1"/' "$H/mira-queue/waiting/$1.json"; rm "$H/mira-queue/waiting/$1.json.bak"; }
+until_there() { local n=0; until [ -e "$1" ] || [ $n -gt 60 ]; do sleep 0.5; n=$((n + 1)); done; }
+( until_there "$H/mira-queue/running/cost-held.json"; echo 9999 > "$H/load"; R rel-held
+  until_there "$H/mira-queue/done/cost-held.json"; echo 5 > "$H/load"; until_there "$H/mira-queue/done/rel-held.json"
+  J cost-cut cost 0; until_there "$H/mira-queue/running/cost-cut.json"; R rel-open ) &
+Q work --hours 0.012 --memory 40 > "$H/work2.log"; wait; cut -c1-150 "$H/work2.log"
 echo "== list while it stood aside"; cat "$H/list.txt"
 echo "== the results"; tail -2 "$H/mira-queue/results/cost-1.txt" "$H/mira-queue/results/cost-never.txt"
 echo "== checks"
@@ -29,6 +39,7 @@ python3 -I - "$H/work.log" "$H/list.txt" "$H/mira-queue" <<'PY'
 import json, re, sys
 from pathlib import Path
 log = Path(sys.argv[1]).read_text()
+log2 = Path(sys.argv[1]).with_name('work2.log').read_text()
 events = re.findall(r'\] (\S+) (?:\S+ )?(started|ended|stands aside)', log)
 at = {}
 for i, e in enumerate(events):
@@ -44,6 +55,8 @@ checks = {
     'list says it stands aside': 'aside since' in Path(sys.argv[2]).read_text(),
     'a cost run that never gets a calm box ends as UNMEASURED': done.get('cost-never', {}).get('rc') == 'unmeasured' and 'UNMEASURED' in never,
     'it never started': ('cost-never', 'started') not in at,
+    "a release's suite that the gate holds cuts off no measurement": 'held: ' in log2 and 'cost-held was cut off' not in log2 and done.get('cost-held', {}).get('rc') == 0,
+    'one that can start does': 'cost-cut was cut off for rel-open' in log2 and done.get('rel-open', {}).get('rc') == 0,
 }
 for name, ok in checks.items():
     print('ok  ' if ok else 'FAIL', name)

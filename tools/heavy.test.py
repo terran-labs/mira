@@ -312,26 +312,18 @@ runpy.run_path({script!r}, run_name='__main__')
         holder.terminate()
         self.assertEqual(forced_heavy.wait(timeout=LIMIT), 0)
 
-    def test_a_full_suite_takes_a_heavy_slot(self):
-        # #832: a bare `npx vitest run` took a fast slot, so two full suites ran at once. A full suite is
-        # refused on this machine since #1050; one that names why it needs the machine still takes the heavy slot.
-        env = {**self.env, 'MIRA_HEAVY_SLOTS': '1', 'MIRA_HEAVY_NEEDS_MAC': 'shader-probe'}
+    def test_a_full_suite_is_refused_whatever_reason_it_names(self):
+        # #832: a bare `npx vitest run` took a fast slot, so two full suites ran at once. None runs here since #1050,
+        # and no name in MIRA_HEAVY_NEEDS_MAC is one for a suite.
         bin_dir = self.root / 'bin'; bin_dir.mkdir()
         for tool in ('vitest', 'npx', 'npm'):
-            (bin_dir / tool).write_text('#!/bin/sh\nexit 0\n'); (bin_dir / tool).chmod(0o755)
-        env['PATH'] = f'{bin_dir}:{os.environ["PATH"]}'
-        holder = self.heavy('sleep', LONG, env=env)
-        self.until_taken('slot-1')
-        suites = [(command, self.heavy(*command.split(), env=env)) for command in (
-            'npx vitest run', 'vitest run --maxWorkers=2', 'npx vitest run --reporter verbose',
-            'env CI=1 npx vitest run tests/', 'npm test')]
-        self.until('each suite queued or run', lambda: len(list(self.slots.glob('waiting-*'))) + sum(job.poll() is not None for _, job in suites) >= len(suites))
-        time.sleep(1.2)
-        for command, job in suites:
-            self.assertIsNone(job.poll(), f'{command} did not wait for a heavy slot')
-        holder.terminate()
-        for command, job in suites:
-            self.assertEqual(job.wait(timeout=LIMIT), 0, command)
+            (bin_dir / tool).write_text('#!/bin/sh\necho ran\n'); (bin_dir / tool).chmod(0o755)
+        for command, name in (('npx vitest run', 'pixel'), ('vitest run --maxWorkers=2', 'shader-probe'), ('npx vitest run --reporter verbose', 'owner-preview'),
+                              ('env CI=1 npx vitest run tests/', 'pixel'), ('npm test', 'shader-probe')):
+            env = {**self.env, 'MIRA_HEAVY_NEEDS_MAC': name, 'PATH': f'{bin_dir}:{os.environ["PATH"]}'}
+            out = subprocess.run(['sh', str(SCRIPT), *command.split()], env=env, capture_output=True, text=True, timeout=LIMIT)
+            self.assertEqual((out.returncode, out.stdout), (2, ''), command)
+            self.assertIn(f'MIRA_HEAVY_NEEDS_MAC={name} does not cover a full unit suite', out.stderr, command)
 
     def test_what_nexus_runs_is_refused_here_with_the_line_to_queue_it(self):
         # #1050: suites, builds and captures on the Host made the owner's answers take 10 to 30 seconds.
@@ -367,7 +359,14 @@ runpy.run_path({script!r}, run_name='__main__')
         # Work that needs this machine names itself, and a release's own checks are let through.
         self.assertEqual(run(['node', str(capture)], MIRA_HEAVY_NEEDS_MAC='shader-probe').returncode, 0)
         self.assertIn('MIRA_HEAVY_NEEDS_MAC=shader-probe', (self.slots / 'heavy.log').read_text())
-        self.assertEqual(run(['node', str(capture)], MIRA_HEAVY_RELEASE='1').returncode, 0)
+        self.assertEqual(run(['node', str(capture)], MIRA_HEAVY_RELEASE='1', PASEO_AGENT_ID='agent-7').returncode, 0)
+        self.assertRegex((self.slots / 'heavy.log').read_text(), r"runs a browser capture here as a release's, by agent agent-7: node .*shots.mjs")
+        # A name is good for its own kind of job only: a full suite once ran here as `pixel`.
+        for name, command, code in (('pixel', ['npx', 'vitest', 'run'], 2), ('pixel', ['npm', 'run', 'build'], 0), ('pixel', ['sh', '-c', 'npm run build && npx vitest run'], 2),
+                                    ('shader-probe', ['npm', 'run', 'build'], 2), ('owner-preview', ['node', str(capture)], 2)):
+            out = run(command, MIRA_HEAVY_NEEDS_MAC=name)
+            self.assertEqual(out.returncode, code, f'{name} {command}: {out.stderr}')
+            self.assertEqual(f'MIRA_HEAVY_NEEDS_MAC={name} does not cover' in out.stderr, code == 2, out.stderr)
         unnamed = run(['node', str(capture)], MIRA_HEAVY_NEEDS_MAC='1')
         self.assertEqual(unnamed.returncode, 2)
         self.assertIn("MIRA_HEAVY_NEEDS_MAC='1' is not one of them", unnamed.stderr)
@@ -416,6 +415,49 @@ runpy.run_path({script!r}, run_name='__main__')
             out = run(command)
             self.assertEqual(out.returncode, 0, f'{command}: {out.stderr}')
 
+    def test_a_capture_is_found_one_step_away_and_behind_a_cd(self):
+        # The bug: lobby-captures.mjs, cinema-batch.mjs and week.mjs only start or import the script that opens the
+        # browser, and `bash -c 'cd <worktree> && node shots.mjs'` was looked up in the wrong folder, so all of them ran
+        # on the Host (#1050).
+        bin_dir = self.root / 'bin'; bin_dir.mkdir()
+        for tool in ('vitest', 'npx', 'npm', 'node'):
+            (bin_dir / tool).write_text('#!/bin/sh\necho ran-$0\n'); (bin_dir / tool).chmod(0o755)
+        tree = self.root / 'tree'; tools = tree / 'tools'; (tools / 'lib').mkdir(parents=True); (tree / 'tests').mkdir()
+        subprocess.run('git init -q . && git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m x', shell=True, cwd=tree, check=True)
+        head = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=tree, capture_output=True, text=True).stdout.strip()
+        (tree / 'package.json').write_text(json.dumps({'scripts': {'build': 'vite build'}}))
+        for name, text in {
+                'tools/shots.mjs': "import { chromium } from 'playwright-core'\n",
+                'tools/starts.mjs': "spawn(process.execPath, [join(here, 'shots.mjs'), ...args])\n",
+                'tools/starts-from-root.mjs': "for (const script of ['tools/shots.mjs']) spawn(process.execPath, [script])\n",
+                'tools/imports.mjs': "import { still } from './lib/still.mjs'\n", 'tools/lib/still.mjs': "const { chromium } = await import('playwright-core')\n",
+                'tools/runs.mjs': 'spawn(process.execPath, process.argv.slice(2))\n',
+                'tools/names.mjs': "// the pictures come from 'shots.mjs'\n * see 'shots.mjs'\nconsole.log('reads a list')\n",
+                'tools/shots.test.mjs': "import { plan } from './shots.mjs'\n",
+                'tools/phone.mjs': "import './shots.mjs'\nexecFileSync('adb', ['devices'])\n"}.items():
+            (tree / name).write_text(text)
+        env = {**self.env, 'PATH': f'{bin_dir}:{os.environ["PATH"]}'}
+        def run(command, cwd=tree):
+            return subprocess.run(['sh', str(SCRIPT), *command], cwd=cwd, env=env, capture_output=True, text=True, timeout=LIMIT)
+        for command in (['node', 'tools/starts.mjs'], ['node', 'tools/starts-from-root.mjs'], ['node', 'tools/imports.mjs'], ['node', 'tools/runs.mjs', 'tools/shots.mjs']):
+            out = run(command)
+            self.assertEqual((out.returncode, 'a browser capture' in out.stderr), (2, True), f'{command}: {out.stdout}{out.stderr}')
+        for text, line in ((f'cd {tree} && node tools/shots.mjs --out x', f"add capture {head} <name> -- 'node tools/shots.mjs --out x'"), (f'cd "{tree}/tools"; node starts.mjs', 'add capture '),
+                           (f'cd {tree} && npm run build', f'add run {head} build-'), (f'cd {tree} && npx vitest run', f'add suite {head}')):
+            out = run(['bash', '-c', text], cwd=self.root)
+            self.assertEqual(out.returncode, 2, f'{text}: {out.stdout}{out.stderr}')
+            self.assertIn(line, out.stderr, 'the line names the commit of the folder it runs in')
+        for command in (['node', 'tools/names.mjs'], ['node', 'tools/shots.test.mjs'], ['node', 'tools/runs.mjs', 'tools/shots.test.mjs'], ['node', 'tools/phone.mjs'],
+                        ['bash', '-c', f'cd {tree} && npx vitest run tests/a.test.ts']):
+            out = run(command)
+            self.assertEqual(out.returncode, 0, f'{command}: {out.stderr}')
+        # A filter that every test file's path holds, and a pattern the shell filled in with all of them, name nothing.
+        for n in range(101):
+            (tree / f'tests/t{n}.test.ts').write_text('')
+        for command in (['npx', 'vitest', 'run', 'test'], ['npx', 'vitest', 'run', '.test.ts'], ['sh', '-c', 'exec sh "$0" npx vitest run tests/*.test.ts', str(SCRIPT)]):
+            self.assertIn('a full unit suite', run(command).stderr, command)
+        self.assertEqual(run(['npx', 'vitest', 'run', 'tests/t1.test.ts', 'tests/net']).returncode, 0)
+
     def test_a_check_on_another_node_is_refused_with_the_way_to_get_the_right_one(self):
         # The bug: a login shell found Node 26 and a plain one 24, so two builders could see two results (#1050).
         home = self.root / 'home'; bins = {}
@@ -451,6 +493,11 @@ runpy.run_path({script!r}, run_name='__main__')
         self.assertIsNone(other.poll(), 'not even when the release has ended')
         preview.terminate()
         self.assertEqual(other.wait(timeout=LIMIT), 0)
+        # With both free it takes its own, so that one other job may still share the machine with it.
+        release = self.heavy('sleep', LONG, env={**env, 'MIRA_HEAVY_RELEASE': '1'})
+        self.until_taken('slot-2')
+        self.assertFalse((self.slots / 'slot-1.owner').exists())
+        release.terminate(); release.wait(timeout=LIMIT)
 
     def test_a_rollback_by_hand_works_as_the_release_guide_says_and_waits_for_nothing(self):
         # Its smoke test opens a browser, so heavy.sh refused it as a capture (#1050). Production is broken then: the
@@ -469,7 +516,7 @@ runpy.run_path({script!r}, run_name='__main__')
         subprocess.run(['sh', str(SCRIPT), 'hold', 'gate', str(holder.pid)], env=env, check=True, timeout=LIMIT)
         run = lambda command: subprocess.run(['sh', '-c', command], cwd=self.root, env=env, capture_output=True, text=True, timeout=LIMIT)
         for line in lines:
-            for command in (line, f'sh {SCRIPT} {line}', f'sh {SCRIPT} env A=1 sh {line}'):
+            for command in (line, f'sh {SCRIPT} {line}', f'sh {SCRIPT} env A=1 sh {line}', f'sh {SCRIPT} sh -e {line}', f"sh {SCRIPT} bash -o pipefail -c 'cd . && {line}'"):
                 out = run(command)
                 self.assertEqual((out.returncode, out.stdout), (0, f'rollback.sh ran with {line.partition(" ")[2]}\n'), f'{command}: {out.stderr}')
         holder.terminate(); preview.terminate(); holder.wait(timeout=LIMIT); preview.wait(timeout=LIMIT)

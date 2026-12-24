@@ -250,7 +250,10 @@ class Job:
 
     def stop(self):
         """Ask it to end, by its own process group, and after 40 seconds make it."""
-        self.own()
+        try:
+            self.own()
+        except (OSError, ValueError, subprocess.SubprocessError) as e:  # `ps` failed: its own group is ours all the same
+            say(f'{self.id}: its processes could not be listed before it was stopped: {e!r}')
         for sign, patience in ((signal.SIGTERM, 40), (signal.SIGKILL, 10)):
             if self.over():
                 break

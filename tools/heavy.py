@@ -1,6 +1,7 @@
 """Unix job slots. Roll out only after all previous shell wrappers have drained."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); import legacy_env  # noqa: E401,E702,F401  legacy environment names, see docs/NAMES.md
 import fcntl
+import glob
 import json
 import re
 import os
@@ -341,19 +342,24 @@ VITEST_SWITCHES = {'--', '--run', '--silent', '--coverage', '--globals', '--dom'
                    '--hideSkippedTests', '--expandSnapshotDiff', '-w', '--watch', '-u', '--update'}
 
 
+MOST_NAMED = 100  # test files one run may name; a pattern the shell filled in can name all of them
+
+
 def vitest_lane(args):
     """'fast' only when the run names its tests: with no file filter, or the whole tests folder,
-    `vitest run` is the full suite, and two of those once shared the machine (#832)."""
+    `vitest run` is the full suite, and two of those once shared the machine (#832). A filter matches any
+    part of a path, so one that every test file's path holds, such as `test` or `.test.ts`, names nothing."""
     named = []
     i = 1 if args[:1] and args[0] in ('run', 'watch', 'dev', 'related', 'bench', 'list') else 0
     while i < len(args):
         tok = args[i]
         if not tok.startswith('-'):
-            named.append(os.path.basename(os.path.normpath(tok)))
+            named += [os.path.basename(os.path.normpath(n)) for n in (glob.glob(tok) if '*' in tok else [tok])]
         elif '=' not in tok and tok not in VITEST_SWITCHES and not tok.startswith('--no-'):
             i += 1
         i += 1
-    return 'fast' if named and not {'.', 'tests'} & set(named) else 'heavy'
+    everything = len(named) > MOST_NAMED or any(n in 'tests' or n in '.test.ts' for n in named)
+    return 'fast' if named and not everything else 'heavy'
 
 
 def classify_lane(argv):
@@ -431,29 +437,42 @@ def classify_lane(argv):
     return 'heavy'
 
 
-# Work that does need this machine names itself in MIRA_HEAVY_NEEDS_MAC and is not refused below.
+# Work that does need this machine names itself in MIRA_HEAVY_NEEDS_MAC and is not refused below: what the name
+# stands for, and the kinds of job it lets through. A suite needs this machine for none of them.
 NEEDS_MAC = {
-    'pixel': "serving a build to the USB-connected Pixel",
-    'shader-probe': "a production shader probe that needs this machine's GPU",
-    'owner-preview': "a preview server the owner asked for",
+    'pixel': ("serving a build to the USB-connected Pixel", ('build', 'capture')),
+    'shader-probe': ("a production shader probe that needs this machine's GPU", ('capture',)),
+    'owner-preview': ("a preview server the owner asked for", ('build',)),
 }
 BROWSER_WORDS = ('playwright', 'puppeteer')
+SCRIPT_NAME = re.compile(r"""['"`]([\w@./-]+\.[cm]?[jt]s)['"`]""")
 
 
-def _script_opens_a_browser(args):
-    """True when the first script file among the arguments drives a browser on this machine: it imports
-    Playwright or Puppeteer. Read from the file itself, so a new capture tool is caught without a list to
-    keep. A script that talks to a phone over USB (it calls adb) drives the phone's browser, which only
-    this machine can reach, so it is not one."""
-    for tok in args:
-        if tok.startswith('-') or not tok.endswith(('.mjs', '.js', '.cjs', '.ts', '.mts')):
-            continue
-        try:
-            text = Path(tok).read_text(errors='replace')[:400_000]
-        except OSError:
-            return False
-        return any(word in text for word in BROWSER_WORDS) and not re.search(r'\badb\b', text)
-    return False
+def _drives_a_browser(file, at, deeper=True):
+    """True when this script drives a browser on this machine: it imports Playwright or Puppeteer, or a script it
+    imports or starts by name does. Read from the files themselves, so a new capture tool is caught without a list
+    to keep; one step further than the script itself, because tools/lobby-captures.mjs, cinema-batch.mjs and
+    cinema-edit/bin/week.mjs only start or import the one that opens it (#1050). A script that talks to a phone over
+    USB (it calls adb) drives the phone's browser, which only this machine can reach, so it is not one."""
+    try:
+        text = file.read_text(errors='replace')[:400_000]
+    except OSError:
+        return False
+    if re.search(r'\badb\b', text):
+        return False
+    if any(word in text for word in BROWSER_WORDS):
+        return True
+    if not deeper or '.test.' in file.name:  # a test names the tool it tests and starts none
+        return False
+    code = '\n'.join(line for line in text.split('\n') if not re.match(r'\s*(//|/?\*)', line))
+    beside = (next((base / name for base in (file.parent, at) if (base / name).is_file()), None) for name in SCRIPT_NAME.findall(code))
+    return any(_drives_a_browser(other, at, False) for other in beside if other)
+
+
+def _script_opens_a_browser(args, at):
+    """True when a script among the arguments does: the one that runs, or one it is given to run."""
+    scripts = [a for a in args if not a.startswith('-') and re.search(r'\.[cm]?[jt]s$', a)]
+    return any(_drives_a_browser(at / a, at) for n, a in enumerate(scripts) if n == 0 or '.test.' not in a)
 
 
 SHELLS = ('sh', 'bash', 'zsh', 'dash', 'ksh')
@@ -509,10 +528,11 @@ def shell_commands(text):
                     break
 
 
-def _npm_script(name, more, rest):
-    """The shell text npm runs for `npm run <name>`, from the package.json npm would use, or None without one."""
+def _npm_script(name, more, rest, at):
+    """The shell text npm runs for `npm run <name>` in the folder `at`, from the package.json npm would use, or None without one."""
     where = next((b for a, b in zip(rest, rest[1:]) if a in ('--prefix', '-C')), None) or next((a[9:] for a in rest if a.startswith('--prefix=')), '.')
-    for folder in (Path(where).resolve(), *Path(where).resolve().parents):
+    where = (at / where).resolve()
+    for folder in (where, *where.parents):
         try:
             scripts = json.loads((folder / 'package.json').read_text()).get('scripts', {})
         except (OSError, ValueError):
@@ -527,120 +547,151 @@ LIVE_CHECKS = ('rollback.sh', 'domain.sh')
 
 
 def is_rollback(argv):
-    """Putting an earlier release back by hand (tools/rollback.sh), whatever stands before it."""
+    """Putting an earlier release back by hand (tools/rollback.sh), whatever stands before it, `bash -c` too."""
     args = unwrap(argv)
-    while args and os.path.basename(args[0]) in SHELLS and len(args) > 1 and not args[1].startswith('-'):
-        args = args[1:]
+    while args and os.path.basename(args[0]) in SHELLS and len(args) > 1:
+        if re.fullmatch(r'-[A-Za-z]*c[A-Za-z]*', args[1]):
+            text = next((a for a in args[2:] if not a.startswith('-')), '')
+            return any(is_rollback(command) for command in shell_commands(text))
+        if args[1].startswith(('-', '+')):
+            args = [args[0], *args[3 if args[1].endswith(('o', 'O')) else 2:]]
+        else:
+            args = args[1:]
     return bool(args) and os.path.basename(args[0]) == 'rollback.sh'
 
 
-def nexus_job(argv, seen=None, depth=0):
-    """What in this command must run on Nexus: (kind, the command that is one), or None. The kinds are 'suite' (a
-    Vitest run that names no tests), 'build', 'cave' (the cave driving sweep) and 'capture' (it opens a browser). It
-    looks through env, timeout and nice, into npm scripts, `bash -c` and shell scripts, and at tools started by
-    their own file."""
+def nexus_jobs(argv, at=Path('.'), seen=None, depth=0):
+    """What in this command must run on Nexus, each as (kind, the command that is one, the folder it runs in). The
+    kinds are 'suite' (a Vitest run that names no tests), 'build', 'cave' (the cave driving sweep) and 'capture' (it
+    opens a browser). It looks through env, timeout and nice, into npm scripts, `bash -c` and shell scripts, and at
+    tools started by their own file, and it follows a `cd` to a folder that is written out."""
     seen = set() if seen is None else seen
     args = unwrap(argv)
     if not args or depth > 8:
-        return None
+        return
     cmd, rest = os.path.basename(args[0]), args[1:]
 
     def shell(text, given=(), folder=None):
+        here = at
+
         def named(word):
             # "$HERE/shots.mjs" and "$(dirname "$0")/shots.mjs": the file beside this script, or below where we are.
             inside = re.match(r'(?:\$\{?\w+\}?|\$\(dirname \$0\))/(.+)', word)
-            return next((str(base / inside[1]) for base in (folder, Path('.')) if (base / inside[1]).is_file()), word) if inside and folder else word
+            return next((str(base / inside[1]) for base in (folder, here) if (base / inside[1]).is_file()), word) if inside and folder else word
 
         for command in shell_commands(text):
             words = [named(w) for word in command for w in (given if word in ('$@', '$*', '${@}') else [word])]
-            found = nexus_job(words, seen, depth + 1)
-            if found:
-                return found
-        return None
+            if words and words[0] in ('cd', 'pushd') and len(words) > 1:
+                own = folder and re.fullmatch(r'\$\(dirname "?\$0"?\)', words[-1])
+                there = folder if own else here / os.path.expanduser(words[-1])
+                here = there if there.is_dir() else here
+                continue
+            yield from nexus_jobs(words, here, seen, depth + 1)
 
     def script(path, given=()):
         try:
-            file = Path(path).resolve(strict=True)
+            file = (at / path).resolve(strict=True)
             if file in seen or file.stat().st_size > 400_000 or file.name in LIVE_CHECKS:
-                return None
+                return
             seen.add(file)
             text = file.read_text()
         except (OSError, ValueError, RuntimeError):
-            return None  # not a file we can read as text
+            return  # not a file we can read as text
         first = text.split('\n', 1)[0]
         if first.startswith('#!') and not re.search(r'\b(ba|z|da|k)?sh\b', first):
-            return nexus_job(['node', str(path), *given], seen, depth + 1) if 'node' in first or 'tsx' in first else None
-        return shell(text, given, file.parent)
+            if 'node' in first or 'tsx' in first:
+                yield from nexus_jobs(['node', str(path), *given], at, seen, depth + 1)
+            return
+        yield from shell(text, given, file.parent)
 
     if cmd in ('heavy.sh', 'heavy.py'):
-        return None  # it asks this same question about its own command
+        return  # it asks this same question about its own command
     if cmd == 'eval':
-        return shell(' '.join(rest))
+        yield from shell(' '.join(rest))
+        return
     if cmd in SHELLS:
         i = 0
         while i < len(rest):
             if re.fullmatch(r'-[A-Za-z]*c[A-Za-z]*', rest[i]):
                 i = next((n for n in range(i + 1, len(rest)) if not rest[n].startswith('-')), len(rest))
-                return shell(rest[i], rest[i + 2:]) if i < len(rest) else None
+                if i < len(rest):
+                    yield from shell(rest[i], rest[i + 2:])
+                return
             if re.fullmatch(r'[-+][A-Za-z]*[oO]', rest[i]) or rest[i] in ('--rcfile', '--init-file'):
                 i += 1
             elif not rest[i].startswith(('-', '+')):
-                return script(rest[i], rest[i + 1:])
+                yield from script(rest[i], rest[i + 1:])
+                return
             i += 1
-        return None
+        return
     if cmd in ('source', '.'):
-        return script(rest[0], rest[1:]) if rest else None
+        if rest:
+            yield from script(rest[0], rest[1:])
+        return
     if cmd in ('npx', 'pnpx'):
         call = next((b for a, b in zip(rest, rest[1:]) if a in ('-c', '--call')), None)
         if call:
-            return shell(call)
+            yield from shell(call)
+            return
         i = _next_arg(rest, 0, ('-p', '--package', *NPM_FLAGS))
-        return nexus_job([re.sub(r'(?<=.)@.*', '', rest[i]), *rest[i + 1:]], seen, depth + 1) if i >= 0 else None
+        if i >= 0:
+            yield from nexus_jobs([re.sub(r'(?<=.)@.*', '', rest[i]), *rest[i + 1:]], at, seen, depth + 1)
+        return
     if cmd == 'npm':
         i = _next_arg(rest, 0, NPM_FLAGS)
         if i < 0:
-            return None
+            return
         if rest[i] in ('exec', 'x'):
-            return nexus_job(['npx', *rest[i + 1:]], seen, depth + 1)
+            yield from nexus_jobs(['npx', *rest[i + 1:]], at, seen, depth + 1)
+            return
         if rest[i] in ('test', 't', 'tst'):
             name, more = 'test', rest[i + 1:]
         elif rest[i] in ('run', 'run-script'):
             j = _next_arg(rest, i + 1, NPM_FLAGS)
             if j < 0:
-                return None
+                return
             name, more = rest[j], rest[j + 1:]
         else:
-            return None
-        text = _npm_script(name, more, rest)
-        if text is None:  # no package.json to read: what these two names mean in this project
-            return {'test': ('suite', args), 'build': ('build', args)}.get(name)
-        return shell(text)
+            return
+        text = _npm_script(name, more, rest, at)
+        if text is not None:
+            yield from shell(text)
+        elif name in ('test', 'build'):  # no package.json to read: what these two names mean in this project
+            yield {'test': 'suite', 'build': 'build'}[name], args, at
+        return
     if cmd == 'vitest':
-        return ('suite', args) if vitest_lane(rest) == 'heavy' and rest[:1] != ['bench'] else None
+        if vitest_lane(rest) == 'heavy' and rest[:1] != ['bench']:
+            yield 'suite', args, at
+        return
     if cmd == 'vite':
-        return ('build', args) if rest[:1] == ['build'] else None
+        if rest[:1] == ['build']:
+            yield 'build', args, at
+        return
     if cmd == 'playwright':
-        return 'capture', args
+        yield 'capture', args, at
+        return
     if cmd in ('node', 'tsx'):
         if any(os.path.basename(a) == 'cave-drive-report.ts' for a in rest):
-            return 'cave', args  # minutes of physics on every core: Nexus makes the report, a promotion reads it
+            yield 'cave', args, at  # minutes of physics on every core: Nexus makes the report, a promotion reads it
+            return
         if '--test' in rest:
-            return None
+            return
         i = _next_arg(rest, 0, ('-r', '--require', '--import', '--loader', '-C', '--conditions', '--env-file', '-e', '--eval', '-p', '--print'))
         tool = next((name for pattern, name in TOOL_FILES if i >= 0 and re.fullmatch(pattern, rest[i] if '/' in pattern else os.path.basename(rest[i]))), None)
         if tool:
-            return nexus_job([tool, *rest[i + 1:]], seen, depth + 1)
-        return ('capture', args) if _script_opens_a_browser(rest) else None
+            yield from nexus_jobs([tool, *rest[i + 1:]], at, seen, depth + 1)
+        elif _script_opens_a_browser(rest, at):
+            yield 'capture', args, at
+        return
     if cmd.startswith('$'):  # "$NODE" and the like: what stands behind it decides
-        return nexus_job(rest, seen, depth + 1) or nexus_job(['node', *rest], seen, depth + 1)
-    if '/' in args[0] or cmd.endswith('.sh'):
-        return script(args[0], rest)
-    return None
+        yield from list(nexus_jobs(rest, at, seen, depth + 1)) or nexus_jobs(['node', *rest], at, seen, depth + 1)
+    elif '/' in args[0] or cmd.endswith('.sh'):
+        yield from script(args[0], rest)
 
 
-def nexus_line(kind, argv):
-    """The exact line that queues this job on Nexus instead."""
-    head = subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip() or '<commit>'
+def nexus_line(kind, argv, at):
+    """The exact line that queues this job on Nexus instead, on the commit of the folder it runs in."""
+    head = subprocess.run(['git', '-C', str(at), 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip() or '<commit>'
     queue = 'python3 ~/mira-runner/nexus-queue.py add'
     if kind == 'suite':
         return f'{queue} suite {head}'
@@ -651,29 +702,44 @@ def nexus_line(kind, argv):
     return f'{queue} capture {head} <name> -- {shlex.quote(shlex.join(argv))}'
 
 
+def note(line):
+    with log.open('a') as out:
+        out.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} pid {os.getpid()} {line}\n")
+
+
 def refuse_what_nexus_runs(argv):
     """Exit 2 with the Nexus line for a suite, a build or a browser capture, unless the caller is a release
-    (its deploy checks need this machine) or names why the job needs this machine."""
+    (its deploy checks need this machine) or names why the job needs this machine. Either way heavy.log says so."""
+    what = {'suite': 'a full unit suite', 'build': 'a build', 'cave': 'the cave driving sweep', 'capture': 'a browser capture'}
     if os.environ.get('MIRA_HEAVY_RELEASE'):
-        return
-    kind, command = nexus_job(argv) or (None, None)
-    if kind is None:
+        try:  # only so that one marked by hand leaves a trace: nothing here may stop a release
+            kinds = list(dict.fromkeys(what[kind] for kind, _, _ in nexus_jobs(argv)))
+            if kinds:
+                note(f"runs {', '.join(kinds)} here as a release's, by agent {os.environ.get('PASEO_AGENT_ID') or 'unknown'}: {' '.join(argv)[:200]}")
+        except Exception:
+            pass
         return
     why = os.environ.get('MIRA_HEAVY_NEEDS_MAC', '').strip()
-    if why in NEEDS_MAC:
-        with log.open('a') as out:
-            out.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} pid {os.getpid()} runs a {kind} here, MIRA_HEAVY_NEEDS_MAC={why}: {' '.join(argv)[:200]}\n")
-        return
-    what = {'suite': 'a full unit suite', 'build': 'a build', 'cave': 'the cave driving sweep', 'capture': 'a browser capture'}[kind]
-    if command != unwrap(argv):
-        what += f' (it runs `{shlex.join(command)[:200]}`)'
-    names = ', '.join(f'{name} ({text})' for name, text in NEEDS_MAC.items())
-    print(f"heavy: refused: {what} does not run on this machine. It is the Host the owner talks to and must stay "
-             f"responsive (#1050).\nQueue it on Nexus, after shipping the commit there (tools/nexus/nexus-ship.sh):\n  {nexus_line(kind, argv)}\n"
-             f"  python3 ~/mira-runner/nexus-queue.py wait <the id it prints>\n"
-             f"If it truly needs this machine, say which of these it is with MIRA_HEAVY_NEEDS_MAC=<name>: {names}."
-             + (f"\n(MIRA_HEAVY_NEEDS_MAC={why!r} is not one of them.)" if why else ''), file=sys.stderr)
-    sys.exit(2)
+    covered = NEEDS_MAC.get(why, ('', ()))[1]
+    let = []
+    for kind, command, at in nexus_jobs(argv):
+        if kind in covered:
+            let.append(kind)
+            continue
+        said = what[kind]
+        if command != unwrap(argv):
+            said += f' (it runs `{shlex.join(command)[:200]}`)'
+        names = ', '.join(f'{name} ({text}: {" or ".join(what[k] for k in kinds)})' for name, (text, kinds) in NEEDS_MAC.items())
+        # A command that changes folder first names a folder of this machine, which Nexus does not have.
+        line = nexus_line(kind, argv if at.resolve() == Path.cwd() else command, at)
+        print(f"heavy: refused: {said} does not run on this machine. It is the Host the owner talks to and must stay "
+              f"responsive (#1050).\nQueue it on Nexus, after shipping the commit there (tools/nexus/nexus-ship.sh):\n  {line}\n"
+              f"  python3 ~/mira-runner/nexus-queue.py wait <the id it prints>\n"
+              f"If it truly needs this machine, say which of these it is with MIRA_HEAVY_NEEDS_MAC=<name>: {names}."
+              + ('' if not why else f"\n(MIRA_HEAVY_NEEDS_MAC={why} does not cover {what[kind]}.)" if why in NEEDS_MAC else f"\n(MIRA_HEAVY_NEEDS_MAC={why!r} is not one of them.)"), file=sys.stderr)
+        sys.exit(2)
+    if let:
+        note(f"runs {', '.join(dict.fromkeys(what[k] for k in let))} here, MIRA_HEAVY_NEEDS_MAC={why}: {' '.join(argv)[:200]}")
 
 
 # The Node that checks use, as on Nexus and in GitHub's own checks. Shells differ: on 24 December 2026 a plain zsh here
@@ -968,7 +1034,7 @@ import atexit  # noqa: E402
 atexit.register(done_waiting)
 
 while True:
-    usable = range(1, lane_slots + 1 + (RELEASE and lane == 'heavy'))  # the last is the release's own
+    usable = [*([RELEASE_SLOT] if RELEASE and lane == 'heavy' else []), *range(1, lane_slots + 1)]  # its own first
     phase = hold_phase()
     if phase is not None:
         shared = lane_held_slots[phase]
