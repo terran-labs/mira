@@ -2,13 +2,14 @@
  * Earshot (#856): the room forwards a Nearby speaker only to listeners within their voice range.
  * Bugs these would catch: a speaker in range not being heard, a player on Everyone not reaching a
  * distant listener, a missing position silencing someone, a speaker flapping at the edge, a
- * malformed range changing what a listener receives, and a distant speaker still being relayed
- * (the cost this change exists to remove). Distances come from the shared constants, not numbers.
+ * malformed range changing what a listener receives, a distant speaker still being relayed
+ * (the cost this change exists to remove), and a client making the room renegotiate a
+ * listener's browser every second by reporting positions or ranges either side of the edge. Distances come from the shared constants, not numbers.
  */
 import { describe, expect, it } from 'vitest'
 import { Room, type Peer } from '../../server/room'
 import { PROTOCOL_VERSION, encodeState, type ServerMessage } from '../../shared/protocol'
-import { VOICE_EARSHOT_ADD_M, VOICE_EARSHOT_DROP_M, VOICE_EARSHOT_SWEEP_MS } from '../../shared/voice'
+import { VOICE_EARSHOT_ADD_M, VOICE_EARSHOT_DROP_M, VOICE_EARSHOT_DWELL_MS, VOICE_EARSHOT_SWEEP_MS } from '../../shared/voice'
 import { voiceRange } from '../../shared/params'
 import type { VoiceProvider } from '../../server/voiceProvider'
 import { emptyInputLike } from './helpers'
@@ -90,7 +91,9 @@ function fixture() {
     now += VOICE_EARSHOT_SWEEP_MS + 1
     room.receive(peer, encodeState({ id: 0, t: now / 1000, p: [x, 0, 0], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0], input: emptyInputLike() }))
   }
-  return { sfu, send, settle, join, speak, place }
+  /** Let time pass with nobody moving. */
+  const pass = (ms: number) => { now += ms }
+  return { sfu, send, settle, join, speak, place, pass }
 }
 
 /** The narrowest range a listener can choose, and distances either side of its two edges. */
@@ -133,9 +136,53 @@ describe('voice earshot', () => {
     // The listener who kept the widest range still hears the far speaker.
     expect(a.hears).toEqual([b.id])
 
+    f.pass(VOICE_EARSHOT_DWELL_MS)
     f.place(b, INSIDE)
     await f.settle([a, b])
     expect(b.hears).toEqual([a.id])
+  })
+
+  it('a speaker reporting positions either side of the edge every sweep cannot make the room renegotiate a listener each time', async () => {
+    const f = fixture()
+    const [a, b] = [f.join(), f.join()]
+    await f.speak(a); await f.speak(b)
+    f.send(b, { type: 'voice-range', m: RANGE })
+    f.place(b, 0); f.place(a, INSIDE)
+    await f.settle([a, b])
+    expect(b.hears).toEqual([a.id])
+    const calls = () => f.sfu.closed.filter(c => c.session === 'session2').length + f.sfu.subscribed.filter(s => s.session === 'session2').length
+    const before = calls()
+    // Each place() is one sweep apart. An unlimited room would spend one relay call per sweep.
+    const sweeps = 40
+    for (let i = 0; i < sweeps; i++) { f.place(a, i % 2 ? INSIDE : BEYOND); await f.settle([a, b]) }
+    const elapsed = sweeps * (VOICE_EARSHOT_SWEEP_MS + 1)
+    // At most one drop and one add per dwell, plus the pair in flight at the start.
+    expect(calls() - before).toBeLessThanOrEqual(2 * Math.ceil(elapsed / VOICE_EARSHOT_DWELL_MS) + 2)
+    // And the honest case still works: once the speaker stays near, the listener hears them again.
+    f.pass(VOICE_EARSHOT_DWELL_MS); f.place(a, INSIDE)
+    await f.settle([a, b])
+    expect(b.hears).toEqual([a.id])
+  })
+
+  it('a listener flipping its own range cannot do it either, and a repeated range costs no budget', async () => {
+    const f = fixture()
+    const [a, b] = [f.join(), f.join()]
+    await f.speak(a); await f.speak(b)
+    f.place(b, 0); f.place(a, BEYOND)
+    await f.settle([a, b])
+    expect(b.hears).toEqual([a.id]) // the widest range until b says otherwise
+    const calls = () => f.sfu.closed.filter(c => c.session === 'session2').length + f.sfu.subscribed.filter(s => s.session === 'session2').length
+    const before = calls()
+    const MAX = voiceRange.def.max ?? 1600
+    for (let i = 0; i < 12; i++) { f.send(b, { type: 'voice-range', m: i % 2 ? MAX : RANGE }); f.place(a, BEYOND); await f.settle([a, b]) }
+    expect(calls() - before).toBeLessThanOrEqual(2 * Math.ceil(12 * (VOICE_EARSHOT_SWEEP_MS + 1) / VOICE_EARSHOT_DWELL_MS) + 2)
+    // Far more repeats of one value than the voice budget holds, then a real change: it still lands.
+    f.pass(VOICE_EARSHOT_DWELL_MS); f.send(b, { type: 'voice-range', m: MAX }); f.place(a, BEYOND)
+    await f.settle([a, b])
+    for (let i = 0; i < 200; i++) f.send(b, { type: 'voice-range', m: MAX })
+    f.send(b, { type: 'voice-range', m: RANGE }); f.place(a, BEYOND)
+    await f.settle([a, b])
+    expect(b.hears).toEqual([])
   })
 
   it('does not flap at the edge: between the two thresholds a subscription stays as it was', async () => {
