@@ -85,17 +85,28 @@ export interface WorldMeta {
   levels: string
 }
 
+/** What one read of the store found: the small record with the ground and far chunks it describes. */
+export interface KeptWorld {
+  meta?: WorldMeta
+  /** The ground, its `rtin` null. */
+  built?: BuiltWorld
+  /** The far chunks, when they were asked for. */
+  rtin?: RtinBuild
+}
+
 /**
  * Where the records are kept. IndexedDB in the game; a map in the tests.
- * `meta` is the small record, `built` the ground and `chunks` its far chunks; they are written
- * and cleared together.
+ * The small record, the ground and its far chunks are written and cleared together.
  */
 export interface WorldBackend {
+  /** The small record alone: cheap, and all a miss ever reads. */
   meta(): Promise<WorldMeta | undefined>
-  /** The kept ground, its `rtin` null. Costly (megabytes): call it only after `meta` has matched. */
-  built(): Promise<BuiltWorld | undefined>
-  /** The kept far chunks. Costly too: only for a request that asked for the kept levels. */
-  chunks(): Promise<RtinBuild | undefined>
+  /**
+   * The small record, the ground and (when `withChunks`) the far chunks, as they stood at one
+   * moment: a write between them must be impossible, or one world's ground could come back
+   * with another's far chunks. Costly (megabytes): call it only after `meta` has matched.
+   */
+  kept(withChunks: boolean): Promise<KeptWorld>
   /** Must copy the world before it returns: the caller transfers its buffers away next. */
   put(meta: WorldMeta, built: BuiltWorld): Promise<void>
   clear(): Promise<void>
@@ -115,6 +126,13 @@ export function worldIdentity(seed: number, settings: unknown): string { return 
 const levelsIdentity = (levels: readonly number[] | undefined) => JSON.stringify(levels ?? [])
 
 /**
+ * Whether a small record describes this world. A request for the ground only is served by any
+ * copy of the world; one that asks for far chunks needs the copy's chunks to be at those levels.
+ */
+const describes = (meta: WorldMeta, gen: string, world: string, levels: readonly number[] | undefined) =>
+  meta.gen === gen && meta.world === world && (!levels?.length || meta.levels === levelsIdentity(levels))
+
+/**
  * Whether the kept world is this world made by this generation code, from the small record
  * alone: the world itself is not read. A copy from other generation code is deleted here.
  * No small record is a miss, which is also how a copy kept in the first shape of this store
@@ -126,25 +144,24 @@ export async function keptWorldMatches(backend: WorldBackend, gen: string, world
     const meta = await backend.meta()
     if (!meta) return false
     if (meta.gen !== gen) { await backend.clear(); return false }
-    if (meta.world !== world) return false
-    // A request for the ground only is served by any copy of this world; one that asks for far
-    // chunks needs the copy's chunks to be at those levels.
-    return !levels?.length || meta.levels === levelsIdentity(levels)
+    return describes(meta, gen, world, levels)
   } catch {
     return false
   }
 }
 
 /**
- * The kept world: its ground, and its far chunks only when `levels` asks for any. Only after
- * `keptWorldMatches` for the same `levels`. Never rejects.
+ * The kept world: its ground, and its far chunks only when `levels` asks for any. Run after
+ * `keptWorldMatches`, but it does not trust that answer: another request may have built and
+ * kept a different world since. The small record is read again together with the ground and
+ * the chunks, and all three are refused unless it still describes this world. Never rejects.
  */
-export async function readKeptWorld(backend: WorldBackend, levels: readonly number[] | undefined): Promise<BuiltWorld | null> {
+export async function readKeptWorld(backend: WorldBackend, gen: string, world: string, levels: readonly number[] | undefined): Promise<BuiltWorld | null> {
   try {
-    const built = await backend.built()
-    if (!built?.data?.heights) return null
-    if (!levels?.length) return { ...built, rtin: null }
-    const rtin = await backend.chunks()
+    const wantChunks = !!levels?.length
+    const { meta, built, rtin } = await backend.kept(wantChunks)
+    if (!meta || !describes(meta, gen, world, levels) || !built?.data?.heights) return null
+    if (!wantChunks) return { ...built, rtin: null }
     return rtin ? { ...built, rtin } : null
   } catch {
     return null
@@ -156,7 +173,7 @@ export async function readKeptWorld(backend: WorldBackend, levels: readonly numb
  * order. The worker runs them itself so that it can report between them. Never rejects.
  */
 export async function restoreWorld(backend: WorldBackend, gen: string, world: string, levels: readonly number[] | undefined): Promise<BuiltWorld | null> {
-  return (await keptWorldMatches(backend, gen, world, levels)) ? readKeptWorld(backend, levels) : null
+  return (await keptWorldMatches(backend, gen, world, levels)) ? readKeptWorld(backend, gen, world, levels) : null
 }
 
 /** Keep this world in place of whichever was kept before. Never rejects; resolves once written. */
@@ -177,11 +194,13 @@ export async function rememberBuiltWorld(backend: WorldBackend, gen: string, wor
  * Not yet measured on a phone. What a measurement must give, on the reference phone at its
  * sustained clocks, for a kept world with far chunks: the time to open the database and read the
  * small record, the time to read the ground, and the time to read the far chunks. Set this
- * comfortably above their sum. If the
- * sum is close to what a build costs there, the feature does not pay on that device. Keep it
+ * comfortably above their sum. If the sum is close to what a build costs there, the feature does not pay on that device. Keep it
  * well under the page's silence allowance (WORKER_TIMEOUT_MS in terrainWorkerClient.ts); the
  * worker reports at the start, between the two steps and at the end, so each step is measured
  * against that allowance on its own.
+ *
+ * It is also how long the database may take to open before it is taken as unavailable
+ * (indexedDbBackend), so a slow first open on a phone is the third thing to measure.
  */
 export const RESTORE_WAIT_MS = 1500
 
@@ -201,51 +220,83 @@ function openDb(idb: IDBFactory): Promise<IDBDatabase> {
   })
 }
 
-/** The IndexedDB backend, or null where there is no IndexedDB. */
-export function indexedDbBackend(idb: IDBFactory | undefined = (globalThis as { indexedDB?: IDBFactory }).indexedDB): WorldBackend | null {
+/**
+ * The IndexedDB backend, or null where there is no IndexedDB.
+ * `openWaitMs`: how long the database may take to open before it is taken as unavailable.
+ *
+ * A database that cannot be opened (private browsing, blocked storage) must cost one lookup, not
+ * every lookup. An open that fails is never tried again by this worker. One that has not
+ * answered in `openWaitMs` is taken as unavailable from then on, and is not asked a second time;
+ * should it answer after all, the database is used from that moment. While it is unavailable
+ * every lookup is a miss at once and every write is skipped.
+ */
+export function indexedDbBackend(idb: IDBFactory | undefined = (globalThis as { indexedDB?: IDBFactory }).indexedDB, openWaitMs = RESTORE_WAIT_MS): WorldBackend | null {
   if (!idb) return null
   // The open database. A lookup opens it; a write needs it already open, because the write has
   // to copy the world before this function returns and opening is not immediate. Every write
-  // follows a lookup for the same request, so it is, unless opening itself outlasted
-  // RESTORE_WAIT_MS: that world is then not kept, and the next request finds the database open.
+  // follows a lookup for the same request, so it is, unless opening itself outlasted the wait:
+  // that world is then not kept.
   let handle: IDBDatabase | null = null
+  let opening: Promise<void> | null = null
+  let unavailable = false
   const opened = async (): Promise<void> => {
     if (handle) return
-    const db = await openDb(idb)
-    // The page deleting the database (the setting turned off) must not wait on this worker.
-    db.onversionchange = () => { db.close(); if (handle === db) handle = null }
-    handle = db
+    if (unavailable) throw new Error('unavailable')
+    if (!opening) {
+      const slow = setTimeout(() => { if (!handle) unavailable = true }, openWaitMs)
+      opening = openDb(idb).then(db => {
+        clearTimeout(slow)
+        // The page deleting the database (the setting turned off) must not wait on this worker.
+        db.onversionchange = () => { db.close(); if (handle === db) handle = null }
+        handle = db
+        opening = null
+        unavailable = false
+      }, () => {
+        clearTimeout(slow)
+        // Left as the settled open, so nothing here ever opens again.
+        unavailable = true
+      })
+    }
+    await opening
+    if (!handle) throw new Error('unavailable')
   }
-  const run = <T>(mode: IDBTransactionMode, act: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> => {
+  /** One transaction; resolves with what `act` returns once its requests are done. */
+  const run = <T>(mode: IDBTransactionMode, act: (store: IDBObjectStore) => () => T): Promise<T> => {
     if (!handle) return Promise.reject(new Error('not open'))
     const open = handle
     return new Promise<T>((resolve, reject) => {
       // Relaxed: a copy lost to a crash is only a rebuild.
       const tx = open.transaction(STORE, mode, { durability: 'relaxed' })
-      // IndexedDB copies the value inside this call, before it returns.
-      const request = act(tx.objectStore(STORE))
-      if (mode === 'readonly') request.onsuccess = () => resolve(request.result)
-      else tx.oncomplete = () => resolve(request.result)
-      tx.onerror = () => reject(tx.error ?? request.error)
+      // IndexedDB copies a written value inside this call, before it returns.
+      const result = act(tx.objectStore(STORE))
+      tx.oncomplete = () => resolve(result())
+      tx.onerror = () => reject(tx.error)
       tx.onabort = () => reject(tx.error ?? new Error('aborted'))
     })
   }
+  /** Anything that is not a whole small record is no record. */
+  const metaOf = (record: Partial<WorldMeta> | undefined): WorldMeta | undefined =>
+    record && typeof record.gen === 'string' && typeof record.world === 'string' && typeof record.levels === 'string'
+      ? { gen: record.gen, world: record.world, levels: record.levels } : undefined
   return {
     meta: async () => {
       await opened()
-      const record = await run<Partial<WorldMeta> | undefined>('readonly', store => store.get(META_KEY))
-      // Anything that is not a whole small record is no record.
-      if (!record || typeof record.gen !== 'string' || typeof record.world !== 'string' || typeof record.levels !== 'string') return undefined
-      return { gen: record.gen, world: record.world, levels: record.levels }
+      return run('readonly', store => { const meta = store.get(META_KEY); return () => metaOf(meta.result) })
     },
-    built: async () => {
+    // One read-only transaction for all three: no write can land between them.
+    kept: async withChunks => {
       await opened()
-      const built = (await run<{ built?: BuiltWorld } | undefined>('readonly', store => store.get(BUILT_KEY)))?.built
-      return built ? { ...built, rtin: null } : undefined
-    },
-    chunks: async () => {
-      await opened()
-      return (await run<{ rtin?: RtinBuild } | undefined>('readonly', store => store.get(CHUNKS_KEY)))?.rtin
+      return run('readonly', store => {
+        const meta = store.get(META_KEY), ground = store.get(BUILT_KEY), chunks = withChunks ? store.get(CHUNKS_KEY) : null
+        return (): KeptWorld => {
+          const built = (ground.result as { built?: BuiltWorld } | undefined)?.built
+          return {
+            meta: metaOf(meta.result),
+            built: built ? { ...built, rtin: null } : undefined,
+            rtin: (chunks?.result as { rtin?: RtinBuild } | undefined)?.rtin,
+          }
+        }
+      })
     },
     // All records in one transaction, so the small record never describes another world. The
     // small record is removed first: were the write cut short, no small record is a miss.
@@ -253,9 +304,10 @@ export function indexedDbBackend(idb: IDBFactory | undefined = (globalThis as { 
       store.delete(META_KEY)
       store.put({ id: BUILT_KEY, built: { ...built, rtin: null } })
       if (built.rtin) store.put({ id: CHUNKS_KEY, rtin: built.rtin }); else store.delete(CHUNKS_KEY)
-      return store.put({ id: META_KEY, ...meta })
-    }).then(() => undefined),
-    clear: () => run('readwrite', store => store.clear()),
+      store.put({ id: META_KEY, ...meta })
+      return () => undefined
+    }),
+    clear: () => run('readwrite', store => { store.clear(); return () => undefined }),
   }
 }
 
