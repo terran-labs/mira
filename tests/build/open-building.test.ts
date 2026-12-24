@@ -10,7 +10,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Room } from '../../server/room'
-import { BUILD_LIMITS, BUILD_REACH, buildEveryone, buildGuestShare, guestLimit, type WirePiece } from '../../shared/buildState'
+import { BUILD_HALVES, BUILD_LIMITS, BUILD_REACH, BUILD_SENDS_PER_10S, buildEveryone, buildGuestShare, guestLimit, type WirePiece } from '../../shared/buildState'
 import { encodeState, tileSize } from '../../shared/protocol'
 import { params } from '../../shared/params'
 import { gatesOf } from '../../src/build/course'
@@ -192,6 +192,46 @@ describe('what a guest may not do', () => {
     dig(hill(600)); add(sam, pad(300)); settle(host, sam)
     expect(host.copy.land(KEY)!.length).toBe(1)
     expect(xs(host)).toEqual([0, 300])
+  })
+
+  it('shut friends out by coming back as somebody new until the list of builders is full', () => {
+    const host = join('Host'), one = (g: number) => String(g).padStart(32, '0')
+    open(host)
+    add(host, pad(0)); settle(host)
+    for (let g = 1; g <= 70; g++) {
+      const made = join(`New ${g}`, true, '', undefined, one(g))
+      clock += 1000
+      say(made, { type: 'build-edit', h: 'c', w: KEY, q: 1, add: [{ t: 0, x: g * 9 - 400, z: 0, r: 5, d: 1, s: g }], drop: [] })
+      room.disconnect(made.peer)
+    }
+    const pike = join('Pike', true, '', undefined, one(900))
+    add(pike, pad(100)); settle(pike, host)
+    expect(pike.peer.of('build-no')).toEqual([])
+    expect(xs(host)).toEqual([0, 100])
+    // Still nobody's but theirs and the builder's to take away, and theirs again when they return.
+    remove(pike, pike.copy.pieces(KEY)!.find(p => p.x === 100)!); settle(pike, host)
+    expect(xs(host)).toEqual([0])
+  })
+
+  it('make the room repeat itself: a refused whole build is answered with the real one only so often', () => {
+    const host = join('Host'), sam = join('Sam')
+    add(host, pad(0)); settle(host, sam)
+    const before = sam.peer.of('build').length
+    for (let i = 0; i < 400; i++) { clock += 25; say(sam, { type: 'build', h: 'p', w: KEY, q: i + 1, i: 0, n: 1, d: [] }) }
+    // Ten seconds of it. Each answer is every half once.
+    expect(sam.peer.of('build').length - before).toBeLessThanOrEqual(BUILD_SENDS_PER_10S * BUILD_HALVES.length)
+    expect(sam.peer.of('build').length).toBeGreaterThan(before)
+  })
+
+  it('send everybody an edit that changes nothing', () => {
+    const host = join('Host'), sam = join('Sam')
+    open(host)
+    add(host, pad(0)); settle(host, sam)
+    const heard = host.peer.of('build-edit').length
+    say(sam, { type: 'build-edit', h: 'p', w: KEY, q: 1, add: [], drop: [999] })
+    expect(host.peer.of('build-edit').length).toBe(heard)
+    // Its sender is answered, so nothing of theirs waits for ever.
+    expect(sam.peer.of('build-edit').at(-1)?.q).toBe(1)
   })
 
   it('empty the world by naming another, while whoever started it may take the room there', () => {

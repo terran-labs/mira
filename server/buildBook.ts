@@ -16,6 +16,12 @@ import {
 export interface BuildAuthor { key: string; name: string }
 /** Whoever started the world, always the first author. */
 export const BUILDER_KEY = 'builder'
+/**
+ * The table's last place, which everybody shares who comes once every other is taken by somebody with
+ * work here. Without it a few dozen throwaway visitors with one flower each would shut every friend out.
+ */
+const CROWD = MAX_BUILD_AUTHORS - 1
+const CROWD_KEY = 'crowd'
 /** Numbers set aside in storage at a time, so a room that wakes never gives one out again. */
 const RESERVE = 256
 
@@ -82,7 +88,7 @@ export class BuildBook {
     const add = rawAdd.map(item => cleanBuildItem(half, item))
     if (add.includes(undefined) || !rawDrop.every(n => Number.isInteger(n) && n > 0)) return 'size'
     const rows = this.rows[half]
-    const known = by.builder ? 0 : this.authors.findIndex(a => a.key === by.key)
+    const known = by.builder ? 0 : this.placeOf(by.key)
     // A number already gone is what its sender wanted. Somebody else's item is not theirs to take.
     const wanted = new Set(rawDrop as number[])
     const drop = rows.filter(r => wanted.has(r.n))
@@ -96,7 +102,6 @@ export class BuildBook {
       }
     }
     const a = by.builder ? 0 : add.length ? this.place(by) : known
-    if (a < 0 && add.length) return 'budget'
     if (add.length || drop.length) this.rev[half]++
     if (drop.length) this.rows[half] = rows.filter(r => !wanted.has(r.n))
     const n = this.next
@@ -110,15 +115,22 @@ export class BuildBook {
     return { n, a, d: half === 'p' ? { ...(d as WirePiece), id: n } : d }
   }
 
-  /** The author's place in the table, made if they have none; -1 when it is full of people with work here. */
+  /** Whose work this key's is: their own place in the table, else the shared one if there is one, or -1. */
+  placeOf(key: string): number {
+    const at = this.authors.findIndex(a => a.key === key)
+    return at < 0 && this.authors.length > CROWD ? CROWD : at
+  }
+
+  /** The author's place in the table, made if they have none: the shared one when it is full of people with work here. */
   private place(who: BuildAuthor): number {
     const at = this.authors.findIndex((a, i) => i > 0 && a.key === who.key && (who.key !== '' || a.name === who.name))
     if (at > 0) { this.authors[at].name = who.name; return at }
-    if (this.authors.length < MAX_BUILD_AUTHORS) return this.authors.push({ key: who.key, name: who.name }) - 1
+    if (this.authors.length < CROWD) return this.authors.push({ key: who.key, name: who.name }) - 1
     const used = new Set(BUILD_HALVES.flatMap(h => this.rows[h].map(r => r.a)))
-    const free = this.authors.findIndex((_, i) => i > 0 && !used.has(i))
+    const free = this.authors.findIndex((_, i) => i > 0 && i < CROWD && !used.has(i))
     if (free > 0) this.authors[free] = { key: who.key, name: who.name }
-    return free
+    else this.authors[CROWD] = { key: CROWD_KEY, name: 'More friends' }
+    return free > 0 ? free : CROWD
   }
 
   /** 'budget' when the world, the guests between them or this guest alone would hold too much of anything. */
