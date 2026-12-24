@@ -1,5 +1,6 @@
 # Shared by nexus-suite.sh and nexus-capture.sh. Everything lives in our own home folder.
 NODE_HOME="$HOME/toolchains/node-v24.18.0-darwin-arm64"
+[ -d "$NODE_HOME" ] || NODE_HOME="$HOME/.nvm/versions/node/v24.18.0"  # another Mac that lends a hand (nexus-away.py)
 RUNNER="$HOME/mira-runner"
 unset MIRA_HEAVY_ROOT MIRA_HEAVY_SLOTS MIRA_HEAVY_LANE MIRA_HEAVY_TIMEOUT_S NEXUS_INNER NEXUS_NESTED
 export PATH="$NODE_HOME/bin:$HOME/toolchains/ffmpeg/bin:/usr/bin:/bin:/usr/sbin:/sbin" NO_COLOR=1

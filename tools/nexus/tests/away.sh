@@ -35,9 +35,10 @@ HOME="$N" python3 -I "$NEW" work --hours 0.05 --memory 40 > "$N/work.log" 2>&1 &
 HOME="$M" python3 -I "$HERE/nexus-away.py" m5 --hours 1 > "$M/away.log" 2>&1 & AWAY=$!
 sleep 4; Q list > "$N/list-busy.txt"; touch "$M/mira-lent/timing"; echo 95 > "$B/idle"; sleep 3; ls "$N/mira-queue/running" > "$N/running-busy.txt"
 echo 20 > "$B/idle"; rm "$M/mira-lent/timing"; Q away add 900 > /dev/null; sleep 1.5
-echo 45 > "$B/idle"; until_ '[ "$(has running "$A")" = 1 ]'; sleep 2.5; Q list > "$N/list-one.txt"; wc -l < "$M/started" > "$N/started-one.txt"
-# The cores here clear while 900-two waits for the other Mac: the worker starts the rest and leaves that one.
-echo 90 > "$B/cores"; until_ '[ "$(ls "$N/mira-queue/done" | wc -l)" -ge 6 ]'; echo 85 > "$B/idle"
+echo 45 > "$B/idle"; until_ '[ "$(has running "$A")" = 1 ]'; sleep 1.5; Q list > "$N/list-one.txt"; wc -l < "$M/started" > "$N/started-one.txt"
+# The other Mac gets busy and the cores here clear: the worker starts the rest and leaves 900-two for the other Mac.
+echo 20 > "$B/idle"; echo 90 > "$B/cores"; until_ '[ "$(has done "$O")" = 1 ]'; sleep 3; has waiting "$A2" > "$N/left.txt"
+echo 45 > "$B/idle"; until_ '[ "$(has done "$A2")" = 1 ]'; echo 85 > "$B/idle"
 T1=$(Q add capture "$C" 906-a -- 4 | tail -1); echo 5 > "$B/cores"; until_ 'grep -q "906-a started" "$M/away.log"'; T2=$(Q add capture "$C" 906-b -- 4 | tail -1)
 until_ 'grep -q "906-b started" "$M/away.log"'; ls "$N/mira-queue/running" > "$N/running-two.txt"; until_ '[ "$(has done "$T2")" = 1 ]'
 # The other Mac dies in the middle of a job.
@@ -55,11 +56,11 @@ name = {j['name']: j for j in done.values()}
 away, work = read(m / 'away.log'), read(n / 'work.log')
 checks = {
     'nothing goes while the other Mac is busy or measures time, and list says why': read(n / 'running-busy.txt').strip() == '' and 'M5: 0 running, 20 percent idle, the next one starts at 40' in read(n / 'list-busy.txt'),
-    'an issue on the away list goes first, though another waits longer': name['905-other']['added'] < done[a]['added'] and away.index('900-one started') < (away + '905-other started').index('905-other started'),
+    'an issue on the away list goes first, though another waits longer': name['905-other']['added'] < done[a]['added'] and '900-one started' in away and '905-other' not in away,
     'one capture at a time from 40 percent idle': read(n / 'started-one.txt').strip() == '1' and re.search(rf'running  {re.escape(a)} .*on the M5', read(n / 'list-one.txt')) is not None,
     'a second one beside it from 60 percent': t1 in read(n / 'running-two.txt') and t2 in read(n / 'running-two.txt'),
     'a job for here, one that measures, one that reads this folder and a run stay here': all('host' not in name[k] and name[k]['rc'] == 0 for k in ('901-stays', '902-cost', '903-far', '904-run')),
-    'it stays with one issue: its captures wait for it while the rest start here': done[a].get('host') == done[a2].get('host') == 'm5' and '900-two started, pid' not in work and '905-other' in work,
+    'it stays with one issue: its captures wait for it while the rest start here': done[a].get('host') == done[a2].get('host') == 'm5' and read(n / 'left.txt').strip() == '1' and 'host' not in done[other] and '905-other started' in work,
     'the lent job had its commit and its file': 'has the commit' in read(n / f'mira-queue/results/{a}.log') and read(n / 'mira-out/900-one/copy.txt').strip() == 'console.log("look 900")',
     'its result is where any other would be, pictures included': done[a]['rc'] == 0 and 'NEXUS CAPTURE DONE' in read(n / 'told.txt') and 'out/900-one.png' in read(n / 'tgz.txt'),
     'and says where it was made': 'made on the M5 and not on Nexus' in read(n / 'told.txt') and f'out={n}/mira-out/900-one' in read(n / 'told.txt'),
