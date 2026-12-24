@@ -35,7 +35,7 @@ export function fireSites(now: HeightSampler, water: WaterIn, banks: BankSources
     const reach = margin + rootRadius(p.kind, p.scale)
     return !bankAt(banks, p.x, p.z, reach, hit) && !(flows && bankAt(flows, p.x, p.z, reach, hit))
   })
-  return standing(now, water, clear, (p) => {
+  return standing(now, 'fire', water, clear, (p) => {
     const radius = rootRadius(p.kind, p.scale)
     return { radius: margin + radius, up: isTall(p.kind) ? 0.85 : 0.93, dry: 1.3, road: ROAD_FLAT_HALF + radius + Math.max(3, now.data.cell * 0.75) }
   })

@@ -230,14 +230,14 @@ export function buildGrottoLayout(
 
 /** The grottos as shaped ground now carries them: each mushroom rides up, sinks or goes on its own. */
 export function standingGrottos(now: HeightSampler, water: WaterIn, laid: GrottoSite[]): GrottoSite[] {
-  if (!now.data.made) return laid
-  return laid.flatMap(site => {
+  const out = laid.flatMap((site, i) => {
     const girth = GROTTO_SPECIES[site.species].girth
-    const plants = standing(now, water, site.plants, p => ({
+    const plants = standing(now, `grotto ${i}`, water, site.plants, p => ({
       radius: SceneryCatalog.mushroom.radius * p.scale * girth, up: 0.9, dry: 1.2, road: ROAD_FLAT_HALF + SceneryCatalog.mushroom.radius * p.scale * girth, trees: SceneryCatalog.mushroom.clearance,
     }))
     return plants.length ? [{ ...site, plants }] : []
   })
+  return now.data.made ? out : laid
 }
 
 /**

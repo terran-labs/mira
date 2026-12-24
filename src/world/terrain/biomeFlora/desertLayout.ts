@@ -76,8 +76,8 @@ export function buildDesertFloraLayout(
 ): DesertFloraLayout {
   const made = data.made ?? data
   const laid = laidOnce(now, 'desert', () => layDesertFlora(made, madeGround(now), water && ((x, z) => water(x, z, made)), wet && ((x, z) => wet(x, z, made))))
-  if (made === data) return laid
-  return { ...laid, sites: standing(now, water ?? (() => 0), [...laid.sites], () => ({ radius: 2.2, up: 0.78, dry: 1.1, road: ROAD_CLEAR })) }
+  const sites = standing(now, 'desert', water ?? (() => 0), laid.sites as DesertFloraSite[], () => ({ radius: 2.2, up: 0.78, dry: 1.1, road: ROAD_CLEAR }))
+  return sites === laid.sites ? laid : { ...laid, sites }
 }
 
 /**

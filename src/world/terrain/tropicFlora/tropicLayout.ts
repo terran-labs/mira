@@ -4,7 +4,7 @@ import { nearCavern } from '../caves/cavernLayout'
 import { nearEnclosurePlan } from '../caves/enclosurePlan'
 import { SPAWN_BLEND_RADIUS, type TerrainData } from '../generate'
 import { lavaSurfaceAt } from '../lava'
-import { laidOnce, standing, type WaterIn } from '../madeGround'
+import { keepPlants, laidOnce, plantBuiltOver, standing } from '../madeGround'
 import { fbm, hash2, rng, subSeed } from '../noise'
 import { distanceToPolyline } from '../raster'
 import { ROAD_FLAT_HALF } from '../roadConstants'
@@ -64,12 +64,13 @@ export const MAX_TROPIC_LAGOON = 420
 export function buildTropicFloraLayout(data: TerrainData, sea = 0, seaKind = 1, seaFrozen = false): TropicFloraLayout {
   const now = new HeightSampler(data), made = data.made ?? data
   const laid = laidOnce(now, `tropic ${sea} ${seaKind} ${seaFrozen}`, () => layTropicFlora(made, sea, seaKind, seaFrozen))
+  const canopy = standing(now, 'tropic canopy', (x, z, world) => lavaSurfaceAt(world.lava, x, z, sea), laid.canopy, () => ({ radius: 2.4, up: 0.8, dry: 0.95, road: TROPIC_ROAD_CLEAR }))
+  keepPlants(data, 'tropic lagoon', laid.lagoon, p => p.radius)
   if (made === data) return laid
-  const water: WaterIn = (x, z, world) => lavaSurfaceAt(world.lava, x, z, sea)
   return {
     ...laid,
-    canopy: standing(now, water, laid.canopy, () => ({ radius: 2.4, up: 0.8, dry: 0.95, road: TROPIC_ROAD_CLEAR })),
-    lagoon: laid.lagoon.filter(p => hasLagoonDepth(now, sea, p.x, p.z, p.radius) && !(water(p.x, p.z, data) > sea) && sampleGrid(data, data.roadDist, p.x, p.z) >= TROPIC_ROAD_CLEAR + p.radius),
+    canopy,
+    lagoon: laid.lagoon.filter(p => !plantBuiltOver(data, p.x, p.z, p.radius) && hasLagoonDepth(now, sea, p.x, p.z, p.radius) && !(lavaSurfaceAt(data.lava, p.x, p.z, sea) > sea) && sampleGrid(data, data.roadDist, p.x, p.z) >= TROPIC_ROAD_CLEAR + p.radius),
   }
 }
 

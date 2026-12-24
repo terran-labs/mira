@@ -21,7 +21,7 @@ type WaterLevel = (x: number, z: number) => number
 export function bloomSites(now: HeightSampler, water: WaterIn, grottos: readonly Site[]) {
   const made = madeGround(now)
   const laid = laidOnce(now, `blooms ${grottos.map(g => `${g.x},${g.z}`).join()}`, () => layBlooms(made, (x, z) => water(x, z, made.data), grottos))
-  return standing(now, water, laid, () => ({ radius: 3, up: .98, dry: -.7, road: ROAD_FLAT_HALF + 6, trees: 3 }))
+  return standing(now, 'blooms', water, laid, () => ({ radius: 3, up: .98, dry: -.7, road: ROAD_FLAT_HALF + 6, trees: 3 }))
 }
 
 /** Visual vegetation only. Reservations are local to this planting and never enter physics. */

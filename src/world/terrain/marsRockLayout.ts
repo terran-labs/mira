@@ -72,7 +72,7 @@ function gridIndex(data: TerrainData, x: number, z: number): number {
 
 /** A Mars world's loose rocks, on its ground as it now is (madeGround.ts). */
 export function plantMarsRocks(data: TerrainData, now: HeightSampler): MarsRock[] {
-  return settled(now, laidOnce(now, 'mars rocks', () => layMarsRocks(data.made ?? data, madeGround(now))), MARS_ROCK_ROAD_CLEAR)
+  return settled(now, 'mars rocks', laidOnce(now, 'mars rocks', () => layMarsRocks(data.made ?? data, madeGround(now))), MARS_ROCK_ROAD_CLEAR)
 }
 
 /**

@@ -100,7 +100,7 @@ function buildTreeGrid(trees: Float32Array, size: number) {
  */
 /** An Alpine world's outcrops, on its ground as it now is (madeGround.ts). */
 export function plantAlpineOutcroppings(data: TerrainData, now: HeightSampler): TerrainOutcropping[] {
-  return settled(now, laidOnce(now, 'outcrops', () => layAlpineOutcroppings(data.made ?? data, madeGround(now))), ROAD_FLAT_HALF + 6, skirtLeft)
+  return settled(now, 'outcrops', laidOnce(now, 'outcrops', () => layAlpineOutcroppings(data.made ?? data, madeGround(now))), ROAD_FLAT_HALF + 6, skirtLeft)
 }
 function layAlpineOutcroppings(data: TerrainData, sampler: HeightSampler): TerrainOutcropping[] {
   if (!hasGlacialLandform(data)) return []

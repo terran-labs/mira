@@ -47,7 +47,7 @@ export function isGlacialWorld(data: Pick<TerrainData, 'settings'>): boolean {
  */
 export function planGlacialFlora(now: HeightSampler): PlacedGlacialPlant[] {
   const laid = laidOnce(now, 'ice', () => layGlacialFlora(madeGround(now)))
-  return standing(now, (x, z, world) => lavaSurfaceAt(world.lava, x, z, SEA_LEVEL), laid,
+  return standing(now, 'ice', (x, z, world) => lavaSurfaceAt(world.lava, x, z, SEA_LEVEL), laid,
     p => ({ radius: GLACIAL_RIVER_MARGIN, up: p.kind === 'bristlecone' ? 0.72 : p.kind === 'chimes' ? 0.82 : 0.78, dry: 0.6, road: GLACIAL_ROAD_CLEAR }))
 }
 

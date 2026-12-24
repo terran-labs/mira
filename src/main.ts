@@ -45,6 +45,7 @@ import { pondRefusal, setSculptSource } from './world/terrain/sculpt'
 import { roomBuild } from './build/roomBuild'
 import { Vector3 } from 'three/webgpu'
 import { scatterKindsFor, setScatterKeepOutSource, setScatterSource, treeInsideKeepOut } from './world/terrain/scatter'
+import { makesRoom } from './world/terrain/madeGround'
 import { hasGroundFlora } from './world/terrain/flora'
 import { currentTerrainSettings } from './world/terrain/settings'
 import { keepOutFor, scatterInPlay } from './build/scatterStore'
@@ -1207,7 +1208,7 @@ async function main(): Promise<void> {
     scatterKinds: () => scatterKindsFor((terrain as { data?: { trees: Float32Array } }).data ?? { trees: new Float32Array(0) }, hasGroundFlora(currentTerrainSettings().look)),
     solo: () => roomHumans() === 0,
     // Both read the world as it stands (scatter.ts, sculpt.ts); no answer before there is one.
-    treeIn: footprint => { const data = (terrain as { data?: TerrainData }).data; return !!data && treeInsideKeepOut(data, footprint) },
+    standsIn: footprint => { const data = (terrain as { data?: TerrainData }).data; return !!data && (treeInsideKeepOut(data, footprint) || makesRoom(data, footprint)) },
     pondRefusal: (x, z, r) => { const data = (terrain as { data?: TerrainData }).data; return data ? pondRefusal(data, x, z, r) : null },
     room: roomBuild,
     vehicle: () => { const p = slot.current.object.position; return { x: p.x, y: p.y, z: p.z } },

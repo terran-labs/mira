@@ -42,7 +42,7 @@ import { emitFaunaFlash } from '../water/AbyssalFauna'
 import type { TerrainData } from './generate'
 import { fbm, hash2, smoothstep as smoothstepNum, subSeed } from './noise'
 import { HeightSampler } from './sampler'
-import { laidOnce, madeGround } from './madeGround'
+import { keepPlants, laidOnce, madeGround, plantBuiltOver } from './madeGround'
 import type { TerrainMaterial } from './material'
 import { BED_NORMAL, BED_ROUGHNESS, bedShareNode, blendU, syncVegBlend } from './vegBlend'
 import { seaFrozen } from './seaIce'
@@ -362,6 +362,11 @@ function lanternPalette(look: number, t: number, huePick: number): {
 /** The tallest kelp that keeps its crown under the swell's troughs in water this deep, m. */
 const kelpRoom = (depth: number): number => Math.min((depth - (1.35 + 0.55 * smoothstepNum(4.0, 6.5, depth))) / KELP_CROWN_TOP, depth - 1.35)
 
+/** The ground each kind of thing on the bed takes, m. */
+const BED_ROOM: { [K in Exclude<keyof SeabedLifeLayout, 'fish'>]: (thing: SeabedLifeLayout[K][number]) => number } = {
+  cobbles: c => c.scaleXZ, grass: g => g.scale, kelp: k => k.girth * SceneryCatalog.kelp.radius, seaweed: w => w.scaleXZ, lanterns: l => l.scaleXZ, vents: () => 4,
+}
+
 /** The list a bed's things were laid in, and what became of each on ground somebody has shaped: null where it is gone. */
 const laidAs = new WeakMap<readonly unknown[], { laid: readonly { x: number; z: number }[]; now: readonly unknown[] }>()
 
@@ -372,21 +377,21 @@ const laidAs = new WeakMap<readonly unknown[], { laid: readonly { x: number; z: 
  */
 function standingLife(now: HeightSampler, sea: number, laid: SeabedLifeLayout): SeabedLifeLayout {
   const made = madeGround(now), n = { x: 0, y: 1, z: 0 }
-  const keep = <T extends { x: number; z: number }>(list: T[], as: (item: T) => T | null): T[] => {
-    const each = list.map(as), out = each.filter(item => item !== null)
+  const keep = <T extends { x: number; z: number }>(list: T[], room: (item: T) => number, as: (item: T) => T | null): T[] => {
+    const each = list.map(item => (plantBuiltOver(now.data, item.x, item.z, room(item)) ? null : as(item))), out = each.filter(item => item !== null)
     if (out.length < list.length) laidAs.set(out, { laid: list, now: each })
     return out
   }
   /** Things rooted `least` to `most` metres down on a bed of at least `up`, then fitted to the depth. */
-  const rooted = <T extends { x: number; y: number; z: number; surface?: number }>(list: T[], least: number, most: number, up: number, fit: (item: T, depth: number) => T | null = item => item) =>
-    keep(list, item => {
+  const rooted = <T extends { x: number; y: number; z: number; surface?: number }>(list: T[], room: (item: T) => number, least: number, most: number, up: number, fit: (item: T, depth: number) => T | null = item => item) =>
+    keep(list, room, item => {
       const y = now.heightAt(item.x, item.z), depth = (item.surface ?? sea) - y
       if (y === made.heightAt(item.x, item.z)) return item
       if (depth < least || depth > most || now.normalAt(item.x, item.z, n).y <= up) return null
       return fit({ ...item, y }, depth)
     })
-  const shorter = <T extends { height: number }>(room: (depth: number) => number, least: number) => (item: T, depth: number): T | null => {
-    const height = Math.min(item.height, room(depth))
+  const shorter = <T extends { height: number }>(most: (depth: number) => number, least: number) => (item: T, depth: number): T | null => {
+    const height = Math.min(item.height, most(depth))
     return height < least ? null : { ...item, height }
   }
   const swims = (f: SeabedFishItem): boolean => {
@@ -397,13 +402,13 @@ function standingLife(now: HeightSampler, sea: number, laid: SeabedLifeLayout): 
     return true
   }
   return {
-    cobbles: rooted(laid.cobbles, 1.1, 9.5, 0.55),
-    grass: rooted(laid.grass, 0.82, 16, 0.55),
-    seaweed: rooted(laid.seaweed, 1.2, 24, 0.52, shorter(depth => depth - 0.6, 0.65)),
-    kelp: rooted(laid.kelp, 3.2, 34, 0.5, shorter(kelpRoom, 2.1)),
-    lanterns: rooted(laid.lanterns, 1.4, 30, 0.52, shorter(depth => depth - 0.7, 0.85)),
+    cobbles: rooted(laid.cobbles, BED_ROOM.cobbles, 1.1, 9.5, 0.55),
+    grass: rooted(laid.grass, BED_ROOM.grass, 0.82, 16, 0.55),
+    seaweed: rooted(laid.seaweed, BED_ROOM.seaweed, 1.2, 24, 0.52, shorter(depth => depth - 0.6, 0.65)),
+    kelp: rooted(laid.kelp, BED_ROOM.kelp, 3.2, 34, 0.5, shorter(kelpRoom, 2.1)),
+    lanterns: rooted(laid.lanterns, BED_ROOM.lanterns, 1.4, 30, 0.52, shorter(depth => depth - 0.7, 0.85)),
     fish: laid.fish.filter(swims),
-    vents: keep(laid.vents, vent => {
+    vents: keep(laid.vents, BED_ROOM.vents, vent => {
       if (now.heightAt(vent.x, vent.z) === made.heightAt(vent.x, vent.z)) return vent
       const y = ventBed(now, sea, vent.x, vent.z, vent.height, n)
       return y === null ? null : { ...vent, y }
@@ -1185,7 +1190,7 @@ export function buildSeabedLifeLayout(
     occupancy.register({ x, z, radius, clearance: entry.clearance, category })
     return true
   }
-  return {
+  const bed: SeabedLifeLayout = {
     kelp, fish,
     cobbles: cobbles.filter(p => reserve(p.x, p.z, p.scaleXZ, 'cobble')),
     seaweed: seaweed.filter(p => reserve(p.x, p.z, p.scaleXZ, 'seaweed')),
@@ -1193,6 +1198,8 @@ export function buildSeabedLifeLayout(
     grass: grass.filter(p => reserve(p.x, p.z, p.scale, 'seagrass')),
     vents: ventsOn && !freshWater ? placeThermalVents(data, s, sea, occupancy) : [],
   }
+  for (const [name, room] of Object.entries(BED_ROOM)) keepPlants(data, name, bed[name as keyof typeof BED_ROOM], room as (thing: { x: number; z: number }) => number)
+  return bed
 }
 
 function pushTri(

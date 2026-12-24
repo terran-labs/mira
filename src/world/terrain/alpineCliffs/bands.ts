@@ -31,7 +31,7 @@ const MAX_SLOPE = Math.tan(16 * Math.PI / 180)
 /** The cliff bands, on the ground as it now is (madeGround.ts): composed round the outcrops the world was made with. */
 export function composeBands(now: HeightSampler, anchors: TerrainOutcropping[]): TerrainOutcropping[] {
   const laid = asLaid(anchors) as TerrainOutcropping[]
-  return settled(now, laidOnce(now, `cliffs ${laid.length}`, () => layBands(madeGround(now), laid)), ROAD_FLAT_HALF + 6, skirtLeft)
+  return settled(now, 'cliffs', laidOnce(now, `cliffs ${laid.length}`, () => layBands(madeGround(now), laid)), ROAD_FLAT_HALF + 6, skirtLeft)
 }
 
 function layBands(sampler: HeightSampler, anchors: TerrainOutcropping[]): TerrainOutcropping[] {

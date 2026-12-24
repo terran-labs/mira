@@ -345,6 +345,8 @@ export interface TerrainData {
    * moves only what it touches (madeGround.ts). Absent on a world nobody has shaped, which is its own.
    */
   made?: TerrainData
+  /** The ground the player's pieces cover: what stood there has made room for them (madeGround.ts). */
+  built?: readonly KeepOut[]
   /** Trees, five numbers each: x, y, z, scale, species. Filled by the forest pass. */
   trees: Float32Array
   /** Each retained tree's accepted slot before grove compaction. Absent when slots are unchanged. */

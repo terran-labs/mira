@@ -133,11 +133,11 @@ export interface BuildHost {
   /** Put the player's vehicle at rest on the floor at (x, y, z): only for arriving in a room (arriveClear). */
   arriveAt?(x: number, y: number, z: number): void
   /**
-   * Whether one of the world's trees stands in this ground (a piece's footprint) or within the
-   * margin trees keep from a piece (scatter.ts treeInsideKeepOut): true means a regeneration
-   * would take a tree away. Absent: build mode never regenerates for the world's trees.
+   * Whether anything the world grew or strewed here would make room for a piece on this ground (its
+   * footprint): a tree (scatter.ts treeInsideKeepOut), or a giant plant, a coral or a rock
+   * (madeGround.ts makesRoom). True means the world has to be made again for it to go. Absent: never asked.
    */
-  treeIn?(footprint: { x: number; z: number; x2: number; z2: number; r: number }): boolean
+  standsIn?(footprint: { x: number; z: number; x2: number; z2: number; r: number }): boolean
   /** Why the world would pour no pond here with this brush width, or null where it would (sculpt.ts pondRefusal). */
   pondRefusal?(x: number, z: number, r: number): PondRefusal | null
   /** The player's vehicle: how far its body centre rides above what its wheels stand on, m. */
@@ -732,9 +732,9 @@ export class BuildMode {
    */
   private askReshape(force: boolean): void {
     const ground = `${this.shown}|${sculptKey(this.now.s)}|${pathsKey(this.now.r)}|${scatterKey(this.now.c)}`
-    const treeIn = this.host.treeIn
+    const standsIn = this.host.standsIn
     // The player's own strokes have already asked, after the brush's pause (reshapeSoon).
-    const { ask, made } = reshapeAsk(this.madeWith, ground, this.shown ? this.standing() : [], treeIn && (f => treeIn(f)), force, !this.theirs.size)
+    const { ask, made } = reshapeAsk(this.madeWith, ground, this.shown ? this.standing() : [], standsIn && (f => standsIn(f)), force, !this.theirs.size)
     this.madeWith = made
     if (force) this.host.reshape?.()
     else if (ask === 'soon') this.reshapeSoon()
@@ -765,30 +765,30 @@ export class BuildMode {
     const before = this.now.p
     if (!this.put('p', next)) { this.dropEmptyStep(); return }
     this.apply(arrive)
-    this.keepTreesOff(before)
+    this.clearSite(before)
   }
 
   /**
-   * Trees keep off built pieces when the world generates (scatter.ts KeepOut, keepOffPieces), so
+   * What grows keeps off built pieces when the world generates (scatter.ts KeepOut, madeGround.ts), so
    * once pieces change the world regenerates for them to step aside:
    *  - painted trees: always, as before;
-   *  - the world's own trees: only when one stands where a piece that was not there before
+   *  - what the world itself put there: only when some of it stands where a piece that was not there before
    *    (placed, moved or scaled: `before` is the pieces as they were) now is. A piece set down
-   *    in an open meadow regenerates nothing. A piece taken away asks for nothing either: the
-   *    trees it kept off come back at the next generation.
+   *    in an open meadow regenerates nothing. A piece taken away asks for nothing either: what
+   *    it kept off comes back at the next generation.
    * In company outside a room that carries builds, nothing is asked for: there no build is in
    * play. In a room that carries builds this is decided in one place, by one rule, whoever built it
    * (askReshape).
    */
-  private keepTreesOff(before: readonly BuildPiece[]): void {
+  private clearSite(before: readonly BuildPiece[]): void {
     if (this.live) { this.askReshape(false); return }
     if (this.now.c.some(stamp => stamp.k === SCATTER.trees)) { this.reshapeSoon(); return }
-    const treeIn = this.host.treeIn
-    if (!treeIn || !this.host.solo()) return
+    const standsIn = this.host.standsIn
+    if (!standsIn || !this.host.solo()) return
     for (const piece of this.now.p) {
       if (before.includes(piece)) continue
       const footprint = pieceFootprint(piece)
-      if (footprint && treeIn(footprint)) { this.reshapeSoon(); return }
+      if (footprint && standsIn(footprint)) { this.reshapeSoon(); return }
     }
   }
 
@@ -820,7 +820,7 @@ export class BuildMode {
     if (ground) this.reshapeSoon(0)
     if (!this.put('p', state.p)) { this.renderState(); return }
     this.apply()
-    this.keepTreesOff(before)
+    this.clearSite(before)
   }
 
   undo(): void { this.step('undo') }

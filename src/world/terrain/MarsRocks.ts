@@ -250,7 +250,7 @@ export const glacialErraticClearsArrival = arrivalLaneClears
 
 /** A glacial basin's erratic boulders, on its ground as it now is (madeGround.ts). */
 export function plantGlacialErratics(data: TerrainData, now: HeightSampler): MarsRock[] {
-  return settled(now, laidOnce(now, 'erratics', () => layGlacialErratics(data.made ?? data, madeGround(now))), ROAD_FLAT_HALF + 3.2)
+  return settled(now, 'erratics', laidOnce(now, 'erratics', () => layGlacialErratics(data.made ?? data, madeGround(now))), ROAD_FLAT_HALF + 3.2)
 }
 
 /** Deterministic glacial erratic boulder placement for glacial basins, after forest & structures. */
