@@ -24,6 +24,18 @@ import { DRYLANDS_CAST } from './drylandFauna'
 import { MIRE_CAST } from './mireFauna'
 import { ALPINE_BIG_CAST } from './alpineBig'
 import { ARES_CAST } from './aresFauna'
+import { LifeBudget, setWorldLifeBudget, worldLifeBudget } from './lifeBudget'
+import { params } from '../../../shared/params'
+
+/**
+ * The most times a shadow caster is drawn again in a frame at a shadow level (`gfx.shadowQuality`):
+ * one per sun cascade. Level n compiles at most n + 1 cascades (`SUN_SHADOW_LEVELS` in
+ * world/Environment.ts; phones compile fewer, and at night none are drawn), so this never
+ * undercounts. Held against that table by tests/world/life-budget-886.test.ts.
+ */
+export function lifeShadowPasses(shadowLevel: number): number {
+  return shadowLevel >= 1 && Number.isFinite(shadowLevel) ? Math.round(shadowLevel) + 1 : 0
+}
 
 export interface CastMember {
   update(seconds: number): void
@@ -47,6 +59,8 @@ export interface CastHandle extends CastMember {
   readonly ids: readonly string[]
   /** The Alpine valley family's handle when it is mounted (its plans, for tools and the lab). */
   readonly alpine?: WorldFaunaHandle
+  /** The world's shared life budget (issue #886), for tools and tests. It acts only while `life.budget` is on. */
+  readonly budget: LifeBudget
 }
 
 /** True when any family suits this world. */
@@ -63,6 +77,11 @@ export function createCast(ctx: WorldFaunaContext, cast: readonly CastFamily[] =
   const members: CastMember[] = []
   const ids: string[] = []
   let alpine: WorldFaunaHandle | undefined
+  // One budget per world. It is the world's budget from before the first family is built, so every
+  // batch a family makes inside `create` enrols with it, with no change to the family.
+  const budget = new LifeBudget()
+  const before = worldLifeBudget()
+  setWorldLifeBudget(budget)
   for (let i = 0; i < cast.length; i++) {
     const family = cast[i]
     if (!family.matches(ctx.data)) continue
@@ -75,10 +94,22 @@ export function createCast(ctx: WorldFaunaContext, cast: readonly CastFamily[] =
       console.error(`[cast] ${family.id} failed to mount`, error)
     }
   }
-  if (!members.length) return undefined
+  if (!members.length) { setWorldLifeBudget(before); return undefined }
+  const camera = ctx.game.camera
   return {
-    ids, alpine,
-    update(seconds) { for (let i = 0; i < members.length; i++) members[i].update(seconds) },
-    dispose() { for (let i = 0; i < members.length; i++) members[i].dispose() },
+    ids, alpine, budget,
+    update(seconds) {
+      if (!budget.active) { for (let i = 0; i < members.length; i++) members[i].update(seconds); return }
+      // Every family asks while it updates; then the budget answers once, before the frame is drawn.
+      budget.eye = camera.position
+      // The sun's cascades at this shadow level: each one draws every shadow caster again.
+      budget.shadowPasses = lifeShadowPasses(Number(params.get('gfx.shadowQuality')?.value ?? 0))
+      for (let i = 0; i < members.length; i++) members[i].update(seconds)
+      budget.resolve(camera)
+    },
+    dispose() {
+      for (let i = 0; i < members.length; i++) members[i].dispose()
+      if (worldLifeBudget() === budget) setWorldLifeBudget(undefined)
+    },
   }
 }

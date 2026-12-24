@@ -1,0 +1,279 @@
+/**
+ * Issue 886, one shared life budget. What a player would see as a bug:
+ *   - with the setting off, any animal drawn differently from before;
+ *   - with it on, animals costing more than the level allows, an animal beside the player losing
+ *     detail, an animal flickering between two levels, or an animal vanishing for a bad number.
+ */
+import { afterEach, describe, expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import type { Game } from '../../src/core/Game'
+import { lifeBudgetDraws, lifeBudgetOn, lifeBudgetTriangles } from '../../shared/faunaParams'
+import { params } from '../../shared/params'
+import { createCast, lifeShadowPasses } from '../../src/world/creatures/cast'
+import { LIFE_HIDDEN, LifeBudget, setWorldLifeBudget, type LifeBudgetLimits } from '../../src/world/creatures/lifeBudget'
+import { ALPINE_FAUNA_RECIPE } from '../../src/world/creatures/worldFauna'
+import { SUN_SHADOW_LEVELS } from '../../src/world/Environment'
+import { applyPlanet } from '../../src/world/planets'
+import { setDayClock } from '../../src/world/sky/dayCycle'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { currentTerrainSettings, defaultTerrainSettings } from '../../src/world/terrain/settings'
+import { SpaceCrabs } from '../../src/world/terrain/SpaceCrabs'
+
+afterEach(() => {
+  setDayClock(() => Date.now() / 1000)
+  params.set(lifeBudgetOn.def.id, false)
+  params.set(lifeBudgetTriangles.def.id, lifeBudgetTriangles.def.default)
+  params.set(lifeBudgetDraws.def.id, lifeBudgetDraws.def.default)
+  setWorldLifeBudget(undefined)
+})
+
+/** A seeded stream, so a failing scene can be drawn again. */
+function stream(seed: number): () => number {
+  let s = seed >>> 0
+  return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296 }
+}
+
+const TRIANGLES = [1200, 400, 90], DRAWS = [2, 1, 1]
+const limits = (triangles: number, draws: number, more: Partial<LifeBudgetLimits> = {}): LifeBudgetLimits =>
+  ({ triangles, draws, slack: 0.85, keepNear: 6, keepNearMetres: 4, ...more })
+
+interface Herd { budget: LifeBudget; ids: number[]; x: number[]; z: number[]; want: number[] }
+
+/** Animals scattered on a plain, each asking for the level its distance would get from a family. */
+function herd(seed: number, count: number): Herd {
+  const random = stream(seed), budget = new LifeBudget(), ids: number[] = [], x: number[] = [], z: number[] = []
+  for (let i = 0; i < count; i++) {
+    ids.push(budget.enrol(TRIANGLES, DRAWS, 0.3 + random() * 1.2, [TRIANGLES[0], 0, 0], [1, 0, 0]))
+    x.push((random() - .5) * 300); z.push((random() - .5) * 300)
+  }
+  return { budget, ids, x, z, want: ids.map(() => 0) }
+}
+
+function ask(h: Herd, eyeX: number, eyeZ: number): void {
+  for (let i = 0; i < h.ids.length; i++) {
+    const d2 = (h.x[i] - eyeX) ** 2 + (h.z[i] - eyeZ) ** 2
+    h.want[i] = d2 > 70 * 70 ? 2 : d2 > 22 * 22 ? 1 : 0
+    h.budget.ask(h.ids[i], h.x[i], 0, h.z[i], d2, h.want[i])
+  }
+}
+
+describe('the shared life budget', () => {
+  it('gives every animal exactly what its family asked while the asks fit', () => {
+    const h = herd(11, 120)
+    ask(h, 0, 0)
+    const stats = h.budget.resolve(undefined, limits(1e9, 1e9))
+    for (let i = 0; i < h.ids.length; i++) expect(h.budget.granted(h.ids[i])).toBe(h.want[i])
+    expect(stats.stepped + stats.hidden).toBe(0)
+    expect(stats.triangles).toBe(stats.askedTriangles)
+  })
+
+  it('never spends more than the budget, beyond what the animals beside the camera cost', () => {
+    for (let seed = 1; seed <= 12; seed++) {
+      const h = herd(seed, 40 + seed * 20), random = stream(seed * 97)
+      h.budget.shadowPasses = seed % 4
+      for (let frame = 0; frame < 30; frame++) {
+        const eyeX = (random() - .5) * 200, eyeZ = (random() - .5) * 200
+        const cap = limits(2000 + random() * 60000, 4 + random() * 60)
+        ask(h, eyeX, eyeZ)
+        const stats = h.budget.resolve(undefined, cap)
+        expect(stats.triangles, `seed ${seed} frame ${frame}`).toBeLessThanOrEqual(Math.max(cap.triangles, stats.protectedTriangles))
+        expect(stats.draws, `seed ${seed} frame ${frame}`).toBeLessThanOrEqual(Math.max(cap.draws, stats.protectedDraws))
+        for (let i = 0; i < h.ids.length; i++) {
+          const given = h.budget.granted(h.ids[i])
+          // Never better than asked, and always one of the built levels or hidden.
+          expect(given).toBeGreaterThanOrEqual(h.want[i])
+          expect(given).toBeLessThanOrEqual(LIFE_HIDDEN)
+        }
+      }
+    }
+  })
+
+  it('always gives the nearest animal, and any animal beside the camera, the level it asked for', () => {
+    for (let seed = 1; seed <= 8; seed++) {
+      const h = herd(seed, 200)
+      ask(h, 0, 0)
+      // A budget far too small for anything.
+      h.budget.resolve(undefined, limits(100, 1))
+      let nearest = 0, best = Infinity
+      for (let i = 0; i < h.ids.length; i++) {
+        const d2 = h.x[i] ** 2 + h.z[i] ** 2
+        if (d2 < best) { best = d2; nearest = i }
+        if (d2 < 4 * 4) expect(h.budget.granted(h.ids[i]), 'within the kept metres').toBe(h.want[i])
+      }
+      expect(h.budget.granted(h.ids[nearest])).toBe(h.want[nearest])
+    }
+  })
+
+  it('does not flip an animal between levels while the camera sways across a line', () => {
+    const h = herd(5, 160), cap = limits(30000, 40)
+    const last: number[] = []
+    let changes = 0
+    for (let frame = 0; frame < 240; frame++) {
+      // Half a metre either way, every frame: across whatever lines lie there.
+      ask(h, frame % 2 ? 0.5 : -0.5, 0)
+      h.budget.resolve(undefined, cap)
+      for (let i = 0; i < h.ids.length; i++) {
+        const given = h.budget.granted(h.ids[i])
+        // A family's own switch is the family's; only a change the budget made counts.
+        if (frame > 1 && given !== last[i] && given !== h.want[i]) changes++
+        if (frame > 1 && given !== last[i] && last[i] > h.want[i] && given === h.want[i]) changes++
+        last[i] = given
+      }
+    }
+    expect(changes).toBe(0)
+  })
+
+  it('answers with finite totals and built levels whatever numbers it is handed', () => {
+    const budget = new LifeBudget()
+    const ids = [
+      budget.enrol([NaN, Infinity, -4], [NaN, 1, 1], NaN),
+      budget.enrol(TRIANGLES, DRAWS, 0),
+      budget.enrol(TRIANGLES, DRAWS, Infinity),
+      budget.enrol(TRIANGLES, DRAWS, 1),
+    ]
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.set(NaN, 0, 0)
+    for (const cap of [limits(NaN, NaN), limits(0, 0), limits(-5, Infinity), limits(5000, 8, { slack: NaN, keepNear: NaN, keepNearMetres: NaN })]) {
+      budget.ask(ids[0], NaN, NaN, NaN, NaN, NaN)
+      budget.ask(ids[1], 1, 2, 3, Infinity, 9)
+      budget.ask(ids[2], 1, 2, 3, -1, -3)
+      budget.ask(ids[3], 4, 0, 4, 32, 1)
+      budget.ask(-1, 0, 0, 0, 1, 0)
+      budget.ask(99, 0, 0, 0, 1, 0)
+      const stats = budget.resolve(camera, cap)
+      for (const value of Object.values(stats)) expect(Number.isFinite(value)).toBe(true)
+      for (const id of ids) expect([0, 1, 2, LIFE_HIDDEN]).toContain(budget.granted(id))
+    }
+    expect(budget.granted(-1)).toBe(-1)
+  })
+
+  it('counts at least as many shadow passes as the sun draws at any shadow level', () => {
+    for (const table of Object.values(SUN_SHADOW_LEVELS)) {
+      for (const [level, [cascades]] of Object.entries(table)) expect(lifeShadowPasses(Number(level))).toBeGreaterThanOrEqual(cascades)
+    }
+    expect(lifeShadowPasses(0)).toBe(0)
+  })
+})
+
+interface Shown { name: string; visible: boolean; shadow: boolean }
+
+/** The Alpine valley animals through the cast, walked past by a camera; what was drawn each frame. */
+function alpineRun(configure: () => void): { frames: Shown[][]; asked: { triangles: number; draws: number }[]; spent: { triangles: number; draws: number; kept: { triangles: number; draws: number } }[] } {
+  applyPlanet('alpine', 894493, { nameSeed: 1, fresh: true })
+  configure()
+  const data = generateTerrain(894493, currentTerrainSettings()), sampler = new HeightSampler(data)
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+  setDayClock(() => 1_800_000_000)
+  const cast = createCast({ data, game: { scene, camera, isPaused: false } as unknown as Game, sampler, liquidHeightAt: () => -80 }, [ALPINE_FAUNA_RECIPE])!
+  const frames: Shown[][] = [], asked: { triangles: number; draws: number }[] = [], spent: { triangles: number; draws: number; kept: { triangles: number; draws: number } }[] = []
+  try {
+    const meshes = (scene.getObjectsByProperty('isSkinnedMesh', true) as THREE.SkinnedMesh[]).filter(mesh => mesh.name !== 'Wildlife warm-up')
+    const home = scene.getObjectByName('Mule deer doe')!.getWorldPosition(new THREE.Vector3())
+    let seconds = 0
+    for (let step = 0; step < 40; step++) {
+      // In from sixty metres to beside the deer and out the other side.
+      camera.position.set(home.x + 60 - step * 3, home.y + 3, home.z + 4)
+      camera.lookAt(home)
+      cast.update(seconds += .1)
+      scene.updateMatrixWorld()
+      frames.push(meshes.map(mesh => {
+        let seen = mesh.visible
+        for (let node = mesh.parent; seen && node; node = node.parent) seen = node.visible
+        return { name: mesh.name, visible: seen, shadow: mesh.castShadow }
+      }))
+      let triangles = 0, draws = 0
+      for (const mesh of meshes) {
+        let seen = mesh.visible
+        for (let node = mesh.parent; seen && node; node = node.parent) seen = node.visible
+        if (!seen) continue
+        const passes = 1 + (mesh.castShadow ? cast.budget.shadowPasses : 0)
+        triangles += mesh.geometry.index!.count / 3 * passes
+        draws += passes
+      }
+      const s = cast.budget.stats
+      asked.push({ triangles: s.askedTriangles, draws: s.askedDraws })
+      spent.push({ triangles, draws, kept: { triangles: s.protectedTriangles, draws: s.protectedDraws } })
+    }
+  } finally {
+    cast.dispose()
+  }
+  return { frames, asked, spent }
+}
+
+describe('the Alpine animals under the shared life budget', () => {
+  it('draws exactly as before with the setting off, and with it on while the asks fit', () => {
+    const off = alpineRun(() => params.set(lifeBudgetOn.def.id, false))
+    expect(off.frames.some(frame => frame.some(mesh => mesh.visible)), 'some animal is drawn').toBe(true)
+    const roomy = alpineRun(() => {
+      params.set(lifeBudgetOn.def.id, true)
+      params.set(lifeBudgetTriangles.def.id, lifeBudgetTriangles.def.max!)
+      params.set(lifeBudgetDraws.def.id, lifeBudgetDraws.def.max!)
+    })
+    // The same level of the same animal in every frame. Shadows are the one thing the budget
+    // changes while it does not bind: only near coats cast.
+    expect(roomy.frames.map(frame => frame.map(mesh => `${mesh.name}:${mesh.visible}`))).toEqual(off.frames.map(frame => frame.map(mesh => `${mesh.name}:${mesh.visible}`)))
+    for (const frame of roomy.frames) for (const mesh of frame) if (mesh.shadow) expect(mesh.name).toMatch(/, near coat$/)
+  })
+
+  it('keeps what is drawn inside a budget that binds, shadows counted', () => {
+    const triangles = 6000, draws = 6
+    const tight = alpineRun(() => {
+      params.set(lifeBudgetOn.def.id, true)
+      params.set(lifeBudgetTriangles.def.id, triangles)
+      params.set(lifeBudgetDraws.def.id, draws)
+    })
+    expect(tight.asked.some(a => a.triangles > triangles || a.draws > draws), 'the budget binds somewhere on the walk').toBe(true)
+    tight.spent.forEach((frame, i) => {
+      expect(frame.triangles, `frame ${i}`).toBeLessThanOrEqual(Math.max(triangles, frame.kept.triangles))
+      expect(frame.draws, `frame ${i}`).toBeLessThanOrEqual(Math.max(draws, frame.kept.draws))
+    })
+  })
+})
+
+describe('the beach crabs under the shared life budget', () => {
+  /** Twenty frames of crabs beside the camera; the instances written to the two draws each frame. */
+  function crabRun(budget: LifeBudget | undefined, on: boolean): number[][] {
+    params.set(lifeBudgetOn.def.id, on)
+    setWorldLifeBudget(budget)
+    const settings = { ...defaultTerrainSettings(), kind: 0, look: 3, seaKind: 1, dry: 0 }
+    const data = generateTerrain(7, settings), sampler = new HeightSampler(data)
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    let clock = 120
+    const crabs = new SpaceCrabs(
+      { scene, camera, isPaused: false } as unknown as Game,
+      {
+        data, size: data.size,
+        heightAt: (x, z) => sampler.heightAt(x, z),
+        normalAt: (x, z, out = new THREE.Vector3()) => { sampler.normalAt(x, z, out); return out },
+      },
+      { fillVehicles: () => {}, roomTime: () => clock },
+    )
+    const out: number[][] = []
+    try {
+      const first = crabs.crabs[0]
+      if (first) camera.position.set(first.x + 5, first.y + 2, first.z + 5)
+      for (let frame = 0; frame < 20; frame++) {
+        clock += 0.05
+        crabs.update(0.05)
+        budget?.resolve(camera)
+        const row: number[] = []
+        for (const mesh of crabs.meshes) {
+          const count = mesh.geometry.instanceCount as number
+          row.push(count, ...Array.from((mesh.geometry.getAttribute('crabAt').array as Float32Array).subarray(0, count * 4)))
+        }
+        out.push(row)
+      }
+    } finally {
+      crabs.dispose()
+    }
+    return out
+  }
+
+  it('draws exactly as before with the setting off, and with it on while the asks fit', () => {
+    const before = crabRun(undefined, false)
+    expect(crabRun(new LifeBudget(), false)).toEqual(before)
+    params.set(lifeBudgetTriangles.def.id, lifeBudgetTriangles.def.max!)
+    expect(crabRun(new LifeBudget(), true)).toEqual(before)
+  })
+})

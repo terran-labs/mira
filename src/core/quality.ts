@@ -184,6 +184,11 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // scaled by the level, and the shade under each planted hoof is drawn from High.
   'fauna.range': [0.5, 0.6, 0.8, 1, 1, 1.2],
   'fauna.detail': [0, 0, 0, 1, 1, 1],
+  // The shared life budget (issue 886, src/world/creatures/lifeBudget.ts): what every animal in view
+  // may cost together, shadow passes included. Read only while `life.budget` is on, which is off by
+  // default. PLACEHOLDER totals, 23 December 2026: not yet set from a measured view.
+  'life.budgetTriangles': [20000, 40000, 80000, 150000, 250000, 400000],
+  'life.budgetDraws': [8, 12, 24, 40, 64, 96],
   'water.whaleSharkDrawn': [0, 2, 4, 6, 6, 6],
   'water.whaleSharkNear': [0, 0, 40, 60, 60, 60],
   'water.whaleSharkMid': [90, 90, 120, 160, 160, 160],
@@ -361,6 +366,9 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'water.rippleSize': [64, 64, 64, 96, 128, 128],
   'water.seabedLife': [0, 0, 0.25, 0.35, 0.55, D],
   'fauna.range': [0.35, 0.45, 0.6, 0.8, 1, 1],
+  // Placeholder totals, as the desktop rows (issue 886).
+  'life.budgetTriangles': [10000, 20000, 40000, 80000, 150000, 250000],
+  'life.budgetDraws': [6, 8, 16, 24, 40, 64],
   'water.whaleSharkDrawn': [0, 0, 2, 4, 6, 6],
   'water.whaleSharkNear': [0, 0, 0, 40, 60, 60],
   'water.whaleSharkMid': [90, 90, 90, 120, 160, 160],

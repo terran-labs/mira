@@ -32,6 +32,7 @@ import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { Game, System } from '../../core/Game'
 import { registerPrePassSkip, skipInNormalsPrePass } from '../../core/prePassSkip'
 import { levelNumber, qualityLevel, resolvedQualityProfile } from '../../core/quality'
+import { LIFE_HIDDEN, activeLifeBudget, type LifeBudget } from '../creatures/lifeBudget'
 import { applyCurve } from '../curve'
 import { seaLevel } from '../seaLevel'
 import { nearCavern } from './caves/cavernLayout'
@@ -1064,6 +1065,17 @@ export class SpaceCrabs implements System {
     yield this.far
   }
 
+  private budgetOf?: LifeBudget
+  private budgetIds: number[] = []
+  /** Tell a world's life budget what one crab costs in each shape. Both shapes are one shared draw each, so a crab adds triangles only. */
+  private enrolCrabs(budget: LifeBudget): void {
+    const near = (this.near.geometry.index?.count ?? 0) / 3, far = (this.far.geometry.index?.count ?? 0) / 3
+    const triangles = [near, far, far], none = [0, 0, 0]
+    const shade = this.near.castShadow ? triangles : none
+    if (budget !== this.budgetOf) { this.budgetOf = budget; this.budgetIds = [] }
+    while (this.budgetIds.length < this.agents.length) this.budgetIds.push(budget.enrol(triangles, none, 0.45, shade, none))
+  }
+
   /** Where a crab means to be now: its walk, and its colony's dance when one is on (eased). */
   private planFor(a: SpaceCrabAgent, t: number): CrabPlanPoint | null {
     const c = a.colony
@@ -1148,6 +1160,10 @@ export class SpaceCrabs implements System {
     const farState = this.far.geometry.getAttribute('crabState').array as Float32Array
     const farLook = this.far.geometry.getAttribute('crabLook').array as Float32Array
     let nNear = 0, nFar = 0
+    // The shared life budget (issue #886), only while its setting is on. Crabs update before the
+    // cast answers, so each crab is drawn at the level it was given on the frame before.
+    const budget = activeLifeBudget()
+    if (budget && (budget !== this.budgetOf || this.budgetIds.length < this.agents.length)) this.enrolCrabs(budget)
     for (let i = 0; i < this.agents.length; i++) {
       const a = this.agents[i]
       const wx = size > 0 ? nearestImage(a.x, cam.x, size) : a.x
@@ -1180,7 +1196,14 @@ export class SpaceCrabs implements System {
         }
       } else if (a.burrowProgress === 0) a.marked = false
 
-      const farShape = (drawX - cam.x) ** 2 + (drawZ - cam.z) ** 2 > farSq
+      let farShape = (drawX - cam.x) ** 2 + (drawZ - cam.z) ** 2 > farSq
+      if (budget) {
+        const id = this.budgetIds[i], dy = a.y - cam.y
+        const given = budget.granted(id)
+        budget.ask(id, drawX, a.y, drawZ, (drawX - cam.x) ** 2 + (drawZ - cam.z) ** 2 + dy * dy, farShape ? 1 : 0)
+        if (given === LIFE_HIDDEN) continue
+        if (given >= 1) farShape = true
+      }
       const at = farShape ? farAt : nearAt, st = farShape ? farState : nearState, lk = farShape ? farLook : nearLook
       const o = (farShape ? nFar++ : nNear++) * 4
       at[o] = drawX; at[o + 1] = a.y; at[o + 2] = drawZ; at[o + 3] = a.yaw

@@ -125,6 +125,8 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | `water.seabedLife` | 0 | 0 | 0.45 | 0.75 | default | default |
 | `fauna.range` | 0.5 | 0.6 | 0.8 | 1 | 1 | 1.2 |
 | `fauna.detail` | 0 | 0 | 0 | 1 | 1 | 1 |
+| `life.budgetTriangles` | 20000 | 40000 | 80000 | 150000 | 250000 | 400000 |
+| `life.budgetDraws` | 8 | 12 | 24 | 40 | 64 | 96 |
 | `water.mireNightGlow` | 0 | 0 | default | default | default | default |
 | `water.rippleSize` | 64 | 64 | 96 | 128 | 128 | 256 |
 | `sky.limbShafts` | 0 | 0 | 0 | default | default | default |

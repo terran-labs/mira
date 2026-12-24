@@ -15,6 +15,7 @@
 import * as THREE from 'three/webgpu'
 import { retire } from '../../../core/retire'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
+import { LIFE_HIDDEN, worldLifeBudget } from '../lifeBudget'
 
 interface Part {
   anchor: THREE.Object3D
@@ -32,6 +33,10 @@ interface Animal {
   parts: Part[]
   /** One mesh per level, per material: fur then gloss for near, then middle, then far. */
   meshes: (THREE.SkinnedMesh | undefined)[]
+  /** Its id in the world's shared life budget (issue #886), or -1 when the world has none. */
+  life: number
+  /** True when it filed an ask this frame, so the budget's grant is applied to it. */
+  asked: boolean
 }
 
 const IDENTITY = new THREE.Matrix4()
@@ -105,6 +110,16 @@ export class FaunaBatch {
   private readonly ahead = new THREE.Vector3()
   /** Triangles in the near, middle and far levels, all animals, for the record. */
   readonly triangles = [0, 0, 0]
+  /**
+   * The shared life budget of the world this batch was made for (issue #886), taken when the family
+   * constructs the batch. While its setting is off the batch never consults it.
+   */
+  private readonly budget = worldLifeBudget()
+  private offResolve?: () => void
+  private shadows = false
+  /** True once the budget has narrowed shadow casting to near coats, so it is put back when the setting goes off. */
+  private narrowed = false
+  private readonly at = new THREE.Vector3()
 
   add(anchor: THREE.Object3D, glossy: boolean, levels: (THREE.BufferGeometry | undefined)[]): void {
     this.parts.push({ anchor, glossy, levels, root: anchor, scale: new THREE.Vector3(1, 1, 1), hidden: false })
@@ -132,7 +147,7 @@ export class FaunaBatch {
       const bones = parts.map(part => part.anchor) as unknown as THREE.Bone[]
       while (bones.length < maxBones) bones.push(root as unknown as THREE.Bone)
       const skeleton = new THREE.Skeleton(bones, bones.map(() => IDENTITY.clone()))
-      const animal: Animal = { root, parts, meshes: [] }
+      const animal: Animal = { root, parts, meshes: [], life: -1, asked: false }
       for (const level of [0, 1, 2]) for (const glossy of [false, true]) {
         const geometry = merge(parts, glossy, level)
         if (!geometry) { animal.meshes.push(undefined); continue }
@@ -154,6 +169,11 @@ export class FaunaBatch {
         animal.meshes.push(mesh)
       }
       this.animals.push(animal)
+    }
+    this.shadows = shadows
+    if (this.budget) {
+      for (const animal of this.animals) this.enrol(animal, top)
+      this.offResolve = this.budget.onResolve(() => this.applyGrants())
     }
     // Warm-up copies: the smallest far mesh of each material, every vertex on one bone that
     // is put in front of the camera for the covered draw. An animal's own meshes are hidden
@@ -184,10 +204,114 @@ export class FaunaBatch {
   }
 
   /**
+   * Tell the shared life budget what one animal costs at each level, and how big it is. Under the
+   * budget only a near coat casts a shadow, so only the near level carries a shadow cost.
+   */
+  private enrol(animal: Animal, top: THREE.Object3D): void {
+    const triangles = [0, 0, 0], draws = [0, 0, 0]
+    for (let i = 0; i < animal.meshes.length; i++) {
+      const mesh = animal.meshes[i]
+      if (!mesh) continue
+      triangles[i >> 1] += mesh.geometry.index!.count / 3
+      draws[i >> 1]++
+    }
+    // Body radius: the farthest any part's sculpted bounds reach from the root, as it stands now.
+    top.updateMatrixWorld(true)
+    const origin = new THREE.Vector3().setFromMatrixPosition(animal.root.matrixWorld)
+    const centre = new THREE.Vector3(), scale = new THREE.Vector3()
+    let radius = 0
+    for (const part of animal.parts) {
+      const geometry = part.levels[0] ?? part.levels[1] ?? part.levels[2]
+      if (!geometry) continue
+      if (!geometry.boundingSphere) geometry.computeBoundingSphere()
+      const sphere = geometry.boundingSphere!
+      scale.setFromMatrixScale(part.anchor.matrixWorld)
+      const reach = centre.copy(sphere.center).applyMatrix4(part.anchor.matrixWorld).distanceTo(origin)
+        + sphere.radius * Math.max(scale.x, scale.y, scale.z)
+      if (reach > radius && Number.isFinite(reach)) radius = reach
+    }
+    const coat = animal.meshes[0]
+    const cast = this.shadows && coat ? 1 : 0
+    animal.life = this.budget!.enrol(triangles, draws, radius, [cast * (coat?.geometry.index!.count ?? 0) / 3, 0, 0], [cast, 0, 0])
+  }
+
+  /**
+   * With the shared life budget on: file each shown animal's ask (the level its family chose and
+   * how far it is from the camera). The budget answers once every family has asked, in `applyGrants`.
+   */
+  private ask(camera: THREE.Vector3): void {
+    const budget = this.budget!, at = this.at
+    for (const animal of this.animals) {
+      const root = animal.root
+      // An animal whose family, or whose whole group, is hidden asks for nothing.
+      animal.asked = false
+      if (!root.visible) { for (const mesh of animal.meshes) if (mesh) mesh.visible = false; continue }
+      let seen = true
+      for (let node = root.parent; seen && node; node = node.parent) seen = node.visible
+      if (!seen) continue
+      root.updateWorldMatrix(true, false)
+      at.setFromMatrixPosition(root.matrixWorld)
+      budget.ask(animal.life, at.x, at.y, at.z, at.distanceToSquared(camera), root.userData.level ?? 0)
+      animal.asked = true
+      this.syncParts(animal)
+    }
+  }
+
+  /** The budget's answer: each animal that asked is shown at the level it was given, or hidden. */
+  private applyGrants(): void {
+    const budget = this.budget!
+    if (!this.narrowed) {
+      // Nothing here is culled by the view, so every caster is drawn again in every shadow
+      // cascade. Under the budget only a near coat casts: eyes, and the middle and far levels,
+      // are too small or too far to shade anything a player would miss. The warm-up copies keep
+      // theirs, so the shadow pipeline is still built under the cover.
+      this.narrowed = true
+      for (const animal of this.animals) for (let i = 0; i < animal.meshes.length; i++) {
+        const mesh = animal.meshes[i]
+        if (mesh) mesh.castShadow = this.shadows && i === 0
+      }
+    }
+    for (const animal of this.animals) {
+      if (!animal.asked) continue
+      animal.asked = false
+      const given = budget.granted(animal.life)
+      const level = given < 0 ? animal.root.userData.level ?? 0 : given
+      for (let i = 0; i < animal.meshes.length; i++) {
+        const mesh = animal.meshes[i]
+        if (!mesh) continue
+        mesh.visible = level !== LIFE_HIDDEN && (i >> 1) === level
+      }
+    }
+  }
+
+  private syncParts(animal: Animal): void {
+    for (const part of animal.parts) {
+      let hidden = false
+      for (let node: THREE.Object3D | null = part.anchor; !hidden && node && node !== animal.root; node = node.parent) hidden = !node.visible
+      if (hidden === part.hidden) continue
+      if (hidden) { part.scale.copy(part.anchor.scale); part.anchor.scale.setScalar(0) }
+      else part.anchor.scale.copy(part.scale)
+      part.hidden = hidden
+    }
+  }
+
+  /**
    * Show each animal at the level in its root's `userData.level` (0 near, 1 middle, 2 far), or not at
    * all when its root is hidden. A part hidden by its own node or a parent is shrunk to nothing.
+   *
+   * With the shared life budget on (`life.budget`, issue #886) the level is the family's ask and the
+   * budget's grant is what is shown; `camera` is where distance is measured from.
    */
   sync(): void {
+    if (this.budget?.active) {
+      const eye = this.budget.eye
+      if (eye) { this.ask(eye); return }
+    }
+    if (this.narrowed) {
+      // The setting went off: every level casts again, as it did before the budget.
+      this.narrowed = false
+      for (const animal of this.animals) for (const mesh of animal.meshes) if (mesh) mesh.castShadow = this.shadows
+    }
     for (const animal of this.animals) {
       const shown = animal.root.visible, level = animal.root.userData.level ?? 0
       for (let i = 0; i < animal.meshes.length; i++) {
@@ -312,6 +436,8 @@ export class FaunaBatch {
   }
 
   dispose(): void {
+    this.offResolve?.()
+    this.offResolve = undefined
     const skeletons = new Set<THREE.Skeleton>()
     for (const mesh of this.warm) {
       mesh.removeFromParent()
