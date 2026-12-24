@@ -153,6 +153,7 @@ Other switches for this visit:
 | `?voiceout=element` | `element` | Voice diagnostics: play received speech through a plain audio element at a fixed level instead of the game's spatial mix. |
 | `?voicelisten=1` | `1` | Voice diagnostics: join voice to listen only, with no microphone. |
 | `?voicerelay=1` | `1` | Voice diagnostics: connect to the voice server only through the TURN relay, to prove the relay path. |
+| `?voicedtx=0` | `0` | Voice diagnostics: keep sending a packet every 20 ms through silence, to compare against the default, which sends almost nothing while nobody speaks. |
 
 Voice needs no switch: it is a control in the Voice card for every player, off until the player turns it on.
 

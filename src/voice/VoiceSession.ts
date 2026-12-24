@@ -15,6 +15,7 @@
  * Mute disables the microphone track: the sender keeps the publication alive with silence and
  * no microphone audio leaves the device.
  */
+import { withOpusDtx } from './dtx'
 import { beginMicrophoneSession } from '../audio/audioSession'
 import { failureName, type CaptureFailure } from './captureFailure'
 import type { ClientMessage, ServerMessage } from '../../shared/protocol'
@@ -35,6 +36,8 @@ export interface VoiceSessionOptions {
   listenOnly?: boolean
   /** Field diagnostic (?voicerelay=1): only TURN relay candidates, to prove the relay path. */
   relayOnly?: boolean
+  /** False (?voicedtx=0) keeps a packet every 20 ms through silence. Left out, silence is nearly free (#857). */
+  dtx?: boolean
   send(message: ClientMessage): void
   onRemoteAudio(peerId: number, stream: MediaStream | null): void
   onState(state: VoiceState): void
@@ -237,6 +240,9 @@ export class VoiceSession {
     return this.queue
   }
 
+  /** A description from the relay, as this browser should read it. */
+  private remote(sdp: string): string { return this.options.dtx === false ? sdp : withOpusDtx(sdp) }
+
   private async step(msg: VoiceServerMessage): Promise<void> {
     switch (msg.type) {
       case 'voice-session': {
@@ -255,7 +261,7 @@ export class VoiceSession {
       case 'voice-answer': {
         const connection = this.connection
         if (!connection || connection.signalingState !== 'have-local-offer') return
-        await connection.setRemoteDescription({ type: 'answer', sdp: msg.sdp })
+        await connection.setRemoteDescription({ type: 'answer', sdp: this.remote(msg.sdp) })
         return
       }
       case 'voice-offer': {
@@ -267,7 +273,7 @@ export class VoiceSession {
           await connection.setLocalDescription({ type: 'rollback' })
           if (!this.isCurrent(connection)) return
         }
-        await connection.setRemoteDescription({ type: 'offer', sdp: msg.sdp })
+        await connection.setRemoteDescription({ type: 'offer', sdp: this.remote(msg.sdp) })
         if (!this.isCurrent(connection)) return
         const answer = await connection.createAnswer()
         if (!this.isCurrent(connection)) return

@@ -24,7 +24,7 @@ import type { VoiceSwitches } from './switches'
 export type { VoiceSwitches }
 
 function switchLine(s: VoiceSwitches): string {
-  return [s.elementVoice && 'voiceout=element', s.listenOnly && 'voicelisten=1', !s.echoCancellation && 'voiceec=0', s.relayOnly && 'voicerelay=1']
+  return [s.elementVoice && 'voiceout=element', s.listenOnly && 'voicelisten=1', !s.echoCancellation && 'voiceec=0', s.relayOnly && 'voicerelay=1', s.dtx === false && 'voicedtx=0']
     .filter(Boolean).join(', ')
 }
 
@@ -175,6 +175,7 @@ export class VoiceControl {
         listenOnly: this.host.switches.listenOnly,
         echoCancellation: this.host.switches.echoCancellation,
         relayOnly: this.host.switches.relayOnly,
+        dtx: this.host.switches.dtx,
         audioContext: this.host.audio.voiceContext,
         send: message => this.host.send(message),
         onRemoteAudio: (id, stream) => this.attachSpeaker(id, stream),
