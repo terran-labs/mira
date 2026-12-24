@@ -174,6 +174,36 @@ try {
         }
         await ticks(page, 10)
       }
+      // DIAG=2: every visible mesh within 70 m of the first mouth's aim, listed and hidden one at a
+      // time, for a surface no name search finds. MOUTH picks which mouth frame (default mouth1).
+      if (process.env.DIAG === '2' && shot.name === (process.env.MOUTH ?? 'mouth1')) {
+        const near = await page.evaluate(aim => {
+          const { game } = mira, V = game.camera.position.constructor, at = new V(...aim), centre = new V(), list = []
+          window.__diagNear = []
+          game.scene.traverse(o => {
+            if (!o.isMesh && !o.isPoints && !o.isLine) return
+            for (let p = o; p; p = p.parent) if (!p.visible) return
+            const g = o.geometry
+            if (!g) return
+            if (!g.boundingSphere) g.computeBoundingSphere()
+            centre.copy(g.boundingSphere.center).applyMatrix4(o.matrixWorld)
+            const d = centre.distanceTo(at) - g.boundingSphere.radius
+            if (!(d < 70) || o.isInstancedMesh && d < -400) return
+            window.__diagNear.push(o)
+            list.push(`${o.name || '(unnamed)'} | ${o.material?.name || '(no material name)'} | ${o.type} | order ${o.renderOrder} | ${Math.round(d)} m | parent ${o.parent?.name || o.parent?.type}`)
+          })
+          return list
+        }, shot.aim)
+        for (const [i, line] of near.entries()) {
+          await page.evaluate(i => { window.__diagNear[i].visible = false }, i)
+          await ticks(page, 12)
+          const diag = `${tag}-${shot.name}-hide-${String(i).padStart(2, '0')}.png`
+          await page.screenshot({ path: resolve(out, diag), timeout: 30_000 })
+          console.log('hidden', diag, line)
+          await page.evaluate(i => { window.__diagNear[i].visible = true }, i)
+        }
+        await ticks(page, 10)
+      }
     }
     await page.close()
   }

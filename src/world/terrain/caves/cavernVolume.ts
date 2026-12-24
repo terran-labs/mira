@@ -690,8 +690,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           // and benches lie under the sky where the hillside was, so they carry what the hillside
           // carried: snow, turf or scree from the terrain's own material. As cave rock the trench
           // read as a grey apron three times the mouth's width, harshest on snow (#819, found by
-          // hiding one mesh at a time on Ice 7 and Alpine 894493). Walls, undersides and the damp
-          // margin of the stream stay rock.
+          // hiding one mesh at a time on Ice 7 and Alpine 894493). Walls and undersides stay rock.
           let trench = 0
           if (c.springSurvey && real && skin < 0.98 && nY > 0.38 && s < c.portal + 2) {
             // Rock within a stride of where the hillside lay has no roof either, whatever the cut
@@ -699,11 +698,10 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             // cave rock between the islands of ground the cut leaves standing (Ice 7 frames).
             const sky = Math.max(smoothstep(0.05, -0.4, surfaceField(data, c, world.x, world.z)), smoothstep(1.4, 0.3, original - y))
             trench = sky
-            if (sky > 0) {
-              const bank = Math.abs(t - centreline(c, s))
-              const damp = smoothstep(3.1, 0.5, y - floorY) * smoothstep(3.4, 1.6, bank)
-              skin = Math.max(skin, 0.98 * sky * smoothstep(0.38, 0.72, nY) * (1 - damp))
-            }
+            // No bare margin along the water: kept as cave rock it drew flat grey slabs beside the
+            // stream and down the cave's axis where the stream had already turned away (56 to 90 m2
+            // per mouth). The terrain's material wets its own banks.
+            if (sky > 0) skin = Math.max(skin, 0.98 * sky * smoothstep(0.38, 0.72, nY))
           }
           vSkin[v] = skin
           vAo[v] = aoBefore(world.x, world.z)
