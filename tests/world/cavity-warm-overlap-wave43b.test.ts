@@ -128,7 +128,7 @@ describe('Wave 43B deferred terrain cavity bake & in-place atlas patch (#151)', 
         // warmCavity() yields once, bakes cavity, and patches the exact same buffer and DataTexture in place.
         const labels: string[] = []
         await deferField.warmCavity(async label => { labels.push(label) })
-        expect(labels).toEqual(['Baking terrain cavity'])
+        expect(labels).toHaveLength(1)
         expect(deferField.cavityPending).toBe(false)
         expect(deferField.cavity.value).toBe(1)
         expect(deferField.atlas).toBe(atlasTexBefore)

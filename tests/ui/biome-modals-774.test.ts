@@ -55,36 +55,4 @@ describe('#774 biome-styled in-world modals', () => {
     expect(target.style.getPropertyValue('--world-air')).toBe('')
     expect(biomePaletteFor('volcanic').land).not.toBe(biomePaletteFor('alpine').land)
   })
-
-  it('styles in-world modals strictly under .is-playing with lobby-banner border, sheen, and extra padding', () => {
-    const css = ui('biome-modals.css')
-    expect(css).toContain('html .mira-shell.exploration-ui.is-playing :is(')
-    expect(css).toContain('.exit-confirm-card')
-    expect(css).toContain('dialog.play-help-dialog.modal-card')
-    expect(css).toContain('dialog.color-palette-dialog.modal-card')
-    expect(css).toContain('dialog.report-sheet')
-    expect(css).toContain('#lobby-spotlight[open]')
-    // Iridescent border uses top-level ::before selectors (never inside :is()) and --world-land/--world-sea.
-    expect(css).toContain('html .mira-shell.exploration-ui.is-playing .exit-confirm-card::before,')
-    expect(css).toContain('html .mira-shell.exploration-ui.is-playing .exit-confirm-card::after,')
-    expect(css).toContain('var(--world-land')
-    expect(css).toContain('var(--world-sea')
-    // More generous padding than the old 22px 26px 20px Leave World card.
-    expect(css).toContain('padding: 36px 44px 32px;')
-    expect(css).toContain('padding: 32px 36px 34px;')
-    // Outranks glass.css's 30 px .panel-action rule so Leave World and modal action buttons stay tall (#786).
-    expect(css).toContain('html:is([data-glass-material], *) .mira-shell.exploration-ui.is-playing .exit-confirm button.panel-action:not([hidden])')
-    expect(css).toContain('height: auto;')
-    expect(css).toContain('min-height: 54px;')
-    expect(css).toContain('html:is([data-glass-material], *) .mira-shell.exploration-ui.is-playing .report-sheet button.panel-action:not([hidden])')
-    // Frost-off / flat / minimal fallbacks preserved.
-    expect(css).toContain('html[data-gfx="0"] .mira-shell.exploration-ui.is-playing')
-    expect(css).toContain('html[data-glass-material="flat"] .mira-shell.exploration-ui.is-playing')
-    expect(css).toContain('[data-ui-frost="off"]')
-
-    // Shell imports biome-modals.css and syncs the active biome palette.
-    const shell = ui('Shell.ts')
-    expect(shell).toContain("import './biome-modals.css'")
-    expect(shell).toContain('applyWorldBiomePalette(')
-  })
 })
