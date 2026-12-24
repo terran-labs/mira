@@ -6,8 +6,7 @@
  * the engine has optimised the planner: on 24 December 2026 the same stage read 8.3 ms on the
  * first kind of a run and 1.9 ms on the fourth. Those are warm figures and flatter the game.
  *
- * This builds ONE world in a fresh process for each kind, once with the classic roads and once
- * with the roads that arrive, and prints every stage of the pass. Milliseconds on the clock, so
+ * This builds ONE world in a fresh process for each kind and prints every stage of the pass. Milliseconds on the clock, so
  * run it alone on a quiet machine, and name the machine when quoting it. A phone takes several
  * times longer. It reports and never judges.
  *
@@ -32,14 +31,13 @@ const seed = Number(arg('--seed') ?? 349433)
 const child = arg('--child')
 if (child) {
   // One world, and nothing built before it.
-  const arrive = process.argv.includes('--arrive')
   applyPlanet(child, seed, { nameSeed: 0, fresh: true })
   for (const [id, value] of sets) params.set(id, value)
-  const data = generateTerrain(seed, { ...currentTerrainSettings(), ...(arrive && { roadArrivals: 1 }) })
+  const data = generateTerrain(seed, currentTerrainSettings())
   const plan = data.roadPlanStats
   const stages = Object.fromEntries(Object.entries(plan?.ms ?? {}).map(([name, ms]) => [name, +ms.toFixed(1)]))
   console.log(JSON.stringify({
-    kind: child, roads: arrive ? 'arrive' : 'classic', pass: +(data.timings.roads ?? 0).toFixed(1),
+    kind: child, pass: +(data.timings.roads ?? 0).toFixed(1),
     searches: plan?.searches ?? 0, searchMs: +(plan?.searchMs ?? 0).toFixed(1), ...stages,
   }))
 } else {
@@ -49,16 +47,16 @@ if (child) {
   const runs = Math.max(1, Number(arg('--runs') ?? 5))
   const rows: Record<string, string | number>[] = []
   const median = (values: number[]) => { const v = [...values].sort((p, q) => p - q); return v[(v.length - 1) >> 1] }
-  for (const kind of kinds) for (const arrive of [false, true]) {
+  for (const kind of kinds) {
     const samples: Record<string, number>[] = []
     for (let run = 0; run < runs; run++) {
       // The same node and loader this process runs under, so the child reads TypeScript as it does.
       const made = spawnSync(process.execPath, [
-        ...process.execArgv, script, '--child', kind, '--seed', String(seed), ...(arrive ? ['--arrive'] : []), ...(setArg ? [setArg] : []),
+        ...process.execArgv, script, '--child', kind, '--seed', String(seed), ...(setArg ? [setArg] : []),
       ], { encoding: 'utf8' })
       const line = made.stdout.trim().split('\n').pop() ?? ''
       if (made.status !== 0 || !line.startsWith('{')) {
-        console.error(`${kind} ${arrive ? 'arrive' : 'classic'}: child failed (exit ${made.status})\n${made.stderr}`)
+        console.error(`${kind}: child failed (exit ${made.status})\n${made.stderr}`)
         process.exitCode = 1
         continue
       }
@@ -67,13 +65,13 @@ if (child) {
     if (!samples.length) continue
     // One cold sample is not a number (24 December 2026: the same row read 104 and 164 ms on two
     // runs). The least is what the code can do; the median is what to expect.
-    const row: Record<string, string | number> = { kind, roads: arrive ? 'arrive' : 'classic', runs: samples.length }
+    const row: Record<string, string | number> = { kind, runs: samples.length }
     const passes = samples.map(sample => sample.pass)
     row.passLeast = Math.min(...passes)
     row.passMedian = median(passes)
     row.passMost = Math.max(...passes)
     for (const name of Object.keys(samples[0])) {
-      if (name === 'kind' || name === 'roads' || name === 'pass' || typeof samples[0][name] !== 'number') continue
+      if (name === 'kind' || name === 'pass' || typeof samples[0][name] !== 'number') continue
       row[name] = median(samples.map(sample => sample[name] ?? 0))
     }
     rows.push(row)

@@ -9,10 +9,10 @@
  *    (ROAD_STEP_MOST_DEG, held beside the grader in architectureLayout.ts);
  *  - grading it moved no cell of another road's own flat.
  *
- * Two tests hold it, each on the road it builds anyway:
- *  - monument-approach-join-1060.test.ts on the classic straight approach (gradeRampRoad);
- *  - monument-road-slot-1009.test.ts on the routed road of roads that arrive (gradeMonumentRoad).
- * A third way of laying a road at the monument pass owes a third caller, not a second rule.
+ * monument-road-slot-1009.test.ts holds it on the monument's routed road (gradeMonumentRoad).
+ * It was first held on the straight approach that road replaced (#1060), in a test that went
+ * with that planner. Another way of laying a road at the monument pass owes another caller, not
+ * a second rule.
  *
  * Not a test file: it has no cases of its own.
  */

@@ -47,13 +47,13 @@ let failed = false
 for (const seed of seeds) {
   applyPlanet('alpine', seed, { nameSeed: 0, fresh: true })
   for (const [id, value] of sets) params.set(id, value)
-  const data = generateTerrain(seed, { ...currentTerrainSettings(), roadArrivals: 1 })
+  const data = generateTerrain(seed, currentTerrainSettings())
   sealSeam(data)
   const sampler = new HeightSampler(data)
   const note = data.monumentRoad, pad = data.layout.spawns[0]
   const road = note && note.road >= 0 ? data.roads[note.road] : null
   if (!road || !pad) {
-    console.log(`alpine seed ${seed}: ${!note ? 'roads that arrive did not apply' : 'the monument stands without a road'}; nothing to drive`)
+    console.log(`alpine seed ${seed}: ${!note ? 'this world has no monument road' : 'the monument stands without a road'}; nothing to drive`)
     for (const row of rows) { row.worlds++; row.noRoad++ }
     continue
   }

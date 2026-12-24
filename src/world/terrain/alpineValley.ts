@@ -34,9 +34,8 @@ export function alpineValleyCover(x: number, y: number, z: number, flowers: bool
 /**
  * The outer road direction the survey follows: the route anchor (1 and up) whose ray out from the
  * mountain passes nearest the fixed arrival point, or 0 where none passes within the 80 m an
- * approach may wander off its ray. With roads that arrive (#1009) and the Ascent on, every other
- * outer road on the world is planned from the ground; this one direction keeps its classic
- * approach, from the foot ring out to the arrival point, because the player starts at that point
+ * approach may wander off its ray. With the Ascent on, every other outer road on the world is
+ * planned from the ground (#1009); this one direction keeps its straight approach, from the foot ring out to the arrival point, because the player starts at that point
  * and the ascent's route and lakeside start are surveyed along that road (roads.ts,
  * surveyApproach).
  */
@@ -87,10 +86,10 @@ export function alpineValleyApproach(data: TerrainData): RoadPoint[] {
     .map(road => ({ road, first: nearest(road.points, x, z) }))
     .sort((a, b) => distance(a.road.points[a.first], start) - distance(b.road.points[b.first], start))[0]
   const approach = nearby && distance(nearby.road.points[nearby.first], start) <= nearby.road.width / 2 ? nearby : undefined
-  // With the pilot alone and roads that arrive (#1009) the classic approach is not laid: nothing is
+  // With the pilot alone the straight approach is not laid (#1009): nothing is
   // built at the arrival point there, and 60 m of road kept to reach a coordinate was a road into
   // a pocket. The route then starts where the foot ring passes nearest that point.
-  const onRing = !approach && data.settings.roadArrivals === 1 && !alpineAscentActive(data)
+  const onRing = !approach && !alpineAscentActive(data)
   if (!approach && !onRing) return []
 
   let climbJoin = 0, footJoin = 0, climbGap = Infinity
@@ -123,7 +122,7 @@ export function alpineValleyApproach(data: TerrainData): RoadPoint[] {
 export function alpineValleyRoute(data: TerrainData): RoadPoint[] {
   const approach = alpineValleyApproach(data)
   if (!approach.length) return []
-  // Where the summit road ends at a built place (#1009, the pilot alone with roads that arrive) the
+  // Where the summit road ends at a built place (#1009, the pilot alone) the
   // route ends where the road does: on the spur as laid, or at the climb's end where none is.
   const built = !!data.roadSummit && !data.roadSummit.refused
   const rim = built ? data.roads.find(road => road.kind === 'rim') : data.summitRim ?? data.roads.find(road => road.kind === 'rim')

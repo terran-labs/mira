@@ -45,9 +45,20 @@
  *     under the ground with no collider below it is thrown 3 m over the ground and logged. Any
  *     rescue is a fault here, by "a rescue net fired".
  *
- * Places on each: the arrival pad's edge, the middle of the climbing road, the monument
- * approach's mouth and 8 m up the approach from it (the ground #1060 moves), and a hollow taken
- * as flooded 2 m deep (the liquid's surface is then the seat). At each place a Buggy is saved
+ * Places on each: the arrival pad's edge, the middle of the climbing road, the junction of the
+ * monument's road and 8 m up that road from it, and a hollow taken as flooded 2 m deep (the
+ * liquid's surface is then the seat).
+ *
+ * And the places the roads' rebuilding moved (#1009, 24 December 2026). The outer roads are now
+ * planned from the ground and the monument's road is routed over it, so on a saved world the
+ * monument stands about a kilometre from where it stood and the old roads are gone. A player may
+ * have saved anywhere on what was there, so on the six worlds that had a monument a vehicle is
+ * also saved at the old monument site, at the middle of the old straight approach, at the middle
+ * of an old outer approach (OLD_PLACES: no code can compute these any more), and inside the new
+ * monument's footprint, read from the world. That last one is saved on the ground the monument
+ * now stands on: this test's world is the height field alone and has no monument stone in it.
+ * What a vehicle resumed inside a solid does is a separate rule (a re-seat that counts the solid
+ * as ground, #830) and is not held here. At each place a Buggy is saved
  * three ways: resting on today's ground; 3 m under it (the ground has since risen); and 3 m over
  * it (the ground has since fallen). Each is reloaded through the game's own resume.
  */
@@ -85,17 +96,39 @@ const FLOOD = 2
 
 interface Place { name: string; x: number; z: number; flooded?: boolean }
 
+/**
+ * Where the monument, the middle of its straight approach and the middle of an outer approach
+ * stood on these worlds before the roads were rebuilt, x and z. Printed by
+ * tools/saved-world-old-places.ts at commit 607626107, the last that could build both; that tool
+ * went with the code it read. Relief 0, 1 and 2 share a seed's places. Relief 3 had no roads and
+ * no monument.
+ */
+const OLD_PLACES: Readonly<Record<number, { site: [number, number]; approach: [number, number]; outer: [number, number] }>> = {
+  1: { site: [571.9, -244.1], approach: [544.6, -216.6], outer: [314.9, -729.3] },
+  373048: { site: [-682.8, -679.9], approach: [-602.9, -596.8], outer: [505.9, -274.4] },
+}
+
 /** The places a vehicle is saved at on one world. */
-function places(data: TerrainData, ground: HeightSampler): Place[] {
+function places(data: TerrainData, ground: HeightSampler, seed: number): Place[] {
   const out: Place[] = []
   const pad = data.layout.spawns[0]
   if (pad) out.push({ name: 'the arrival pad\'s edge', x: pad.x + 12, z: pad.z })
   const climb = data.roads.find(road => road.kind === 'volcano')
   if (climb) { const p = climb.points[climb.points.length >> 1]; out.push({ name: 'the middle of the climbing road', x: p.x, z: p.z }) }
-  const approach = data.monumentJoin ? data.roads[data.monumentJoin.road] : undefined
+  const approach = data.monumentRoad && data.monumentRoad.road >= 0 ? data.roads[data.monumentRoad.road] : undefined
   if (approach && approach.points.length > 3) {
     const [a, , b] = approach.points
-    out.push({ name: 'the monument approach\'s mouth', x: a.x, z: a.z }, { name: '8 m up the monument approach', x: b.x, z: b.z })
+    out.push({ name: 'the junction of the monument\'s road', x: a.x, z: a.z }, { name: '8 m up the monument\'s road', x: b.x, z: b.z })
+  }
+  // What stood here before the roads were rebuilt, on the worlds that have a monument.
+  const old = data.monument ? OLD_PLACES[seed] : undefined
+  if (old && data.monument) {
+    out.push(
+      { name: 'the old monument site', x: old.site[0], z: old.site[1] },
+      { name: 'the middle of the old straight approach', x: old.approach[0], z: old.approach[1] },
+      { name: 'the middle of an old outer approach', x: old.outer[0], z: old.outer[1] },
+      { name: 'inside the new monument\'s footprint (its ground: no stone in this world)', x: data.monument.x + data.monument.radius * 0.5, z: data.monument.z },
+    )
   }
   // The lowest of a ring of points round the pad stands for a hollow that has since flooded.
   if (pad) {
@@ -116,9 +149,9 @@ describe('a vehicle saved on an Alpine world from before Sierra reloads on the g
     const data = generateTerrain(seed, { ...defaultTerrainSettings(), kind: KIND_ALPINE, look: LOOK_ALPINE, alpineAscent: 1, alpineRelief: relief })
     sealSeam(data)
     const ground = new HeightSampler(data)
-    if (data.monumentJoin) approaches++
+    if (data.monumentRoad && data.monumentRoad.road >= 0) approaches++
     const faults: string[] = []
-    for (const place of places(data, ground)) {
+    for (const place of places(data, ground, seed)) {
       const floor = ground.heightAt(place.x, place.z)
       const liquid = place.flooded ? floor + FLOOD : -Infinity
       const surface = Math.max(floor, liquid)
@@ -171,7 +204,7 @@ describe('a vehicle saved on an Alpine world from before Sierra reloads on the g
     expect(faults, faults.join('\n')).toEqual([])
   }, 120_000)
 
-  it('the worlds hold a monument approach, so its mouth is among the places', () => {
+  it('the worlds hold a monument road, so its junction is among the places', () => {
     expect(approaches).toBeGreaterThan(0)
   })
 })

@@ -2,7 +2,7 @@
  * Does a road laid by a later pass meet the road network at the network's height? (#1060)
  *
  * The roads pass lays the network. Later passes add roads of their own on the finished ground:
- * the monument's approach (monumentLayout.ts, graded by gradeRampRoad in architectureLayout.ts),
+ * the monument's road (monumentLayout.ts, graded by gradeMonumentRoad in monumentRoad.ts),
  * launch ramps and their landing strips, and whatever else pushes onto data.roads. On
  * 24 December 2026 a monument approach on Alpine seed 894493 met the valley road with a 3 to 5 m
  * step: neighbouring road cells 42 degrees apart where a Buggy stands on 14.
@@ -59,7 +59,7 @@ const deg = (rise: number, run: number) => Math.atan2(Math.abs(rise), run) * 180
 
 const table: Record<string, string | number>[] = []
 for (const kind of kinds) {
-  const row = { kind, worlds: 0, laterRoads: 0, monumentApproaches: 0, monumentJoinsOverStand: 0, worstMonumentJoinDeg: 0, joinsMoved: 0, deepJoins: 0, steepJoins: 0, flatsTouched: 0, flatsMovedLater: 0, endsOverStand: 0, roadsOverStandAnywhere: 0, worstEndDeg: 0, worstAt: '' }
+  const row = { kind, worlds: 0, laterRoads: 0, monumentApproaches: 0, monumentJoinsOverStand: 0, worstMonumentJoinDeg: 0, flatsTouched: 0, flatsMovedLater: 0, endsOverStand: 0, roadsOverStandAnywhere: 0, worstEndDeg: 0, worstAt: '' }
   for (const seed of seeds) {
     applyPlanet(kind, seed, { nameSeed: 0, fresh: true })
     for (const [id, value] of sets) params.set(id, value)
@@ -171,12 +171,9 @@ for (const kind of kinds) {
           return { pass: step.pass, cut, cutAt, fill, fillAt, touched, most, mostK, was, now }
         })
         const own = deeds[0]
-        const j = data.monumentJoin
-        console.log(`${kind} MOUTH    seed ${seed} road ${index}: ${j ? `junction at x ${Math.round(j.x)} z ${Math.round(j.z)}, the ground it sets out across stands ${j.depth.toFixed(1)} m from the approach${j.deep ? ' (DEEP: no drivable junction in reach is shallower)' : ''}; the planner worked out a steepest step of ${j.step.toFixed(1)} degrees${j.steep ? ' (STEEP: no junction in reach was drivable as worked out, nearest and cheapest kept)' : ''}; beside the mouth the tallest cut face is ${j.face.toFixed(1)} m and the deepest fill ${j.fill.toFixed(1)} m${j.passed ? `; the nearest, cheapest junction stood in ${j.passed.depth.toFixed(1)} m with a step of ${j.passed.step.toFixed(1)} degrees and was passed over: junction moved ${Math.round(j.passed.moved)} m, approach ${Math.round(j.passed.longer)} m longer` : '; nearest, cheapest junction kept'}` : 'no junction record (the build is before the fix)'}; on the approach's centre line the monument pass itself cut up to ${own.cut.toFixed(1)} m (at ${Math.round(own.cutAt)} m along) and filled up to ${own.fill.toFixed(1)} m (at ${Math.round(own.fillAt)} m); cells of a network road's flat the monument pass moved: ${own.touched}${own.touched ? ` (most ${own.most.toFixed(2)} m at ${xz(own.mostK)})` : ''}`)
+        const mouth = data.monumentRoad?.mouth ?? 0
+        console.log(`${kind} MOUTH    seed ${seed} road ${index}: the road runs ${mouth} points inside the reach of the road it leaves; on its centre line the monument pass itself cut up to ${own.cut.toFixed(1)} m (at ${Math.round(own.cutAt)} m along) and filled up to ${own.fill.toFixed(1)} m (at ${Math.round(own.fillAt)} m); cells of a network road's flat the monument pass moved: ${own.touched}${own.touched ? ` (most ${own.most.toFixed(2)} m at ${xz(own.mostK)})` : ''}`)
         if (own.touched) row.flatsTouched++
-        if (j?.deep) row.deepJoins++
-        if (j?.steep) row.steepJoins++
-        if (j?.passed) row.joinsMoved++
         let later = false
         for (const deed of deeds.slice(1)) {
           if (!deed.touched && deed.cut < 0.05 && deed.fill < 0.05) continue
@@ -209,5 +206,5 @@ for (const kind of kinds) {
   }
   table.push(row)
 }
-console.log(`\nSeeds: ${seeds.join(', ')}. laterRoads: roads no roads pass laid (launch ramps and landing strips among them, which are meant to end at a lip). monumentJoinsOverStand: monument approaches whose first 40 m from the network road has a 4 m step over ${STAND_DEG} degrees, the fault of #1060. joinsMoved: approaches that did not take the nearest, cheapest junction, for its step or for a cutting deeper than 9 m. deepJoins: approaches whose junction stands in a cutting deeper than 9 m, no drivable junction in reach being shallower. steepJoins: approaches for which no junction in reach was drivable as the planner worked it out. flatsTouched: worlds where the monument pass moved a cell of a network road's flat (must be 0). flatsMovedLater: worlds where a pass after it did (the LATER lines say which). endsOverStand: ends of those roads (two a road) with a 4 m step over ${STAND_DEG} degrees within 40 m. roadsOverStandAnywhere: roads with such a step anywhere along them.`)
+console.log(`\nSeeds: ${seeds.join(', ')}. laterRoads: roads no roads pass laid (launch ramps and landing strips among them, which are meant to end at a lip). monumentJoinsOverStand: monument approaches whose first 40 m from the network road has a 4 m step over ${STAND_DEG} degrees, the fault of #1060. flatsTouched: worlds where the monument pass moved a cell of a network road's flat (must be 0). flatsMovedLater: worlds where a pass after it did (the LATER lines say which). endsOverStand: ends of those roads (two a road) with a 4 m step over ${STAND_DEG} degrees within 40 m. roadsOverStandAnywhere: roads with such a step anywhere along them.`)
 console.table(table)

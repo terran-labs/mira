@@ -9,9 +9,8 @@
  * relief 4 and has no ascent, so on any other seed every line reads "ascent none". That world
  * is the default here:
  *
- *   npx tsx tools/alpine-ascent-digest.ts                classic roads
- *   npx tsx tools/alpine-ascent-digest.ts --arrive       roads that arrive
- *   npx tsx tools/alpine-ascent-digest.ts --arrive --seeds 4,7 --set=terrain.alpineGeomorph:2
+ *   npx tsx tools/alpine-ascent-digest.ts
+ *   npx tsx tools/alpine-ascent-digest.ts --seeds 4,7 --set=terrain.alpineGeomorph:2
  *                                                        other worlds and settings (the two
  *                                                        ascent settings are always applied
  *                                                        first, and --set can override them)
@@ -31,7 +30,6 @@ const arg = (name: string) => { const i = process.argv.indexOf(name); return i <
 const seeds = (arg('--seeds')?.split(',').map(Number).filter(Number.isFinite)) ?? [373048]
 const sets = (process.argv.find(a => a.startsWith('--set='))?.slice(6) ?? '').split(',').filter(Boolean)
   .map(kv => { const [id, v] = kv.split(':'); return [id, Number(v)] as const })
-const arrive = process.argv.includes('--arrive')
 
 /** Everything in a value as text, numbers to the millimetre, arrays of numbers folded to a sum. */
 function flat(value: unknown, depth = 0): string {
@@ -54,7 +52,7 @@ function hash(text: string): string {
 }
 const at = (p: { x: number; z: number } | undefined | null) => p ? `${Math.round(p.x)},${Math.round(p.z)}` : 'none'
 
-console.log(`alpine, ${arrive ? 'roads that arrive' : 'classic roads'}${sets.length ? ', ' + sets.map(([id, v]) => `${id} ${v}`).join(', ') : ''}`)
+console.log(`alpine${sets.length ? ', ' + sets.map(([id, v]) => `${id} ${v}`).join(', ') : ''}`)
 for (const seed of seeds) {
   applyPlanet('alpine', seed, { nameSeed: 0, fresh: true })
   // What the ascent playtest sets on top of a fresh Alpine world.
@@ -62,7 +60,7 @@ for (const seed of seeds) {
   params.set('terrain.alpineRelief', 2)
   params.set('terrain.treeCover', 0.7)
   for (const [id, value] of sets) params.set(id, value)
-  const data = generateTerrain(seed, { ...currentTerrainSettings(), ...(arrive && { roadArrivals: 1 }) })
+  const data = generateTerrain(seed, currentTerrainSettings())
   const ascent = data.alpineAscent
   const kinds = new Map<string, number>()
   for (const road of data.roads) {

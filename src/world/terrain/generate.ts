@@ -298,7 +298,7 @@ export interface TerrainLayout {
   /** Arrival and scenic endpoints used to route the outer road network. */
   routeAnchors: SpawnPad[]
   /**
-   * On the surveyed Alpine valley with its Ascent on and roads that arrive (#1009): the route anchor whose classic
+   * On the surveyed Alpine valley with its Ascent on (#1009): the route anchor whose straight
    * approach the survey follows (alpineValley.ts, alpineValleyAnchor), where that approach passes
    * the survey's arrival point (roads.ts, surveyApproachFirst). That direction gets no corridor
    * and no planned road; its approach is laid as surveyed. 0 or absent on every other world, and
@@ -479,7 +479,7 @@ export function computeLayout(seed: number, s: TerrainSettings, size: number): T
   const isles = placeIsles(seed, Math.round(s.isles), size, islandRadius * (1 + s.coastWobble), north)
   const L: TerrainLayout = {
     half, massif, volcano, cones: [], mesas: [], islandRadius, isles, peaks: [], spawnRadius: ringR, summitHeight, spawns, routeAnchors,
-    surveyAnchor: s.roadArrivals === 1 && alpineAscentActive({ seed, settings: s }) ? alpineValleyAnchor(routeAnchors, volcano) : 0,
+    surveyAnchor: alpineAscentActive({ seed, settings: s }) ? alpineValleyAnchor(routeAnchors, volcano) : 0,
     continentLevel: continentLevel(fields, islandRadius, s, isles, size, north),
     spillway: null,
     windX, windZ, fields, seeds,
@@ -1282,12 +1282,11 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
   const band = smoothstep(foot + 45, foot + 115, r) * smoothstep(1.12, 0.9, rr)
   if (band > 0) {
     let clear = 1
-    // With roads that arrive (#1009, terrain.roadArrivals 1) the seven outer road directions
-    // get a corridor too, 90 m clear where the arrival pad's is 160: what a road needs to leave
-    // the foot ring, and no more. Since the world came down to one pad (3 December 2026) their roads
-    // ran into the cliffs that grew there. With the setting off this loop is the pad alone, as before.
+    // The seven outer road directions get a corridor too (#1009), 90 m clear where the arrival
+    // pad's is 160: what a road needs to leave the foot ring, and no more. Since the world came
+    // down to one pad (3 December 2026) their roads ran into the cliffs that grew there.
     // The surveyed valley's own direction gets none: its ground stays as surveyed (L.surveyAnchor).
-    const lanes = s.roadArrivals === 1 ? L.routeAnchors : L.spawns
+    const lanes = L.routeAnchors
     // Seven washes the same would read from the air as the spokes of a wheel. One of them stays
     // shut, chosen by the world's seed, and the open ones swing wider and change width as they go.
     const shut = 1 + (Math.floor(Math.abs(S.approach)) % 7)

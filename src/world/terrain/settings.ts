@@ -4,7 +4,7 @@
  */
 import { defineParam, type Param, worldSeed } from '../../../shared/params'
 import {
-  alpineAscent, alpineGeomorph, alpineGranite, alpineHorn, alpineRock, alpineIceLine, alpineRelief, alpineRevisionParam, alpineSummit, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle, roadArrivals, alpineRiverBanks,
+  alpineAscent, alpineGeomorph, alpineGranite, alpineHorn, alpineRock, alpineIceLine, alpineRelief, alpineRevisionParam, alpineSummit, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle, alpineRiverBanks,
   riverSeating, terrainCaves, terrainWaterwaysV2, worldArrivalCourt, worldSpaceBases,
 } from '../../../shared/previewParams'
 import { BIOME_NAMES, RECIPE_IDS } from '../../../shared/recipes'
@@ -192,8 +192,6 @@ export const LOOK_ALPINE = 2
 /** Everything generation depends on besides the seed. Plain data so tests need no registry. */
 export interface TerrainSettings {
   planetRouteStyles: number
-  /** 1: outer roads are planned from the ground and each arrives somewhere (#1009, roadArrivals.ts). */
-  roadArrivals?: number
   massifStyle: number
   /** 1: Alpine mountain flanks develop granite faces, joints and benches. */
   alpineGranite?: number
@@ -272,7 +270,6 @@ export interface TerrainSettings {
 
 export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   planetRouteStyles,
-  roadArrivals,
   massifStyle,
   alpineGranite,
   alpineValleyPilot,
@@ -356,7 +353,6 @@ export function isLandlocked(settings: Pick<TerrainSettings, 'landlocked' | 'kin
 export function defaultTerrainSettings(): TerrainSettings {
   return {
     planetRouteStyles: planetRouteStyles.def.default,
-    roadArrivals: roadArrivals.def.default,
     massifStyle: massifStyle.def.default,
     alpineGranite: alpineGranite.def.default,
     alpineValleyPilot: alpineValleyPilot.def.default,
@@ -407,7 +403,6 @@ export function defaultTerrainSettings(): TerrainSettings {
 export function currentTerrainSettings(): TerrainSettings {
   return {
     planetRouteStyles: planetRouteStyles.value,
-    roadArrivals: roadArrivals.value,
     massifStyle: massifStyle.value,
     alpineGranite: alpineGranite.value,
     alpineValleyPilot: alpineValleyPilot.value,

@@ -8,10 +8,10 @@
  *   npx tsx tools/world-build-report.ts --seeds 4,7,42  other seeds
  *   npx tsx tools/world-build-report.ts --only alpine,volcanic
  *   npx tsx tools/world-build-report.ts --json          JSON to stdout
- *   npx tsx tools/world-build-report.ts --versus=terrain.roadArrivals:1
+ *   npx tsx tools/world-build-report.ts --versus=terrain.hillRoads:0
  *                                                       each world again with settings changed, and
  *                                                       every stage that moved, before to after
- *   npx tsx tools/world-build-report.ts --set=terrain.roadArrivals:1,terrain.x:2
+ *   npx tsx tools/world-build-report.ts --set=terrain.alpineGeomorph:2,terrain.x:2
  *                                                       set world settings after the recipe
  *
  * The figure is processor time for generateTerrain (the best of three builds after one to warm

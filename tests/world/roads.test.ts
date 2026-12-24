@@ -5,6 +5,7 @@ import { SPAWN_BLEND_RADIUS, SPAWN_FLAT_RADIUS, generateTerrain } from '../../sr
 import { sharedTerrain } from './sharedTerrain'
 import { distanceToPolyline } from '../../src/world/terrain/raster'
 import { type Road } from '../../src/world/terrain/roads'
+import { roadEnds } from '../../src/world/terrain/roadEnds'
 import { RoadField } from '../../src/world/terrain/material'
 import { FORD_DEPTH } from '../../src/world/terrain/roadConstants'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -46,21 +47,21 @@ describe('roads', () => {
     }
   })
 
-  it('give every scenic overlook a road to the ring round the volcano', () => {
+  it('ring the volcano and join every outer road to the network', () => {
     for (const seed of SEEDS) {
       const d = sharedTerrain(seed, { ...settings, massifStyle: 0 })
       const ring = d.roads.find((r) => r.kind === 'plain' && r.closed)!
       expect(ring).toBeTruthy()
-      const approaches = d.roads.filter((r) => r.kind === 'plain' && !r.closed)
       expect(d.layout.spawns).toHaveLength(1)
-      expect(approaches.length).toBe(d.layout.routeAnchors.length - 1)
-      for (let i = 1; i < d.layout.routeAnchors.length; i++) {
-        const pad = d.layout.routeAnchors[i]
-        const road = approaches.find((r) => Math.hypot(r.points[0].x - pad.x, r.points[0].z - pad.z) < SPAWN_FLAT_RADIUS)!
-        expect(road).toBeTruthy()
-        const end = road.points[road.points.length - 1]
-        expect(distanceToPolyline(ring.points, true, end.x, end.z)).toBeLessThan(8)
-      }
+      // The outer roads are planned from the ground and laid only where they arrive somewhere
+      // (#1009), so a direction may have no road and none starts at its anchor. Whatever is laid
+      // must be part of the network: one end at least joins another road. Where the far ends go
+      // is road-ends-1009.test.ts.
+      const ends = roadEnds(d, null)
+      d.roads.forEach((road, index) => {
+        if (road.kind !== 'plain' || road.closed) return
+        expect(ends.some((end) => end.road === index && end.joins), `seed ${seed}: outer road ${index} joins the network`).toBe(true)
+      })
     }
   })
 

@@ -1,13 +1,13 @@
 /**
  * The road to the monument, routed over the ground (#1009).
  *
- * The classic approach (planMonumentApproach, architectureLayout.ts) is one straight line from a
- * road to the monument, graded whatever stands in its way. On mountain ground that line runs
- * through ridges: measured 24 December 2026 on the twelve census seeds of shipped Alpine, the
- * monument pass cut its own approach 29 to 191 m deep on eight of them, a road along the floor of
- * a slot that ends at the monument and nowhere else.
+ * The approach used to be one straight line from a road to the monument, graded whatever stood
+ * in its way. On mountain ground that line ran through ridges: measured 24 December 2026 on the
+ * twelve census seeds of shipped Alpine, the monument pass cut its own approach 29 to 191 m deep
+ * on eight of them, a road along the floor of a slot that ends at the monument and nowhere else.
+ * That planner is gone.
  *
- * With roads that arrive the monument's road is searched the way the outer approaches are
+ * The monument's road is searched the way the outer approaches are
  * (roadArrivals.ts): one search over an 8 m lattice of the ground as the monument pass finds it,
  * started from every road already laid, under the same limits of grade, side slope and earthwork.
  * A candidate site is a site only if such a road reaches it; the monument pass asks here before

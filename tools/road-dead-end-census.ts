@@ -39,15 +39,13 @@
  *   npx tsx tools/road-dead-end-census.ts --seeds 4,7,42        other seeds
  *   npx tsx tools/road-dead-end-census.ts --ends                also list every unjoined end
  *   npx tsx tools/road-dead-end-census.ts --json                one JSON object per world
- *   npx tsx tools/road-dead-end-census.ts --arrive              with the roads that arrive
  *   npx tsx tools/road-dead-end-census.ts --cuts                also list every road that stands over
  *                                                               6 m from the ground the roads pass found
  *                                                               (CUT lines: deepest cut and fill, and how
  *                                                               much of the road is over 6 m and over 9 m)
- *                                                               (terrain.roadArrivals 1)
  *   npx tsx tools/road-dead-end-census.ts --set=terrain.alpineGeomorph:2,terrain.x:1
  *                                                               set world settings after the recipe
- *   npx tsx tools/road-dead-end-census.ts --arrive --only desert --seeds 4 --map /tmp/maps
+ *   npx tsx tools/road-dead-end-census.ts --only desert --seeds 4 --map /tmp/maps
  *                                                               also write one map a world
  *
  * A map is the world from above, north up: ground coloured by how steep it is (pale: a road can
@@ -55,7 +53,7 @@
  * wall), liquid blue, roads in red, turnouts as rings, each of the seven directions drawn from
  * the foot ring and numbered, and a cross on every road end the census calls a dead end.
  *
- * With --arrive it also prints the summit place per kind (at the spur's end, back along the spur,
+ * It also prints the summit place per kind (at the spur's end, back along the spur,
  * or at the landing with no spur laid; the ground it levels and its view when chosen; and how
  * level and open it reads on the finished world, which is what the test holds), and for
  * every walled apron what the ramp placer's own check said when it laid the strip and what the
@@ -63,7 +61,7 @@
  * "open then, open now" is a check that differs from the classifier, "walled then" is a placer
  * that ran out of rounds.
  *
- * With --arrive it also prints, per kind, how many of the seven outer roads were laid and what
+ * And, per kind, how many of the seven outer roads were laid and what
  * each arrives at, the saddles recorded where a join was too steep, and for the directions left
  * without a road how far the search got and why.
  */
@@ -148,10 +146,10 @@ function writeMap(kind: string, seed: number, data: TerrainData, sea: number | n
   }
   const pad = data.layout.spawns[0]
   svg += `<rect x="${Number(px(pad.x)) - 7}" y="${Number(px(pad.z)) - 7}" width="14" height="14" fill="#1c2530"/>`
-  svg += `<rect x="0" y="0" width="${n * S}" height="30" fill="#fbfaf7" fill-opacity="0.85"/><text x="8" y="21" font-size="17" fill="#1c2530">${kind} seed ${seed}${flag('--arrive') ? ', roads that arrive' : ", today's roads"}. Pale: road grade. Tan: Buggy climbs. Brown: to 30 degrees. Black: wall. Blue numbers: no road laid. Orange roads: laid by a later pass. Yellow dots: cutting over 2 m. Teal: fill.</text>`
+  svg += `<rect x="0" y="0" width="${n * S}" height="30" fill="#fbfaf7" fill-opacity="0.85"/><text x="8" y="21" font-size="17" fill="#1c2530">${kind} seed ${seed}. Pale: road grade. Tan: Buggy climbs. Brown: to 30 degrees. Black: wall. Blue numbers: no road laid. Orange roads: laid by a later pass. Yellow dots: cutting over 2 m. Teal: fill.</text>`
   const overlay = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${n * S}" height="${n * S}" font-family="Helvetica, Arial, sans-serif">${svg}</svg>`)
   pending.push(sharp(rgb, { raw: { width: n, height: n, channels: 3 } }).resize(n * S, n * S, { kernel: 'nearest' })
-    .composite([{ input: overlay }]).png().toFile(join(mapDir!, `roads-${kind}-${seed}${flag('--arrive') ? '-arrive' : ''}.png`)))
+    .composite([{ input: overlay }]).png().toFile(join(mapDir!, `roads-${kind}-${seed}.png`)))
 }
 
 /** What laid this end, read from the road itself. */
@@ -185,7 +183,7 @@ for (const kind of kinds) {
   for (const seed of seeds) {
     applyPlanet(kind, seed, { nameSeed: 0, fresh: true })
     for (const [id, value] of sets) params.set(id, value)
-    const settings = { ...currentTerrainSettings(), ...(flag('--arrive') && { roadArrivals: 1 }) }
+    const settings = currentTerrainSettings()
     // --cuts keeps the ground as the roads pass found it, to measure each road against.
     let natural: Float32Array | null = null
     const data = flag('--cuts')
@@ -213,7 +211,7 @@ for (const kind of kinds) {
         if (cut > 6 || fill > 6) console.log(`${kind} CUT      seed ${seed} road ${index} (${road.kind}${road.arrives ? ', arrives ' + road.arrives : ''}${road.surface ? ', ' + road.surface : ''}): ${round(length)} m long, deepest cut ${cut.toFixed(1)} m at x ${round(cutAt.x)} z ${round(cutAt.z)}, deepest fill ${fill.toFixed(1)} m; ${round(over6)} m of it over 6 m from the ground, ${round(over9)} m over 9 m`)
       })
     }
-    // Ramps and overlooks placed: with roads that arrive, a site whose strip ends walled is passed over.
+    // Ramps and overlooks placed: a site whose strip ends walled is passed over.
     row.ramps += data.architectures?.length ?? 0
     const plan = data.roadPlanStats
     if (plan) {
@@ -226,7 +224,7 @@ for (const kind of kinds) {
       for (const [name, ms] of Object.entries(plan.ms)) t[name] = ((t[name] as number) ?? 0) + ms
       timings.set(kind, t)
     }
-    if (flag('--arrive')) {
+    {
       const laid = data.roads.filter(r => r.arrives && r.arrives !== 'arrival')
       const a = arrivals.get(kind) ?? { kind, worlds: 0, laid: 0, coast: 0, join: 0, viewpoint: 0, meadow: 0, loop: 0, circuit: 0, served: 0, possible: 0, fewest: 99, underFour: 0, saddles: 0, buildMs: 0 }
       a.worlds++
@@ -391,7 +389,7 @@ if (!flag('--json')) {
   console.log(`\nSeeds: ${seeds.join(', ')}`)
   console.table(table)
   console.table(origins)
-  console.log('WARM figures: many worlds in one process, and the first kinds of the run are the least warm. For what a player pays (one world, fresh process) run tools/road-pass-cold.ts. The roads pass, mean a world, ms on the clock: searches run by the outer road planner, their time, lattice points settled (thousands), longestCost (not a mean: the dearest search cost any laid road of the kind ends at, in metres of cost, which a limit on the search must stay above), then every stage of the pass in order (trunk roads, the planner from lattice to notes or the classic approaches, hill roads, banks, flatten, turnouts). The stages sum to the pass.')
+  console.log('WARM figures: many worlds in one process, and the first kinds of the run are the least warm. For what a player pays (one world, fresh process) run tools/road-pass-cold.ts. The roads pass, mean a world, ms on the clock: searches run by the outer road planner, their time, lattice points settled (thousands), longestCost (not a mean: the dearest search cost any laid road of the kind ends at, in metres of cost, which a limit on the search must stay above), then every stage of the pass in order (trunk roads, the planner from lattice to notes, hill roads, banks, flatten, turnouts). The stages sum to the pass.')
   console.table([...timings.values()].map(t => Object.fromEntries(Object.entries(t).filter(([k]) => k !== 'at').map(([k, v]) => [k, typeof v === 'number' && k !== 'worlds' && k !== 'longestCost' ? +(v / (t.worlds as number)).toFixed(1) : typeof v === 'number' ? Math.round(v) : v]))))
   if (summits.size) {
     console.log('The summit place. atEnd: at the spur\'s end. onSpur: back along the spur, with meanCutM of spur not laid. atLanding: on level ground at the landing, no spur laid. bench: on a bench cut at the landing, no spur laid. shoulder: on a bench beside the climb lower down, the climb above it not laid. hairpin: the same on the outside of a switchback corner. layby: on the road itself, 3 m to the view side, the road level through it and ending at its far edge (its cut and fill are the ground beyond the road\'s own flat). meanBackM: how far down the climb, over shoulders, hairpins and lay-bys. meanFaceM, highestFaceM and meanFillM are over benches, shoulders, hairpins and lay-bys: the cut face behind and the fill at the outer edge (m). small: a 12 m disc (every bench, shoulder, hairpin and lay-by is one). classicTop: no place fits within 120 m of road below the landing, so the climb and spur are laid as the classic roads lay them, with a line for every point tried. refused: a summit with nothing laid at all (none by the present rule); the reasons are in the refusals table below. view is the mean share of the circumference open when chosen. finishedNotLevel and finishedNoView: laid places that read over 1 m out of level, or under a quarter open, on the finished world: what the test fails on.')

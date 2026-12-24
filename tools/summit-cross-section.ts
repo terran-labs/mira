@@ -26,8 +26,8 @@
  *   npx tsx tools/summit-cross-section.ts --kind volcanic --seed 349433
  *   npx tsx tools/summit-cross-section.ts --kind obsidian --seed 349433 --back 160 --step 8
  *
- * Roads that arrive are on, so the climb is the one the summit rule saw (whole where the top was
- * left classic, cut short where a place was laid). A report, not a check.
+ * The climb is the one the summit rule saw (whole where the top was left classic, cut short
+ * where a place was laid). A report, not a check.
  */
 import { params } from '../shared/params'
 import { applyPlanet } from '../src/world/planets'
@@ -54,7 +54,7 @@ const passes = defaultPasses().map(pass => ({
     pass.run(data)
   },
 }))
-const world = generateTerrain(seed, { ...currentTerrainSettings(), roadArrivals: 1 }, { passes })
+const world = generateTerrain(seed, currentTerrainSettings(), { passes })
 const ground = natural as Float32Array | null
 if (!ground) throw new Error('no roads pass ran')
 const n = world.resolution, c = world.cell, half = world.size / 2

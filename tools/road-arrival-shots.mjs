@@ -4,7 +4,7 @@
  * monument and of the road from the arrival pad. A capture, not a check.
  *
  *   node tools/road-arrival-shots.mjs /tmp/out [links] [shots] [--desktop|--phone] [--webgl|--webgpu]
- *     [--set=terrain.roadArrivals=1] [--tag=name] [--at=x,z] [--toward=x,z] [--pose=shot:ex,ey,ez,lx,ly,lz]
+ *     [--set=id=value,id=value] [--tag=name] [--at=x,z] [--toward=x,z] [--pose=shot:ex,ey,ez,lx,ly,lz]
  *
  * `links` is a list of world links as the game takes them after `?world=`, joined with `+` (a
  * link has commas of its own). Default: one of each kind on seed 349433. An Alpine link must
@@ -148,8 +148,8 @@ const pose = ({ name, pin, at, toward }) => {
     if (!found) return 'no road ends at the summit place'
     return { ...frame(place, found, name === 'summit-air'), place: { x: place.x, y: place.y, z: place.z, radius: place.radius, where: summit.where } }
   }
-  // The monument's road: the routed one where roads that arrive laid it, else the straight approach.
-  const index = data.monumentRoad ? data.monumentRoad.road : data.monumentJoin ? data.monumentJoin.road : -1
+  // The monument's road, where the world has one.
+  const index = data.monumentRoad ? data.monumentRoad.road : -1
   const road = data.roads[index]
   if (name === 'pad-monument' || name === 'pad-road') {
     const pad = data.layout.spawns[0], m = data.monument, size = data.size
@@ -230,7 +230,6 @@ try {
       await page.goto(`${base}?world=${world}&autoplay=1&vehicle=jet&daydream=0&room=arrivals-${label}-${size}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
       await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 180000 })
       const actual = await page.evaluate(() => window.mira.game.backend)
-      const arrivals = await page.evaluate(() => window.mira.terrain.data.settings.roadArrivals)
       await page.evaluate(() => {
         const { params, game } = window.mira
         game.quality.setAuto(false)
@@ -248,7 +247,7 @@ try {
         await ticks(page, 240)
         const file = `${label}-${name}-${size}-${actual}${tag ? '-' + tag : ''}.png`
         await page.screenshot({ path: `${out}/${file}` })
-        const row = { file, world, roadArrivals: arrivals, backend: actual, size, ...posed, pin: `--pose=${name}:${posed.pose}`, errors: errors.splice(0) }
+        const row = { file, world, backend: actual, size, ...posed, pin: `--pose=${name}:${posed.pose}`, errors: errors.splice(0) }
         report.push(row)
         console.log(JSON.stringify(row))
       }

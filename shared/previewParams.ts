@@ -591,16 +591,6 @@ export const planetRouteStyles = defineParam<number>({
   group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
 })
 
-/**
- * Outer roads planned from the ground (#1009, roadArrivals.ts): each reaches the coast, a
- * neighbouring road or open ground with a turnout, or is not laid. 0 keeps the roads worlds had
- * before it, exactly.
- */
-export const roadArrivals = defineParam<number>({
-  id: 'terrain.roadArrivals', label: 'Outer roads: 0 classic, 1 roads that arrive',
-  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
-})
-
 export const alpineRoadLook = defineParam<number>({
   id: 'terrain.alpineRoadLook', label: 'Alpine roads: 0 slate composite, 1 by route, 2 stone causeway, 3 basalt decking, 4 granite pass',
   group: 'Terrain', scope: 'client', default: 1, min: 0, max: 4, step: 1,

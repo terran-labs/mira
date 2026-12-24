@@ -3,7 +3,7 @@
  * canyons on several worlds". The bug this catches: a planner that picks a road's end before it
  * reads the ground there, which cut the seven outer roads into trenches that stopped dead.
  *
- * Held on every planet kind, with the roads that arrive (terrain.roadArrivals 1):
+ * Held on every planet kind:
  *  - no planner road ends in a pocket walled by ground no wheeled vehicle climbs, and
  *  - every outer road's far end joins a road or stands at a place.
  * The classifier and its definitions are in src/world/terrain/roadEnds.ts.
@@ -51,7 +51,7 @@ describe('road ends (#1009)', () => {
     it(`${planet.id}: no road ends at a wall`, () => {
       for (const seed of SEEDS) {
         applyPlanet(planet.id, seed, { nameSeed: 0, fresh: true })
-        const data = generateTerrain(seed, { ...currentTerrainSettings(), roadArrivals: 1 })
+        const data = generateTerrain(seed, currentTerrainSettings())
         const level = params.get('world.lavaAltitude')?.value
         const ends = roadEnds(data, typeof level === 'number' ? level : null)
         const at = (end: (typeof ends)[number]) => `${planet.id} seed ${seed} road ${end.road} ${end.which} at x ${Math.round(end.x)} z ${Math.round(end.z)}`

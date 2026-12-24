@@ -7,23 +7,22 @@
  * far end and no other way out. The owner, the same day: "roads that lead into dead-end box
  * canyons on several worlds".
  *
- * Held with roads that arrive (terrain.roadArrivals 1), which routes that road over the ground
- * and takes a monument site only where such a road reaches it (src/world/terrain/monumentRoad.ts):
+ * The monument's road is now routed over the ground, and a monument site is taken only where
+ * such a road reaches it (src/world/terrain/monumentRoad.ts). Held:
  *  - the world still has its monument;
  *  - on that road's centre line the monument pass neither cut nor filled past the outer roads'
  *    earthwork limit (the ground just before the pass against the ground just after);
  *  - the junction is the one #1060 asks for: no cell of another road's flat is moved, and no 4 m
  *    of the new road, on its centre line or 6 m either side, is steeper than a wheeled vehicle
- *    takes. That rule is written once, in tests/world/roadJunction.ts; the classic approach is
- *    held to it in monument-approach-join-1060.test.ts and the routed road here.
+ *    takes. That rule is written once, in tests/world/roadJunction.ts.
  *
  * A world where no candidate site has a road within the limits keeps its monument without a
- * road (never the classic slot). That is not a fault a player meets, so it is not held here:
+ * road (never a slot cut to it). That is not a fault a player meets, so it is not held here:
  * tools/monument-road-sites.ts counts it (noRoad; none in 24 builds on 24 December 2026).
  *
  * Each world is built only as far as the monument pass, which keeps twelve under ten seconds.
  * What later passes do to this ground is theirs to hold. tools/monument-road-sites.ts prints the
- * same figures beside the classic road's, and where each monument stood before.
+ * same figures a world.
  */
 import { describe, expect, it } from 'vitest'
 import { applyPlanet } from '../../src/world/planets'
@@ -56,7 +55,7 @@ describe('no road runs along the floor of a slot to a dead end (#1009)', () => {
       const stop = all.findIndex(pass => pass.name === 'monument')
       // (Cast, not annotated: both are set inside the pass, which the checker does not follow.)
       let before = null as Float32Array | null, beside = null as Float32Array | null
-      const data = generateTerrain(seed, { ...currentTerrainSettings(), roadArrivals: 1 }, {
+      const data = generateTerrain(seed, currentTerrainSettings(), {
         passes: all.slice(0, stop + 1).map(pass => ({
           name: pass.name,
           run(world: TerrainData) {
@@ -68,7 +67,7 @@ describe('no road runs along the floor of a slot to a dead end (#1009)', () => {
       const where = `alpine seed ${seed}`
       expect(data.monument, `${where}: a monument`).toBeTruthy()
       const note = data.monumentRoad
-      expect(note, `${where}: roads that arrive apply`).toBeTruthy()
+      expect(note, `${where}: the monument pass records its road`).toBeTruthy()
       // No road within the limits: the monument stands without one, and there is nothing to cut.
       if (note!.road < 0) return
       const road = data.roads[note!.road]

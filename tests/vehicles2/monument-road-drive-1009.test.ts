@@ -66,10 +66,10 @@ describe('a Buggy drives the monument road (#1009)', () => {
       for (const [id, value] of set) params.set(id, value)
       const all = defaultPasses()
       const stop = all.findIndex(pass => pass.name === 'monument')
-      const data = generateTerrain(seed, { ...currentTerrainSettings(), roadArrivals: 1 }, { passes: all.slice(0, stop + 1) })
+      const data = generateTerrain(seed, currentTerrainSettings(), { passes: all.slice(0, stop + 1) })
       sealSeam(data)
       const note = data.monumentRoad
-      expect(note, `${ground} seed ${seed}: roads that arrive apply`).toBeTruthy()
+      expect(note, `${ground} seed ${seed}: the monument pass records its road`).toBeTruthy()
       // No road within the limits: the monument stands without one, and there is nothing to drive.
       if (note!.road < 0) return
       const road = data.roads[note!.road]

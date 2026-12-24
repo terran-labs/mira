@@ -1,6 +1,10 @@
 /**
  * Approach roads that arrive (#1009).
  *
+ * This is how every world's outer roads are laid. Until 24 December 2026 it sat behind a world
+ * setting beside the roads it replaced; those are gone (the owner ruled out a switch that keeps
+ * old ground), and a saved world gets these roads when it is next built.
+ *
  * The outer roads used to run from seven fixed points on the spawn ring inward to the foot ring.
  * Those points were spawn pads until 3 December 2026. Since then nothing stands there, the ground
  * is no longer levelled or kept clear, and the planner still pinned each road's outer end to the
@@ -187,7 +191,7 @@ declare module './generate' {
     roadSummit?: RoadSummit
     /**
      * The summit rim line: the spur off the summit landing as the planner draws it, whether or
-     * not it is laid as a road. With the classic roads it is the laid 'rim' road itself. With
+     * not it is laid as a road. On a classic top it is the laid 'rim' road itself. With
      * roads that arrive the laid road may stop short of it or not exist (roadSummit says), and
      * this stays whole, so passes that take their bearings from the line (the Alpine ascent and
      * valley) read the same line either way. Never painted, never driven from this field.
@@ -344,10 +348,6 @@ const SEARCH_REACH = Infinity
 const DOT_END = 0.92
 const DOT_SEARCH = 0.8
 const DOT_SADDLE = 0.5
-
-export function roadArrivalsOn(data: TerrainData): boolean {
-  return data.settings.roadArrivals === 1
-}
 
 /** Level the turnouts and paint them. Call after flattenRoads. */
 export function gradeTurnouts(data: TerrainData): void {

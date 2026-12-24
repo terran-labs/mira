@@ -55,7 +55,10 @@ const searches: { name: string; probe: Partial<typeof SUMMIT_PROBE> }[] = [
 for (const kind of kinds) {
   const table: Record<string, string | number>[] = []
   for (const seed of seeds) {
-    // The classic roads on the ground as the roads pass found it: the whole climb, and the cone under it.
+    // The roads on the ground as the roads pass found it: the climb and the cone under it. The
+    // climb is whole only where the top is left classic; where a place was laid it stops there, and
+    // the searches below read no further up than it goes. (This once built the roads of before
+    // #1009 for the whole climb; they are gone.)
     applyPlanet(kind, seed, { nameSeed: 0, fresh: true })
     for (const [id, value] of sets) params.set(id, value)
     let natural: Float32Array | null = null
@@ -66,7 +69,7 @@ for (const kind of kinds) {
         pass.run(data)
       },
     }))
-    const classic = generateTerrain(seed, { ...currentTerrainSettings(), roadArrivals: 0 }, { passes })
+    const classic = generateTerrain(seed, currentTerrainSettings(), { passes })
     const found = natural as Float32Array | null
     const climb = classic.roads.find(road => road.kind === 'volcano')
     if (!found || !climb || climb.points.length < 3) {
@@ -99,7 +102,7 @@ for (const kind of kinds) {
       Object.assign(SUMMIT_PROBE, shipped, { back: Infinity }, search.probe)
       applyPlanet(kind, seed, { nameSeed: 0, fresh: true })
       for (const [id, value] of sets) params.set(id, value)
-      const world = generateTerrain(seed, { ...currentTerrainSettings(), roadArrivals: 1 })
+      const world = generateTerrain(seed, currentTerrainSettings())
       Object.assign(SUMMIT_PROBE, shipped)
       const place = world.roadSummit
       const key = search.name.replace(/[ -]/g, '')
