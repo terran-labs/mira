@@ -1072,7 +1072,16 @@ export class ProceduralTerrain implements Terrain {
    * the heights generated off the main thread. The shell sets it while the galaxy covers the
    * world, where a half-built world cannot be seen. See regenerateStaged.
    */
-  staged = false
+  get staged(): boolean { return this.stagedNow }
+  set staged(on: boolean) {
+    const was = this.stagedNow
+    this.stagedNow = on
+    // The shell clears this before it lets the world draw again. Whatever the entry warm-up left
+    // of the deferred caverns (it timed out, or threw) is built here, still under the cover,
+    // and not on the first frame in view (#904). Usually nothing is left and this costs nothing.
+    if (was && !on && this.building === 0) this.caverns.flushDeferredFar()
+  }
+  private stagedNow = false
   /** The rebuild in progress, if any. A newer one supersedes it. */
   private building = 0
   private built: Promise<void> = Promise.resolve()

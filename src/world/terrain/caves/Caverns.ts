@@ -949,6 +949,11 @@ export class Caverns implements System {
     return entry
   }
 
+  /** Build every far volume still deferred, now. For the terrain, as an entry's cover is about to lift (#904). */
+  flushDeferredFar(): void {
+    this.flushPendingFar()
+  }
+
   private flushPendingFar(): void {
     if (!this.pendingFar.length) return
     while (this.pendingFar.length > 0) {
