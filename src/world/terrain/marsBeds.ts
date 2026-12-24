@@ -274,9 +274,14 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
       const r = toe - t * run
       const x = u * r, z = v * r
       const rise = Math.max(0, knee - ankle)
-      const a = THREE.MathUtils.clamp(2 * (1 - rise / (run * summit * 0.63)), 0.28, 1)
-      const q = t < a ? t * t / (2 * a) : t - a * 0.5
-      const fill = rise * q / (1 - 0.5 * a)
+      // On the uphill side there is less rise left. Give that fan a
+      // longer shallow tail, keeping the last pitch below the wall.
+      // Join a power curve to a straight slope with equal tangents.
+      const pitch = run * summit * 0.63
+      const bend = THREE.MathUtils.clamp(2 * (1 - rise / pitch), 0.28, 0.85)
+      const power = THREE.MathUtils.clamp(bend / Math.max(0.01, rise / pitch - (1 - bend)), 2, 6)
+      const q = t < bend ? bend / power * (t / bend) ** power : t - bend + bend / power
+      const fill = rise * q / (1 - bend + bend / power)
       const gully = channel * summit * 0.37 * t * t * (1 - t) ** 2
       const groundY = ground(x, z)
       const blend = smoothstep(0, 0.82, t)
