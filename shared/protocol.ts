@@ -533,6 +533,8 @@ export type ClientMessage =
   | { type: 'voice-channel'; channel: VoiceChannel }
   /** Players this listener has muted: the room stops sending their speech. */
   | { type: 'voice-mutes'; ids: number[] }
+  /** This listener's voice range in metres, so the room can stop sending Nearby speakers beyond it (#856). Sent only to a room whose voice-session carried `earshot`. */
+  | { type: 'voice-range'; m: number }
   /**
    * `resume` is a random secret this tab keeps for this room. In a room with `game.rejoin`
    * on, a player who drops and says hello again with the same secret within the grace time
@@ -678,7 +680,7 @@ export type TagEvent =
 
 export type ServerMessage =
   /** Voice (shared/voice.ts): a session for this join, with its ICE servers. */
-  | { type: 'voice-session'; gen: number; iceServers: VoiceIceServer[]; ttl: number }
+  | { type: 'voice-session'; gen: number; iceServers: VoiceIceServer[]; ttl: number; /** This room applies earshot and takes `voice-range` (#856). */ earshot?: true }
   | { type: 'voice-answer'; gen: number; sdp: string }
   /** The SFU's offer adding subscriptions; each mid plays speaker `from`. */
   | { type: 'voice-offer'; gen: number; sdp: string; tracks: { mid: string; from: number }[] }

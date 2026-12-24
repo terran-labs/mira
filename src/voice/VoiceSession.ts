@@ -85,6 +85,9 @@ export class VoiceSession {
   private connection?: RTCPeerConnection
   /** The room's generation for this join, from voice-session. */
   private gen = 0
+  /** The room applies earshot and takes this listener's voice range (#856). An older room does not know the message. */
+  private takesRange = false
+  get earshot(): boolean { return this.takesRange }
   private queue: Promise<void> = Promise.resolve()
   /** Subscription mids and whose speech each carries. */
   private readonly mids = new Map<string, number>()
@@ -224,6 +227,7 @@ export class VoiceSession {
     if (msg.type === 'voice-session') {
       if (this.gen) return Promise.resolve()
       this.gen = msg.gen
+      this.takesRange = msg.earshot === true
     } else if (msg.gen !== this.gen) return Promise.resolve()
     const generation = this.generation
     this.queue = this.queue.then(async () => {
@@ -400,6 +404,7 @@ export class VoiceSession {
     this.joined = false
     this.pending = undefined
     this.gen = 0
+    this.takesRange = false
     this.queue = Promise.resolve()
     clearTimeout(this.refresh)
     this.refresh = undefined

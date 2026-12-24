@@ -534,7 +534,7 @@ export class Room {
     this.onBanishes = opts.onBanishes
     this.analytics = opts.analytics
     this.trackTask = opts.track
-    this.voice = new RoomVoice(opts.voice ?? null, () => this.paramBool(voiceOn.def), this.now, this.tag, opts.track)
+    this.voice = new RoomVoice(opts.voice ?? null, () => this.paramBool(voiceOn.def), this.now, this.tag, opts.track, (a, b) => this.voiceDistance(a as Player, b as Player))
     this.reportSender = opts.reportPlayer ?? null
     this.reportRoomBucket = new ChatBucket(REPORT_ROOM_BURST, REPORT_ROOM_REFILL_S, this.now())
     this.maxPlayers = opts.maxPlayers ?? MAX_ROOM_PLAYERS
@@ -871,6 +871,9 @@ export class Room {
         break
       case 'voice-channel':
         this.voice.setChannel(peer, player, msg.channel)
+        break
+      case 'voice-range':
+        this.voice.setRange(player, msg.m)
         break
       case 'chat':
         this.onChat(peer, player, msg.text, msg.bot)
@@ -1711,6 +1714,7 @@ export class Room {
     const wasPaused = this.isPaused(player)
     player.lastState = state
     player.lastStateAt = this.now()
+    this.voice.moved()
     // Pausing or resuming is kept with the room's roster, so a rebuilt room counts this player
     // right before their next state (see pausedOf); written lazily, see PAUSE_PERSIST_MS.
     if (Boolean(state.paused) !== wasPaused && player.token && this.rejoinOn()) this.pauseUnsaved = true
@@ -2653,6 +2657,14 @@ export class Room {
    */
   private wrapSize(): number {
     return tileSize(this.values.get('terrain.planetSize') ?? 1)
+  }
+
+  /** Metres between two players for voice earshot (server/voice.ts), or null when either has sent no usable position yet. */
+  private voiceDistance(a: Player, b: Player): number | null {
+    const pa = a.lastState?.p, pb = b.lastState?.p
+    if (!pa || !pb) return null
+    const metres = this.dist(pa, pb)
+    return Number.isFinite(metres) ? metres : null
   }
 
   /** Distance between two positions, the short way round on a wrapping world. */

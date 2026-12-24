@@ -24,6 +24,7 @@ import { type ServerMessage } from '../shared/protocol'
 import {
   cleanIds, cleanMid, cleanPublishSdp, cleanSdp, DEFAULT_VOICE_CHANNEL, isVoiceChannel, isVoiceGen, MAX_VOICE_JSON_BYTES,
   type VoiceChannel, type VoiceEndReason, VOICE_PARTICIPANTS, VOICE_TURN_TTL_S,
+  cleanVoiceRange, VOICE_EARSHOT_ADD_M, VOICE_EARSHOT_DROP_M, VOICE_EARSHOT_SWEEP_MS, VOICE_RANGE_MAX_M,
 } from '../shared/voice'
 import type { Peer } from './room'
 import { logEvent } from './log'
@@ -73,6 +74,8 @@ interface Member {
   busy: boolean
   awaiting: { resolve(sdp: string): void; reject(error: Error): void } | null
   mutes: Set<number>
+  /** How far this listener hears Nearby speakers, metres (#856): the widest allowed until the browser says. */
+  range: number
   misses: Map<number, { gen: number; count: number }>
   retry: ReturnType<typeof setTimeout> | null
   pubTimer: ReturnType<typeof setTimeout> | null
@@ -99,7 +102,10 @@ export class RoomVoice {
     private readonly now: () => number,
     private readonly tag: string,
     private readonly track: (p: Promise<unknown>) => void = p => { void p },
+    /** Metres between two players the short way round the world, or null when either position is unknown (#856). Absent: no earshot rule. */
+    private readonly distance: ((a: VoicePlayer, b: VoicePlayer) => number | null) | null = null,
   ) {}
+  private sweptAt = -Infinity
 
   /** Voice is configured on this server (the welcome's `voice`). */
   get configured(): boolean { return this.provider !== null }
@@ -117,7 +123,7 @@ export class RoomVoice {
     if (this.members.size >= VOICE_PARTICIPANTS) { sendTo(peer, { type: 'voice-end', reason: 'full' }); return }
     const member: Member = {
       peer, player, gen: this.nextGen++, listen: listen === true, joinedAt: this.now(), sessionId: null, turnUsers: [], iceAt: this.now(),
-      pubMid: null, ready: false, subs: new Map(), busy: true, awaiting: null, mutes: new Set(), misses: new Map(), retry: null, pubTimer: null,
+      pubMid: null, ready: false, subs: new Map(), busy: true, awaiting: null, mutes: new Set(), range: VOICE_RANGE_MAX_M, misses: new Map(), retry: null, pubTimer: null,
     }
     this.members.set(player, member)
     player.voiceChannel = DEFAULT_VOICE_CHANNEL
@@ -137,7 +143,7 @@ export class RoomVoice {
     m.sessionId = sessionRes.value
     if (!this.current(m)) { this.release(m); return }
     m.busy = false
-    if (!sendTo(m.peer, { type: 'voice-session', gen: m.gen, iceServers: ice.iceServers, ttl: VOICE_TURN_TTL_S })) {
+    if (!sendTo(m.peer, { type: 'voice-session', gen: m.gen, iceServers: ice.iceServers, ttl: VOICE_TURN_TTL_S, ...(this.distance ? { earshot: true as const } : {}) })) {
       this.fail(m, new VoiceProviderError('session', 200, 'size'))
       return
     }
@@ -228,6 +234,38 @@ export class RoomVoice {
     this.pump(m)
   }
 
+  /** The listener's own voice range: the room stops sending Nearby speakers beyond it (#856). */
+  setRange(player: VoicePlayer, metres: unknown): void {
+    const m = this.members.get(player)
+    const range = cleanVoiceRange(metres)
+    if (!m || range === null) { this.rejected++; return }
+    if (!this.takeBudget(player)) return
+    if (range === m.range) return
+    m.range = range
+    this.pump(m)
+  }
+
+  /** A player moved: look again at who is in earshot, at most once per sweep interval. Costs nothing with nobody in voice. */
+  moved(): void {
+    if (!this.distance || this.members.size < 2) return
+    const now = this.now()
+    if (now - this.sweptAt < VOICE_EARSHOT_SWEEP_MS) return
+    this.sweptAt = now
+    for (const m of this.members.values()) this.pump(m)
+  }
+
+  /**
+   * Whether the room forwards this speaker to this listener by distance. Everyone reaches
+   * everyone; an unknown position is in earshot, so missing data never silences anyone; and a
+   * speaker already being forwarded stays until well past the edge.
+   */
+  private inEarshot(m: Member, speaker: Member): boolean {
+    if (!this.distance || speaker.player.voiceChannel !== 'spatial') return true
+    const metres = this.distance(m.player, speaker.player)
+    if (metres === null) return true
+    return metres <= m.range + (m.subs.has(speaker.player.info.id) ? VOICE_EARSHOT_DROP_M : VOICE_EARSHOT_ADD_M)
+  }
+
   muteChanged(player: VoicePlayer): void {
     const m = this.members.get(player)
     if (!m) return
@@ -243,6 +281,8 @@ export class RoomVoice {
     for (const other of this.members.values()) {
       if (other === m || other.sessionId !== null) sendTo(other.peer, { type: 'voice-channel', from: player.info.id, channel })
     }
+    // Everyone reaches listeners out of earshot at once; back on Nearby they fall away again.
+    if (this.distance) for (const other of this.members.values()) if (other !== m) this.pump(other)
   }
 
   /** The player left voice, dropped, rejoined elsewhere or was removed. Never rate limited. */
@@ -306,6 +346,7 @@ export class RoomVoice {
     for (const other of this.members.values()) {
       if (other === m || other.pubMid === null || other.sessionId === null || other.player.heldUntil || other.player.info.muted) continue
       if (m.mutes.has(other.player.info.id)) continue
+      if (!this.inEarshot(m, other)) continue
       speakers.set(other.player.info.id, other)
     }
     const drop: string[] = []
