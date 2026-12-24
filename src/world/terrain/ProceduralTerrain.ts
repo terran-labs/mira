@@ -2000,7 +2000,7 @@ export class ProceduralTerrain implements Terrain {
     let rimHeight = 0
     // Where the summit road ends on a shoulder below the rim (#1009), that is the landing.
     const place = this.data.roadSummit
-    const shoulder = place && !place.refused && place.where === 'shoulder' ? { x: place.x, y: place.y, z: place.z } : undefined
+    const shoulder = place && !place.refused && (place.where === 'shoulder' || place.where === 'hairpin') ? { x: place.x, y: place.y, z: place.z } : undefined
     const landing = this.data.layout.massif ? shoulder ?? rim?.points[0] : undefined
     if (landing) {
       rimHeight = landing.y

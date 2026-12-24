@@ -1388,9 +1388,17 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
   if (place && data.roadSummit && !data.roadSummit.refused) {
     profile(place.points, false, last.y, place.endY)
     rim = place.points.length >= 2 ? { ...rim, points: place.points } : null
-    // A shoulder: the summit road ends below the landing, and the climb above it is not laid.
-    if (place.climbEnd !== undefined) main.points.length = place.climbEnd + 1
+    // The summit road ends at a bench, at the landing or below it. The climb above is not laid,
+    // and it comes into the bench level (roadArrivals.ts, BENCH_RUN_IN).
+    if (place.climbEnd !== undefined) {
+      main.points.length = place.climbEnd + 1
+      for (let i = place.climbLevelFrom!; i <= place.climbEnd; i++) main.points[i].y = place.climbLevel!
+    }
   }
+  // No place fits anywhere on the climb: a world without a summit road. The climb still keeps
+  // the outer roads off its line, so they are the same roads either way.
+  const noSummitRoad = !!place?.none
+  if (noSummitRoad) rim = null
 
   // Open the foot road and remove any approach that would cross the outflow.
   // The upstream road keeps the established road kinds for map and bot routing.
@@ -1400,7 +1408,7 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
   const ring = footRoad(data, s)
   const arc = openRimSpillway(ring, v.x, v.z, sx, sz, clearance)
   const foot = arc ? { ...arc, kind: 'plain' as const } : ring
-  alignCrossing(main, foot)
+  if (!noSummitRoad) alignCrossing(main, foot)
   const outsideOutlet = (road: Road) => road.points.every(p => rayDist2D(p.x - v.x, p.z - v.z, sx, sz) >= clearance)
   planLap(data, 'trunk roads')
   const laid = roadArrivalsOn(data)
@@ -1417,7 +1425,7 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
   }
   const hills = hillRoads(data, s, foot, approaches, main, laid).filter(outsideOutlet)
   planLap(data, 'hill roads')
-  return [main, ...(rim ? [rim] : []), foot, ...approaches, ...hills]
+  return [...(noSummitRoad ? [] : [main]), ...(rim ? [rim] : []), foot, ...approaches, ...hills]
 }
 
 /** Cut daylight above the switchback and spread fill below it. The road paint
