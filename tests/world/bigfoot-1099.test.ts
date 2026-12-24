@@ -1,8 +1,46 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { bigfootSpecies, createBigfoot } from '../../src/world/creatures/bigfoot'
+import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
+import { planBigfoot } from '../../src/world/creatures/bigfootTrail'
+import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
+import { settingsForRecipe } from '../../src/world/planetMap'
+import { planetById } from '../../src/world/planetRecipes'
+import { hourWhere } from '../../src/world/sky/hourWhere'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { sharedTerrain } from './sharedTerrain'
 
 describe('Alpine tree line', () => {
+  it('crosses the view of a parked driver at local dusk and walks behind a real tree', () => {
+    const alpine = planetById('alpine')!
+    const settings = settingsForRecipe({ ...alpine, values: { ...alpine.values, ...ALPINE_SIERRA_SETTINGS } })
+    const data = sharedTerrain(373048, settings)
+    const ctx = { data, sampler: new HeightSampler(data) }
+    const trail = planBigfoot(ctx)
+    if (!trail) throw Error('No walkable forest edge in the Alpine study')
+    const { plan, world, group, member, tree, parking, crossing, dusk, line } = trail
+    const start = crossing - group.phase
+    const speed = member.spec.species.walk.speed
+    const pose = newCreaturePose(2)
+    expect(hourWhere(line.x, data.size, start)).toBeCloseTo(dusk)
+    expect(planBigfoot(ctx)?.member.legs).toEqual(member.legs)
+    let left = false, right = false, behind = false
+    const dx = tree.x - parking.x, dz = tree.z - parking.z
+    const out = member.legs[0], cruiseEnd = out.start + out.pre + out.move - out.ramp
+    for (let i = 0; i < (cruiseEnd - crossing) * 20; i++) {
+      creaturePose(plan, 0, 0, start + i/20, world.ground, pose)
+      expect(pose.speed).toBeCloseTo(speed)
+      expect(world.clear?.(pose.x, pose.z, member.spec.species.radius)).toBe(true)
+      const x = pose.x - parking.x, z = pose.z - parking.z
+      const side = (dx*z - dz*x) / Math.hypot(dx, dz)
+      left ||= side < -1
+      right ||= side > 1
+      behind ||= Math.abs(side) < .06 && dx*x + dz*z > dx*dx + dz*dz
+    }
+    expect(left && behind && right).toBe(true)
+    console.info('Alpine crossing', { seed: data.seed, tree, parking, start, dusk })
+  })
+
   it('keeps walking through the glance and lands on the same pose when scrubbed', () => {
     for (const study of [0, 1, 2] as const) {
       const model = createBigfoot({ study })

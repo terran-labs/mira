@@ -38,9 +38,11 @@ const forms = [
     stoop: 1.48, grey: 0, forest: { waist: .76, brow: .038, drop: .08 } }),
 ]
 export type BigfootStudy = 0 | 1 | 2
-export function bigfootSpecies(study: BigfootStudy = 2) { return forms[study].species }
+/** The stand and forest use the same build unless comparing the three studies. */
+export const BIGFOOT_BUILD: BigfootStudy = 2
+export function bigfootSpecies(study: BigfootStudy = BIGFOOT_BUILD) { return forms[study].species }
 
-export function bigfoot(ctx: Coat & { detail?: number }, root: THREE.Group, study: BigfootStudy = 2) {
+export function bigfoot(ctx: Coat & { detail?: number }, root: THREE.Group, study: BigfootStudy = BIGFOOT_BUILD) {
   const { build, species, hip } = forms[study]
   return buildBiped(ctx, root, build, peat, species.legs, hip)
 }
@@ -60,18 +62,25 @@ interface Options {
 }
 
 const floor = () => 0
+export function bigfootWalk(species: SpeciesSpec, from: { x: number; z: number }, to: { x: number; z: number }, stop: number) {
+  const dx = to.x - from.x, dz = to.z - from.z, length = Math.hypot(dx, dz)
+  const n = Math.ceil(length / .08) + 1
+  return legOn({
+    n, length, ds: length / (n - 1), u: new Float64Array(n),
+    x: Float64Array.from({ length: n }, (_, i) => from.x + dx*i/(n - 1)),
+    z: Float64Array.from({ length: n }, (_, i) => from.z + dz*i/(n - 1)),
+    hx: new Float64Array(n).fill(dx/length), hz: new Float64Array(n).fill(dz/length),
+  }, species.walk, 1, species.walk.speed, stop)
+}
+
 /** A scrub on the lab timeline always lands on the same foot and the same glance. */
-export function createBigfoot({ study = 2, mobile = false, level = 0, detail = 1, seed = 1099 }: Options = {}) {
+export function createBigfoot({ study = BIGFOOT_BUILD, mobile = false, level = 0, detail = 1, seed = 1099 }: Options = {}) {
   const object = new THREE.Group(), root = joint(object, 'Bigfoot')
   const species = bigfootSpecies(study)
   const start = { x: 0, z: 0, hx: 0, hz: 1 }
   const batch = new FaunaBatch(), palette = materials(mobile)
   const adult = bigfoot({ batch, mobile, palette, detail, random: randomStream(seed) }, root, study)
-  const length = 14, n = 141
-  const leg = legOn({
-    n, length, ds: length / (n - 1), x: new Float64Array(n), z: Float64Array.from({ length: n }, (_, i) => i * .1),
-    hx: new Float64Array(n), hz: new Float64Array(n).fill(1), u: new Float64Array(n),
-  }, species.walk, 1, species.walk.speed, 0)
+  const leg = bigfootWalk(species, start, { x: 0, z: 14 }, 0)
   const member: CreatureMember = { ...start, seed, spec: { species, scale: 1, lag: 0, side: 0 }, legs: [leg] }
   const pose = newCreaturePose(2), look = yetiLookAtRest()
   batch.build(object, palette.fur, palette.polished, !mobile)

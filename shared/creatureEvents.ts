@@ -31,7 +31,7 @@ export const CREATURE_VISIT = 1
 export const CREATURE_ASIDE = 2
 
 /** Plan keys. A world's fauna names its plan here so other worlds can share the record. */
-export const CREATURE_PLANS = { sierraDeer: 1, alpineGoats: 2, glacialYeti: 3, glacialBears: 4 } as const
+export const CREATURE_PLANS = { sierraDeer: 1, alpineGoats: 2, glacialYeti: 3, glacialBears: 4, alpineBigfoot: 5 } as const
 /** The most goat bands a world can hold, and the goats in each (worldFauna/goatHabitat.ts). */
 export const GOAT_BANDS_MAX = 8, GOATS_PER_BAND = 4
 /** Glacial's residents (#1012): the Yeti who walk in the family's file, and the bears of each group. */
@@ -53,6 +53,7 @@ export const CREATURE_PLAN_SHAPES: Readonly<Record<number, readonly number[]>> =
   [CREATURE_PLANS.glacialYeti]: [YETI_WALKERS],
   // Glacial's polar bears (#1012): a mother with two cubs, and a lone bear.
   [CREATURE_PLANS.glacialBears]: BEAR_GROUPS,
+  [CREATURE_PLANS.alpineBigfoot]: [1],
 }
 
 /** How far ahead of the room clock a sender starts a trip, seconds, so it reaches everyone first. */
@@ -143,7 +144,7 @@ export const CREATURE_TRIP_LIMITS: Readonly<Record<number, { least: number; most
  */
 export function creatureTripReach(e: Pick<CreatureEvent, 'plan' | 'kind'>, speed: number): number {
   const { reach, reachSeconds } = CREATURE_TRIP_LIMITS[e.kind]
-  if (e.plan !== CREATURE_PLANS.alpineGoats || e.kind !== CREATURE_ASIDE) return reach + speed * reachSeconds
+  if (!saysFrom(e.plan, e.kind)) return reach + speed * reachSeconds
   return Math.min(GOAT_ASIDE_FAR, GOAT_ASIDE_MAX + speed * GOAT_AHEAD_MAX) + GOAT_ASIDE_WALK + REACH_SLACK + speed * reachSeconds
 }
 /**
@@ -162,7 +163,7 @@ export function creatureTripFits(e: Pick<CreatureEvent, 'kind' | 'start' | 'end'
   if (!Number.isFinite(e.start) || !Number.isFinite(e.end) || !Number.isFinite(now)) return false
   const limits = CREATURE_TRIP_LIMITS[e.kind]
   const length = e.end - e.start
-  const most = e.plan === CREATURE_PLANS.alpineGoats ? GOAT_TRIP_MAX : limits.most
+  const most = movingPlan(e.plan) ? GOAT_TRIP_MAX : limits.most
   return length >= limits.least && length <= most && e.end - now >= limits.least
 }
 
@@ -183,15 +184,16 @@ export interface CreatureEvent {
   z: number
   /** The person, or bot, the trip concerns: whose client sent it. */
   who: number
-  /** A goat's step aside: where it sets off from in whole quarter metres, and the start of the trip it breaks off, or 0. */
+  /** Where a moving animal sets off from in whole quarter metres and the start of the trip it breaks off, or 0. */
   from?: readonly [number, number]
   after?: number
 }
 
 export type CreatureEventWire = [number, number, number, number, number, number, number, number, number, number?, number?, number?]
 
-/** Whether a record is one that says where its animal sets off from. */
-const saysFrom = (plan: number, kind: number) => plan === CREATURE_PLANS.alpineGoats && kind === CREATURE_ASIDE
+/** Bigfoot uses the same moving departure and return as the goats. */
+const movingPlan = (plan?: number) => plan === CREATURE_PLANS.alpineGoats || plan === CREATURE_PLANS.alpineBigfoot
+const saysFrom = (plan: number, kind: number) => movingPlan(plan) && kind === CREATURE_ASIDE
 
 /** One animal, across plans: what the room holds at most one live record for. */
 export const creatureKey = (e: Pick<CreatureEvent, 'plan' | 'group' | 'member'>) => e.plan * 65536 + e.group * 256 + e.member
@@ -216,7 +218,7 @@ export function decodeCreatureEvent(raw: unknown): CreatureEvent | null {
   const shape = CREATURE_PLAN_SHAPES[plan]
   if (!shape || group >= shape.length || member >= shape[group]) return null
   if (typeof start !== 'number' || typeof end !== 'number' || !Number.isFinite(start) || !Number.isFinite(end)) return null
-  if (!(end > start) || end - start > (plan === CREATURE_PLANS.alpineGoats ? GOAT_TRIP_MAX : CREATURE_TRIP_MAX)) return null
+  if (!(end > start) || end - start > (movingPlan(plan) ? GOAT_TRIP_MAX : CREATURE_TRIP_MAX)) return null
   if (!Number.isInteger(x) || !Number.isInteger(z) || Math.abs(x as number) > QUARTER_LIMIT || Math.abs(z as number) > QUARTER_LIMIT) return null
   if (!Number.isInteger(who) || (who as number) <= 0 || (who as number) > 0xffff) return null
   const e: CreatureEvent = { plan, group, member, kind, start, end, x: x as number, z: z as number, who: who as number }
