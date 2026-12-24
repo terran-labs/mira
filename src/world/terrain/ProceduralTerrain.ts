@@ -1691,12 +1691,13 @@ export class ProceduralTerrain implements Terrain {
     return rest + scale * liquidWaveOffset(body, x, z, rest - this.restGround)
   }
 
-  /** The highest the waves now running bring liquidHeightAt at (x, z), so that what is built there stands clear of them. */
+  /**
+   * What no wave there stands over, in any weather. One height for the whole of a sea, though its waves
+   * are lower in the shallows, so that floors built out from a shore lie level.
+   */
   liquidCrestAt(x: number, z: number): number {
     const body = this.liquidBodyAt(x, z)
-    if (!body || body.frozen) return -Infinity
-    const rest = this.restSurface, depth = rest - this.restGround
-    return rest + (body.kind === 'inland' ? 1 : this.seaCavernWaveScale(x, z)) * liquidWaveCrest(body, depth)
+    return body && !body.frozen ? this.restSurface + liquidWaveCrest(body) : -Infinity
   }
 
   /** Vertical speed of the liquid surface at (x, z), m/s: the waves' rise and fall. */

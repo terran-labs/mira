@@ -167,7 +167,7 @@ export interface Terrain {
    * planning, which caches it per cell, and cheaper than liquidHeightAt.
    */
   liquidLevelAt?(x: number, z: number, y?: number): number
-  /** The highest its waves bring that surface at (x, z), or -Infinity where there is none. */
+  /** What none of its waves stands over at (x, z), in any weather, or -Infinity where there is none. */
   liquidCrestAt?(x: number, z: number): number
   /** Vertical speed of the liquid surface (its waves) at (x, z), m/s; 0 where it is still. */
   liquidVerticalSpeedAt?(x: number, z: number): number
