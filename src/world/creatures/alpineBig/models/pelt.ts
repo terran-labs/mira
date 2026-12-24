@@ -151,7 +151,7 @@ export function pelt(b: ValleyBones, specs: readonly LegSpec[], bear: boolean) {
 export function sockets(b: ValleyBones, bear: boolean, young: boolean) {
   const radius = (bear ? .0195 : .021) * (young ? 1.23 : 1)
   const size = b.head.scale.x, unit = radius * size
-  const width = .112
+  const width = bear ? .112 : .11
   const center = at(b.eyes, b.rig.root)
   return sides.map(side => {
     const way = V(bear ? .55 : .27, .16, side * .85).normalize()
@@ -182,14 +182,16 @@ export function lids(ctx: Coat, body: Sculpt, b: ValleyBones, openings: ReturnTy
     const rim = (d: number, x: number, y: number) => [
       ...socket.at.clone().addScaledVector(way, d * unit).toArray(), x * unit, y * unit,
     ]
-    body.limb(socket, [rim(.02, 1.68, 1.41), rim(.36, 1.18, .91), rim(.32, 1.08, .81)],
+    body.limb(socket, [rim(.02, 1.68, 1.41), rim(.39, 1.18, .91), rim(.42, 1.08, .81)],
       (p, h, f, t) => {
-        if (t === 1) p.addScaledVector(way, -.52 * unit)
+        // Recess only the lip. The loft centres must keep advancing or
+        // the final section reverses its winding across the opening.
+        if (t === 1) p.addScaledVector(way, -.44 * unit)
         return mix(fur, dark, smooth(t, 0, .86))
       }, { fixedUp: [axis.x, axis.y, axis.z], rings: 8, nearRings: 12, steps: 1, near: true })
     for (const pupil of [false, true]) {
       const r = radius * (pupil ? .75 : 1)
-      const origin = V(0, 0, side * width).addScaledVector(way, (pupil ? .25 : -.19) * radius)
+      const origin = V(0, 0, side * width).addScaledVector(way, (pupil ? .205 : -.237) * radius)
       const rows = [-.99, -.7, 0, .7, .99].map(x => {
         const h = Math.sqrt(1 - x * x) * r
         return [...origin.clone().addScaledVector(axis, x * 1.13 * r).toArray(), .9 * h, (pupil ? .39 : .68) * h]
@@ -202,9 +204,9 @@ export function lids(ctx: Coat, body: Sculpt, b: ValleyBones, openings: ReturnTy
   const r = openings[0].radius, rest = eyes.position.clone()
   return (blink: number, lead: number) => {
     eyes.position.copy(rest)
-    eyes.position.x += .37 * r * blink
-    eyes.position.y -= .94 * r * blink
-    eyes.scale.set(1, 1 - .98 * blink, 1 + .134 * blink)
+    eyes.position.x += .49 * r * blink
+    eyes.position.y -= 1.01 * r * blink
+    eyes.scale.set(1, 1 - .98 * blink, 1 + .178 * blink)
     gaze.position.z = -.16 * r * lead * (1 - blink)
   }
 }

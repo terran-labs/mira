@@ -100,12 +100,12 @@ function mantle(ctx: Coat, b: ValleyBones, cub: boolean, fur: THREE.Color, end: 
       const foot = 1 - smooth(p.y,.063,.208), face = smooth(p.x,poll.x-.084,poll.x+.134)
       const sleeve = 1 - smooth(p.y,.29,.56)
       const wave = Math.sin(23*p.y + 33*p.x + 2*Math.sin(26*p.z))
-      along.set(-.96 + .69*sleeve + 1.14*foot + .22*wave, -.62 - .57*sleeve,
+      along.set(-.96 + .69*sleeve + 1.14*foot + .22*wave, -.92 - .43*sleeve,
         .24*Math.sin(27*p.z+1.6*wave) + .11*(random()-.5)).projectOnPlane(n).normalize()
       const long = smooth(-n.y,.21,.94) + sleeve*smooth(-n.x,.15,.89)
-      hair.spread = .88
-      hair.lift = (.82 + .16*long)*(1-.43*foot)
-      const length = (.051+.026*long) * (1-.79*face) * (.69+.64*random())
+      hair.spread = .68
+      hair.lift = (.74 + .14*long)*(1-.43*foot)
+      const length = (.044+.023*long) * (1-.79*face) * (.69+.64*random())
       return lerp(.016,length,1-foot)
     },
   })
@@ -195,9 +195,13 @@ export function blackBear(ctx: Coat, root: THREE.Group, kind: BearKind = 'adult'
         let weight = 1-support[i]
         if (tuck) {
           weight = tuck
-          target.set(hipX + (fore ? .125 : -.086),-.416,z*1.33).applyAxisAngle(axis,roll)
-          target.y = Math.max(.116,target.y + .358)
-          turn.set(roll,0,fore ? -.53 : .43,'XYZ')
+          // On its flank a cub reaches past the shoulder and rump.
+          // Once on its back it tucks the legs and turns its pads up.
+          const stretch = Math.sin(roll)
+          const sweep = fore ? .144+.218*stretch : -.103-.23*stretch
+          target.set(hipX+sweep,-.47,z*1.38).applyAxisAngle(axis,roll)
+          target.y = Math.max(.15,target.y+.367)
+          turn.set(roll,.17*side*stretch,fore ? -.42 : .39,'XYZ')
           pole.z = side*.42
         } else if (fore) {
           target.set(.177,.898,z*1.23)
