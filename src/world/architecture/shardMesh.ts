@@ -10,6 +10,10 @@
  *  - LOD0 and LOD1 cut a wide bevel on all four ridges, break the top into a jagged fracture
  *    line with facets falling away to both faces, and stand the lit seam up as a thin fin on the
  *    inner ridge, so its glow also reads from the side.
+ *  - LOD0 to LOD2 carry a second, much thinner seam up the outer ridge, so the crown still shows
+ *    a line of light to someone driving up to it at night. It is the same `glow` batch as the
+ *    inner seam, so the night-light setting and the quality level govern both alike; it is the
+ *    weaker of the two by size alone, under half the inner seam's width. LOD3 has none.
  *  - LOD0 alone adds two knapped rings, which turn each broad face into shallow facets.
  *  - LOD2 and LOD3 keep the plain kite, a two-point chisel edge and a round seam.
  */
@@ -26,6 +30,8 @@ const scaleAt = (f: number) => f <= 0.5 ? 1 - 0.52 * f : 0.74 - (f - 0.5) * (0.3
 const SEAM = [0.05, 0.5, 0.84] as const
 /** The near tiers' seam fin, by height fraction. */
 const FIN: readonly (readonly number[])[] = [[0.05, 0.25, 0.5, 0.7, 0.84], [0.05, 0.5, 0.84]]
+/** The outer seam is shorter than the inner one at both ends. */
+const OUTER_SEAM = [0.12, 0.5, 0.78] as const
 /** How far along each face the near tiers cut a ridge back. */
 const BEVEL = 0.14
 
@@ -118,6 +124,14 @@ export function emitShard(
     }
     const seamRadius = Math.max(0.12, s.width * 0.022)
     for (let i = 0; i + 1 < SEAM.length; i++) m.addBeam('glow', seamAt(SEAM[i]), seamAt(SEAM[i + 1]), seamRadius)
+    if (lod === 2) {
+      // One straight run up the outer ridge, well under half the inner seam's width.
+      const outerAt = (f: number): V3 => {
+        const p = at(f, 0, out)
+        return [p[0] + nx * 0.03, p[1], p[2] + nz * 0.03]
+      }
+      m.addBeam('glow', outerAt(OUTER_SEAM[0]), outerAt(OUTER_SEAM[2]), seamRadius * 0.4)
+    }
     return
   }
 
@@ -172,6 +186,20 @@ export function emitShard(
   })
   for (let i = 0; i + 1 < rows.length; i++) {
     const [l0, r0, a0] = rows[i], [l1, r1, a1] = rows[i + 1]
+    glow(l0, a0, a1, -1)
+    glow(l0, a1, l1, -1)
+    glow(r0, a0, a1, 1)
+    glow(r0, a1, r1, 1)
+  }
+
+  // The outer seam: the same fin at two fifths the width and a third the height, on the outer ridge.
+  const outerRoot = out * (1 - BEVEL) - s.depth * 0.03
+  const outerRows = OUTER_SEAM.map((f, i) => {
+    const taper = i === 1 ? 1 : 0.15
+    return [at(f, -thick * 0.4, outerRoot), at(f, thick * 0.4, outerRoot), at(f, 0, outerRoot + proud * 0.33 * taper)] as const
+  })
+  for (let i = 0; i + 1 < outerRows.length; i++) {
+    const [l0, r0, a0] = outerRows[i], [l1, r1, a1] = outerRows[i + 1]
     glow(l0, a0, a1, -1)
     glow(l0, a1, l1, -1)
     glow(r0, a0, a1, 1)

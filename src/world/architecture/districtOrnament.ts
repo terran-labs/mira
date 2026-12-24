@@ -132,12 +132,15 @@ export function addDistrictLandmark(
       break
     }
     case 'shard-crown': {
-      // Three smaller blades lean away from a low conservatory, echoing the crown.
+      // Three smaller blades lean away from a low conservatory, echoing the crown. They keep the
+      // crown's slender proportion (about one in ten): at 4 m wide and 15 to 27 m tall they read
+      // as sawn planks. The lean per metre of height is unchanged, so they are no nearer the road
+      // at vehicle height, and the narrower foot stands on less ground.
       const radius = range(next, 7.6, 8.8)
-      for (const [turn, height] of [[0.9, 19], [2.6, 27], [4.4, 15]]) {
+      for (const [turn, height] of [[0.9, 26], [2.6, 34], [4.4, 22]]) {
         const a = yaw + turn + range(next, -0.2, 0.2)
         const ca = Math.cos(a), sa = Math.sin(a)
-        const width = range(next, 3.4, 4.6)
+        const width = range(next, 2.4, 2.9)
         out.push({
           kind: 'shard', x: x + ca * (radius + 1.6), y, z: z + sa * (radius + 1.6), yaw: a,
           width, depth: width * 0.34, height,
