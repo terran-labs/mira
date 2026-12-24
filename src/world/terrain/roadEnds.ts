@@ -124,10 +124,11 @@ function places(data: TerrainData): Place[] {
 }
 
 /**
- * Classify both ends of every open road. `seaLevel` is the height of the world's sea of water or
- * lava, or null on a world without one.
+ * The flood the classifier judges a road end by, set up once for a world so that it can be asked
+ * about many ends (the classifier's own, and a ramp's run-in before the ramp is placed).
+ * `seaLevel` is the height of the world's sea of water or lava, or null on a world without one.
  */
-export function roadEnds(data: TerrainData, seaLevel: number | null): RoadEnd[] {
+export function pocketFlood(data: TerrainData, seaLevel: number | null) {
   const n = data.resolution, m = n - 1, h = data.heights, c = data.cell, half = data.size / 2
   const wrap = (i: number) => ((i % m) + m) % m
   const at = (i: number, j: number) => h[wrap(j) * n + wrap(i)]
@@ -165,7 +166,65 @@ export function roadEnds(data: TerrainData, seaLevel: number | null): RoadEnd[] 
   const seen = new Int32Array(m * m)
   const queue = new Int32Array(m * m)
   let stamp = 0
-  const capCells = Math.ceil(FLOOD_CAP / (c * c))
+
+  /**
+   * Ground reachable from the tread at `e` without climbing steeper than `climb`, entering liquid
+   * deeper than a Buggy wades, or crossing the barrier: a line through `b` across the direction
+   * (`fx`, `fz`), which points from the barrier toward the end. Square metres, at most `cap`.
+   */
+  const flood = (e: { x: number; z: number }, b: { x: number; z: number }, fx: number, fz: number, climb: number, cap = FLOOD_CAP): { area: number; reachedLiquid: boolean } => {
+    const ei = Math.round((e.x + half) / c), ej = Math.round((e.z + half) / c)
+    const ax = b.x - fz * BARRIER_HALF, az = b.z + fx * BARRIER_HALF
+    const bx = b.x + fz * BARRIER_HALF, bz = b.z - fx * BARRIER_HALF
+    const barred = (i: number, j: number) => {
+      const x = wrap(i) * c - half, z = wrap(j) * c - half
+      return segDist2(e.x + wrapD(x - e.x), e.z + wrapD(z - e.z), ax, az, bx, bz) <= c * c
+    }
+    const capCells = Math.ceil(cap / (c * c))
+    const startReach = Math.ceil(ROAD_FLAT_HALF / c)
+    let reachedLiquid = false
+    stamp++
+    let qa = 0, qb = 0
+    for (let dj = -startReach; dj <= startReach; dj++) for (let di = -startReach; di <= startReach; di++) {
+      const i = wrap(ei + di), j = wrap(ej + dj)
+      if (Math.hypot(di, dj) * c > ROAD_FLAT_HALF || slopeAt(i, j) > climb || depthAt(i, j) > WADE) continue
+      if (seen[j * m + i] !== stamp) { seen[j * m + i] = stamp; queue[qb++] = j * m + i }
+    }
+    if (qb === 0) { const k = wrap(ej) * m + wrap(ei); seen[k] = stamp; queue[qb++] = k }
+    while (qa < qb && qb < capCells) {
+      const k = queue[qa++], i = k % m, j = (k - i) / m, y = at(i, j)
+      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+        if (!di && !dj) continue
+        const ii = wrap(i + di), jj = wrap(j + dj), r = jj * m + ii
+        if (seen[r] === stamp) continue
+        if (Math.abs(at(ii, jj) - y) / (c * Math.hypot(di, dj)) > climb) continue
+        if (slopeAt(ii, jj) > climb || barred(ii, jj)) continue
+        if (depthAt(ii, jj) > WADE) { reachedLiquid = true; continue }
+        seen[r] = stamp; queue[qb++] = r
+      }
+    }
+    return { area: Math.min(cap, qb * c * c), reachedLiquid }
+  }
+  /**
+   * Whether an end at `e`, reached along (`fx`, `fz`) from `back` metres behind it, is a walled
+   * pocket: under POCKET_AREA of ground even for a flood that climbs STEEP_DEG, and no liquid to
+   * call a shore. It leaves joins and named places out, so it can only err toward "walled".
+   */
+  const walled = (e: { x: number; z: number }, fx: number, fz: number, back: number): boolean => {
+    const b = { x: e.x - fx * back, z: e.z - fz * back }
+    if (flood(e, b, fx, fz, STEEP, POCKET_AREA).area >= POCKET_AREA) return false
+    return !flood(e, b, fx, fz, CLIMB, POCKET_AREA).reachedLiquid
+  }
+  return { named, at, depthAt, wrapD, flood, walled }
+}
+
+/**
+ * Classify both ends of every open road. `seaLevel` is the height of the world's sea of water or
+ * lava, or null on a world without one.
+ */
+export function roadEnds(data: TerrainData, seaLevel: number | null): RoadEnd[] {
+  const c = data.cell, half = data.size / 2
+  const { named, at, depthAt, wrapD, flood } = pocketFlood(data, seaLevel)
 
   const out: RoadEnd[] = []
   for (let ri = 0; ri < data.roads.length; ri++) {
@@ -216,43 +275,12 @@ export function roadEnds(data: TerrainData, seaLevel: number | null): RoadEnd[] 
       const b0 = pts[bi], b1 = pts[bi - step]
       const fl = Math.hypot(b1.x - b0.x, b1.z - b0.z) || 1
       const fx = (b1.x - b0.x) / fl, fz = (b1.z - b0.z) / fl
-      const ax = b0.x - fz * BARRIER_HALF, az = b0.z + fx * BARRIER_HALF
-      const bx = b0.x + fz * BARRIER_HALF, bz = b0.z - fx * BARRIER_HALF
-      const barred = (i: number, j: number) => {
-        const x = wrap(i) * c - half, z = wrap(j) * c - half
-        return segDist2(e.x + wrapD(x - e.x), e.z + wrapD(z - e.z), ax, az, bx, bz) <= c * c
-      }
-
       // Flood the ground ahead of the barrier from the tread at the end.
-      const startReach = Math.ceil(ROAD_FLAT_HALF / c)
-      let reachedLiquid = false
-      const flood = (climb: number): number => {
-        stamp++
-        let qa = 0, qb = 0
-        for (let dj = -startReach; dj <= startReach; dj++) for (let di = -startReach; di <= startReach; di++) {
-          const i = wrap(ei + di), j = wrap(ej + dj)
-          if (Math.hypot(di, dj) * c > ROAD_FLAT_HALF || slopeAt(i, j) > climb || depthAt(i, j) > WADE) continue
-          if (seen[j * m + i] !== stamp) { seen[j * m + i] = stamp; queue[qb++] = j * m + i }
-        }
-        if (qb === 0) { const k = wrap(ej) * m + wrap(ei); seen[k] = stamp; queue[qb++] = k }
-        while (qa < qb && qb < capCells) {
-          const k = queue[qa++], i = k % m, j = (k - i) / m, y = at(i, j)
-          for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
-            if (!di && !dj) continue
-            const ii = wrap(i + di), jj = wrap(j + dj), r = jj * m + ii
-            if (seen[r] === stamp) continue
-            if (Math.abs(at(ii, jj) - y) / (c * Math.hypot(di, dj)) > climb) continue
-            if (slopeAt(ii, jj) > climb || barred(ii, jj)) continue
-            if (depthAt(ii, jj) > WADE) { reachedLiquid = true; continue }
-            seen[r] = stamp; queue[qb++] = r
-          }
-        }
-        return Math.min(FLOOD_CAP, qb * c * c)
-      }
-      const area = flood(CLIMB)
-      if (!destination && reachedLiquid && area < POCKET_AREA) destination = 'shore'
+      const first = flood(e, b0, fx, fz, CLIMB)
+      const area = first.area
+      if (!destination && first.reachedLiquid && area < POCKET_AREA) destination = 'shore'
       // The steeper flood can only reach more, so it is needed only where the first one closed.
-      const areaSteep = area < POCKET_AREA ? flood(STEEP) : area
+      const areaSteep = area < POCKET_AREA ? flood(e, b0, fx, fz, STEEP).area : area
 
       // How high the ground stands round the end.
       const rises: number[] = []

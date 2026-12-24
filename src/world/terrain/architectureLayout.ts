@@ -8,7 +8,7 @@
  */
 import { defineParam } from '../../../shared/params'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
-import { SPAWN_BLEND_RADIUS, type TerrainData, type TerrainPass } from './generate'
+import { SEA_LEVEL, SPAWN_BLEND_RADIUS, type TerrainData, type TerrainPass } from './generate'
 import type { MonumentPlacement } from "./monumentLayout"
 import { hash2, rng, smoothstep, subSeed } from './noise'
 import { distanceToPolylineCapped, withinPolyline } from './raster'
@@ -17,6 +17,8 @@ import { ROAD_CLEARANCE as RIVER_ROAD_CLEARANCE } from './lava'
 import { archPierPositions } from './archLayout'
 import { PLANET_ROAD_SURFACES } from './routeSurface'
 import { PALETTES } from './palettes'
+import { roadArrivalsOn } from './roadArrivals'
+import { BARRIER_BACK, pocketFlood } from './roadEnds'
 import type { Road } from './roads'
 import { HeightSampler } from './sampler'
 
@@ -1210,6 +1212,14 @@ export const architecturePass: TerrainPass = {
       }
     }
 
+    // The road end classifier's flood, on the ground as it stands when ramps are placed.
+    const mouths = roadArrivalsOn(data) ? pocketFlood(data, dry ? null : SEA_LEVEL) : null
+    const stripWalled = (plan: NonNullable<ReturnType<typeof planRampRoad>>): boolean => {
+      const { ox, oz, dx, dz, start, end } = plan
+      const back = Math.min(BARRIER_BACK, (end - start) / 2)
+      // The far end is the open one; the near end stands at the ramp.
+      return mouths!.walled({ x: ox + dx * end, z: oz + dz * end }, dx, dz, back)
+    }
     const findBest = (
       kind: ArchitectureKind,
       slotIdx: number,
@@ -1340,6 +1350,10 @@ export const architecturePass: TerrainPass = {
               if (landing) roads.push(landing)
             }
           }
+          // Roads that arrive (#1009): a run-in or landing strip whose open end stands in a pocket
+          // walled by ground no wheeled vehicle climbs is a road into a box canyon. The site is
+          // passed over and the next best one takes the ramp.
+          if (mouths && roads.some(stripWalled)) continue
           if (best) plans.delete(best)
           plans.set(site, roads)
           bestScore = score

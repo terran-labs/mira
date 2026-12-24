@@ -149,7 +149,7 @@ const show = (seed: number, e: RoadEnd) =>
   `${origin(e)}, reach ${(e.area / 10000).toFixed(2)} ha (${(e.areaSteep / 10000).toFixed(2)} ha at 30 degrees), ground 40 to 80 m off stands ${e.wall.toFixed(1)} m over it` +
   `${e.drowned ? ', under liquid' : ''}${e.joins ? ', joins' : ''}${e.destination ? ', at ' + e.destination : ''}`
 
-interface KindRow { kind: string; worlds: number; roads: number; openEnds: number; joined: number; atPlace: number; openGround: number; deadEnds: number; walled: number; worldsWithDeadEnd: number; worldsWithWalled: number; drowned: number }
+interface KindRow { kind: string; worlds: number; roads: number; openEnds: number; joined: number; atPlace: number; openGround: number; deadEnds: number; walled: number; worldsWithDeadEnd: number; worldsWithWalled: number; drowned: number; ramps: number }
 const table: KindRow[] = []
 const worst: string[] = []
 const origins: Record<string, string | number>[] = []
@@ -158,7 +158,7 @@ const arrivals = new Map<string, { kind: string; worlds: number; laid: number; c
 const refusals = new Map<string, { n: number; reachable: number; furthest: number }>()
 
 for (const kind of kinds) {
-  const row: KindRow = { kind, worlds: 0, roads: 0, openEnds: 0, joined: 0, atPlace: 0, openGround: 0, deadEnds: 0, walled: 0, worldsWithDeadEnd: 0, worldsWithWalled: 0, drowned: 0 }
+  const row: KindRow = { kind, worlds: 0, roads: 0, openEnds: 0, joined: 0, atPlace: 0, openGround: 0, deadEnds: 0, walled: 0, worldsWithDeadEnd: 0, worldsWithWalled: 0, drowned: 0, ramps: 0 }
   let worstEnd: { seed: number; end: RoadEnd } | null = null
   const byOrigin = new Map<string, { ends: number; place: number; dead: number; walled: number }>()
   for (const seed of seeds) {
@@ -166,6 +166,8 @@ for (const kind of kinds) {
     for (const [id, value] of sets) params.set(id, value)
     const settings = { ...currentTerrainSettings(), ...(flag('--arrive') && { roadArrivals: 1 }) }
     const data = generateTerrain(seed, settings)
+    // Ramps and overlooks placed: with roads that arrive, a site whose strip ends walled is passed over.
+    row.ramps += data.architectures?.length ?? 0
     const plan = data.roadPlanStats
     if (plan) {
       const t = timings.get(kind) ?? { kind, worlds: 0, searches: 0, searchMs: 0, settledK: 0 } as Record<string, number | string>
