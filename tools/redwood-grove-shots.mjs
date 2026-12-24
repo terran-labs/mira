@@ -38,7 +38,8 @@ await mkdir(out, { recursive: true })
 let server = null
 if (!process.env.NEXUS_URL) {
   const { createServer } = await import('vite')
-  server = await createServer({ server: { port: 0, host: '127.0.0.1', strictPort: false }, logLevel: 'warn' })
+  // Its own cache folder: a worktree that shares node_modules must not rewrite another server's.
+  server = await createServer({ cacheDir: `/tmp/mira-1044-vite-${process.cwd().split('/').pop()}`, server: { port: 0, host: '127.0.0.1', strictPort: false }, logLevel: 'warn' })
   await server.listen()
 }
 const base = process.env.NEXUS_URL ?? `http://127.0.0.1:${server.httpServer.address().port}/`
