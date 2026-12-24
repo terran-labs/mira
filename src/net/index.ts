@@ -135,7 +135,9 @@ export interface NetAudio {
   /** Set by networking: called when the local horn sounds, with its pitch (#847). */
   onHornSounded?: (hz: number) => void
   /** Another player's horn, heard from their vehicle (#847). Optional, like `cue`. */
-  remoteHorn?(position: { x: number; y: number; z: number }, hz: number): void
+  remoteHorn?(position: { x: number; y: number; z: number }, hz: number, voice?: number): void
+  /** The local player's place among the people in the room, which picks their horn's part in a musical convoy (#869). */
+  hornVoice?: () => number
   voiceContext?: AudioContext
   unlock?: GameAudio['unlock']
   attachSpeech?: GameAudio['attachSpeech']
@@ -565,7 +567,10 @@ export class NetClient implements System {
   constructor(private readonly ctx: NetContext) {
     const { game, player } = ctx
     // Our horn, told to a room that relays horns (#847). The audio paces it; we only pass it on.
-    if (ctx.audio) ctx.audio.onHornSounded = hz => { if (this.connected && this.roomHorn) this.send({ type: 'horn', hz }) }
+    if (ctx.audio) {
+      ctx.audio.onHornSounded = hz => { if (this.connected && this.roomHorn) this.send({ type: 'horn', hz }) }
+      ctx.audio.hornVoice = () => this.hornPlace(this.id)
+    }
     this.kind = cleanKind(announcedKind(ctx.kind)) ?? cleanKind((player as VehicleExtras).kind) ?? 'buggy'
     this.vcfg = cleanVehicleConfig((player as VehicleExtras).config)
     this.lastPlayerTeleportSeq = player.teleportSeq ?? 0
@@ -1725,7 +1730,7 @@ export class NetClient implements System {
 
   dispose(): void {
     this.pendingPadStack = null
-    if (this.ctx.audio) this.ctx.audio.onHornSounded = undefined
+    if (this.ctx.audio) { this.ctx.audio.onHornSounded = undefined; this.ctx.audio.hornVoice = undefined }
     this.listenerAbort.abort()
     for (const off of this.offHooks.splice(0)) off()
     this.chat.dispose()
@@ -2918,6 +2923,18 @@ export class NetClient implements System {
     }
   }
 
+  /**
+   * A player's place among the people here, by who arrived first (#869). Everyone holds the same
+   * list, so everyone hears the same player on the same part of the chord, and any three people
+   * take its three parts. Room numbers alone would not do: they only climb, so players 1 and 4,
+   * once 2 and 3 have left, would share a part.
+   */
+  private hornPlace(id: number): number {
+    let place = 0
+    for (const p of this.players.values()) if (!p.bot && p.id < id) place++
+    return place
+  }
+
   private onMessage(msg: ServerMessage): void {
     // Anything the room says may change what the status, scores or tags show.
     this.uiDirty = true
@@ -3099,7 +3116,7 @@ export class NetClient implements System {
         // and a player we muted is muted here too.
         const at = msg.from !== this.id && !this.chat.muted.has(msg.from) ? this.remotes.get(msg.from)?.vehicle.object.position : undefined
         const hz = cleanHornHz(msg.hz)
-        if (at && hz !== null) { try { this.ctx.audio?.remoteHorn?.(at, hz) } catch { /* audio without a horn */ } }
+        if (at && hz !== null) { try { this.ctx.audio?.remoteHorn?.(at, hz, this.hornPlace(msg.from)) } catch { /* audio without a horn */ } }
         break
       }
       case 'cord':

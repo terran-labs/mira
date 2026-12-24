@@ -23,6 +23,19 @@ import { HORN_HZ, HORN_MAJOR, HORN_MINOR, synthCue, type Cue, type CueOptions } 
 import { hornGap, hornLevel } from './params'
 /** The least time between two horns from one vehicle, in seconds, as shipped (`audio.hornGap`): a held key cannot machine-gun it. */
 export const HORN_GAP = hornGap.def.default
+/**
+ * Musical convoy (#869): the two notes of horn number `voice` on a chord whose root is `rootHz`.
+ * Three horns share the chord between them: the root and its third (the plain horn), the third
+ * and the fifth, and the fifth with the root above it, set an octave down so the three overlap
+ * in one register. Any two together are notes of the one chord. Writes into `into`.
+ */
+export function convoyHorn(voice: number, rootHz: number, minor: boolean, into: CueOptions): CueOptions {
+  const third = minor ? HORN_MINOR : HORN_MAJOR, part = Number.isFinite(voice) ? ((Math.trunc(voice) % 3) + 3) % 3 : 0
+  if (part === 1) { into.hz = rootHz * third; into.ratio = 1.5 / third }
+  else if (part === 2) { into.hz = rootHz * 0.75; into.ratio = 4 / 3 }
+  else { into.hz = rootHz; into.ratio = third }
+  return into
+}
 /** Metres above the surface at which a vehicle's bottom counts as going in (issue 498). */
 const ENTRY_BAND=.3
 /**
@@ -80,6 +93,7 @@ import { newBaseHumSample, type BaseHumSample } from '../world/architecture/base
 import { CREATURE_SOUND_HOOVES, CREATURE_SOUND_LOON, onCreatureSound } from '../world/creatureSounds'
 import { landmarkResonance } from '../world/terrain/landmarkResonance'
 import { senseConvoy, senseRelief, type ConvoyVoice } from './scoreSenses'
+import { hornConvoy } from './params'
 import { audioContext, declareAudioSession, hadGesture, markSoundStarted, onGesture } from './unlock'
 import { cuesVolume, worldVolume, remoteVolume, crossfade, effectsVolume, footstepVolume, masterVolume, musicMuted, musicVolume, muted, panningModel, playOnSilent } from './params'
 import { voiceVolume, voiceRange } from '../../shared/params'
@@ -1278,8 +1292,7 @@ export class GameAudio implements System {
     const now = context.currentTime
     if (now - this.hornAt < hornGap.value) return
     this.hornAt = now
-    this.hornOptions.hz = hz
-    this.hornOptions.ratio = this.score?.hornMinor ? HORN_MINOR : HORN_MAJOR
+    convoyHorn(hornConvoy.value ? this.hornVoice?.() ?? 0 : 0, hz, this.score?.hornMinor === true, this.hornOptions)
     this.hornOptions.level = hornLevel.value
     this.cue('horn', undefined, this.hornOptions)
     this.onHornSounded?.(hz)
@@ -1288,16 +1301,22 @@ export class GameAudio implements System {
   /** Called each time the local horn sounds, or would have with the sound unmuted, with its pitch: networking relays it from here. */
   onHornSounded?: (hz: number) => void
   /**
+   * Which part of the chord this player's horn takes in a musical convoy (#869): networking
+   * answers with their place among the people in the room, the same place others hear them by.
+   * Nobody else there, or no room at all, is place 0, the plain horn.
+   */
+  hornVoice?: () => number
+  /**
    * Another player's horn, heard from their vehicle at `position`. `hz` is the pitch they heard.
    * A listener whose own music is playing hears it on their own chord instead, so it is in key
    * for them too; with the music off it sounds at the sender's pitch. Follows the air, the
-   * cue limit, pause and mute like any other positioned cue.
+   * cue limit, pause and mute like any other positioned cue. `voice` is the sender's place
+   * among the people in the room: in a musical convoy (#869) it picks their part of the chord.
    */
-  remoteHorn(position: Position, hz: number): void {
+  remoteHorn(position: Position, hz: number, voice = 0): void {
     if (this.context?.state !== 'running' || this.paused || !this.enabled) return
     const sent = Number.isFinite(hz) ? Math.min(1100, Math.max(200, hz)) : HORN_HZ
-    this.remoteHornOptions.hz = this.score?.hornHz ?? sent
-    this.remoteHornOptions.ratio = this.score?.hornMinor ? HORN_MINOR : HORN_MAJOR
+    convoyHorn(hornConvoy.value ? voice : 0, this.score?.hornHz ?? sent, this.score?.hornMinor === true, this.remoteHornOptions)
     this.remoteHornOptions.level = hornLevel.value
     this.cue('horn', position, this.remoteHornOptions, true)
   }
