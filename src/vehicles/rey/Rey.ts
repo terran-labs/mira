@@ -146,13 +146,26 @@ export class Rey extends Vehicle {
   private remoteSupport = false
   private readonly supportOffset = new THREE.Vector3()
   private readonly supportTorque = new THREE.Vector3()
-  private readonly footProbe = (x: number, z: number, referenceY: number, out: ReyGroundContact): boolean => {
+  readonly footProbe = (x: number, z: number, referenceY: number, out: ReyGroundContact): boolean => {
     const sample = this.sampleGround(x, referenceY, z, 2, false)
     if (Math.abs(sample.surfaceY - (referenceY - REY_REST_HEIGHT)) > 0.55) return false
     out.point.set(x, sample.surfaceY, z)
     out.normal.set(sample.nx, sample.ny, sample.nz)
     return true
   }
+  /** Look below the running board, past the standing leg's reach. Like the
+   * walking probe this takes the bridge or slab before the terrain below it.
+   * In wading depth the boot still stands on the solid bottom. */
+  exitFloor(x: number, z: number, referenceY: number, out: ReyGroundContact): number {
+    const sample = this.sampleGround(x, referenceY, z, 3, false)
+    if (sample.liquidY > sample.surfaceY + REY_REST_HEIGHT - .55) return NaN
+    out.point.set(x, sample.surfaceY, z)
+    out.normal.set(sample.nx, sample.ny, sample.nz).normalize()
+    return sample.surfaceY
+  }
+
+  /** The transfer has already walked this skeleton into the live rider frame. */
+  resumeExitWalk(): void { this.resetMotion = false }
   // A distant rider shares one tangent plane across both soles and the tail.
   // Use the same ground query as the close view so bridges still win over the valley below.
   private readonly remotePlane = (x: number, z: number, referenceY: number, out: ReyGroundContact): boolean => {

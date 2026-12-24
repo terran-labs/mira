@@ -163,6 +163,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'rey.brakeReach': 'How far ahead of his hips Rey plants the braking boot after a run. He shortens the step on slopes.',
   'rey.gatherTime': 'How long Rey takes to bring the trailing boot under him after he stops.',
   'rey.stopFollow': 'How far his shoulders, arms, cape and tail carry forward as Rey stops. His boots keep the same footing.',
+  'rey.stepDown': 'The largest drop Rey steps down from Omega’s running board. For a larger drop he pushes off and lands on bent knees.',
   'rey.runAt': 'Rey changes stride on the first footfall after crossing this speed. His travel speed stays the same.',
   'rey.tailResponse': 'Higher values bring his tail around sooner after a turn.',
   'rey.maglevFeel': 'How expressively Rey\'s energy hoverboard pitches and banks into carving, braking, Q/E edge-cuts and wakeboard pulls using the shared maglev attitude model.',

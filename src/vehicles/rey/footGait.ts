@@ -262,6 +262,22 @@ export class ReyFootGait {
     this.running = this.pace >= reyRunAt.value * (this.running ? .84 : 1)
   }
 
+  /** The right boot leaves the running board first. Keep both world contacts
+   * when the ordinary walking solver takes over from the climb. */
+  exitPlant(side: -1 | 1, contact: ReyGroundContact, facing: Vector3, root: Vector3, rotation: Quaternion): void {
+    if (side === 1) this.reset()
+    this.ready = this.hadTerrainProbe = true
+    this.previous.copy(root)
+    this.previousForward.set(0, 0, -1).applyQuaternion(rotation).setY(0).normalize()
+    this.direction.copy(this.previousForward)
+    const foot = side === 1 ? this.right : this.left
+    foot.sole.point.copy(contact.point)
+    foot.sole.normal.copy(contact.normal)
+    foot.facing.copy(facing)
+    foot.planted = true
+    this.land(foot)
+  }
+
   private settle(foot: ReyGaitFoot, root: Vector3, rotation: Quaternion, dt: number, snap: boolean, probe?: ReyTerrainProbe): void {
     foot.stance = false
     foot.resetTakeoff()

@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
 import * as T from 'three/webgpu'
 import type { System } from '../../src/core/Game'
-import { FIXED_DT, initPhysics } from '../../src/core/physics'
+import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../src/core/physics'
 import { Materialize } from '../../src/vehicles/effects/Materialize'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { loadOmegaShape } from '../../src/vehicles/omega/stockBase'
@@ -41,6 +41,69 @@ async function setup() {
 }
 
 describe('local Rey / Omega transfer', () => {
+  it.each(['slope', 'slab', 'shallows', 'rim', 'hop'] as const)(
+    'keeps the first dismount plant through the second contact and the walk on %s', async site => {
+      const { game, terrain, world, rey, omega, swapper, presentation, frame, dispose } = await setup()
+      try {
+        // The height field stays flat. Only the real ground probe can see this slab.
+        const angle = site === 'slope' ? .08 : 0
+        const height = site === 'shallows' ? 0 : site === 'rim' ? 1.6 : .55
+        const floor = (x: number) => height + (x - 10) * Math.tan(angle)
+        if (height) {
+          const extent = site === 'rim' ? 1.5 : 5
+          world.createCollider(RAPIER.ColliderDesc.cuboid(extent, .1, 5)
+            .setTranslation(10, height - .1 / Math.cos(angle), 5)
+            .setRotation(new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), angle))
+            .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+          world.step()
+        } else terrain.liquidHeightAt = () => .12
+        swapper.swap('omega')
+        const position = new T.Vector3(10, height + (site === 'hop' ? 1.49 : .95), 5)
+        omega.snapPose(position, new T.Quaternion())
+        omega.object.position.copy(position)
+        omega.object.quaternion.identity()
+        omega.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
+        omega.body.setAngvel({ x: 0, y: 0, z: 0 }, true)
+        omega.wheelsGrounded = 4
+        const start = rey.footfalls
+        swapper.swap('rey', 0, capturePlayerSwap(omega, world), presentation)
+        expect(rey.rig.object.parent).toBe(game.scene)
+        const planted = new Map<number, T.Vector3>()
+        const normal = new T.Vector3(-Math.sin(angle), Math.cos(angle), 0)
+        const body = rey.body.translation()
+        let pushedOff = false, after = 0
+        for (let i = 0; i < 220 && after < 2; i++) {
+          frame(1 / 60)
+          const legs = [rey.rig.rightLeg, rey.rig.leftLeg]
+          const soles = legs.map(leg => leg.ankle.localToWorld(new T.Vector3(0, -.109, -.039)))
+          if (soles.every(p => p.x < 8.89 && p.y > floor(p.x) + .08)) pushedOff = true
+          for (const [j, p] of soles.entries()) {
+            if (Math.abs(p.y - floor(p.x)) < .0001 && !planted.has(j)) {
+              if (site === 'rim') expect(p.x).toBeGreaterThan(8.5)
+              planted.set(j, p)
+            }
+            if (!planted.has(j)) continue
+            const q = legs[j].ankle.getWorldQuaternion(new T.Quaternion())
+            expect(p.distanceTo(planted.get(j)!)).toBeLessThan(.0001)
+            expect(new T.Vector3(0, 1, 0).applyQuaternion(q).distanceTo(normal)).toBeLessThan(.001)
+            const hips = rey.rig.pelvis.getWorldQuaternion(new T.Quaternion())
+            expect(new T.Vector3(0, 0, -1).applyQuaternion(q).dot(new T.Vector3(0, 0, -1).applyQuaternion(hips))).toBeGreaterThan(0)
+          }
+          expect(rey.footfalls - start).toBe(planted.size)
+          if (!omega.object.parent) after++
+        }
+        expect([...planted.keys()]).toEqual([0, 1])
+        if (site === 'hop') expect(pushedOff).toBe(true)
+        expect(rey.body.translation()).toEqual(body)
+        rey.input.y = 1
+        frame(1 / 60)
+        expect(rey.rig.object.parent).toBe(rey.object)
+        expect(rey.body.translation()).toEqual(body)
+        expect(rey.footfalls - start).toBe(2)
+      } finally { dispose() }
+    },
+  )
+
   it('reuses one rider and a parked hull in reverse without changing the active swap pose', async () => {
     const { game, world, rey, omega, slot, swapper, presentation, frame, dispose } = await setup()
     try {

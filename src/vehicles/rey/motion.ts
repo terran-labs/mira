@@ -3,7 +3,7 @@ import { MathUtils, Matrix4, Object3D, Quaternion, Vector3 } from 'three/webgpu'
 import { dayNow } from '../../world/sky/dayCycle'
 import type { ReyPoseInput } from './ReyRig'
 import { REY_BOARD_Y, REY_BOARD_CAMBER } from './boardContact'
-import { ReyFootGait, type ReyGaitFoot, type ReyTerrainProbe } from './footGait'
+import { ReyFootGait, type ReyGaitFoot, type ReyGroundContact, type ReyTerrainProbe } from './footGait'
 import { REY_REST_HEIGHT, reyEyeMotion, reyFingerCurl, reyTurnLead, reyWeightShift } from './params'
 import type { ReySkeleton } from './skeleton'
 import { ContactIK } from './contactIK'
@@ -138,6 +138,10 @@ export class ReyMotion {
 
   private readonly gait = new ReyFootGait()
   get follow() { return this.gait.follow }
+  exitPlant(side: -1 | 1, contact: ReyGroundContact, facing: Vector3, root: Object3D): void {
+    this.strideWeight = 0
+    this.gait.exitPlant(side, contact, facing, root.position, root.quaternion)
+  }
   /** Boots that have come down so far, for the footstep sound (#883). */
   get footfalls(): number { return this.gait.footfalls }
   /** Where the newest of them landed, for the print it leaves (#887). */
