@@ -12,7 +12,7 @@
  *  - road: on the road where it comes nearest the pad on the grove's side, eye 2.2 m up, looking
  *    along the road into the grove.
  *  - wide: 60 m up and 190 m back toward the pad, the whole grove in frame.
- * Serves this checkout itself and stops it when done. Writes report-<size>-<tag>.json: per frame
+ * Serves this checkout itself and stops it when done (or uses $NEXUS_URL). Writes report-<size>-<tag>.json: per frame
  * the level, draw calls, triangles, each conifer mesh's drawn count, and the console's errors.
  */
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -34,10 +34,14 @@ const PINNED_NOW = Date.UTC(2026, 11, 22, 20, 0, 0)
 setTimeout(() => { console.log('redwood-grove-shots: deadline reached, giving up'); process.exit(2) }, 25 * 60 * 1000).unref()
 await mkdir(out, { recursive: true })
 
-const { createServer } = await import('vite')
-const server = await createServer({ server: { port: 0, host: '127.0.0.1', strictPort: false }, logLevel: 'warn' })
-await server.listen()
-const base = `http://127.0.0.1:${server.httpServer.address().port}/`
+// On Nexus the capture runner serves the worktree and gives its address; elsewhere serve it here.
+let server = null
+if (!process.env.NEXUS_URL) {
+  const { createServer } = await import('vite')
+  server = await createServer({ server: { port: 0, host: '127.0.0.1', strictPort: false }, logLevel: 'warn' })
+  await server.listen()
+}
+const base = process.env.NEXUS_URL ?? `http://127.0.0.1:${server.httpServer.address().port}/`
 
 const ticks = async (page, n) => {
   const from = await page.evaluate(() => window.mira.game.tick)
@@ -154,7 +158,7 @@ try {
   }
 } finally {
   await browser.close()
-  await server.close()
+  await server?.close()
 }
 await writeFile(`${out}/report-${sizes.join('+')}-${tag}.json`, JSON.stringify(report, null, 1))
 const bad = report.filter(r => r.errors?.length)
