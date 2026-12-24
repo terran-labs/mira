@@ -9,7 +9,7 @@
  *  - the room's list of kinds and finishes is the game's (the room cannot import the mesh code).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { type Peer, Room } from '../../server/room'
+import { BUILD_META_KEY, BUILD_STORE_KEYS, buildHalfKey, type Peer, Room } from '../../server/room'
 import { PROTOCOL_VERSION, type ServerMessage } from '../../shared/protocol'
 import { REJOIN_GRACE } from '../../src/modes/params'
 import {
@@ -173,6 +173,8 @@ describe('a room carries its host\'s build', () => {
     expect(back.copy.pieces(KEY)!.length).toBe(4)
     expect(guest.copy.builderHere).toBe(true)
     expect(guest.copy.mayEdit).toBe(false)
+    // The others are told who builds now at once, not at the next game message.
+    expect(guest.peer.of('game').at(-1)!.game.builder).toBe(back.welcome.id)
   })
 
   it('remembers who started the world through a restart, whoever is back first', () => {
@@ -329,6 +331,115 @@ describe('a room carries its host\'s build', () => {
         expect(JSON.stringify({ type: 'build', h: half, w: 'w'.repeat(96), rev: 1e9, from: 1e9, i: 99, n: 99, d }).length).toBeLessThan(8192)
       }
     }
+  })
+})
+
+/** Storage as the room server keeps it: whatever the room asked to store, by key, as a copy. */
+function storage() {
+  const kept: Record<string, unknown> = {}
+  return { kept, store: (key: string, value: unknown | null) => { if (value === null) delete kept[key]; else kept[key] = JSON.parse(JSON.stringify(value)) } }
+}
+const OWNER = 'owner-token-0123456789abcdef', GUEST = 'guest-token-0123456789abcdef'
+
+/**
+ * The room server sleeps when nobody is sending and wakes with only what it stored. The bugs:
+ *  - a room that slept with people in it forgot its build, so a later joiner saw no base until the
+ *    builder's next edit, and then only that half of it;
+ *  - a base left in storage after everyone had gone, found by the next stranger into that room;
+ *  - a world reset leaving the old world's base in the room for the next joiner.
+ */
+describe('a room keeps its build while it sleeps', () => {
+  it('gives a later joiner every half after the room wakes', () => {
+    const disk = storage()
+    room = new Room('build', { now: () => clock, onBuildStore: disk.store })
+    const owner = join('Owner', true, OWNER)
+    join('Guest', true, GUEST)
+    owner.copy.push('s', KEY, stamps(400))
+    owner.copy.push('r', KEY, roads())
+    owner.copy.push('c', KEY, plants(300))
+    owner.copy.push('p', KEY, pieces(100))
+    expect(Object.keys(disk.kept).sort()).toEqual([...BUILD_STORE_KEYS].sort())
+    const saved = JSON.parse(JSON.stringify(room.snapshot()))
+    room = new Room('build', { now: () => clock, onBuildStore: disk.store })
+    room.restore(saved, disk.kept)
+    clock += 1000
+    const late = join('Late')
+    expect(late.welcome.buildWorld).toBe(KEY)
+    expect(late.copy.ready(KEY)).toBe(true)
+    expect(late.copy.pieces(KEY)).toEqual(owner.copy.pieces(KEY))
+    expect(late.copy.land(KEY)).toEqual(owner.copy.land(KEY))
+    expect(late.copy.scatter(KEY)).toEqual(owner.copy.scatter(KEY))
+    expect(late.copy.paths(KEY)).toEqual(owner.copy.paths(KEY))
+    // Still the builder's alone, and their next half replaces the stored one.
+    expect(join('Guest', true, GUEST).copy.mayEdit).toBe(false)
+    const back = join('Owner', true, OWNER)
+    expect(back.copy.mayEdit).toBe(true)
+    back.copy.push('p', KEY, pieces(3))
+    expect((disk.kept[buildHalfKey('p')] as unknown[]).length).toBe(3)
+    expect(join('Later').copy.land(KEY)!.length).toBe(400)
+  })
+
+  it('fits a full half in one stored value', () => {
+    const disk = storage()
+    room = new Room('build', { now: () => clock, onBuildStore: disk.store })
+    const owner = join('Owner')
+    owner.copy.push('s', KEY, Array.from({ length: MAX_STAMPS }, (_, i) => ({ t: SCULPT.raise, x: i * 1.123456, z: -i * 2.654321, r: MAX_BRUSH, a: 4.25 })))
+    clock += 3000
+    owner.copy.push('c', KEY, plants(MAX_SCATTER))
+    clock += 3000
+    owner.copy.push('p', KEY, pieces(MAX_PIECES))
+    clock += 3000
+    owner.copy.push('r', KEY, parsePaths({ v: 1, r: Array.from({ length: MAX_ROADS }, (_, r) => Array.from({ length: MAX_ROAD_POINTS * 2 }, (_, i) => r * 100.125 + i * 9.5)), s: Array.from({ length: MAX_RIVERS }, (_, i) => [i * 50.5, -i * 70.25]) }))
+    expect((disk.kept[buildHalfKey('s')] as unknown[]).length).toBe(MAX_STAMPS)
+    expect((disk.kept[buildHalfKey('c')] as unknown[]).length).toBe(MAX_SCATTER)
+    expect((disk.kept[buildHalfKey('p')] as unknown[]).length).toBe(MAX_PIECES)
+    expect((disk.kept[buildHalfKey('r')] as unknown[]).length).toBe(MAX_ROADS + MAX_RIVERS)
+    // The smallest limit any Durable Object storage has for one value, well under the room's own.
+    for (const key of BUILD_STORE_KEYS) expect(JSON.stringify(disk.kept[key]).length, key).toBeLessThan(128 * 1024)
+  })
+
+  it('keeps the stored build while a place is held, and forgets it when the last hold runs out', () => {
+    const disk = storage()
+    room = new Room('build', { now: () => clock, onBuildStore: disk.store })
+    const owner = join('Owner', true, OWNER)
+    owner.copy.push('p', KEY, pieces(5))
+    room.disconnect(owner.peer)
+    expect(disk.kept[BUILD_META_KEY]).toBeDefined()
+    clock += REJOIN_GRACE * 1000 + 1000
+    room.tick()
+    expect(disk.kept).toEqual({})
+  })
+
+  it('never hands a base left in storage by an earlier world to the next one', () => {
+    const disk = storage()
+    room = new Room('build', { now: () => clock, onBuildStore: disk.store })
+    join('Owner').copy.push('p', KEY, pieces(5))
+    const left = { ...disk.kept }
+    // A later world in the same room, started by somebody else, wakes beside those leftovers.
+    clock += 60_000
+    room = new Room('build', { now: () => clock, onBuildStore: disk.store })
+    join('Stranger', true, GUEST)
+    const saved = JSON.parse(JSON.stringify(room.snapshot()))
+    room = new Room('build', { now: () => clock, onBuildStore: disk.store })
+    Object.assign(disk.kept, left)
+    room.restore(saved, disk.kept)
+    const late = join('Late')
+    expect(late.welcome.buildWorld).toBeUndefined()
+    expect(late.peer.of('build')).toEqual([])
+    expect(disk.kept).toEqual({})
+  })
+
+  it('drops the build when the world is reset', () => {
+    const disk = storage()
+    room = new Room('build', { now: () => clock, onBuildStore: disk.store })
+    const owner = join('Owner')
+    owner.copy.push('p', KEY, pieces(5))
+    expect(join('Before').copy.pieces(KEY)!.length).toBe(5)
+    room.receive(owner.peer, JSON.stringify({ type: 'reset' }))
+    expect(disk.kept).toEqual({})
+    const late = join('Late')
+    expect(late.welcome.buildWorld).toBeUndefined()
+    expect(late.peer.of('build')).toEqual([])
   })
 })
 
