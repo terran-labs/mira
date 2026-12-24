@@ -313,15 +313,17 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
         return float(1).sub(smoothstep(0, w, d)).mul(float(width).div(w).sqrt())
       }
       const top = fracture(p, 0.42, 21.3, 0.022).toVar()
-      const sunk = fracture(p.add(lean.mul(0.16)), 0.42, 21.3, 0.03).mul(0.55).toVar()
-      const craze = float(0).toVar()
+      // A phone draws the fractures on the surface and the mouth's light. Each layer at depth is
+      // two more noise reads a pixel over half the screen, so those are the desktop's.
+      const sunk = float(0).toVar(), deep = float(0).toVar(), craze = float(0).toVar()
       if (!mobile) {
-        sunk.assign(sunk.max(fracture(p.add(lean.mul(0.38)), 0.42, 21.3, 0.04).mul(0.3)))
-        If(range.lessThan(14), () => {
-          craze.assign(fracture(p, 1.7, 33.1, 0.03).mul(float(1).sub(smoothstep(6, 14, range))))
-        })
+        sunk.assign(fracture(p.add(lean.mul(0.16)), 0.42, 21.3, 0.03).mul(0.55)
+          .max(fracture(p.add(lean.mul(0.38)), 0.42, 21.3, 0.04).mul(0.3)))
+        deep.assign(fracture(p.add(lean.mul(0.7)), 0.3, 27.9, 0.07))
       }
-      const deep = fracture(p.add(lean.mul(0.7)), 0.3, 27.9, 0.07).toVar()
+      If(range.lessThan(14), () => {
+        craze.assign(fracture(p, 1.7, 33.1, 0.03).mul(float(1).sub(smoothstep(6, 14, range))))
+      })
       const tone = fastNoise3(vec3(p.x.mul(0.27), float(41.7), p.y.mul(0.27))).toVar()
       // The mouth's light: the eye's ray mirrored off the flat ice and followed to the mouth's
       // plane. It shows where that lands inside the opening, strongest at a glancing angle.
