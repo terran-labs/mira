@@ -64,12 +64,12 @@ const install = async ([band, seconds]) => {
     for (let i = 1; i < 24; i++) { const f = i / 25; least = Math.min(least, a.y + (b.y - a.y) * f - land(a.x + (b.x - a.x) * f, a.z + (b.z - a.z) * f)) }
     return least
   }
-  /** A camera `dist` off `target`, `up` over its own ground, that sees it; nearest in angle to `prefer`. */
-  const camera = (target, dist, up, prefer) => {
+  /** A camera `dist` off `target`, `up` over its own ground, that sees it and the places in `also`; nearest in angle to `prefer`. */
+  const camera = (target, dist, up, prefer, also = []) => {
     for (let k = 0; k < 24; k++) {
       const a = prefer + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI / 12
       const x = target.x + Math.cos(a) * dist, z = target.z + Math.sin(a) * dist, eye = new V(x, land(x, z) + up, z)
-      if (Math.abs(eye.y - target.y) < dist * .75 && sight(eye, target) > .25) return eye
+      if (Math.abs(eye.y - target.y) < dist * .75 && sight(eye, target) > .25 && also.every(p => sight(eye, p) > .1)) return eye
     }
     const x = target.x + Math.cos(prefer) * dist, z = target.z + Math.sin(prefer) * dist
     return new V(x, Math.max(land(x, z), target.y) + up, z)
@@ -105,7 +105,10 @@ const install = async ([band, seconds]) => {
   let start = t0, from = window.__frames
   setDayClock(() => start + (window.__frames - from) / 60)
   /** Start the room's clock so that `t` comes after `lead` seconds of running. */
-  const cue = (t, lead) => { start = t - lead; from = window.__frames }
+  let cued = t0
+  const cue = (t, lead) => { cued = t; start = t - lead; from = window.__frames }
+  /** The page may have run on while a veil lifted: put the take `lead` seconds ahead again. */
+  window.goatRecue = lead => cue(cued, lead)
   const middle = list => list.reduce((v, p) => v.add(new V(p.x, p.y, p.z)), new V()).divideScalar(list.length)
   const round = v => +v.toFixed(2)
   const spot = v => [v.x, v.y, v.z].map(round)
@@ -164,7 +167,7 @@ const install = async ([band, seconds]) => {
       const all = middle(path); all.y += .5
       const reach = Math.max(...path.map(p => Math.hypot(p.x - all.x, p.z - all.z)))
       const a = path[0], b = path[path.length - 4], across = Math.atan2(b.z - a.z, b.x - a.x) + Math.PI / 2
-      const eye = camera(all, (reach * 1.1 + 5) * wide, 1.6, across)
+      const eye = camera(all, (reach * 1.1 + 5) * wide, 1.6, across, [a, b].map(p => new V(p.x, p.y + .5, p.z)))
       cue(t, lead); look(eye, all, phone ? 50 : 36)
       return { t, bounding: best, reach: round(reach), dist: round(eye.distanceTo(all)), eye: spot(eye), at: spot(all) }
     }
@@ -321,6 +324,7 @@ try {
         entry.take = await page.evaluate(([n, lead, phone]) => window.goatTake(n, lead, phone), [name, 3, phone])
         // The camera settles and the goats are about their business before anything is recorded.
         await ticks(page, 30); await run(page); await veil(page)
+        if (name === 'bound') await page.evaluate(() => window.goatRecue(2.5))
         await ticks(page, clip ? 60 : 150)
         if (name === 'detail') {
           entry.frames = []
