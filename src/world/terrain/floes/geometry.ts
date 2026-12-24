@@ -49,7 +49,8 @@ export function buildFloeGeometry(shape: number, lod: number): FloeMeshData {
       split: 0.23 + random() * 0.54,
     }
   })
-  const rake = blocks.map(() => random() * 0.042 - 0.018)
+  // Keep the raised corner inside the outline even at the widest foot (0.978).
+  const rake = blocks.map(() => random() * 0.04 - 0.02)
   for (let k = 0; k < corners; k++) {
     const next = (k + 1) % corners
     const a = blocks[k]
