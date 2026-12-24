@@ -22,7 +22,7 @@ import { deferTextureDispose } from '../../core/textureLifecycle'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { params as gameParams, type ParamDef } from '../../../shared/params'
 import { cloneStressCopy, countStats, FLOOR_NAMES, motorKind, parseLabParams, pickAutoLod, resolveLod, RollingAverage, stageFraming, STRESS_COUNTS, stressGrid, VIEW_NAMES, visibleBounds, type FloorName, type ViewName } from './logic'
-import { studyStages } from './presentation'
+import { stageForView, studyStages } from './presentation'
 import { exhibits, failures } from './registry'
 import { Studio } from './studio'
 import { buildTree, resolveSelection, selectionFromSearch, selectionToSearch, vehicleParams, type ListedExhibit, type Selection, type TreeSection, type Wanted } from './tree'
@@ -246,7 +246,7 @@ async function main(): Promise<void> {
   let detailChosen = params.lod !== undefined
   let nightChosen = visit.has('night')
   let floorChosen = params.floor !== undefined
-  const study = () => session && studyStages.get(session.exhibit.id)
+  const study = () => session && stageForView(session.exhibit.id, session.group, side)
   let turntable = false
   let stress = 1
   let paint: [number, number] | null = params.color ? [params.color.body, params.color.accent ?? 0x15171a] : null

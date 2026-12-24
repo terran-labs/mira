@@ -32,6 +32,12 @@ export const studyStages = new Map([
   ['opal', { dark: false, elevation: 27 }],
 ])
 
+/** A single Lowwing and the four earlier hovercraft rounds keep their original view. */
+export function stageForView(vehicle: string, group: string | undefined, comparing: boolean) {
+  if (comparing && vehicle === 'hover' && group === '5') return { dark: false, elevation: 22 }
+  return studyStages.get(vehicle)
+}
+
 const PLURAL: Record<string, string> = { buggy: 'buggies', hovercraft: 'hovercrafts', hover: 'hovercrafts', jet: 'jets', tank: 'tanks' }
 const STUDY_SUFFIX: Record<string, string> = {
   archive: 'earlier rounds',
