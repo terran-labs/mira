@@ -117,15 +117,18 @@ export const GEOMORPH = {
    * as a share of the summit zone's. */
   peakSteep: 0,
   lowWear: 1,
-  /** The glaciated range's profile in from the valley floor to the crest: the footslope, the trough
-   * wall and the shoulder, each as a share of the way in and a share of the peak's height. The
-   * summit rock takes what is left of both. */
-  footShare: 0.22,
-  footRise: 0.09,
-  wallShare: 0.22,
-  wallRise: 0.36,
-  shoulderShare: 0.22,
-  shoulderRise: 0.06,
+  /** The glaciated range's profile in from the valley floor to the crest. The alp is the outer
+   * alpShare of the way in, rising at alpGrade (tangent) to at most alpMax metres; the peak stands
+   * on it, its height rising as the peakPower of the way up it. Where the alp is stepped, not an
+   * even ramp, a footslope and a bank take these shares of its width and of its height. */
+  alpShare: 0.56,
+  alpGrade: 0.17,
+  alpMax: 48,
+  peakPower: 1.5,
+  footShare: 0.3,
+  footRise: 0.2,
+  wallShare: 0.2,
+  wallRise: 0.65,
   /** Half-width (m) of a massif that carries a full-height peak. */
   massifRun: 300,
   /** How far the flanks' distance in is varied along the range (spurs and gullies between them), and
@@ -188,15 +191,9 @@ export const GLACIATED = {
   steps16: 0,
   steps8: 3,
   spur: 0.22,
-  crestLow: 0.74,
   cirque: 0.6,
   bench: 1,
-  footShare: 0.18,
-  footRise: 0.05,
-  wallShare: 0.18,
-  wallRise: 0.36,
-  shoulderShare: 0.2,
-  shoulderRise: 0.04,
+  crestLow: 0.6,
   screeTalus: 0.7,
   cliffTalus: 1.6,
   bandHeight: 52,
@@ -1196,7 +1193,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     const width = blur(crest, fineN, 6, 2)
     const headSite = new Uint8Array(fineCount)
     const crestGap = new Float64Array(fineCount)
-    /** How far in from the valley floor a cell lies, in footslope widths (1 at the foot of the wall). */
+    /** How far in from the valley floor a cell lies, in alp widths (1 where the alp meets the rock). */
     const zoneT = new Float32Array(fineCount)
     const pSeed = subSeed(options.seed, 1009)
     const invRun = 1 / T.massifRun
@@ -1223,22 +1220,36 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         // Spurs and the gullies between them on the flanks, fading out toward the crest line.
         t *= 1 + (spur - 1) * (1 - t)
         if (t > 1) t = 1
-        // Footslope, trough wall, shoulder, summit rock, as shares of the way in and of the height.
-        const t1 = T.footShare
-        const t2 = t1 + T.wallShare * (1 + 0.3 * tall)
-        let t3 = t2 + T.shoulderShare * (1 + 0.7 * wide)
-        if (t3 > 0.92) t3 = 0.92
-        const h1 = T.footRise, h2 = h1 + T.wallRise, h3 = h2 + T.shoulderRise
-        let p: number
-        if (t < t1) p = h1 * t / t1
-        else if (t < t2) p = h1 + (h2 - h1) * (t - t1) / (t2 - t1)
-        else if (t < t3) p = h2 + (h3 - h2) * (t - t2) / (t3 - t2)
-        else p = h3 + (1 - h3) * (t - t3) / (1 - t3)
-        target[k] = peak * p
-        // A cirque can be cut where the shoulder meets the summit rock, if enough rock stands over it.
-        if (t > t3 - 0.08 && t < t3 + 0.02 && peak * (run > t3 ? (1 - h3) * (run - t3) / (1 - t3) : 0) > 26) headSite[k] = 1
+        // The alp, then the peak. A massif this world has room for is a few hundred metres from edge
+        // to crest, and 12 degrees over 250 m is 53 m: a shoulder higher than its width allows can
+        // only be ringed by a wall. So the alp's height is what its own width lets a Buggy climb, the
+        // outer part of every massif is that alp, and the rest of the height is rock standing on it.
+        let t3 = T.alpShare * (1 + 0.3 * wide)
+        if (t3 > 0.85) t3 = 0.85
+        let alp = T.alpGrade * t3 * wHere
+        if (alp > T.alpMax) alp = T.alpMax
+        if (alp > 0.6 * peak) alp = 0.6 * peak
+        let y: number
+        if (t < t3) {
+          // Up the alp two ways, mixed by where on the range it is: an even ramp, or a footslope, a
+          // steep bank and a shelf above it.
+          const a = t / t3
+          const t1 = T.footShare, t2 = t1 + T.wallShare
+          const h1 = T.footRise, h2 = h1 + T.wallRise
+          const stepped = a < t1 ? h1 * a / t1 : a < t2 ? h1 + (h2 - h1) * (a - t1) / (t2 - t1) : h2 + (1 - h2) * (a - t2) / (1 - t2)
+          const ramp = smoothstep(-0.25, 0.2, tall)
+          y = alp * (stepped + (a - stepped) * ramp)
+        } else {
+          // The peak: scree-angled at its foot and steepening to the top.
+          const sTop = (t - t3) / (1 - t3)
+          y = alp + (peak - alp) * Math.pow(sTop, T.peakPower)
+        }
+        target[k] = y
+        // A cirque can be cut where the alp meets the rock, if enough rock stands over it.
+        const crestS = run > t3 ? (run - t3) / (1 - t3) : 0
+        if (t > t3 - 0.04 && t < t3 + 0.06 && (peak - alp) * Math.pow(crestS, T.peakPower) > 26) headSite[k] = 1
         crestGap[k] = (wHere - d) > 0 ? wHere - d : 0
-        zoneT[k] = t / t1
+        zoneT[k] = t / t3
       }
     }
     const shaped = blur(target, fineN, 1, 2)
@@ -1260,7 +1271,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
           const y = target[k]
           if (!(y > 0)) continue
           const xN = (i * fineCell) / size
-          const weight = T.bench * smoothstep(0.75, 1.1, zoneT[k]) * smoothstep(-0.45, -0.15, pperlin(xN * 6, zN * 6, bSeed + 9, 6, 6))
+          const weight = T.bench * smoothstep(1.02, 1.15, zoneT[k]) * smoothstep(-0.45, -0.15, pperlin(xN * 6, zN * 6, bSeed + 9, 6, 6))
           if (!(weight > 0)) continue
           const lift = T.strataWarp * pperlin(xN * sc, zN * sc, bSeed, sc, sc)
           const u = (floor[k] + y) * invBand + lift
