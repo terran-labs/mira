@@ -7,7 +7,7 @@ import { chromium } from 'playwright-core'
 import { CHROME_ARGS, openWorld, stageFor } from './creature-stage.mjs'
 
 const out = resolve(process.argv[2]), fps = 30
-const sizes = { desktop: [1280,720], phone: [390,844] }
+const sizes = { phone: [390,844], desktop: [1280,720] }
 process.env.MIRA_NO_ROOM_SERVER = '1'
 const { createServer } = await import('vite')
 const server = await createServer({ root: process.cwd(), server: { port: 0, host: '127.0.0.1', watch: null }, logLevel: 'warn' })
@@ -21,6 +21,8 @@ try {
     await mkdir(dir,{ recursive: true })
     const page = await openWorld(browser,{ base,planet:'archipelago',seed:373048,gfx:3,width,height })
     await stageFor(page,dir)
+    console.log('Scene',await page.evaluate(()=>[window.mira.terrain.fauna?.ids,window.mira.terrain.data?.settings.look,!!window.__stage.find('Spinner dolphin 0')]),page.faults)
+    await page.waitForFunction(()=>window.__stage.find('Spinner dolphin 0')?.name,null,{timeout:20000})
     const shots = await page.evaluate(async phone => {
       const { activeTropicSea } = await import('/src/world/creatures/seaFauna/index.ts')
       const { newSwimPose, podPose } = await import('/src/world/creatures/swim/pose.ts')
@@ -74,7 +76,7 @@ try {
         if (!o.visible || Math.abs(o.position.y-p.y)>.06) throw Error('Lost dolphin at '+now+' '+o.position.y+' vs '+p.y)
         return { t:now, speed:p.speed, y:p.y, air:p.air, roll:p.roll, spin:p.spin, level:o.userData.level }
       }
-      return [{...swim,kind:'swim',frames:60},{...turn,kind:'turn',frames:60},{...events[0],kind:'leap',frames:90}]
+      return [{...swim,kind:'swim',frames:60},{...turn,kind:'turn',frames:72},{...events[0],kind:'leap',frames:48}]
     },name==='phone')
     console.log(name,JSON.stringify(shots))
     let n=0
@@ -93,7 +95,7 @@ try {
     if (page.faults.length) throw Error(page.faults.join('\n'))
     const encode = args => execFileSync('ffmpeg',['-v','error','-y','-framerate',String(fps),'-i',join(dir,'%04d.jpg'),...args],{timeout:60000})
     encode(['-c:v','libx264','-crf','16','-pix_fmt','yuv420p','-movflags','+faststart',join(out,name+'.mp4')])
-    encode(['-vf',`select='not(mod(n,10))',scale=${name==='phone'?150:360}:-1,tile=${name==='phone'?'7x3':'3x7'}`,'-frames:v','1',join(out,name+'.jpg')])
+    encode(['-vf',`select='not(mod(n,10))',scale=${name==='phone'?150:360}:-1,tile=${name==='phone'?'6x3':'3x6'}`,'-frames:v','1',join(out,name+'.jpg')])
   }
 } finally {
   await browser.close()

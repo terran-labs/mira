@@ -1,7 +1,7 @@
 import type * as THREE from 'three/webgpu'
 import { Sculpt, color, mix, smooth, type Coat, type Paint } from '../../worldFauna/sculpt'
 import { fixed } from '../../worldFauna/skin'
-import { swimArm, swimBody, swimSpine } from '../swimBody'
+import { swimArm, swimBody, swimSpine, type Fin } from '../swimBody'
 
 export function dolphinJoints(root: THREE.Group, scale = 1) {
   root.scale.setScalar(scale)
@@ -16,6 +16,8 @@ export type DolphinSkin = ReturnType<typeof dolphinSkin>
 
 const ink = color(0x192e43), cape = color(0x364d65), silver = color(0x99b6c5), pearl = color(0xffefdd)
 
+const streak = (x: number) => -.52 + .36*smooth(x,.22,.51)
+
 const spinner: Paint = (p, top) => {
   const x = p.x
   const back = .46 - .38 * Math.exp(-12 * (x + .06) ** 2) + .25 * smooth(-x,.35,1)
@@ -24,13 +26,13 @@ const spinner: Paint = (p, top) => {
   // followed the mesh and read as a hard line along the body from below (frame 03, e2fe67d50).
   const flank = mix(pearl, silver, smooth(top, belly-.34, belly+.5))
   const skin = mix(flank, cape, smooth(top, back-.16, back+.12))
-  const path = -.59 + .46 * smooth(x,.14,.51)
+  const path = streak(x)
   const stripe = smooth(x,.09,.18) * (1-smooth(x,.48,.55)) * (1-smooth(Math.abs(top-path),.073,.245))
   const patch = 1-smooth(((x-.497)/.073)**2 + ((top+.135)/.29)**2,.24,1.25)
   const flankSkin = mix(skin,ink,Math.max(stripe,patch))
   const chin = mix(pearl,silver,smooth(top,-.95,-.28))
   const beak = mix(chin,cape,smooth(top,-.38,.42))
-  const smile = 1-smooth(Math.abs(top+.2),.045,.18)
+  const smile = 1-smooth(Math.abs(top+.16),.04,.14)
   return mix(flankSkin,mix(beak,ink,Math.max(smile,.72*smooth(x,.81,.85))),smooth(x,.58,.66))
 }
 
@@ -39,7 +41,7 @@ const fin: Paint = (_, top, side, t) => mix(mix(silver, cape, smooth(top, -.95, 
   .7 * smooth(t, .4, 1) + .28 * Math.abs(side))
 
 export function dolphinSkin(ctx: Coat, j: DolphinJoints) {
-  const fluke = (s: number): Parameters<typeof swimBody>[4][number] => ({
+  const fluke = (s: number): Fin => ({
     from: 1, to: 4, angle: s*Math.PI/2, paint: fin,
     sections: [
       [-.985,0,s*.025,.059,.024],[-1.01,.001,s*.061,.086,.023],
@@ -47,7 +49,7 @@ export function dolphinSkin(ctx: Coat, j: DolphinJoints) {
       [-1.099,.017,s*.248,.027,.007],[-1.14,.024,s*.272,0,0],
     ],
   })
-  const pectoral = (s: number): Parameters<typeof swimBody>[4][number] => ({
+  const pectoral = (s: number): Fin => ({
     from: 14, to: 17, angle: s*.67*Math.PI, paint: fin, ...(s < 0 ? j.left : j.right),
     sections: [
       [.215,-.091,s*.145,.075,.035],[.2,-.11,s*.184,.071,.026],
@@ -75,7 +77,7 @@ export function dolphinSkin(ctx: Coat, j: DolphinJoints) {
         [-.08,.238,0,.075,.023],[-.104,.289,0,.054,.017],
         [-.14,.339,0,.035,.012],[-.167,.367,0,.018,.007],[-.183,.375,0,0,0],
       ] },
-  ])
+  ], streak)
   const eyes = new Sculpt(ctx,j.root,'Spinner eyes',true,fixed(j.root,j.spine[0]))
   for (const s of [-1,1]) eyes.oval([.495,-.022,s*.131], [.024,.016,.011], 0x0c1826, .1, 12)
   return { body, eyes: eyes.finish() }

@@ -9,7 +9,7 @@ import { grip, restOf, type Shares } from '../worldFauna/skin'
 type Section = [x: number, y: number, height: number, width: number]
 type Blade = [x: number, y: number, z: number, halfChord: number, thickness: number]
 
-interface Fin {
+export interface Fin {
   /** Indices of the first and last section of the opening. Angle runs from +Y toward +Z. */
   from: number
   to: number
@@ -104,7 +104,7 @@ function section(rows: number[][], at: number) {
   })
 }
 
-export function swimBody(ctx: Coat, body: Swimmer, profile: Section[], paint: Paint, fins: Fin[]) {
+export function swimBody(ctx: Coat, body: Swimmer, profile: Section[], paint: Paint, fins: Fin[], flank?: (x: number) => number) {
   const { root } = body
   const bones = [...body.spine]
   for (const fin of fins) if (fin.arm && fin.tip) bones.push(fin.arm, fin.tip)
@@ -134,7 +134,31 @@ export function swimBody(ctx: Coat, body: Swimmer, profile: Section[], paint: Pa
       j = wrap(j)
       const k = i * around + j
       if (ids[k] >= 0) return ids[k]
-      const [x, y, h, w] = rows[i], angle = 2*Math.PI*j/around
+      let [x, y, h, w] = rows[i]
+      let angle = 2*Math.PI*j/around
+      if (flank) {
+        // Bend a row of samples along the eye streak. Otherwise it jumps a
+        // whole row as the colour crosses a coarse section of the face.
+        const centre = Math.round(.31*around) * 2*Math.PI/around
+        const side = angle > Math.PI ? -1 : 1
+        const theta = side > 0 ? angle : 2*Math.PI-angle
+        const target = Math.acos(flank(x))
+        angle = side * (theta < centre ? theta*target/centre :
+          target + (theta-centre)*(Math.PI-target)/(Math.PI-centre))
+      }
+      // Round the boundary of the opening into an ellipse on the surface,
+      // retaining the same indices as its neighbours on the trunk.
+      for (const h0 of holes) {
+        const { low, high, start, end, fin } = h0
+        const offset = wrap(j-low)
+        if (i < start || i > end || offset > high-low) continue
+        const a = (i-start)/(end-start)*2-1, b = offset/(high-low)*2-1
+        const along = a*Math.sqrt(1-b*b*.5)
+        const station = fin.from + (fin.to-fin.from)*(.5+.5*along)
+        ;[x,y,h,w] = section(profile,station)
+        const spread = fin.arm ? .2 : fin.angle === 0 ? .27 : .85
+        angle = fin.angle + b*Math.sqrt(1-a*a*.5)*spread
+      }
       const top = Math.cos(angle), side = Math.sin(angle)
       p.set(x,y + h*top,w*side)
       return ids[k] = point(p.x,p.y,p.z,paint(p,top,side,i/count))
@@ -182,7 +206,9 @@ export function swimBody(ctx: Coat, body: Swimmer, profile: Section[], paint: Pa
             p.y += (positions[b+1]-p.y)*blend
             p.z += (positions[b+2]-p.z)*blend
           }
-          ring.push(point(p.x,p.y,p.z,fin.paint(p,dy*across,forward,t),fin,t))
+          const shade = fin.paint(p,dy*across,forward,t)
+          shade.lerp(new THREE.Color().fromArray(colors,3*rim[k]),1-smooth(t,0,.37))
+          ring.push(point(p.x,p.y,p.z,shade,fin,t))
         }
         for (let k = 0; k < n; k++) {
           const next = (k+1)%n
