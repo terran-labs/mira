@@ -60,7 +60,7 @@ function checkShell(g: BufferGeometry, vent: boolean) {
 const BUDGET = { 3: 320, 1: 80 } as const
 for (const kind of [0, 1] as const) for (const detail of [3, 1] as const) {
   it(`keeps each ${kind ? 'ventifact' : 'slab'} closed without crossings or extra triangles at detail ${detail}`, () => {
-    for (const look of kind ? [1, 2] as const : [1, 2, 3] as const) {
+    for (const look of [1, 2] as const) {
       const g = buildWindRock(kind, detail, look)
       try {
         expect(g.index!.count / 3).toBe(BUDGET[detail])

@@ -19,12 +19,6 @@ import type { MarsRockGround } from './marsRockSurface'
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 
-/** The value of the slab's look setting that mixes two shapes. The ventifact always mixes its two. */
-const MIXED = 4
-
-/** The shapes a kind of rock shows. Look 0 is the original slab. */
-export const formsOf = (variant: 0 | 1, slabLook: number): readonly [number, number] => variant === 1 || slabLook === MIXED ? [1, 2] : [slabLook, slabLook]
-
 const pose = new THREE.Matrix4(), turn = new THREE.Quaternion(), tilt = new THREE.Euler(), at = new THREE.Vector3(), size3 = new THREE.Vector3()
 
 /** Square metres of a rock's stone that show above its ground, seen from the side and averaged round the compass. */

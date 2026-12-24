@@ -11,20 +11,19 @@
  *    strictly cleared when `terrain.marsRealism === 0` or on non-Mars worlds.
  */
 import * as THREE from 'three/webgpu'
-import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { effectiveSubsystemCeiling } from '../../core/captureLimits'
 import type { System } from '../../core/Game'
 import { nearestImage, wrapDelta } from '../../../shared/wrap'
 import { resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
-import { marsSlabVariant, params } from '../../../shared/params'
+import { params } from '../../../shared/params'
 import { terrainMarsRealism } from '../../../shared/previewParams'
 import { applyCurve, markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
-import { MARS_ROCK_SKIRT_DEPTH, type MarsRock, plantMarsRocks } from './marsRockLayout'
-import { formsOf, marsRockPicks, pairForms } from './marsRockForms'
+import { type MarsRock, plantMarsRocks } from './marsRockLayout'
+import { marsRockPicks, pairForms } from './marsRockForms'
 import { buildWindRock } from './marsRockShapes'
 import { dressWindRock, marsRockGround } from './marsRockSurface'
 import { terrainBlendWidth } from './material'
@@ -64,99 +63,6 @@ function grounded(g: THREE.BufferGeometry, ground: THREE.InstancedBufferAttribut
   for (const [name, a] of Object.entries(g.attributes)) own.setAttribute(name, a)
   own.boundingSphere = g.boundingSphere
   return own.setAttribute('marsGround', ground).setAttribute('marsBend', bend)
-}
-
-/** One of the two shapes a kind of rock shows. A slab's differ only when its look setting mixes two. */
-export function buildMarsRockGeometry(variant: 0 | 1, detail: 1 | 3, form: 0 | 1 = 0): THREE.BufferGeometry {
-  const look = formsOf(variant, marsSlabVariant.value)[form]
-  if (look === 1 || look === 2 || look === 3) return buildWindRock(variant, detail, look)
-  return buildOriginalSlab(detail)
-}
-
-interface FracturePlane {
-  nx: number
-  ny: number
-  nz: number
-  d: number
-}
-
-function makePlanes(raw: readonly [number, number, number, number][]): FracturePlane[] {
-  return raw.map(([x, y, z, d]) => {
-    const inv = 1 / Math.hypot(x, y, z)
-    return { nx: x * inv, ny: y * inv, nz: z * inv, d }
-  })
-}
-
-/** Planar fracture cuts of the original slab: a flat top and steep angular sides. */
-const SLAB_PLANES = makePlanes([
-  [0.12, 0.97, -0.16, 0.74],
-  [-0.24, 0.82, 0.34, 0.79],
-  [0.90, 0.22, 0.24, 0.78],
-  [-0.86, 0.28, -0.28, 0.76],
-  [0.22, 0.24, 0.92, 0.75],
-  [-0.26, 0.20, -0.90, 0.79],
-  [0.64, 0.54, -0.54, 0.82],
-  [-0.60, 0.50, 0.58, 0.80],
-  [0.44, 0.68, 0.58, 0.84],
-])
-
-/**
- * Build an angular Martian basalt polyhedron with welded smooth vertex normals
- * (`mergeVertices`, obeying `docs/ART-STYLE.md` zero-flat-facet rule). Deterministic planar
- * fracture cuts with tight bevel transitions carve flat cleavage faces without low-poly triangle
- * facets, and a buried base skirt (`-0.55`) prevents any underside gap on talus slopes.
- */
-function buildOriginalSlab(detail: 1 | 3): THREE.BufferGeometry {
-  const raw = new THREE.IcosahedronGeometry(1, detail)
-  raw.deleteAttribute('uv')
-  const g = mergeVertices(raw, 1e-4)
-  raw.dispose()
-
-  const planes = SLAB_PLANES
-  const pos = g.getAttribute('position') as THREE.BufferAttribute
-  for (let i = 0; i < pos.count; i++) {
-    let x = pos.getX(i)
-    let y = pos.getY(i)
-    let z = pos.getZ(i)
-    // Multi-frequency weathered rock asymmetry before fracture plane cuts.
-    const asym = 1
-      + 0.13 * Math.sin(x * 2.7 + z * 1.9)
-      + 0.09 * Math.cos(y * 3.2 - x * 2.1)
-      + 0.04 * Math.sin(x * 5.3 - y * 4.7 + z * 3.9)
-    x *= asym
-    y *= asym
-    z *= asym
-
-    // Tight smooth-bevelled planar fracture half-space cuts: crisp angular basalt cleavage faces
-    // with welded smooth vertex normals and zero flat-faceted polygon edges.
-    for (let k = 0; k < planes.length; k++) {
-      const pl = planes[k]
-      const over = x * pl.nx + y * pl.ny + z * pl.nz - pl.d
-      if (over > -0.036) {
-        const u = over + 0.036
-        const push = over > 0.036 ? over : (u * u) / 0.144
-        x -= pl.nx * push
-        y -= pl.ny * push
-        z -= pl.nz * push
-      }
-    }
-
-    // Extend a broad seated base skirt below y = 0 so slopes never reveal an underside gap.
-    if (y < 0) {
-      y = Math.max(-MARS_ROCK_SKIRT_DEPTH, y * 0.62)
-      x *= 1.08
-      z *= 1.08
-    } else {
-      y = y * 1.05
-    }
-    pos.setXYZ(i, x, y, z)
-  }
-
-  // Unscoured: the shared surface reads this on every rock.
-  g.setAttribute('marsWear', new THREE.BufferAttribute(new Float32Array(pos.count * 2), 2))
-  g.computeVertexNormals()
-  g.computeBoundingSphere()
-  return g
 }
 
 const STREAM_ACTIVATE_R = 160
@@ -499,7 +405,7 @@ export class MarsRocks implements System {
     freezeMatrix(this.group)
     this.scene.add(this.group)
 
-    const forms = (v: 0 | 1, detail: 1 | 3): [THREE.BufferGeometry, THREE.BufferGeometry] => [buildMarsRockGeometry(v, detail), buildMarsRockGeometry(v, detail, 1)]
+    const forms = (v: 0 | 1, detail: 1 | 3): [THREE.BufferGeometry, THREE.BufferGeometry] => [buildWindRock(v, detail, 1), buildWindRock(v, detail, 2)]
     this.solidGeos = [forms(0, 3), forms(1, 3)]
     this.fineGeos = [pairForms(...this.solidGeos[0]), pairForms(...this.solidGeos[1])]
     this.coarseGeos = [pairForms(...forms(0, 1)), pairForms(...forms(1, 1))]

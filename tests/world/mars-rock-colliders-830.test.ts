@@ -9,31 +9,29 @@
 import { createHash } from 'node:crypto'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { marsSlabVariant } from '../../shared/params'
 import { RAPIER, createWorld, initPhysics } from '../../src/core/physics'
 import { applyPlanet } from '../../src/world/planets'
-import { MarsRocks, buildMarsRockGeometry } from '../../src/world/terrain/MarsRocks'
+import { MarsRocks } from '../../src/world/terrain/MarsRocks'
 import { plantMarsRocks } from '../../src/world/terrain/marsRockLayout'
+import { buildWindRock } from '../../src/world/terrain/marsRockShapes'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { sharedTerrain } from './sharedTerrain'
 
 beforeAll(initPhysics)
 afterEach(() => {
-  marsSlabVariant.value = marsSlabVariant.def.default
   applyPlanet('volcanic', 1)
 })
 
 describe('solid Mars rocks', () => {
-  it.each([0, 1, 2, 3, 4])('stop a ray exactly where they are drawn, slab look %i', look => {
-    marsSlabVariant.value = look
+  it('stop a ray exactly where they are drawn', () => {
     applyPlanet('ares', 4)
     const sampler = new HeightSampler(sharedTerrain(4, currentTerrainSettings()))
     const rocks = plantMarsRocks(sampler.data, sampler).filter(r => r.solid)
     const scene = new THREE.Scene(), world = createWorld(9.81)
     const system = new MarsRocks(scene, world, sampler, new THREE.PerspectiveCamera(), true)
     const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })
-    const drawn = ([0, 1] as const).map(v => ([0, 1] as const).map(f => new THREE.Mesh(buildMarsRockGeometry(v, 3, f), material)))
+    const drawn = ([0, 1] as const).map(v => ([1, 2] as const).map(f => new THREE.Mesh(buildWindRock(v, 3, f), material)))
     const caster = new THREE.Raycaster()
     // The shape each rock is drawn in, read from the drawn instances.
     const form = new Map<string, number>(), key = (x: number, z: number) => `${x.toFixed(2)},${z.toFixed(2)}`, at = new THREE.Matrix4(), spot = new THREE.Vector3()
@@ -71,7 +69,6 @@ describe('solid Mars rocks', () => {
   })
 
   it('carry the ground they stand on', () => {
-    marsSlabVariant.value = 1
     applyPlanet('ares', 4)
     const sampler = new HeightSampler(sharedTerrain(4, currentTerrainSettings()))
     const scene = new THREE.Scene(), world = createWorld(9.81)

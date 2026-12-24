@@ -9,13 +9,13 @@
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { mrt, nodeObject, output } from 'three/tsl'
-import { marsSlabVariant } from '../../shared/params'
 import { createWorld, initPhysics, type RAPIER } from '../../src/core/physics'
 import { CurvedVelocity } from '../../src/fx/post/CurvedVelocity'
 import { applyPlanet } from '../../src/world/planets'
-import { MarsRocks, buildMarsRockGeometry } from '../../src/world/terrain/MarsRocks'
+import { MarsRocks } from '../../src/world/terrain/MarsRocks'
 import { marsRockPicks, pairForms, standingArea } from '../../src/world/terrain/marsRockForms'
 import { plantMarsRocks } from '../../src/world/terrain/marsRockLayout'
+import { buildWindRock } from '../../src/world/terrain/marsRockShapes'
 import { terrainBlendWidth } from '../../src/world/terrain/material'
 import { marsRockGround } from '../../src/world/terrain/marsRockSurface'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -25,7 +25,6 @@ import { sharedTerrain } from './sharedTerrain'
 let world: RAPIER.World, sampler: HeightSampler, system: MarsRocks
 beforeAll(async () => {
   await initPhysics()
-  marsSlabVariant.value = 4
   applyPlanet('ares', 4)
   world = createWorld(9.81)
   sampler = new HeightSampler(sharedTerrain(4, currentTerrainSettings()))
@@ -33,13 +32,12 @@ beforeAll(async () => {
 })
 afterAll(() => {
   system.dispose(); world.free()
-  marsSlabVariant.value = marsSlabVariant.def.default
   applyPlanet('volcanic', 1)
 })
 
 it('carries the second shape exactly, with its own normals', () => {
   for (const kind of [0, 1] as const) for (const detail of [3, 1] as const) {
-    const a = buildMarsRockGeometry(kind, detail, 0), b = buildMarsRockGeometry(kind, detail, 1), pair = pairForms(a, b)
+    const a = buildWindRock(kind, detail, 1), b = buildWindRock(kind, detail, 2), pair = pairForms(a, b)
     expect(b.index!.array).toEqual(a.index!.array)
     expect(b.getAttribute('position').array).not.toEqual(a.getAttribute('position').array)
     expect(pair.getAttribute('marsOther').array).toEqual(b.getAttribute('position').array)
@@ -55,7 +53,7 @@ it('carries the second shape exactly, with its own normals', () => {
 
 it('mixes both shapes, and never picks one the ground hides', () => {
   const rocks = plantMarsRocks(sampler.data, sampler), grounds = rocks.map(marsRockGround(sampler.data, sampler, terrainBlendWidth.value, false))
-  const shapes = ([0, 1] as const).map(k => [buildMarsRockGeometry(k, 3, 0), buildMarsRockGeometry(k, 3, 1)] as const)
+  const shapes = ([0, 1] as const).map(k => [buildWindRock(k, 3, 1), buildWindRock(k, 3, 2)] as const)
   const picks = marsRockPicks(rocks, sampler.data.size, grounds, shapes)
   rocks.forEach((r, i) => {
     if (r.radius < 1) return

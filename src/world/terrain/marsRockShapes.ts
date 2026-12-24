@@ -50,14 +50,8 @@ function slabCrown(look: number, x: number, z: number, phase: number): number {
     + 0.018 * Math.sin(8 * z - 3 * x) + 0.012 * Math.cos(13 * rake + 5 * x)
   const cut = x + 0.37 * z + weather
   if (look === 1) return -0.35 * cut - 0.075 * Math.tanh(10 * (cut - 0.42)) + weather
-  if (look === 2) {
-    // Two scarps across the upper bed leave three ledges.
-    return -0.11 * x + 0.06 * z + weather
-  }
-  // The split continues through both rims at the same angle.
-  const split = x + 0.08 * z + weather
-  return 0.13 * z - 0.21 * Math.tanh(14 * split)
-    - 0.86 * Math.exp(-56 * split * split) + weather
+  // Two scarps across the upper bed leave three ledges.
+  return -0.11 * x + 0.06 * z + weather
 }
 
 // Radii follow the section from the buried skirt over the lip to the crown.
@@ -71,11 +65,11 @@ const VENT_FAR = [0, 2, 3, 6]
 const NEAR = [0, 1, 2, 3, 4, 5, 6, 7, 8]
 const FAR = [0, 2, 4, 5, 7]
 
-/** Looks of a slab: 1 Tilted Plate, 2 Stepped Stack, 3 Shattered Slab. Of a ventifact: 1 Swept Keel, 2 Raked Fin. */
-export function buildWindRock(kind: 0 | 1, detail: 1 | 3, look: 1 | 2 | 3): THREE.BufferGeometry {
+/** Looks of a slab: 1 Tilted Plate, 2 Stepped Stack. Of a ventifact: 1 Swept Keel, 2 Raked Fin. */
+export function buildWindRock(kind: 0 | 1, detail: 1 | 3, look: 1 | 2): THREE.BufferGeometry {
   const vent = kind === 1
   // Fixed seeds keep the wind direction and broken edges aligned across levels.
-  const seed = (vent ? [26, 23] : [8, 19, 21])[look - 1]
+  const seed = (vent ? [26, 23] : [8, 19])[look - 1]
   const phase = seed * Math.PI * (3 - Math.sqrt(5))
   const drift = 0.06
   const rows = vent ? (detail === 3 ? VENT_NEAR : VENT_FAR) : (detail === 3 ? NEAR : FAR)
@@ -107,12 +101,10 @@ export function buildWindRock(kind: 0 | 1, detail: 1 | 3, look: 1 | 2 | 3): THRE
       const scallop = 0.035 * Math.sin(5 * a + 1.6 * h + phase) + 0.025 * Math.cos(3 * a - 6 * h)
       const scour = 0.032 * Math.sin(3 * a + phase) * Math.cos(14 * h + v)
       const bite = look === 1 ? 0.20 * hollow((u + 0.35) / 0.36, (v - 0.93) / 0.34)
-        : look === 2 ? 0.21 * hollow((u - 0.91) / 0.42, (v + 0.38) / 0.47)
-          : 0.24 * hollow((u + 0.56) / 0.4, (v + 0.6) / 0.41)
+        : 0.21 * hollow((u - 0.91) / 0.42, (v + 0.38) / 0.47)
       const lip = 0.5 + 0.5 * Math.sin(2 * a + phase)
       const ledge = (row === 3 ? -0.08 : row === 2 ? 0.025 : 0) * lip
-      const cleft = look === 3 ? 0.36 * Math.exp(-37 * (u + 0.08 * v) ** 2) : 0
-      const r = (stack ? STACK[row] : SLAB[row]) * (contour + scallop - scour + ledge - cleft
+      const r = (stack ? STACK[row] : SLAB[row]) * (contour + scallop - scour + ledge
         - bite * Math.max(0, 1 - 3 * Math.abs(h - 0.58)))
       const x = u * r + drift * Math.min(1, h / 0.5) - (stack && row >= 5 ? 0.11 : 0)
       const z = v * r + 0.04 * Math.min(h, 0.5) * Math.sin(phase) + (stack && row >= 7 ? 0.10 : 0)
@@ -122,7 +114,7 @@ export function buildWindRock(kind: 0 | 1, detail: 1 | 3, look: 1 | 2 | 3): THRE
       const edge = 0.90 * contour
       const px = row <= 5 ? edge * u : x
       const pz = row <= 5 ? edge * v : z
-      const y = h + lift * (look === 3 ? 0.45 : 0.38) * Math.tanh(slabCrown(look, px, pz, phase) / 0.37)
+      const y = h + lift * 0.38 * Math.tanh(slabCrown(look, px, pz, phase) / 0.37)
         + (0.022 * Math.sin(4 * a + phase + h * 4) + 0.048 * Math.cos(a + phase)) * r
       vertices.push(x, y, z)
       scourMask.push(0.49 + 0.11 * Math.sin(z * 8 + phase + x * 3) - 0.12 * x + (y - 0.62) * 0.59)
@@ -133,8 +125,8 @@ export function buildWindRock(kind: 0 | 1, detail: 1 | 3, look: 1 | 2 | 3): THRE
     vertices.push(look === 2 ? 0.12 : 0, look === 2 ? 0.94 : 0.88, look === 2 ? -0.06 : 0)
     scourMask.push(0.78)
   } else {
-    vertices.push(drift, (look === 2 ? 0.85 : 0.77) + (look === 3 ? 0.45 : 0.38) * Math.tanh(slabCrown(look, drift, 0, phase) / 0.37), 0)
-    scourMask.push(look === 3 ? 0.20 : 0.52)
+    vertices.push(drift, (look === 2 ? 0.85 : 0.77) + 0.38 * Math.tanh(slabCrown(look, drift, 0, phase) / 0.37), 0)
+    scourMask.push(0.52)
   }
 
   // Fans and neighbouring rings share every boundary vertex. Split the

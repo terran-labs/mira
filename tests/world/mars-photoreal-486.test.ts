@@ -18,7 +18,7 @@ import { terrainMarsRealism } from '../../shared/previewParams'
 import { applyPlanet } from '../../src/world/planets'
 import { GEOLOGY_STYLES, geologyStyle } from '../../src/world/terrain/cliffGeology'
 import { FLORA } from '../../src/world/terrain/flora'
-import { buildMarsRockGeometry } from '../../src/world/terrain/MarsRocks'
+import { buildWindRock } from '../../src/world/terrain/marsRockShapes'
 import {
   LOOK_MARS, MARS_BASALT_ROUGHNESS, MARS_DUST_ROUGHNESS, MARS_MEGA_FREQ, MARS_MEGA_REACH,
   MARS_RIPPLE_SLOPE_HI, MARS_ROUGHNESS_MAX, MARS_ROUGHNESS_MIN, aeolianCrest, marsJointMask,
@@ -221,7 +221,7 @@ describe('Martian basalt float rocks and crater boulder fields (#486)', () => {
   it('builds welded smooth-normal procedural rock meshes (zero flat-shaded toNonIndexed facets)', () => {
     for (const variant of [0, 1] as const) {
       for (const detail of [1, 3] as const) {
-        const g = buildMarsRockGeometry(variant, detail)
+        const g = buildWindRock(variant, detail, 1)
         try {
           // Indexed geometry confirms mergeVertices smooth normals per docs/ART-STYLE.md.
           expect(g.index, `v${variant} d${detail}`).not.toBeNull()
