@@ -23,6 +23,15 @@ export const worldArch = defineParam<boolean>({
 })
 
 /**
+ * Which of the three planned looks the monolith is built in (docs/ART-STYLE.md): 0, 1 or 2.
+ * The slab (2) until the owner chooses. The same on beta and production (#680).
+ */
+export const archLook = defineParam({
+  id: 'arch.look', label: 'World arch look: 0, 1, 2', group: 'Graphics', scope: 'client',
+  default: 2, min: 0, max: 2, step: 1,
+})
+
+/**
  * The recipe a world really is. Kalraith merged the two lava worlds onto 'volcanic' (#690) and
  * the Badlands onto Mars (#746): their old ids still resolve for saves and links, so an arch
  * standing on one of them must not offer its own merged world as somewhere else.
