@@ -13,7 +13,7 @@ Read [docs/PERFORMANCE-STANDARDS.md](../../../docs/PERFORMANCE-STANDARDS.md) in 
 2. **Procedural-first, zero runtime binary fetches.** Generate shaders, geometry, and audio (`AGENTS.md` Section 1); keep `dist/` under `tools/build-size-check.mjs` limits.
 3. **Build nothing in view.** Compile materials and pipelines during covered entry preparation (`precompileMeshes`) or behind the settings veil on quality changes (`precompileQualityMeshes`). Production releases fail `tools/gl-error-probe.mjs` on builds seen in play.
 4. **Water draw order.** Register every transparent world mesh via `registerAcrossWater` or `attachWaterHalf` (`AGENTS.md` Section 5; `tests/water/transparent-water-sort-736.test.ts`, `tests/water/underwater-fx-refraction.test.ts`).
-5. **Discrete LODs.** Switch discrete meshes per object by proximity and graphics level. Never thin a single mesh by graphics level.
+5. **Discrete LODs.** Switch discrete meshes per object by proximity and graphics level. Never thin a single mesh by graphics level. A change of level is a transition: register the kind with `registerLodKind` (`src/world/lod/lodTransitions.ts`), pick its level from its own size on screen, and draw both levels through the hand-over (standard, section 4).
 
 ## Measure Before You Claim
 

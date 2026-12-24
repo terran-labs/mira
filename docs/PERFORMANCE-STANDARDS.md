@@ -377,6 +377,53 @@ Owner's decision, 4 December 2026: an object has a number of discrete levels of 
 the game switches between them per object by proximity and graphics level. Do not make one
 mesh and thin it by graphics level. Other vehicles use the detail distance in section 3.
 
+**A change of level is a transition, never a swap (owner, 24 December 2026, #1015).** The owner
+adopted these rules for everything in the game that changes shape, material or presence with
+distance: plants, vehicles, creatures, structures, terrain and effects.
+
+- **One mechanism.** A kind registers its levels with `registerLodKind` in
+  `src/world/lod/lodTransitions.ts` and asks a `LodField` for them. A kind that switches levels
+  in private code departs from this standard.
+- **An object's level comes from its own size on screen.** That is its distance, its size and
+  the camera's zoom. Never use a count of what else is in view, a nearest first list, or a
+  triangle allowance shared with its neighbours. Hold the cost with the reaches.
+- **A switch has a margin.** An object keeps its level until it is past the switch point by the
+  margin below, so a camera rocking at that distance changes nothing.
+- **Nothing changes in one frame.** Both levels are drawn while one hands over to the other, on
+  a clock, so the change finishes even when the camera stops. Meshes hand over through
+  complementary screen masks (`src/world/lod/lodFadeNode.ts`), where every pixel belongs to
+  exactly one level. Terrain keeps its geometric morph. An object coming into view takes its
+  level outright.
+- **The shadow is chosen apart from the drawn level.** The drawn level never casts it.
+- **Edges thin out.** Where a kind ends with distance, its instances fade one by one across a
+  band. No stand appears at a line.
+- **Render scale never changes a level.** The governor lowering the resolution must not move a
+  switch.
+- **The graphics level moves the distances, never the mechanism.** Reaches scale with its detail
+  share.
+- **Solid kinds get no screen mask on phones by default** until a device run shows what it costs.
+  A mask discards pixels, which gives up some of the hidden surface removal a phone's GPU does
+  for free. Plants with leaf cutouts already discard.
+- **A new kind ships with its transition.** The change that adds it registers it and shows a
+  clip of driving toward it at desktop and phone size.
+
+How levels must match in shape and colour is in `docs/ART-STYLE.md`, section 1. Kinds that do
+not meet these rules yet are tracked on #1015.
+
+<!-- generated:lodTransition (from src/world/lod/lodTransitions.ts; do not edit, run: node tools/living-docs.mjs sync) -->
+| Control | Default | Setting |
+|---|---|---|
+| Both levels drawn for | 0.4 s | `lod.fadeSeconds` |
+| Margin past a switch point | 8% of its distance | `lod.hysteresis` |
+<!-- /generated:lodTransition -->
+
+Measured on a Pixel 11 Pro in Chrome with WebGPU at High, 24 December 2026, on a warm phone
+(thermal status 1, 39.6 to 40.3 C), over the same 48 m slide through a Tropic grove (#1015). With
+the fade a frame took 10.99 ms of GPU time (four readings, 10.88 to 11.14). With the fade off in
+the same build it took 10.59 ms (two readings, 10.42 to 10.75). A script counted 0 sudden changes
+with the fade and 6 without it, against 14 in v26.12.2313. The reference phone, a fast drive or
+flight, Safari and WebGL 2 were not measured.
+
 **Terrain rings.** In the beta clipmap, High-res distance controls the half-width of the
 central grid around the camera. Its displayed reach is the ring radius times the selected
 finest cell spacing. The grid snaps to the terrain physics lattice and blends into the next
@@ -746,6 +793,9 @@ Enforced today, so a change need not re-prove it:
 - `tests/core/quality-levels.test.ts`: six levels, each with a complete preset of the
   registered parameters; presets own only client parameters and never write a world
   parameter; a finished feature a level turns on is never off again at a higher level.
+- `tests/world/lod-transitions.test.ts`: every kind registered with `registerLodKind` draws both
+  levels through a switch, finishes on the clock, holds its level inside the margin, picks the
+  same level alone or in a crowd, and never lets the drawn level cast its shadow (section 4).
 - `tests/water/underwater-fx-refraction.test.ts`: every transparent world, fauna and effect
   mesh sorts correctly against the water surface (section 5).
 - `tools/gl-error-probe.mjs`, in the production tier: no GL errors and no builds in view

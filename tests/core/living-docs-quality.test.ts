@@ -5,9 +5,10 @@
 // wrong number while `living-docs.mjs check` passes.
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { axisTable, levelsTable, phoneSceneTable, presetsTable, PRESET_ROWS } from '../../tools/living-docs.mjs'
+import { axisTable, levelsTable, lodTransitionTable, phoneSceneTable, presetsTable, PRESET_ROWS } from '../../tools/living-docs.mjs'
 import { defaultFrameCap, defaultMaxPixelRatio, FRAME_CAP_CHOICES, GOVERNOR, LEVELS, MOBILE_LEVELS, presetCell, presetTaauScale, RESOLUTION_LADDER } from '../../src/core/quality'
 import { MAX_WORLD_BOTS } from '../../shared/params'
+import { lodFadeSeconds, lodHysteresis } from '../../src/world/lod/lodTransitions'
 
 const source = readFileSync(new URL('../../src/core/quality.ts', import.meta.url), 'utf8')
 const cells = (table: string) => table.split('\n').slice(2).map(row => row.split('|').slice(1, -1).map(cell => cell.trim()))
@@ -40,6 +41,12 @@ describe('the generated performance tables match src/core/quality.ts', () => {
       const upscales = presetCell('post.on', at, 'mobile') === true && presetCell('post.temporal', at, 'mobile') !== true && (effects || presetCell('post.upscaleAlone', at, 'mobile') === true)
       expect(rows[i].slice(0, 3)).toEqual([`${i} ${level.name}`, String(level.pixelRatio), String(upscales ? presetTaauScale(at, 'mobile') : 1)])
     })
+  })
+
+  it('level transitions: the fade and margin the game uses', () => {
+    const [fade, margin] = cells(lodTransitionTable(readFileSync(new URL('../../src/world/lod/lodTransitions.ts', import.meta.url), 'utf8')))
+    expect(parseFloat(fade[1])).toBe(lodFadeSeconds.def.default)
+    expect(parseFloat(margin[1])).toBeCloseTo(100 * Number(lodHysteresis.def.default), 6)
   })
 
   it('axis: the cap, render scale and thermal constants', () => {

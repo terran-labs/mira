@@ -20,6 +20,8 @@ Mira is a procedural, grounded, photorealistic-leaning sci-fi exploration world.
 
 Summit lakes need gently sloping shores a buggy can climb and shallow outlets through the rim. Shape mountain crests as broad ridges that read smoothly at the resolution of the heightfield. Keep each planet's silhouette distinct. Owner direction, 4 December 2026, issue #280.
 
+**Near and far shapes are the same thing (owner, 24 December 2026, `#1015`).** Driving toward something should add detail to it, never turn it into something else. A coarser shape is the finer one with parts left out or merged. A frond, bough or root that shows at a distance stands in the same place, at the same height and in the same colour, in every nearer shape. Where two shapes meet they agree in outline, in how much they cover, in colour and in brightness, so what stays grows enough to cover for what was left out. Never leave out a part that makes the outline, such as the front frond of a crown. Relief such as bark rings reaches the same height in both. Trunks keep their girth. Judge it from a pair of frames at the switch distance, and from a clip of driving toward it. How the change itself is shown is in `docs/PERFORMANCE-STANDARDS.md`, section 4.
+
 The round planet keeps its spherical terrain from the ground to orbit. Vehicles, the Zorb and discrete props keep their dimensions as altitude changes. The chase camera keeps its visual distance wherever terrain clearance permits. Owner direction, 5 December 2026, issue #312.
 
 ## 2. Sci-Fi Monoliths, Structures, and Ramps
