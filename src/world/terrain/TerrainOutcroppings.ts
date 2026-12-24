@@ -35,7 +35,7 @@ import { ShoreBoulders, type GraniteInstance } from './ShoreBoulders'
 import { graniteSurface, graniteCollider } from './graniteBoulders/collision'
 import { outsideCliffs, plantTalus } from './graniteBoulders/talus'
 import { CliffView } from './alpineCliffs/lod'
-import { knobScreeShare, plantKnobAprons, WALL_LAP } from './alpineCliffs/meadow'
+import { knobScreeShare, meadowRockTone, plantKnobAprons, WALL_LAP, WEATHERED_TINT } from './alpineCliffs/meadow'
 
 export type OutcropArchetype = 0 | 1 | 2 | 3
 export const OUTCROP_ARCHETYPES = 4
@@ -165,6 +165,10 @@ export class TerrainOutcroppings implements System {
   private batches: ArchetypeBatch[] = []
   private readonly candidates: MobilePick[] = []
   private talus?: ShoreBoulders
+  /** The scree round meadow knobs (#1033): the talus stones in the knobs' weathered tone. */
+  private knobScree?: ShoreBoulders
+  /** That scree as drawn, collided and listed for bots. */
+  knobStones: readonly GraniteInstance[] = []
   /** The talus as drawn, collided and listed for bots: one array feeds all three (#821). */
   talusStones: readonly GraniteInstance[] = []
   private cliffView: CliffView | null = null
@@ -313,12 +317,27 @@ export class TerrainOutcroppings implements System {
 
     if (procedural) {
       // Planted, then cleared of stones buried in any cliff (#821); survivors keep their poses.
-      // A knob's own scree (#1033) joins the cliffs' talus after it, so the talus keeps its poses.
       const knobs = variants ? items.filter(it => it.variant) : []
       const walls = variants ? items.filter(it => !it.variant) : items
-      const planted = [...plantTalus(data, this.sampler, walls), ...plantKnobAprons(data, this.sampler, knobs, knobScreeShare.value)]
-      let debris = outsideCliffs(planted, walls, geometries[0], data.size)
-      if (variants) debris = outsideCliffs(debris, knobs, variants[0], data.size)
+      let debris = outsideCliffs(plantTalus(data, this.sampler, walls), walls, geometries[0], data.size)
+      if (variants) {
+        debris = outsideCliffs(debris, knobs, variants[0], data.size)
+        // A knob's own scree (#1033), kept out of the rock of every wall and knob. It has a drawer
+        // of its own because it takes the knobs' weathered tone, which the cliffs' talus does not.
+        const scree = outsideCliffs(outsideCliffs(plantKnobAprons(data, this.sampler, knobs, knobScreeShare.value),
+          walls, geometries[0], data.size), knobs, variants[0], data.size)
+        this.knobStones = scree
+        if (scree.length) {
+          this.knobScree ??= new ShoreBoulders(this.scene, true, { amount: () => meadowRockTone.value, tint: WEATHERED_TINT })
+          this.knobScree.group.name = 'granite-knob-scree'
+          this.knobScree.rebuild(scree, data.size, this.sampler)
+          for (const stone of scree) {
+            if (!stone.solid) continue
+            this.addSolidCollider(stone, this.knobScree.colliderShape(stone.form))
+            this.solidObstaclesList.push({ x: stone.x, z: stone.z, radius: stone.radius, topY: stone.y + stone.sy })
+          }
+        }
+      }
       this.talusStones = debris
       if (debris.length) {
         this.talus ??= new ShoreBoulders(this.scene, true)
@@ -643,6 +662,7 @@ export class TerrainOutcroppings implements System {
     const camY = cam.position.y
     const camZ = cam.position.z
     this.talus?.update(camX, camZ)
+    this.knobScree?.update(camX, camZ)
     const hs = horizonState()
 
     cam.getWorldDirection(this.fwdScratch)
@@ -803,6 +823,11 @@ export class TerrainOutcroppings implements System {
       yield mesh
       break
     }
+    // The knob scree's material is its own (it carries the weathering).
+    if (this.knobScree) for (const mesh of this.knobScree.precompileMeshes()) {
+      yield mesh
+      break
+    }
     const seen = new Set<THREE.Material>()
     for (let i = 0; i < this.batches.length; i++) {
       const m = this.batches[i].mesh
@@ -822,6 +847,8 @@ export class TerrainOutcroppings implements System {
   private clear(): void {
     this.talus?.clear()
     this.talusStones = []
+    this.knobScree?.clear()
+    this.knobStones = []
     this.cliffView = null
     for (let i = 0; i < this.solidSpecs.length; i++) {
       const c = this.solidSpecs[i].collider
@@ -850,6 +877,8 @@ export class TerrainOutcroppings implements System {
     this.stopHeroReady()
     this.talus?.dispose()
     this.talus = undefined
+    this.knobScree?.dispose()
+    this.knobScree = undefined
     this.clear()
     for (const assets of this.recipeAssets.values()) {
       for (let i = 0; i < assets.geometries.length; i++) assets.geometries[i].dispose()

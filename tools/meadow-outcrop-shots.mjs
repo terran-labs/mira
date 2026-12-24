@@ -16,7 +16,8 @@
  *
  * The owner's pose, 24 December 2026, seed 853714: Buggy at (-781.1, 23.4, 367.2), camera at
  * (-790.1, 24.1, 365.9), local solar hour 2.37, High. His rock is the outcrop anchored at
- * (-760.5, 366.1). The same pose is taken at each hour given.
+ * (-760.5, 366.1). The same pose is taken at each hour given. An outcrop's drive pose is 40 m off by
+ * day and, at a night hour, 24 m off with the Buggy 14 m from the rock so its lamps reach it.
  * Desktop 1280 x 720 at level 3 (High, where the headlights first light the ground), phone
  * 915 x 412 at level 2 with the phone's own quality profile. The phone has no headlights at its
  * level, so it takes the day hours only. WebGPU. The whole job has a deadline.
@@ -132,7 +133,7 @@ const helpers = () => {
     return { eye: [e.x, e.y, e.z].map(v => +v.toFixed(1)), target: target.map(v => +v.toFixed(1)) }
   }
   /** A pose looking at an outcrop from `range` metres off its downhill edge, a little to one side, with the Buggy beside the eye. */
-  window.planOutcrop = async (site, range) => {
+  window.planOutcrop = async (site, range, lead) => {
     const { TREE_STRIDE } = await import('/src/world/terrain/forest.ts')
     const t = s.terrain, d = 6, trees = t.data.trees
     const gx = (t.heightAt(site.x + d, site.z) - t.heightAt(site.x - d, site.z)) / (2 * d)
@@ -161,7 +162,7 @@ const helpers = () => {
       const ex = site.x + Math.sin(a) * reach, ez = site.z + Math.cos(a) * reach
       // The Buggy stands ahead of the eye and to its right, nose on the rock, so its lamps light the face.
       const fx = (site.x - ex) / reach, fz = (site.z - ez) / reach
-      const ahead = Math.min(6, range * 0.4)
+      const ahead = lead ?? Math.min(6, range * 0.4)
       const buggy = [ex + fx * ahead - fz * 3.2, ez + fz * ahead + fx * 3.2]
       const count = blocked(ex, ez, buggy)
       if (!best || count < best.trees) best = { eye: [ex, t.heightAt(ex, ez) + 1.8, ez], target: [site.x, rockY + 1.5, site.z], buggy, rock: [site.x, site.z], fov: 58, turn, trees: count }
@@ -227,13 +228,18 @@ try {
     const chosen = pick(outcrops.list, seed)
     for (const [k, site] of chosen.entries()) {
       for (const [name, range] of [['drive', 40], ['close', 10]]) {
-        poses.push([`rock${k + 1}-${name}`, await page.evaluate(({ site, range }) => window.planOutcrop(site, range), { site, range }), site])
+        // At 40 m the lamps light grass a few metres out and the rock stands in moonlight, which
+        // says nothing about headlights. The night take of the drive pose stands the Buggy 14 m
+        // off the rock, nose on it, with the eye 10 m behind.
+        const night = name === 'drive' ? await page.evaluate(site => window.planOutcrop(site, 24, 10), site) : null
+        poses.push([`rock${k + 1}-${name}`, await page.evaluate(({ site, range }) => window.planOutcrop(site, range), { site, range }), site, night])
       }
     }
 
     for (const hour of hours) {
       if (size === 'phone' && isNight(hour)) continue
-      for (const [name, p, site] of poses) {
+      for (const [name, day, site, night] of poses) {
+        const p = isNight(hour) && night ? night : day
         await page.evaluate(p => window.park(p.buggy, p.rock), p)
         // The Buggy drops a metre onto its suspension and comes to rest before the camera moves.
         await ticks(page, 180)

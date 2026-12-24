@@ -11,7 +11,8 @@ import { graniteMinerals } from '../graniteRock'
 import { useAdaptiveRoughEnvironment } from '../vegBlend'
 
 /** All scales use the same arithmetic surface, including when terrain packs are enabled. */
-export function graniteMaterial(instanced = true, readSnowLine: () => number = () => 1e6): MeshStandardNodeMaterial {
+export function graniteMaterial(instanced = true, readSnowLine: () => number = () => 1e6,
+  weathering?: { amount: () => number; tint: readonly [number, number, number] }): MeshStandardNodeMaterial {
   const material = new MeshStandardNodeMaterial({ roughness: 0.86 })
   material.name = 'Weathered Sierra granite'
   if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
@@ -80,7 +81,12 @@ export function graniteMaterial(instanced = true, readSnowLine: () => number = (
   const ledge = smoothstep(0.59, 0.77, n.y.add(warp.mul(0.12)).add(chips.mul(0.13)))
   const snow = band.mul(ledge).mul(cavity).mul(float(1).sub(wet)).toVar()
   const cap = mix(color(0xdee6ef), color(0xfaf9f3), broad.add(0.5).clamp())
-  const surface = mix(stone, cap, snow)
+  // Scree round a meadow outcrop (#1033) takes that outcrop's weathering, under the snow. Every
+  // other stone passes nothing and its shader is unchanged.
+  const aged = weathering
+    ? mix(stone, stone.mul(vec3(...weathering.tint)), uniform(weathering.amount()).setGroup(renderGroup).onRenderUpdate(weathering.amount))
+    : stone
+  const surface = mix(aged, cap, snow)
   const roughness = float(0.84).sub(wet.mul(0.42)).sub(quartz.mul(0.49)).sub(mica.mul(0.22))
     .add(lichen.mul(0.11)).clamp(0.25, 1)
   material.colorNode = skipInNormalsPrePass(surface, vec3(0.5))

@@ -6,12 +6,13 @@
  * every Alpine outcrop is drawn with, sunk until only its rounded cap stood out of the slope, and
  * shaded as ground because the cliff shader flattens the first 10 m above the ground.
  *
- * A meadow outcrop is now its own thing: a glaciated bedrock knob (roche moutonnee). Ice rode up the
- * uphill side and ground it into a smooth whaleback; on the downhill side it froze onto the jointed
- * rock and plucked blocks away, leaving a stepped face. So the shell here has a smooth back, a lee
- * face of real steps bounded by two joint sets (sheeting parallel to the back, and near vertical
- * joints that cut the face into blocks), and its features are sized for a few metres of rock above
- * the ground, where the wall shell keeps them for a face tens of metres high.
+ * A meadow outcrop is now its own thing: a knob of bedded granite standing out of the slope. Its
+ * beds dip gently back into the hill, so the top bed is a slab that runs into the slope uphill, and
+ * downhill the beds end one after another in a short broken face. The ledges therefore cross the
+ * rock as lines that follow the dip. Two joints cut right through it and offset the ledges, and its
+ * features are sized for a few metres of rock above the ground, where the wall shell keeps them
+ * for a face tens of metres high. The first knob (24 December 2026) stepped radially and read as a
+ * stack of discs: beds must run across a rock, never round it.
  *
  * The shell is built on the cliff shell's grid (buttress.ts buildShell), so it shares the material,
  * the pipeline, the levels of detail and the contact table. Which pieces get it is a world setting,
@@ -37,11 +38,13 @@ export const knobScreeShare = defineParam<number>({
   label: 'Scree at meadow outcrops', default: 1, min: 0, max: 1, step: 0.05,
 })
 
-/** How far a meadow outcrop's stone is taken from fresh pale granite toward weathered grey: 0 the cliff's own colour, 1 fully weathered. */
+/** How far a meadow outcrop's stone, and the scree round it, is taken from fresh pale granite toward weathered grey: 0 the cliff's own colour, 1 fully weathered. */
 export const meadowRockTone = defineParam<number>({
   group: 'Terrain', scope: 'client', id: 'terrain.meadowRockTone',
-  label: 'Meadow outcrop weathering', default: 0.5, min: 0, max: 1, step: 0.05,
+  label: 'Meadow outcrop weathering', default: 0.65, min: 0, max: 1, step: 0.05,
 })
+/** The tint a fully weathered meadow outcrop and its scree are multiplied by. */
+export const WEATHERED_TINT = [0.6, 0.62, 0.65] as const
 
 /** Metres above the ground over which a cliff wall's shading runs into the ground's. Walls keep this. */
 export const WALL_LAP = 10
@@ -52,67 +55,73 @@ export const LEGACY_MEADOW_LAP = 2.2
 
 const SEED = 1033
 const TAU = Math.PI * 2
-/** Near vertical joints round the shell: they bound the blocks of the plucked face. */
-const BLOCKS = 9
-/** Steps up the plucked face. Eight rows each on the finest shell. */
-const STEPS = 4
-const blockUnit = (block: number, salt: number) => (hash2(((block % BLOCKS) + BLOCKS) % BLOCKS, salt, SEED) & 1023) / 1023
+
+/** Where each ledge of the broken face ends, as a share of the way from the brink to the foot. */
+const LEDGE_AT = [0, 0.08, 0.24, 0.42, 0.58, 0.78, 1]
+/** How far down the face each ledge stands, as a share of its height. Beds differ in thickness. */
+const LEDGE_DROP = [0.1, 0.3, 0.42, 0.66, 0.8, 1]
+/** Two joints run right through the rock. Each of the three parts between them breaks at its own brink and stands at its own height. */
+const PART_BRINK = [-0.13, 0.08, -0.04]
+const PART_LIFT = [0.8, 0.93, 0.69]
 
 /**
- * One closed, star-shaped knob. Local +Z is downhill (the plucked face), -Z the whaleback. Y is in
- * units of the height from the seat ring to the crown; rows below the ring are the buried skirt.
+ * The height of the rock over its seat ring, 0 to 1, at a point of its plan (x across the slope,
+ * z downhill, both -1 to 1), with the shade its joints and ledge feet hold.
+ *
+ * The beds dip gently back into the hill and across it. Uphill of the brink the top bed is the
+ * surface, a slab one can drive onto from the slope. Downhill of it the beds end one after another
+ * in a broken face, so the ledges run across the rock as lines that follow the dip, not round it.
+ */
+function knobSurface(x: number, z: number): { y: number; cavity: number } {
+  const j1 = -0.34 + perlin(z * 1.7 + 2, 0.5, SEED + 6) * 0.09
+  const j2 = 0.29 + perlin(z * 1.9 - 4, 1.5, SEED + 7) * 0.09
+  const part = x < j1 ? 0 : x < j2 ? 1 : 2
+  const groove = 1 - smoothstep(0, 0.05, Math.min(Math.abs(x - j1), Math.abs(x - j2)))
+  const brink = 0.2 + PART_BRINK[part] + perlin(x * 1.6 + 3.3, 0.2, SEED + 8) * 0.1
+  // The top bed: highest at the brink, falling back toward the hill and to one side, and bowed.
+  const bed = PART_LIFT[part] * (1 - 0.2 * clamp01((brink - z) / (brink + 1)) + 0.07 * x - 0.05 * x * x)
+  // Down the face: a riser where a bed ends, then the top of the bed below, falling outward.
+  const d = clamp01((z - brink) / (0.97 - brink))
+  let drop = 0, foot = 0
+  if (d > 0) {
+    let k = 0
+    while (k < LEDGE_DROP.length - 1 && d > LEDGE_AT[k + 1]) k++
+    const phase = (d - LEDGE_AT[k]) / (LEDGE_AT[k + 1] - LEDGE_AT[k])
+    // The bed top above ended 0.02 lower than its riser's foot, having fallen outward.
+    const above = k === 0 ? 0 : LEDGE_DROP[k - 1] + 0.02
+    drop = above + (LEDGE_DROP[k] - above) * smoothstep(0, 0.34, phase) + 0.02 * smoothstep(0.34, 1, phase)
+    foot = Math.max(0, 1 - Math.abs(phase - 0.36) * 7)
+  }
+  return { y: Math.max(0, bed * (1 - Math.min(1, drop))), cavity: clamp01(0.99 - groove * 0.8 - foot * 0.42) }
+}
+
+/**
+ * One closed, star-shaped knob. Local +Z is downhill (the broken face), -Z the back that runs into
+ * the hill. Rows above the seat ring run inward from the outline to the middle, so the shell is the
+ * rock's surface drawn over its plan; rows below the ring are the buried skirt. Y is in units of
+ * the height from the seat ring to the crown.
  */
 function sculptKnob(i: number, j: number): ShellSample {
   const angle = i * TAU / COLUMNS
   const ax = Math.sin(angle), az = Math.cos(angle)
   const t = (j - 8) / 32
   const s = Math.max(0, t)
+  const outline = Math.min(1, 0.93 + perlin(ax * 1.1 + 7.3, az * 1.1 - 2.4, SEED + 5) * 0.13)
+  const rho = 1 - s
+  const x = ax * outline * rho, z = az * outline * rho
+  if (t <= 0) return { x, y: j === 0 ? -0.75 : t * 3, z, tilt: 0, cavity: clamp01(0.99 + t) }
 
-  // Where the ice plucked: the downhill side, with a wandering edge so the face is not a half circle.
-  const lee = smoothstep(-0.2, 0.42, az + perlin(ax * 1.3 + 3.1, az * 1.3 - 1.7, SEED) * 0.42)
-  // Joint-bounded blocks. The warp is a function of the direction, so it closes round the shell.
-  const u = angle / TAU * BLOCKS + perlin(ax * 2.3 - 0.6, az * 2.3 + 4.2, SEED + 1) * 0.55
-  const block = Math.floor(u), along = u - block
-  const joint = 1 - smoothstep(0, 0.17, Math.min(along, 1 - along))
-
-  // The whaleback: half an ellipse, steep where the slope buries it and flat on the back.
-  const theta = s * Math.PI / 2
-  const domeR = Math.cos(theta), domeY = Math.sin(theta)
-
-  // The plucked face: risers and treads, each block broken at its own height and set back its own
-  // distance, so the steps do not run round the rock as rings.
-  const sp = Math.max(0, s * STEPS + (blockUnit(block, 1) - 0.5) * 0.62)
-  const step = Math.floor(sp), phase = sp - step
-  const rise = (step + smoothstep(0, 0.42, phase)) / STEPS
-  const run = (step + smoothstep(0.42, 1, phase)) / STEPS
-  // Treads fall outward, as sheeting joints do, so no tread is a level plane.
-  const tread = smoothstep(0.42, 1, phase) * (1 - smoothstep(0.9, 1, phase))
-  const stairR = 1 - Math.min(1, run) * 0.47 - blockUnit(block, 2) * 0.07
-  const stairY = Math.min(1, rise) * 0.8 + tread * 0.022
-  const stepped = lee * smoothstep(0, 0.05, s) * (1 - smoothstep(0.68, 0.96, s))
-
-  // Weathering at three scales rounds every face and edge.
-  const bend = perlin(ax * 1.6 + s * 1.2, az * 1.6 - s, SEED + 2)
-  const mid = perlin(ax * 4.1 + s * 5, az * 4.1 - s * 6, SEED + 3)
-  const fine = perlin(ax * 9.5 + s * 14, az * 9.5 - s * 17, SEED + 4)
-  const outline = 1 + perlin(ax * 0.9 + 7.3, az * 0.9 - 2.4, SEED + 5) * 0.11
-  // Exfoliation sheets on the back end in low lips.
-  const sheet = s * 5 + bend * 0.8
-  const lip = smoothstep(0.78, 0.97, sheet - Math.floor(sheet)) * (1 - lee) * smoothstep(0.08, 0.3, s) * (1 - smoothstep(0.8, 1, s))
-  // The inside corner where a tread meets the next riser holds shade and grit.
-  const heel = Math.max(0, 1 - Math.min(phase, 1 - phase) * 6) * stepped
-
-  const crown = 1 - smoothstep(0.9, 1, s)
-  const relief = (bend * 0.07 + mid * 0.035 + fine * 0.014 - joint * stepped * 0.06 + lip * 0.02) * (0.35 + 0.65 * crown)
-  const radius = Math.max(0, Math.min(1, (domeR + (stairR - domeR) * stepped) * outline + relief * (s > 0 ? 1 : 0.4)))
-  const y = j === 0 ? -0.75 : t < 0 ? t * 3
-    : Math.min(1, domeY + (stairY - domeY) * stepped
-      + (mid * 0.022 + fine * 0.009 - joint * stepped * 0.035 - lip * 0.012) * crown * smoothstep(0, 0.1, s))
-  return {
-    // The crown stands toward the brink of the plucked face, so the back is long and the face steep.
-    x: ax * radius, y, z: az * radius + s * 0.16 * (1 - radius), tilt: 0,
-    cavity: clamp01(0.99 - joint * stepped * 0.85 - heel * 0.4 - lip * 0.3 - Math.max(0, -t)),
-  }
+  const surface = knobSurface(x, z)
+  // The rock's rounded ends and back: nothing stands above this cap, which meets the ring at 0.
+  const cap = 1.15 * (1 - rho ** 2.2) ** 0.75
+  const shown = smoothstep(0, 0.12, cap)
+  // Weathering at three scales rounds every bed top, riser and edge.
+  const bend = perlin(x * 1.6 + 1.2, z * 1.6 - 0.4, SEED + 2)
+  const mid = perlin(x * 4.1 + 5, z * 4.1 - 6, SEED + 3)
+  const fine = perlin(x * 9.5 + 14, z * 9.5 - 17, SEED + 4)
+  const groove = (0.99 - surface.cavity) * smoothstep(0.05, 0.2, surface.y)
+  const y = Math.min(surface.y, cap) + (bend * 0.035 + mid * 0.018 + fine * 0.007 - groove * 0.05) * shown
+  return { x, y: Math.max(0, Math.min(1, y)), z, tilt: 0, cavity: surface.cavity }
 }
 
 export const buildKnob = (lod: number): THREE.BufferGeometry => buildShell(lod, sculptKnob)
@@ -121,7 +130,7 @@ const RING = 16
 
 /**
  * Seat a knob on its site: the plucked face turned downhill, the seat ring just under the lowest
- * ground round the footprint, and a crown a few metres over the ground at its middle. The uphill
+ * ground round the footprint, and a crown 3.2 to 5.5 m over the ground at its middle. The uphill
  * side of the back therefore runs into the slope. A footprint whose downhill fall would show more
  * than a knob's worth of rock is drawn smaller round the same centre.
  */
@@ -133,7 +142,7 @@ export function seatKnob(sampler: HeightSampler, it: TerrainOutcropping): Terrai
   const yaw = Math.hypot(gx, gz) > 0.03 ? Math.atan2(-gx, -gz) : it.yaw
   const c = Math.cos(yaw), s = Math.sin(yaw)
   const centre = h(it.x, it.z)
-  const crown = Math.max(2.4, Math.min(4.2, reach * 0.24))
+  const crown = Math.max(3.2, Math.min(5.5, reach * 0.34))
   const survey = (scale: number) => {
     let low = centre, high = centre
     for (let k = 0; k < RING; k++) {
@@ -145,7 +154,7 @@ export function seatKnob(sampler: HeightSampler, it: TerrainOutcropping): Terrai
     return { low, high }
   }
   let scale = 1, foot = survey(scale)
-  const MAX_SHOWN = 9
+  const MAX_SHOWN = 11
   if (centre + crown - foot.low > MAX_SHOWN) {
     scale = Math.max(0.45, Math.min(1, (MAX_SHOWN - crown) / Math.max(1e-3, centre - foot.low)))
     foot = survey(scale)
@@ -161,9 +170,10 @@ export function seatKnob(sampler: HeightSampler, it: TerrainOutcropping): Terrai
 }
 
 /**
- * Broken rock at the foot of each knob's plucked face: a few blocks the ice left, the wedges packed
- * against them and chips trailing downhill. The same stones and rules as the cliffs' talus
- * (graniteBoulders/talus.ts), so they share its draw; blocks are solid, wedges and chips are not.
+ * Broken rock round each knob: blocks the face has shed lying against its foot, largest nearest,
+ * chips trailing downhill from them, and a few slabs half buried where the back runs into the
+ * slope. The same stones as the cliffs' talus (graniteBoulders/talus.ts). Each lies on the slope
+ * and is sunk into the turf; blocks and slabs are solid, chips are not.
  */
 export function plantKnobAprons(data: TerrainData, sampler: HeightSampler, knobs: readonly TerrainOutcropping[], share = 1): GraniteInstance[] {
   const out: GraniteInstance[] = []
@@ -177,7 +187,8 @@ export function plantKnobAprons(data: TerrainData, sampler: HeightSampler, knobs
     // Each stone's own roll against the share. Every stone is seated whatever the share, and the
     // share only picks which chips are kept, so changing it never moves a stone that stays.
     const rolls: number[] = []
-    const seat = (px: number, pz: number, r: number): boolean => {
+    /** `flat`: height against width. `sunk`: the share of its height under the turf. */
+    const seat = (px: number, pz: number, r: number, form: 6 | 7, flat: number, sunk: number): boolean => {
       const radius = r * 1.17
       if (Math.max(Math.abs(px), Math.abs(pz)) > data.size / 2 - radius - data.cell) return false
       const ground = sampler.heightAndNormalAt(px, pz, n)
@@ -189,34 +200,44 @@ export function plantKnobAprons(data: TerrainData, sampler: HeightSampler, knobs
       if (structures.overlaps(px, pz, radius, 4) || trees.overlaps(px, pz, radius, 0.3)
         || nearCavern(data, px, pz, radius + 6) || waterBodyAt(data, px, pz, ground - 2, 0, 1)) return false
       const block = r > 0.66
-      const sy = r * ((block ? 0.86 : 0.66) + random() * 0.44)
+      const sy = r * flat
       apron.push({
-        x: px, y: ground - sy * 0.1, z: pz, radius, sx: r, sy, sz: r * (0.73 + random() * 0.31),
-        pitch: Math.acos(Math.min(1, n.y)) * (0.4 + random() * 0.4),
-        yaw: knob.yaw + (random() - 0.5) * 2.2,
-        roll: (random() - 0.5) * 0.5, form: random() < 0.45 ? 6 : 7,
+        x: px, y: ground - sy * sunk, z: pz, radius, sx: r, sy, sz: r * (0.7 + random() * 0.3),
+        // Laid on the slope: turned to the fall line, then tipped by the ground's own angle.
+        pitch: Math.acos(Math.min(1, n.y)) * (0.75 + random() * 0.25),
+        yaw: Math.atan2(n.x, n.z) + (random() - 0.5) * 1.3,
+        roll: (random() - 0.5) * 0.3, form,
         kind: r < 0.41 ? 1 : 0, rank: block ? 0 : random() * 0.76, solid: block,
       })
       rolls.push(random())
       return true
     }
-    // Along the foot of the face, a little out from it, on either side of its middle.
-    const foot = knob.sz * 1.04
-    const blocks = 2 + Math.floor(random() * 3)
-    for (let i = 0; i < 18 && apron.length < blocks; i++) {
-      const r = 0.7 + random() * 0.75
-      const out2 = foot + r * 0.6 + random() * 2.2
-      const across = (random() - 0.5) * knob.sx * 1.3
-      seat(knob.x + dx * out2 + dz * across, knob.z + dz * out2 - dx * across, r)
+    // Shed blocks against the foot of the face, the largest first and nearest.
+    const foot = knob.sz * 0.95
+    const blocks = 3 + Math.floor(random() * 3)
+    for (let i = 0; i < 24 && apron.length < blocks; i++) {
+      const r = Math.max(0.68, 1.35 - apron.length * 0.17 - random() * 0.2)
+      const off = foot + r * 0.35 + apron.length * 0.5 + random() * 0.9
+      const across = (random() - 0.5) * knob.sx * 1.2
+      seat(knob.x + dx * off + dz * across, knob.z + dz * off - dx * across, r, random() < 0.5 ? 6 : 7, 0.5 + random() * 0.3, 0.33)
     }
-    const placed = apron.length
-    for (let i = 0; i < placed * 9; i++) {
-      const parent = apron[i % placed]
-      const r = 0.12 + random() ** 2 * 0.5
-      const a = random() * TAU
-      const gap = (parent.sx + r) * (0.7 + random() * 0.9)
-      const drift = random() * 1.6
-      seat(parent.x + Math.sin(a) * gap + dx * drift, parent.z + Math.cos(a) * gap + dz * drift, r)
+    // Chips trail away downhill from each block, smaller and wider apart the farther they lie.
+    const shed = apron.length
+    for (let i = 0; i < shed * 7; i++) {
+      const parent = apron[i % shed]
+      const far = random() ** 1.5
+      const r = (0.12 + random() ** 2 * 0.42) * (1 - 0.5 * far)
+      const along = parent.sx * 0.8 + r + far * 7
+      const across = (random() - 0.5) * (1.4 + far * 5)
+      seat(parent.x + dx * along + dz * across, parent.z + dz * along - dx * across, r, random() < 0.5 ? 6 : 7, 0.55 + random() * 0.35, 0.33)
+    }
+    // Slabs half under the turf along the uphill edge, where the back runs into the slope.
+    const slabs = 2 + Math.floor(random() * 2)
+    for (let i = 0, placed = 0; i < 14 && placed < slabs; i++) {
+      const r = 0.8 + random() * 0.6
+      const back = knob.sz * (0.72 + random() * 0.33)
+      const across = (random() - 0.5) * knob.sx * 1.3
+      if (seat(knob.x - dx * back + dz * across, knob.z - dz * back - dx * across, r, 6, 0.34 + random() * 0.12, 0.55)) placed++
     }
     for (let i = 0; i < apron.length; i++) if (apron[i].solid || rolls[i] < share) out.push(apron[i])
   }

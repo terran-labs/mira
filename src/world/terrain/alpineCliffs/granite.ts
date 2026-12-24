@@ -7,7 +7,7 @@ import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { terrainCavityAO } from '../../../../shared/previewParams'
 import { contactTable } from './contact'
 import { graniteSurfaceNodes, outdoorMinimum } from './surface'
-import { meadowRockTone } from './meadow'
+import { meadowRockTone, WEATHERED_TINT } from './meadow'
 import type { GroundNode } from '../material'
 import { applyCurve } from '../../curve'
 import { zoneTop } from '../elevationZones'
@@ -58,13 +58,19 @@ export function createGranite(mobile: boolean): OutcropMaterialBundle {
   // A meadow outcrop has stood in the weather: greyer and darker than a fresh wall, lichen on its
   // back, and soil and turf lapping its foot along a broken edge. No wall takes any of it.
   const dress = (rock: GroundNode, f: { macro: GroundNode; fault: GroundNode; grain: GroundNode }): GroundNode => {
-    const weathered = mix(rock, rock.mul(vec3(0.6, 0.62, 0.65)), tone)
-    const lichen = smoothstep(0.5, 0.88, up).mul(smoothstep(-0.25, 0.45, f.fault.add(f.macro.mul(0.6))))
-    const aged = weathered.mul(float(1).sub(lichen.mul(0.3)))
+    // A bed top lies open to the sky and weathers more than a riser: it is never one pale sheet.
+    const top = smoothstep(0.55, 0.9, up)
+    const weathered = mix(rock, rock.mul(vec3(...WEATHERED_TINT)), tone.mul(top.mul(0.45).add(0.75)).clamp())
+    // Dark crust lichen in patches a metre or two across, and paler map lichen between them.
+    const crust = smoothstep(-0.05, 0.4, f.fault.add(f.macro.mul(0.5))).mul(top)
+    const map = smoothstep(0.1, 0.5, f.fault.negate().add(f.grain.mul(0.5))).mul(top)
+    const aged = mix(weathered.mul(float(1).sub(crust.mul(0.42))), color(0x7d8468), map.mul(0.22))
+    // Turf grows in the hollows of a bed top and laps over its low edge; soil shows at its margin.
+    const hollow = smoothstep(0.18, 0.5, f.macro.mul(0.7).sub(f.fault)).mul(smoothstep(0.75, 0.93, up))
     const edge = height.div(lap).add(f.fault.mul(0.38)).add(f.grain.mul(0.22))
     const soil = float(1).sub(smoothstep(0.05, 0.95, edge))
-    const turf = soil.mul(smoothstep(0.4, 0.8, up))
-    const dressed = mix(mix(aged, color(0x4a4032), soil.mul(0.85)), color(0x3b4729), turf.mul(0.65))
+    const turf = soil.mul(smoothstep(0.4, 0.8, up)).max(hollow.mul(0.85))
+    const dressed = mix(mix(aged, color(0x4a4032), soil.max(hollow.mul(0.6)).mul(0.85)), color(0x35501f), turf.mul(0.8))
     return select(meadow, dressed, rock)
   }
   const surface = graniteSurfaceNodes(shadeAt(positionWorld), up, n, summit, line, snowOn, mobile, float(1), mix(float(1), cavity, wall), dress)
