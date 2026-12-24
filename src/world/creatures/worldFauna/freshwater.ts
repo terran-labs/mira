@@ -38,7 +38,7 @@ export interface FreshwaterLook {
   submerged: number
   /** 0..1 calm basking or belly-up back-floating rest. */
   rest: number
-  /** 0..1 playful corkscrew / back-float / underwater peering. */
+  /** 0..1 corkscrew, back float, basking stretch or underwater peering. */
   play: number
   /** 0..1 quiet visitor curiosity. */
   curiosity: number
@@ -274,13 +274,13 @@ export function pondTurtle(ctx: Coat, root: THREE.Group, scale = 1): (t: number,
   skin.loft(profile, (p, top, side, along) => {
     if (p.x < -.151) return turtleSkin
     if (p.x > .136) {
-      const cheek = smooth(p.x, .191, .22) * (1 - smooth(p.x, .235, .25))
-      const stripe = Math.max(1 - smooth(Math.abs(top), .03, .27),
-        (1 - smooth(Math.abs(top + .83), .015, .14)) * .84,
-        (1 - smooth(Math.abs(top - .48), .035, .19)) * (.54 + .46 * cheek))
-      const beak = smooth(p.x, .257, .274)
-      const yellow = stripe * smooth(Math.abs(side), .36, .7)
-      return mix(turtleSkin, straw, yellow * (1 - beak) + beak * (.51 - .18 * top))
+      // Follow the same two latitudes along either side. The upper line
+      // stops behind the eye, the lower at the jaw. Neither wraps the nose.
+      const upper = (1 - smooth(Math.abs(top - .16), .08, .29)) * (1 - smooth(p.x, .23, .245))
+      const lower = (1 - smooth(Math.abs(top + .55), .065, .21)) * (1 - smooth(p.x, .249, .264))
+      const yellow = Math.max(upper, lower) * smooth(Math.abs(side), .58, .79)
+      const beak = smooth(p.x, .249, .267)
+      return mix(turtleSkin, straw, yellow * (1 - beak) + beak * (.53 - .17 * top))
     }
     if (top < -.53) return mix(turtlePlastron, turtleRim, .45 * smooth(Math.abs(p.z), .04, .11))
     // Each pair of shell stations spans one marginal plate. Vertebral
@@ -344,13 +344,34 @@ export function pondTurtle(ctx: Coat, root: THREE.Group, scale = 1): (t: number,
       [.265, .044, .017 * s, .0011], [.252, .047, .023 * s, .00035]], 0x231f12, 6)
     eyes.oval([.272, .058, .006 * s], [.002, .0017, .0018], 0x191d12, .2, 7)
   }
-  skin.finish()
+  skin.finish(false, (geometry, level) => {
+    if (!level) return
+    // Interpolating a pale seam across a whole distant plate turns it tan.
+    // The coarser levels use the mean dome green and one row of red, with
+    // three pale breaks in the middle shape. The tail gives the coat gain.
+    const { position, color } = geometry.attributes
+    const dome = mix(olive, turtleScute, .84)
+    const band = mix(red, turtleShell, level === 1 ? .42 : .57)
+    const pale = mix(rim, olive, .52)
+    const gain = color.getX(0) / turtleSkin.r
+    const sections = new Map(profile.map(([x], i) => [Math.fround(x), i]))
+    for (let i = 0; i < position.count; i++) {
+      // Both coarse levels sample the section centres exactly.
+      const k = sections.get(position.getX(i))
+      if (k === undefined || k < 4 || k > 18) continue
+      const top = (position.getY(i) - profile[k][1]) / profile[k][3]
+      if (top < -.53) continue
+      const edge = level === 1 ? top < 0 : top < .1
+      const tint = !edge ? dome : level === 1 && k % 5 === 1 ? pale : band
+      color.setXYZ(i, tint.r * gain, tint.g * gain, tint.b * gain)
+    }
+  })
   eyes.finish()
 
   return (t, look) => {
     const { rest, submerged, turn, curiosity } = look
     const stretch = .5 + .5 * Math.sin(t * .61)
-    const lift = (.45 + .29 * stretch) * rest + .11 * curiosity - .28 * look.play
+    const lift = (.45 + .29 * stretch) * rest + .11 * curiosity - 1.12 * rest * submerged
     const glance = .55 * turn + .13 * Math.sin(t * .49) * rest
     neck.position.x = .128 + .006 * stretch * rest
     neck.rotation.z = .32 * lift
@@ -365,15 +386,21 @@ export function pondTurtle(ctx: Coat, root: THREE.Group, scale = 1): (t: number,
     const phase = t * (scale < .95 ? 3.04 : 2.69)
     shell.rotation.y = -.064 * Math.sin(phase - .47) * submerged
     // The diagonal pair plants together. Turn each web edge on for recovery.
-    for (const { shoulder, elbow, wrist, s, f } of feet) {
+    for (const { shoulder, elbow, wrist, s, f, front } of feet) {
       const sweep = Math.sin(phase) * s * f * submerged
       const recovery = Math.cos(phase) * s * f * submerged
-      shoulder.rotation.y = s * (.53 * sweep - f * .2 * submerged)
+      const sun = !front && s > 0 ? look.play : 0
+      shoulder.rotation.y = s * (.53 * sweep - f * .2 * submerged) - .49 * sun
       shoulder.rotation.x = s * (.21 * submerged + .14 * recovery)
+      shoulder.rotation.z = -.38 * sun
+      elbow.position.x = f * .011 - .023 * sun
       elbow.rotation.y = s * (.29 * sweep - f * .32 * recovery)
       elbow.rotation.x = s * .13 * recovery
-      wrist.rotation.z = f * (.53 * recovery + .22 * submerged)
+      wrist.position.x = f * .027 - .014 * sun
+      wrist.rotation.x = -.46 * sun
+      wrist.rotation.z = f * (.53 * recovery + .22 * submerged) - .17 * sun
       wrist.rotation.y = s * .31 * sweep
+      wrist.scale.z = 1 + .43 * sun
     }
   }
 }

@@ -458,7 +458,7 @@ export interface AquaticPose {
   pace: number
   /** 0..1 calm basking or back-floating rest posture. */
   rest: number
-  /** 0..1 playful barrel-roll / back-float / peering highlight. */
+  /** 0..1 barrel roll, back float, basking stretch or peering. */
   play: number
   /** False when calmly tucked out of sight inside the beaver lodge tunnel. */
   visible: boolean
@@ -808,7 +808,9 @@ export function evaluatePondTurtlePose(
   out.submerged = 1 - baskWeight
   out.pace = 0.65 * (1 - baskWeight)
   out.rest = baskWeight
-  out.play = sliding * depart
+  // The same foot reaches for the sun on every client. Finish the stretch
+  // before turning to leave, and let the foot come down if the log empties.
+  out.play = baskWeight * smooth01((localT - 5) / 4) * (1 - smooth01((localT - 13) / 4.5))
   out.visible = true
   return out
 }
