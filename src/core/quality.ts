@@ -2203,6 +2203,10 @@ export class QualityController implements QualitySource {
       }
       if (id === qualityLevel.def.id) this.setLevel(Number(value))
       else if (id === autoQuality.def.id) this.applyAutoChange(Boolean(value))
+      // No level writes this one, but it picks which fog volume is built (#954).
+      else if (source === 'local' && id === 'post.mistMatch') {
+        if (this.needsPostWarm()) this.preparePostChange('Updating post effects', () => {})
+      }
       else if (source === 'local' && PRESET_TABLE[id]) {
         this.transient = false; this.overrides[id] = value
         if (id === terrainLodRadius.def.id || id === autoTerrainDetail.def.id) {

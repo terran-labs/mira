@@ -560,6 +560,24 @@ describe('levels, fine-tuning and the governor', () => {
     c.dispose()
   })
 
+  it('prepares a new choice of who draws the mist behind the veil, and only when it needs a build (#954)', async () => {
+    const { c } = await boot({ adapter: 'available' })
+    const labels: string[] = []
+    let cold = true
+    c.needsPostWarm = () => cold
+    c.preparePostChange = (label, apply) => { labels.push(label); apply() }
+    try {
+      params.set('post.mistMatch', 1)
+      expect(labels).toEqual(['Updating post effects'])
+      cold = false
+      params.set('post.mistMatch', 2)
+      expect(labels).toHaveLength(1)
+    } finally {
+      params.set('post.mistMatch', 0)
+      c.dispose()
+    }
+  })
+
   it('reports measured displayHz and keeps gfx.cap60 off by default (#105)', async () => {
     expect(fpsCap60.def.default).toBe(false)
     expect(fpsCap60.value).toBe(false)
