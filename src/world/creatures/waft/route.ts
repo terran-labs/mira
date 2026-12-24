@@ -9,6 +9,7 @@ import { legDistance, legOn, type CreatureGroup, type GaitSpec } from '../plan'
 import { seatOnPath } from '../pose'
 import { asideTarget } from '../visit'
 import { workingCap } from './cap'
+import { REST_HEIGHT, WORK_HEIGHT } from './rig'
 
 const { sin, cos, hypot, atan2 } = Math
 const { smoothstep, euclideanModulo, lerp } = MathUtils
@@ -99,7 +100,7 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
     }
     const tending = smoothstep(elapsed, 0, 4) * (1 - smoothstep(elapsed, linger - 4, linger))
     const summit = lerp(caps[stop].y, caps[1 - stop].y, u)
-    let back = .76 + .28 * sin(Math.PI * u)
+    let back = .72 + .28 * sin(Math.PI * u)
     const x = seat.x - back * hx, z = seat.z - back * hz
     let aside = 0, withdraw = 0, total = 0
     for (const v of visitors) {
@@ -123,13 +124,13 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
     back += .14 * withdraw
     const px = seat.x - back * sin(yaw), pz = seat.z - back * cos(yaw)
     const wet = water(px, pz)
-    let floor = Math.max(ground(px, pz), Number.isFinite(wet) ? wet : -Infinity) + 1.8
+    let floor = Math.max(ground(px, pz), Number.isFinite(wet) ? wet : -Infinity) + REST_HEIGHT
     for (const { p, top, radius } of neighbours) {
       const clear = hypot(p.x - px, p.z - pz) - radius
-      if (clear < 3) floor = Math.max(floor, top + 1.74 - 12 * smoothstep(clear, 1, 3))
+      if (clear < 3) floor = Math.max(floor, top + REST_HEIGHT - 12 * smoothstep(clear, 1, 3))
     }
-    const drop = (.70 + .1 * withdraw) * tending
-    position.set(px, Math.max(floor, summit + 1.68 - drop + .038 * sin(t * .84 + group.phase)), pz)
+    const height = lerp(REST_HEIGHT, WORK_HEIGHT - .1 * withdraw, tending)
+    position.set(px, Math.max(floor, summit + height + .038 * sin(t * .84 + group.phase)), pz)
     cap.set(0, summit - position.y, back)
     result.dome = domes[stop].grid
     result.yaw = yaw

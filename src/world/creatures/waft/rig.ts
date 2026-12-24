@@ -6,6 +6,8 @@ import { domeHeight } from './cap'
 const { sin, cos, PI } = Math
 const V = Vector3
 export const SIDES = [-1, 1] as const
+export const SLEEVE_SCALE = .8
+export const REST_HEIGHT = 1.45, WORK_HEIGHT = .73
 
 /** Rest centres in the gardener's frame. The sleeves emerge under the hem.
  * The hand has its own joint inside the cuff. */
@@ -13,7 +15,7 @@ export function sleeve(side: number) {
   return [
     [.3, .21], [.425, .05], [.505, -.134], [.53, -.34], [.54, -.56],
     [.53, -.795], [.50, -1.025], [.485, -1.19], [.48, -1.35],
-  ].map(([x, y]) => new V(x * side, y, 0))
+  ].map(([x, y]) => new V(x * side, y * SLEEVE_SCALE, 0))
 }
 
 export interface Task {
@@ -40,7 +42,7 @@ export function createRig(seed: number) {
   const face = bone(hem, 'Hood', new V(0, .32, 0))
   const pod = bone(face, 'Husk', new V(0, .46, 0))
   const crown = bone(pod, 'Crown', new V(0, .59, 0))
-  const eyes = SIDES.map(s => bone(face, s > 0 ? 'Eye' : 'Far eye', new V(.226 * s, .07, .329)))
+  const eyes = SIDES.map(s => bone(face, s > 0 ? 'Eye' : 'Far eye', new V(.226 * s, .07, .345)))
   const arms = SIDES.map(side => {
     const points = sleeve(side)
     let parent = hem
@@ -77,12 +79,13 @@ export function createRig(seed: number) {
     crown.scale.set(1 + .13 * sin(time - .85), 1 + .04 * breathe, 1 + .13 * sin(time - .85))
     const blink = MathUtils.smoothstep(cos(t * .79 + phase), .994, 1)
     eyes.forEach((eye, i) => {
-      eye.rotation.set(.18 + .46 * tending, SIDES[i] * .45 + gaze.eyes * .36, 0)
+      // Turn around the face first so looking down never scissors the lids.
+      eye.rotation.set(.045 + .105 * tending, SIDES[i] * .40 + gaze.eyes * .36, -SIDES[i] * .125, 'YXZ')
       eye.scale.y = 1 - .94 * blink
     })
     for (const { chain, side, run } of arms) {
       // The last joint slides out of the sleeve only as the fingers unfold.
-      run[7].position.y = -.165 + .10 * (1 - tending)
+      run[7].position.y = (-.165 + .10 * (1 - tending)) * SLEEVE_SCALE
       chain.trail(time + side, .26, (a, e) => {
         e.x = -.48 + .21 * sin(a)
         e.z = side * (-.57 + .19 * cos(a * .71))
@@ -91,8 +94,8 @@ export function createRig(seed: number) {
       // Gather the cuffs in front between caps. Both poses reach from the
       // same rest curve, so seeking in either direction never snaps a joint.
       const restX = side * (.16 + .035 * sin(time * .82))
-      const restY = -.55 + .064 * cos(time + side)
-      const restZ = .69 + side * .12 + .035 * sin(time * .76)
+      const restY = -.44 + .052 * cos(time + side)
+      const restZ = .56 + side * .095 + .031 * sin(time * .76)
       if (tending > 0) {
         const brush = side > 0 ? .105 * sin(time * 1.64) : .024 * cos(time)
         reach.copy(cap)

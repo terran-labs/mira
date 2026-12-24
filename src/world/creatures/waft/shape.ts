@@ -1,5 +1,5 @@
 import { Bone, BufferGeometry, CatmullRomCurve3, Color, Float32BufferAttribute, MathUtils, Uint16BufferAttribute, Vector3 } from 'three/webgpu'
-import { SIDES, sleeve, type WaftRig } from './rig'
+import { SIDES, SLEEVE_SCALE, sleeve, type WaftRig } from './rig'
 
 export type Detail = 'near' | 'phone' | 'middle' | 'far'
 export type Bell = 'husk' | 'petals'
@@ -82,10 +82,10 @@ export function waftShape(rig: WaftRig, detail: Detail, bell: Bell) {
   // The mantle doubles back at the lower edge. From below the amber lining
   // is visible through the open hem. The darker ribs are thicker tissue.
   const profile = new CatmullRomCurve3((petals ? [
-    [.34, .24], [.57, .09], [.79, .025], [.855, .08], [.74, .21], [.596, .45],
+    [.31, .24], [.54, .09], [.73, -.075], [.793, -.015], [.68, .21], [.58, .45],
     [.505, .77], [.445, 1.06], [.31, 1.3], [.145, 1.4], [.216, 1.5], [.172, 1.52],
   ] : [
-    [.26, .21], [.303, .06], [.335, .015], [.39, .06], [.51, .35], [.56, .7],
+    [.26, .21], [.387, .07], [.478, .005], [.512, .066], [.492, .35], [.56, .7],
     [.532, 1.04], [.44, 1.38], [.285, 1.57], [.148, 1.655], [.21, 1.745], [.157, 1.78],
   ]).map(([r, y]) => new V(r, y, 0)), false, 'catmullrom', .42)
   let last: number[] = []
@@ -95,17 +95,21 @@ export function waftShape(rig: WaftRig, detail: Detail, bell: Bell) {
     const row = ring(d.shell, a => {
       const rib = .5 + .5 * cos(7 * a + .45 * sin(3 * a + t * 4) - .52 * t)
       const fold = rib ** 3
-      const r = section.x * (1 + (.058 + top * .024 + lip * (petals ? .18 : .05)) * (rib * 2 - 1) + .026 * sin(3 * a - 4 * t))
-      // The forward fold rises into a hood and rolls out above the eyes.
-      const front = smooth(cos(a), .52, .97)
+      const r = section.x * (1 + (.023 + top * .031 + lip * (petals ? .125 : .039)) * (rib * 2 - 1) + .023 * sin(3 * a - 4 * t))
+      // Roll the mantle behind the eyes and back over the brow. This is
+      // a recess in a continuous surface, even when seen edge on.
+      const front = smooth(cos(a), .32, .83)
       const hood = front * exp(-(((t - .358) / .143) ** 2))
-      const y = section.y + (.052 * lip + .035 * top) * (rib - .4 + .55 * sin(3 * a)) + hood * .19
-      const p = new V(sin(a) * r - .058 * t * t, y, cos(a) * r * .913 + .066 * hood)
+      const lobe = (petals ? .164 : .064) * lip * smooth(t, 0, .16)
+      const y = section.y + (lobe + .035 * top) * (rib - .56 + .52 * sin(3 * a)) + hood * .145
+      const cheek = front * smooth(y, .08, .3) * (1 - smooth(y, .42, .63))
+      const radius = MathUtils.lerp(r, .28, cheek)
+      const p = new V(sin(a) * radius - .058 * t * t, y, cos(a) * radius * .913 + .046 * hood * (1 - cheek))
       const tissue = sage.clone().lerp(reed, .3 + .65 * fold).lerp(wax, .76 * lip).lerp(shade, top * .48)
       tissue.multiplyScalar(.88 + .08 * cos(a * 11 - t * 9) + .07 * sin(a * 4 + t * 8))
-      const window = smooth(cos(a), .18, .66) * (1 - smooth(y, .485, .616)) * smooth(y, .1, .214)
-      const light = .68 * lip + (.067 + .27 * (1 - rib)) * (1 - smooth(y, .26, 1.5)) + .008
-      return bodyPoint(shell, p, tissue, light, (.86 + .1 * fold + .025 * lip) * (1 - .998 * window))
+      const warmth = 1 - smooth(y, .24, petals ? 1.34 : 1.56)
+      const light = 1.58 * lip + (.1 + 1.06 * (1 - rib) ** 1.35) * warmth + .008
+      return bodyPoint(shell, p, tissue, light, .47 + .37 * fold + .12 * top + .075 * lip)
     })
     if (j) shell.join(last, row)
     last = row
@@ -118,8 +122,8 @@ export function waftShape(rig: WaftRig, detail: Detail, bell: Bell) {
   shell.join(throat, [bodyPoint(shell, new V(-.053, petals ? 1.30 : 1.57, 0), shade, .062)])
   // Inner lantern. The face is recessed in this skin, the heart low in it.
   const stations = [
-    [.085, .01], [.107, .22], [.216, .307], [.36, .39], [.51, .414], [.65, .406],
-    [.79, .37], [1.02, .294], [1.235, .166], [1.29, .015],
+    [.085, .01], [.107, .22], [.216, .32], [.36, .39], [.51, .414], [.65, .42],
+    [.79, .4], [1.02, .346], [1.235, .22], [1.35, .015],
   ]
   const lines: number[][] = []
   const n = d.inner, span = Math.max(1, Math.round(n / 14))
@@ -127,12 +131,13 @@ export function waftShape(rig: WaftRig, detail: Detail, bell: Bell) {
   for (const [y, r] of stations) {
     const line = ring(n, a => {
       const mask = smooth(cos(a), .45, .89) * smooth(y, .16, .41) * (1 - smooth(y, .55, .82))
-      const fluted = r * (1 + .065 * cos(7 * a + y) * (1 - mask))
-      const p = new V(fluted * sin(a), y, fluted * cos(a) - .04 * mask * smooth(cos(a), .91, 1))
-      const heat = 1 - smooth(y, .16, .94)
+      const shoulder = smooth(Math.abs(sin(a)), .84, 1) * (1 - smooth(y, .2, .47))
+      const fluted = r * (1 + .038 * cos(7 * a + y) * (1 - mask)) + shoulder * .076
+      const p = new V(fluted * sin(a), y, fluted * cos(a))
+      const heat = 1 - smooth(y, .21, 1.2)
       const socket = mask * smooth(Math.abs(sin(a)), .13, .47)
-      const paint = reed.clone().lerp(wax, heat).lerp(shade, .56 * socket)
-      return bodyPoint(skin, p, paint, (1 - .96 * socket) * (.09 + .81 * heat))
+      const paint = reed.clone().lerp(wax, heat).lerp(shade, .34 * socket).lerp(sage, shoulder)
+      return bodyPoint(skin, p, paint, (1 - .71 * socket) * (.12 + 1.45 * heat) * (1 - .64 * shoulder))
     })
     const j = lines.length
     if (j) skin.join(lines[j - 1], line, i => (j === 2 || j === 3) && centres.some(c => i >= c - span && i < c + span))
@@ -149,7 +154,8 @@ export function waftShape(rig: WaftRig, detail: Detail, bell: Bell) {
       const tangent = path.getTangent(along / 8)
       const width = new V(-side * tangent.y, side * tangent.x, 0)
       const pad = smooth(t, .28, .8)
-      const radius = .108 + .09 * pad - .043 * smooth(t, .78, .97) + .023 * smooth(t, .96, 1)
+      const root = 1 - smooth(t, .03, .29)
+      const radius = .083 + .047 * root + .074 * pad - .062 * smooth(t, .76, .95) + .027 * smooth(t, .95, 1)
       const index = Math.min(5, Math.floor(along - .5))
       const aBone = index < 0 ? rig.hem : run[index], bBone = run[index + 1]
       const row = ring(d.arm, angle => {
@@ -157,11 +163,11 @@ export function waftShape(rig: WaftRig, detail: Detail, bell: Bell) {
         const rib = exp(-38 * sin(a) ** 2)
         const flute = .5 + .5 * cos(6 * a + .75 * t)
         const p = centre.clone().addScaledVector(width, sin(a) * radius)
-        p.z -= side * cos(a) * (radius * .30 + .018 * rib + .009 * flute)
+        p.z -= side * cos(a) * (radius * .26 + .014 * rib + .007 * flute + .022 * root)
         const edge = smooth(t, .84, 1)
-        p.y -= edge * (.042 * sin(a) + .012 * flute)
+        p.y -= edge * (.027 * sin(a) + .009 * flute)
         const paint = reed.clone().lerp(sage, .18 + flute * .43 + rib * .32).lerp(wax, edge * .76)
-        return skin.point(p, paint, .058 + .055 * flute + edge * (.16 + flute * .19), 1,
+        return skin.point(p, paint, .047 + .051 * flute + edge * (.26 + flute * .22) + .43 * root, 1,
           aBone, bBone, smooth(along, index + .5, index + 1.5))
       })
       skin.join(last, row)
@@ -174,8 +180,8 @@ export function waftShape(rig: WaftRig, detail: Detail, bell: Bell) {
       for (const [j, [drop, radius]] of [[-.116, .031], [0, .024], [.087, .018], [.128, .022], [.15, .018], [.16, .003]].entries()) {
         const row = ring(d.finger, a => {
           const p = new V(side * .485 + f * (.033 + drop * .162) + sin(a) * radius,
-            -1.19 - drop + .022 * Math.abs(f), .009 + cos(a) * radius)
-          return skin.point(p, wax, .34 + drop, 1, run[6], run[7], smooth(drop, 0, .086))
+            (-1.19 - drop + .022 * Math.abs(f)) * SLEEVE_SCALE, .009 + cos(a) * radius)
+          return skin.point(p, wax, .58 + drop, 1, run[6], run[7], smooth(drop, 0, .086))
         })
         if (j) skin.join(row, last)
         last = row
@@ -185,14 +191,16 @@ export function waftShape(rig: WaftRig, detail: Detail, bell: Bell) {
     // Concentric rings form the lid, iris, pupil and a wet glint on the dome.
     const eye = rig.eyes[k]
     const rows = [
-      [.132, -.022, 0x526048], [.122, .024, 0x404831], [.106, .052, 0x142223],
-      [.084, .065, 0x304434], [.063, .074, 0x172928], [.045, .079, 0x081616], [.001, .081, 0x061112],
+      [.15, -.023, 0x827653], [.141, .018, 0x46573d], [.127, .044, 0x152b26],
+      [.107, .062, 0x344d3c], [.084, .071, 0x182e2a], [.061, .075, 0x061816], [.001, .079, 0x061112],
     ]
     for (const [j, [r, z, paint]] of rows.entries()) {
       const row = ring(d.eye, a => {
-        const p = new V(side * .226 + cos(a) * r, .39 + sin(a) * r * (sin(a) < 0 ? .63 : .57), .329 + z)
-        const shine = (j === 4 || j === 5) && cos(a) < -.29 && sin(a) > .42
-        return skin.point(p, new Color(shine ? 0xffedce : paint), shine ? 1.45 : .035, .18, eye)
+        const focus = smooth(j, 2, 5)
+        const p = new V(side * (.226 - .032 * focus) + cos(a) * r,
+          .39 + sin(a) * r * (sin(a) < 0 ? .71 : .82) - .017 * focus, .345 + z)
+        const shine = (j === 4 || j === 5) && cos(a) < -.14 && cos(a) > -.78 && sin(a) > .52
+        return skin.point(p, new Color(shine ? 0xffedce : paint), shine ? 1.65 : .02, .24, eye)
       })
       if (j) skin.join(last, row)
       last = row
