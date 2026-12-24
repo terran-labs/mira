@@ -262,6 +262,10 @@ export class ScoreSynth {
   private risePhase = 0
   private riseTime = 0
   private rootHz = 55
+  /** The root of the chord most recently scheduled, in Hz, low in the bass. */
+  get root(): number { return this.rootHz }
+  /** Whether that chord has a minor third over its root. */
+  minor = false
   private chordHz = [220, 220, 220, 220]
   private readonly delays: DelayNode[] = []
   private readonly reverbSend: GainNode
@@ -801,6 +805,8 @@ export class ScoreSynth {
       const ch = step.chord
       this.voice(ch.pad, t, 0.18)
       const rootHz = this.rootHz = clampAudioHz(this.context, midiHz(ch.root), 1)
+      this.minor = false
+      for (let i = 0; i < ch.pad.length; i++) if ((((ch.pad[i] - ch.root) % 12) + 12) % 12 === 3) { this.minor = true; break }
       this.drone[0].frequency.setTargetAtTime(rootHz, t, 0.4)
       this.drone[1].frequency.setTargetAtTime(rootHz, t, 0.4)
       this.drone[2].frequency.setTargetAtTime(clampAudioHz(this.context, midiHz(ch.root + 19), 1), t, 0.4)
