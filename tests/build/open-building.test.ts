@@ -201,9 +201,11 @@ describe('what a guest may not do', () => {
     for (let g = 1; g <= 70; g++) {
       const made = join(`New ${g}`, true, '', undefined, one(g))
       clock += 1000
-      say(made, { type: 'build-edit', h: 'c', w: KEY, q: 1, add: [{ t: 0, x: g * 9 - 400, z: 0, r: 5, d: 1, s: g }], drop: [] })
+      say(made, { type: 'build-edit', h: 'c', w: KEY, q: 1, add: [[0, g * 9 - 400, 0, 5, 1, g]], drop: [] })
       room.disconnect(made.peer)
     }
+    // Every one of them left something, so every place in the list is taken.
+    expect(host.peer.of('build-edit').filter(m => m.h === 'c').length).toBe(70)
     const pike = join('Pike', true, '', undefined, one(900))
     add(pike, pad(100)); settle(pike, host)
     expect(pike.peer.of('build-no')).toEqual([])
