@@ -538,6 +538,27 @@ class PhaseTests(HeavyCase):
         for job in (capture, release, builder): self.assertEqual(job.wait(timeout=LIMIT), 0)
         self.assertEqual(self.log.read_text().split(), ['capture-start', 'capture-end', 'smoke-start', 'typecheck', 'smoke-end', 'builder-capture'])
 
+    def test_quiet_names_an_idle_job_and_goes_on_beside_it(self):
+        # #918: a file server that did nothing held a release for ten minutes.
+        self.env.update({'MIRA_HEAVY_IDLE_S': '2', 'PASEO_AGENT_ID': 'pixel-lane'})
+        server = self.heavy('sleep', LONG)
+        self.until('the job marked idle', lambda: list(self.slots.glob('slot-*.idle')))
+        out, _ = self.quiet_release('echo smoke ran').communicate(timeout=LIMIT)  # it would wait 600 s for a busy one
+        self.assertIn('smoke ran', out)
+        self.assertRegex(out, rf'idle job[^\n]*\n  slot \d: pid {server.pid}, [^\n]*idle for [^\n]*sleep {LONG}\n    started by agent pixel-lane in ')
+        self.assertIsNone(server.poll(), 'the idle job was left running')
+        self.assertIn('idle in slot-', (self.slots / 'heavy.log').read_text())
+
+    def test_a_job_that_wakes_up_is_idle_no_longer(self):
+        self.env['MIRA_HEAVY_IDLE_S'] = '2'
+        go = self.root / 'go'
+        # The work is in a grandchild with a group of its own, as a capture's browser is.
+        burn = 'while True: pass'
+        self.run_job(f"import subprocess,sys,time; from pathlib import Path\nwhile not Path({str(go)!r}).exists(): time.sleep(.3)\nsubprocess.Popen([sys.executable,'-c',{burn!r}],start_new_session=True).wait(timeout={LONG})")
+        self.until('the job marked idle', lambda: list(self.slots.glob('slot-*.idle')))
+        go.touch()
+        self.until('the mark gone', lambda: not list(self.slots.glob('slot-*.idle')))
+
     def test_quiet_does_not_wait_for_ever_for_a_stuck_job(self):
         self.env['MIRA_HEAVY_QUIET_WAIT_S'] = '1'
         stuck = self.heavy('sleep', LONG)
