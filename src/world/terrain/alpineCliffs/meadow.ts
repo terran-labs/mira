@@ -204,8 +204,13 @@ const RING = 16
 const MAX_SHOWN = 14
 /** A knob's crown over the ground at its middle, in metres: the least, and the most its size alone asks for. */
 const CROWN_MIN = 3.2, CROWN_SIZED = 5.5
-/** The most the two standing rules may raise a crown to, in metres. */
-export const CROWN_MAX = 8.5
+/**
+ * The most the two standing rules may raise a crown to, in metres. A wide site on gentle ground is
+ * narrowed to three times this, so it is also what such a knob may keep of its width: at 8.5 the
+ * gentlest framed site of seed 853714 showed 31 percent of the old lump's area from its capture
+ * pose, at 9.5 it shows 40 (24 December 2026).
+ */
+export const CROWN_MAX = 9.5
 /**
  * The least a knob's top stands over the highest ground round its footprint, in metres. KNOB_STAND
  * measures from the lowest ground, so on a steep site the hill's own fall met it, the knob got the
@@ -225,7 +230,7 @@ export const KNOB_STAND = 1 / 3
 
 /**
  * Seat a knob on its site: the plucked face turned downhill, give or take its own turn, the seat ring just under the lowest
- * ground round the footprint, and a crown 3.2 to 8.5 m over the ground at its middle, high enough
+ * ground round the footprint, and a crown 3.2 to 9.5 m over the ground at its middle, high enough
  * that the top stands KNOB_OVER over the highest ground round the footprint. The uphill side of the
  * back still runs into the slope. A footprint whose downhill fall would show more
  * than a knob's worth of rock is drawn smaller round the same centre. One that would stand lower
