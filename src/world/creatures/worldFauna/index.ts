@@ -152,6 +152,8 @@ interface Deer extends Watcher, Shielded, CreatureTripState {
   root: THREE.Group
   rig: CreatureRig
   animate(t: number, look: DeerLook): void
+  /** Set by a body with a way of drinking of its own, one that reads `drink` and `waterY`: its shield is then fitted to that as well. */
+  drinks?: boolean
   pose: CreaturePose
   shade: THREE.Mesh
   /** A small dark patch under each planted hoof, where shadows are drawn at all. */
@@ -353,11 +355,11 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   }),mobile)
   /** Everything about a hoofed animal but its sculpt: root, shades, shield and state. */
   const grazer = (top: THREE.Group, member: CreatureMember, name: string, shadeName: string, wander: number,
-    sculpt: (root: THREE.Group) => Pick<Deer,'rig'|'animate'>, shield: Omit<Shielded,'shieldState'|'shieldOffsetX'>): Deer => {
+    sculpt: (root: THREE.Group) => Pick<Deer,'rig'|'animate'|'drinks'>, shield: Omit<Shielded,'shieldState'|'shieldOffsetX'>): Deer => {
     const root = joint(top,name)
     root.position.set(member.x, land(member.x, member.z), member.z)
     root.scale.setScalar(member.spec.scale)
-    const {rig,animate} = sculpt(root)
+    const {rig,animate,drinks} = sculpt(root)
     const patch = new THREE.Mesh(shade,shadeMaterial)
     patch.name = shadeName
     patch.position.y = .012
@@ -374,7 +376,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       return contact
     })
     return {
-      member,root,rig,animate,pose:newCreaturePose(member.spec.species.legs.length),shade:patch,hooves,phase:wander,
+      member,root,rig,animate,drinks,pose:newCreaturePose(member.spec.species.legs.length),shade:patch,hooves,phase:wander,
       shieldState: createCreatureShieldState(), shieldOffsetX: 0, ...shield,
     }
   }
@@ -1550,9 +1552,9 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       [{ alert: 1 }], [{ alert: 1, turn: .64 }], [{ alert: 1, turn: -.64 }],
       // On the way down the head is furthest forward, antlers and all, and it glances to both sides as it goes.
       [{ feed: .5 }, 0], [{ feed: .5 }, 5.7], [{ feed: .5 }, 11.5], [{ feed: 1 }],
-      // Drinking, off a bank: the water is lower than the hooves, and the chest goes down with the neck.
-      [{ feed: 1, drink: 1, waterY: -.15 }, 0, -.15],
     ]
+    // Drinking, off a bank: the water is lower than the hooves, and the chest goes down with the neck.
+    if (deer.drinks) samples.push([{ feed: 1, drink: 1, waterY: -.15 }, 0, -.15])
     applyFittedShield(deer, deer.root, samples.map(([look, t = 0, ground = 0]) => () => {
       level = ground
       deer.animate(t, { ...still, ...look })
