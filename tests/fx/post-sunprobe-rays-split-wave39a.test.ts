@@ -121,7 +121,8 @@ describe('PostChain sunProbeOn vs shaftsOn split (Wave 39A, #151 / #445)', () =>
     expect(medium.built.hasRaysFirst).toBe(false)
     expect(medium.built.hasRays).toBe(false)
     expect(medium.built.rideLayers).toBe(1)
-    expect(medium.built.disposables - medium.built.rideLayers).toBe(3)
+    // The probe carries the 2x1 copy of itself that the glare eases from (#823).
+    expect(medium.built.disposables - medium.built.rideLayers).toBe(4)
 
     expect(shaderScopeErrors(medium.wgslF32.vertex, medium.wgslF32.fragment, 'wgsl')).toEqual([])
     expect(shaderScopeErrors(medium.wgslF16.vertex, medium.wgslF16.fragment, 'wgsl')).toEqual([])
