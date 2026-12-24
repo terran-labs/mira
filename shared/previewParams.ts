@@ -83,10 +83,10 @@ export const microDisplacementScale = defineParam<number>({
 })
 /** Granite drawn on every steep triangle of Alpine ground and a smooth face on its cliffs (#830, #844).
  * 0 is the ground of v26.12.2309: meadow stretched down lone spikes, and each cliff triangle's own flat
- * shade showing. It moves no vertex and no collider. Off until the owner has seen it. */
+ * shade showing. It moves no vertex and no collider. */
 export const steepGranite = defineParam<number>({
   id: 'terrain.steepGranite', label: 'Granite on all steep ground', group: 'Terrain', scope: 'client',
-  default: 0, min: 0, max: 1, step: 0.05,
+  default: 1, min: 0, max: 1, step: 0.05,
 })
 
 /**
