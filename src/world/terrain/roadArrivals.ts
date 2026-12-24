@@ -84,6 +84,8 @@ export interface RoadSummit {
   where: 'end' | 'spur' | 'landing' | 'bench' | 'shoulder' | 'hairpin' | 'layby' | 'classic'
   /** A shoulder: how far down the climb from the landing it stands, metres. The climb above is not laid. */
   back?: number
+  /** A place below the landing: how far under the landing's height it stands, metres. */
+  drop?: number
   /**
    * Every point tried down the climb, in order, with the nearest fit there: how far back, the
    * fill and cut face it would take, the open share of its horizon, how far its cut would stand
@@ -291,6 +293,15 @@ const LIP = 'the cut would breach the crater lip'
  */
 const LAYBY_OFF = 3
 const LAYBY_RUN = 28
+/**
+ * For tools/summit-place-search.ts only: the search for a place below the landing with its
+ * limits of reach lifted, to print what the mountain would allow. No build writes this. `back` is
+ * how far down the climb a place is looked for, `radius` the disc, `off` how far a lay-by stands
+ * to the view side, `atEnd` puts a lay-by's centre on the road's last point (with a radius of
+ * the road's own half flat and no offset that is a road simply ending level, nothing widened),
+ * and the four switches say which kinds of place are tried.
+ */
+export const SUMMIT_PROBE = { back: SHOULDER_BACK, radius: SUMMIT_RADIUS_LEAST, off: LAYBY_OFF, atEnd: false, bench: true, hairpin: true, shoulder: true, layby: true }
 /** The share of the circumference that must be open, unbroken, for a summit place to have a view. */
 export const SUMMIT_VIEW = 0.25
 /** A meadow: this share of the lattice within MEADOW_REACH steps is gentle ground the road reaches. */
@@ -499,7 +510,7 @@ export function summitTurnout(data: TerrainData, s: HeightSampler, spur: RoadPoi
   const over = (c: Bench) => Math.max(0, c.fill - BENCH_FILL) + Math.max(0, c.face - BENCH_FACE) + (c.why === LIP ? 100 : 0) + (c.why === 'no view' || c.why === 'on the climb' ? 50 : 0)
   let least: Bench | null = null
   const tried: NonNullable<RoadSummit['tried']> = []
-  const radius = SUMMIT_RADIUS_LEAST
+  const radius = SUMMIT_PROBE.radius
   /**
    * Whether a stretch of the climb other than the level run-in (points `from` to k) lies under a
    * place at (x, z), its verge, or the ring of cells just outside that the surface is read from.
@@ -599,7 +610,7 @@ export function summitTurnout(data: TerrainData, s: HeightSampler, spur: RoadPoi
    * side, and the ground ahead of the road's end, which the climb no longer cuts through.
    */
   const tryOn = (k: number): Bench | null => {
-    const from = before(k, LAYBY_RUN), mid = before(k, radius + 0.5)
+    const from = before(k, LAYBY_RUN), mid = SUMMIT_PROBE.atEnd ? k : before(k, radius + 0.5)
     // Too near the foot of the climb for a level run.
     if (along[k] - along[from] < LAYBY_RUN) return null
     const here = road[mid], level = road[from].y
@@ -610,7 +621,7 @@ export function summitTurnout(data: TerrainData, s: HeightSampler, spur: RoadPoi
     // Across the road, away from the mountain's centre: the view side.
     let nx = -tz, nz = tx
     if (nx * (here.x - v.x) + nz * (here.z - v.z) < 0) { nx = -nx; nz = -nz }
-    const x = here.x + nx * LAYBY_OFF, z = here.z + nz * LAYBY_OFF
+    const x = here.x + nx * SUMMIT_PROBE.off, z = here.z + nz * SUMMIT_PROBE.off
     const full = radius + BENCH_VERGE
     // The climb's own cutting beside the place: the ground at the hill side edge of its flat.
     let wall = 0
@@ -664,22 +675,22 @@ export function summitTurnout(data: TerrainData, s: HeightSampler, spur: RoadPoi
     }
   }
   // A bench at the landing itself.
-  let bench: Bench | null = tryAt(top, topX, topZ, false)
+  let bench: Bench | null = SUMMIT_PROBE.bench ? tryAt(top, topX, topZ, false) : null
   // The switchback corners within SHOULDER_BACK of the landing, from the top down: where the
   // road's chords 28 m either side turn through more than a third of a turn, at the sharpest
   // point of each such stretch.
-  if (!bench) {
+  if (!bench && SUMMIT_PROBE.hairpin) {
     const turn = (i: number) => {
       const p = before(i, 28), q = after(i, 28)
       const ax = road[i].x - road[p].x, az = road[i].z - road[p].z, bx = road[q].x - road[i].x, bz = road[q].z - road[i].z
       return (ax * bx + az * bz) / (Math.sqrt(ax * ax + az * az) * Math.sqrt(bx * bx + bz * bz) || 1)
     }
-    for (let i = top - 8; i >= 2 && along[top] - along[i] <= SHOULDER_BACK && !bench; i--) {
+    for (let i = top - 8; i >= 2 && along[top] - along[i] <= SUMMIT_PROBE.back && !bench; i--) {
       if (turn(i) >= 0.5) continue
       // The sharpest point of this corner.
       let apex = i
       while (i - 1 >= 2 && turn(i - 1) < 0.5) { i--; if (turn(i) < turn(apex)) apex = i }
-      if (along[top] - along[apex] > SHOULDER_BACK) break
+      if (along[top] - along[apex] > SUMMIT_PROBE.back) break
       // Outward: away from the chord between the road 28 m before and after the corner.
       const p = road[before(apex, 28)], q = road[after(apex, 28)]
       let ox = road[apex].x - (p.x + q.x) / 2, oz = road[apex].z - (p.z + q.z) / 2
@@ -689,12 +700,12 @@ export function summitTurnout(data: TerrainData, s: HeightSampler, spur: RoadPoi
     }
   }
   // A shoulder: every point of the climb within SHOULDER_BACK of the landing, from the top down.
-  for (let k = before(top, 7); !bench && k >= 2 && along[top] - along[k] <= SHOULDER_BACK; k = before(k, 7)) {
+  for (let k = before(top, 7); SUMMIT_PROBE.shoulder && !bench && k >= 2 && along[top] - along[k] <= SUMMIT_PROBE.back; k = before(k, 7)) {
     const [hx, hz] = heading(k)
     bench = tryAt(k, hx, hz, false)
   }
   // A lay-by: the place on the road itself, from the landing down, its centre within SHOULDER_BACK.
-  for (let k = top; !bench && k >= 2 && along[top] - along[k] <= SHOULDER_BACK - radius; k = before(k, 7)) bench = tryOn(k)
+  for (let k = top; SUMMIT_PROBE.layby && !bench && k >= 2 && along[top] - along[k] <= SUMMIT_PROBE.back - radius; k = before(k, 7)) bench = tryOn(k)
   const spot = (bench ?? least)!
   // Where the grading of a place runs out: what stands between its bank or face and the ground
   // beyond, read on 24 bearings a cell past the reach.
@@ -715,7 +726,7 @@ export function summitTurnout(data: TerrainData, s: HeightSampler, spur: RoadPoi
   data.roadSummit = {
     x: spot.x, y: spot.y, z: spot.z, radius, relief: spot.face + spot.fill, view: spot.view,
     where: !bench ? 'classic' : spot.layby ? 'layby' : spot.hairpin ? 'hairpin' : spot.at === top ? 'bench' : 'shoulder',
-    cut: 0, face: spot.face, fill: spot.fill, back: spot.back, tried, ...(spot.why ? { refused: spot.why } : {}),
+    cut: 0, face: spot.face, fill: spot.fill, back: spot.back, drop: road[top].y - spot.y, tried, ...(spot.why ? { refused: spot.why } : {}),
     ...(spot.wall !== undefined ? { wall: spot.wall } : {}), ...(bench ? { stepFill, stepCut } : {}),
   }
   if (bench) {
