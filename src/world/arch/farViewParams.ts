@@ -37,6 +37,12 @@ export const archFarExposure = defineParam({
   default: 1, min: 0.2, max: 3, step: 0.05,
 })
 
+/** Strength of the light that runs over the opening when a vehicle leaves through it. 0: none, and the picture is untouched. */
+export const archShimmer = defineParam({
+  id: 'arch.shimmer', label: 'World arch: shimmer in the opening', group: 'Graphics', scope: 'client',
+  default: 1, min: 0, max: 2, step: 0.05,
+})
+
 /**
  * How the painted tier's picture is painted: 1 with four samples a pixel, 0 with one sample in a
  * picture 1.4 times the size each way, smoothed down. It is painted a slice at a time, so either

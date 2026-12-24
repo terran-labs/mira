@@ -42,7 +42,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Discard, Fn, If, abs, acos, asin, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraWorldMatrix, clamp, cos, dFdx, dFdy, dot,
+  Discard, Fn, If, abs, acos, asin, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraWorldMatrix, clamp, cos, dFdx, dFdy, dot, exp,
   float, floor, fract, fwidth, getViewPosition, interleavedGradientNoise, length, max, min, mix, modelViewProjection, modelWorldMatrix, mrt, mx_noise_float, normalize, output, positionGeometry, pow, reflect, screenCoordinate, screenUV, select, sign, sin,
   smoothstep, sqrt, step, texture, texture3D, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
@@ -64,7 +64,7 @@ import { paletteFor } from '../terrain/palettes'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { ARCH_WEATHER } from './archMaterial'
 import {
-  ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RING_CENTRE, ARCH_RING_DEPTH, ARCH_RING_OUTER_RADIUS, ARCH_RING_RADIUS, ARCH_SILL_HALF_WIDTH, archExitPose, archRingGap,
+  ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RING_CENTRE, ARCH_RING_CENTRE_Y, ARCH_RING_DEPTH, ARCH_RING_OUTER_RADIUS, ARCH_RING_RADIUS, ARCH_SILL_HALF_WIDTH, archExitPose, archRingGap,
   FAR_VIEW_LIVE, FAR_VIEW_LOW_RATE, FAR_VIEW_PAINTED,
   type ArchDestination, type ArchSite, type FarViewTier, type PortalPose,
 } from './contract'
@@ -79,7 +79,7 @@ import { emptyFarStanding, FAR_SURFACE, type FarStanding } from './farStanding'
 import { FAR_DEPTH_SPAN, FAR_FINE_SIDE, FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, farPlanetRadius, farRecipe, farStarFrame, farWorldSteps, type FarWorld } from './farWorld'
 import type { FarWorldRequest, FarWorldResponse } from './farWorld.worker'
 import {
-  FAR_LOW_RATE_INTERVAL, FAR_PAINT_GROW, FAR_PAINT_ROWS, FAR_PICTURE_SAMPLES, FAR_PLANE_SAMPLES, FAR_PLANE_WIDTH, archFarAir, archFarPaint, archFarDetail, archFarExposure, archFarRange, farViewTargetBytes, farViewTier,
+  FAR_LOW_RATE_INTERVAL, FAR_PAINT_GROW, FAR_PAINT_ROWS, FAR_PICTURE_SAMPLES, FAR_PLANE_SAMPLES, FAR_PLANE_WIDTH, archFarAir, archFarPaint, archFarDetail, archFarExposure, archFarRange, archShimmer, farViewTargetBytes, farViewTier,
 } from './farViewParams'
 
 type N = any // TSL node
@@ -119,6 +119,8 @@ export const ARCH_SHEET_WIPE_ORDER = 4.5
 const HOLD_BEHIND = 24
 /** Closer to the opening than this its sheet covers the screen already: the held view starts whole. */
 const HOLD_AT_ONCE = 1.5
+/** How long the light of a vehicle's passing runs over the opening, seconds, and how near the ring it may begin, as a share of its radius. */
+const SHIMMER_SECONDS = 1.8, SHIMMER_WITHIN = 0.9
 /** The far cloud's puffs, pixels round the bearing and up from the horizon, stepped as the sky table is. */
 const PUFFS_WIDTH = 1024, PUFFS_HEIGHT = 128
 
@@ -341,6 +343,9 @@ export class FarView {
   private dayShown: DayFor | null = null
   /** The newest sun handed in, for the stars: later than the one in a day still on its way. */
   private starSun: readonly [number, number, number] | null = null
+  /** Where in this world a vehicle last left through the opening, and how long ago. */
+  private readonly shimmerAt = new THREE.Vector3()
+  private shimmerAge = SHIMMER_SECONDS
   private paintDirty = true
   private sinceRender = Infinity
   /** Which face of the near arch the driver is on, and which one the picture on show was made for. */
@@ -430,6 +435,8 @@ export class FarView {
   private readonly uStars: N = uniform(new THREE.Vector4(0, 0.12, 0, 0))
   private readonly uStarLook: N = uniform(new THREE.Vector3(1.8, 0.4, 2.2))
   private readonly uFill: N = uniform(0)
+  /** The light of a vehicle's passing: where in the opening it began, how far on it is (0 to 1), and its strength (0: none). */
+  private readonly uShimmer: N = uniform(new THREE.Vector4(0, 0, 1, 0))
   private readonly uDim: N = uniform(0)
   private readonly uGlow: N = uniform(new THREE.Color())
   private readonly uGain: N = uniform(1)
@@ -711,6 +718,18 @@ export class FarView {
   /** True while the opening shows a picture painted once, which a moved sun has painted again. */
   get isPainted(): boolean { return this.tier === FAR_VIEW_PAINTED }
 
+  /**
+   * A vehicle has left through the opening at `at` (this world's metres, any point of it): once, a
+   * little light runs out over the picture from there and is gone in under two seconds. Call it once
+   * for each; it needs no ending. Nothing comes of it, then or later, while the opening is not drawn
+   * or its picture is held over the screen.
+   */
+  shimmer(at: { x: number; y: number; z: number }): void {
+    if (!this.apertureMesh.visible || this.fill > 0 || this.releasing > 0) return
+    this.shimmerAt.set(at.x, at.y, at.z)
+    this.shimmerAge = 0
+  }
+
   /** The tier in use and the bytes of GPU memory its picture takes. */
   get targetBytes(): number { return farViewTargetBytes(this.tier, WW / HH) }
 
@@ -759,6 +778,7 @@ export class FarView {
     if (!this.dest) { mesh.visible = false; return }
     this.site ??= this.given ?? STAND_IN
     this.stepDay()
+    this.shimmerAge = Math.min(SHIMMER_SECONDS, this.shimmerAge + dt)
 
     const near = orthonormalPortalFrame(nearArchPose.n, nearArchPose.up)
     const p = nearArchPose.p
@@ -821,6 +841,14 @@ export class FarView {
     this.uHoldDepth.value = this.sheetDistance > 0 ? this.sheetDistance : dist + HOLD_BEHIND
     this.uDim.value = this.dim
     this.uGlow.value.copy(this.glow)
+    {
+      const age = this.shimmerAge / SHIMMER_SECONDS, on = this.uShimmer.value.set(0, 0, age, Math.min(1, age * 12) * (1 - age) * (1 - age) * archShimmer.value)
+      if (on.w > 0) {
+        const s = this.v.copy(this.shimmerAt).sub(mesh.position), x = s.dot(this.uR.value), y = s.dot(this.uU.value) - ARCH_RING_CENTRE_Y
+        const k = Math.min(1, ARCH_RING_RADIUS * SHIMMER_WITHIN / Math.max(Math.hypot(x, y), 1e-3))
+        on.x = x * k; on.y = y * k + ARCH_RING_CENTRE_Y
+      }
+    }
     this.uHaze.value = this.haze
     this.uDetail.value = archFarDetail.value
     // The picture holds the far world's light at the far world's own exposure. Divided by this
@@ -1795,8 +1823,25 @@ export class FarView {
     return got
   }
 
-  /** The far picture along this pixel's sight line, as light for the main scene. Call inside an `Fn`. */
-  private picture(): N {
+  /**
+   * What a vehicle's passing adds to this pixel of the opening: a touch on a still pool stood on edge.
+   * A few low swells spread from where it went through, slower as they go. Each shows only where its
+   * slope faces up, or a little toward the way it is looked at, in the light of the far horizon, so
+   * they are broken arcs and never whole rings; and they are gone before the stone. Light on top:
+   * nothing in the picture is moved by it.
+   */
+  private shimmerLight(across: N, out: N): N {
+    const at: N = positionGeometry.xy, off: N = at.sub(this.uShimmer.xy).toVar(), far = max(length(off), 0.5).toVar(), age = this.uShimmer.z
+    const left = float(1).sub(age), run = far.sub(float(1.5).add(float(1).sub(left.mul(left)).mul(17))).toVar(), width = run.div(age.mul(2).add(1.8))
+    const slope = exp(width.mul(width).negate()).mul(sin(run.mul(Math.PI * 2 / 2.6))).mul(off.y.add(off.x.mul(across)).div(far))
+    const sheen = max(slope, 0).toVar(), rim = smoothstep(0, 3, float(ARCH_RING_RADIUS).sub(length(at.sub(vec2(0, ARCH_RING_CENTRE_Y)))))
+    const from: N = (max as N)(this.uFogSide.mul(this.uExpose), this.uGlow.mul(0.05))
+    // A pool gives back more of the light the more it is looked along.
+    return from.mul(sheen.mul(sheen).mul(rim).mul(float(1).sub(out.mul(0.5))).mul(this.uShimmer.w))
+  }
+
+  /** The far picture along this pixel's sight line, as light for the main scene. `opening`: in its ring, not held over the screen. Call inside an `Fn`. */
+  private picture(opening = false): N {
     const plane = this.plane, layers = this.layers
     // The sight line as the screen has it. The opening is drawn bent round this world's planet, so
     // its own flat position would look too high through it: 0.4 m at 25 m off, enough to hide the
@@ -1831,10 +1876,11 @@ export class FarView {
         }))
       })
     })
+    if (opening) If(this.uShimmer.w.greaterThan(0), () => { light.addAssign(this.shimmerLight(across, out)) })
     // Bent the other way from this world's colour grade, which the whole frame is about to go through, to the far world's own.
     const own = texture3D(this.gradeTex, encodeFar(light).mul((FAR_GRADE_SIDE - 1) / FAR_GRADE_SIDE).add(0.5 / FAR_GRADE_SIDE), float(0)).rgb
     const seen = decodeFar(own).mul(this.uGain).mul(this.uDim.mul(this.uDim))
-    // Nothing lies over the view. Only between destinations does the opening hold a little of the frame's own light.
+    // Nothing lies over the view but the light of a vehicle's passing. Only between destinations does the opening hold a little of the frame's own light.
     return seen.add(this.uGlow.mul(float(1).sub(this.uDim).mul(0.05)))
   }
 
@@ -1846,7 +1892,7 @@ export class FarView {
     m.depthWrite = true
     m.side = THREE.FrontSide
     if (this.curve) applyCurve(m)
-    m.colorNode = Fn(() => vec4(this.picture(), this.uAlpha))()
+    m.colorNode = Fn(() => vec4(this.picture(true), this.uAlpha))()
     return m
   }
 

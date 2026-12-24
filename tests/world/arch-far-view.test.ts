@@ -490,6 +490,29 @@ describe('world arch opening and tiers', () => {
 })
 
 describe('world arch held view', () => {
+  it('lets the light of another car\'s leaving run out by itself, and keeps none for later', () => {
+    const view = new FarView({ renderer: stubRenderer(), tier: () => FAR_VIEW_LIVE, worker: false, holdGround: true })
+    const camera = new PerspectiveCamera(60, 1.6, 0.1, 5000), pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }, car = { x: 4, y: 1, z: -1 }
+    const light = (): number => (view as unknown as { uShimmer: { value: { w: number } } }).uShimmer.value.w
+    const run = (seconds: number) => { for (let t = 0; t < seconds; t += 0.05) view.update(camera, pose, 0.05) }
+    camera.position.set(0, 3, 9); camera.updateMatrixWorld()
+    view.setDestination({ recipe: 'desert', seed: 7 })
+    view.shimmer(car) // the opening has not been drawn yet
+    run(0.1)
+    expect(light()).toBe(0)
+    view.shimmer(car)
+    run(0.3)
+    expect(light()).toBeGreaterThan(0)
+    run(3)
+    expect(light()).toBe(0)
+    view.fill = 1
+    view.shimmer(car)
+    view.fill = 0
+    run(0.1)
+    expect(light()).toBe(0)
+    view.dispose()
+  })
+
   it('leaves the vehicle in front of it and the old world behind it, water included', () => {
     const view = new FarView({ renderer: stubRenderer(), tier: () => FAR_VIEW_LIVE, worker: false, holdGround: true })
     const scene = new Scene(), camera = new PerspectiveCamera(60, 1.6, 0.1, 5000), pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }
