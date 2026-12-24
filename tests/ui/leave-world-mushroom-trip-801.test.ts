@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { params } from '../../shared/params'
+import { mushroomTripMax, mushroomTripMin } from '../../shared/previewParams'
 import { Shell } from '../../src/ui/Shell'
 import {
   clearMushroomTrips,
@@ -8,9 +10,17 @@ import {
   triggerMushroomTrip,
 } from '../../src/world/terrain/sanctuaryVisit'
 
+// A five second trip, the length #801 shipped, is at full strength within the 0.4 s stepped below.
+beforeEach(() => {
+  params.set(mushroomTripMin.def.id, 5)
+  params.set(mushroomTripMax.def.id, 5)
+})
+
 afterEach(() => {
   clearMushroomTrips()
   vi.restoreAllMocks()
+  params.set(mushroomTripMin.def.id, mushroomTripMin.def.default)
+  params.set(mushroomTripMax.def.id, mushroomTripMax.def.default)
 })
 
 function makeShellStub() {

@@ -2,7 +2,8 @@
  * Large-mushroom contact psychedelic trip invariants (#801).
  *
  * Physical contact with any large grotto mushroom (`scale >= SOLID_SCALE`) triggers an
- * immediate short psychedelic trip (~5 s total) that wears off smoothly even after driving
+ * immediate psychedelic trip of a randomly drawn length (#999: between the registry's
+ * shortest and longest) that wears off smoothly even after driving
  * away, without affecting young/small mushrooms (`scale < SOLID_SCALE`) or corrupting
  * original vehicle paint across repeated bumps, overlapping monolith visits, rebuilds, or
  * vehicle disposal.
@@ -11,7 +12,7 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { Color, Vector3 } from 'three/webgpu'
 import { params } from '../../shared/params'
-import { mushroomSpringUpgrade, scenerySpringPhysics } from '../../shared/previewParams'
+import { mushroomSpringUpgrade, mushroomTripMax, mushroomTripMin, scenerySpringPhysics } from '../../shared/previewParams'
 import { FIXED_DT, RAPIER, initPhysics } from '../../src/core/physics'
 import { Input } from '../../src/core/Input'
 import { createVehicle } from '../../src/vehicles'
@@ -20,13 +21,14 @@ import { Grottos, SOLID_SCALE, worldGrottos } from '../../src/world/terrain/Grot
 import { landmarkResonance } from '../../src/world/terrain/landmarkResonance'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import {
-  MUSHROOM_TRIP_DURATION,
-  MUSHROOM_TRIP_ONSET,
-  MUSHROOM_TRIP_RELEASE,
+  MUSHROOM_TRIP_ONSET_SHARE,
+  MUSHROOM_TRIP_RELEASE_SHARE,
   MushroomTrip,
   clearSanctuary,
   localMushroomTrip,
   mushroomTripFor,
+  mushroomTripLongest,
+  mushroomTripShortest,
   triggerMushroomTrip,
 } from '../../src/world/terrain/sanctuaryVisit'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -59,41 +61,69 @@ function mireGrottos(world: RAPIER.World) {
   return { grottos, sampler }
 }
 
+const QUICK_TRIP = 5
+
 describe('mushroom contact trip (#801)', () => {
-  it('starts immediately, peaks quickly, lasts ~5 s, and wears off smoothly to zero', () => {
-    const trip = new MushroomTrip()
-    expect(trip.active).toBe(false)
-    expect(trip.strength).toBe(0)
+  /**
+   * Steps one trip to its end. Returns how long it ran, its highest strength and its largest
+   * change of strength in one step, or fails if it is still going well past the longest trip.
+   */
+  function runToEnd(trip: MushroomTrip) {
+    const limit = Math.ceil((mushroomTripLongest() + 1) / FIXED_DT)
+    let steps = 0
+    let peak = trip.strength
+    let jump = trip.strength
+    let last = trip.strength
+    while (trip.active) {
+      trip.step(FIXED_DT)
+      steps++
+      expect(steps).toBeLessThanOrEqual(limit)
+      expect(Number.isFinite(trip.strength)).toBe(true)
+      peak = Math.max(peak, trip.strength)
+      jump = Math.max(jump, Math.abs(trip.strength - last))
+      last = trip.strength
+    }
+    return { seconds: steps * FIXED_DT, peak, jump }
+  }
 
-    trip.trigger()
-    expect(trip.active).toBe(true)
-    expect(trip.strength).toBeGreaterThan(0)
-
-    // Fast onset (~0.35 s) reaches full strength quickly without a 6 s wait.
-    for (let i = 0; i < Math.ceil((MUSHROOM_TRIP_ONSET + 0.05) / FIXED_DT); i++) trip.step(FIXED_DT)
-    expect(trip.strength).toBeCloseTo(1, 5)
-
-    // Still at full peak mid-trip (~1.5 s).
-    for (let i = 0; i < Math.round(1.1 / FIXED_DT); i++) trip.step(FIXED_DT)
-    expect(trip.strength).toBeCloseTo(1, 5)
-
-    // Smoothly decaying during the final wear-off window (~4.5 s).
-    while (trip.remaining > MUSHROOM_TRIP_RELEASE * 0.5) trip.step(FIXED_DT)
-    expect(trip.strength).toBeGreaterThan(0.2)
-    expect(trip.strength).toBeLessThan(0.8)
-
-    // Decays cleanly to exact 0 after total duration (~5 s).
-    const maxSteps = Math.ceil((MUSHROOM_TRIP_DURATION + 0.5) / FIXED_DT)
-    for (let i = 0; i < maxSteps && trip.active; i++) trip.step(FIXED_DT)
-    expect(trip.active).toBe(false)
-    expect(trip.strength).toBe(0)
-    expect(trip.elapsed).toBe(0)
+  it('every trip ends, and lasts between the registry shortest and longest (#999)', () => {
+    // The ends and the middle of the draw, then the same again with the two settings swapped
+    // and with them equal, so no setting of the pair can make a trip that never ends.
+    const pairs: [number, number][] = [
+      [mushroomTripMin.def.default, mushroomTripMax.def.default],
+      [mushroomTripMax.def.default, mushroomTripMin.def.default],
+      [mushroomTripMin.def.min!, mushroomTripMin.def.min!],
+    ]
+    for (const [least, most] of pairs) {
+      params.set(mushroomTripMin.def.id, least)
+      params.set(mushroomTripMax.def.id, most)
+      const shortest = mushroomTripShortest()
+      const longest = mushroomTripLongest()
+      expect(shortest).toBeGreaterThan(0)
+      expect(longest).toBeGreaterThanOrEqual(shortest)
+      for (const draw of [0, 0.5, 0.999999, 1, 7, -3, NaN, Math.random()]) {
+        const trip = new MushroomTrip(() => draw)
+        trip.trigger()
+        expect(trip.active).toBe(true)
+        expect(trip.strength).toBeGreaterThan(0)
+        const { seconds, peak, jump } = runToEnd(trip)
+        expect(seconds).toBeGreaterThanOrEqual(shortest - FIXED_DT)
+        expect(seconds).toBeLessThanOrEqual(longest + FIXED_DT)
+        // It reaches full strength and, at any length a player would be given, neither
+        // arrives nor leaves with a pop (a one second trip is all ramp, so it is not held to this).
+        expect(peak).toBeCloseTo(1, 5)
+        if (shortest >= QUICK_TRIP) expect(jump).toBeLessThan(0.25)
+        expect(trip.strength).toBe(0)
+        expect(trip.elapsed).toBe(0)
+      }
+    }
   })
 
-  it('refreshes smoothly on re-contact during wear-off without phase jump or hard pop', () => {
+  it('refreshes smoothly on re-contact during wear-off without phase jump or hard pop, and still ends', () => {
     const trip = new MushroomTrip()
     trip.trigger()
-    while (trip.remaining > MUSHROOM_TRIP_RELEASE * 0.4) trip.step(FIXED_DT)
+    const release = trip.duration * MUSHROOM_TRIP_RELEASE_SHARE
+    while (trip.remaining > release * 0.4) trip.step(FIXED_DT)
     const elapsedBefore = trip.elapsed
     const strengthBefore = trip.strength
     expect(strengthBefore).toBeGreaterThan(0.1)
@@ -103,14 +133,17 @@ describe('mushroom contact trip (#801)', () => {
     trip.trigger()
     expect(trip.elapsed).toBe(elapsedBefore)
     expect(trip.strength).toBe(strengthBefore)
-    expect(trip.remaining).toBeGreaterThan(3.5)
+    expect(trip.remaining).toBeGreaterThan(release)
 
     // Climbs smoothly back to peak over onset without popping.
     trip.step(FIXED_DT)
     expect(trip.strength).toBeGreaterThan(strengthBefore)
     expect(trip.strength - strengthBefore).toBeLessThan(0.25)
-    for (let i = 0; i < Math.ceil(MUSHROOM_TRIP_ONSET / FIXED_DT); i++) trip.step(FIXED_DT)
+    for (let i = 0; i < Math.ceil(trip.duration * MUSHROOM_TRIP_ONSET_SHARE / FIXED_DT); i++) trip.step(FIXED_DT)
     expect(trip.strength).toBeCloseTo(1, 5)
+
+    // After the last touch it ends within the longest trip, without a pop on the way out.
+    expect(runToEnd(trip).jump).toBeLessThan(0.25)
   })
 
   it('triggers immediately on contact with a large spring mushroom, and ignores small/young mushrooms', () => {
@@ -176,6 +209,9 @@ describe('mushroom contact trip (#801)', () => {
   })
 
   it('cycles vehicle paint, restores bit-for-bit after expiry/re-bumps/monolith overlap, and keeps bot trips off local screen', () => {
+    // A five second trip, the length #801 shipped, keeps the paint checks below quick.
+    params.set(mushroomTripMin.def.id, QUICK_TRIP)
+    params.set(mushroomTripMax.def.id, QUICK_TRIP)
     const h = harness()
     Object.assign(h.game, { input: new Input(new EventTarget() as unknown as Window) })
     const player = createVehicle(h.game, h.terrain, 'buggy', new Vector3(0, 1.5, 0))
@@ -215,8 +251,8 @@ describe('mushroom contact trip (#801)', () => {
 
     // Leave monolith and let both mushroom trip and monolith wear off completely.
     landmarkResonance.active = false
-    h.step(player, Math.ceil((MUSHROOM_TRIP_DURATION + 1) / FIXED_DT))
-    h.step(bot, Math.ceil((MUSHROOM_TRIP_DURATION + 1) / FIXED_DT))
+    h.step(player, Math.ceil((QUICK_TRIP + 1) / FIXED_DT))
+    h.step(bot, Math.ceil((QUICK_TRIP + 1) / FIXED_DT))
     expect(localMushroomTrip.strength).toBe(0)
     expect(player.colors.body).toBe('#901234')
     expect(player.colors.accent).toBe('#987654')
@@ -227,6 +263,8 @@ describe('mushroom contact trip (#801)', () => {
   })
 
   it('clears active trips cleanly on clearSanctuary() and vehicle dispose()', () => {
+    params.set(mushroomTripMin.def.id, QUICK_TRIP)
+    params.set(mushroomTripMax.def.id, QUICK_TRIP)
     const h = harness()
     Object.assign(h.game, { input: new Input(new EventTarget() as unknown as Window) })
     const v = createVehicle(h.game, h.terrain, 'buggy', new Vector3(0, 1.5, 0))

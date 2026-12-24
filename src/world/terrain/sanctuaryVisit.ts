@@ -1,19 +1,28 @@
 import { params } from '../../../shared/params'
+import { mushroomTripMax, mushroomTripMin } from '../../../shared/previewParams'
 
 /** Seconds of activity, in the order offered by the preview selector. */
 const durations = [8, 18, 10, 3, 15, 10]
 const release = 0.8
 const INV_RELEASE = 1 / release
 
-/** Immediate short psychedelic trip triggered by physical contact with a large mushroom (#801). */
-export const MUSHROOM_TRIP_ONSET = 0.35
-export const MUSHROOM_TRIP_PEAK = 3.65
-export const MUSHROOM_TRIP_RELEASE = 1.0
-export const MUSHROOM_TRIP_DURATION = MUSHROOM_TRIP_ONSET + MUSHROOM_TRIP_PEAK + MUSHROOM_TRIP_RELEASE
-const MUSHROOM_TRIP_REFRESH = MUSHROOM_TRIP_PEAK + MUSHROOM_TRIP_RELEASE
+/**
+ * Psychedelic trip triggered at once by physical contact with a large mushroom (#801). Each trip
+ * draws its own length between the registry's shortest and longest (#999). The envelope keeps
+ * the proportions #801 shipped at five seconds (0.35 s in, 3.65 s at full strength, 1 s out) and
+ * stretches with the trip, so a long trip eases in and out as gently as it is long.
+ */
+export const MUSHROOM_TRIP_ONSET_SHARE = 0.07
+export const MUSHROOM_TRIP_RELEASE_SHARE = 0.2
 const MUSHROOM_INITIAL_RAMP = 0.08
-const INV_MUSHROOM_ONSET = 1 / MUSHROOM_TRIP_ONSET
-const INV_MUSHROOM_RELEASE = 1 / MUSHROOM_TRIP_RELEASE
+
+/** The registry's shortest and longest trip, in order whichever way round they were set. */
+export function mushroomTripShortest(): number {
+  return Math.min(mushroomTripMin.value, mushroomTripMax.value)
+}
+export function mushroomTripLongest(): number {
+  return Math.max(mushroomTripMin.value, mushroomTripMax.value)
+}
 
 function smooth01(t: number): number {
   const c = t <= 0 ? 0 : t >= 1 ? 1 : t
@@ -24,27 +33,46 @@ export class MushroomTrip {
   elapsed = 0
   remaining = 0
   strength = 0
+  /** Seconds this trip drew when it started; 0 while there is none. */
+  duration = 0
   private ramp = 0
+  private invOnset = 0
+  private release = 0
+  private invRelease = 0
+
+  constructor(private readonly random: () => number = Math.random) {}
 
   get active(): boolean {
     return this.remaining > 0
   }
 
-  /** Trigger a fresh trip or smoothly refresh the peak on re-contact without phase jumps. */
+  /**
+   * Trigger a fresh trip of a newly drawn length, or on re-contact refresh the running one
+   * without a phase jump (#801): what is left is topped up to this trip's own peak and fade,
+   * so it never lasts longer than its drawn length after the last touch.
+   */
   trigger(): void {
     if (this.remaining <= 0) {
+      const shortest = mushroomTripShortest()
+      const r = this.random()
+      const duration = shortest + (mushroomTripLongest() - shortest) * (r > 0 ? (r < 1 ? r : 1) : 0)
+      this.duration = duration
+      this.invOnset = 1 / (duration * MUSHROOM_TRIP_ONSET_SHARE)
+      this.release = duration * MUSHROOM_TRIP_RELEASE_SHARE
+      this.invRelease = 1 / this.release
       this.elapsed = 0
-      this.remaining = MUSHROOM_TRIP_DURATION
+      this.remaining = duration
       this.ramp = MUSHROOM_INITIAL_RAMP
       this.strength = smooth01(this.ramp)
       return
     }
-    if (this.remaining < MUSHROOM_TRIP_REFRESH) this.remaining = MUSHROOM_TRIP_REFRESH
+    const refresh = this.duration * (1 - MUSHROOM_TRIP_ONSET_SHARE)
+    if (this.remaining < refresh) this.remaining = refresh
   }
 
   step(dt: number): boolean {
     if (this.remaining <= 0) {
-      this.elapsed = this.strength = this.ramp = 0
+      this.elapsed = this.strength = this.ramp = this.duration = 0
       return false
     }
     if (!(dt > 0 && Number.isFinite(dt))) return true
@@ -52,12 +80,12 @@ export class MushroomTrip {
     const rem = this.remaining - dt
     this.remaining = rem > 0 ? rem : 0
     if (this.remaining === 0) {
-      this.elapsed = this.strength = this.ramp = 0
+      this.elapsed = this.strength = this.ramp = this.duration = 0
       return false
     }
-    const tail = this.remaining < MUSHROOM_TRIP_RELEASE ? this.remaining * INV_MUSHROOM_RELEASE : 1
+    const tail = this.remaining < this.release ? this.remaining * this.invRelease : 1
     if (this.ramp < tail) {
-      const next = this.ramp + dt * INV_MUSHROOM_ONSET
+      const next = this.ramp + dt * this.invOnset
       this.ramp = next < tail ? next : tail
     } else {
       this.ramp = tail
@@ -67,7 +95,7 @@ export class MushroomTrip {
   }
 
   reset(): void {
-    this.elapsed = this.remaining = this.strength = this.ramp = 0
+    this.elapsed = this.remaining = this.strength = this.ramp = this.duration = 0
   }
 }
 
