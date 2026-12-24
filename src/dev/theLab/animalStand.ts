@@ -63,6 +63,8 @@ export interface Animal {
   family: string
   body: string
   lives: 'land' | 'water' | 'air'
+  /** How far the game's camera keeps from it, metres, where one that is crowded dives and stays under. */
+  apart?: number
   /** Others that belong in the picture with it: whoever carries it, the den it lives in. The picture is still framed on the animal. */
   beside?: readonly string[]
   life(family: Mounted): Life
@@ -231,7 +233,8 @@ export function standAnimal(animal: Animal): Model {
   const object = new THREE.Group(), spin = new THREE.Group(), shift = new THREE.Group()
   object.name = animal.name
   object.add(spin); spin.add(shift)
-  let live: Live, now = 0, left = 0, height = HEIGHTS[0], fade = 0, bob = 0
+  const { apart = 0 } = animal, heights = apart ? [apart, ...HEIGHTS.filter(each => each > apart)] : HEIGHTS
+  let live: Live, now = 0, left = 0, height = heights[0], fade = 0, bob = 0
   let level = 0, phone = false, night = false, chosen = '', showing = 0
   const land = animal.lives === 'land'
   let patch: Patch | undefined
@@ -260,8 +263,8 @@ export function standAnimal(animal: Animal): Model {
   }
   const settleLevel = () => {
     // Well inside the level's band: a bird that climbs a little must not cross into the next.
-    const inside = HEIGHTS.find(each => shows(each) && shows(1.12 * each))
-    shows(inside ? 1.06 * inside : HEIGHTS.find(shows) ?? HEIGHTS[0])
+    const inside = heights.find(each => shows(each) && shows(1.12 * each))
+    shows(inside ? 1.06 * inside : heights.find(shows) ?? heights[0])
     pose()
   }
   /** Go to what it does at `moment`, a little before it, and let it settle into it. */
@@ -270,8 +273,10 @@ export function standAnimal(animal: Animal): Model {
     const moment = live.moments[n]
     now = moment.at - LEAD
     left = moment.lasts
+    // Asked where it is in its own world, not on the stand.
+    live.scene.removeFromParent()
     const { x, y, z } = live.life.at(EPOCH + now)
-    live.camera.position.set(x, y + HEIGHTS[0], z)
+    live.camera.position.set(x, y + heights[0], z)
     live.camera.updateMatrixWorld()
     step(0); live.run(EPOCH + now); watch(.05)
     while (now < moment.at) { step(.05); watch(.05) }

@@ -24,6 +24,10 @@ describe('on the stand', () => {
   it.each([...new Map(ANIMALS.map(animal => [animal.family, animal])).values()])('$name is alone, at the detail asked for, through everything it does', animal => {
     const model = standAnimal(animal)
     stood.push(model)
+    // Everybody else its family has an entry for is there under the name the entry gives.
+    for (const each of ANIMALS) if (each.family === animal.family && each.world === animal.world) {
+      for (const name of [each.body, ...each.beside ?? []]) expect(model.object.getObjectByName(name), name).toBeDefined()
+    }
     const coats = () => {
       const names: string[] = []
       model.object.traverse(node => { if ((node as THREE.SkinnedMesh).isSkinnedMesh && seen(node)) names.push(node.name) })
