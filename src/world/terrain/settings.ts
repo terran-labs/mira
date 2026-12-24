@@ -6,7 +6,7 @@ import { defineParam, type Param, worldSeed } from '../../../shared/params'
 import {
   alpineAscent, alpineGeomorph, alpineGranite, alpineShelves, alpineFissures, alpineIceLine, alpineRelief, alpineRevisionParam, alpineRiverBanks, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle,
   riverSeating, terrainCaves, terrainWaterwaysV2, worldArrivalCourt, worldSpaceBases,
-  volcanicBasalt,
+  marsButtes, volcanicBasalt,
 } from '../../../shared/previewParams'
 import { BIOME_NAMES, RECIPE_IDS } from '../../../shared/recipes'
 import { LOOK_MARS } from './marsRegolith'
@@ -198,6 +198,8 @@ export interface TerrainSettings {
   alpineGranite?: number
   /** Scenery on the finished Volcanic surface. */
   volcanicBasalt?: number
+  /** Solid desert scenery, independent of the Mars heightfield. */
+  marsButtes?: number
   /** 1: Treeless Alpine valley and raised bedrock lookout on seed 373048 (#572). */
   alpineValleyPilot?: number
   /** Enable the landscape on Alpine worlds and the surveyed route on seed 373048. */
@@ -275,6 +277,7 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   massifStyle,
   alpineGranite,
   volcanicBasalt,
+  marsButtes,
   alpineValleyPilot,
   alpineAscent,
   alpineRelief,
@@ -358,6 +361,7 @@ export function defaultTerrainSettings(): TerrainSettings {
     massifStyle: massifStyle.def.default,
     alpineGranite: alpineGranite.def.default,
     volcanicBasalt: volcanicBasalt.def.default,
+    marsButtes: marsButtes.def.default,
     alpineValleyPilot: alpineValleyPilot.def.default,
     alpineAscent: alpineAscent.def.default,
     alpineRelief: alpineRelief.def.default,
@@ -408,6 +412,7 @@ export function currentTerrainSettings(): TerrainSettings {
     massifStyle: massifStyle.value,
     alpineGranite: alpineGranite.value,
     volcanicBasalt: volcanicBasalt.value,
+    marsButtes: marsButtes.value,
     alpineValleyPilot: alpineValleyPilot.value,
     alpineAscent: alpineAscent.value,
     alpineRelief: alpineRelief.value,
