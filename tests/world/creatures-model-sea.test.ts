@@ -81,7 +81,16 @@ function sample(mobile: boolean) {
 it.each([false, true])('keeps the dolphin skinned, smooth and within budget (mobile %s)', mobile => {
   const root = new THREE.Group(), top = new THREE.Group()
   top.add(root)
-  const palette = materials(mobile), batch = new FaunaBatch()
+  // The batch merges separate glossy eyes into the coat beyond near range.
+  // Inspect the indexed body before that merge, then check the actual draws.
+  const mantle: Levels = []
+  class SampleSwimmer extends FaunaBatch {
+    override add(...args: Parameters<FaunaBatch['add']>) {
+      if (!args[1]) mantle.push(...args[2])
+      super.add(...args)
+    }
+  }
+  const palette = materials(mobile), batch = new SampleSwimmer()
   dolphinSkin({ mobile, palette, batch, random: randomStream(1) }, dolphinJoints(root))
   batch.build(top, palette.fur, palette.polished, !mobile)
   console.info('Spinner', batch.triangles)
@@ -108,7 +117,11 @@ it.each([false, true])('keeps the dolphin skinned, smooth and within budget (mob
       }
       if (!(Math.abs(sum - 1) < 1e-6)) throw Error('Missing skin weight')
     }
-    if (mesh.material !== palette.fur) continue
+  }
+  expect(mantle).toHaveLength(3)
+  for (const g of mantle) {
+    if (!g) throw Error('Missing swimming skin')
+    const { position } = g.attributes
     const index = g.index!.array, edges = new Set<number>()
     for (let i = 0; i < index.length; i++) {
       const a = index[i], b = index[i%3 === 2 ? i-2 : i+1]
