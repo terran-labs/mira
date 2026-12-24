@@ -26,6 +26,7 @@ function examine<Model>(name: string, maxBones: number, make: (ctx: Coat, root: 
       const meshes = top.children.filter((m): m is T.SkinnedMesh => m instanceof T.SkinnedMesh && m.name.startsWith(name))
       const bones = meshes[0].skeleton.bones
       const bound = new Set<number>()
+      let bends = false
       if (seed === seeds[0]) console.log(name, 'triangles', batch.triangles,
         'vertices by draw', meshes.map(m => m.geometry.attributes.position.count), 'bones', bones.length)
       expect(bones.length).toBeLessThanOrEqual(maxBones)
@@ -36,10 +37,13 @@ function examine<Model>(name: string, maxBones: number, make: (ctx: Coat, root: 
         const n = new T.Vector3()
         for (let i = 0; i < position.count; i++) {
           if (n.fromBufferAttribute(normal, i).lengthSq() < .98) throw Error('Missing smooth normal')
-          for (const k of slotsOf(mesh, i)) bound.add(k)
+          const slots = slotsOf(mesh, i, true)
+          if (slots.length > 1) bends = true
+          for (const k of slots) bound.add(k)
         }
       }
       expect(bound.size).toBe(bones.length)
+      expect(bends).toBe(true)
       for (const [tier, limit] of [6000, 1600, 400].entries()) {
         expect(batch.triangles[tier]).toBeGreaterThan(0)
         expect(batch.triangles[tier]).toBeLessThanOrEqual(limit)
