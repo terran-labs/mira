@@ -1,10 +1,11 @@
 import * as THREE from 'three/webgpu'
 import type { HeightSampler } from './sampler'
+import { marsStrataStep } from './marsRegolith'
 import { hash2, smoothstep } from './noise'
 import type { OutcropArchetype, TerrainOutcropping } from './TerrainOutcroppings'
 
 // Leave room for a foreground cliff even if all other silhouettes are visible.
-export const MARS_SITE_LIMIT = 44
+export const MARS_SITE_LIMIT = 14
 export const MARS_SKIRT = -0.26
 
 // A resistant bed breaks away in ledges. Follow its cross section from the
@@ -43,9 +44,7 @@ function jointPlan(site: TerrainOutcropping, seed: number) {
   const flank = collapse + 1.36 + rand(22) * 2.2
   const spread = 4 + 9 * rand(23), second = rand(24) * 0.95
   const head = 0.23 + 0.19 * rand(25)
-  const lean = (rand(26) - 0.5) * 0.22
-  const dip = (rand(27) - 0.5) * 0.18
-  const cap = site.archetype === 1 ? 1.25 + 0.24 * rand(28) : 0.72 + 0.36 * rand(28)
+  const cap = site.archetype === 1 ? 0.67 + 0.09 * rand(28) : 0.55 + 0.08 * rand(28)
   const tilt = (rand(29) - 0.5) * 0.14
   const band = 0.65 + 0.65 * rand(30)
   const retreat = 0.24 + 0.25 * rand(31)
@@ -59,10 +58,10 @@ function jointPlan(site: TerrainOutcropping, seed: number) {
     }
     const bay = Math.max(Math.exp(spread * (Math.cos(angle - collapse) - 1)),
       second * Math.exp(11 * (Math.cos(angle - flank) - 1)))
-    const toe = 1 / support + 0.17 * bay
+    const toe = Math.min(1.14, 0.19 + 0.77 / support + 0.13 * bay)
     return { u, v, bay, toe, support }
   }
-  return { phase, collapse, flank, head, lean, dip, cap, tilt, band, retreat, section }
+  return { phase, collapse, flank, head, cap, tilt, band, retreat, section }
 }
 
 export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: OutcropArchetype): THREE.BufferGeometry {
@@ -70,9 +69,9 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
   const plan = jointPlan(site, seed)
   const yardang = site.archetype === 2
   const vertices: number[] = [], cavity: number[] = [], indices: number[] = []
-  function point(x: number, y: number, z: number, light: number, oxide: number) {
+  function point(x: number, y: number, z: number, light: number, wall: number) {
     vertices.push(x, y, z)
-    cavity.push(light, oxide)
+    cavity.push(light, wall)
   }
   // One welded surface per stone. The two fans close the last courses.
   function close(first: number, n: number) {
@@ -87,63 +86,79 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
     }
   }
 
-  // The same planes and fractures survive at each detail level. The collapsed
-  // face loses upper courses and sheds the material into a broader apron.
-  const n = [32, 28, 20, 12][lod]
-  const sides = Array.from({ length: n }, (_, i) => {
-    const angle = tau * i / n + plan.phase
-    return { angle, ...plan.section(angle) }
-  })
-  for (const row of courses[lod]) {
-    const [h, radius, light] = beds[row]
-    const level = Math.max(0, Math.min(h, 1))
-    const bed = level + plan.tilt * Math.sin(Math.PI * level) + 0.025 * Math.sin(2 * Math.PI * level)
-    const crown = smoothstep(0.66, 0.95, level)
-    for (const { angle, u, v, bay, toe, support } of sides) {
-      const joint = angle + plan.phase
-      const rib = Math.sin(8 * joint + h) + 0.54 * Math.cos(13 * angle - 1.6 * h)
-      const wash = 0.028 * Math.sin(5 * joint + 17 * h) + 0.024 * rib
-      const lost = bay * smoothstep(0.12, 0.56, level)
-      const keep = (1 - lost) * (0.66 + 0.32 * Math.sin(joint * 3 + h * 9 * plan.band))
-      // Join the adjacent beds where the face has spalled. Leave a broken
-      // overhang on the surviving cap, never an unbroken lip around the wall.
-      const ramp = 1 - level * 0.54
-      const ledge = row >= 23 ? radius : ramp + (radius - ramp) * keep
-      const heel = (toe - 1 / support) * (1 - smoothstep(0.03, 0.28, h))
-      const width = 1 + (plan.cap - 1) * smoothstep(0.13, 0.82, level) - plan.retreat * lost
-      const r = ledge * (width / support + heel + wash)
-      const relief = (0.027 * Math.sin(4 * angle + 3 * h) + 0.012 * rib) * Math.min(1, radius * 2)
-      let x = u * r + plan.lean * level, z = v * r
-      let y = h < 0 ? h : bed + (h - level) + relief - 0.18 * lost * crown * Math.min(1, radius * 2)
-      if (yardang) {
-        // Local X follows the wind. Retreat the crest toward the blunt nose,
-        // taper the tail and cut both shoulders down to a thin dorsal keel.
-        x = u * r - plan.head * level
-        z *= (1 - 0.58 * u * r) * (1 - 0.53 * level)
-        y *= Math.max(0.18, 1 - 0.49 * (x + plan.head) - 0.44 * Math.abs(z))
-      } else {
-        y += plan.dip * x * level
-      }
-      point(x, h < 0 ? MARS_SKIRT : y, z, 0.92 + (light - 0.92) * keep, 0.5 + rib * 0.22)
-    }
-  }
-  point(0, MARS_SKIRT - 0.03, 0, 0.6, 0)
-  point(yardang ? -plan.head : plan.lean, 1.023 + (yardang ? 0 : plan.lean * plan.dip), 0, 1, 0.5)
-  close(0, n)
-
-  // Scatter debris down the two chutes. Sample each foot in world space so
-  // the fragments sit in the actual ground, including on the downhill side.
   const cos = Math.cos(site.yaw), sin = Math.sin(site.yaw)
   const ground = (x: number, z: number) => (sampler.heightAt(
     site.x + x * site.sx * cos + z * site.sz * sin,
     site.z + z * site.sz * cos - x * site.sx * sin,
   ) - site.y) / site.sy
+  const floor = (site.skirtBottomY - site.y) / site.sy
+  const n = [32, 28, 20, 12][lod]
+  const sides = Array.from({ length: n }, (_, i) => {
+    const angle = tau * i / n + plan.phase
+    const { u, v, bay, toe, support } = plan.section(angle)
+    const ankle = ground(u * toe, v * toe)
+    const wall = plan.cap * (0.14 + 0.86 / support) * (1 - plan.retreat * bay)
+    // At 32 degrees a metre of fall sheds 1.6 metres of rubble. Stop the
+    // slope at the first standing bed rather than burying the cliff.
+    const run = Math.hypot(u * site.sx, v * site.sz) * (toe - wall)
+    const knee = Math.max(0.26, Math.min(0.49, ankle + run * 0.625 / site.sy))
+    return { angle, u, v, bay, toe, support, ankle, knee, wall }
+  })
+  for (const row of courses[lod]) {
+    const [h, radius, light] = beds[row]
+    const level = Math.max(0, Math.min(h, 1))
+    for (const { angle, u, v, bay, toe, support, ankle, knee, wall } of sides) {
+      const joint = angle + plan.phase
+      const rib = Math.sin(8 * joint + h) + 0.54 * Math.cos(13 * angle - 1.6 * h)
+      const wash = 0.028 * Math.sin(5 * joint + 17 * h) + 0.024 * rib
+      if (yardang) {
+        // Local X follows the wind. The prow erodes back more slowly than
+        // the tail. The shoulders slope down from a narrow dorsal keel.
+        const bed = level + plan.tilt * Math.sin(Math.PI * level)
+        const r = radius * ((1 - 0.26 * level * bay) / support + wash)
+        const x = u * r - plan.head * level
+        const z = v * r * (1 - 0.58 * u * r) * (1 - 0.53 * level)
+        const relief = (0.035 * Math.sin(4 * angle + 3 * h) + 0.018 * rib) * Math.min(1, radius * 2)
+        const height = (bed + relief) * Math.max(0.18, 1 - 0.49 * (x + plan.head) - 0.44 * Math.abs(z))
+        point(x, row ? height + ankle * (1 - level) : floor, z, light, smoothstep(0, 0.21, h))
+        continue
+      }
+      // Fit the whole apron to the ground, then follow the exposed course
+      // vertically. The cap stays at the neighbouring scarp's elevation.
+      if (row <= 6) {
+        const t = level / beds[6][0]
+        const r = toe + (wall - toe) * t + wash * Math.sin(Math.PI * t)
+        const y = ankle + (knee - ankle) * t
+        point(u * r, row ? y : floor, v * r, 0.95 + wash, smoothstep(0.68, 1, t))
+        continue
+      }
+      const t = (level - beds[6][0]) / (1 - beds[6][0])
+      const spall = 0.5 + 0.5 * Math.sin(3 * joint + t * 12 * plan.band)
+      const rim = smoothstep(0.82, 0.93, h) * (1 - 0.8 * bay)
+      const y = knee + (1 - knee) * t + 0.011 * rib * radius - bay * rim * 0.068
+      // The mesh follows the long beds at their world height. The shader
+      // resolves the finer lateral warp and the partings within each bed.
+      const ledge = marsStrataStep((site.y + y * site.sy) * 0.48)
+      const cut = (ledge - 0.5) * (0.04 + 0.055 * spall)
+      const eroded = wall * (1 - 0.055 * t - 0.14 * bay * t) + wash + cut
+      const overhang = rim * (0.034 + 0.057 * spall)
+      const capRadius = row < 22 ? 1 : radius / beds[21][1]
+      const r = (eroded + overhang) * capRadius
+      point(u * r, y, v * r, 0.85 + 0.15 * ledge, 1)
+    }
+  }
+  point(0, floor - 0.03, 0, 0.6, 0)
+  point(yardang ? -plan.head : 0, 1.006, 0, 1, 1)
+  close(0, n)
+
+  // Scatter debris down the two chutes. Sample each foot in world space so
+  // the fragments sit in the actual ground, including on the downhill side.
   for (let i = 0; i < [16, 10, 5, 0][lod]; i++) {
     const rand = (j: number) => hash2(i, j, seed) / 0x100000000
     const big = i < 6
     const a = (i % 3 ? plan.collapse : plan.flank) + (rand(1) - 0.5) * 1.48
     const { u, v, toe } = plan.section(a)
-    const d = Math.min(1.23, toe + rand(2) * (big ? 0.16 : 0.33))
+    const d = Math.min(1.14, toe + rand(2) * (big ? 0.16 : 0.33))
     const x = u * d, z = v * d * (yardang ? 1 - 0.44 * u : 1)
     const span = (big ? 0.078 + 0.085 * rand(3) : 0.028 + 0.042 * rand(3)) * Math.sqrt(site.sx * site.sz)
     const yaw = a + rand(4) - 0.5, c = Math.cos(yaw), s = Math.sin(yaw)
@@ -160,11 +175,11 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
         const w = 0.62 * Math.cos(angle) * r, l = Math.sin(angle) * r
         const px = x + (c * w - s * l) / site.sx, pz = z + (s * w + c * l) / site.sz
         const y = base + height * (t + 0.13 * Math.sin(2 * angle + i) - 0.33 * w / span)
-        point(px, k ? y : Math.min(ground(px, pz), base) - height, pz, 0.65 + 0.35 * t, rand(8))
+        point(px, k ? y : Math.min(ground(px, pz), base) - height, pz, 0.65 + 0.35 * t, 1)
       }
     }
     point(x, base - height * 1.2, z, 0.6, 0)
-    point(x, base + height * 1.09, z, 1, rand(8))
+    point(x, base + height * 1.09, z, 1, 1)
     close(first, count)
   }
   const g = new THREE.BufferGeometry()

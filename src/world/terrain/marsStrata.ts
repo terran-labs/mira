@@ -1,0 +1,107 @@
+import { If, color, float, max, min, mix, sin, smoothstep } from 'three/tsl'
+import type { GroundNode } from './material'
+import { MARS_COLORS } from './marsRegolith'
+
+interface BedInputs {
+  p: GroundNode
+  pN: GroundNode
+  big: GroundNode
+  mid: GroundNode
+  fine: GroundNode
+  ms: GroundNode
+  worldFoot: GroundNode
+  resolved: (frequency: number) => GroundNode
+}
+
+// Match the ground shader's constant and varying widths.
+function hermite(x: GroundNode, lo: number, scale: GroundNode): GroundNode {
+  if (typeof scale === 'number') return smoothstep(lo, lo + 1 / scale, x)
+  return smoothstep(0, 1, x.sub(lo).mul(scale))
+}
+
+function invHermite(x: GroundNode, lo: number, scale: GroundNode): GroundNode {
+  return float(1).sub(hermite(x, lo, scale))
+}
+
+export function marsBasalt(p: GroundNode, big: GroundNode, mid: GroundNode, wallMask: GroundNode, curRock: GroundNode) {
+  const basaltBand = hermite(sin(p.y.mul(0.20).add(big.mul(4.2)).add(mid.mul(1.35))), -0.12, 1 / 0.62)
+  const basaltOutcrop = wallMask.mul(basaltBand.mul(0.68).add(curRock.mul(0.48)).add(0.20)).clamp(0, 1)
+  return basaltOutcrop
+}
+
+/** The height is always the terrain's world Y, including on detached outliers. */
+export function marsWallColour(out: GroundNode, wall: GroundNode, camDist: GroundNode,
+  { p, pN, big, mid, fine, ms, worldFoot, resolved }: BedInputs) {
+  If(wall.greaterThan(0.01), () => {
+    const bedCoordM = p.y.mul(0.48).add(big.mul(3.6)).add(mid.mul(1.15)).toVar()
+    const unevenBed = bedCoordM.add(sin(bedCoordM.mul(1.7).add(0.5)).mul(0.28)).toVar()
+    const bedFrac = unevenBed.fract().toVar()
+    const bedEdge = min(bedFrac, float(1).sub(bedFrac)).toVar()
+    // Uneven alternating bands of deep oxidized hematite ironstone, warm ochre mudstone, and dusty shelves.
+    const hemBand = hermite(sin(unevenBed.mul(2.15).add(0.6)), 0.10, 1 / 0.58)
+    const dustLedge = hermite(sin(unevenBed.mul(1.18).add(2.1)), 0.18, 1 / 0.52)
+    const stratCol = mix(out, color(MARS_COLORS.hematiteBed), hemBand.mul(0.52)).toVar()
+    stratCol.assign(mix(stratCol, color(MARS_COLORS.dustMantle), dustLedge.mul(0.38)))
+    // Smoothly anti-aliased pale sandstone / evaporite beds (never 1-pixel stippled lines).
+    const shelfRes = resolved(0.45).mul(invHermite(camDist, 90, 1 / 170)).toVar()
+    If(shelfRes.greaterThan(0.002), () => {
+      const shelfWidth = max(float(0.10), worldFoot.mul(0.35)).toVar()
+      const paleBand = hermite(sin(unevenBed.mul(3.14159).add(0.9)), 0.55, 1 / 0.38).mul(invHermite(bedEdge, 0.04, float(1).div(shelfWidth)))
+      const shelfMask = paleBand.mul(shelfRes).mul(hermite(mid, -0.15, 1 / 0.6))
+      stratCol.assign(mix(stratCol, color(MARS_COLORS.sulfateVein), shelfMask.mul(0.42)))
+    })
+    // Crisp undercut bed-parting shadow beneath resistant ledges, smoothly widened by worldFoot.
+    const partRes = resolved(0.48).mul(invHermite(camDist, 75, 1 / 165)).toVar()
+    If(partRes.greaterThan(0.002), () => {
+      const partW = max(float(0.07), worldFoot.mul(0.30)).toVar()
+      const parting = float(1).sub(smoothstep(float(0.015), float(0.015).add(partW), bedEdge)).mul(partRes)
+      stratCol.mulAssign(float(1).sub(parting.mul(0.36)))
+    })
+    // Fractured dark charcoal-basalt caprock & discontinuous blocky joint cleavage on hard beds only.
+    const darkBasalt = mix(color(MARS_COLORS.charcoalBasalt), color(MARS_COLORS.basaltSand), fine.mul(0.3).add(0.45).clamp(0, 1))
+    stratCol.assign(mix(stratCol, darkBasalt, ms.w.mul(0.68)))
+    const jointRes = resolved(0.85).mul(invHermite(camDist, 45, 1 / 85)).toVar()
+    const hardBed = hermite(sin(unevenBed.mul(2.15).add(0.6)), 0.15, 1 / 0.45)
+    If(jointRes.greaterThan(0.002).and(ms.w.greaterThan(0.12)), () => {
+      const warpJ = mid.mul(0.75).add(fine.mul(0.45)).toVar()
+      const jW = max(float(0.11), worldFoot.mul(0.9)).toVar()
+      const u1 = sin(pN.x.mul(0.95).add(pN.z.mul(0.56)).add(warpJ.mul(2.4)).add(unevenBed.floor().mul(1.7))).abs()
+      const u2 = sin(pN.x.mul(-0.48).add(pN.z.mul(0.88)).sub(warpJ.mul(2.1)).add(unevenBed.floor().mul(2.3))).abs()
+      const j1 = float(1).sub(smoothstep(float(0.02), float(0.02).add(jW), u1))
+      const j2 = float(1).sub(smoothstep(float(0.02), float(0.02).add(jW), u2))
+      const jointMask = max(j1, j2.mul(0.65)).mul(jointRes).mul(ms.w).mul(hardBed)
+      stratCol.mulAssign(float(1).sub(jointMask.mul(0.24)))
+    })
+    out.assign(mix(out, stratCol, wall.clamp(0, 1)))
+  })
+}
+
+export function marsWallRelief(height: GroundNode, cliff: GroundNode, dist: GroundNode,
+  { p, pN, big, mid, fine, ms, worldFoot, resolved }: BedInputs) {
+  const wallN = max(cliff, ms.w).toVar()
+  If(wallN.greaterThan(0.02).and(dist.lessThan(180)), () => {
+    const stepRes = resolved(0.48).mul(invHermite(dist, 65, 1 / 115)).toVar()
+    If(stepRes.greaterThan(0.002), () => {
+      const bedCoordN = p.y.mul(0.48).add(big.mul(3.6)).add(mid.mul(1.15))
+      const unevenN = bedCoordN.add(sin(bedCoordN.mul(1.7).add(0.5)).mul(0.28))
+      const bx = unevenN.fract().mul(2).sub(1)
+      const bx2 = bx.mul(bx)
+      const ledgeNose = float(1).sub(bx2.mul(bx2))
+      height.addAssign(ledgeNose.sub(0.5).mul(0.24).mul(stepRes).mul(wallN))
+    })
+    const jointResN = resolved(0.85).mul(invHermite(dist, 45, 1 / 85)).toVar()
+    If(jointResN.greaterThan(0.002).and(ms.w.greaterThan(0.12)), () => {
+      const bedCoordNJ = p.y.mul(0.48).add(big.mul(3.6)).add(mid.mul(1.15))
+      const unevenNJ = bedCoordNJ.add(sin(bedCoordNJ.mul(1.7).add(0.5)).mul(0.28)).toVar()
+      const hardBedN = hermite(sin(unevenNJ.mul(2.15).add(0.6)), 0.15, 1 / 0.45)
+      const warpJN = mid.mul(0.75).add(fine.mul(0.45)).toVar()
+      const jWN = max(float(0.11), worldFoot.mul(0.9)).toVar()
+      const u1 = sin(pN.x.mul(0.95).add(pN.z.mul(0.56)).add(warpJN.mul(2.4)).add(unevenNJ.floor().mul(1.7))).abs()
+      const u2 = sin(pN.x.mul(-0.48).add(pN.z.mul(0.88)).sub(warpJN.mul(2.1)).add(unevenNJ.floor().mul(2.3))).abs()
+      const j1 = float(1).sub(smoothstep(float(0.02), float(0.02).add(jWN), u1))
+      const j2 = float(1).sub(smoothstep(float(0.02), float(0.02).add(jWN), u2))
+      const seamGroove = max(j1, j2.mul(0.65)).mul(jointResN).mul(ms.w).mul(hardBedN)
+      height.subAssign(seamGroove.mul(0.11))
+    })
+  })
+}

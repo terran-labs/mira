@@ -1,17 +1,18 @@
 import * as THREE from 'three/webgpu'
 import {
-  attribute, color, float, mix, normalView, normalWorldGeometry, positionView,
-  positionWorld, smoothstep, vec3,
+  Fn, attribute, color, float, max, mix, mx_noise_float, sin, normalView, normalWorldGeometry, positionView,
+  positionWorld, smoothstep, vec3, vec4,
 } from 'three/tsl'
-import { wrapDelta } from '../../../shared/wrap'
+import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
-import { fastFractalNoise3, fastNoise3 } from '../../core/shaderF16'
 import { applyCurve } from '../curve'
 import { outdoorMinimum } from './alpineCliffs/surface'
 import { nearCavern } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
 import { MARS_SITE_LIMIT, MARS_SKIRT, marsBeds } from './marsBeds'
-import { LOOK_MARS, MARS_COLORS, MARS_WIND } from './marsRegolith'
+import { LOOK_MARS, MARS_WIND } from './marsRegolith'
+import { marsBasalt, marsWallColour, marsWallRelief } from './marsStrata'
+import { paletteFor } from './palettes'
 import { hash2, subSeed } from './noise'
 import { distanceToPolylineCapped } from './raster'
 import { ROAD_SHOULDER } from './roadConstants'
@@ -33,32 +34,27 @@ function plant(data: TerrainData, sampler: HeightSampler) {
   const seed = subSeed(data.seed, 895)
   const normal = { x: 0, y: 1, z: 0 }
   const wind = -Math.atan2(MARS_WIND[1], MARS_WIND[0])
-  for (let i = 0; i < 5000 && sites.length < MARS_SITE_LIMIT; i++) {
-    const unit = (j: number) => hash2(i, j, seed) / 0x100000000
-    const x = (unit(1) - 0.5) * data.size, z = (unit(2) - 0.5) * data.size
+
+  function seat(x: number, z: number, sx: number, sz: number, top: number, yaw: number, kind: 0 | 1 | 2) {
+    x = wrapCoord(x, data.size)
+    z = wrapCoord(z, data.size)
     const centre = sampler.heightAndNormalAt(x, z, normal)
-    if (centre < 4 || normal.y < 0.94) continue
-    // Vary the cap and the amount of bed left standing. The same rock on
-    // more exposed flats erodes down to a narrow tail parallel to the dunes' wind.
-    const kind = Math.floor(unit(8) * 3)
+    const sy = top - centre
     const yardang = kind === 2
-    const sx = [14, 22, 26][kind] + [9, 13, 15][kind] * unit(3)
-    const sz = sx * ([0.8, 0.56, 0.16][kind] + unit(4) * [0.24, 0.26, 0.13][kind])
-    const sy = [32, 19, 11][kind] + [23, 14, 8][kind] * unit(5)
-    const yaw = yardang ? wind : unit(7) * 2 * Math.PI
-    const radius = 1.46 * Math.max(sx, sz)
+    if (centre < 4 || normal.y < 0.94 || sy < (yardang ? 3 : 12) || sy > sx * 1.5) return
+    const radius = 1.34 * Math.max(sx, sz)
     const near = (p: { x: number; z: number }, margin: number) =>
       Math.hypot(wrapDelta(x, p.x, data.size), wrapDelta(z, p.z, data.size)) < radius + margin
     if (occupied.overlaps(x, z, radius, 10) || data.layout.spawns.some(p => near(p, 65))
-        || sites.some(p => near(p, p.radius + 32)) || data.caves?.some(p => near(p, p.clearRadius + 10))
-        || nearCavern(data, x, z, radius + 12)) continue
+        || sites.some(p => near(p, p.radius + (yardang ? 6 : 9))) || data.caves?.some(p => near(p, p.clearRadius + 10))
+        || nearCavern(data, x, z, radius + 12)) return
     if ((data.lava.lake && near(data.lava.lake, data.lava.lake.radius + 6))
         || data.lava.pools.some(p => near(p, p.radius + 6))
         || data.lava.rivers.some(r => distanceToPolylineCapped(r.points, false, x, z, radius + r.width + 6) < radius + r.width + 6)
         || data.roads.some(r => {
           const limit = radius + Math.max(ROAD_SHOULDER, r.width / 2) + 6
           return distanceToPolylineCapped(r.points, r.closed, x, z, limit) < limit
-        })) continue
+        })) return
 
     // Survey the ground under both the standing wall and its apron. Reject
     // a bad seat instead of cutting a terrace or moving a road.
@@ -66,18 +62,77 @@ function plant(data: TerrainData, sampler: HeightSampler) {
     let footMinY = centre, footMaxY = centre
     for (let j = 0; j < 24; j++) {
       const a = j * Math.PI / 12
-      for (const r of [0.65, 1.03, 1.39]) {
+      for (const r of [0.65, 1.03, 1.25]) {
         const u = sx * r * Math.cos(a), v = sz * r * Math.sin(a)
         const h = sampler.heightAt(x + u * c + v * s, z + v * c - u * s)
         footMinY = Math.min(footMinY, h)
         footMaxY = Math.max(footMaxY, h)
       }
     }
-    if (footMinY < 2 || footMaxY - footMinY > sy * 0.36) continue
-    const y = Math.min(centre, footMinY + 0.025 * sy)
-    sites.push({ x, y, z, sx, sy, sz, radius, yaw, pitch: 0, roll: 0,
-      archetype: yardang ? 2 : kind === 1 ? 1 : 0, solid: true, footMinY, footMaxY,
-      skirtBottomY: y + MARS_SKIRT * sy, topY: y + sy * (yardang ? 1.42 : 1.22) })
+    if (footMinY < 2 || footMaxY - footMinY > sy * (yardang ? 0.85 : 0.58)) return
+    sites.push({ x, y: centre, z, sx, sy, sz, radius, yaw, pitch: 0, roll: 0,
+      archetype: kind, solid: true, footMinY, footMaxY,
+      skirtBottomY: footMinY + MARS_SKIRT * sy, topY: top + sy * (yardang ? 0.42 : 0.08) })
+  }
+
+  // Trace downhill from steep ground. A change in gradient above the
+  // break gives the surviving rim. Its elevation sets the whole group's cap.
+  const { size } = data
+  const goal = 2 + hash2(64, 11, seed) % 2
+  let groups = 0
+  for (let i = 0; i < 6800 && groups < goal && sites.length <= 6; i++) {
+    const unit = (j: number) => hash2(i, j, seed) / 0x100000000
+    const x = (unit(1) - 0.5) * size, z = (unit(2) - 0.5) * size
+    const edge = sampler.heightAndNormalAt(x, z, normal)
+    if (normal.y > 0.95 || edge < 12) continue
+    const d = Math.hypot(normal.x, normal.z)
+    const dx = normal.x / d, dz = normal.z / d
+    const along = (r: number) => sampler.heightAt(x + r * dx, z + r * dz)
+    let cap = edge
+    for (let r = 5; r <= 50; r += 5) {
+      const up = along(-r)
+      if (up < cap + 0.7) break
+      cap = up
+    }
+    if (cap - along(20) < 10) continue
+    const fall = cap - along(86)
+    if (fall < 15 || fall > 54) continue
+    const width = Math.min(45, Math.max(27, 0.87 * fall + 7 + 6 * unit(3)))
+    const first = sites.length
+    const yaw = Math.atan2(dx, dz)
+    // Preserve a clear corridor between remnants. The long axis follows
+    // the old cliff, with the more distant remnants losing more rock.
+    for (let j = 0; j < 5 && sites.length < first + 3 && sites.length < 8; j++) {
+      const side = j === 0 ? 0 : (j % 2 ? -1 : 1) * (j < 3 ? 2.7 : 1.23)
+      const advance = j === 0 ? 2.15 : j < 3 ? 3.17 : 4.49
+      const sx = width * (j === 0 ? 1 : j < 3 ? 0.87 : 0.74)
+      const u = (advance + 0.32 * unit(j + 5)) * width, v = side * width
+      seat(x + dx * u + dz * v, z + dz * u - dx * v, sx, sx * (0.75 + unit(j + 15) * 0.23),
+        cap, yaw + (unit(j + 10) - 0.5) * 0.6, j === 0 ? 1 : 0)
+      if (j === 0 && first === sites.length) break
+    }
+    if (sites.length < first + 2) sites.length = first
+    else groups++
+  }
+
+  // One fleet on an open flat. Stagger the prows independently of spacing.
+  // Reject the entire run when a road or rolling ground leaves too few fins.
+  const start = sites.length
+  const [wx, wz] = MARS_WIND
+  for (let i = 0; i < 520; i++) {
+    const unit = (j: number) => hash2(i, 100 + j, seed) / 0x100000000
+    const x = (unit(0) - 0.5) * size, z = (unit(1) - 0.5) * size
+    if (sampler.heightAndNormalAt(x, z, normal) < 4 || normal.y < 0.993) continue
+    const count = Math.min(MARS_SITE_LIMIT - start, 6 + Math.floor(unit(2) * 4))
+    for (let j = 0; j < 11 && sites.length < start + count; j++) {
+      const across = (j - 5) * 19
+      const alongWind = (j % 2 ? -1 : 1) * (16 + 11 * unit(3 + j))
+      const px = x + alongWind * wx - across * wz, pz = z + alongWind * wz + across * wx
+      const length = 8 + 5 * unit(20 + j)
+      seat(px, pz, length, 2.4 + 1.9 * unit(40 + j), sampler.heightAt(px, pz) + 3 + 5 * unit(60 + j), wind, 2)
+    }
+    if (sites.length >= start + 5 && sites.length >= 8) break
+    sites.length = start
   }
   return sites
 }
@@ -88,24 +143,37 @@ function createMaterial(mobile: boolean) {
   if (mobile) material.userData.leanFog = 'fx'
   useAdaptiveRoughEnvironment(material, 0.86)
   const bed = attribute('marsBed', 'vec2')
-  const p = shadeAt(positionWorld)
-  const grain = fastFractalNoise3(p.mul(2.1), mobile ? 1 : 3, 2.13, 0.56).toVar()
-  const wash = fastNoise3(p.mul(vec3(0.41, 0.07, 0.41))).toVar()
-  // Long beds run through ribs and reappear on the opposite face. A thin
-  // pale mineral seam weathers out between the iron beds and the harder cap.
-  const h = p.y.add(wash.mul(0.17)).add(grain.mul(0.056))
-  const strata = fastNoise3(vec3(p.x.mul(0.08), h.mul(0.87), p.z.mul(0.08))).toVar()
-  const oxide = smoothstep(-0.54, 0.63, strata.add(wash.mul(0.43)).add(bed.y.mul(0.3)))
-  const rock = mix(color(0x452d28), color(0xa45a39), oxide)
-  const seam = smoothstep(0.53, 0.76, strata).mul(0.37)
-  const banded = mix(rock, color(MARS_COLORS.sulfateVein), seam)
-  const wind = normalWorldGeometry.x.mul(MARS_WIND[0]).add(normalWorldGeometry.z.mul(MARS_WIND[1]))
-  const dust = smoothstep(0.38, 0.95, normalWorldGeometry.y.add(wind.mul(0.25)).add(wash.mul(0.31)))
-  const stone = mix(banded, color(MARS_COLORS.dustMantle), dust.mul(0.68))
-    .mul(bed.x).mul(grain.mul(0.55).add(1))
+  const pal = paletteFor(LOOK_MARS)
+  const p = positionWorld, pN = shadeAt(p).toVar()
+  const big = mx_noise_float(pN.mul(0.012)).toVarying()
+  const huge = mx_noise_float(pN.mul(0.0025)).toVarying()
+  const mid = mx_noise_float(pN.mul(0.09)).toVar()
+  const dist = positionView.length().toVar()
+  const fine = mx_noise_float(pN.mul(0.7)).mul(float(1).sub(smoothstep(140, 220, dist))).toVar()
+  const steepness = float(1).sub(normalWorldGeometry.y)
+  const cliff = smoothstep(0.12, 0.42, steepness).mul(bed.y).toVar()
+  const basalt = marsBasalt(p, big, mid, cliff, cliff)
+  const ms = vec4(0, 0, 0, basalt).toVar()
+  const worldFoot = max(p.dFdx().length(), p.dFdy().length()).toVar()
+  const resolved = (frequency: number) => float(1).sub(smoothstep(0.25, 0.75, worldFoot.mul(frequency)))
+  const inputs = { p, pN, big, mid, fine, ms, worldFoot, resolved }
+  const stone = Fn(() => {
+    const soil = mix(color(pal.groundDark), color(pal.groundLight),
+      smoothstep(-1.1, 1.1, huge.mul(0.9).add(big.mul(0.45)).add(mid.mul(0.25))))
+    const strata = sin(p.y.mul(0.3).add(big.mul(7)).add(mid.mul(2.5))).mul(0.5).add(0.5)
+    const rock = mix(color(pal.rockDark), color(pal.rockLight), strata.mul(0.22).add(mid.mul(0.45)).add(0.35))
+    const out = mix(soil, rock, cliff).toVar()
+    marsWallColour(out, cliff, dist, inputs)
+    // Retain the ground palette. Only the recesses beneath projecting beds darken.
+    return out.mul(bed.x)
+  })()
   material.colorNode = skipInNormalsPrePass(stone, vec3(0.5))
   material.emissiveNode = skipInNormalsPrePass(outdoorMinimum(normalView).floor, vec3(0))
-  const relief = grain.mul(0.029).add(strata.mul(0.053)).mul(float(1).sub(smoothstep(45, 148, positionView.length())))
+  const relief = Fn(() => {
+    const height = fine.mul(0.035).toVar()
+    marsWallRelief(height, cliff, dist, inputs)
+    return height
+  })()
   const dx = positionView.dFdx(), dy = positionView.dFdy()
   const a = dy.cross(normalView), b = normalView.cross(dx)
   const det = dx.dot(a)

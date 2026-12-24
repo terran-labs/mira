@@ -3,6 +3,7 @@ import type { BotTerrain } from '../../src/bots/BotBrain'
 import { SolidAvoidBuffer, solidAvoidMargin } from '../../src/bots/mind/obstacleSteer'
 import { beforeAll, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { wrapDelta } from '../../shared/wrap'
 import { params } from '../../shared/params'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { qualityProfile } from '../../src/core/quality'
@@ -108,11 +109,15 @@ it('adds no ground to a save and lets a rover touch the visible wall at the phon
           if (Math.hypot(t.x - x, t.z - z) < 0.001) colliders.push(c)
         })
         expect(colliders).toHaveLength(1)
-        // Mind uses this same sweep for roaming bots and Daydream. From
-        // outside the clearance disc the approach must hit and a turn must clear.
+        // Mind uses this sweep for roaming bots and Daydream. The approach
+        // must see the wall, with a traversable gap between inflated discs.
         steer.collect(terrain, x, z - site.radius - 6, 12, solidAvoidMargin('buggy'))
         expect(Number.isFinite(steer.firstHit(0, 1, 12))).toBe(true)
-        expect(steer.firstHit(1, 0, 12)).toBe(Infinity)
+        for (const other of sites) {
+          if (site === other) continue
+          const distance = Math.hypot(wrapDelta(x, other.x, data.size), wrapDelta(z, other.z, data.size))
+          expect(distance - site.radius - other.radius).toBeGreaterThan(2 * solidAvoidMargin('buggy'))
+        }
 
         expect(near.visibleSites).toBeGreaterThan(0)
         const count = colliders[0].vertices()!.length / 3
