@@ -89,7 +89,10 @@ describe('Glacial residents (#1012)', () => {
     for (const target of everyone.all) {
       const pace = ownPace(target)
       const herd = target.plan.groups[target.group]
-      const stepAside = ASIDE_WALK + ASIDE_WALK_PER_SCALE * target.member.spec.scale
+      // A step aside is its few paces, plus the room it needs to turn round at the far end (it
+      // walks an arc, it does not spin), plus the half metre its target is rounded and routed by.
+      const { spec } = target.member
+      const stepAside = ASIDE_WALK + ASIDE_WALK_PER_SCALE * spec.scale + 2 * spec.species.turnRadius * spec.scale + .5
       // Eight charges spread over the round catch it standing, walking, arriving and setting off.
       for (let k = 0; k < 8; k++) {
         // A fresh set each time: no trip or cool-down carries over from the last charge.
@@ -126,7 +129,7 @@ describe('Glacial residents (#1012)', () => {
           px = pose.x; pz = pose.z; py = y
           // Never further from where it would have been than a step aside takes it.
           creaturePose(one.plan, one.group, one.index, shown, one.ground, alone)
-          expect(apart(alone.x, alone.z, pose.x, pose.z), `${one.kind} ${one.group}/${one.index}, charge ${k}: strayed`).toBeLessThanOrEqual(stepAside + 1)
+          expect(apart(alone.x, alone.z, pose.x, pose.z), `${one.kind} ${one.group}/${one.index}, charge ${k}: strayed`).toBeLessThanOrEqual(stepAside)
           // Never onto a road, the pad or anything built, which its round keeps clear of.
           if (one.trip) expect(survey.free(pose.x, pose.z, 0), `${one.kind} ${one.group}/${one.index}, charge ${k}: stepped onto a road or a building`).toBe(true)
 

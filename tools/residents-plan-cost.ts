@@ -11,7 +11,10 @@
 import { cpus, loadavg } from 'node:os'
 import { canonicalSeed } from '../shared/publicWorldIdentity'
 import { planResidents } from '../src/world/creatures/glacialFauna/residents'
-import { drivableReach, surveyResidents } from '../src/world/creatures/glacialFauna/habitat'
+import { bearHomes, drivableReach, surveyResidents, yetiHome } from '../src/world/creatures/glacialFauna/habitat'
+import { bearGroup, BEAR_FAMILIES } from '../src/world/creatures/glacialFauna/bearFamily'
+import { yetiGroup } from '../src/world/creatures/glacialFauna/yetiSpecies'
+import { planCreatures } from '../src/world/creatures/plan'
 import { settingsForRecipe } from '../src/world/planetMap'
 import { planetById } from '../src/world/planetRecipes'
 import { generateTerrain } from '../src/world/terrain/generate'
@@ -34,6 +37,27 @@ for (let i = 0; i < runs; i++) {
   survey.push(time(() => surveyResidents(data, sampler)))
   whole.push(time(() => { plans = planResidents(data, sampler) }))
 }
+
+// Where the time goes: finding each home (scoring sites, then planning the best until one holds)
+// against planning one round at a home already chosen, and how often the ground is sampled.
+const part = (label: string, fn: () => unknown) => {
+  const heightAt = sampler.heightAt.bind(sampler)
+  let samples = 0
+  sampler.heightAt = (x: number, z: number) => { samples++; return heightAt(x, z) }
+  const times: number[] = []
+  for (let i = 0; i < runs; i++) times.push(time(fn))
+  sampler.heightAt = heightAt
+  console.log(`  ${label}: median ${median(times).toFixed(1)} ms, ${Math.round(samples / runs)} ground samples`)
+}
+const found = surveyResidents(data, sampler)
+part('yeti home, search and plan', () => yetiHome(data, sampler, found, (x, z) => yetiGroup({ x, z }, 1)))
+part('bear homes, search and plan', () => bearHomes(data, sampler, found, plans.yeti, BEAR_FAMILIES.map((_, g) => (x: number, z: number) => bearGroup(g, { x, z }, 1))))
+if (plans.yeti) {
+  const home = plans.yeti
+  part('one Yeti round at the chosen home', () => planCreatures(found.worldAt(false), [home.spec]))
+  part('the same round for the leader alone', () => planCreatures(found.worldAt(false), [{ ...home.spec, members: home.spec.members.slice(0, 1) }]))
+}
+plans.bears.forEach((home, g) => { if (home) part(`one round for bear group ${g}`, () => planCreatures(found.worldAt(true), [home.spec])) })
 
 const [load] = loadavg(), cores = cpus().length
 const ms = (x: number) => `${x.toFixed(1)} ms`
