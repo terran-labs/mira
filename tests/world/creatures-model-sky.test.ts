@@ -40,7 +40,8 @@ for (const [name, make] of Object.entries({ raven, goldenEagle, peregrine, redTa
         expect(bird.perch.y).toBeLessThan(0)
         expect(meshes).toHaveLength(4)
         const bones = meshes[0].skeleton.bones
-        expect(bones.length).toBeLessThanOrEqual(16)
+        // Sixteen parts and the folded wings, one part for both sides.
+        expect(bones.length).toBeLessThanOrEqual(17)
         const bound = new Set<number>()
         for (const mesh of meshes) {
           const { position, color, normal, uv, skinIndex, skinWeight } = mesh.geometry.attributes
@@ -61,6 +62,8 @@ for (const [name, make] of Object.entries({ raven, goldenEagle, peregrine, redTa
           for (const tier of [0, 1, 2]) {
             const box = new T.Box3()
             const crown = new T.Box3(), hands = new T.Box3(), trunk = new T.Box3(), shins = new T.Box3()
+            // A shut wing is its folded form: the open sheets have shrunk into it by then.
+            const shut = pose.spread === 0 || pose.tuck === 1
             for (const mesh of meshes.slice(tier ? tier + 1 : 0, tier + 2)) {
               const pos = mesh.geometry.attributes.position
               for (let i = 0; i < pos.count; i++) {
@@ -70,7 +73,7 @@ for (const [name, make] of Object.entries({ raven, goldenEagle, peregrine, redTa
                 box.expandByPoint(v)
                 const part = bones[mesh.geometry.attributes.skinIndex.getX(i)].name
                 if (part === 'Crown and cheeks') crown.expandByPoint(v)
-                if (part === 'Primaries') hands.expandByPoint(v)
+                if (part === (shut ? 'Folded wings' : 'Primaries')) hands.expandByPoint(v)
                 if (part === 'Mantle and breast') trunk.expandByPoint(v)
                 if (part === 'Feathered hock') shins.expandByPoint(v)
               }

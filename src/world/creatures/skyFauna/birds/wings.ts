@@ -1,4 +1,4 @@
-import { color, joint, mix } from '../../worldFauna/sculpt'
+import { color, joint, mix, smooth } from '../../worldFauna/sculpt'
 import type { Coat } from '../../worldFauna/sculpt'
 import type { Group } from 'three/webgpu'
 import type { BirdPose } from './types'
@@ -26,7 +26,8 @@ export function wing(ctx: Coat, body: Group, side: number, plum: Plumage) {
     return part(ctx, pivot, name, (s, tier) => {
       const axis: [number, number, number] = [-side, 0, 0]
       const farHand = hand && tier === 2 && plum.tips.length > 0
-      const rows = tier === 2 ? (hand ? 3 : 2) : tier === 1 ? (segment ? 4 : 3) : (segment ? 6 : 4)
+      // The far level's inner sheets are one span each: that pays for the folded wing there (`foldedWings`).
+      const rows = tier === 2 ? (hand ? 3 : 1) : tier === 1 ? (segment ? 4 : 3) : (segment ? 6 : 4)
       const sections = []
       const centers: number[] = []
       for (let i = 0; i <= rows; i++) {
@@ -67,7 +68,7 @@ export function wing(ctx: Coat, body: Group, side: number, plum: Plumage) {
         }
         const at = start + p.z / span
         return plum.wing(at, chord, top).multiplyScalar(.91 + .09 * Math.cos(at * 68))
-      }, { axis, rings: tier === 2 ? 4 : tier ? 8 : hand ? 12 : 16, steps: 1, grain: 1.1 })
+      }, { axis, rings: tier === 2 ? 4 : tier ? 6 : hand ? 10 : 12, steps: 1, grain: 1.1 })
 
       if (!hand) {
         if (tier) return
@@ -86,7 +87,7 @@ export function wing(ctx: Coat, body: Group, side: number, plum: Plumage) {
             [x + depth * .28, .009, z, h * 1.03, width * .84],
             [x + depth * .47, .01, z + side * .012, h * .81, width * .51],
           ], (_, top, edge, u) => plum.vane(at, top, 1 - u).multiplyScalar(1 - .38 * Math.abs(edge)),
-          { rings: 5, steps: 1 })
+          { rings: 4, steps: 1 })
         }
         return
       }
@@ -127,14 +128,64 @@ export function wing(ctx: Coat, body: Group, side: number, plum: Plumage) {
     arm.rotation.set(-side * (p.dihedral * open + stroke * .83), -side * back, 0, 'XYZ')
     elbow.rotation.set(side * stroke * .13, side * (forward + back), 0, 'YXZ')
     wrist.rotation.set(side * (stroke * .29 - .47 * rest), -side * (forward + sweep), 0, 'YXZ')
+    // Closing, the three open sheets shrink into their own pivots, which by then lie along the
+    // flank under the folded wing (`foldedWings`): squeezed and turned they were three planks with
+    // square ends. They are whole until the wing is well on its way shut, and gone when it is.
+    const keep = 1 - .98 * smooth(fold, FOLD_SHEETS_FROM, FOLD_SHEETS_GONE)
     for (let i = 0; i < feathers.length; i++) {
       const sheet = feathers[i]
       sheet.rotation.z = fold * 1.48
-      sheet.scale.x = 1 - fold * (.62 + p.tuck * .11) - .16 * m
+      sheet.scale.x = (1 - fold * (.62 + p.tuck * .11) - .16 * m) * keep
+      sheet.scale.y = keep
       // Slide the inner primaries over one another as their roots rotate.
-      if (i === 2) sheet.scale.z = open + fold * (1.29 / reach)
-      else if (i === 1) sheet.scale.z = 1 - .30 * fold
+      sheet.scale.z = (i === 2 ? open + fold * (1.29 / reach) : i === 1 ? 1 - .30 * fold : 1) * keep
     }
+  }
+}
+
+/** How far shut a wing is (0 open, 1 folded) when its open sheets begin to shrink and when they are gone. */
+const FOLD_SHEETS_FROM = .6, FOLD_SHEETS_GONE = .97
+/** The same measure for the folded wing: where it starts to grow out of the flank and where it is whole. */
+const FOLD_FORM_FROM = .5, FOLD_FORM_WHOLE = .92
+
+/**
+ * Both wings as a bird carries them shut: one smooth closed form a side, lying on the flank from
+ * the shoulder to past the rump, deep where the coverts and secondaries lie and running out to
+ * the primaries' tips over the base of the tail. Outer colours only, from the wing's own plumage.
+ *
+ * One part for the two sides, so the bird gains a single bone. It is scaled about the middle of
+ * the trunk: nothing while the wing is open, growing out through the flank as the open sheets
+ * shrink (`wing`), whole when they are gone. In a stoop it lies flatter and further back, so the
+ * bird is one teardrop.
+ */
+export function foldedWings(ctx: Coat, body: Group, plum: Plumage) {
+  // The primaries reach nearly to the tail's tip on a falcon and a little short of it on the broad wings.
+  const tip = Math.min(-.4, (plum.neck - .595) * (plum.tips.length ? .84 : .95))
+  const anchor = part(ctx, body, 'Folded wings', (s, tier) => {
+    for (const side of [-1, 1]) {
+      // [x, y, z, half height, half thickness]: shoulder, coverts, secondaries, then the primaries' bundle.
+      const all = [
+        [.14, .045, .072, .022, .014], [.09, .03, .086, .052, .02], [0, .024, .09, .064, .021],
+        [-.1, .022, .084, .058, .018], [-.2, .026, .068, .044, .014], [-.3, .034, .045, .03, .009],
+        [(tip - .3) / 2, .04 + side * .003, .026, .016, .005], [tip, .044 + side * .004, .012, .003, .002],
+      ]
+      const pick = tier === 2 ? [0, 3, 7] : tier === 1 ? [0, 2, 4, 5, 7] : [0, 1, 2, 3, 4, 5, 6, 7]
+      const sections = pick.map(i => [all[i][0], all[i][1], side * all[i][2], all[i][3], all[i][4]])
+      // A loft has open ends: close the shoulder on a point tucked against the body where it shows.
+      if (tier < 2) sections.unshift([.158, .047, side * .066, .004, .003])
+      // The section leans in at the top to lie on the curve of the back.
+      s.loft(sections, (_p, top, _edge, along) => {
+        const station = .08 + .9 * along
+        // The upper edge is the wing's leading edge, the coverts; the lower its flight feathers.
+        return plum.wing(station, .5 - .45 * top, 1).multiplyScalar(.9 + .1 * Math.cos(along * 40 + top * 3))
+      }, { axis: [0, side * .3, 1], rings: tier === 2 ? 4 : tier ? 4 : 8, steps: 1, grain: 1.1 })
+    }
+  })
+  return (p: BirdPose) => {
+    const fold = 1 - p.spread * (1 - p.tuck)
+    const whole = Math.max(.001, smooth(fold, FOLD_FORM_FROM, FOLD_FORM_WHOLE))
+    anchor.scale.set(whole, whole * (1 - .22 * p.tuck), whole * (1 - .08 * p.tuck))
+    anchor.position.x = -.035 * p.tuck * whole
   }
 }
 
