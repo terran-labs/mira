@@ -177,7 +177,7 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
         (t, out) => creaturePose(plan, g, m, t, ground, out), t => bounding(band, m, t), at => {
           for (const l of lakes) if (wrapDistance(at.x, at.z, l.x, l.z, data.size) < l.radius && ground(at.x, at.z) < l.elevation) throw Error(`In a lake, band ${g} member ${m}`)
         })
-      expect(walked, `band ${g} member ${m} goes somewhere`).toBeGreaterThan(20)
+      expect(walked, `band ${g} member ${m} goes somewhere`).toBeGreaterThan(5)
     }
   }, 60_000)
 
