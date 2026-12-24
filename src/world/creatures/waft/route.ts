@@ -76,8 +76,7 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
     cycle: interval * 2, phase: ((Math.imul(seed, 1103515245) >>> 0) / 4294967296) * interval * 2,
   }
   const seat = { x: a.x, z: a.z, hx, hz }
-  // The usual step distance, shortened to an arc around the work, so both
-  // hands can carry on. Always take the same side even for a centred visitor.
+  // Limit the usual step to an arc around the work so the hands can stay on it.
   const far = asideTarget(group, 0, seat, a.x - hz, a.z + hx)!
   const arc = Math.min(1.72, .56 * hypot(far[0] - a.x, far[1] - a.z))
   const position = new Vector3(), cap = new Vector3()
@@ -100,15 +99,28 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
     }
     const tending = smoothstep(elapsed, 0, 4) * (1 - smoothstep(elapsed, linger - 4, linger))
     const summit = lerp(caps[stop].y, caps[1 - stop].y, u)
-    const back = .76 + .28 * sin(Math.PI * u)
+    let back = .76 + .28 * sin(Math.PI * u)
     const x = seat.x - back * hx, z = seat.z - back * hz
-    let aside = 0
+    let aside = 0, withdraw = 0, total = 0
     for (const v of visitors) {
       const dx = wrapDelta(x, v.x, size), dz = wrapDelta(z, v.z, size)
-      const gap = hypot(dx, dz) - (v.hull ?? v.radius ?? 1.5)
-      if (gap < 5 && Math.abs(v.y - summit) < 6) aside = Math.max(aside, 1 - smoothstep(gap, .1, 5))
+      const distance = hypot(dx, dz), gap = distance - (v.hull ?? v.radius ?? 1.5)
+      if (gap >= 5 || Math.abs(v.y - summit) >= 6) continue
+      const weight = (1 - smoothstep(gap, .1, 5)) * (1 - smoothstep(Math.abs(v.y - summit), 4, 6))
+      // Turning towards a side puts the body on the other side of the
+      // mushroom. Bias a direct overlap gently so crossing the centre
+      // never flips the whole pose. A driver beyond the cap needs space
+      // straight back, within reach of the fingers.
+      const front = Math.max(0, dx * hx + dz * hz)
+      const lateral = dx * hz - dz * hx
+      const side = lateral + 1.2 * (1 - smoothstep(hypot(lateral, front), 0, 2.8))
+      aside += weight * MathUtils.clamp(1.6 * atan2(side, .8 + front), -arc, arc)
+      withdraw += weight * smoothstep(front, 0, 2)
+      total += weight
     }
-    const yaw = atan2(hx, hz) + aside * arc
+    const yaw = atan2(hx, hz) + aside / Math.max(1, total)
+    withdraw /= Math.max(1, total)
+    back += .14 * withdraw
     const px = seat.x - back * sin(yaw), pz = seat.z - back * cos(yaw)
     const wet = water(px, pz)
     let floor = Math.max(ground(px, pz), Number.isFinite(wet) ? wet : -Infinity) + 1.8
@@ -116,7 +128,8 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
       const clear = hypot(p.x - px, p.z - pz) - radius
       if (clear < 3) floor = Math.max(floor, top + 1.74 - 12 * smoothstep(clear, 1, 3))
     }
-    position.set(px, Math.max(floor, summit + 1.68 - .62 * tending + .038 * sin(t * .84 + group.phase)), pz)
+    const drop = (.62 + .1 * withdraw) * tending
+    position.set(px, Math.max(floor, summit + 1.68 - drop + .038 * sin(t * .84 + group.phase)), pz)
     cap.set(0, summit - position.y, back)
     result.yaw = yaw
     result.tending = tending

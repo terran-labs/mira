@@ -21,6 +21,16 @@ it('follows the same two caps for a late joiner and gives room without missing a
   const giving = route.at(start, [visitor], 1024)
   expect(giving.position.distanceTo(home)).toBeGreaterThan(1)
   expect(giving.tending).toBe(1)
+  const yaw = route.at(start, [], 1024).yaw
+  for (const direction of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+    const x = home.x + 2.5 * Math.sin(yaw + direction)
+    const z = home.z + 2.5 * Math.cos(yaw + direction)
+    const now = route.at(start, [{ ...visitor, x, z }], 1024)
+    expect(Math.hypot(now.position.x - x, now.position.z - z)).toBeGreaterThan(2.5)
+    expect(now.tending).toBe(1)
+    const target = now.cap.clone().applyAxisAngle(new Vector3(0, 1, 0), now.yaw).add(now.position)
+    expect(target.distanceTo(route.caps[0])).toBeLessThan(.00001)
+  }
   expect(route.at(start, [], 1024).position).toEqual(home)
   const seen = new Set<number>()
   for (let t = start; t < start + route.group.cycle; t += .25) {
