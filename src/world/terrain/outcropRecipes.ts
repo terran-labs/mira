@@ -477,7 +477,7 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
 /** Alpine revision >= 1 granite cliff-wall & outcropping recipe for `TerrainOutcroppings`. */
 export const ALPINE_OUTCROP_RECIPE: OutcropRecipe = {
   id: 'alpine-granite',
-  layout: 'buttresses',
+  buttresses: 'bands',
   groupName: 'alpine-granite-outcroppings',
   meshPrefix: 'alpine-outcrop',
   heroCliffKitId: 'alpine',

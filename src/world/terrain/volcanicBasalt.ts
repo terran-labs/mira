@@ -109,7 +109,7 @@ function createMaterial(mobile: boolean) {
 
 export const VOLCANIC_OUTCROP_RECIPE: OutcropRecipe = {
   id: 'volcanic-basalt',
-  layout: 'distance',
+  buttresses: 'single',
   groupName: 'volcanic-basalt-outcroppings',
   meshPrefix: 'basalt-colonnade',
   matches: enabled,
