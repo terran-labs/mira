@@ -127,6 +127,7 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | `fauna.detail` | 0 | 0 | 0 | 1 | 1 | 1 |
 | `water.mireNightGlow` | 0 | 0 | default | default | default | default |
 | `water.rippleSize` | 64 | 64 | 96 | 128 | 128 | 256 |
+| `water.riverStones` | 1 | 2 | default | default | default | default |
 | `sky.limbShafts` | 0 | 0 | 0 | default | default | default |
 | `post.clouds` | 0 | 0 | 0 | default | default | default |
 | `weather.cloudShadows` | 0 | 0 | 0 | default | default | default |
@@ -171,6 +172,8 @@ Vehicle spray and splashes (`src/world/water/spraySim.ts`, `spray.ts`, `vehicleW
 Underwater focus is enabled from High upward. Both blur passes sleep on dry frames (issue #332, 5 December 2026).
 
 Sea, river and still water keep distinct material builder cache keys so each surface gets its own mode and wave bindings (#638, 11 December 2026). The correction adds no draw pass. The matched WebGPU check on the release Mac reported one water shader module and pipeline before and after. Reference phone cost was not measured.
+
+River beds (`src/world/water/riverBed.ts`, `#816`, 23 December 2026) lay stones over the ground within 52 m of the camera wherever a river runs. Computers and phones at Cinematic and Ultra work each stone out for each pixel, in the sizes `water.riverStones` allows. Phones up to High read one 512 x 512 texture of all three sizes instead, drawn in code when the ground material is built. On a Pixel 11 Pro at Medium (Chrome 158, WebGPU, canvas 369 x 717, thermal status 1, GPU medians of three 4 s readings, 23 December 2026) a frame at the owner's bend took 18.28 ms and one close to the bank 16.45 ms, against 17.83 and 15.93 for v26.12.2313 in the same session. Working the stones out for each pixel cost that phone 1.7 to 1.9 ms. Desktop frame cost is unmeasured.
 
 The mobile water tier uses a lighter surface path for open sea, rivers and still inland water (#445 and #151, 13 December 2026). The mobile underwater path retains capillary ripples. Underwater vegetation and reefs cull by view and distance on mobile (#445, 13 December 2026).
 
