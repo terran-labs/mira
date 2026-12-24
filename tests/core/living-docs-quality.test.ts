@@ -5,8 +5,8 @@
 // wrong number while `living-docs.mjs check` passes.
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { axisTable, levelsTable, presetsTable, PRESET_ROWS } from '../../tools/living-docs.mjs'
-import { defaultFrameCap, defaultMaxPixelRatio, FRAME_CAP_CHOICES, GOVERNOR, LEVELS, presetCell, RESOLUTION_LADDER } from '../../src/core/quality'
+import { axisTable, levelsTable, phoneSceneTable, presetsTable, PRESET_ROWS } from '../../tools/living-docs.mjs'
+import { defaultFrameCap, defaultMaxPixelRatio, FRAME_CAP_CHOICES, GOVERNOR, LEVELS, MOBILE_LEVELS, presetCell, presetTaauScale, RESOLUTION_LADDER } from '../../src/core/quality'
 import { MAX_WORLD_BOTS } from '../../shared/params'
 
 const source = readFileSync(new URL('../../src/core/quality.ts', import.meta.url), 'utf8')
@@ -30,6 +30,15 @@ describe('the generated performance tables match src/core/quality.ts', () => {
         const value = presetCell(id, level as 0 | 1 | 2 | 3 | 4 | 5)
         expect(rows[i][level + 1]).toBe(value === undefined ? 'default' : String(value))
       }
+    })
+  })
+
+  it('phone scene: each level draws its own row, upscaled unless it has a native temporal pass', () => {
+    const rows = cells(phoneSceneTable(source))
+    MOBILE_LEVELS.forEach((level, i) => {
+      const at = i as 0 | 1 | 2 | 3 | 4 | 5, effects = level.postTier === 'lite' || level.postTier === 'full'
+      const upscales = presetCell('post.temporal', at, 'mobile') !== true && (effects || presetCell('post.upscaleAlone', at, 'mobile') === true)
+      expect(rows[i].slice(0, 3)).toEqual([`${i} ${level.name}`, String(level.pixelRatio), String(upscales ? presetTaauScale(at, 'mobile') : 1)])
     })
   })
 
