@@ -581,7 +581,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         rzR.addAssign(sin(fold.y).mul(fine))
       })
       riverRipple.assign(rxR)
-      const sMag = float(0.18).add(steep.min(1.2).mul(0.38)).mul(float(1).sub(settle)).mul(nearR).mul(riverChop.mul(0.65).add(0.35)).toConst()
+      const sMag = float(0.18).add(steep.min(1.2).mul(0.38)).mul(float(1).sub(settle)).mul(nearR).toConst()
       const wKeep = resolved(1).toConst()
       sx.addAssign(rxR.mul(sMag).mul(wKeep))
       sz.addAssign(rzR.mul(sMag).mul(wKeep))
@@ -705,7 +705,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         const land = calm.landscape(p, rawReflect, xz => {
           const packed = bedMap.sample(xz.mul(bedFrame.x).add(bedFrame.y.add(0.5))).level(float(0)).rg
           return packed.add(vec2(bedFrame.z, 0))
-        }, sunDir, sunLightCol, true, glacialGravel, grazingHere.sub(viewDir.y), reflectDir.y)
+        }, sunDir, sunLightCol, true, glacialGravel, grazingHere.sub(viewDir.y), reflectDir.y, stream.mul(riverChop.oneMinus().mul(0.13).add(0.03)))
         envSpec.assign(envSpec.mul(land.w.mul(calm.skyGlare)).add(land.rgb.mul(envIntensityU)))
       }
       // Roughness-attenuated Schlick Fresnel (dielectric f0 = 0.04, keeps foam matte).

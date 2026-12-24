@@ -138,9 +138,13 @@ export const calmLakeOptics = {
     const tint = mix(vec3(0.74, 0.8, 0.9), vec3(0.72, 0.9, 0.8), shallows)
     return vec3(body).mul(mix(gain.mul(tint), vec3(1), foam))
   },
-  /** R/G pairs are bed height and actual canopy height, so the trace still uses one tap per step. */
+  /**
+   * R/G pairs are bed height and actual canopy height, so the trace still uses one tap per step.
+   * `spread` is the half angle, in slope, that the surface scatters a ray by: running water sees a
+   * soft cone of the bank, where one thin ray would flip each ripple whole between hill and sky.
+   */
   landscape(p: N, ray: N, sample: (xz: N) => N, sun: N, light: N, mobile: boolean,
-    glacial: Node<'float'>, grazingDelta: Node<'float'>, skyRayHeight: Node<'float'>): N {
+    glacial: Node<'float'>, grazingDelta: Node<'float'>, skyRayHeight: Node<'float'>, spread: Node<'float'>): N {
     return Fn((_: unknown[], builder: NodeBuilder) => {
       const depths = mobile ? [6, 24, 62, 136, 300, 760] : [4, 13, 30, 61, 104, 168, 258, 379, 550, 760]
       // Trade some mid-to-far reach for bank detail, keeping the far cliff tap.
@@ -192,7 +196,7 @@ export const calmLakeOptics = {
         const clearance = h.sub(tilt.add(bend.mul(d)).mul(d)).toVar()
         const shoreFeather = 0.8 + shoreDepths[i] * 0.012 + Math.max(0, shoreDepths[i] - 200) * 0.024
         const bankFeather = i === refineStep ? mix(float(shoreFeather), d.mul(0.012).add(0.8), bankProbe.y.mul(refine)) : float(shoreFeather)
-        const feather = mix(float(1.2 + legacyDepth * 0.022), bankFeather, shore).toVar()
+        const feather = mix(float(1.2 + legacyDepth * 0.022), bankFeather, shore).add(d.mul(spread)).toVar()
         const land = smoothstep(feather.negate(), feather, clearance).mul(dry).toVar()
         const crown = smoothstep(0.28, 3.3, crownTop)
           .mul(smoothstep(feather.negate(), feather, clearance.add(crownTop)))

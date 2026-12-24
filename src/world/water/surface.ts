@@ -1878,7 +1878,8 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
     const land = calm.landscape(p, ray, xz => {
       const packed = bedMap.sample(xz.mul(bedFrame.x).add(bedFrame.y.add(0.5))).level(float(0)).rg
       return packed.add(vec2(bedFrame.z, 0))
-    }, sunDir, sunLightCol, false, glacialGravel, grazingHere.sub(toEye.y), ray.y)
+    }, sunDir, sunLightCol, false, glacialGravel, grazingHere.sub(toEye.y), ray.y,
+      running.mul(resolved(0.55).oneMinus().mul(0.1).add(0.03)))
     // Replace the masked sky reflection with the light returned by the valley.
     // The reflected component is independent of the water column's extinction.
     const strength = uniform(waterReflection.value).setGroup(renderGroup).onRenderUpdate(() => waterReflection.value)
