@@ -240,13 +240,15 @@ class Circuit {
 
   /** Hang in one place for `seconds` (a hawk kiting into the wind). */
   hold(seconds: number, mode: FlightMode) {
-    this.push(mode, true)
+    const last = this.knots[this.knots.length - 1]
+    if (last && !last.still) { last.still = true; last.mode = mode }
+    else this.push(mode, true)
     this.t += seconds
     this.push(mode, true)
   }
 
   /** Circle a thermal for a number of eighth-turns, climbing to its ceiling. */
-  circle(thermal: Thermal, radius: number, eighths: number, speed: number, climb: number, turn: 1 | -1) {
+  circle(thermal: Thermal, radius: number, eighths: number, speed: number, climb: number, turn: 1 | -1, mode: FlightMode = MODE_SOAR, leaveAt = -1) {
     // Join the circle where the bird's line to it is a tangent, so it slides into the turn
     // instead of meeting it square: a quarter turn back from the point straight ahead of it.
     const cx = thermal.x - this.x, cz = thermal.z - this.z
@@ -258,16 +260,33 @@ class Circuit {
       if (d > bd) { bd = d; best = k }
     }
     const dt = 6.2831853 * radius / 8 / speed
-    this.to(thermal.x + RING[best][0] * radius, Math.max(this.y, thermal.floor), thermal.z + RING[best][1] * radius, speed, MODE_FLAP)
+    const last = this.knots[this.knots.length - 1]
+    let tx = thermal.x, tz = thermal.z
+    if (cd < radius * 2 && last && !last.still) {
+      // Already inside the lift or on its edge: there is no tangent to fly in on, and turning back to
+      // find one is a zigzag. The bird starts circling where it is, on the ring that passes through it
+      // in the direction it is already going. Lift is wide; the ring moves less than its own width.
+      bd = -Infinity
+      for (let j = 0; j < 16; j += 2) {
+        const q = (j + turn * 4 + 16) % 16, d = RING[q][0] * this.fx + RING[q][1] * this.fz
+        if (d > bd) { bd = d; best = j }
+      }
+      tx = this.x - RING[best][0] * radius; tz = this.z - RING[best][1] * radius
+    } else this.to(tx + RING[best][0] * radius, Math.max(this.y, thermal.floor), tz + RING[best][1] * radius, speed, mode === MODE_SOAR ? MODE_FLAP : mode)
     let k = best
+    // Asked to leave at a named point of the ring, keep turning (less than one more turn) until there.
+    let extra = 0
+    if (leaveAt >= 0) while ((best + turn * 2 * (eighths + extra) + 1600) % 16 !== leaveAt && extra < 8) extra++
+    eighths += extra
     for (let i = 0; i < eighths; i++) {
       k = (k + turn * 2 + 16) % 16
-      const nx = thermal.x + RING[k][0] * radius, nz = thermal.z + RING[k][1] * radius
+      const nx = tx + RING[k][0] * radius, nz = tz + RING[k][1] * radius
       this.face(nx - this.x, nz - this.z)
       this.x = nx; this.z = nz
-      this.y = Math.min(thermal.ceiling, this.y + climb * dt)
+      if (climb < 0) this.y = Math.max(thermal.floor, this.y + climb * dt)
+      else if (this.y < thermal.ceiling) this.y = Math.min(thermal.ceiling, this.y + climb * dt)
       this.t += dt
-      this.push(MODE_SOAR, false)
+      this.push(mode, false)
     }
   }
 
@@ -289,6 +308,27 @@ class Circuit {
     this.x = perch.x; this.y = perch.y; this.z = perch.z
   }
 
+  /**
+   * Come home from wherever the circuit left the bird: glide to within sight of the perch, wind
+   * down round it in a spiral until the height is one a landing can use, then land. Without the
+   * spiral a bird that ends its flight high over its perch has nowhere to go but straight down.
+   */
+  descend(perch: Perch, canopy: number, speed: number, ratio: number) {
+    const floor = perch.y + canopy + 8
+    const dx = perch.x - this.x, dz = perch.z - this.z
+    const d = Math.sqrt(dx * dx + dz * dz)
+    if (d > 220) {
+      const k = (d - 120) / d
+      this.glide(this.x + dx * k, this.z + dz * k, floor, speed * 1.1, ratio)
+    }
+    const radius = 48, sink = speed * .45
+    const dt = 6.2831853 * radius / 8 / speed
+    const high = Math.max(this.y, floor) - floor
+    const eighths = Math.max(2, Math.min(48, Math.ceil(high / (sink * dt))))
+    this.circle({ x: perch.x, z: perch.z, radius: 1, floor, ceiling: floor }, radius, eighths, speed, -sink, 1, MODE_GLIDE, this.lowSide(perch))
+    this.land(perch, speed)
+  }
+
   /** Leave a perch: drop off it and flap up and away along (dx, dz). */
   launch(dx: number, dz: number, speed: number) {
     const d = Math.sqrt(dx * dx + dz * dz) || 1
@@ -297,6 +337,17 @@ class Circuit {
   }
 
   ground(x: number, z: number) { return surface(this.world, x, z) }
+
+  /** The ring direction (an even one) with the lowest ground a short flight out from a perch. */
+  lowSide(perch: Perch): number {
+    let best = 0, low = Infinity
+    for (let k = 0; k < 16; k += 2) {
+      // The first metres count double: ground that rises before it falls would have the bird climb off its seat.
+      const g = this.ground(perch.x + RING[k][0] * 14, perch.z + RING[k][1] * 14) * 2 + this.ground(perch.x + RING[k][0] * 48, perch.z + RING[k][1] * 48) + this.ground(perch.x + RING[k][0] * 110, perch.z + RING[k][1] * 110)
+      if (g < low) { low = g; best = k }
+    }
+    return best
+  }
 }
 
 function nearestFirst<T extends { x: number; z: number }>(list: readonly T[], x: number, z: number): T[] {
@@ -327,7 +378,9 @@ function layOut(world: FlightWorld, spec: FlightSpec, thermals: Thermal[], perch
   const leg = (from: Perch, to: Perch, lifts: Thermal[]) => {
     c.sit(from, 18 + random() * 40)
     const a = lifts[0]
-    c.launch(a.x - from.x, a.z - from.z, v)
+    // Off the downhill side, as a bird does: the climb toward the lift comes after.
+    const off = c.lowSide(from)
+    c.launch(RING[off][0], RING[off][1], v)
     if (spec.style === 'eagle') {
       // Up one thermal, glide to the next, up again, then the sky-dance: a row of long swoops.
       for (let i = 0; i < Math.min(2, lifts.length); i++) {
@@ -335,7 +388,8 @@ function layOut(world: FlightWorld, spec: FlightSpec, thermals: Thermal[], perch
         c.circle(lifts[i], spec.circle + i * 8, int(20, 34), v, spec.climb, turn())
       }
       const dx = to.x - c.x, dz = to.z - c.z, d = Math.sqrt(dx * dx + dz * dz) || 1
-      const swoops = Math.max(2, Math.min(5, Math.floor(d / 70)))
+      // With the perch almost underfoot there is no room for the dance: go straight to the spiral home.
+      const swoops = d > 150 ? Math.max(2, Math.min(5, Math.floor(d / 70))) : 0
       for (let i = 1; i <= swoops; i++) {
         const s = i / (swoops + 1), low = i % 2 === 1
         const gy = c.ground(c.x + dx * s * .9, c.z + dz * s * .9) + world.canopy + 26
@@ -356,7 +410,9 @@ function layOut(world: FlightWorld, spec: FlightSpec, thermals: Thermal[], perch
       for (let i = 0; i < 2; i++) {
         const k = onward(), run = 130 + random() * 70
         const x = c.x + RING[k][0] * run, z = c.z + RING[k][1] * run
-        const bottom = Math.max(c.ground(x, z), c.ground((c.x + x) / 2, (c.z + z) / 2)) + world.canopy + 22
+        // The air must be empty under the dive and ahead of it, where the bird pulls out: a ridge beyond the bottom
+        // would have the clearance pass haul the pull-out up into a wall.
+        const bottom = Math.max(c.ground(x, z), c.ground((c.x + x) / 2, (c.z + z) / 2), c.ground(x + RING[k][0] * 45, z + RING[k][1] * 45), c.ground(x + RING[k][0] * 90, z + RING[k][1] * 90), c.ground(x + RING[k][0] * 140, z + RING[k][1] * 140) - 40) + world.canopy + 22
         if (c.y - bottom > 50) {
           c.to(x, bottom, z, v * 3.2, MODE_STOOP)
           c.to(x + RING[k][0] * 90, bottom + (c.y - bottom) * .1 + 55, z + RING[k][1] * 90, v * 1.9, MODE_GLIDE)
@@ -376,8 +432,7 @@ function layOut(world: FlightWorld, spec: FlightSpec, thermals: Thermal[], perch
         c.to(c.x + RING[k][0] * 30, c.y + 3, c.z + RING[k][1] * 30, v, MODE_GLIDE)
       }
     }
-    c.glide(to.x - (to.x - c.x) * .25, to.z - (to.z - c.z) * .25, to.y + world.canopy + 14, v * 1.1, spec.glide)
-    c.land(to, v)
+    c.descend(to, world.canopy, v, spec.glide)
   }
 
   leg(first, second, order)
@@ -400,7 +455,17 @@ function tangent(knots: readonly Knot[], i: number, axis: 'x' | 'y' | 'z'): numb
   const k = knots[i]
   if (k.still || i === 0 || i === knots.length - 1) return 0
   const a = knots[i - 1], b = knots[i + 1]
-  return (b[axis] - a[axis]) / (b.t - a.t)
+  const m = (b[axis] - a[axis]) / (b.t - a.t)
+  if (axis !== 'y') return m
+  // Height never overshoots a knot: a climb-out that dipped under its perch first, or a landing
+  // that ballooned over it, is what a free tangent gives beside a knot at rest. Sideways the
+  // free tangent stays, because that is what makes a circle round.
+  const before = k.t - a.t, after = b.t - k.t
+  if (before <= 0 || after <= 0) return 0
+  const d0 = (k.y - a.y) / before, d1 = (b.y - k.y) / after
+  if (d0 * d1 <= 0) return 0
+  const most = 3 * Math.min(Math.abs(d0), Math.abs(d1))
+  return m > most ? most : m < -most ? -most : m
 }
 
 /** Place, velocity and acceleration on segment `i` (knot i to i + 1) at time `t` within it. */
@@ -433,34 +498,73 @@ export function requiredClearance(canopy: number, perches: readonly Perch[], x: 
   return canopy * s * s * (3 - 2 * s)
 }
 
-function lift(world: FlightWorld, c: Circuit): void {
+/** Raise knots until the curve between them has the clear air it needs. Perches never move. */
+function clearGround(world: FlightWorld, c: Circuit, passes: number): void {
   const scratch = {} as FlightSample
-  for (let pass = 0; pass < 24; pass++) {
+  const fixed = (k: Knot) => k.mode === MODE_PERCH
+  for (let pass = 0; pass < passes; pass++) {
     let moved = false
     const raise = new Float64Array(c.knots.length)
     for (let i = 0; i < c.knots.length - 1; i++) {
       const a = c.knots[i], b = c.knots[i + 1]
-      let short = 0
-      for (let j = 0; j <= 8; j++) {
-        const p = sampleSegment(c.knots, i, a.t + (b.t - a.t) * j / 8, scratch)
-        const need = requiredClearance(world.canopy, c.used, p.x, p.z) + .3
-        const d = need - (p.y - surface(world, p.x, p.z))
-        if (d > short) short = d
+      let short = 0, where = .5
+      for (let j = 0; j <= 16; j++) {
+        // A bird on its perch is where it should be: no raise of its neighbour can clear that sample.
+        if ((j === 0 && fixed(a)) || (j === 16 && fixed(b))) continue
+        const p = sampleSegment(c.knots, i, a.t + (b.t - a.t) * j / 16, scratch)
+        // The margin fades out with the clearance: a bird sitting on its perch has none and wants none.
+        // A fixed margin there read as a shortfall no raise could cure, and lifted the next knot every pass.
+        const need = requiredClearance(world.canopy, c.used, p.x, p.z)
+        const d = need + Math.min(.6, need) - (p.y - surface(world, p.x, p.z))
+        if (d > short) { short = d; where = j / 16 }
       }
       if (short <= 0) continue
-      if (!a.still && short + 1 > raise[i]) raise[i] = short + 1
-      if (!b.still && short + 1 > raise[i + 1]) raise[i + 1] = short + 1
+      // The end nearer the shortfall carries it; the far end only when the near one cannot move.
+      const nearA = where < .34 || fixed(b), nearB = where > .66 || fixed(a)
+      if (!fixed(a) && !(nearB && !nearA) && short + 1 > raise[i]) raise[i] = short + 1
+      if (!fixed(b) && !(nearA && !nearB) && short + 1 > raise[i + 1]) raise[i + 1] = short + 1
     }
-    for (let i = 0; i < raise.length; i++) {
-      let up = 0
-      for (let j = Math.max(0, i - 3); j <= Math.min(raise.length - 1, i + 3); j++) {
-        const share = raise[j] * (1 - Math.abs(i - j) / 4)
-        if (share > up) up = share
-      }
-      if (up > 0 && !c.knots[i].still) { c.knots[i].y += up; moved = true }
-    }
+    for (let i = 0; i < raise.length; i++) if (raise[i] > 0) { c.knots[i].y += raise[i]; moved = true }
+    level(c)
     if (!moved) break
   }
+}
+
+/** A hover is two knots in one place: keep them at one height. */
+function level(c: Circuit): void {
+  for (let i = 0; i < c.knots.length - 1; i++) {
+    const a = c.knots[i], b = c.knots[i + 1]
+    if (a.still && b.still && a.mode !== MODE_PERCH && b.mode !== MODE_PERCH && a.x === b.x && a.z === b.z) a.y = b.y = Math.max(a.y, b.y)
+  }
+}
+
+/**
+ * No stretch climbs or falls more steeply than a bird can fly it: where one does, the lower knot
+ * comes up. Only ever raising keeps what clearGround won. A stoop may be steeper than a glide.
+ */
+function easeSlopes(c: Circuit): void {
+  const fixed = (k: Knot) => k.mode === MODE_PERCH
+  for (let pass = 0; pass < 12; pass++) {
+    let moved = false
+    const ease = (i: number) => {
+      const a = c.knots[i], b = c.knots[i + 1]
+      const run = Math.sqrt((b.x - a.x) ** 2 + (b.z - a.z) ** 2)
+      if (run < 1e-6) return
+      const most = run * (b.mode === MODE_STOOP ? 2.4 : 1) + 8
+      if (a.y - b.y > most && !fixed(b)) { b.y = a.y - most; moved = true }
+      else if (b.y - a.y > most && !fixed(a)) { a.y = b.y - most; moved = true }
+    }
+    for (let i = 0; i < c.knots.length - 1; i++) ease(i)
+    for (let i = c.knots.length - 2; i >= 0; i--) ease(i)
+    level(c)
+    if (!moved) break
+  }
+}
+
+function lift(world: FlightWorld, c: Circuit): void {
+  clearGround(world, c, 24)
+  easeSlopes(c)
+  clearGround(world, c, 6)
 }
 
 /** A companion's circuit: the same knots, a little to one side, a little lower, a little later. */
@@ -484,8 +588,14 @@ function beside(world: FlightWorld, lead: Circuit, follows: NonNullable<FlightSp
 }
 
 /** Plan the air and every bird's circuit for one home range. */
-export function planFlight(world: FlightWorld, home: FlightHome, specs: readonly FlightSpec[]): FlightPlan {
-  const { thermals, perches } = surveyAir(world, home)
+export function planFlight(
+  world: FlightWorld, home: FlightHome, specs: readonly FlightSpec[],
+  /** A world that knows where its own lift and roosts are (lava, cliffs) names them here; either list left out is surveyed. */
+  air: { thermals?: readonly Thermal[]; perches?: readonly Perch[] } = {},
+): FlightPlan {
+  const surveyed = air.thermals?.length && air.perches?.length ? undefined : surveyAir(world, home)
+  const thermals = air.thermals?.length ? [...air.thermals] : surveyed!.thermals
+  const perches = air.perches?.length ? [...air.perches] : surveyed!.perches
   const paths: FlightPath[] = []
   let lead: Circuit | undefined, leadPhase = 0
   specs.forEach((spec, i) => {
