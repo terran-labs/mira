@@ -167,7 +167,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   for (const one of residents.yeti) {
     const info = YETI_FAMILY[one.index], made = body(info.name, one.member, 0, .62, .5)
     made.one = one
-    const built = yeti({ ...shaggy, random: randomStream(seed ^ info.salt) }, made.root, info.age, yetiVariant, one.member.spec.species.legs, trunkHeight(one.member))
+    const built = yeti({ ...shaggy, carries: info.carries, random: randomStream(seed ^ info.salt) }, made.root, info.age, yetiVariant, one.member.spec.species.legs, trunkHeight(one.member))
     made.rig = built.rig
     made.yeti = { ...built, look: yetiLookAtRest(), age: info.age, carries: Boolean(info.carries) }
   }
@@ -546,6 +546,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     unregisterMarks(); unregisterWildlife(); unhear()
     group.removeFromParent()
     if (warming) (game as Game).remove(warmUp)
+    carrier?.yeti?.pack?.dispose()
     batch.dispose()
     for (const b of bodies) { unregisterAcrossWater(b.shade); b.shieldVisual?.dispose(); b.shieldVisual = undefined }
     for (const hole of holes) unregisterAcrossWater(hole)
@@ -592,7 +593,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   if (rider) rider.shield = { offsetX: 0, offsetY: .32, rx: .45, ry: .5, rz: .42, radius: .45 }
   update(0)
   return {
-    update, dispose, residents, plans, triangles: batch.triangles,
+    update, dispose, residents, plans, triangles: batch.triangles.map((n, level) => n + (carrier?.yeti?.pack?.triangles[level] ?? 0)),
     creatures: plans.yetiPlan, smallCreatures: plans.bearPlan, goats: () => undefined,
   }
 }
