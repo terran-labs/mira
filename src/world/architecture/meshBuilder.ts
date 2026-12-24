@@ -20,6 +20,7 @@ import { ribbonEdges, ribbonNormals } from './roadRibbon'
 import { deckSideCount, resolveRoads, roomRoofFlank, type ResolvedRoad } from './roadLanding'
 import { avenueNormalSampler, terrainAvenueSurface } from './avenueSurface'
 import { SupportClearance } from './supportClearance'
+import { emitShard } from './shardMesh'
 import {
   RAMP_APPROACH,
   LEVIATHAN_MIN_CEILING,
@@ -2085,6 +2086,7 @@ function emitBasePrimitives(
       case 'minaret': emitMinaret(m, prim, lod, localGroundY); break
       case 'girih-rosette': emitGirihRosette(m, prim, lod); break
       case 'oasis-pool': emitOasisPool(m, prim, lod); break
+      case 'shard': emitShard(m, prim, lod, localGroundY); break
     }
   }
 }
