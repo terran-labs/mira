@@ -43,6 +43,9 @@ function paintSpray(data: Uint8Array, cell: Cell, seed: number, draw: (leaf: Pai
   draw(leaf, rng(seed))
 }
 
+/** How long a shoot may be at `angle` before it leaves the picture, whose edge would cut it straight. */
+const within = (angle: number, x = .5) => Math.min(.86, (.41 - Math.abs(x - .5)) / Math.max(.05, Math.abs(Math.sin(angle))))
+
 function paintLevel(): Uint8Array {
   const n = ATLAS_SIZE, data = new Uint8Array(n * n * 4)
   for (let k = 0; k < data.length; k += 4) data[k] = data[k + 1] = data[k + 2] = 175
@@ -57,8 +60,8 @@ function paintLevel(): Uint8Array {
   // Juniper: blunt, scaly branchlets, forking upward and packed close.
   paintSpray(data, 'scale', 12, (leaf, random) => {
     for (let i = 0; i < 17; i++) {
-      const a = (i - 8) * .15 + (random() - .5) * .1, reach = .56 + .32 * random() - Math.abs(i - 8) * .018
-      const bend = (random() - .5) * .5
+      const a = (i - 8) * .15 + (random() - .5) * .1, bend = (random() - .5) * .5
+      const reach = Math.min(.56 + .3 * random() - Math.abs(i - 8) * .018, within(a + bend) * (.82 + .18 * random()))
       for (let k = 0; k < 17; k++) {
         const t = k / 16, b = a + bend * t * t, x = .5 + Math.sin(b) * reach * t, y = .04 + Math.cos(b) * reach * t
         const shade = .5 + .4 * t + .12 * random()
@@ -70,7 +73,8 @@ function paintLevel(): Uint8Array {
   // Sagebrush: upright shoots set with small wedge leaves, widest at their tips.
   paintSpray(data, 'silver', 13, (leaf, random) => {
     for (let i = 0; i < 12; i++) {
-      const foot = .5 + (i - 5.5) * .03, a = (i - 5.5) * .1 + (random() - .5) * .12, reach = .7 + .22 * random() - Math.abs(i - 5.5) * .028
+      const foot = .5 + (i - 5.5) * .03, a = (i - 5.5) * .1 + (random() - .5) * .12
+      const reach = Math.min(.68 + .2 * random() - Math.abs(i - 5.5) * .028, within(a, foot) * (.85 + .15 * random()))
       leaf(foot, .02, a, reach, .012, .4, .5)
       for (let k = 2; k < 19; k++) {
         const t = k / 19, x = foot + Math.sin(a) * reach * t, y = .02 + Math.cos(a) * reach * t
@@ -121,7 +125,7 @@ export function paintAtlas(): { texture: THREE.DataTexture; bytes: number } {
     levels.push({ data: out, width: n, height: n })
     from = raw
   }
-  const texture = new THREE.DataTexture(levels[0].data as unknown as BufferSource, ATLAS_SIZE, ATLAS_SIZE, THREE.RGBAFormat, THREE.UnsignedByteType)
+  const texture = new THREE.DataTexture(levels[0].data, ATLAS_SIZE, ATLAS_SIZE, THREE.RGBAFormat, THREE.UnsignedByteType)
   texture.mipmaps = levels as unknown as THREE.DataTexture['mipmaps']
   texture.generateMipmaps = false
   texture.minFilter = THREE.LinearMipmapLinearFilter

@@ -197,7 +197,7 @@ function cottonwood(tier: Tier): THREE.BufferGeometry {
   const sides = [11, 7, 4][tier]
   // The bole leans a little and splits at chest height above a buggy's roof.
   const fork = v3(.18, 2.35, -.1)
-  m.stem(limb(v3(0, -.25, 0), fork, v3(-.13, 0, .1), [6, 4, 2][tier]), t => .4 * (1 - .28 * t) + .24 * (1 - t) ** 5, sides, bark, .5, tier === 0 ? 5 : 0)
+  m.stem(limb(v3(0, -.25, 0), fork, v3(-.13, 0, .1), [6, 4, 2][tier]), t => .4 * (1 - .3 * t) + .3 * (1 - t) ** 4 + .07 * t ** 4, sides, bark, .5, tier === 0 ? 5 : 0)
   // Four heavy limbs, each ending in its share of the crown's masses.
   const limbs = [
     { a: .3, reach: 2.25, top: 6.1 }, { a: 1.95, reach: 1.75, top: 7.3 },
@@ -222,8 +222,8 @@ function cottonwood(tier: Tier): THREE.BufferGeometry {
   const middle = v3(0, 5.4, 0)
   const each = [16, 9, 5][tier], big = [1.12, 1.5, 2.25][tier]
   for (const [index, c] of clumps.entries()) {
-    // Far off, two masses in three stand in for them all.
-    if (tier === 2 && index % 3 === 2) continue
+    // Far off, each limb keeps its tip and two of its boughs, so the crown stays even all round.
+    if (tier === 2 && index < 20 && (index % 5 === 2 || index % 5 === 4)) continue
     const crown = c.at.clone().sub(middle).normalize()
     for (let i = 0; i < each; i++) {
       // The first few sprays fill the heart of the mass, in shade; the rest make its edge.
@@ -277,7 +277,7 @@ function juniper(tier: Tier): THREE.BufferGeometry {
   ]
   const each = [22, 10, 4][tier], big = [.5, .68, 1.02][tier]
   for (const [i, c] of clumps.entries()) {
-    if (tier < 2) m.stem(limb(top, c.p, v3(0, -.16, 0), tier ? 2 : 4, .07, i), t => .075 * (1 - t) + .025, tier ? 3 : 5, live)
+    if (tier < 2) m.stem(limb(top, c.p, v3(0, -.16, 0), tier ? 2 : 4, .07, i), t => .075 * (1 - t) + .025, tier ? 3 : 5, (t, a) => live(.2 + .8 * t, a))
     for (let k = 0; k < each; k++) {
       const inner = k < each * .3, d = onBall(k, each, .95, -.6, i)
       const at = c.p.clone().add(d.clone().multiply(c.s).multiplyScalar(inner ? .25 : .62))
@@ -307,7 +307,7 @@ function sage(tier: Tier): THREE.BufferGeometry {
   for (let i = 0; i < plumes; i++) {
     // Plumes splay from a short stem: upright in the middle, leaning out and lower at the skirt.
     const f = (i + .5) / plumes, a = i * GOLDEN, r = .4 * Math.sqrt(f)
-    const out = v3(Math.cos(a), 0, Math.sin(a)), foot = v3(r * .62 * out.x, .2 - .17 * f + .06 * Math.sin(i * 5.3) - (tier === 2 ? .06 : 0), r * .62 * out.z)
+    const out = v3(Math.cos(a), 0, Math.sin(a)), foot = v3(r * .62 * out.x, .2 - .17 * f + .06 * Math.sin(i * 5.3) - (tier === 2 ? .15 : 0), r * .62 * out.z)
     const up = v3(out.x * f * .95, 1 - .42 * f, out.z * f * .95).add(v3((random() - .5) * .3, 0, (random() - .5) * .3)).normalize()
     if (tier === 0 && i % 5 === 3 || tier === 1 && i % 5 === 3)
       m.stem(limb(v3(foot.x * .15, -.08, foot.z * .15), foot.clone().addScaledVector(up, .12), v3(foot.x * .3, -.03, foot.z * .3), tier ? 2 : 4, .03, i), t => .034 * (1 - t) + .012, tier ? 3 : 5, wood, 1)
@@ -324,7 +324,8 @@ function sage(tier: Tier): THREE.BufferGeometry {
     const base = v3(r * Math.cos(a), .5, r * Math.sin(a)), dir = v3(base.x * .9, 1, base.z * .9).normalize()
     const n = v3(base.x, .8, base.z).normalize(), straw = mixHex(0xb7ab7c, 0xe2d7a6, random())
     if (tier) m.leaf(base, dir, n, .33, .035, shade(.6), straw, { belly: .7, leaf: .7, tremble: .012, phase: i })
-    else for (let k = 0; k < 11; k++) {
+    else m.leaf(base, dir, n, .4, .009, shade(.5), straw, { belly: .3, leaf: .4, tremble: .011, phase: i })
+    if (!tier) for (let k = 0; k < 11; k++) {
       const q = base.clone().addScaledVector(dir, .06 + k * .032)
       m.leaf(q, dir.clone().add(v3(Math.cos(k * 2.4), 0, Math.sin(k * 2.4)).multiplyScalar(.45)), n, .055, .02, shade(.7), straw, { leaf: .7, tremble: .01 + k * .001, phase: i })
     }
