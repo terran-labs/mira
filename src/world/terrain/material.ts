@@ -1157,7 +1157,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const bedCalm = (core: GroundNode): GroundNode => float(1).sub(smoothstep(FAULT_CRACK.bedsTo, FAULT_CRACK.bedsGone, core.y))
   /** How far into a fault's crack a pixel is while the crack can still be seen, 0 to 1, or null where no beds are broken (#898). */
   const crackDark = (): GroundNode | null => curBed && !bedBlocks
-    ? float(vec4(curBed).y).mul(float(1).sub(smoothstep(FAULT_CRACK.darkFrom, FAULT_CRACK.darkGone, worldFoot))).mul(terrainCliff).mul(float(1).sub(curRoadPad.paved))
+    ? float(vec4(curBed).y).mul(terrainCliff).mul(float(1).sub(curRoadPad.paved))
     : null
   const geologyDust = uniform(new THREE.Vector2(0.5, 0.8))
   /** Photorealistic Mars regolith, megaripples and basalt geology (issue 486): 1 on Mars with preview on, 0 otherwise. */

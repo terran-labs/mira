@@ -86,22 +86,43 @@ describe('bed breakup (#898)', () => {
 
   // The width was once measured along the strike alone, and a hillside lying along the fault showed the crack as a dark
   // smear tens of metres across.
-  it('never smears a crack across ground that lies along the fault', () => {
+  it('never smears a crack, whichever way the ground faces', () => {
     const B = BED_BREAK, style = styleOf(0), step = 0.1
     let widest = 0, seen = 0
-    // Down slopes that face along the strike, from upright to 30 degrees, where the ground is nearest the fault's own plane.
-    for (let steep = 30; steep <= 90; steep += 5) for (let row = 0; row < 24; row++) {
-      const a = steep * Math.PI / 180, c = Math.cos(a), n = [B.strikeX * Math.sin(a), c, B.strikeZ * Math.sin(a)] as const
+    for (const steep of [30, 45, 60, 75, 90]) for (let face = 0; face <= 90; face += 15) for (let row = 0; row < 8; row++) {
+      const a = steep * Math.PI / 180, f = face * Math.PI / 180, along = Math.sin(a) * Math.cos(f), aside = Math.sin(a) * Math.sin(f)
+      const n = [along * B.strikeX - aside * B.strikeZ, Math.cos(a), along * B.strikeZ + aside * B.strikeX] as const
+      // Over the ground straight across the crack: the fault plane's own direction, laid into the ground.
+      const out = n[0] * B.strikeX + n[2] * B.strikeZ + n[1] * B.lean, way = [B.strikeX - n[0] * out, B.lean - n[1] * out, B.strikeZ - n[2] * out], long = Math.hypot(...way)
+      if (long < 0.05) continue
       let run = 0
-      for (let d = 0; d < 220; d += step) {
-        const s = d * c + row * 31, across = row * 17
-        const { crack } = bedMove(s * B.strikeX - across * B.strikeZ, s * B.strikeZ + across * B.strikeX, style, 200 - d * Math.sin(a), 0, n)
+      for (let d = 0; d < 120; d += step) {
+        const go = d / long, { crack } = bedMove(row * 83 + way[0] * go, row * 57 + way[2] * go, style, 60 + way[1] * go, 0, n)
         if (crack > 0.3) { run += step; seen++ } else run = 0
         widest = Math.max(widest, run)
       }
     }
     expect(seen).toBeGreaterThan(0)
     expect(widest).toBeLessThan(4)
+  })
+
+  // On the Desert two neighbouring cracks once ran side by side from the foot of a mountain to its top, drawn alike.
+  it('ends every crack within a cliff a hundred metres high', () => {
+    const B = BED_BREAK, cracked = new Map<number, number>(), rows = 50
+    for (const look of [0, 1, 2, 3, 6, 8]) {
+      const style = styleOf(look), at = new Map<number, number>()
+      for (let row = 0; row < rows; row++) {
+        const y = row * 2, here = new Set<number>()
+        for (let d = -200; d < 200; d += 0.4) {
+          const x = d * B.strikeX, z = d * B.strikeZ
+          if (bedMove(x, z, style, y).crack > 0.3) here.add(blockAt(x, z, style.seed, y).cell)
+        }
+        for (const cell of here) at.set(cell, (at.get(cell) ?? 0) + 1)
+      }
+      cracked.set(look, Math.max(0, ...at.values()))
+    }
+    expect(Math.max(...cracked.values())).toBeGreaterThan(0)
+    expect(Math.max(...cracked.values())).toBeLessThan(rows)
   })
 
   it('cuts blocks of uneven width, none narrower than 0.6 of a cell or wider than 1.4', () => {
