@@ -1,11 +1,28 @@
 import { describe, expect, it } from 'vitest'
 import { Vector3 } from 'three/webgpu'
-import { chooseVentDetail, ventField, type FieldSite } from '../../src/world/terrain/ventField'
+import { chooseVentDetail, ventField, ventVisitors, type FieldSite } from '../../src/world/terrain/ventField'
 import { lanternMinnow, ventShrimp, ventWorm } from '../../src/world/terrain/ventShapes'
 import { stageVent, buildVentEcosystemLayout } from '../../src/world/terrain/ventFauna'
 import type { HeightSampler } from '../../src/world/terrain/sampler'
 
 describe('life on the smokers', () => {
+  it('lets the gills reopen beside a parked visitor and keeps them still on a paused clock', () => {
+    const reef: FieldSite = { x: 5, y: -9, z: 23, detail: 0, swimmerStart: 0, swimmerCount: 2, wormStart: 0, wormCount: 1 }
+    const out = new Float32Array(4)
+    const at = (t: number, present = true) => {
+      ventVisitors([reef], out, t, present ? [reef] : [])
+      return out[3]
+    }
+    const resting = at(10)
+    const folded = at(10.5)
+    expect(folded).toBeGreaterThan(resting)
+    expect(at(10.5)).toBe(folded)
+    expect(at(15)).toBe(resting)
+    expect(at(16,false)).toBe(0)
+    at(17)
+    expect(at(17.5)).toBe(folded)
+  })
+
   it('stages only the selected animal in the solar laboratory, with no world', () => {
     for (const kind of ['minnow','shrimp','worm'] as const) for (const lod of [0,1,2] as const) {
       const stage = stageVent(kind, lod)

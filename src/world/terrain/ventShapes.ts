@@ -156,30 +156,53 @@ export function lanternMinnow(lod: VentDetail): T.BufferGeometry {
   return m.finish()
 }
 
-export function ventWorm(lod: VentDetail): T.BufferGeometry {
+/** The living tube drives the spring. The broken stubs and mineral apron are
+ * part of the bed, so they never stiffen the narrow foot or move with the plume. */
+export function ventWorm(lod: VentDetail, bed = true): T.BufferGeometry {
   const m = new Surface('worm')
-  // Flared mineral foot, small accretion ridges, rolled lip and dark inner wall.
-  const stalk = [[0, .081], [.062, .066], [.17, .059], [.33, .056], [.47, .063],
-    [.5, .059], [.65, .068], [.723, .073], [.743, .086], [.754, .078], [.733, .06]]
-  const rings = !lod ? stalk : (lod === 1 ? [0, 1, 3, 5, 7, 9, 10] : [0, 2, 5, 9]).map(i => stalk[i])
-  m.sweep([10, 7, 6][lod], rings.length - 1, (_, c, s, i) => {
+  const stalk = [[0,.081], [.07,.068], [.2,.057], [.41,.052], [.55,.054],
+    [.677,.061], [.724,.068], [.751,.075], [.733,.05]]
+  const rings = !lod ? stalk : (lod === 1 ? [0, 1, 3, 5, 7, 8] : [0, 3, 5, 7]).map(i => stalk[i])
+  m.sweep([9, 7, 6][lod], rings.length - 1, (_, c, s, i) => {
     const [y, radius] = rings[i]
     const r = radius * (1 + .054 * Math.sin(c * 5 + y * 7))
-    const tint = (.74 + .16 * y + .065 * c) * (y === .733 ? .31 : 1)
-    return [.038 * Math.sin(y * 3.65) + r * c, y, r * s, [tint, .88 * tint, .69 * tint]]
+    const tint = (.125 + .16 * y + .036 * c) * (y === .733 ? .28 : 1)
+    return [.038 * Math.sin(y * 3.65) + r * c, y, r * s, [tint, .81 * tint, .57 * tint]]
   }, true, true)
-  const count = [6, 4, 1][lod]
-  for (let i = 0; i < count; i++) {
-    const phase = i * tau / count
-    m.sweep([5, 4, 6][lod], [5, 4, 4][lod], (t, c, s) => {
-      const a = phase + t * .68
-      const w = Math.sin(Math.PI * t)
-      const radial = lod === 2 ? .14 * c * w : .026 + .077 * w + .04 * t + c * .041 * w
-      const lateral = s * w * (lod === 2 ? .14 : .065)
-      const y = .69 + (.305 - .033 * Math.sin(phase) ** 2) * t
-      return [.015 + radial * Math.cos(a) - lateral * Math.sin(a), y,
-        radial * Math.sin(a) + lateral * Math.cos(a), [.46 + .48 * t, .022 + .13 * t * t, .043 + .05 * t],
-        Math.max(0, (t - .65) / .35), phase]
+
+  if (bed && lod < 2) {
+    // Broken sulphide crusts overlap at the foot of neighbouring tubes. Their skirt
+    // runs below the sand. A negative part marks a fixed, mineralised surface.
+    m.sweep(lod ? 6 : 8, 2, (t, c, s) => {
+      const r = (.22 - .165 * t) * (1 + .16 * Math.sin(7 * s + c))
+      const h = -.045 + .143 * t + .016 * Math.cos(c * 9 + s)
+      return [r * c, h, r * s, [.114, .082, .055], 0, -1]
+    }, true, true)
+    if (!lod) for (const side of [-1,1]) {
+      m.sweep(5, 2, (t, c, s) => {
+        const r = t === 1 ? .026 : .043
+        const y = t === 0 ? 0 : .118 + .023 * side + .019 * c - .026 * (t - .5)
+        const a = t === 1 ? .036 : .19
+        return [side * (.088 + .21 * y) + r * c, y, .054 + r * s, [a, a * .77, a * .56], 0, -1]
+      }, true, true)
+    }
+  }
+
+  // One folded branchial fan. The two combs share a keel and curl apart along
+  // their free edges. A little variation in length breaks the outline of the feather.
+  const count = [6, 3, 1][lod]
+  for (const side of [-1,1]) for (let i = 0; i < count; i++) {
+    const u = (i + .5) / count * 2 - 1
+    const phase = 1 + i + (side > 0 ? .45 : 0)
+    m.sweep([5, 3, 4][lod], 3, (t, c, s) => {
+      const spread = Math.sin(t * Math.PI * .72)
+      const length = .304 - .066 * u * u + .012 * Math.sin(phase * 7)
+      const x = .015 + u * (.032 + .114 * spread) + .028 * t * t + c * .161 / count
+      const z = side * (.011 + spread * (.029 + .056 * Math.abs(u))) + s * .038
+      const y = .707 + length * t + .008 * c
+      const hue = .86 + .14 * Math.sin(phase * 5)
+      return [x, y, z, [hue * (.35 + .52 * t), .018 + .076 * t, .032 + .029 * t],
+        Math.max(0, (t - .64) / .36) * hue, phase]
     }, true)
   }
   return m.finish()

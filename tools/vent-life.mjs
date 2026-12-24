@@ -6,7 +6,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 import { createServer } from 'vite'
 
-const [out, profiles = 'desktop,phone', hours = '12,0', shots = 'reef,shrimp,school,worm'] = process.argv.slice(2)
+const [out, profiles = 'desktop,phone', hours = '12,0', shots = 'reef,shrimp,school,worm,shrimp1,school1,worm1,shrimp2,school2,worm2'] = process.argv.slice(2)
 const deadline = setTimeout(() => { process.exitCode = 2; void browser.close() }, 14 * 60 * 1000)
 deadline.unref()
 await mkdir(out, { recursive: true })
@@ -52,10 +52,10 @@ async function install(phone) {
     const shot = name.replace(/[012]$/, '')
     forced = shot === name ? null : Number(name.at(-1))
     params.set('sun.timeOfDay', hour)
-    clock = 6 + offset
+    clock = (shot === 'reef' ? 17 : 6) + offset
     let aim = center.clone().add(new V(0, site.height * .58, 0))
-    let eye = aim.clone().addScaledVector(axis(front + .66), 6)
-    let fov = phone ? 68 : 46
+    let eye = aim.clone().addScaledVector(axis(front + .66), 10)
+    let fov = phone ? 61 : 35
     if (shot === 'shrimp') {
       const launch = (Math.PI / 2 - shrimp.g + 2 * Math.PI) / (Math.floor(shrimp.speed * 30) * Math.PI * 2 / 256)
       clock = launch - .9 + offset
@@ -128,11 +128,12 @@ try {
       console.log(profile, JSON.stringify(await page.evaluate(install, phone)))
       await ticks(page, 90)
       for (const hour of hours.split(',')) for (const shot of shots.split(',')) {
+        if (+hour === 0 && /[12]$/.test(shot)) continue
         const name = `${profile}-${hour}-${shot}`
         const cue = offset => page.evaluate(([shot, t, h]) => window.frameVent(shot, t, h), [shot, offset, +hour])
-        await cue(-1)
-        await ticks(page, 45)
-        for (let f = -15; f <= 0; f++) {
+        await cue(-.92)
+        await ticks(page, 22)
+        for (let f = -8; f <= 0; f++) {
           const frame = await cue(f / 15)
           await ticks(page, 4)
           if (f < 0) continue

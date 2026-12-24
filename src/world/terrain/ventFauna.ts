@@ -279,9 +279,10 @@ function buildVentEcosystemFromSelected(
     for (let wi = 0; wi < wormTarget; wi++) {
       const clump = wi % clumpCount
       const ca = clumpBaseAngle + (clump / clumpCount) * Math.PI * 2 + (unit(hash2(clump, 73, seed)) - 0.5) * 0.45
-      const cr = 1.7 + 1.8 * unit(hash2(clump, 79, seed))
-      const subA = unit(hash2(wi, 83, seed)) * Math.PI * 2
-      const subR = 0.15 + 0.85 * Math.sqrt(unit(hash2(wi, 89, seed)))
+      const cr = 2.78 + .81 * unit(hash2(clump, 79, seed))
+      const rank = Math.floor(wi / clumpCount)
+      const subA = ca + 2.4 * rank + .27 * unit(hash2(wi, 83, seed))
+      const subR = .144 * Math.sqrt(rank) + .023 * unit(hash2(wi, 89, seed))
       const tx = wx + Math.cos(ca) * cr + Math.cos(subA) * subR
       const tz = wz + Math.sin(ca) * cr + Math.sin(subA) * subR
       const ty = sampler.heightAt(tx, tz)
@@ -293,8 +294,8 @@ function buildVentEcosystemFromSelected(
         z: tz,
         height: h,
         yaw: unit(hash2(wi, 31, seed)) * Math.PI * 2,
-        leanX: (unit(hash2(wi, 37, seed)) - 0.5) * 0.28,
-        leanZ: (unit(hash2(wi, 41, seed)) - 0.5) * 0.28,
+        leanX: Math.cos(subA) * subR * .66,
+        leanZ: Math.sin(subA) * subR * .66,
         phase: unit(hash2(wi, 43, seed)) * Math.PI * 2,
         ventSeed: seed,
       })
@@ -399,7 +400,7 @@ function buildEmberBaseGeometry(): T.BufferGeometry {
 }
 
 export function buildTubeWormBaseGeometry(): T.BufferGeometry {
-  return ventWorm(0)
+  return ventWorm(0, false)
 }
 
 /** Horizontal girth scale of a tube worm `height` metres tall (shared by shader and chain colliders). */
@@ -626,6 +627,11 @@ export class VentFauna {
     const wOrig = ventRow(this.wormOrigin.array, this.worms.index) // x, y, z, height
     const wPose = ventRow(this.wormPose.array, this.worms.index) // yaw, leanX, leanZ, phase
     const wPart = this.worms.part
+    const plume = wPart.z.greaterThan(0).select(1, 0)
+    const living = wPart.z.greaterThanEqual(0).select(1, 0)
+    const guest = ventRow(this.visitors, this.worms.vent)
+    const nearby = smoothstep(2, 6, guest.xyz.sub(wOrig.xyz).length()).oneMinus()
+    const fold = guest.w.sub(1).max(0).mul(nearby).mul(plume)
     const wCy = cos(wPose.x).toVar()
     const wSy = sin(wPose.x).toVar()
     const uUnitNeck = float(Math.max(0.05, this.wormChainShape.neck))
@@ -635,9 +641,15 @@ export class VentFauna {
       const wEdgeFade = float(1.0).sub(smoothstep(uFadeRange.x, uFadeRange.y, wDist)).mul(this.worms.valid)
       const wH = wOrig.w.mul(wEdgeFade)
       const wGirth = float(0.62).add(wOrig.w.mul(0.32)).mul(wEdgeFade)
-      const wLx = positionLocal.x.mul(wGirth)
-      const wLy = positionLocal.y.mul(wH)
-      const wLz = positionLocal.z.mul(wGirth)
+      // Fold the combs in toward their keel and draw the whole plume through
+      // the open lip. Use that shortened height on the spring curve as well.
+      const reach = smoothstep(.71, 1, wPart.x).mul(plume)
+      const opening = sin(wave(.93).add(wPose.w)).mul(.27).add(.93)
+      const width = fold.mul(.88).oneMinus()
+      const wLx = positionLocal.x.sub(.015).mul(width).add(.015).mul(wGirth)
+      const h = mix(positionLocal.y, float(.696), fold)
+      const wLy = h.mul(wH)
+      const wLz = positionLocal.z.mul(width).mul(mix(float(1), opening, reach)).mul(wGirth)
       const wRx = wLx.mul(wCy).sub(wLz.mul(wSy))
       const wRz = wLx.mul(wSy).add(wLz.mul(wCy))
       const localP = vec3(wRx, wLy, wRz).toVar()
@@ -648,18 +660,18 @@ export class VentFauna {
         If(slot.w.equal(idx), () => { found.assign(slot) })
       })
       const springBend = float(0).toVar()
-      If(found.z.greaterThan(0).and(wEdgeFade.greaterThan(0.01)), () => {
+      If(found.z.greaterThan(0).and(wEdgeFade.greaterThan(0.01)).and(living.greaterThan(0)), () => {
         const angle = found.xy.length().toVar()
         springBend.assign(angle)
         const dir = found.xy.div(max(angle, 1e-6)).toVar()
         const column = vec3(dir.x.mul(sin(angle)), cos(angle), dir.y.mul(sin(angle))).mul(found.z.mul(wEdgeFade).div(uUnitNeck))
-        curveOntoSpring(localP, positionLocal.y.div(uUnitNeck).clamp(0, 1), uUnitNeck, true, { column, root: vec3(0, 0, 0), tilted: false })
+        curveOntoSpring(localP, h.div(uUnitNeck).clamp(0, 1), uUnitNeck, true, { column, root: vec3(0, 0, 0), tilted: false })
       })
       const swayKeep = float(1.0).sub(clamp(springBend.mul(0.65), float(0.0), float(0.75)))
-      const wBend = wPart.x.mul(wPart.x)
-      const wSway = sin(wave(1.85).add(wPose.w)).mul(0.16).mul(swayKeep)
-      const wSwayZ = cos(wave(1.42).add(wPose.w.mul(1.3))).mul(0.11).mul(swayKeep)
-      const wShiver = sin(wave(5.2).add(wPose.w.mul(2.1)).add(wPart.z)).mul(wPart.y).mul(0.013).mul(wEdgeFade)
+      const wBend = h.mul(h).mul(living)
+      const wSway = sin(wave(1.85).add(wPose.w)).mul(0.071).mul(swayKeep)
+      const wSwayZ = cos(wave(1.42).add(wPose.w.mul(1.3))).mul(0.066).mul(swayKeep)
+      const wShiver = sin(wave(5.2).add(wPose.w.mul(2.1)).add(wPart.z)).mul(reach).mul(.012).mul(width).mul(wEdgeFade)
       const wDx = wPose.y.mul(swayKeep).add(wSway).mul(wBend).mul(wH).add(wShiver)
       const wDz = wPose.z.mul(swayKeep).add(wSwayZ).mul(wBend).mul(wH)
       const outP = vec3(wOrig.x.add(localP.x).add(wDx), wOrig.y.add(localP.y), wOrig.z.add(localP.z).add(wDz))
@@ -670,21 +682,29 @@ export class VentFauna {
     const wWorldN = normalize(vec3(wNAttr.x.mul(wCy).sub(wNAttr.z.mul(wSy)), wNAttr.y, wNAttr.x.mul(wSy).add(wNAttr.z.mul(wCy))))
     this.wormMat.normalNode = normalize(cameraViewMatrix.mul(vec4(wWorldN, 0)).xyz.toVarying('vWormNorm'))
     const wColV = attribute('color', 'vec3').toVarying('vWormCol')
-    const foot = Fn(() => {
-      const h = wPart.x.mul(wOrig.w).sub(.06)
-      const bed = vec3(.19, .165, .13).toVar()
-      if (look) If(blendU.x.greaterThan(.5).and(h.lessThan(.6)), () => {
+    const bed = Fn(() => {
+      const tone = vec3(.15, .134, .11).toVar()
+      if (look) If(blendU.x.greaterThan(.5).and(plume.lessThan(.5)), () => {
         const at = wOrig.xyz.add(vec3(positionLocal.x, .06, positionLocal.z))
-        bed.assign(look.groundBedColour ? look.groundBedColour(at) : look.groundColour(at, float(1), float(0)))
+        tone.assign(look.groundBedColour ? look.groundBedColour(at) : look.groundColour(at, float(1), float(0)))
       })
-      return vec4(bed, h)
+      return tone
     })().toVarying('vVentBed')
-    const share = bedShareNode(foot.w, .23)
-    const wGlowV = wPart.y.mul(float(.74).add(sin(wave(1.1).add(wPose.w)).mul(.22)))
-      .mul(smoothstep(.2, 1.4, cameraPosition.sub(wOrig.xyz).length())).toVarying('vWormGlow')
-    this.wormMat.colorNode = mix(wColV, foot.xyz, share)
-    this.wormMat.roughnessNode = mix(float(.51), float(BED_ROUGHNESS), share)
-    this.wormMat.emissiveNode = vec3(1, .16, .055).mul(wGlowV).mul(nightVisNode.mul(1.45).add(.08))
+    const shell = vec4(wPart.x, wPart.x.mul(wOrig.w).sub(.06), plume, living).toVarying('vVentTube')
+    const share = bedShareNode(shell.y, .185)
+    const wGlowV = wPart.y.mul(float(.78).add(sin(wave(1.1).add(wPose.w)).mul(.16)))
+      .mul(fold.oneMinus()).mul(smoothstep(.2, 1.4, cameraPosition.sub(wOrig.xyz).length())).toVarying('vWormGlow')
+    // Growth rings in the mineral wall, a thin pearl edge where it meets the gills.
+    const ridge = smoothstep(.56, .99, cos(shell.x.mul(183).add(sin(shell.x.mul(37)))))
+    const lip = smoothstep(.57, .75, shell.x).mul(shell.w)
+    const glaze = mix(bed, wColV, lip.mul(.24).add(.34)).mul(ridge.mul(.16).add(.83))
+    const tube = mix(glaze, bed, share)
+    const gill = attribute('position', 'vec3')
+    const grain = gill.x.mul(561).add(gill.y.mul(31)).toVarying('vGillGrain')
+    const fibres = wColV.mul(sin(grain).mul(.13).add(.91))
+    this.wormMat.colorNode = mix(tube, fibres, shell.z)
+    this.wormMat.roughnessNode = mix(float(BED_ROUGHNESS), float(.37), lip)
+    this.wormMat.emissiveNode = vec3(1, .098, .041).mul(wGlowV).mul(nightVisNode.mul(1.28).add(.065))
     applyCurve(this.wormMat)
 
     this.wormMesh = new T.Mesh(this.wormGeom, this.wormMat)
@@ -745,7 +765,7 @@ export class VentFauna {
     const target = visitor.xyz.sub(origin)
     const reach = target.length()
     const interest = smoothstep(.83, .97, sin(cycle.mul(18).add(phase)))
-      .mul(smoothstep(2, 7, reach).oneMinus()).mul(fish).mul(visitor.w)
+      .mul(smoothstep(2, 7, reach).oneMinus()).mul(fish).mul(visitor.w.min(1))
     const glance = target.div(reach.max(.1)).mul(interest.mul(.68))
     const swimming = along.add(glance).add(vec3(0, bob.mul(.28), 0))
     const forward = staged ? vec3(0, 0, 1) : normalize(mix(grazing, swimming, fish).add(vec3(.00001, 0, 0)))
@@ -909,7 +929,7 @@ export class VentFauna {
   }
 
   private detail(eye: { x: number; y: number; z: number }, mobile: boolean, force = false): void {
-    ventVisitors(this.field, this.visitors)
+    ventVisitors(this.field, this.visitors, waterTime())
     if (chooseVentDetail(this.field, eye, mobile) || force) {
       this.worms.select(this.field, mobile)
       this.swimmers.select(this.field, mobile)
