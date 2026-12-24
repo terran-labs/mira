@@ -13,9 +13,9 @@ import { archRng } from '../../architecture/grammar'
 import { CLASS_BUILDERS, DETAIL, type VeilSpec } from './classes'
 import { CraftMeshes, type MeshData, type V3 } from './mesh'
 import { sharedMaterials, styleMaterials } from './styles'
-import { ufoParams } from './params'
+import { opalHull, ufoParams } from './params'
 import {
-  CRAFT_FORMS, CRAFT_SCALE_RANGE, type Craft, type CraftLight, type CraftOptions, type CraftPart,
+  CRAFT_FORMS, CRAFT_SCALE_RANGE, OPAL_STYLE_IDS, type Craft, type CraftLight, type CraftOptions, type CraftPart,
   type CraftStyleId, type HullEnvelope, type Vec3,
 } from './types'
 
@@ -216,7 +216,8 @@ export function generateCraft(options: CraftOptions): Craft {
   const { form, scale } = craftChoices(options)
   const rng = archRng(Math.imul(seed, 0x9e3779b1) ^ hashClass(classId))
   const meshes = new CraftMeshes()
-  const result = CLASS_BUILDERS[classId](meshes, rng, form, scale, DETAIL[lod])
+  const family = options.opalHull ?? (OPAL_STYLE_IDS.includes(style) ? opalHull.value : 0)
+  const result = CLASS_BUILDERS[classId](meshes, rng, form, scale, DETAIL[lod], family)
 
   // Recentre on the bounding box of everything solid (lights alone for an orb formation), and
   // size it so its greatest extent is exactly `scale`: builders draw proportions, and a few

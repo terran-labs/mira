@@ -47,7 +47,7 @@ export interface ClassResult {
   formationB?: V3[]
 }
 
-export type ClassBuilder = (m: CraftMeshes, rng: Rng, form: string, S: number, d: Detail) => ClassResult
+export type ClassBuilder = (m: CraftMeshes, rng: Rng, form: string, S: number, d: Detail, opalHull?: number) => ClassResult
 
 /** Light colours, linear RGB. Warm white leads; Mira's own gold is among them. */
 const LIGHTS: Record<string, V3> = {

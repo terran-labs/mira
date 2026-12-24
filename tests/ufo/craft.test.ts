@@ -6,6 +6,7 @@
  * No tuning is pinned: proportions and light counts may change freely.
  */
 import { describe, expect, it } from 'vitest'
+import { OPAL_SHAPES } from '../../src/world/ufo/motion/opalVisitSwitch'
 import {
   CRAFT_CLASS_IDS, CRAFT_FORMS, CRAFT_STYLE_IDS, CRAFT_TRIANGLE_BUDGET, generateCraft, styleMaterials,
   type Craft, type CraftLod,
@@ -80,6 +81,21 @@ describe('UFO craft generator', () => {
         c.dispose()
       }
       expect(keys.size, classId).toBeGreaterThan(1)
+    }
+  })
+
+  it.each(OPAL_SHAPES)('keeps the $id visit in scale with working lamps and beam at each detail', shape => {
+    const { classId, form, seed, finish: style, visitScale: scale } = shape
+    for (const opalHull of [0, 1, 2, 3]) {
+      let lights: number | undefined
+      for (const lod of [0, 1, 2] as const) {
+        const c = generateCraft({ classId, form, seed, style, scale, lod, opalHull })
+        expect(faults(c)).toEqual([])
+        lights ??= c.anchors.lights.length
+        expect(lights).toBeGreaterThan(0)
+        expect(c.anchors.lights).toHaveLength(lights)
+        c.dispose()
+      }
     }
   })
 
