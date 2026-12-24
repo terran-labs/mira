@@ -1173,9 +1173,25 @@ export class GameAudio implements System {
     const now = context.currentTime
     if (now - this.hornAt < HORN_GAP) return
     this.hornAt = now
-    this.hornOptions.hz = this.score?.hornHz ?? HORN_HZ
+    const hz = this.hornOptions.hz = this.score?.hornHz ?? HORN_HZ
     this.cue('horn', undefined, this.hornOptions)
+    this.onHornSounded?.(hz)
   }
+  /** Called each time the local horn actually sounds, with its pitch: networking relays it from here. */
+  onHornSounded?: (hz: number) => void
+  /**
+   * Another player's horn, heard from their vehicle at `position`. `hz` is the pitch they heard.
+   * A listener whose own music is playing hears it on their own chord instead, so it is in key
+   * for them too; with the music off it sounds at the sender's pitch. Follows the air, the
+   * cue limit, pause and mute like any other positioned cue.
+   */
+  remoteHorn(position: Position, hz: number): void {
+    if (this.context?.state !== 'running' || this.paused || !this.enabled) return
+    const sent = Number.isFinite(hz) ? Math.min(1100, Math.max(200, hz)) : HORN_HZ
+    this.remoteHornOptions.hz = this.score?.hornHz ?? sent
+    this.cue('horn', position, this.remoteHornOptions, true)
+  }
+  private readonly remoteHornOptions: CueOptions = { hz: HORN_HZ }
   private hornAt = -Infinity
   private readonly hornOptions: CueOptions = { hz: HORN_HZ }
   /** The music line of Copy diagnostics. */

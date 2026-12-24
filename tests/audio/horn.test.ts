@@ -41,6 +41,23 @@ describe('horn', () => {
     }
     expect(get.call({ active: false, synth: { root: 55 } })).toBeNull()
   })
+  // Bug caught: the relay sending a horn the player never heard, or a remote horn out of key.
+  it('reports each horn that sounded and plays a remote one from its vehicle', () => {
+    const { audio } = fixture(330)
+    const sent: number[] = []
+    audio.onHornSounded = (hz: number) => sent.push(hz)
+    audio.horn(); audio.horn()
+    expect(sent).toEqual([330])
+    Object.assign(audio, { enabled: true, remoteHornOptions: { hz: HORN_HZ } })
+    const at = { x: 5, y: 1, z: -3 }
+    audio.remoteHorn(at, 440)
+    expect(audio.cue.mock.calls[1]).toEqual(['horn', at, { hz: 330 }, true])
+    audio.score = { hornHz: null }
+    audio.remoteHorn(at, 99999)
+    expect(audio.cue.mock.calls[2][2].hz).toBe(1100)
+    audio.enabled = false; audio.remoteHorn(at, 440)
+    expect(audio.cue).toHaveBeenCalledTimes(3)
+  })
   it('stays silent while paused or before the audio runs', () => {
     const paused = fixture(null); paused.audio.paused = true; paused.audio.horn()
     expect(paused.audio.cue).not.toHaveBeenCalled()
