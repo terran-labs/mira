@@ -52,6 +52,8 @@ const SHOTS = [
   { name: 'sliced-live', query: `${A}&far=desert&farSeed=7&tier=2&noworker=1`, desktop: true },
 ].filter(s => !only || only.includes(s.name))
 const SIZES = [{ label: 'desktop', width: 1280, height: 800 }, { label: 'phone', width: 390, height: 844 }]
+// A phone-sized window is not a phone page: the game calls a page a phone by its user agent (src/core/device.ts).
+const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
 
 const server = nexusUrl ? null : spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--port', String(port), '--strictPort', '--host', '127.0.0.1'], { stdio: ['ignore', 'pipe', 'pipe'] })
 const serverPid = server?.pid
@@ -73,9 +75,11 @@ try {
   browser = process.env.NEXUS_CDP ? await chromium.connectOverCDP(process.env.NEXUS_CDP) : await chromium.launch({ ...(chromePath ? { executablePath: chromePath } : { channel: 'chrome' }), headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] })
   for (const size of SIZES) {
     const phone = size.label === 'phone'
-    const ctx = await browser.newContext(phone ? { viewport: size, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } : { viewport: size })
+    const ctx = await browser.newContext(phone ? { viewport: { width: size.width, height: size.height }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, userAgent: PHONE_AGENT } : { viewport: size })
     for (const shot of SHOTS) {
-      if (phone && shot.desktop) continue
+      // On a phone the tier is the level's own (High here), never forced: only the painted takes are phone takes.
+      if (phone && (shot.desktop || !shot.query.includes('tier=0'))) continue
+      const query = phone ? shot.query.replace('&tier=0', '&level=3') : shot.query
       const page = await ctx.newPage()
       const errors = []
       page.on('pageerror', e => errors.push(e.message))
@@ -83,9 +87,14 @@ try {
       const file = path.join(out, `${shot.name}-${size.label}.png`)
       const row = { name: shot.name, size: size.label, file, ok: false }
       try {
-        await page.goto(`${base}?${shot.query}`, { timeout: 60000 })
+        await page.goto(`${base}?${query}`, { timeout: 60000 })
         if (shot.hold) { await page.waitForFunction(() => window.farViewBench?.stats?.paints + window.farViewBench?.stats?.renders > 0, null, { timeout: 60000 }); await page.waitForTimeout(2500) }
         else await page.waitForFunction(() => window.farViewBench?.settled === true, null, { timeout: 90000 })
+        if (phone) {
+          const profile = await page.evaluate(async () => (await import('/src/core/quality.ts')).resolvedQualityProfile())
+          const bench = await page.evaluate(() => ({ profile: window.farViewBench.profile, tier: window.farViewBench.tier }))
+          if (profile !== 'mobile' || bench.profile !== 'mobile' || bench.tier !== 0) throw new Error(`not a phone page: profile ${profile}, bench ${JSON.stringify(bench)}`)
+        }
         await page.screenshot({ path: file })
         Object.assign(row, await page.evaluate(() => window.farViewBench), { ok: true })
       } catch (e) {

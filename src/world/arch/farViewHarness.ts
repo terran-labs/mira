@@ -6,7 +6,8 @@
  * world here is the same coarse copy the far view uses, drawn simply: this page judges the
  * far view, not the near ground or the monolith. No interface is drawn.
  *
- *   ?near=alpine&nearSeed=4&far=desert&farSeed=7&tier=0|1|2&dist=38&side=6&eye=2.4&fill=0
+ *   ?near=alpine&nearSeed=4&far=desert&farSeed=7&level=0..5&dist=38&side=6&eye=2.4&fill=0
+ *   &tier=0|1|2   force a tier; without it the tier is the quality level's own for this device's profile
  *   &change=archipelago:3   after the first world is ready, change destination (to capture the swap)
  *   &hold=1   never generate the ground: the sky-and-haze view shown before it arrives
  *   &noworker=1   generate in slices on the main thread   &drive=1   walk the eye in and out
@@ -14,14 +15,16 @@
  * `window.farViewBench` reports { ready, phase, stats, ms, errors } for a capture script.
  */
 import * as THREE from 'three/webgpu'
+import { presetCell, resolvedQualityProfile, type QualityLevel } from '../../core/quality'
 import { ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, type ArchSite, type FarViewTier } from './contract'
+import { archFarView, farViewTier } from './farViewParams'
 import { FarView } from './FarView'
 import { buildFarMesh, farMeshIndices } from './farMesh'
 import { buildFarWorld, farHeightAt, type FarWorld } from './farWorld'
 
 const q = new URLSearchParams(location.search)
 const num = (k: string, d: number) => { const v = Number(q.get(k)); return q.has(k) && Number.isFinite(v) ? v : d }
-const bench = { ready: false, settled: false, stats: {} as Record<string, unknown>, ms: {} as Record<string, number>, errors: [] as string[], targetBytes: 0 }
+const bench = { profile: '', level: -1, tier: -1, ready: false, settled: false, stats: {} as Record<string, unknown>, ms: {} as Record<string, number>, errors: [] as string[], targetBytes: 0 }
 ;(window as unknown as { farViewBench: typeof bench }).farViewBench = bench
 addEventListener('error', e => bench.errors.push(String(e.message)))
 addEventListener('unhandledrejection', e => bench.errors.push(String(e.reason)))
@@ -109,7 +112,12 @@ frame.position.set(p[0], p[1], p[2])
 frame.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, new THREE.Vector3(0, 1, 0), new THREE.Vector3(n[0], n[1], n[2])))
 scene.add(frame)
 
-const tier = Math.max(0, Math.min(2, Math.round(num('tier', 2)))) as FarViewTier
+// The tier comes the way the game's does: the quality level's own row for this device's profile
+// (a phone by its user agent, src/core/device.ts). ?tier= overrides it, for desktop comparisons only.
+const level = Math.max(0, Math.min(5, Math.round(num('level', 3)))) as QualityLevel
+const profile = resolvedQualityProfile()
+const tier: FarViewTier = q.has('tier') ? Math.max(0, Math.min(2, Math.round(num('tier', 2)))) as FarViewTier : farViewTier(Number(presetCell(archFarView.def.id, level, profile) ?? archFarView.def.default))
+bench.profile = profile; bench.level = level; bench.tier = tier
 const view = new FarView({ renderer, tier: () => tier, curve: false, worker: !q.has('noworker'), holdGround: q.has('hold') })
 scene.add(view.apertureMesh)
 // By default the far view finds the far arch's site itself; ?farSite=bench hands it the bench's own pick.
