@@ -59,13 +59,15 @@ export function redwoodStump(seed: number, level: 'near' | 'far', look: RedwoodL
     const grain = Math.sin(angle * 7 + phase) + 0.48 * Math.cos(angle * 11 - phase)
     const cleft = Math.exp(5 * (Math.cos(angle - wound) - 1))
     const splinter = random() ** 5 * 0.56
-    const top = Math.min(4, height + 0.18 + 0.22 * Math.sin(3 * angle + phase)
+    // Leave room for the broken fibres on the upper surface.
+    const top = Math.min(3.91, height + 0.18 + 0.22 * Math.sin(3 * angle + phase)
       + 0.11 * grain + splinter - cleft * height * 0.41)
     const width = radius + 0.088 * grain
     const inside = radius * hollowness + 0.12 * Math.sin(angle * 4 + phase)
     const moss = Math.max(0, Math.sin(4 * angle + phase) * 0.58 + Math.cos(7 * angle) * 0.3 + 0.35)
     const point = (r: number, y: number) => v3(r * Math.cos(angle + 0.014 * y), y, r * Math.sin(angle + 0.014 * y))
-    const foot = width + 0.13 + 0.06 * grain
+    // Even the deepest root fold stays within 25 cm of the cylinder.
+    const foot = width + 0.095 + 0.015 * grain
     const lip = width - 0.09
     // From buried roots up the outside, across the shredded sapwood,
     // down the charred heartwood and into the bottom of the hollow.
