@@ -15,13 +15,17 @@ import { LakeFloorScenery } from '../../src/world/terrain/LakeFloorScenery'
 import { MarsRocks } from '../../src/world/terrain/MarsRocks'
 import { DEFAULT_OUTCROP_RECIPES } from '../../src/world/terrain/outcropRecipes'
 import { TerrainOutcroppings } from '../../src/world/terrain/TerrainOutcroppings'
+import { Caverns } from '../../src/world/terrain/caves/Caverns'
+import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { createTerrainColliders, reshapeTerrainColliders } from '../../src/world/terrain/collider'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { GroundTiles, changedGround, movedThings, sameValue } from '../../src/world/terrain/groundTiles'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { SCULPT, type SculptStamp } from '../../src/world/terrain/sculpt'
+import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { SpringCaves } from '../../src/world/terrain/SpringCaves'
 import { Volcanics } from '../../src/world/terrain/volcanics'
 
 const SEED = 373048
@@ -63,6 +67,16 @@ const SYSTEMS: Record<string, Make> = {
   rocks: (s, w, g) => new MarsRocks(s, w, g, camera),
   'lake floor': (s, w, g) => { const floor = new LakeFloorScenery(s, w, g, camera); return { rebuild: changed => floor.rebuild(undefined, changed), dispose: () => floor.dispose() } },
   water: (s, w, g) => new Volcanics(s, g, () => 1, () => 1, camera, undefined, w),
+  caverns: (s, w, g) => {
+    const look = createTerrainMaterial(), caverns = new Caverns(s, w, g, camera, look, createCaveRock(look))
+    // A cavern whose ground moved is made again a few milliseconds a frame.
+    const settle = () => { do caverns.update(0); while (caverns.remaking) }
+    return { rebuild: changed => { settle(); caverns.rebuild(changed); settle() }, dispose: () => caverns.dispose() }
+  },
+  'spring caves': (s, w, g) => {
+    const look = createTerrainMaterial(), caves = new SpringCaves(s, w, g, undefined, look, createCaveRock(look))
+    return { rebuild: changed => caves.rebuild(changed), dispose: () => caves.dispose() }
+  },
 }
 
 beforeAll(async () => { await initPhysics() })
@@ -79,8 +93,9 @@ describe.each(['alpine', 'mars'])('a stroke on %s', planet => {
     const spawn = old.layout.spawns[0]
     const at = (p: { x: number; z: number }, a: number): SculptStamp => ({ t: a > 0 ? SCULPT.raise : SCULPT.carve, x: p.x, z: p.z, r: 18, a: Math.abs(a) })
     strokes.push(['in the open', [at({ x: spawn.x + 90, z: spawn.z + 60 }, 4)]])
-    const busy = [rock && at(rock, 5), base && at({ x: base.x + base.footprintRadius + 30, z: base.z }, -4), river && at(river, 3)].filter(s => !!s)
-    if (busy.length) strokes.push(['on rock, base and river', busy])
+    const cavern = old.caverns?.[0], cave = old.caves?.[0]
+    const busy = [cavern && at({ x: cavern.centreX + cavern.clearRadius * 0.5, z: cavern.centreZ }, 2), cave && at({ x: cave.x + 20, z: cave.z }, 2), rock && at(rock, 5), base && at({ x: base.x + base.footprintRadius + 30, z: base.z }, -4), river && at(river, 3)].filter(s => !!s)
+    if (busy.length) strokes.push(['on rock, base, river and caves', busy])
   })
 
   it.each([0, 1])('leaves the world a newcomer would find (stroke %i)', which => {

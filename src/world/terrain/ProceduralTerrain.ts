@@ -1469,9 +1469,9 @@ export class ProceduralTerrain implements Terrain {
     this.benthic.rebuild(); yield
     this.seabed.rebuild(); yield
     this.sunken.rebuild(); yield
-    this.caves.rebuild(); yield
+    this.caves.rebuild(changed); yield
     this.arches.rebuild(); yield
-    this.caverns.rebuild(); yield
+    this.caverns.rebuild(changed); yield
     this.rtin.rebuild(); yield
     this.buildSkyAccess(changed); yield
     this.cascadeFerns.rebuild(); yield

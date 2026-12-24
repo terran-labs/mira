@@ -98,6 +98,8 @@ export function changedGround(old: TerrainData | null | undefined, next: Terrain
 export function sameValue(old: unknown, next: unknown, notes = false): boolean {
   if (Object.is(old, next)) return true
   if (typeof old !== 'object' || typeof next !== 'object' || !old || !next) return old === next
+  if (old instanceof Float32Array && next instanceof Float32Array) return sameBits(old, next)
+  if (old instanceof Uint32Array && next instanceof Uint32Array) return sameBits(old, next)
   if (ArrayBuffer.isView(next) || Array.isArray(next)) {
     if (!(ArrayBuffer.isView(old) || Array.isArray(old))) return false
     const a = old as ArrayLike<unknown>, b = next as ArrayLike<unknown>
@@ -108,6 +110,15 @@ export function sameValue(old: unknown, next: unknown, notes = false): boolean {
   const a = old as Record<string, unknown>, b = next as Record<string, unknown>
   for (const key in b) if (!sameValue(a[key], b[key], notes)) return false
   if (!notes) for (const key in a) if (a[key] !== undefined && !(key in b)) return false
+  return true
+}
+
+/** The same for two lists of 32 bit numbers, word by word: a world's ground is millions of them, and asking each through the general case took 70 ms a stroke. */
+function sameBits(old: Float32Array | Uint32Array, next: Float32Array | Uint32Array): boolean {
+  const n = old.length
+  if (n !== next.length) return false
+  const a = new Int32Array(old.buffer, old.byteOffset, n), b = new Int32Array(next.buffer, next.byteOffset, n)
+  for (let i = 0; i < n; i++) if (a[i] !== b[i]) return false
   return true
 }
 
