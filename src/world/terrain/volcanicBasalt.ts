@@ -71,7 +71,7 @@ function plant(data: TerrainData, sampler: HeightSampler) {
     const dipCorrection = style < 0.28 ? 0 : sy * (style < 0.61 ? 0.21 + unit(7) * 0.31 : 0.76 + unit(7) * 0.24)
     const root = y - 0.11 * sy
     if (DRUMS.some(d => {
-      const centre = root - d.z * grade * sz + d.x * sx * Math.sin(roll) + 0.06 * sy
+      const centre = root - d.z * grade * sz + d.x * sx * Math.sin(roll) + 0.21 * sy
       const exposed = centre - ground(d.x, d.z)
       return exposed > 0.38 * sy || exposed < -0.55 * sy
     })) continue
@@ -86,7 +86,7 @@ function plant(data: TerrainData, sampler: HeightSampler) {
     const skirtBottomY = root + BASALT_BASE * sy - Math.abs(roll) * radius
     if (footMinY < Math.max(2, skirtBottomY + sy) || footMaxY > y + 4 * sy) continue
     sites.push({ x, y: root, z, sx, sy, sz, radius, yaw, pitch: 0, roll, archetype: 0,
-      solid: true, footMinY, footMaxY, skirtBottomY, dipCorrection, topY: y + sy * 7 })
+      solid: true, footMinY, footMaxY, skirtBottomY, dipCorrection, topY: y + sy * 9 })
   }
   return sites
 }
@@ -99,16 +99,20 @@ function createMaterial(mobile: boolean) {
   const joint = attribute('cliffCavity', 'vec3')
   material.positionNode = positionLocal.add(vec3(0, attribute('cliffDip', 'vec2').x.mul(joint.y), 0))
   const p = shadeAt(positionWorld)
-  const streaks = fastNoise3(p.mul(vec3(2.5, 0.15, 2.5)))
-  const grain = fastFractalNoise3(p.mul(4.1), mobile ? 1 : 2, 2.24, 0.56).toVar()
-  const basalt = mix(color(0x232733), color(0x37373c), grain.mul(0.18).add(0.48))
-  const dust = smoothstep(0.72, 0.96, normalWorldGeometry.y).mul(grain.mul(0.055).add(0.16))
-  const runoff = smoothstep(0.45, 0.74, streaks).mul(joint.z).mul(0.036)
-  const stone = mix(basalt, color(paletteFor(LOOK_KALRAITH).groundDark), dust.add(runoff)).mul(joint.x)
+  const streaks = fastNoise3(p.mul(vec3(1.6, 0.092, 1.6))).toVar()
+  const grain = fastFractalNoise3(p.mul(3.25), mobile ? 1 : 2, 2.24, 0.56).toVar()
+  const basalt = mix(color(0x202631), color(0x495465),
+    grain.mul(0.22).add(streaks.mul(0.24)).add(0.48).clamp())
+  const dust = smoothstep(0.72, 0.96, normalWorldGeometry.y).mul(grain.mul(0.055).add(0.105))
+  const runoff = smoothstep(0.33, 0.67, streaks).mul(joint.z).mul(0.039)
+  const hairline = smoothstep(0.008, 0.044, streaks.add(grain.mul(0.09)).abs()).mul(0.3).add(0.7)
+  const stone = mix(basalt, color(paletteFor(LOOK_KALRAITH).groundDark), dust.add(runoff))
+    .mul(joint.x).mul(hairline)
   material.colorNode = skipInNormalsPrePass(stone, vec3(0.5))
   material.emissiveNode = skipInNormalsPrePass(outdoorMinimum(normalView).floor, vec3(0))
   // Shallow pitting in the same field as the exposed grain.
-  const h = grain.mul(0.0014).mul(float(1).sub(smoothstep(25, 90, positionView.length())))
+  const h = grain.mul(0.0038).add(streaks.mul(0.006))
+    .mul(float(1).sub(smoothstep(25, 90, positionView.length())))
   const dx = positionView.dFdx(), dy = positionView.dFdy()
   const a = dy.cross(normalView), b = normalView.cross(dx)
   const det = dx.dot(a)
