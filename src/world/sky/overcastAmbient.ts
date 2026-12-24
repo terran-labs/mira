@@ -30,7 +30,11 @@ export function overcastShare(cover: number): number {
  * while the loss of colour holds at any hour. Writes into and returns `rgb`.
  */
 export function applyOvercastAmbient(rgb: { r: number; g: number; b: number }, cover: number, amount: number, day: number): { r: number; g: number; b: number } {
-  const k = Math.min(1, Math.max(0, amount)) * overcastShare(cover)
+  return applyDeckLight(rgb, Math.min(1, Math.max(0, amount)) * overcastShare(cover), day)
+}
+
+/** The same move by a share worked out elsewhere: 0 leaves `rgb` exactly as it was, 1 is a closed deck (#871). */
+export function applyDeckLight(rgb: { r: number; g: number; b: number }, k: number, day: number): { r: number; g: number; b: number } {
   if (!(k > 0)) return rgb
   const lum = 0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b
   const keep = 1 - OVERCAST_NEUTRAL * k

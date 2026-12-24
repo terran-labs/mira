@@ -1172,6 +1172,15 @@ export const skyOvercastAmbient = defineParam<number>({
   id: 'sky.overcastAmbient', label: 'Shade lit by the cloud overhead (0 as now)', group: 'Sky', scope: 'world',
   default: 0, min: 0, max: 1, step: 0.05,
 })
+/**
+ * Weather you can drive into (#871): the cloud cover above the camera drives the shade and the haze, so
+ * driving under a storm cell turns the light flat and grey and takes the far ridge (src/world/weather/
+ * localWeather.ts). 0 is the world as it was. A world setting, so a convoy drives into the same weather.
+ */
+export const weatherDriveInto = defineParam<number>({
+  id: 'weather.driveInto', label: 'Weather you can drive into (0 off)', group: 'Weather', scope: 'world',
+  default: 0, min: 0, max: 1, step: 0.05,
+})
 /** Share of the sky's own Mie haze (dust, vapour) that stands between the camera and the land. */
 export const aerialMie = defineParam<number>({
   id: 'weather.aerialMie', label: 'Aerial perspective: sunward haze', group: 'Weather', scope: 'world',
