@@ -331,6 +331,9 @@ export class Sculpt {
       for (let k = 0; k < perRow; k++) {
         const t = this.random() * tau, top = Math.cos(t), flank = Math.sin(t)
         n.copy(sUp).multiplyScalar(top / rh).addScaledVector(sSide, flank / rw).normalize()
+        // Skin that faces the sky wears none: there a lock's shadow falls straight under it, and the
+        // shadow map draws it as blocks. The modelled coat shows there instead.
+        if (n.y > .8) continue
         flow.set(0, -1, 0).addScaledVector(n, n.y)
         const steep = flow.length()
         // On skin that faces the sky a lock lies close: one standing off it throws a shadow the

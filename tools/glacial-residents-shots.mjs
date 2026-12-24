@@ -8,8 +8,8 @@
  * A take is { size: desktop|phone, level, hour, subject: 'yeti'|'bears'|'lone', look: 0|1|2,
  * shot: 'close'|'drive'|'wide'|'portrait' (of `member`, default the leader), tag, frames, every, params, at, seed, track, until, clock, freeze } (`at`: seconds added to the room
  * clock, to film another part of their day; `until: 'walking'` runs the clock on until most of them walk;
- * `track` moves the camera with them; `clock` starts the room clock at that second and `freeze` stops it
- * that many seconds on, so takes at different settings show the same moment). The camera stands still on the side of the animals
+ * `track` moves the camera with them; `clock` starts the room clock at that second and `freeze` stops the
+ * page on the frame that many seconds on, so takes at different settings show the same moment). The camera stands still on the side of the animals
  * with the clearest view, `close` a few metres off at a standing person's eye, `drive` at a
  * driver's eye from where a passing vehicle would be, `wide` far enough to hold the whole file.
  * The page's clock advances 1/60 s per drawn frame, and the first recorded frame comes after a
@@ -51,7 +51,14 @@ const initHook = () => {
   window.__frames = 0
   window.requestAnimationFrame = cb => raf(t => {
     // While a screenshot is taken (`__hold`), time stands still, so saved frames are consecutive game frames.
-    if (t !== lastReal) { lastReal = t; if (!window.__hold) { virtual += 1000 / 60; window.__frames++ } }
+    if (t !== lastReal) {
+      lastReal = t
+      if (!window.__hold) { virtual += 1000 / 60; window.__frames++ }
+      // Work the page does by itself on a named frame (`window.__due`, in frame order), so a take can
+      // stop on one exact frame however long the script outside takes to answer.
+      const due = window.__due
+      while (due?.length && window.__frames >= due[0].f) due.shift().fn()
+    }
     cb(virtual)
     window.__afterFrame?.()
   })
@@ -65,15 +72,29 @@ const install = () => {
    * clock is wall time, so on a slow machine everybody would otherwise walk fast between frames.
    */
   // `clock` starts the room clock at that second whatever the wall says, so two takes can be of the
-  // same moment; `freeze` stops it that many seconds later, and the animals with it.
-  window.frameClock = async (ahead, clock = null, freeze = null) => {
+  // same moment.
+  window.frameClock = async (ahead, clock = null) => {
     const day = await import('/src/world/sky/dayCycle.ts')
     const t0 = clock ?? day.dayNow() + ahead, f0 = window.__frames
-    const stop = freeze == null ? Infinity : t0 + freeze
-    day.setDayClock(() => Math.min(stop, t0 + (window.__frames - f0) / 60))
+    day.setDayClock(() => t0 + (window.__frames - f0) / 60)
     window.clockNow = () => day.dayNow()
-    window.clockStopped = () => day.dayNow() >= stop
+    window.__clockF0 = f0
     return t0
+  }
+  /**
+   * Stop the page on the frame `seconds` after the clock started, with the camera aimed five seconds
+   * before and again a second and a half before. Stopping the clock alone does not stop the animals:
+   * the time they show eases after the room's and never rests. Stopping the frames does.
+   */
+  window.holdAt = (subject, shot, member, track, seconds) => {
+    const stop = window.__clockF0 + Math.round(seconds * 60)
+    if (window.__frames > stop - 300) return { late: (window.__frames - (stop - 300)) / 60 }
+    window.__due = [
+      { f: stop - 300, fn: () => { window.frameCast(subject, shot, member, track) } },
+      { f: stop - 90, fn: () => { window.__framing = window.frameCast(subject, shot, member, track) } },
+      { f: stop, fn: () => { window.__hold = true; window.__held = true } },
+    ]
+    return { stop }
   }
   /** How far the camera moved and turned since the last call: it eases to a pose, and a frame taken on the way is smeared. */
   let lastEye = null, lastTurn = null
@@ -204,7 +225,7 @@ try {
       continue
     }
     await page.evaluate(install)
-    await page.evaluate(([ahead, clock, freeze]) => window.frameClock(ahead, clock, freeze), [take.at ?? 0, take.clock ?? null, take.freeze ?? null])
+    await page.evaluate(([ahead, clock]) => window.frameClock(ahead, clock), [take.at ?? 0, take.clock ?? null])
     await page.evaluate(({ level }) => {
       const { game, params } = window.mira
       game.quality.setAuto(false); game.quality.setLevel(level === 0 ? 1 : 0); game.quality.setLevel(level)
@@ -224,38 +245,52 @@ try {
     // The look is a world setting: the residents are rebuilt with it, behind the veil.
     await ticks(page, 60); await veil(page)
     await page.waitForFunction(() => window.residents()?.all.length > 0, null, { timeout: 60000 }).catch(() => {})
-    // A take of one frozen moment waits for that moment.
-    if (take.freeze != null) await page.waitForFunction(() => window.clockStopped(), null, { timeout: 180000 })
-    // A take of them walking waits for the walk: the clock runs until most of them are under way.
-    if (take.until === 'walking') for (let i = 0; i < 900; i++) {
-      const cast = await page.evaluate(subject => window.castNow(subject), take.subject)
-      if (cast.length && cast.filter(one => one.moving && one.speed > .2).length >= cast.length * .7) break
-      await ticks(page, 30)
-    }
-    let framing = await page.evaluate(([subject, shot, member, track]) => window.frameCast(subject, shot, member, track), [take.subject, take.shot, take.member ?? null, Boolean(take.track)])
-    if (!framing) {
-      report.push({ name, take, framing: null, errors })
-      console.log(JSON.stringify({ name, error: 'no residents to film', errors }))
+    const cast = [take.subject, take.shot, take.member ?? null, Boolean(take.track)]
+    const none = async (error) => {
+      report.push({ name, take, framing: null, error, errors })
+      console.log(JSON.stringify({ name, error, errors }))
       await writeFile(`${out}/report.json`, JSON.stringify(report, null, 1))
       await page.close()
-      continue
     }
-    // Three seconds of the world running with the camera in place, then aim again at where they are now.
-    await ticks(page, 180)
-    framing = await page.evaluate(([subject, shot, member, track]) => window.frameCast(subject, shot, member, track), [take.subject, take.shot, take.member ?? null, Boolean(take.track)])
-    // The camera eases to its pose. Wait until it has stopped, or say that it never did.
-    let drift = Infinity
-    for (let i = 0; i < (take.shot === 'portrait' || take.track ? 15 : 90) && drift > 1e-4; i++) { await ticks(page, 10); drift = await page.evaluate(() => window.cameraDrift()) }
-    framing.cameraDrift = drift
+    let framing
+    if (take.freeze != null) {
+      // A take of one exact moment: the page aims the camera and stops itself on that frame.
+      const plan = await page.evaluate(([subject, shot, member, track, seconds]) => window.holdAt(subject, shot, member, track, seconds), [...cast, take.freeze])
+      if (plan.late != null) { await none(`the moment passed ${plan.late.toFixed(1)} s before the take was ready: give it a later freeze`); continue }
+      await page.waitForFunction(() => window.__held, null, { timeout: 420000 })
+      framing = await page.evaluate(() => window.__framing)
+      if (!framing) { await none('no residents to film'); continue }
+      framing.cameraDrift = await page.evaluate(() => { window.cameraDrift(); return window.cameraDrift() })
+    } else {
+      // A take of them walking waits for the walk: the clock runs until most of them are under way.
+      if (take.until === 'walking') for (let i = 0; i < 900; i++) {
+        const now = await page.evaluate(subject => window.castNow(subject), take.subject)
+        if (now.length && now.filter(one => one.moving && one.speed > .2).length >= now.length * .7) break
+        await ticks(page, 30)
+      }
+      framing = await page.evaluate(([subject, shot, member, track]) => window.frameCast(subject, shot, member, track), cast)
+      if (!framing) { await none('no residents to film'); continue }
+      // Three seconds of the world running with the camera in place, then aim again at where they are now.
+      await ticks(page, 180)
+      framing = await page.evaluate(([subject, shot, member, track]) => window.frameCast(subject, shot, member, track), cast)
+      // The camera eases to its pose. Wait until it has stopped, or say that it never did.
+      let drift = Infinity
+      for (let i = 0; i < (take.shot === 'portrait' || take.track ? 15 : 90) && drift > 1e-4; i++) { await ticks(page, 10); drift = await page.evaluate(() => window.cameraDrift()) }
+      framing.cameraDrift = drift
+    }
     framing.clock = await page.evaluate(() => window.clockNow())
-    await ticks(page, 30)
+    // What the renderer submitted for the last frame, every pass together (shadows and reflections
+    // draw the animals again): the difference between two budgets is what the budget costs in view.
+    framing.render = await page.evaluate(() => { const r = window.mira.game.renderer.info.render; return { triangles: r.triangles, drawCalls: r.drawCalls ?? r.calls } })
+    const held = take.freeze != null
+    if (!held) await ticks(page, 30)
     await page.evaluate(subject => window.castNow(subject), take.subject)
-    const count = take.frames ?? FRAMES, every = take.every ?? EVERY
+    const count = held ? 1 : take.frames ?? FRAMES, every = take.every ?? EVERY
     const dir = count > 1 ? `${out}/${name}` : out
     await mkdir(dir, { recursive: true })
     const frames = []
     for (let f = 0; f < count; f++) {
-      await ticks(page, 1)
+      if (!held) await ticks(page, 1)
       if (f % every !== 0) continue
       await page.evaluate(() => { window.__hold = true })
       const cast = await page.evaluate(subject => window.castNow(subject), take.subject)
@@ -264,7 +299,7 @@ try {
       frames.push({ f, cast })
     }
     report.push({ name, take, profile, framing, frames, errors })
-    console.log(JSON.stringify({ name, count: framing.count, drift: framing.cameraDrift, dist: +framing.dist.toFixed(1), clear: +framing.clear.toFixed(2), errors: errors.length, firstError: errors[0] }))
+    console.log(JSON.stringify({ name, clock: framing.clock, triangles: framing.render?.triangles, drawCalls: framing.render?.drawCalls, count: framing.count, drift: framing.cameraDrift, dist: +framing.dist.toFixed(1), clear: +framing.clear.toFixed(2), errors: errors.length, firstError: errors[0] }))
     await writeFile(`${out}/report.json`, JSON.stringify(report, null, 1))
     await page.close()
   }
