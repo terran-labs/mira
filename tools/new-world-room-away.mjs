@@ -112,6 +112,7 @@ try {
       return { text: banner.innerText, disabled: button.disabled, ariaDisabled: button.getAttribute('aria-disabled') }
     })
     await frame('1-card-room-away')
+    await page.locator('.biome-banner:not([hidden])').first().screenshot({ path: join(out, `${view.name}-1-card-only.png`) })
     record(`${view.name}: card says nothing about a failed list`, !/could not|try again|unavailable|failed/i.test(card.text), JSON.stringify(card.text.replace(/\s+/g, ' ').slice(0, 160)))
     record(`${view.name}: New World for Me is enabled`, !card.disabled && card.ariaDisabled !== 'true')
 
@@ -134,8 +135,18 @@ try {
     const driven = await state()
     const moved = Math.hypot(driven.at[0] - alone.at[0], driven.at[2] - alone.at[2])
     record(`${view.name}: the vehicle moves under input with no room`, view.context.hasTouch || moved > 1, `${moved.toFixed(1)} m`)
-    await sleep(4000) // roll to a stop, so a later move could only be the game's doing
-    const before = await state()
+    // The vehicle may still be rolling. A move by the game would be a jump: sample its place
+    // ten times a second from here to the end and look at the longest single step.
+    await page.evaluate(() => {
+      const track = window.__track1008 = { longest: 0, last: null, speed: 0 }
+      setInterval(() => {
+        const p = window.mira.player.body.translation(), v = window.mira.player.body.linvel()
+        if (track.last) track.longest = Math.max(track.longest, Math.hypot(p.x - track.last.x, p.y - track.last.y, p.z - track.last.z))
+        track.last = { x: p.x, y: p.y, z: p.z }
+        track.speed = Math.max(track.speed, Math.hypot(v.x, v.y, v.z))
+      }, 100)
+    })
+    await sleep(2000)
 
     // The room service comes back behind the player.
     await startRoom()
@@ -146,11 +157,13 @@ try {
     }, null, { timeout: 120_000 }).catch(() => {})
     await sleep(1500)
     const shared = await state()
-    const drift = Math.hypot(shared.at[0] - before.at[0], shared.at[1] - before.at[1], shared.at[2] - before.at[2])
+    // At its fastest the vehicle covers speed x 0.1 s between samples; a slow frame can double that.
+    const track = await page.evaluate(() => window.__track1008)
+    const allowed = Math.max(1.5, track.speed * 0.4)
     record(`${view.name}: the room returning makes the world public`, shared.connected === true && /^public-volcanic#\d+~/.test(shared.room ?? ''), `${shared.room} after ${((Date.now() - returned) / 1000).toFixed(1)} s`)
     record(`${view.name}: no reload`, shared.marker === 'same page' && shared.origin === alone.origin)
     record(`${view.name}: same world`, shared.seed === alone.seed && shared.nameSeed === alone.nameSeed, `seed ${alone.seed} then ${shared.seed}`)
-    record(`${view.name}: the vehicle was not moved`, drift < 2, `${drift.toFixed(2)} m`)
+    record(`${view.name}: the vehicle was not moved`, track.longest < allowed, `longest step ${track.longest.toFixed(2)} m in 0.1 s at up to ${track.speed.toFixed(1)} m/s`)
     record(`${view.name}: the address names the public room`, /room=public-volcanic/.test(decodeURIComponent(shared.search)), shared.search)
     record(`${view.name}: the line shown when shared`, /public/i.test(shared.notice), JSON.stringify(shared.notice))
     const listed = await fetch(`http://127.0.0.1:${roomPort}/public-rooms?recipe=volcanic&order=recommended`).then(r => r.json()).catch(() => null)

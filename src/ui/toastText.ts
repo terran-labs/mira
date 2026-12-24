@@ -2,6 +2,7 @@
 
 import { isDefaultRoom } from '../core/roomAddress'
 import { isParallelRoom } from '../net/parallel'
+import { exactPublicRoom } from '../../shared/publicRooms'
 export { DEFAULT_ROOM } from '../core/roomAddress'
 
 /** Shorten `text` to at most `max` characters by cutting from the middle, keeping both ends. */
@@ -15,5 +16,6 @@ export function middleTruncate(text: string, max = 20): string {
 export function joinedText(room: string, name: string | undefined): string {
   const who = name ?? 'a player'
   // A parallel universe's name is a long random string, never something to read (net/parallel.ts).
-  return isDefaultRoom(room) ? `Joined as ${who}` : isParallelRoom(room) ? `Joined your parallel universe as ${who}` : `Joined room ${middleTruncate(room)} as ${who}`
+  // A public world someone made is named by a number and a random string: public, and not to be read (#1008).
+  return isDefaultRoom(room) || exactPublicRoom(room) ? `Joined as ${who}` : isParallelRoom(room) ? `Joined your parallel universe as ${who}` : `Joined room ${middleTruncate(room)} as ${who}`
 }

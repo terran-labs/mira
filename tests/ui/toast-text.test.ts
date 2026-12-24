@@ -5,6 +5,8 @@ import { joinedText, middleTruncate } from '../../src/ui/toastText'
 it('says "Joined as" in the public room and names any other room', () => {
   expect(joinedText('lobby', 'Zimipel')).toBe('Joined as Zimipel')
   expect(joinedText('race-night', 'Zimipel')).toBe('Joined room race-night as Zimipel')
+  // Bug (#1008): a made public world announced itself as "Joined room public-vol…351f41559".
+  expect(joinedText('public-volcanic#1025~5c7ffc99-b187-4735-9dd3-1a0351f41559', 'Jibu')).toBe('Joined as Jibu')
 })
 
 it('cuts long room names from the middle, keeping both ends', () => {
