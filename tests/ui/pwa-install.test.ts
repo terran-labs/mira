@@ -9,6 +9,8 @@ import {
   dismissMobileNudge,
   isInAppIosBrowser,
   isMobilePwaPlatform,
+  isNativeHost,
+  isStandaloneDisplay,
   shouldShowMobileNudge,
 } from '../../src/ui/pwa/install'
 
@@ -191,6 +193,36 @@ describe('PwaInstallController', () => {
     expect(ctrl.snapshot().canPrompt).toBe(false)
     expect(ctrl.snapshot().justInstalled).toBe(true)
 
+    ctrl.dispose()
+  })
+})
+
+describe('inside Mira\'s own app', () => {
+  // The iPhone app's web view has no "Safari/" in its user agent. Without this the player who
+  // installed Mira from the App Store is told to open Safari and pin it.
+  const appAgent = 'Mozilla/5.0 (iPhone; CPU iPhone OS 27_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148'
+  const nav = { userAgent: appAgent, platform: 'iPhone', maxTouchPoints: 5 } as unknown as Navigator
+  const win = (host: boolean) => Object.assign(new EventTarget(), {
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    ...(host ? { MiraNative: { version: () => 'mira-ios 1.0 (1)' } } : {}),
+  }) as unknown as Window
+
+  it('never asks an installed player to pin Mira or open Safari', () => {
+    expect(isNativeHost(win(true))).toBe(true)
+    expect(isStandaloneDisplay(win(true), nav)).toBe(true)
+    const ctrl = new PwaInstallController()
+    ctrl.init(win(true), nav)
+    const snap = ctrl.snapshot()
+    expect(snap.inAppIos).toBe(false)
+    expect(shouldShowMobileNudge(snap, undefined)).toBe(false)
+    ctrl.dispose()
+  })
+
+  it('still guides someone in another app\'s browser, which has no host', () => {
+    expect(isNativeHost(win(false))).toBe(false)
+    const ctrl = new PwaInstallController()
+    ctrl.init(win(false), nav)
+    expect(ctrl.snapshot().inAppIos).toBe(true)
     ctrl.dispose()
   })
 })

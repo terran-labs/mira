@@ -3,4 +3,8 @@
     <key>MiraChannel</key><string>$(MIRA_CHANNEL)</string>
     <key>MiraStartURL</key><string>$(MIRA_START_URL)</string>
     <key>CADisableMinimumFrameDurationOnPhone</key><true/>
+    <!-- Mira uses only the system's HTTPS and secure WebSocket stacks, which are exempt. -->
+    <key>ITSAppUsesNonExemptEncryption</key><false/>
+    <key>NSMicrophoneUsageDescription</key><string>Mira uses the microphone for voice in a shared world, and only while you turn voice on.</string>
+    <key>NSPhotoLibraryAddUsageDescription</key><string>Mira saves the screenshots you take to your photo library.</string>
 </dict></plist>

@@ -10,16 +10,18 @@ typealias PlatformWebView = UIViewRepresentable
 #endif
 
 struct MiraWebView: PlatformWebView {
+    /// The scene is frontmost. On its return the host re-sends heat and power readings.
+    var active = true
     let onFailure: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(onFailure: onFailure) }
 
     #if os(macOS)
     func makeNSView(context: Context) -> WKWebView { makeWebView(context.coordinator) }
-    func updateNSView(_ webView: WKWebView, context: Context) {}
+    func updateNSView(_ webView: WKWebView, context: Context) { context.coordinator.setActive(active) }
     #else
     func makeUIView(context: Context) -> WKWebView { makeWebView(context.coordinator) }
-    func updateUIView(_ webView: WKWebView, context: Context) {}
+    func updateUIView(_ webView: WKWebView, context: Context) { context.coordinator.setActive(active) }
     #endif
 
     private func makeWebView(_ coordinator: Coordinator) -> WKWebView {
@@ -28,9 +30,23 @@ struct MiraWebView: PlatformWebView {
         #if !os(macOS)
         configuration.allowsInlineMediaPlayback = true
         #endif
+        // window.MiraNative, installed before any page script runs (MiraHost.swift).
+        let content = configuration.userContentController
+        content.addUserScript(WKUserScript(source: MiraHost.shim(), injectionTime: .atDocumentStart,
+                                           forMainFrameOnly: true))
+        content.addScriptMessageHandler(coordinator.host, contentWorld: .page, name: MiraHost.handlerName)
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = coordinator
+        webView.uiDelegate = coordinator
         webView.allowsBackForwardNavigationGestures = false
+        // A long press on the canvas is a held control, never a link preview.
+        webView.allowsLinkPreview = false
+        coordinator.host.attach(to: webView)
+        #if MIRA_BETA
+        // Safari's Web Inspector can attach to the beta app on a tethered device. This is how
+        // frame timings are read on a real iPhone. Production stays closed.
+        webView.isInspectable = true
+        #endif
         #if os(macOS)
         let background = NSColor(srgbRed: 5 / 255, green: 7 / 255, blue: 12 / 255, alpha: 1)
         #else
@@ -48,9 +64,28 @@ struct MiraWebView: PlatformWebView {
     }
 
     @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         let onFailure: () -> Void
+        let host = MiraHost()
+        private var active = true
+        private var lastTermination = Date.distantPast
         init(onFailure: @escaping () -> Void) { self.onFailure = onFailure }
+
+        func setActive(_ value: Bool) {
+            if value && !active { host.pushState() }
+            active = value
+        }
+
+        /// The player answers the system's microphone prompt once. Without this WebKit asks a
+        /// second time, per origin, on every launch. Only the game's own top frame is granted,
+        /// and only the microphone: Mira has no use for the camera.
+        func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+                     initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+                     decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+            let trusted = type == .microphone && frame.isMainFrame
+                && MiraConfig.isGameOrigin(origin) && MiraConfig.isGameOrigin(frame.securityOrigin)
+            decisionHandler(trusted ? .grant : .deny)
+        }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
@@ -100,7 +135,15 @@ struct MiraWebView: PlatformWebView {
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!,
                      withError error: Error) { handle(error) }
 
-        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { onFailure() }
+        /// iOS ends the page's process when memory runs short, most often while the app is in
+        /// the background. The game saves the vehicle's pose, so a reload puts the player back
+        /// where they were. A second death within a minute is a real fault: say so and stop.
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            let now = Date()
+            defer { lastTermination = now }
+            guard now.timeIntervalSince(lastTermination) > 60 else { onFailure(); return }
+            if webView.url != nil { webView.reload() } else { webView.load(URLRequest(url: MiraConfig.startURL)) }
+        }
 
         private func handle(_ error: Error) {
             let failure = error as NSError

@@ -22,6 +22,20 @@
 			path = "Shared/MiraWebView.swift";
 			sourceTree = "<group>";
 		};
+		000000000000000000000030 /* MiraHost.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "Shared/MiraHost.swift";
+			sourceTree = "<group>";
+		};
+		000000000000000000000031 /*  MiraHost.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000030 /* MiraHost.swift */;
+		};
+		000000000000000000000032 /*  MiraHost.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000030 /* MiraHost.swift */;
+		};
 		000000000000000000000004 /* MiraIcons.xcassets */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = folder.assetcatalog;
@@ -159,6 +173,7 @@
 				000000000000000000000011 /*  MiraApp.swift in Sources */,
 				000000000000000000000012 /*  MiraConfig.swift in Sources */,
 				000000000000000000000013 /*  MiraWebView.swift in Sources */,
+				000000000000000000000031 /*  MiraHost.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -261,6 +276,7 @@
 				00000000000000000000001d /*  MiraApp.swift in Sources */,
 				00000000000000000000001e /*  MiraConfig.swift in Sources */,
 				00000000000000000000001f /*  MiraWebView.swift in Sources */,
+				000000000000000000000032 /*  MiraHost.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -297,6 +313,7 @@
 				000000000000000000000001 /* MiraApp.swift */,
 				000000000000000000000002 /* MiraConfig.swift */,
 				000000000000000000000003 /* MiraWebView.swift */,
+				000000000000000000000030 /* MiraHost.swift */,
 				000000000000000000000004 /* MiraIcons.xcassets */,
 				000000000000000000000007 /* Products */,
 			);

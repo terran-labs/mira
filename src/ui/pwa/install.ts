@@ -140,9 +140,20 @@ export function defaultGuideTab(platform: PwaPlatform): PwaGuideTab {
 const DISPLAY_MODES = ['standalone', 'fullscreen', 'minimal-ui', 'window-controls-overlay'] as const
 const DISPLAY_MEDIA_QUERIES = DISPLAY_MODES.map((mode) => `(display-mode: ${mode})`)
 
+/**
+ * True inside Mira's own iPhone, Mac, Vision Pro or Android app, which announce themselves as
+ * `window.MiraNative` (core/thermal.ts). The player there has already installed Mira: nothing
+ * should ask them to pin it, or tell them to open Safari.
+ */
+export function isNativeHost(win?: Window): boolean {
+  const w = win ?? (typeof window !== 'undefined' ? window : undefined)
+  return typeof (w as (Window & { MiraNative?: { version?: unknown } }) | undefined)?.MiraNative?.version === 'function'
+}
+
 export function isStandaloneDisplay(win?: Window, nav?: Navigator): boolean {
   const w = win ?? (typeof window !== 'undefined' ? window : undefined)
   const n = nav ?? (typeof navigator !== 'undefined' ? navigator : undefined)
+  if (isNativeHost(w)) return true
   if (n && (n as Navigator & { standalone?: boolean }).standalone === true) return true
   if (w?.matchMedia) {
     for (let i = 0; i < DISPLAY_MEDIA_QUERIES.length; i++) {
@@ -231,7 +242,8 @@ export class PwaInstallController {
       canPrompt: this.deferredPrompt !== null,
       justInstalled: this.justInstalled,
       isMobile: info.isMobile,
-      inAppIos: info.inAppIos,
+      // The app's own web view has no "Safari/" in its name and would read as an in-app browser.
+      inAppIos: info.inAppIos && !isNativeHost(this.win),
     }
   }
 

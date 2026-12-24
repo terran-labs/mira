@@ -19,15 +19,15 @@ private struct GameWindow: View {
     static let background = Color(red: 5 / 255, green: 7 / 255, blue: 12 / 255)
     @State private var failed = false
     @State private var attempt = 0
-    #if os(macOS)
     @Environment(\.scenePhase) private var scenePhase
+    #if os(macOS)
     @State private var activity: NSObjectProtocol?
     #endif
 
     var body: some View {
         ZStack {
             Self.background
-            MiraWebView { failed = true }.id(attempt)
+            MiraWebView(active: scenePhase == .active) { failed = true }.id(attempt)
             if failed {
                 Self.background
                 VStack(spacing: 16) {
@@ -50,13 +50,26 @@ private struct GameWindow: View {
         .preferredColorScheme(.dark)
         #if os(macOS)
         .onAppear { setPlaying(scenePhase == .active && !failed) }
-        .onChange(of: scenePhase) { phase in setPlaying(phase == .active && !failed) }
-        .onChange(of: failed) { value in setPlaying(scenePhase == .active && !value) }
+        .onChange(of: scenePhase) { _, phase in setPlaying(phase == .active && !failed) }
+        .onChange(of: failed) { _, value in setPlaying(scenePhase == .active && !value) }
         .onDisappear { setPlaying(false) }
         #elseif os(iOS)
         .statusBarHidden()
+        // The world runs to every edge. Hide the home indicator, and make the system ask for a
+        // second swipe before Control Centre or the app switcher takes a thumb off the controls.
+        .persistentSystemOverlays(.hidden)
+        .defersSystemGestures(on: .all)
+        .onAppear { setAwake(scenePhase == .active && !failed) }
+        .onChange(of: scenePhase) { _, phase in setAwake(phase == .active && !failed) }
+        .onChange(of: failed) { _, value in setAwake(scenePhase == .active && !value) }
+        .onDisappear { setAwake(false) }
         #endif
     }
+
+    #if os(iOS)
+    /// A drive with a controller or tilt gives the screen no touches; it must not dim and lock.
+    private func setAwake(_ awake: Bool) { UIApplication.shared.isIdleTimerDisabled = awake }
+    #endif
 
     #if os(macOS)
     private func setPlaying(_ playing: Bool) {
