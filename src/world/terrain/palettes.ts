@@ -139,14 +139,17 @@ export const SEA_ICE = { floe: 0xd6e2ea, old: 0xb8c9d6, scour: 0x8eaec4, crack: 
 export const LOOK_MIRE = 8
 
 /**
- * The Mire's wetland ground (#919, terrain.mireWetland). While the look is on these replace the
- * same entries of palette 8: `shore` becomes mud, which the ground's own strand blend already
- * lays over the low flats and the bed, and the soil above it turns a drier, browner olive.
- * `damp` and `crust` multiply the mud: standing damp in its hollows, a paler drying crust on its rises.
+ * The Mire's wetland ground (#919, terrain.mireWetland). While the look is on, `groundDark`,
+ * `groundLight` and `shore` replace the same entries of palette 8: the soil turns a drier olive
+ * and the bed and flats a dark silt. The Mire's sky and grade turn any brown green, so the shore
+ * itself is drawn in value: `wet` is the near black band from the waterline to `wetFull` metres
+ * above it, gone by `wetTop`; `crust` is the pale drying mud of the flats above; `damp` multiplies
+ * the hollows between the crust.
  */
 export const MIRE_WETLAND = {
-  groundDark: 0x4e4a24, groundLight: 0x8e7c3e, shore: 0x4a3c28,
-  damp: [0.58, 0.58, 0.6], crust: [1.24, 1.2, 1.08],
+  groundDark: 0x4e4a24, groundLight: 0x8e7c3e, shore: 0x3a3020,
+  wet: [0.018, 0.016, 0.011], wetFull: 0.25, wetTop: 1.1,
+  damp: [0.5, 0.5, 0.5], crust: [0.5, 0.45, 0.31],
 } as const
 
 export function paletteFor(look: number): Palette {

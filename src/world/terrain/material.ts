@@ -1369,19 +1369,24 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     col = basaltShoreMacro.xyz
     const rockAmount = basaltShoreMacro.w
 
-    // The Mire's mud (#919, terrain.mireWetland). The strand blend above has already laid the mud
-    // colour over the low flats; this breaks it into standing damp and a paler drying crust with
-    // the noises the ground already has. One uniform test on every other world and with the look off.
+    // The Mire's mud (#919, terrain.mireWetland). The Mire's green light turns any brown to green,
+    // so the shore is drawn in value, which coloured light cannot erase: a near black wet band at
+    // the waterline, and a paler drying crust over the flats above it, broken by the noises the
+    // ground already has. One uniform test on every other world and with the look off.
     if (rockOnly !== true) {
       const preMire = col
       col = Fn(() => {
         const out = vec3(preMire).toVar()
         If(mireOn.greaterThan(0.5), () => {
-          const strand = aboveWaterAt(at).add(big.mul(3.5).add(mid.mul(1.6)).add(grit.mul(0.5)).mul(uBlend)).toVar()
-          If(strand.lessThan(uBlendHi.y), () => {
-            const flats = float(1).sub(smoothstep(uBlendParams.z, uBlendHi.y, strand)).mul(float(1).sub(cliff))
-            const drying = smoothstep(-0.45, 0.5, mid.mul(0.7).add(grit.mul(0.45)).sub(big.mul(0.3)))
-            out.mulAssign(mix(vec3(1), mix(vec3(...MIRE_WETLAND.damp), vec3(...MIRE_WETLAND.crust), drying), flats))
+          const h = aboveWaterAt(at).toVar()
+          If(h.lessThan(uBlendHi.y), () => {
+            const level = float(1).sub(cliff)
+            const ragged = h.add(mid.mul(0.22)).add(grit.mul(0.1)).add(big.mul(0.3))
+            const flats = float(1).sub(smoothstep(uBlendParams.z, uBlendHi.y, ragged.add(big.mul(2.5)))).mul(level)
+            const drying = smoothstep(-0.35, 0.45, mid.mul(0.7).add(grit.mul(0.45)).sub(big.mul(0.3)))
+            out.assign(mix(out, mix(out.mul(vec3(...MIRE_WETLAND.damp)), vec3(...MIRE_WETLAND.crust), drying), flats.mul(0.85)))
+            const wet = float(1).sub(smoothstep(MIRE_WETLAND.wetFull, MIRE_WETLAND.wetTop, ragged)).mul(level)
+            out.assign(mix(out, vec3(...MIRE_WETLAND.wet), wet.mul(0.92)))
           })
         })
         return out
@@ -1477,6 +1482,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const upper = float(1).sub(smoothstep(top.mul(WET_FULL_SHARE), top, h))
         out.assign(pow(upper, float(WET_FEATHER)).mul(hermite(h, WET_UNDER_GONE, 1 / (WET_UNDER_FROM - WET_UNDER_GONE))))
       }
+      // The Mire's wet margin (#919): the whole dark band at the waterline carries the sheen.
+      If(mireOn.greaterThan(0.5), () => {
+        const band = float(1).sub(smoothstep(MIRE_WETLAND.wetFull, MIRE_WETLAND.wetTop, h.add(mid.mul(0.22)).add(big.mul(0.3))))
+        out.assign(max(out, band.mul(hermite(h, WET_UNDER_GONE, 1 / (WET_UNDER_FROM - WET_UNDER_GONE)))))
+      })
     })
     return out
   })().toVar()

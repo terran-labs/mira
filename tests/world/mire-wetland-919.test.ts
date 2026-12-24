@@ -52,8 +52,8 @@ describe('the Mire wetland look (#919)', () => {
     // The cap is applied where a plant is placed, as a share of the shape's own top.
     const top = plantTop(shape.geometry)
     const out: Plant = { scale: 0, r: 1, g: 1, b: 1, lx: 0, lz: 0, shape: 0 }
-    const ground = (rise: number, patch: number): Ground => ({
-      x: 0, z: 0, y: seaLevel() + rise, patch, region: 0.5, rock: 0, flow: 1, clumpD: 0, clump: 0.5, outX: 1, outZ: 0, treeLine: 100, pocket: 0.5,
+    const ground = (rise: number, pocket: number): Ground => ({
+      x: 0, z: 0, y: seaLevel() + rise, patch: 0.5, region: 0.5, rock: 0, flow: 1, clumpD: 0, clump: 0.5, outX: 1, outZ: 0, treeLine: 100, pocket,
     })
     let grown = 0
     for (let h = 0; h < 4000; h++) {
@@ -69,7 +69,7 @@ describe('the Mire wetland look (#919)', () => {
       beds.grow(ground(MIRE_REED_BAND.top + 0.5, 0.8), hash, out)
       expect(out.scale).toBe(0)
     }
-    // At the water's edge inside a stand, the bed closes up.
+    // At the water's edge in the middle of a stand, the bed closes up.
     expect(grown).toBeGreaterThan(2000)
   })
 
