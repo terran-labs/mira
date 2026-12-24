@@ -458,6 +458,10 @@ const detailEnd = uniform(grassDetailEnd(LOD_NEAR)).setGroup(renderGroup)
  * core/quality.ts lists these ids with the six values from COVER_LEVELS. GroundCover reads
  * them every frame; nothing else should.
  */
+export const coverDensity = defineParam({ id: 'cover.density', label: 'Grass density', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
+export const coverReach = defineParam({ id: 'cover.reach', label: 'Plant draw distance', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
+export const coverDetail = defineParam({ id: 'cover.detail', label: 'Full plant shapes out to, metres', group: 'Graphics', scope: 'client', default: 24, min: 0, max: 60, step: 1 })
+/** Where plants stop at drawn rock and how gradually (#1035). The same on every level, device and channel. */
 export const coverRockThreshold = defineParam({
   id: 'cover.rockThreshold', label: 'Rock share where plants stop', group: 'Graphics', scope: 'client',
   default: ROCK_THRESHOLD, min: 0.05, max: 1, step: 0.01,
@@ -466,9 +470,6 @@ export const coverRockBand = defineParam({
   id: 'cover.rockBand', label: 'Rock share over which plants thin', group: 'Graphics', scope: 'client',
   default: ROCK_THIN_BAND, min: 0, max: 1, step: 0.01,
 })
-export const coverDensity = defineParam({ id: 'cover.density', label: 'Grass density', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
-export const coverReach = defineParam({ id: 'cover.reach', label: 'Plant draw distance', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
-export const coverDetail = defineParam({ id: 'cover.detail', label: 'Full plant shapes out to, metres', group: 'Graphics', scope: 'client', default: 24, min: 0, max: 60, step: 1 })
 export const coverFlowers = defineParam({ id: 'cover.flowers', label: 'Flower density', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
 export const coverBend = defineParam({ id: 'cover.bend', label: 'Grass bends under vehicles', group: 'Graphics', scope: 'client', default: true })
 export const coverNightLife = defineParam({ id: 'cover.nightLife', label: 'Fireflies and spores', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
@@ -2155,10 +2156,11 @@ class Layer {
       if (unit(phash2(cx, cz, this.seed + 7, cells), 9) > t * t * (3 - 2 * t)) return false
       roadScale = Math.min(roadScale, 0.55 + 0.45 * t)
     }
-    // Keep the waterline slope allowance where turf survives. The painted rock wins elsewhere.
+    // Nothing grows out of ground drawn as rock (#1035): plants thin and shorten toward its edge and
+    // stop there. A steep lake bank keeps its turf wherever the shader paints turf (rockCover.ts).
     let rockScale = 1
     if (this.rockAt) {
-      const rock = this.rockAt(x, y, z, UP.y, sea)
+      const rock = this.rockAt(x, y, z, sea)
       const stop = coverRockThreshold.value
       if (rock >= stop) return false
       const start = Math.max(0, stop - coverRockBand.value)
@@ -3931,8 +3933,7 @@ export class GroundCover implements System {
           spec.grow(ground, hash, plant)
         },
       }
-      const plant = !spec.motes && !spec.growsOnRock && !isStone && spec.forestFloor !== 'litter'
-      const layer = new Layer(plantedSpec, this.sampler, (seed + i * 1013) | 0, m, shading ? this.cover : null, tracks, this.plantedMushrooms, shading ? this.coverDirtyTiles : null, growForestFloor, frame, this.coverOff, plant ? rockAt : undefined)
+      const layer = new Layer(plantedSpec, this.sampler, (seed + i * 1013) | 0, m, shading ? this.cover : null, tracks, this.plantedMushrooms, shading ? this.coverDirtyTiles : null, growForestFloor, frame, this.coverOff, spec.motes || spec.growsOnRock ? undefined : rockAt)
       // Lights are transparent: drawn after the ground and the plants, and sorted against the
       // water like every other transparent thing in the world. They fly over dry ground only.
       if (spec.motes) for (const mesh of layer.meshes) { mesh.renderOrder = 2; mesh.name = 'fireflies'; registerAcrossWater(mesh, 'above') }

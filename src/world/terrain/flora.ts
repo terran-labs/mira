@@ -102,9 +102,9 @@ export interface LayerSpec {
   grow(c: Ground, h: number, out: Plant): void
   /** This layer's plants darken the ground beneath them (see SHADE_N in groundcover.ts). */
   shade?: boolean
-  /** Alpine floor forms with their own placement under a canopy or along a bank. */
-  /** Loose stones and litter can sit on rock. The stone and litter forest layers already imply this. */
+  /** Lies on rock as well as soil (loose stones, fallen litter). Every other layer keeps to drawn soil and turf (rockCover.ts, #1035). */
   growsOnRock?: boolean
+  /** Alpine floor forms with their own placement under a canopy or along a bank. */
   forestFloor?: 'low' | 'stone' | 'sprig' | 'under' | 'litter' | 'sward' | 'bankSward' | 'edge'
   /**
    * Undergrowth (ferns, low shrubs, forest litter): planted in proportion to the graphics
@@ -1573,14 +1573,14 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
       clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.8,
       grow() {},
     }, {
-      n: 64, spacing: 1.6, geometry: sierraLitter(), forestFloor: 'litter' as const, undergrowth: true,
+      n: 64, spacing: 1.6, geometry: sierraLitter(), forestFloor: 'litter' as const, growsOnRock: true, undergrowth: true,
       clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.8,
       grow() {},
     }] : []),
     {
       // Stones, scattered and in small fields, more of them toward the heights.
       n: 48, spacing: 3.2, geometry: shore ? sierraShingle() : stone(),
-      forestFloor: 'stone', clumps: false, region: false, flow: false, maxRoll22: 0.64,
+      forestFloor: 'stone', growsOnRock: true, clumps: false, region: false, flow: false, maxRoll22: 0.64,
       grow(c, h, out) {
         const roll = unit(h, 22)
         if (roll > 0.64) return
