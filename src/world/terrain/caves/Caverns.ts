@@ -31,7 +31,8 @@ import type { TerrainMaterial } from '../material'
 import type { HeightSampler } from '../sampler'
 import { distantSpring, exposeSpringBanks } from './springBanks'
 import { smoothstep } from '../noise'
-import { type CavernPlacement, isVolcanoChamber, toLocal } from './cavernShape'
+import { type CavernPlacement, isSpringOutlet, isVolcanoChamber, toLocal } from './cavernShape'
+import { shapeSpringWall } from './springWall'
 import { isSubmergedCavern } from './seaCaveLayout'
 import { type CavernVolume, type CavernVolumeStepper, buildCavernVolume, createCavernVolumeStepper } from './cavernVolume'
 import { createCaveFindMaterial } from './caveFinds'
@@ -932,6 +933,7 @@ export class Caverns implements System {
   private buildFarEntry(c: CavernPlacement): CavernEntry {
     const data = this.sampler.data
     const spring = c.springSurvey ? buildCavernVolume(data, c, 1) : null
+    if (spring && c.realHole && isSpringOutlet(c)) shapeSpringWall(data, c, spring)
     const farVol = spring ? distantSpring(spring) : buildCavernVolume(data, c, 2)
     this.stats.ms += farVol.ms
     const far = this.buildLevelMeshes(farVol, c, 2, c.centreX, c.centreZ, true, Boolean(c.outletPilot), isSubmergedCavern(c))
