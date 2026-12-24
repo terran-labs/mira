@@ -143,7 +143,9 @@ async function panorama(file: string, eye: { x: number; y: number; z: number }, 
       // Camera basis: forward (yaw, pitch), right, up.
       const cp = Math.cos(pitch), sp = Math.sin(pitch)
       const fx = Math.sin(yaw) * cp, fy = sp, fz = Math.cos(yaw) * cp
-      const rx = Math.cos(yaw), rz = -Math.sin(yaw)
+      // Right is forward cross up: east when looking north. (It was the other hand until 24 December
+      // 2026, so every earlier panorama from this tool is a mirror image.)
+      const rx = -Math.cos(yaw), rz = Math.sin(yaw)
       const ux = -Math.sin(yaw) * sp, uy = cp, uz = -Math.cos(yaw) * sp
       let dx = fx + sx * rx + sy * ux, dy = fy + sy * uy, dz = fz + sx * rz + sy * uz
       const l = Math.hypot(dx, dy, dz); dx /= l; dy /= l; dz /= l
