@@ -251,8 +251,9 @@ function reed(s: Shape, tier: Tier, random: () => number) {
       const taper = 0.036 * (1 - 0.42 * t) * thick
       return t > 0.93 ? taper * 1.3 : taper * (1 + 0.24 * exp(-((near(t) / 0.012) ** 2)))
     }
-    const rows = tier === 0 ? [0, ...joints.flatMap(j => [j - 0.026, j, j + 0.026]), 0.93, 0.965, 1]
-      : tier === 1 ? [0, ...joints.filter((_, k) => k % 2 === 0).flatMap(j => [j - 0.03, j, j + 0.03]), 0.95, 1]
+    // Near and middle canes begin just under the ground: the rest of the root is never seen.
+    const rows = tier === 0 ? [...joints.flatMap(j => [j - 0.026, j, j + 0.026]), 0.93, 0.965, 1]
+      : tier === 1 ? [...joints.filter((_, k) => k % 2 === 0).flatMap(j => [j - 0.03, j, j + 0.03]), 0.95, 1]
         : [0, joints[2], joints[5], 1]
     stem(s, [8, 5, 3][tier], rows, path, radius, t => {
       const joint = tier === 2 ? 0 : exp(-((near(t) / 0.016) ** 2))
@@ -263,16 +264,37 @@ function reed(s: Shape, tier: Tier, random: () => number) {
       return { tint, sway: 0.24 * t * t * high * 0.5, ember: tier === 2 ? 0.12 * (t > 0 && t < 1 ? 1 : 0) : joint, soft: 1 }
     })
   }
-  // Old growth, broken off at the height of a hand: up the outside, over the ragged tips and in.
-  const teeth = [18, 8, 6][tier], up = tier === 2 ? 2 : 3, torn = Array.from({ length: teeth }, () => random()), wander = random() * TAU
-  s.patch(teeth, up, (u, v) => {
-    const i = Math.round(u * teeth) % teeth, a = i * TAU / teeth, row = Math.round(v * up), tip = i % 2 ? 0.14 + 0.13 * torn[i] : 0.09 + 0.04 * torn[i]
-    const wide = [0.42, 0.31, 0.2, 0.04][row] * (1 + 0.12 * sin(2 * a + wander)) + (row === 2 ? 0.09 * torn[i] : 0)
-    return {
-      p: v3(cos(a) * wide, [-0.08, 0.08, tip, 0.1][row], sin(a) * wide),
-      tint: [ink(0x1c1524), ink(0x33242f), mixInk(0x3a2833, 0x64484a, torn[i]), ink(0x1a1320)][row], soft: 0.3,
-    }
-  }, p => v3(p.x, 0.25, p.z), 0.35, true)
+  // Old growth, broken off at the height of a hand.
+  if (tier === 2) {
+    const teeth = 6, torn = Array.from({ length: teeth }, () => random()), wander = random() * TAU
+    s.patch(teeth, 2, (u, v) => {
+      const i = Math.round(u * teeth) % teeth, a = i * TAU / teeth, row = Math.round(v * 2), tip = i % 2 ? 0.14 + 0.13 * torn[i] : 0.09 + 0.04 * torn[i]
+      const wide = [0.42, 0.31, 0.2][row] * (1 + 0.12 * sin(2 * a + wander)) + (row === 2 ? 0.09 * torn[i] : 0)
+      return {
+        p: v3(cos(a) * wide, [-0.08, 0.08, tip][row], sin(a) * wide),
+        tint: [ink(0x1c1524), ink(0x33242f), mixInk(0x3a2833, 0x64484a, torn[i])][row], soft: 0.3,
+      }
+    }, p => v3(p.x, 0.25, p.z), 0.35, true)
+    return
+  }
+  // A low heap closes the middle, and torn blades stand round it, each with its own fold and its own light.
+  s.patch([10, 7][tier], 2, (u, v) => {
+    const a = u * TAU, wide = [0, 0.2, 0.31][Math.round(v * 2)]
+    return { p: v3(cos(a) * wide, [0.13, 0.11, 0][Math.round(v * 2)], sin(a) * wide), tint: ink(0x2a1d28) }
+  }, p => v3(p.x, 0.2, p.z), 0.3, true)
+  const blades = 24
+  for (let i = 0; i < blades; i++) {
+    const a = (i + 0.5 * random()) * TAU / blades, foot = i % 3 ? 0.26 + 0.03 * random() : 0.17 + 0.05 * random()
+    const high = (i % 2 ? 0.13 : 0.19) + 0.09 * random(), half = 0.075 + 0.03 * random(), splay = 0.06 * random() - 0.05, skew = 0.09 * (random() - 0.5)
+    const out = v3(cos(a), 0, sin(a)), side = v3(-sin(a), 0, cos(a)), old = random(), face = a + 1.1 * (random() - 0.5)
+    s.patch(2, tier ? 1 : 2, (u, t) => {
+      const e = u * 2 - 1, w = half * (1 - t) * (1 + 0.5 * t)
+      return {
+        p: out.clone().multiplyScalar(foot + splay * t + 0.4 * w * (1 - Math.abs(e))).addScaledVector(side, e * w + skew * t * t).add(v3(0, -0.03 + (high + 0.03) * t, 0)),
+        tint: mixInk(0x33232d, 0x7a5a58, (0.25 + 0.6 * old) * t + 0.15 * old), soft: 0.2,
+      }
+    }, () => v3(cos(face), 0.35, sin(face)), 0.3)
+  }
 }
 
 function fern(s: Shape, tier: Tier, random: () => number) {
