@@ -5,9 +5,11 @@
  *   node tools/road-arrival-shots.mjs /tmp/out [links] [shots] [--desktop|--phone] [--webgl|--webgpu]
  *     [--set=terrain.roadArrivals=1] [--tag=name] [--pose=shot:ex,ey,ez,lx,ly,lz]
  *
- * `links` is a comma list of world links as the game takes them after `?world=` (default one of
- * each kind on seed 349433; an Alpine link wants the settings the lane's other captures give it,
- * `alpine.349433~terrain.alpineRevision=2`). --set appends world settings to every link.
+ * `links` is a list of world links as the game takes them after `?world=`, joined with `+` (a
+ * link has commas of its own). Default: one of each kind on seed 349433. An Alpine link must
+ * carry `~terrain.alpineRevision=2,v=1`, the world players get today: a bare `alpine.349433` opens
+ * the Alpine ground of before Sierra, a different landscape (raise the v when
+ * shared/worldLinkVersion.ts gains a row). --set appends world settings to every link.
  * `shots` is a comma list of names from SHOTS (default all); a shot the world has no place for
  * is skipped with a line saying so.
  *
@@ -26,7 +28,7 @@ import { chromium } from 'playwright-core'
 const KINDS = ['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'obsidian', 'badlands', 'moon', 'swamp', 'ares']
 const args = process.argv.slice(2)
 const flags = args.filter(a => a.startsWith('--'))
-const [out = '/tmp/road-arrival-shots', list = KINDS.map(kind => `${kind}.349433`).join(','), shotList = 'all'] = args.filter(a => !a.startsWith('--'))
+const [out = '/tmp/road-arrival-shots', list = KINDS.map(kind => kind === 'alpine' ? 'alpine.349433~terrain.alpineRevision=2,v=1' : `${kind}.349433`).join('+'), shotList = 'all'] = args.filter(a => !a.startsWith('--'))
 const value = name => flags.find(f => f.startsWith(`--${name}=`))?.slice(name.length + 3)
 const sizes = flags.includes('--phone') ? ['phone'] : flags.includes('--desktop') ? ['desktop'] : ['desktop', 'phone']
 const backends = flags.includes('--webgl') ? ['webgl'] : flags.includes('--webgpu') ? ['webgpu'] : ['webgpu']
@@ -137,7 +139,7 @@ const pose = ({ name, pin }) => {
 const report = []
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 try {
-  for (const link of list.split(',')) for (const backend of backends) for (const size of sizes) {
+  for (const link of list.split('+')) for (const backend of backends) for (const size of sizes) {
     const world = extra ? `${link}${link.includes('~') ? ',' : '~'}${extra}` : link
     const label = link.split('~')[0].replace('.', '-')
     const page = await browser.newPage({ viewport: VIEW[size], deviceScaleFactor: size === 'phone' ? 2 : 1, isMobile: size === 'phone', hasTouch: size === 'phone' })

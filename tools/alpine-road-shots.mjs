@@ -4,12 +4,17 @@
  * at dusk. A capture for review, not a check.
  *
  *   tools/heavy.sh node tools/alpine-road-shots.mjs /tmp/out [shots] [--desktop|--phone] [--webgl|--webgpu] [--looks=0,1,2,3] [--seed=4]
- *     [--from=x,z,dx,dz]
+ *     [--from=x,z,dx,dz] [--link=alpine.4~terrain.alpineRevision=2,v=1]
  *
  * `shots` is a comma list of names from SHOTS below (default all). --from pins the junction and
  * plinth shots to a point and a direction of travel (world x and z, and a heading that need not
  * be a unit vector) in place of the causeway's own first point, so the same ground can be framed
- * on two builds whose monument road leaves the network at different places (#1060). Serves this
+ * on two builds whose monument road leaves the network at different places (#1060). --link gives
+ * the whole world link in place of the one built from --seed. That default is the Alpine world
+ * players get today (terrain.alpineRevision=2, the Sierra preset, at link version 1; raise the
+ * v when shared/worldLinkVersion.ts gains a row): until 24 December 2026 it left the revision
+ * out, and a link without it opens the Alpine ground of before Sierra, a different landscape, so
+ * frames taken then are of old ground. Serves this
  * checkout itself and stops it when done; where NEXUS_URL is set (a capture job on Nexus, which
  * serves the checkout already) it uses that server and starts none. Writes a report beside the PNGs: per frame, shader modules and
  * pipelines built while the pose was held, per page those built by switching between the looks
@@ -24,6 +29,7 @@ const backends = flags.includes('--webgl') ? ['webgl'] : flags.includes('--webgp
 const looks = (flags.find(f => f.startsWith('--looks='))?.slice(8) ?? '1').split(',').map(Number)
 const seed = flags.find(f => f.startsWith('--seed='))?.slice(7) ?? '4'
 const tag = flags.find(f => f.startsWith('--tag='))?.slice(6) ?? ''
+const link = flags.find(f => f.startsWith('--link='))?.slice(7) ?? `alpine.${seed}~terrain.alpineRevision=2,v=1,terrain.massifStyle=1,terrain.planetRouteStyles=1`
 const from = flags.find(f => f.startsWith('--from='))?.slice(7).split(',').map(Number)
 if (from && (from.length !== 4 || from.some(v => !Number.isFinite(v)) || !(Math.hypot(from[2], from[3]) > 0))) { console.log('--from wants x,z,dx,dz'); process.exit(1) }
 const VIEW = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } }
@@ -143,7 +149,7 @@ try {
     const errors = []
     page.on('pageerror', e => { errors.push(e.message); console.error(e.message) })
     page.on('console', m => { if (m.type() === 'error') { errors.push(m.text()); console.error(m.text()) } })
-    await page.goto(`${base}?world=alpine.${seed}~terrain.massifStyle=1,terrain.planetRouteStyles=1&autoplay=1&vehicle=jet&daydream=0&room=roads-${backend}-${size}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
+    await page.goto(`${base}?world=${link}&autoplay=1&vehicle=jet&daydream=0&room=roads-${backend}-${size}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 180000 })
     const actual = await page.evaluate(() => window.mira.game.backend)
     if (actual !== backend) throw new Error('Backend fallback to ' + actual)
