@@ -18,6 +18,16 @@ export const postTaauPreset = defineParam({
   label: 'Use Zero-MRT TAAU by default on Medium and High',
   group: g, scope: c, default: true, deferred: true,
 })
+/**
+ * The upscaler on a level that draws no effects (#1041). Without it such a level ignores
+ * `post.taauScale` and draws its scene at the whole canvas: phone Low shaded 1.6 times the pixels
+ * of the Medium it relieves. Phones turn it on at Minimal and Low; desktops keep the whole canvas.
+ */
+export const postUpscaleAlone = defineParam({
+  id: 'post.upscaleAlone',
+  label: 'Upscale on levels without post effects',
+  group: g, scope: c, default: false, deferred: true,
+})
 export const postAAMode = defineParam({
   id: 'post.aaMode',
   label: 'Antialiasing experiment: 0 preset default (MSAA/TRAA or TAAU), 1 TAAU (MRT velocity), 2 MSAA-off inline edge AA, 3 TAAU (zero-MRT depth reprojection)',

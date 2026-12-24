@@ -486,6 +486,7 @@ export class CavernHangout {
       }
       const control: Control = {
         kind: 'control',
+        playful: () => member.phase === 'hangout',
         step: (dt, input) => {
           const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
           elapsed += safeDt
