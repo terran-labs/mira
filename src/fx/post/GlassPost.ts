@@ -170,6 +170,11 @@ export class GlassPost {
   /** Share of blur the composite shows; at 0 the two blur passes are not drawn (#810). */
   private readonly blurAmount = uniform(1)
   private readonly blurFade = new BlurFade()
+  /** Frames the blur still draws, unseen, after the rail pass is made. Three marks the blur's materials
+   *  for rebuild whenever a pass that reads them is built, and they settle over a few draws. Without
+   *  this they would be built in view when a later change of level turns blur on. */
+  private blurSettling = 0
+  private lastRestore?: object
   private readonly unsubscribe: () => void
   private revision = 0
   private updateTuning = () => {
@@ -374,7 +379,9 @@ export class GlassPost {
     }
     if (!covered && this.driving && this.blurFade.step(this.wantsBlur, performance.now())) this.applyBlur()
     // Covered draws always run the blur, so its passes are built before a level that needs them.
-    const blurring = covered || (controls.hasSurface && this.blurAmount.value > 0)
+    const settling = !covered && this.blurSettling > 0
+    if (settling) this.blurSettling--
+    const blurring = covered || (controls.hasSurface && (settling || this.blurAmount.value > 0))
     graph.blur?.update(view.x, view.y, blurring)
     if (covered) {
       graph.resting?.render()
@@ -398,6 +405,7 @@ export class GlassPost {
       if (!graph.flatMode && on && controls.nativeCards.size && graph.getRestore) {
         const renderer = this.renderer!
         const restore = graph.getRestore()
+        if (restore !== this.lastRestore) { this.lastRestore = restore; this.blurSettling = 4 }
         this.railActive = true
         this.rail.draw(renderer.domElement, controls.nativeCards, renderer.backend as unknown as {device?: GPUDevice; context?: GPUCanvasContext})
         // The native layer owns these card pixels. Restore only the world and fixed controls beneath it.
@@ -443,5 +451,6 @@ export class GlassPost {
     this.controls?.dispose()
     this.controls = undefined
     this.renderer = undefined
+    this.lastRestore = undefined
   }
 }
