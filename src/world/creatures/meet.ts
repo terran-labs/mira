@@ -21,8 +21,11 @@ export interface Whereabouts {
   hx: number; hz: number
 }
 
-/** Every animal the link accepts. A family answers for the names it holds. */
-export const MEET_ANIMALS = ['goat'] as const
+/**
+ * Every animal the link accepts. A family answers for the names it holds. `floe` is no animal: it starts a
+ * visit standing on the widest ice floe of a frozen sea (#1019, terrain/floes), and no family is asked.
+ */
+export const MEET_ANIMALS = ['goat', 'floe'] as const
 export type MeetAnimal = typeof MEET_ANIMALS[number]
 
 /** The animal a link names, or undefined when it names none we know. */
