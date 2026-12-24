@@ -228,6 +228,10 @@ try {
     const room = `rock1033-${seed}-${size}-${Date.now().toString(36)}`
     await page.goto(`${base}?world=alpine.${seed}~${world}&autoplay=1&vehicle=buggy&daydream=0&gfx=${view.level}&room=${room}`)
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
+    // The entry's materialisation owns the vehicle until it ends and undoes a teleport made before
+    // then: the first frame of every page had the Buggy on its pad, out of the picture.
+    await ticks(page, 30)
+    await page.waitForFunction(() => window.mira.player.object.userData.materializing !== true && window.mira.player.object.visible, null, { timeout: 120000 })
     // A phone take that is not on the phone's quality profile is a desktop frame at phone size: refuse it.
     const profile = await page.evaluate(async () => (await import('/src/core/quality.ts')).resolvedQualityProfile())
     if (size === 'phone' && profile !== 'mobile') throw new Error(`phone take resolved the '${profile}' quality profile, not 'mobile'`)
@@ -300,6 +304,9 @@ try {
           return { level: s.game.quality.governor.level, speed: +Math.hypot(v.x, v.y, v.z).toFixed(3), buggy: [at.x, at.y, at.z].map(n => +n.toFixed(1)), noseOffRock: +off.toFixed(0) }
         }, p)
         const row = { file, seed, size, hour, localHour: local, sunY: +sunY.toFixed(3), profile, settings, pose, site: site ?? null, ...state, errors: errors.splice(0) }
+        // A Buggy that is not where it was parked is a frame without its Buggy, or with one that slid.
+        const strayed = Math.hypot(state.buggy[0] - p.buggy[0], state.buggy[2] - p.buggy[1])
+        if (strayed > 8) row.errors.push(`the Buggy is ${strayed.toFixed(0)} m from where it was parked`)
         report.push(row)
         console.log(JSON.stringify(row))
       }
