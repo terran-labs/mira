@@ -520,6 +520,11 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   The game checks the deadline when the driver returns. WebGL finishes the RTT, TAAU
   resolve, GTAO, SSS and SSGI links before a target change can delete their programs
   (`src/core/Game.ts`, `src/core/coveredPipelines.ts`).
+- **An entry in the dark prepares shadows too (24 December 2026, `#1046`).** The game draws no sun
+  shadow maps while the sun is down (`#808`). Every draw made only to prepare shaders (the covered
+  entry, a quality change behind its veil, a climb) draws them anyway at zero strength, so no
+  caster's shadow shader is left to build in play when the light returns (`Game.preparingDraws`,
+  `src/world/Environment.ts`, held by `tests/sky/night-lighting-pacing-808.test.ts`).
 - **Planet selection (owner, 6 December 2026, issue #406).** The galaxy camera has the
   screen through its flight to the selected planet. Keep the game canvas hidden and its
   loop throttled during that flight. Apply the destination world, join its room and warm its
