@@ -39,6 +39,9 @@ const SEED = opt('seed', '751482')
 /** The owner's spot. */
 const AT = JSON.parse(opt('at', '{"x":-344.4,"z":-448.3}'))
 const SCENE = { speed: Number(opt('speed', 9)), lead: Number(opt('lead', 8)), back: Number(opt('back', 60)) }
+// A phone-sized window is not a phone page: src/core/device.ts calls a page a phone by its user
+// agent, so the phone takes carry one, and each take checks the profile the game chose.
+const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
 const SIZES = {
   desktop: { width: 1920, height: 1080, ratio: 1, touch: false },
   phone: { width: 390, height: 844, ratio: 2, touch: true },
@@ -171,7 +174,7 @@ let failed = 0
 try {
   for (const sizeName of String(opt('sizes', 'desktop,phone')).split(',')) {
     const size = SIZES[sizeName]
-    const context = await browser.newContext({ viewport: { width: size.width, height: size.height }, deviceScaleFactor: size.ratio, isMobile: size.touch, hasTouch: size.touch })
+    const context = await browser.newContext({ viewport: { width: size.width, height: size.height }, deviceScaleFactor: size.ratio, isMobile: size.touch, hasTouch: size.touch, ...(size.touch ? { userAgent: PHONE_AGENT } : {}) })
     await context.addInitScript(() => { const now = performance.now.bind(performance); window.__cinemaWall = () => now()
       // Every pipeline the page builds, by name, so one built in view can be told.
       const built = window.__built = [], D = window.GPUDevice?.prototype
@@ -192,6 +195,9 @@ try {
           'sun.dayLength': 0, 'sun.spatialScale': 0, 'sun.timeOfDay': Number(opt('hour', 14)), 'camera.autoFollow': false, 'camera.distance': 6, ...JSON.parse(opt('params', '{}')) } })
         await page.evaluate(`window.__placeAtStart = ${placeAtStart}`)
         console.log(`${clip}: room after ${held.waitedMs} ms, missing ${held.missing.join(',') || 'none'}, settled ${await page.evaluate(settle, { quiet: 15, max: 120000 })} ms`)
+        // The flora holds the profile it was built for; a built page offers no other way to read it.
+        const profile = await page.evaluate(() => (window.mira.terrain.tropicFlora.mobile ? 'mobile' : 'desktop'))
+        if (profile !== (size.touch ? 'mobile' : 'desktop')) throw new Error(`the game runs its ${profile} profile on a ${sizeName} page`)
         // Stand at the owner's spot first, so the layout around it is the one in play.
         await page.evaluate(({ at }) => window.__placeAtStart(window.mira, at), { at: AT })
         await page.evaluate(settle, { quiet: 10, max: 60000 })
@@ -210,7 +216,7 @@ try {
         try {
           const r = await page.evaluate(film, { scene: SCENE, start, fps: FPS, seconds: SECONDS, epoch: EPOCH, hour: Number(opt('hour', 14)), sink: `ws://127.0.0.1:${wss.address().port}`, still })
           ff.stdin.end(); const code = await ended
-          const report = { clip, code, backend: r.backend, level: r.level, heading, start, seconds: (Date.now() - t0) / 1000, builtInView: r.built, builtNames: r.names, builtBefore: r.builtBefore,
+          const report = { clip, code, profile, backend: r.backend, level: r.level, heading, start, seconds: (Date.now() - t0) / 1000, builtInView: r.built, builtNames: r.names, builtBefore: r.builtBefore,
             at: r.trace[0].at, firstSecond: firstSecond(r.trace), floraFirst: r.trace[0].flora, floraLast: r.trace.filter((x) => x.flora).at(-1).flora, errors: errors.splice(0) }
           console.log(JSON.stringify(report))
           await writeFile(join(out, `${clip}.json`), JSON.stringify({ ...report, aimed, trace: r.trace }))
