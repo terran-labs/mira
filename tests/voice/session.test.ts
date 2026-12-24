@@ -285,6 +285,39 @@ describe('VoiceSession through the SFU', () => {
     expect(second.stop).toHaveBeenCalled()
   })
 
+  // The bug: a mute tapped while the new microphone was opening reached only the old track, and
+  // the new one went live with the player believing the microphone was off.
+  it('a mute tapped during the switch holds on the new microphone', async () => {
+    const { voice } = setup()
+    await voice.enable()
+    await voice.receive(session(1))
+    const second = new Track()
+    const opening = deferred<Stream>()
+    getUserMedia.mockReturnValueOnce(opening.promise)
+    const switching = voice.setInput('headset')
+    voice.setMuted(true) // while the browser is still opening the new microphone
+    opening.resolve(new Stream([second]))
+    expect(await switching).toBe(true)
+    expect(second.enabled).toBe(false)
+    expect(voice.state.muted).toBe(true)
+  })
+
+  it('a mute tapped while the new track is being handed over holds too', async () => {
+    const { voice } = setup()
+    await voice.enable()
+    await voice.receive(session(1))
+    const second = new Track()
+    getUserMedia.mockResolvedValueOnce(new Stream([second]))
+    const handing = deferred<void>()
+    Peer.instances[0].sender.replaceTrack.mockImplementationOnce(() => handing.promise)
+    const switching = voice.setInput('headset')
+    for (let i = 0; i < 10; i++) await Promise.resolve() // let the switch reach the handover
+    voice.setMuted(true)
+    handing.resolve()
+    expect(await switching).toBe(true)
+    expect(second.enabled).toBe(false)
+  })
+
   it('keeps the microphone in use when the chosen one cannot be opened', async () => {
     const { voice } = setup()
     await voice.enable()
