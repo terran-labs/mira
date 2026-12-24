@@ -83,6 +83,13 @@ export interface RoadEnd {
   deadEnd: boolean
   /** A dead end that is a pocket at STEEP_DEG too. */
   walled: boolean
+  /**
+   * The ground alone, whatever stands there: a pocket at STEEP_DEG too, with no liquid to call a
+   * shore. A walled end is shut in; so is an end at a named place that is itself boxed in, which
+   * `walled` forgives. The summit turnout is held to this, since a turnout is a named place and
+   * would otherwise pass by being one.
+   */
+  shut: boolean
 }
 
 interface Place { name: string; x: number; z: number; radius: number }
@@ -298,6 +305,7 @@ export function roadEnds(data: TerrainData, seaLevel: number | null): RoadEnd[] 
         road: ri, kind: road.kind, ...(road.surface && { surface: road.surface }), ...(road.arrives && { arrives: road.arrives }), which,
         x: e.x, y: e.y, z: e.z, length, joins, destination, drowned, area, areaSteep, wall, pocket,
         deadEnd, walled: deadEnd && areaSteep < POCKET_AREA,
+        shut: pocket && areaSteep < POCKET_AREA && !first.reachedLiquid,
       })
     }
   }

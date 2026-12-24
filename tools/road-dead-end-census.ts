@@ -44,6 +44,13 @@
  * wall), liquid blue, roads in red, turnouts as rings, each of the seven directions drawn from
  * the foot ring and numbered, and a cross on every road end the census calls a dead end.
  *
+ * With --arrive it also prints the summit turnout per kind (where it stands along the spur, the
+ * ground it levels, its view, and whether the ground at it is shut in at 30 degrees), and for
+ * every walled apron what the ramp placer's own check said when it laid the strip and what the
+ * same check says on the finished world: "open then, walled now" is ground a later pass moved,
+ * "open then, open now" is a check that differs from the classifier, "walled then" is a placer
+ * that ran out of rounds.
+ *
  * With --arrive it also prints, per kind, how many of the seven outer roads were laid and what
  * each arrives at, the saddles recorded where a join was too steep, and for the directions left
  * without a road how far the search got and why.
@@ -54,8 +61,8 @@ import sharp from 'sharp'
 import { params } from '../shared/params'
 import { HeightSampler } from '../src/world/terrain/sampler'
 import { applyPlanet, PLANETS } from '../src/world/planets'
-import { generateTerrain, SPAWN_LEVEL, type TerrainData } from '../src/world/terrain/generate'
-import { roadEnds, type RoadEnd } from '../src/world/terrain/roadEnds'
+import { generateTerrain, SEA_LEVEL, SPAWN_LEVEL, type TerrainData } from '../src/world/terrain/generate'
+import { pocketFlood, roadEnds, type RoadEnd } from '../src/world/terrain/roadEnds'
 import { currentTerrainSettings } from '../src/world/terrain/settings'
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1] }
@@ -147,7 +154,7 @@ function origin(e: RoadEnd): string {
 const show = (seed: number, e: RoadEnd) =>
   `seed ${seed} road ${e.road} (${e.kind}${e.surface ? ' ' + e.surface : ''}, ${round(e.length)} m) ${e.which} at x ${round(e.x)} z ${round(e.z)} y ${e.y.toFixed(1)}: ` +
   `${origin(e)}, reach ${(e.area / 10000).toFixed(2)} ha (${(e.areaSteep / 10000).toFixed(2)} ha at 30 degrees), ground 40 to 80 m off stands ${e.wall.toFixed(1)} m over it` +
-  `${e.drowned ? ', under liquid' : ''}${e.joins ? ', joins' : ''}${e.destination ? ', at ' + e.destination : ''}`
+  `${e.drowned ? ', under liquid' : ''}${e.joins ? ', joins' : ''}${e.destination ? ', at ' + e.destination : ''}${e.shut ? ', shut in at 30 degrees' : ''}`
 
 interface KindRow { kind: string; worlds: number; roads: number; openEnds: number; joined: number; atPlace: number; openGround: number; deadEnds: number; walled: number; worldsWithDeadEnd: number; worldsWithWalled: number; drowned: number; ramps: number }
 const table: KindRow[] = []
@@ -155,6 +162,7 @@ const worst: string[] = []
 const origins: Record<string, string | number>[] = []
 const timings = new Map<string, Record<string, number | string>>()
 const arrivals = new Map<string, { kind: string; worlds: number; laid: number; coast: number; join: number; viewpoint: number; meadow: number; loop: number; circuit: number; served: number; possible: number; fewest: number; underFour: number; saddles: number; buildMs: number }>()
+const summits = new Map<string, { kind: string; worlds: number; laid: number; atEnd: number; movedBack: number; cutM: number; small: number; refused: number; shut: number; relief: number; view: number }>()
 const refusals = new Map<string, { n: number; reachable: number; furthest: number }>()
 
 for (const kind of kinds) {
@@ -207,6 +215,39 @@ for (const kind of kinds) {
     const ends = roadEnds(data, sea)
     const dead = ends.filter(e => e.deadEnd)
     if (mapDir) writeMap(kind, seed, data, sea, ends)
+    const summit = data.roadSummit
+    if (summit) {
+      const t = summits.get(kind) ?? { kind, worlds: 0, laid: 0, atEnd: 0, movedBack: 0, cutM: 0, small: 0, refused: 0, shut: 0, relief: 0, view: 0 }
+      t.worlds++
+      t.relief += summit.relief
+      t.view += summit.view
+      if (summit.refused) t.refused++
+      else {
+        t.laid++
+        if (summit.cut > 0) { t.movedBack++; t.cutM += summit.cut } else t.atEnd++
+        if (summit.radius < 16) t.small++
+      }
+      const spur = data.roads.findIndex(r => r.kind === 'rim')
+      const end = ends.find(e => e.road === spur && e.which === 'end')
+      if (end?.shut) t.shut++
+      summits.set(kind, t)
+      if (!flag('--json')) {
+        console.log(`${kind} SUMMIT   seed ${seed} ${summit.refused ? 'REFUSED (' + summit.refused + '), most level spot tried' : 'turnout'} at x ${round(summit.x)} z ${round(summit.z)} y ${summit.y.toFixed(1)}, radius ${summit.radius}, relief ${summit.relief.toFixed(1)} m, view ${(summit.view * 100).toFixed(0)}% of the circumference, ${round(summit.cut)} m of spur not laid` +
+          (end ? `; the end reaches ${(end.area / 10000).toFixed(2)} ha (${(end.areaSteep / 10000).toFixed(2)} ha at 30 degrees), ground 40 to 80 m off stands ${end.wall.toFixed(1)} m over it${end.shut ? ', SHUT IN' : ''}` : ''))
+      }
+    }
+    // A walled apron: was it the placer's check, or the ground after it?
+    const checks = data.roadApronChecks
+    if (checks && !flag('--json')) {
+      const again = pocketFlood(data, data.settings.dry === 0 ? SEA_LEVEL : null)
+      for (const e of ends) {
+        if (e.kind !== 'ramp' || !e.walled) continue
+        const c = checks.find(q => Math.hypot(q.x - e.x, q.z - e.z) < 6)
+        console.log(c
+          ? `${kind} APRON    seed ${seed} road ${e.road} at x ${round(e.x)} z ${round(e.z)}: the placer's check said ${c.walled ? 'walled' : 'open'} when it laid the strip (after ${c.rounds} rounds of placing afresh), and says ${again.walled(c, c.dx, c.dz, c.back) ? 'walled' : 'open'} on the finished world`
+          : `${kind} APRON    seed ${seed} road ${e.road} at x ${round(e.x)} z ${round(e.z)}: no strip of the placer's ends here`)
+      }
+    }
     row.worlds++
     row.roads += data.roads.length
     row.openEnds += ends.length
@@ -254,6 +295,10 @@ if (!flag('--json')) {
   console.table(origins)
   console.log('WARM figures: many worlds in one process, and the first kinds of the run are the least warm. For what a player pays (one world, fresh process) run tools/road-pass-cold.ts. The roads pass, mean a world, ms on the clock: searches run by the outer road planner, their time, lattice points settled (thousands), longestCost (not a mean: the dearest search cost any laid road of the kind ends at, in metres of cost, which a limit on the search must stay above), then every stage of the pass in order (trunk roads, the planner from lattice to notes or the classic approaches, hill roads, banks, flatten, turnouts). The stages sum to the pass.')
   console.table([...timings.values()].map(t => Object.fromEntries(Object.entries(t).filter(([k]) => k !== 'at').map(([k, v]) => [k, typeof v === 'number' && k !== 'worlds' && k !== 'longestCost' ? +(v / (t.worlds as number)).toFixed(1) : typeof v === 'number' ? Math.round(v) : v]))))
+  if (summits.size) {
+    console.log('The summit turnout. atEnd: at the spur\'s end. movedBack: back along the spur, with meanCutM of spur not laid. small: the 12 m disc. refused: none laid, the spur left as it was. shut: the ground at the end is a pocket at 30 degrees with no shore (the reach rule, whatever is laid there). relief and view are means, of the turnout or of the most level spot tried.')
+    console.table([...summits.values()].map(t => ({ ...t, cutM: undefined, meanCutM: t.movedBack ? Math.round(t.cutM / t.movedBack) : 0, relief: +(t.relief / t.worlds).toFixed(1), view: +(t.view / t.worlds).toFixed(2) })))
+  }
   if (arrivals.size) {
     console.log('Outer roads laid. served: directions with a road (a loop serves two). possible: seven a world, less the one the outflow takes. fewest: on the worst world. underFour: worlds with under four served. buildMs: the roads pass, summed over the worlds.')
     console.table([...arrivals.values()].map(a => ({ ...a, servedPerWorld: +(a.served / a.worlds).toFixed(1), buildMs: Math.round(a.buildMs) })))

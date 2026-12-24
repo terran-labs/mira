@@ -11,8 +11,10 @@
  * That covers the run-in and landing strips of jump ramps and overlooks too: a ramp is not placed
  * where its strip's open end would be shut in (architectureLayout.ts).
  *
- * Not held here yet: the 'rim' spur off the summit landing, a walled end on every Alpine, Ice and
- * Badlands world, which the summit arrival of #1017 replaces. Take this exemption out with it.
+ * The summit road is held harder. Its end is a turnout (roadArrivals.ts, summitTurnout), and a
+ * turnout is a named place, so it would pass the two rules above by existing. Here it must have
+ * been laid, not refused, and the ground at it must not be shut in: the same reach, at the same
+ * 30 degrees, that calls any other end walled.
  */
 import { describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
@@ -33,10 +35,13 @@ describe('road ends (#1009)', () => {
         const data = generateTerrain(seed, { ...currentTerrainSettings(), roadArrivals: 1 })
         const level = params.get('world.lavaAltitude')?.value
         const ends = roadEnds(data, typeof level === 'number' ? level : null)
-          .filter(end => end.kind !== 'rim')
         const at = (end: (typeof ends)[number]) => `${planet.id} seed ${seed} road ${end.road} ${end.which} at x ${Math.round(end.x)} z ${Math.round(end.z)}`
         expect(ends.filter(end => end.walled).map(at)).toEqual([])
         expect(ends.filter(end => end.arrives && !end.joins && !end.destination).map(at)).toEqual([])
+        if (!data.layout.massif) continue
+        expect(data.roadSummit?.refused ?? (data.roadSummit ? null : 'no summit turnout'), `${planet.id} seed ${seed} summit turnout`).toBeNull()
+        const spur = data.roads.findIndex(road => road.kind === 'rim')
+        expect(ends.filter(end => end.road === spur && end.which === 'end' && end.shut).map(at)).toEqual([])
       }
     })
   }

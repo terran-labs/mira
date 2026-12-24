@@ -1418,9 +1418,19 @@ export const architecturePass: TerrainPass = {
     for (const site of placed) {
       for (const plan of plans.get(site) ?? []) gradeRampRoad(data, s, plan)
     }
-    if (!before || attempt >= 3) break
-    const shut = placed.filter(site => (plans.get(site) ?? []).some(stripWalled))
-    if (!shut.length) break
+    if (!before) break
+    // One flood a strip: the verdicts serve both the retry and the record.
+    const verdicts = placed.map(site => (plans.get(site) ?? []).map(plan => ({ plan, walled: stripWalled(plan) })))
+    const shut = placed.filter((_, i) => verdicts[i].some(verdict => verdict.walled))
+    if (!shut.length || attempt >= 3) {
+      // What this check made of every strip left standing, for the census to set beside the
+      // classifier's reading of the finished world.
+      data.roadApronChecks = verdicts.flat().map(({ plan, walled }) => ({
+        x: plan.ox + plan.dx * plan.end, z: plan.oz + plan.dz * plan.end, dx: plan.dx, dz: plan.dz,
+        back: Math.min(BARRIER_BACK, (plan.end - plan.start) / 2), walled, rounds: attempt,
+      }))
+      break
+    }
     for (const site of shut) struck.add(`${site.kind}:${siteIndex.get(site)}`)
     data.heights.set(before.heights)
     data.roadDist.set(before.roadDist)

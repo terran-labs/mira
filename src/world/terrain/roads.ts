@@ -30,7 +30,7 @@ import { hash2, perlin, rng, smoothstep, subSeed } from './noise'
 import { TURN_GENTLE, TURN_HAIRPIN, normalize2, sq, steer, withinPolyline } from './raster'
 import { HeightSampler } from './sampler'
 import { ROAD_WIDTH, ROAD_FLAT_HALF, ROAD_SHOULDER, MAX_GRADE } from './roadConstants'
-import { arrivingApproaches, gradeTurnouts, planLap, roadArrivalsOn } from './roadArrivals'
+import { arrivingApproaches, gradeTurnouts, planLap, roadArrivalsOn, summitTurnout } from './roadArrivals'
 // Preserve existing callers while keeping eager dimension reads outside the pass cycle.
 export { FORD_DEPTH, ROAD_WIDTH, ROAD_FLAT_HALF, ROAD_SHOULDER, MAX_GRADE } from './roadConstants'
 
@@ -1379,7 +1379,14 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
   points = [{ ...last }]
   const side = turns % 2 === 0 ? 1 : -1
   curve(u, side * 0.11 * R, u + 0.035 * R, side * 0.2 * R, u + 0.06 * R, side * 0.29 * R)
-  profile(points, false, last.y)
+  if (roadArrivalsOn(data)) {
+    // The spur ends at a turnout the ground can hold, or is laid as it always was (#1009).
+    const place = summitTurnout(data, s, points, main)
+    points = place.points
+    profile(points, false, last.y, place.endY)
+  } else {
+    profile(points, false, last.y)
+  }
   const rim: Road = { kind: 'rim', points, width: ROAD_WIDTH, closed: false, fords: [] }
 
   // Open the foot road and remove any approach that would cross the outflow.
