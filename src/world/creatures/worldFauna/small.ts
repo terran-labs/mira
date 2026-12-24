@@ -315,69 +315,101 @@ function spring(b: Bones, t: number, look: SmallLook) {
 
 /** The kit carries one swept ear even across the meadow. */
 export function cottontail(ctx: Coat, root: THREE.Group, kit: boolean, legs: readonly LegSpec[], hipHeight: number): SmallAnimal {
-  const b = skeleton(root, legs, hipHeight, {
+  const b = skeleton(root, legs, hipHeight, kit ? {
+    spine: [[-.075,.088],[-.027,.105],[.027,.113],[.047,.13],[.065,.15],[.089,.172]],
+    tail: [[-.133,.096],[-.152,.107],[-.169,.125]],
+    eye: [.116,.191,.065,.0154], nose: [.169,.156], ears: [.074,.236,.028], fold: [.62,.32],
+  } : {
     spine: [[-.09,.1],[-.028,.124],[.032,.129],[.061,.139],[.079,.164],[.098,.187]],
     tail: [[-.155,.107],[-.174,.118],[-.191,.136]],
-    eye: [.125,.203,.053,kit ? .013 : .0119], nose: [kit ? .181 : .19,.164],
+    eye: [.125,.203,.053,.0119], nose: [.19,.164],
     ears: [.082,.239,.023], fold: [.6,.3],
   })
   const holes = sockets(b)
   const skin = new Sculpt(ctx, root, 'Cottontail', false, hide(b))
   const ticked = color(kit ? 0x93735a : 0x836249)
-  const snout = b.build.nose[0]
+  const rust = color(0xa65e36)
+  const [snout] = b.build.nose, [earX,earY,earZ] = b.build.ears
+  const [hx,hy] = b.build.spine[0]
+  const loin = b.loin.position.x, breast = b.chest.position.x
+  const tailX = b.build.tail[0][0]
   const coat: Paint = (p,h) => {
-    const fleck = .14*Math.sin(242*p.x+115*p.y)*Math.cos(217*p.z)
-    const top = mix(ticked, dark, .36*smooth(h,.28,1)+fleck)
+    const stripe = (1-smooth(Math.abs(p.z),.004,.036))*smooth(h,.58,.96)
+    const nape = smooth(p.y,.148,.214)*(1-smooth(Math.abs(p.x-.047),.012,.049))
+    const top = mix(mix(ticked,dark,.19*smooth(h,.14,1)+.21*stripe),rust,nape*.78)
     const bib = (1-smooth(h,-.91,-.38)) * (.72+.2*smooth(p.x,.08,.18))
     const blaze = smooth(p.x,.105,.17)*(1-smooth(Math.abs(h+.24),.1,.58))
     return mix(mix(top, straw, .54*blaze), ivory, bib)
   }
-  skin.loft([[-.16,.109,0,.027,.028],[-.148,.114,0,.065,.059],[-.115,.12,0,.091,.08],
-    [-.076,.123,0,.101,.085],[-.034,.12,0,.094,.081],[.008,.112,0,.081,.071],
-    [.038,.116,0,.077,.063],[.059,.132,0,.082,.059],[.074,.147,0,.091,.056],
+  skin.loft(kit ? [
+    [-.138,.096,0,.026,.029],[-.123,.104,0,.063,.065],[-.091,.106,0,.088,.081],
+    [-.055,.104,0,.091,.083],[-.024,.104,0,.085,.08],[.008,.106,0,.082,.075],
+    [.028,.117,0,.091,.071],[.042,.13,0,.095,.069],[.055,.143,0,.097,.068],
+    [.073,.154,0,.094,.069],[.088,.166,0,.087,.071],[.108,.172,0,.079,.07],
+    [.13,.172,0,.069,.063],[.145,.166,0,.054,.055],[.159,.158,0,.036,.042],
+    [.166,.155,0,.023,.027],[snout,.156,0,.008,.011],
+  ] : [[-.16,.109,0,.027,.028],[-.148,.114,0,.065,.059],[-.115,.12,0,.091,.08],
+    [-.076,.123,0,.101,.085],[-.034,.12,0,.094,.081],[.008,.112,0,.089,.077],
+    [.038,.116,0,.09,.071],[.059,.132,0,.091,.065],[.074,.147,0,.091,.056],
     [.086,.161,0,.089,.055],[.1,.177,0,.078,.057],[.118,.187,0,.066,.058],
     [.134,.185,0,.061,.052],[.15,.177,0,.048,.044],[snout-.014,.165,0,.03,.034],
     [snout-.004,.163,0,.02,.024],[snout,.164,0,.007,.011]], coat,
     { rings: 18, nearRings: 30, steps: 3, fixedUp: [0,1,0], sockets: holes.all, grain: 3 })
   for (const leg of b.legs) {
     const fur: Paint = (p,h,f,t) => mix(coat(p,h,f,t), ivory, .62*smooth(t,.22,1))
-    if (leg.spec.fore) paw(skin,b,leg,fur,.026,.014,.034,.013,10)
-    else paw(skin,b,leg,fur,.047,.019,.09,.018,12)
+    if (leg.spec.fore) paw(skin,b,leg,fur,.028,kit ? .019 : .016,.035,.015,10)
+    else paw(skin,b,leg,fur,.047,kit ? .021 : .019,kit ? .073 : .09,.018,12)
   }
   skin.over(tailSkin(b)).limb(holes.tail, [[-.161,.11,0,.026,.026],[-.176,.115,0,.034,.033],
-    [-.193,.129,0,.035,.031],[-.205,.146,0,.021,.02],[-.209,.156,0,.004,.005]],
+    [-.193,.129,0,.035,.031],[-.205,.146,0,.021,.02],[-.209,.156,0,.004,.005]].map(([x,y,...r]) => [x+tailX+.155,y+hy-.1,...r]),
     (_p,h) => mix(ivory,ash,.73*smooth(h,-.82,-.13)), {rings: 11, steps: 2, grain: 3})
   const pink = color(0xb57b6b)
   const ears = b.ears.map((ear, i) => {
-    const s = sides[i], tip = joint(ear, 'Ear bend', -.015,.062,s*.008)
-    const length = kit ? .109 : .137
+    const length = (snout-earX)*(kit ? .67 : .98)
+    const s = sides[i], tip = joint(ear, 'Ear bend', -.12*length,.48*length,s*.007)
     const ring = (t: number, h: number, w: number) =>
-      [.082 - length*(.22*t+.045*Math.sin(t*Math.PI)), .239+t*length, s*(.023+.014*t), h, w]
-    const hold = strand(root, ear, [{bone: tip, at: V(.067,.301), way: V(-.18,1), soft: .043}])
-    skin.over(hold).limb(holes.ears[i], [ring(0,.011,.011),ring(.16,.011,.016),ring(.36,.009,.02),
-      ring(.6,.008,.021),ring(.8,.006,.016),ring(.94,.004,.009),ring(1,.001,.001)],
+      [earX-length*(.17*t+.04*Math.sin(t*Math.PI)),earY+t*length,s*(earZ+.014*t),h,w*(kit ? .83 : 1)]
+    const hold = strand(root, ear, [{bone: tip, at: V(earX-.12*length,earY+.48*length), way: V(-.18,1), soft: .31*length}])
+    skin.over(hold).limb(holes.ears[i], [ring(0,.011,.011),ring(.16,.011,.019),ring(.36,.01,.024),
+      ring(.64,.009,.025),ring(.85,.007,.021),ring(.961,.005,.013),ring(1,.002,.004)],
       (_p,h,f,t) => {
         const rim = mix(ticked,dark,smooth(t,.63,.96))
-        const lining = mix(pink,ivory,.8*smooth(Math.abs(f),.36,.94))
+        const lining = mix(pink,ivory,.83*smooth(Math.abs(f)+.74*t,.25,1.05))
         return mix(rim,lining,(1-smooth(h,-.55,.05))*(1-smooth(t,.74,.95)))
       }, {rings: 12, nearRings: 16, steps: 3, grain: 4})
-    return new Chain([ear,tip], joint(tip,'Ear tip',-.01,length-.062),[1.16,.66],[.74,.26])
+    return new Chain([ear,tip], joint(tip,'Ear tip',-.01,.52*length),[1.16,.66],[.74,.26])
   })
   muzzle(ctx,skin,b,holes.eyes,ash,.011,ivory,.07)
   skin.finish(true, groom(ctx, {
-    hairs: [2750,1610,420,0], length: .009, root: .82, tip: 1.14,
-    thick: p => p.x > .093 || p.y > .251 || p.y < .022 ? 0 : p.x < -.15 ? 2.6 : 1,
-    lie(p,n,random,along) {
-      const tail = p.x < -.154
-      along.set(-.74, (tail ? .78 : -.46) + .14*random(), n.z*.25).normalize()
-      return (tail ? .012 : .008) * (.69+.54*random())
+    hairs: [2700,1610,420,0], length: .009, root: .82, tip: 1.14,
+    thick: p => p.y > earY+.01 ? .82 : p.x > .093 || p.y < .022 ? 0 : p.x < tailX ? 2 : 1,
+    lie(p,n,random,along,hair) {
+      if (p.y > earY+.01) {
+        along.set(-.12,.8,-n.z*.56).normalize()
+        return .004
+      }
+      const tail = p.x < tailX
+      along.set(-.74,(tail ? .78 : -.46)+.14*random(),n.z*.25).normalize()
+      hair.shade.multiplyScalar(.67+.62*random())
+      hair.spread = 1.25
+      return (tail ? .012 : kit ? .011 : .008)*(.69+.54*random())
     },
   }))
   return {
     rig: b.rig, lookout: true,
     posture(pose,member,look) {
       const upright = Math.max(look.alert,look.play ?? 0)*(1-look.pace)
-      sitUp(pose,member,.85*upright,upright,[.13,.15])
+      sitUp(pose,member,.85*upright,upright,kit ? [.112,.117] : [.13,.136])
+      // The toes trail the heel on takeoff. Keep the planted prints and
+      // return to the planner's trajectory well before the next landing.
+      for (let i=2; i<4; i++) {
+        const foot = pose.feet[i]
+        if (foot.stance) continue
+        const ease = smooth(foot.swing,0,.18)*(1-smooth(foot.swing,.18,.52))
+        const reach = ease*look.pace*member.spec.scale*(kit ? .045 : .061)
+        foot.x -= pose.hx*reach
+        foot.z -= pose.hz*reach
+      }
     },
     animate(t,look) {
       const { feed, alert, rest, pace, turn, gaze, stride } = look
@@ -386,9 +418,15 @@ export function cottontail(ctx: Coat, root: THREE.Group, kit: boolean, legs: rea
       const dip = feed*(1-alert), gather = spring(b,t,look)
       const listen = Math.max(alert,play)*(1-pace)
       const watch = .22+.78*alert
-      b.pelvis.position.y = .1-hipHeight + .046*bounce
+      const flex = gather*(kit ? .76 : 1)
+      b.pelvis.position.set(hx+.017*flex,hy-hipHeight+.046*bounce,0)
+      b.loin.position.x = loin-.021*flex
+      b.chest.position.x = breast-.017*flex
+      b.pelvis.rotation.z += .11*gather
+      b.loin.rotation.z -= .14*gather+.095*dip
+      b.chest.rotation.z -= .045*gather+.16*dip
       b.pelvis.rotation.y = .14*bounce*Math.sin(t*8.5)
-      b.neck.spread(.37*(gaze?.neck ?? turn)*watch, -.97*dip-.31*listen-.16*rest+.12*gather)
+      b.neck.spread(.37*(gaze?.neck ?? turn)*watch, -.714*dip-.31*listen-.16*rest+.12*gather)
       b.head.rotation.set(.17*play*Math.sin(t*2.6), .5*turn*watch,
         -.48*dip-.39*listen-.11*rest+.033*Math.sin(t*3.7)-.08*pace, 'YZX')
       const sniff = Math.sin(22*t+.84*Math.sin(t*3.1))*(.67+.32*Math.sin(2.6*t))
@@ -397,11 +435,11 @@ export function cottontail(ctx: Coat, root: THREE.Group, kit: boolean, legs: rea
         const s = sides[i]
         ear.trail(t,.062,(at,out) => {
           const flick = Math.max(0,Math.cos(1.68*at+s))**32 * (1-pace)
-          const hop = Math.sin(tau*(stride-.13-(t-at)*2.4))
-          out.x = s*(.16+.095*Math.sin(.84*at+s)+.32*flick)
+          const hop = Math.cos(tau*(stride-.04-(t-at)*1.75))
+          out.x = s*(.21+.065*s+.08*Math.sin(.84*at+s)+.32*flick)
           out.y = -.37*s + .46*(gaze?.neck ?? turn) + .38*s*flick
-          out.z = (kit && i===0 ? .63 : .085)*(1-.68*listen)*(1-pace)
-            + pace*(.83+.17*hop) + .35*dip + .08*flick + .037*Math.sin(at*2.7+s)
+          out.z = (kit && i===0 ? .74 : .11+.13*s)*(1-.68*listen)*(1-.72*pace)
+            + pace*(.59+.32*hop) + .35*dip + .08*flick + .037*Math.sin(at*2.7+s)
         })
       })
       b.brush.trail(t,.042,(at,out) => {

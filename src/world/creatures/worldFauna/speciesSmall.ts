@@ -24,18 +24,27 @@ const pair = (fore: Omit<LegSpec, 'hipZ' | 'footZ'>, hind: Omit<LegSpec, 'hipZ' 
 // The hind `footX` is the heel: a rabbit's long hind paw lies forward of it on the ground.
 export const COTTONTAIL: SpeciesSpec = {
   legs: pair(
-    { hipX: .07, hipY: .12, upper: .07, lower: .076, cannon: .03, ankle: .008, footX: .1, fore: true },
-    { hipX: -.09, hipY: .1, upper: .07, lower: .085, cannon: .035, ankle: .012, footX: -.12, fore: false },
-    [.035, .036], [.05, .056]),
+    { hipX: .083, hipY: .12, upper: .061, lower: .067, cannon: .025, ankle: .008, footX: .043, fore: true },
+    { hipX: -.09, hipY: .1, upper: .07, lower: .085, cannon: .035, ankle: .012, footX: -.1, fore: false },
+    [.035, .029], [.05, .061]),
   radius: .17,
   // A slow hop: fore feet down one after the other, hind feet swing through and the body
   // sails for the last quarter of the stride.
-  walk: { phases: [0, .05, .45, .47], duty: .28, stride: .3, speed: .55, lift: .035, bob: .03, bobRate: 1, rock: .18,
+  walk: { phases: [0, .05, .45, .47], duty: .28, stride: .36, speed: .55, lift: .05, bob: .042, bobRate: 1, rock: .18,
     ramp: .25, bound: { at: .75, span: .25, surge: .5 } },
   fast: { phases: [0, .08, .5, .53], duty: .22, stride: .52, speed: 1.5, lift: .05, bob: .05, bobRate: 1, rock: .24,
     ramp: .3, bound: { at: .75, span: .25, surge: .6 } },
   turnRadius: .25,
   hurryOver: 2.5,
+}
+
+// A kit has a shorter barrel and stands lower even after allowing for size.
+const KIT: SpeciesSpec = {
+  ...COTTONTAIL,
+  legs: pair(
+    { hipX: .067, hipY: .102, upper: .058, lower: .059, cannon: .023, ankle: .008, footX: .032, fore: true },
+    { hipX: -.075, hipY: .088, upper: .064, lower: .073, cannon: .029, ankle: .011, footX: -.09, fore: false },
+    [.033, .028], [.049, .058]),
 }
 
 export const CHIPMUNK: SpeciesSpec = {
@@ -81,7 +90,7 @@ export const SIERRA_COTTONTAILS: GroupSpec = {
   // The adult leads; the kit sets off a moment later at its shoulder.
   members: [
     { species: COTTONTAIL, scale: 1, lag: 0, side: 0 },
-    { species: COTTONTAIL, scale: .71, lag: .5, side: .22 },
+    { species: KIT, scale: .71, lag: .5, side: .22 },
   ],
   stops: 6,
   drinks: false,
