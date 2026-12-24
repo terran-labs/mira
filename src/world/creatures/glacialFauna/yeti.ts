@@ -8,6 +8,7 @@ import { placeOf } from '../chain'
 import { Sculpt, sides, color, mix, smooth, type Coat, type Paint, type Socket } from '../worldFauna/sculpt'
 import { strand, fixed, type Hold } from '../worldFauna/skin'
 import { yetiSkeleton, type YetiSkeleton } from './yetiSkeleton'
+import { makePack, type YetiPack } from './yetiPack'
 import { combYeti } from './yetiFur'
 import { yetiMotion } from './yetiPose'
 import type { YetiAge } from './yetiSpecies'
@@ -96,6 +97,7 @@ export const yetiLookAtRest = (): YetiLook => ({ alert: 0, turn: 0, pace: 0, str
 export interface Yeti {
   rig: CreatureRig
   bones: YetiSkeleton
+  pack?: YetiPack
   animate(t: number, look: YetiLook): void
   /** Lowers the hips and brings the feet forward for a sit. Run it on a pose before the rig is applied. */
   posture(pose: CreaturePose, member: CreatureMember, look: YetiLook, ground?: (x: number, z: number) => number): void
@@ -113,7 +115,7 @@ const at = (bone: THREE.Object3D, root: THREE.Object3D) => {
 const up = new V(0, 1, 0), down = new V(0, -1, 0), ahead = new V(1, 0, 0)
 const link = (bone: THREE.Object3D, at: THREE.Vector3, way: THREE.Vector3, soft: number) => ({ bone, at, way, soft })
 
-type YetiCoat = Coat & { detail?: number; lockWidth?: number; shorn?: boolean }
+type YetiCoat = Coat & { detail?: number; lockWidth?: number; shorn?: boolean; carries?: boolean }
 
 /** Near gets more sections around the silhouette. Never remove a hinge ring to pay for hair. */
 function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: Palette, build: Build, g: number) {
@@ -254,12 +256,18 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: Palette, build: Build,
     skin.loft([palm(.02, -.063, -.09, .041), palm(.065, -.13, -.143, .042),
       palm(.116, -.196, -.138, .03), palm(.119, -.211, -.13, .016)], look.skinLight, { ...outline(6, 10), near: true })
   }
+  const pack = ctx.carries ? makePack(b, flank, g, ctx.mobile, detail) : undefined
   const fit = {
-    detail, chest: flank.bones.indexOf(b.chest), width: ctx.lockWidth ?? 1, length: build.shag * 1.94, shoulder: y(2.08),
+    pack, detail, chest: flank.bones.indexOf(b.chest), width: ctx.lockWidth ?? 1, length: build.shag * 1.94, shoulder: y(2.08),
     wrist: origin(b.arms[0].foot).y, head: origin(b.skull), size, girth: g,
   }
-  skin.finish(true, ctx.shorn ? undefined : combYeti(ctx, fit))
+  const groom = ctx.shorn ? undefined : combYeti(ctx, fit)
+  skin.finish(true, (surface, level) => {
+    pack?.fit(surface, level)
+    groom?.(surface, level)
+  })
   face(ctx, b, back, look, build, frost, ctx.shorn ? undefined : combYeti(ctx, fit, true))
+  return pack
 }
 
 function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: Palette, build: Build, frost: THREE.Color,
@@ -329,7 +337,11 @@ export function yeti(ctx: YetiCoat, root: THREE.Group, age: YetiAge | 'baby', va
   const look = LOOKS[Math.min(LOOKS.length - 1, Math.max(0, Math.round(variant)))]
   const build = BUILDS[age], width = build.girth * look.round
   const bones = yetiSkeleton(root, legs, hipHeight, build, width)
-  sculptBody(ctx, bones, look, build, width)
+  const pack = sculptBody(ctx, bones, look, build, width)
   const rig: CreatureRig = { root, trunk: bones.trunk, legs: bones.limbs, fold: [0, .48] }
-  return { rig, bones, seat: bones.seat, ...yetiMotion(rig, bones, build) }
+  const motion = yetiMotion(rig, bones, build)
+  return { rig, bones, pack, seat: bones.seat, posture: motion.posture, animate(t, v) {
+    motion.animate(t, v)
+    pack?.show(root.userData.level ?? 0)
+  } }
 }
