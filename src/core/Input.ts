@@ -287,6 +287,7 @@ export class Input {
       }
       if (e.code === 'KeyZ') this.toggleZorb()
       if (e.code === 'KeyU') this.requestFlip()
+      if (e.code === 'KeyN' && !e.repeat) this.requestWave()
     })
     listen<GamepadEvent>(target as unknown as EventTarget, 'gamepaddisconnected', event => {
       this.padSpecialWasDown = false
@@ -496,6 +497,7 @@ export class Input {
     this.mouseRollLeft = false
     this.mouseRollRight = false
     this.flipRequested = false
+    this.waveRequested = false
     this.notifyClear()
   }
 
@@ -512,6 +514,19 @@ export class Input {
     return asked
   }
   private flipRequested = false
+
+  /** Ask for a wave (the N key, or the accessory row): a rider that can wave takes it next step (#889). */
+  requestWave(): void {
+    this.waveRequested = true
+  }
+
+  /** Whether a wave was asked for since the last call. The local rider calls this each step. */
+  takeWave(): boolean {
+    const asked = this.waveRequested
+    this.waveRequested = false
+    return asked
+  }
+  private waveRequested = false
 
   /**
    * Switch zorb mode: the Z key, the touch ZORB button and the left column's Zorb all come here.

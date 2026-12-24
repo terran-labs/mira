@@ -123,6 +123,8 @@ export class RemotePlayer {
     dst.brakes = src.brakes; dst.special = src.special; dst.fire = src.fire
     if (src.zorb !== undefined) dst.zorb = src.zorb
     if (this.vehicle.kind === 'hovercraft') this.vehicle.wingsOpen = s.hoverSub && !s.input.zorb
+    // The same bit from a rider is a wave (#889, net/index.ts).
+    else if (this.vehicle.kind === 'rey') this.vehicle.waving = Boolean(s.hoverSub) && !s.input.zorb
 
     const body = this.vehicle.body
     const at = body.translation()
@@ -249,6 +251,7 @@ export class RemotePlayer {
       inp.x = 0; inp.y = 0; inp.z = 0; inp.w = 0
       inp.brakes = false; inp.special = false; inp.fire = false; inp.zorb = false
       if (this.vehicle.kind === 'hovercraft') this.vehicle.wingsOpen = false
+      this.vehicle.waving = false
       this.vehicle.zorb.remove()
     }
     this.buffer.clear()
