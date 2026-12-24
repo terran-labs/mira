@@ -844,17 +844,17 @@ export function cloudVolumeStrata(
         const place = vec3(placeXZ.x, lift.mul(tileScale).mul(upward).add(evShape), placeXZ.y).toVar()
         const shape = shapeNode.sample(place).level(float(0)).toVar()
         let need: N = needed
-        // The two finer cell sizes, flattened to their middle as a step outgrows them.
-        const cells2: N = relief ? mix(vec2(CELL_MIDDLE, CELL_MIDDLE), shape.ba, vec2(1, 1).sub(clamp(blur.mul(vec2(...CELL_FADE)), 0, 1))).toVar() : null
+        // The cells, each size flattened to its middle as a step outgrows it: for the eye and the sun taps alike.
+        const steady: N = lumpy || fold ? mix(vec3(CELL_MIDDLE), shape.gba, vec3(1).sub(clamp(blur.mul(vec3(...CELL_FADE)), 0, 1))).toVar() : null
         if (domed) {
           // Domed heads over a flat base, and lumps on them, from the cell sizes this read already holds
           // (cloudRelief.ts cloudCarve). Only ever carved away, so a clear sky stays clear. The sun taps take
           // both, so heads and lumps shade each other.
           need = need.add(max(0, float(DOME_TOP).sub(shape.g)).mul(w).mul(DOME_CUT).mul(billowDomes))
-          if (lumpy) need = need.add(max(0, float(LUMP_TOP).sub(dot(cells2, vec2(...LUMP_WEIGHTS)))).mul(LUMP_CUT).mul(billowLumps))
+          if (lumpy) need = need.add(max(0, float(LUMP_TOP).sub(dot(steady.yz, vec2(...LUMP_WEIGHTS)))).mul(LUMP_CUT).mul(billowLumps))
           need = need.toVar()
         }
-        if (fold) fold.assign(smoothstep(FOLD_FROM, FOLD_TO, dot(vec3(shape.g, cells2), vec3(...FOLD_WEIGHTS))).oneMinus())
+        if (fold) fold.assign(smoothstep(FOLD_FROM, FOLD_TO, dot(steady, vec3(...FOLD_WEIGHTS))).oneMinus())
         // To a sun tap a cloud's edge is soft with self-shadow, so the shade deepens into the body.
         const tapSoft: N = relief && coarse ? selfShadow.mul(SHADE_SOFT) : null
         if (useF16) {

@@ -76,10 +76,12 @@ export const CELL_MIDDLE = 0.48
 /** The two finer cell sizes (60 m and 30 m) in a lump. */
 export const LUMP_WEIGHTS = [0.6, 0.4] as const
 /**
- * How fast those two sizes go flat, lumps and folds alike, as a march step outgrows them (per unit of the march's
- * blur, which is 0 up to a 30 m step and 0.2 at 110 m): 30 m cells are gone by a step of 63 m, 60 m cells by 110 m.
+ * How fast each cell size (120, 60 and 30 m) goes flat as a march step outgrows it, per unit of the march's blur,
+ * which is 0 up to a 30 m step and 0.2 at 110 m: gone by steps of 110, 57 and 43 m. Lumps, the shade in folds and
+ * the lumps the sun taps see all fade by this together. Detail a step can miss crawls as the camera turns, and
+ * stable beats detailed. The heads themselves are as large as the shape's own and stay with it.
  */
-export const CELL_FADE = [5, 12] as const
+export const CELL_FADE = [5, 15, 30] as const
 
 /**
  * How much more of the shape noise a sample must clear with domes and lumps, never less than 0: `within` is its
