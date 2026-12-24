@@ -110,7 +110,9 @@ describe('Redwood groves (#1044)', () => {
   // 79 m from the widest trunk, measured on this world), so the resume sets it down beside the tree.
   it('sets a vehicle saved where a trunk, a log or a stump now stands down beside it, at rest', async () => {
     await initPhysics()
-    vi.stubGlobal('window', new EventTarget()); vi.stubGlobal('document', new EventTarget())
+    // The resume listens on the page, and the physics engine reads the page's clock on every step: a
+    // stand-in window without `performance` makes the first step fail inside the engine.
+    vi.stubGlobal('window', Object.assign(new EventTarget(), { performance })); vi.stubGlobal('document', new EventTarget())
     const { data } = world()
     const t = data.trees, springs = Boolean(scenerySpringPhysics.value)
     const sampler = new HeightSampler(data)
