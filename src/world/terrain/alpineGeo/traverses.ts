@@ -77,6 +77,12 @@ export const BENCH_TRAVERSES = {
   routeFloor: 0.22,
   routeTargets: 24,
   /**
+   * How far under the piece's lip a route may arrive (m): it then runs on into the piece as a ramp cut through
+   * the lip at routeFloor until it meets the alp. Arriving level with the lip needed more fill below it than the
+   * rock holds on most routes (route.fill on every row).
+   */
+  routeNotch: 8,
+  /**
    * Longest move of the search, in cells. Eight neighbours could not climb at all: on a 0.8 face every step but
    * one along the contour rises at 0.57 or more. Moves to every cell up to routeMove away turn in steps of about
    * 11 degrees, enough to climb at routeGrade across a face up to about 1.
@@ -562,8 +568,6 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
     const m = px.length
     if (m < 4) { fail('route.short'); return null }
     // Each point: the tread's normal (square to the line, uphill side), its width and bites.
-    let rng = (Math.imul(Math.round(ox * 7) ^ Math.imul(Math.round(oz * 13), 0x9e3779b1), 0x85ebca6b) ^ options.seed) >>> 0
-    const rand = () => { rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0; return rng / 4294967296 }
     const nx = new Float64Array(m), nz = new Float64Array(m), w = new Float64Array(m)
     for (let a = 0; a < m; a++) {
       const tx = px[Math.min(m - 1, a + 1)] - px[Math.max(0, a - 1)], tz = pz[Math.min(m - 1, a + 1)] - pz[Math.max(0, a - 1)]
@@ -603,17 +607,59 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       }
       stepD[a] = d
     }
-    let need = ground[m - 1]
+    let need = ground[m - 1] - T.routeNotch
     for (let a = m - 1; a >= 0; a--) {
       fl[a] = Math.max(fl[a], need)
       if (a > 0) need -= T.routeFloor * stepD[a]
     }
-    if (ground[m - 1] - fl[m - 1] > 1) { fail('route.grade'); missAt('floor'); return null }
+    if (ground[m - 1] - fl[m - 1] > T.routeNotch + 0.5) { fail('route.grade'); missAt('floor'); return null }
+    // Under the lip: on into the piece, toward its middle, as a ramp cut through the lip until it meets the alp.
+    if (fl[m - 1] < ground[m - 1] - 0.3) {
+      let cxp = 0, czp = 0
+      for (let q = 0; q < goal.xs.length; q++) { cxp += wrapD(goal.xs[q] - px[m - 1]); czp += wrapD(goal.zs[q] - pz[m - 1]) }
+      let tx = px[m - 1] - px[m - 2], tz = pz[m - 1] - pz[m - 2]
+      const tl = Math.hypot(tx, tz) || 1, cl = Math.hypot(cxp, czp) || 1
+      tx = tx / tl + cxp / cl; tz = tz / tl + czp / cl
+      const dl = Math.hypot(tx, tz) || 1
+      tx /= dl; tz /= dl
+      let ax = -tz, az = tx
+      if (ax * nx[m - 1] + az * nz[m - 1] < 0) { ax = -ax; az = -az }
+      const ext: number[] = []
+      let f = fl[m - 1], x = px[m - 1], z = pz[m - 1]
+      for (let k = 0; f < height(x, z) - 0.3; k++) {
+        if (k * T.step > 80) { fail('route.notch'); missAt('floor'); return null }
+        x += tx * T.step; z += tz * T.step; f += T.routeFloor * T.step
+        const kk = cellOf(x, z)
+        if (options.protect?.[kk] || options.water?.[kk] || kept(x, z, 0)) { fail('route.notch'); missAt('floor'); return null }
+        ext.push(x, z, Math.min(f, height(x, z)))
+      }
+      const wl = w[m - 1]
+      const nx2 = new Float64Array(m + ext.length / 3), nz2 = new Float64Array(nx2.length), w2 = new Float64Array(nx2.length)
+      const fl2 = new Float64Array(nx2.length), gr2 = new Float64Array(nx2.length)
+      nx2.set(nx); nz2.set(nz); w2.set(w); fl2.set(fl); gr2.set(ground)
+      for (let e = 0; e < ext.length / 3; e++) {
+        px.push(ext[3 * e]); pz.push(ext[3 * e + 1])
+        nx2[m + e] = ax; nz2[m + e] = az; w2[m + e] = wl; fl2[m + e] = ext[3 * e + 2]; gr2[m + e] = height(ext[3 * e], ext[3 * e + 1])
+      }
+      const laid = lay(px, pz, nx2, nz2, w2, fl2, gr2)
+      if (!laid) missAt('floor')
+      return laid
+    }
+    const laid = lay(px, pz, nx, nz, w, fl, ground)
+    if (!laid) missAt('floor')
+    return laid
+  }
+
+  /** A routed line's points and tread shape, after the fill and cut checks; its bites seeded by its start. */
+  function lay(px: number[], pz: number[], nx: Float64Array, nz: Float64Array, w: Float64Array, fl: Float64Array, ground: Float64Array): { pts: number[]; shape: number[]; end: 'landing' | 'join' } | null {
+    const m = px.length
+    let rng = (Math.imul(Math.round(px[0] * 7) ^ Math.imul(Math.round(pz[0] * 13), 0x9e3779b1), 0x85ebca6b) ^ options.seed) >>> 0
+    const rand = () => { rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0; return rng / 4294967296 }
     const pts: number[] = [], shape: number[] = []
     let runEnd = 0, bite = 0
     for (let a = 0; a < m; a++) {
-      if (fl[a] - ground[a] > T.maxFill) { fail('route.fill'); missAt('floor'); return null }
-      if (height(px[a] + nx[a] * (w[a] - T.lip), pz[a] + nz[a] * (w[a] - T.lip)) - fl[a] > T.maxCut) { fail('route.cut'); missAt('floor'); return null }
+      if (fl[a] - ground[a] > T.maxFill) { fail('route.fill'); return null }
+      if (height(px[a] + nx[a] * (w[a] - T.lip), pz[a] + nz[a] * (w[a] - T.lip)) - fl[a] > T.maxCut) { fail('route.cut'); return null }
       const along = a * T.step
       if (along >= runEnd) {
         runEnd = along + T.biteRun * (1 + 1.3 * rand())
