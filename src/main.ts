@@ -1180,21 +1180,39 @@ async function main(): Promise<void> {
     /* eslint-disable @typescript-eslint/no-explicit-any */
     const want = (window as any).__bed898, rig = camera as any, land = terrain as any, ui = shell as any, play = game as any
     const at: Record<string, number[]> = { fire: [-575.2, 44, -262, -574, 47, -286], desert: [-709.2, 24.3, -555.2, -688, 27.3, -544] }
-    const [ex, ey, ez, ax, ay, az] = at[want.view], V = game.camera.position
+    const drive = want.view === 'drive', [ex, ey, ez, ax, ay, az] = at[want.view] ?? at.fire, V = game.camera.position
     const eye = V.clone().set(ex, ey, ez), aim = V.clone().set(ax, ay, az), long = Math.hypot(ex - ax, ez - az)
     // The vehicles wait on the ground 60 m behind the camera, so the ground is as fine here as round any player.
     const px = ex + (ex - ax) / long * 60, pz = ez + (ez - az) / long * 60, spawn = land.spawnPoint.bind(land), plain = rig.setCinematicPose.bind(rig), move = rig.update.bind(rig)
     let held = 0
-    land.spawnPoint = (i: number) => { const s = spawn(i); return held && i === 0 ? { ...s, position: V.clone().set(px, terrain.heightAt(px, pz), pz) } : s }
+    land.spawnPoint = (i: number) => { const s = spawn(i); return held && i === 0 && !drive ? { ...s, position: V.clone().set(px, terrain.heightAt(px, pz), pz) } : s }
     const hold = () => { plain(eye, aim, 60); for (const v of (bots as any).vehicles) Object.defineProperty(v.object, 'visible', { get: () => true, set: () => {}, configurable: true }) }
-    rig.setCinematicPose = hold
+    if (!drive) rig.setCinematicPose = hold
     rig.update = (...a: any[]) => {
       move(...a)
       if (!ui.playing || ui.transitioning) return
-      if (!held) { held = performance.now(); hold() }
+      if (!held) { held = performance.now(); if (!drive) hold() }
+      // An ordinary view: the player's own camera behind a buggy at rest where every player of this world arrives.
+      if (drive) return
       const c = play.camera, body = slot.current.body as any
       body.setBodyType(1, true); body.setTranslation({ x: px, y: terrain.heightAt(px, pz) + 1, z: pz }, true)
       c.position.copy(eye); c.lookAt(aim); c.fov = 60; c.updateProjectionMatrix(); c.updateMatrixWorld()
+    }
+    // How much of the picture is steep rock, by walking a ray through each of 24 by 24 points of it over the heightfield.
+    let steep = -1
+    const steepShare = (): number => {
+      const c = play.camera; let hit = 0
+      for (let i = 0; i < 24; i++) for (let j = 0; j < 24; j++) {
+        const d = V.clone().set((i + 0.5) / 12 - 1, (j + 0.5) / 12 - 1, 0.5).unproject(c).sub(c.position).normalize(), q = V.clone()
+        for (let s = 1; s < 900; s *= 1.02) {
+          q.copy(c.position).addScaledVector(d, s)
+          if (q.y > terrain.heightAt(q.x, q.z)) continue
+          const gx = (terrain.heightAt(q.x + 1, q.z) - terrain.heightAt(q.x - 1, q.z)) / 2, gz = (terrain.heightAt(q.x, q.z + 1) - terrain.heightAt(q.x, q.z - 1)) / 2
+          if (1 - 1 / Math.hypot(gx, 1, gz) > 0.27) hit++
+          break
+        }
+      }
+      return +(hit / 5.76).toFixed(1)
     }
     setInterval(() => {
       if (!held || performance.now() - held < 6000) return
@@ -1202,8 +1220,9 @@ async function main(): Promise<void> {
       const looks: readonly number[] = tier > 0 ? BED_LOOKS.near : BED_LOOKS.phone, expected = want.arm > 0 && looks.includes(want.view === 'desert' ? 1 : 0)
       const keys = new Set<string>()
       play.scene.traverse((o: any) => { for (const m of [o.material ?? []].flat()) { const k = String(m.customProgramCacheKey?.() ?? ''); if (k.startsWith('terrain')) keys.add(k) } })
-      const ground = [...keys], broken = ground.some(k => k.includes(':beds')), profile = resolvedQualityProfile(), off = V.distanceTo(eye)
-      const seen = { ...want, level, tier, arm, profile, broken, expected, off: +off.toFixed(2), ground }
+      const ground = [...keys], broken = ground.some(k => k.includes(':beds')), profile = resolvedQualityProfile(), off = drive ? 0 : V.distanceTo(eye)
+      if (steep < 0) steep = steepShare()
+      const seen = { ...want, level, tier, arm, profile, broken, expected, off: +off.toFixed(2), steep, ground }
       ;(window as any).__bed898seen = seen
       const wrong = !ground.length ? 'no ground' : broken !== expected ? 'the ground is not what the switch says' : arm !== want.arm ? 'the switch moved' : off > 0.5 ? 'the camera moved'
         : want.level !== null && level !== want.level ? 'another level' : want.phone !== null && profile !== (want.phone ? 'mobile' : 'desktop') ? 'another profile' : ''
