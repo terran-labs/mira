@@ -208,6 +208,45 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
     expect(touched, `touched in ${touched} of ${drives} drives`).toBeLessThan(drives / 5)
   }, 60_000)
 
+  it('make way for a driver following their shelf round its bends', () => {
+    const { data, sampler, ground, clear } = worlds.get(seed)!
+    const { plan, shelves } = planGoats(data, sampler, TUNING, clear), epoch = 1_800_000_000
+    let drives = 0, touched = 0
+    for (const [g, band] of plan.groups.entries()) {
+      const shelf = shelves[g]
+      if (!shelf) continue
+      for (const back of [false, true]) for (const speed of [3, 5]) {
+        // Along the middle of it, steering for a point a little way ahead, from twenty metres before its end.
+        const points = Array.from({ length: shelf.length / 4 }, (_, i) => [shelf[4 * i], shelf[4 * i + 1]])
+        if (back) points.reverse()
+        const [[ax, az], [bx, bz]] = points, track: { x: number; z: number; vx: number; vz: number }[] = []
+        let a = Math.atan2(bz - az, bx - ax), x = ax - 20 * Math.cos(a), z = az - 20 * Math.sin(a), next = 0
+        while (track.length < 900) {
+          track.push({ x, z, vx: Math.cos(a) * speed, vz: Math.sin(a) * speed })
+          while (next < points.length && Math.hypot(points[next][0] - x, points[next][1] - z) < 4 + .3 * speed) next++
+          if (next >= points.length) break
+          const off = Math.atan2(points[next][1] - z, points[next][0] - x) - a
+          a += Math.max(-.02 * speed, Math.min(.02 * speed, .2 * Math.atan2(Math.sin(off), Math.cos(off))))
+          x += Math.cos(a) * speed * .1; z += Math.sin(a) * speed * .1
+        }
+        for (const [m, member] of band.members.entries()) for (let k = 0; k < 5; k++) {
+          const from = epoch + band.cycle * (k + .3) / 5, reach = member.spec.species.radius * member.spec.scale + 1.5
+          const vehicle = (t: number): Passing => ({ ...track[Math.max(0, Math.min(track.length - 1, Math.round((t - from) * 10)))], line: shelf, clear: reach + .5 })
+          let hit = false
+          drivenPast(plan, g, m, ground, t => [vehicle(t)], from, from + track.length / 10, `band ${g} member ${m} drive ${k} at ${speed} m/s along its shelf`, (at, t) => {
+            const p = vehicle(t)
+            if (Math.hypot(at.x - p.x, at.z - p.z) < reach) hit = true
+          })
+          drives++
+          if (hit) touched++
+        }
+      }
+    }
+    expect(drives, 'a band lives on a shelf here').toBeGreaterThan(0)
+    // Judging the driver to go straight on, one drive in four met a goat.
+    expect(touched, `touched in ${touched} of ${drives} drives`).toBeLessThanOrEqual(drives / 10)
+  }, 60_000)
+
   it('make way for a second vehicle while standing aside for the first, and wait for both to go', () => {
     const { data, sampler, ground, clear } = worlds.get(seed)!
     const { plan } = planGoats(data, sampler, TUNING, clear), at = { x: 0, z: 0, hx: 1, hz: 0 }, epoch = 1_800_000_000

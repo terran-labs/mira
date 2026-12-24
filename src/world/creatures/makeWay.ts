@@ -32,12 +32,18 @@ const ROOM = .25, ENOUGH = .4
 const EDGE = 1
 /** The most a way there, and a way back, may cost it (metres, more on a slope): further round than this is no step aside. */
 const WAY_OUT = 30, WAY_BACK = 150
+/** A driver goes along a shelf when heading within about fifty degrees of it (the cosine), or toward its end from this near, metres. */
+const ALONG = .64, COMING = 25
 const LEAST = CREATURE_TRIP_LIMITS[CREATURE_ASIDE].least
 
 /** A vehicle and the way it is going. */
 export interface Passing {
   x: number; z: number
   vx: number; vz: number
+  /** How fast it is turning, radians a second, from x toward z. */
+  turn?: number
+  /** The shelf or trail here, as points of x, z, height and half width: a driver on it is taken to follow it. */
+  line?: ArrayLike<number>
   /** How far from the vehicle's middle the animal's middle is clear of it, metres. */
   clear: number
   /** Whether a spot is somebody else's. Decided by whoever proposes the trip, and carried in its target. */
@@ -167,29 +173,100 @@ export function planAside(group: CreatureGroup, index: number, origin: Origin, s
 export const asideUntil = (trip: CreatureVisit) =>
   trip.start + (trip.halt ? span(trip.halt.leg) - trip.halt.into : 0) + span(trip.out) + trip.hold
 
-/** Paces tried beyond the nearest clear spot: further off the line, and further along it. */
-const SIDESTEPS = [[0, 0], [0, 1.25], [1.25, 0], [0, 2.5], [1.25, 1.25], [2.5, 0]] as const
+/** Metres between the points of a course. */
+const STEP = .5
+/** Off a shelf, a vehicle that is turning turns less and less, by this many seconds, and is taken to turn no faster than this. */
+const TURNS = 6, TURN_MOST = .35
+
+/**
+ * The way a vehicle is expected to go: a point every STEP metres from where it is now. One driving along
+ * a shelf goes on along it, as far to the side of its middle as now. Any other goes on as it is turning.
+ * Taking every driver to go straight put goats into the way of one following a shelf round its bend.
+ */
+function courseOf(p: Passing, length: number): { x: number[]; z: number[] } {
+  const speed = Math.sqrt(p.vx * p.vx + p.vz * p.vz) || 1, xs = [p.x], zs = [p.z], n = Math.min(400, Math.max(2, Math.ceil(length / STEP)))
+  let x = p.x, z = p.z, dx = p.vx / speed, dz = p.vz / speed, spare = 0
+  /** On toward (tx, tz), leaving a point at every step. */
+  const on = (tx: number, tz: number) => {
+    const wide = Math.sqrt((tx - x) ** 2 + (tz - z) ** 2)
+    if (wide < 1e-3) return
+    dx = (tx - x) / wide; dz = (tz - z) / wide
+    for (let d = STEP - spare; d <= wide && xs.length < n; d += STEP) { xs.push(x + dx * d); zs.push(z + dz * d) }
+    spare = (spare + wide) % STEP
+    x = tx; z = tz
+  }
+  const { line } = p, last = line ? line.length / 4 - 1 : 0
+  if (line && last > 0) {
+    let k = 0, best = Infinity
+    for (let i = 0; i <= last; i++) { const d = (line[4 * i] - x) ** 2 + (line[4 * i + 1] - z) ** 2; if (d < best) { best = d; k = i } }
+    const tangent = (i: number, way: number) => {
+      const a = 4 * Math.max(0, i - 1), b = 4 * Math.min(last, i + 1), tx = (line[b] - line[a]) * way, tz = (line[b + 1] - line[a + 1]) * way
+      const inv = 1 / (Math.sqrt(tx * tx + tz * tz) || 1)
+      return [tx * inv, tz * inv]
+    }
+    let [tx, tz] = tangent(k, 1)
+    const way = tx * dx + tz * dz < 0 ? -1 : 1
+    tx *= way; tz *= way
+    const rx = x - line[4 * k], rz = z - line[4 * k + 1], half = line[4 * k + 3], along = tx * rx + tz * rz, side = tx * rz - tz * rx
+    // On it or coming up to its end, and going its way.
+    if (tx * dx + tz * dz > ALONG && Math.abs(side) < half + 1 && Math.abs(along) < COMING) {
+      const lane = Math.max(-half, Math.min(half, side))
+      for (let i = along > 0 ? k + way : k; i >= 0 && i <= last && xs.length < n; i += way) {
+        const [ax, az] = tangent(i, way)
+        on(line[4 * i] - az * lane, line[4 * i + 1] + ax * lane)
+      }
+    }
+  }
+  if (xs.length === 1 && p.turn) {
+    const turn = Math.max(-TURN_MOST, Math.min(TURN_MOST, p.turn))
+    for (let t = 0; xs.length < n && t < 3 * TURNS; t += STEP / speed) {
+      const a = turn * Math.exp(-t / TURNS) * STEP / speed, c = Math.cos(a), q = Math.sin(a), ux = dx
+      dx = ux * c - dz * q; dz = ux * q + dz * c
+      on(x + dx * STEP, z + dz * STEP)
+    }
+  }
+  if (xs.length < n) on(x + dx * n * STEP, z + dz * n * STEP)
+  return { x: xs, z: zs }
+}
+
+/** Where on its course a vehicle passes (x, z), which way it is going there, and how far it still has to come; below 0 when it is past. */
+function alongside(course: { x: number[]; z: number[] }, x: number, z: number) {
+  let k = 0, best = Infinity
+  for (let i = 0; i < course.x.length - 1; i++) { const d = (course.x[i] - x) ** 2 + (course.z[i] - z) ** 2; if (d < best) { best = d; k = i } }
+  const wx = course.x[k + 1] - course.x[k], wz = course.z[k + 1] - course.z[k], wide = Math.sqrt(wx * wx + wz * wz) || 1
+  const dx = wx / wide, dz = wz / wide, rx = x - course.x[k], rz = z - course.z[k]
+  return { x: course.x[k], z: course.z[k], dx, dz, along: k * STEP + dx * rx + dz * rz, off: dx * rz - dz * rx }
+}
+
+/** A driver seldom keeps to a line: room to spare for each metre the vehicle still has to come, and the most of it. */
+const SPARE = .3, SPARE_MOST = 4
+/** And it makes way for one that would only just miss it: by this much more for each metre off, out to so many metres. */
+const DOUBT = .1, DOUBT_FAR = 10
+/** Spots tried, best first: how much of the room to spare it takes, and paces along the line. */
+const SIDESTEPS = [[1, 0], [.5, 0], [1, 1.5], [.5, 1.5], [0, 0], [0, 1.25], [0, 2.5]] as const
 
 /**
  * Where an animal standing at `home` could walk to be off the line of a vehicle coming toward it, best
- * first, on the quarter metre. Straight off to the side it is already on, or the other side when
- * that is a drop or a wall: never along the line, which would be running from it. The spot it is on
- * when it is already clear or the vehicle is not coming its way.
+ * first, on the quarter metre. Straight off to the side it is already on, or already walking to
+ * (`bound`), or the other side when that is a drop or a wall: never along the line, which would be
+ * running from it. The spot it is on when it is already clear or the vehicle is not coming its way.
  */
-export function sidesteps(home: CreatureSeat, p: Passing): [number, number][] {
+export function sidesteps(home: CreatureSeat, p: Passing, bound?: CreatureSeat): [number, number][] {
   const stay: [number, number][] = [[quarter(home.x), quarter(home.z)]]
   const speed = Math.sqrt(p.vx * p.vx + p.vz * p.vz)
   if (!(speed > .05) || !Number.isFinite(speed + p.x + p.z + p.clear)) return stay
-  const dx = p.vx / speed, dz = p.vz / speed, rx = home.x - p.x, rz = home.z - p.z
-  const off = dx * rz - dz * rx
-  if (!(rx * dx + rz * dz > 0) || Math.abs(off) >= p.clear) return stay
-  const near = off < 0 ? -1 : 1, spots: [number, number][] = []
-  for (const side of [near, -near]) for (const [wide, along] of SIDESTEPS) {
+  const away = Math.sqrt((home.x - p.x) ** 2 + (home.z - p.z) ** 2), course = courseOf(p, 1.5 * away + 2 * p.clear)
+  const by = alongside(course, home.x, home.z), { dx, dz, off } = by
+  if (!(by.along > 0) || Math.abs(off) >= p.clear + DOUBT * Math.min(DOUBT_FAR, away)) return stay
+  const toward = bound ? dx * (bound.z - by.z) - dz * (bound.x - by.x) : off
+  const near = toward < 0 ? -1 : 1, spare = Math.min(SPARE_MOST, SPARE * by.along), spots: [number, number][] = []
+  for (const side of [near, -near]) for (const [more, on] of SIDESTEPS) {
     // A walk of less than a metre is a shuffle.
-    const walk = side * Math.max(p.clear + ROOM + wide, side * off + 1) - off
-    if (walk * walk + along * along > (GOAT_ASIDE_WALK - .5) ** 2) continue
-    const x = quarter(home.x - dz * walk + dx * along), z = quarter(home.z + dx * walk + dz * along)
-    if (!p.taken?.(x, z)) spots.push([x, z])
+    const walk = side * Math.max(p.clear + ROOM + more * spare, side * off + 1) - off
+    if (walk * walk + on * on > (GOAT_ASIDE_WALK - .5) ** 2) continue
+    const x = quarter(home.x - dz * walk + dx * on), z = quarter(home.z + dx * walk + dz * on)
+    // Where the course bends, a spot off this part of it may be on another.
+    if (Math.abs(alongside(course, x, z).off) >= p.clear && !p.taken?.(x, z)) spots.push([x, z])
   }
   return spots
 }
@@ -212,24 +289,24 @@ export function heedVehicle(group: CreatureGroup, index: number, trip: CreatureV
   const rx = at.x - p.x, rz = at.z - p.z, off = Math.sqrt(rx * rx + rz * rz)
   // Near enough to answer, or for its next bounds to bring it near.
   if (off > Math.max(notice, NEAR + FORESIGHT * (speed + STRIDES))) return
-  const along = speed > .2 ? (rx * p.vx + rz * p.vz) / speed : 0
+  const most = !(speed > 0) ? 0 : off > notice ? FORESIGHT : Math.min(16, (1.5 * off + p.clear) / speed + 1)
+  const course = speed > .2 ? courseOf(p, most * speed + 1) : undefined, along = course ? alongside(course, at.x, at.z).along : 0
   const heed = {
     gone: now + (speed > .2 ? Math.min(PATIENCE, Math.max(0, along + NEAR) / speed) : 20),
     passed: now + (speed > .2 ? Math.min(PATIENCE, Math.max(0, along + p.clear + 1) / speed) : 6),
   }
   const aside = trip && !trip.gaze && now >= trip.start ? trip : undefined
   if (aside && standing && off < NEAR && creatureStep(group, index, trip, now + 1.75, at)?.leg === aside.back && span(aside.back) > 0) return heed
-  if (!(notice > 0) || !(speed > 0)) return
+  if (!(notice > 0) || !course) return
   // One that is on its way aside does not start over because the vehicle weaves a little.
-  const clear = aside ? p.clear - ENOUGH : p.clear
+  const clear = aside ? p.clear - ENOUGH : p.clear + DOUBT * Math.min(DOUBT_FAR, off)
   // Nor does one already walking to a spot that is clear: it is doing what it can.
-  const reach = aside ? Math.abs(p.vx * (aside.far.z - p.z) - p.vz * (aside.far.x - p.x)) / speed : 0
-  const most = off > notice ? FORESIGHT : Math.min(16, (off + p.clear) / speed + 1), step = Math.min(.25, 1.5 / speed)
+  const reach = aside ? Math.abs(alongside(course, aside.far.x, aside.far.z).off) : 0, step = Math.min(.25, 1.5 / speed)
   for (let ahead = 0; ahead <= most; ahead += step) {
     const doing = whereabouts(group, index, trip, now + ahead, at)
     if (aside && doing && (doing.leg === aside.halt?.leg || doing.leg === aside.out) && reach >= clear) continue
-    const gx = at.x - p.x - p.vx * ahead, gz = at.z - p.z - p.vz * ahead, gap = gx * gx + gz * gz
-    if (off <= notice && gap < clear * clear && gx * p.vx + gz * p.vz > 0) return heed
+    const k = Math.min(course.x.length - 2, Math.floor(ahead * speed / STEP)), gx = at.x - course.x[k], gz = at.z - course.z[k], gap = gx * gx + gz * gz
+    if (off <= notice && gap < clear * clear && gx * (course.x[k + 1] - course.x[k]) + gz * (course.z[k + 1] - course.z[k]) > 0) return heed
     if (ahead <= FORESIGHT && gap < (NEAR + EDGE) ** 2 && doing?.leg.gait.bound && !doing.leg.still) return { ...heed, bounding: true }
   }
 }

@@ -689,12 +689,12 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   let last = 0
   // How fast each vehicle is going and how long it has been unhurried, by id. Any vehicle
   // passing close and fast is made room for; only a person can be a patient visitor.
-  const calm = new Map<number, { x: number; z: number; vx: number; vz: number; ax: number; az: number; since: number; speed: number; seen: number }>()
+  const calm = new Map<number, { x: number; z: number; vx: number; vz: number; turn: number; ax: number; az: number; since: number; speed: number; seen: number }>()
   const self: WorldPerson = { id: 0, x: 0, y: 0, z: 0 }
   const alone = [self]
   const standing = { x: 0, z: 0, hx: 1, hz: 0 }
   const passing = {
-    x: 0, z: 0, vx: 0, vz: 0, clear: 0, herd: deerHerd, index: 0,
+    x: 0, z: 0, vx: 0, vz: 0, turn: 0, line: undefined as ArrayLike<number> | undefined, clear: 0, herd: deerHerd, index: 0,
     /** Whether another of the herd stands at or is walking to a spot too near this one. */
     taken(x: number, z: number): boolean {
       const { animals } = passing.herd, mine = animals[passing.index].member.spec
@@ -918,13 +918,17 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       for (const person of vehicles) {
         if (!Number.isFinite(person.x + person.z)) continue
         const was = calm.get(person.id)
-        if (!was) { calm.set(person.id,{x:person.x,z:person.z,vx:0,vz:0,ax:person.x,az:person.z,since:simTime,speed:0,seen:simTime}); continue }
+        if (!was) { calm.set(person.id,{x:person.x,z:person.z,vx:0,vz:0,turn:0,ax:person.x,az:person.z,since:simTime,speed:0,seen:simTime}); continue }
         was.seen = simTime
         // Speed is averaged over a quarter second: physics steps make single frames lumpy.
         if (dt > 0 && dt < .6) {
           const k = Math.min(1,dt*4)
           was.speed += (distW(was.x,was.z,person.x,person.z)/dt-was.speed)*k
+          const { vx, vz } = was
           was.vx += (dxW(was.x,person.x)/dt-was.vx)*k; was.vz += (dxW(was.z,person.z)/dt-was.vz)*k
+          // How fast it is turning, over half a second. One that is hardly moving has no heading to speak of.
+          const turned = was.speed > .5 ? Math.atan2(vx*was.vz-vz*was.vx,vx*was.vx+vz*was.vz)/dt : 0
+          was.turn += (turned-was.turn)*Math.min(1,dt*2)
         }
         was.x = person.x; was.z = person.z
         // Settled means staying within a metre of where it stopped; a parked vehicle rocking
@@ -998,6 +1002,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
           const going = calm.get(person.id), { species, scale } = member.spec
           passing.x = pose.x-dx; passing.z = pose.z-dz
           passing.vx = person.vx ?? going?.vx ?? 0; passing.vz = person.vz ?? going?.vz ?? 0
+          passing.turn = going?.turn ?? 0; passing.line = bands?.shelves[group]
           passing.clear = species.radius*scale+(person.hull || (person.radius ?? SHIELD_DEFAULT_VEHICLE_RADIUS))+.5
           passing.herd = of; passing.index = index
           const band = plan.groups[group]

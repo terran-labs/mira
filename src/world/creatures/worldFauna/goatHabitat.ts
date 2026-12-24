@@ -114,6 +114,8 @@ export interface GoatBands {
    * band is nearest the eye, so none may be in sight from where another is nearer.
    */
   sight: readonly number[]
+  /** The shelf each band lives on, as `GoatLedge.path`, for one that does: drivers there follow it. */
+  shelves: readonly (ArrayLike<number> | undefined)[]
 }
 
 interface Spot { x: number; z: number; score: number; order: number; ledge?: GoatLedge }
@@ -123,9 +125,9 @@ const clamp01 = (x: number) => x < 0 ? 0 : x > 1 ? 1 : x
 
 /** Plan every band this world holds. Pure: the same world and tuning give the same bands. */
 export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: GoatTuning, clear?: Clear): GoatBands {
-  const groups: CreatureGroup[] = [], homes: GroupSpec['home'][] = []
+  const groups: CreatureGroup[] = [], homes: GroupSpec['home'][] = [], shelves: (ArrayLike<number> | undefined)[] = []
   const wanted = Math.min(GOAT_BANDS_MAX, Math.max(0, Math.round(tuning.bands)))
-  if (!(wanted > 0)) return { plan: { groups }, homes, sight: [] }
+  if (!(wanted > 0)) return { plan: { groups }, homes, sight: [], shelves }
   const { size } = data, half = size / 2, seed = subSeed(data.seed, 8201)
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
   const slope = (x: number, z: number, e: number) => {
@@ -226,8 +228,9 @@ export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: Goa
     band.aside = { pace: tuning.pace }
     groups.push(band)
     homes.push(home)
+    shelves.push(spot.ledge?.path)
   }
   const sight = homes.map(a => homes.reduce((least, b) => a === b ? least
     : Math.min(least, Math.hypot(wrapDelta(a.x, b.x, size), wrapDelta(a.z, b.z, size)) / 2 - GOAT_HOME_MAX), Infinity))
-  return { plan: { groups }, homes, sight }
+  return { plan: { groups }, homes, sight, shelves }
 }

@@ -147,7 +147,7 @@ export function planMakeWay(plan: CreaturePlan, planKey: number, group: number, 
   heed: Heed, passing: Passing, who: number, prior?: CreatureVisit, send?: (e: CreatureEvent) => void): CreatureVisit | undefined {
   const herd = plan.groups[group]
   if (!herd?.members[member] || !Number.isFinite(start)) return
-  const origin = creatureOrigin(herd, member, prior, start), { seat } = origin, spots = sidesteps(seat, passing)
+  const origin = creatureOrigin(herd, member, prior, start), { seat } = origin, spots = sidesteps(seat, passing, origin.prior && !origin.prior.gaze ? origin.prior.far : undefined)
   // The first spot where it can stand until the vehicle is gone, or else the one where it can stand longest.
   let best: CreatureVisit | undefined, tried = 0
   for (const [x, z] of spots) {
