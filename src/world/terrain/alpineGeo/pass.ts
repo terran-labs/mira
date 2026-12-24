@@ -3,6 +3,7 @@ import { alpineRevision, KIND_ALPINE } from '../settings'
 import { alpineGeomorph } from './geomorph'
 import { carveGraniteShelves, GOAT_LEDGES, ROAD_ENVELOPE } from './shelves'
 import { carveGraniteFissures, FISSURES } from './fissures'
+import { dressFissureBeds } from './fissureDressing'
 import { visitNearPolyline } from '../raster'
 import type { TerrainData } from '../generate'
 import { alpineReservedSites, alpineRoadClearance } from '../alpineLandform'
@@ -78,6 +79,8 @@ export const graniteFissuresPass: TerrainPass = {
     for (let k = 0; k < clear.length; k++) if (fissures.clear[k]) clear[k] = 1
     data.graniteShelfClear = clear
     data.graniteFissures = { clefts: fissures.clefts, gullies: fissures.gullies, bed: fissures.bed }
+    // What the bare ground is made of, for the shading and everything else that reads the rock mask.
+    dressFissureBeds(data)
   },
 }
 
