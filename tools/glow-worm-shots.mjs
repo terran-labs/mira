@@ -10,10 +10,11 @@
  *
  *   wide    from the floor back toward the mouth, looking up into the cave: the roof as a sky,
  *           with the water under it where the cave has any. Lamps off.
- *   close   under the densest knot of lights, a little over a metre from it: the silk. Lamps off.
+ *   close   beside the densest knot of lights, a little over a metre from it and just below, in open
+ *           air by the cave's own rock field: the silk seen from its side. Lamps off.
  *   mouth   from outside the portal looking in, lamps off: what a driver sees arriving.
- *   lamps   the wide pose with the buggy parked in the door, headlamps on: the rock, and the roof
- *           in the beam gone dim.
+ *   lamps   the wide pose with the buggy in the door (on the water where there is any), headlamps
+ *           on: the rock, and the roof in the beam gone dim.
  *
  * Look 0 is the same cave with no glow worms, to tell what is theirs from what is the cave's.
  * For the lamps-off frames the buggy waits outside, behind the mouth camera, so its arrival light
@@ -23,7 +24,7 @@
  * mobile profile: asked of src/core/quality.ts on a development server, and read from the mobile
  * row of gfx.glowWormShare on a built page, which cannot be asked.
  *
- * Per run: the frames, what was built after entry (none is right), the page's errors and each
+ * Per run: the frames, what was built after entry and at which step (none is right), the page's errors and each
  * colony's counts, in report-<time>.json beside the PNGs. Resumable: a frame already there is skipped.
  */
 import { chromium } from 'playwright-core'
@@ -55,6 +56,9 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true, args:
 const report = []
 let failed = false
 
+/** Name the step the page is in, so a build in play is recorded against it. */
+const stage = (page, name) => page.evaluate((name) => { window.__stage = name }, name)
+
 async function pose(page, errors, camera, target, buggy, heading) {
   await page.evaluate(({ camera, target, buggy, heading }) => {
     const s = window.mira, V = s.game.camera.position.constructor, i = s.game.input.external
@@ -63,8 +67,10 @@ async function pose(page, errors, camera, target, buggy, heading) {
     s.camera.setCinematicPose(new V(...camera), new V(...target), 60)
   }, { camera, target, buggy, heading })
   await page.waitForFunction((camera) => {
-    const c = window.mira.game.camera.position
-    return Math.hypot(c.x - camera[0], c.y - camera[1], c.z - camera[2]) < 0.2
+    // The world wraps: a place past its edge is reached at the same place one world over.
+    const c = window.mira.game.camera.position, size = window.mira.terrain.glowWorms.sites()[0].world
+    const off = (d) => size > 0 ? d - Math.round(d / size) * size : d
+    return Math.hypot(off(c.x - camera[0]), c.y - camera[1], off(c.z - camera[2])) < 0.2
   }, camera, { timeout: 60000 }).catch(() => errors.push(`camera did not reach ${camera.map((v) => v.toFixed(1))}`))
   await ticks(page, 90)
 }
@@ -91,8 +97,9 @@ try {
         const s = window.mira, b = s.game.renderer.backend, builder = b.createNodeBuilder, pipeline = b.createRenderPipeline
         const id = (o, m) => `${o?.name || o?.type}/${m?.name || m?.type}`
         window.__built = []
-        b.createNodeBuilder = function (...args) { const node = builder.apply(this, args), build = node.build; node.build = function (...a) { window.__built.push('graph ' + id(this.object, this.material)); return build.apply(this, a) }; return node }
-        b.createRenderPipeline = function (ro, ...args) { window.__built.push('pipeline ' + id(ro.object, ro.material)); return pipeline.call(this, ro, ...args) }
+        window.__stage = 'settings'
+        b.createNodeBuilder = function (...args) { const node = builder.apply(this, args), build = node.build; node.build = function (...a) { window.__built.push(`${window.__stage}: graph ${id(this.object, this.material)}`); return build.apply(this, a) }; return node }
+        b.createRenderPipeline = function (ro, ...args) { window.__built.push(`${window.__stage}: pipeline ${id(ro.object, ro.material)}`); return pipeline.call(this, ro, ...args) }
         s.game.quality.setAuto(false)
         s.params.set('bots.count', 0); s.params.set('daydream.seconds', 0)
         s.params.set('sun.dayLength', 0); s.params.set('sun.spatialScale', 0); s.params.set('weather.storminess', 0)
@@ -115,6 +122,12 @@ try {
       row.hosts = sites.length
       if (!sites.length) throw new Error(`no cave on ${world} holds glow worms`)
       const firstLook = looks.find((l) => l > 0) ?? 1
+      // No glow worms yet: what is built in these ticks is the game's own.
+      await page.evaluate(() => window.mira.params.set('caves.glowWorms', 0))
+      await stage(page, 'before glow worms')
+      await ticks(page, 300)
+      for (const site of sites) await pose(page, errors, stand(site, site.back, 1.7), stand(site, site.mid, site.height * 0.6), site.park, Math.atan2(-site.dir[0], -site.dir[1]))
+      await stage(page, 'glow worms')
       await page.evaluate((look) => window.mira.params.set('caves.glowWorms', look), firstLook)
       // Visit each host so its colony is planned and built, and film the one with the most lights.
       let best = null
@@ -134,14 +147,16 @@ try {
       // Back to the chosen cave, the buggy outside, and time for its arrival to finish.
       await pose(page, errors, eye, stand(site, site.mid, site.height * 0.6), site.park, heading)
       await ticks(page, 600)
-      let aim = stand(site, site.mid, site.height * 0.62)
+      // The first colony filmed sets the aim, and every look is filmed at it.
+      let aim = null
 
       for (const look of looks) {
         const names = ['wide', 'close', 'lamps', 'mouth'].map((k) => `${out}/look${look}-${size}-${k}.png`)
         const wanted = look === 0 ? [names[0], names[3]] : names
         if (wanted.every((p) => existsSync(p))) continue
+        await stage(page, `look ${look}`)
         await page.evaluate((look) => { const p = window.mira.params; p.set('caves.glowWorms', look); p.set('light.headlights', false) }, look)
-        await pose(page, errors, eye, aim, null, heading)
+        await pose(page, errors, eye, aim ?? stand(site, site.mid, site.height * 0.62), null, heading)
         let colony = null
         if (look > 0) {
           await page.waitForFunction((i) => window.mira.terrain.glowWorms.survey().some((c) => c.site === i), site.index, { timeout: 90000 })
@@ -151,16 +166,32 @@ try {
           if (!colony) continue
           // Aim between the floor and the middle of the lights, so the roof fills the upper frame.
           const m = colony.middle
-          aim = [m[0], eye[1] + (m[1] - eye[1]) * 0.7, m[2]]
+          aim ??= [m[0], eye[1] + (m[1] - eye[1]) * 0.7, m[2]]
         }
+        aim ??= stand(site, site.mid, site.height * 0.62)
         await pose(page, errors, eye, aim, null, heading)
         await ticks(page, 240)
         if (!existsSync(names[0])) { await page.screenshot({ path: names[0] }); row.shots.push(names[0]) }
         if (colony) {
-          // Close: a metre and a bit under the densest knot, a step back from it, looking up at it.
+          // Close: beside the densest knot and a little under it, wherever round it the air is most
+          // open by the cave's own rock field, looking across at the silk.
           const k = colony.knot
-          const near = [k[0] - site.dir[0] * 0.55, k[1] - 1.25, k[2] - site.dir[1] * 0.55]
-          await pose(page, errors, near, [k[0], k[1] - 0.12, k[2]], null, heading)
+          const near = await page.evaluate(async ({ k, i }) => {
+            const shape = await import('/src/world/terrain/caves/cavernShape.ts'), volume = await import('/src/world/terrain/caves/cavernVolume.ts')
+            const worms = window.mira.terrain.glowWorms, data = worms.sampler.data
+            const c = worms.survey().find((c) => c.site === i).cavern, at = { s: 0, t: 0 }
+            const rock = (x, y, z) => { shape.toLocal(c, x, z, at); return shape.rockField(c, at.s, at.t, y, volume.cavernRoofAt(data, c, x, z), { value: 0, skin: 0 }).value }
+            let best = null
+            for (const drop of [0.45, 0.7, 0.95]) for (let a = 0; a < 24; a++) {
+              const dx = Math.cos(a / 24 * 2 * Math.PI), dz = Math.sin(a / 24 * 2 * Math.PI)
+              let worst = -Infinity
+              for (const f of [0.35, 0.6, 0.8, 1, 1.15]) worst = Math.max(worst, rock(k[0] + dx * 1.15 * f, k[1] - drop * f, k[2] + dz * 1.15 * f))
+              if (worst < -0.3 && (!best || drop < best.drop || (drop === best.drop && worst < best.worst))) best = { drop, worst, at: [k[0] + dx * 1.15, k[1] - drop, k[2] + dz * 1.15] }
+            }
+            return best?.at ?? null
+          }, { k, i: site.index })
+          if (!near) errors.push(`look ${look}: no open air beside the densest knot`)
+          await pose(page, errors, near ?? [k[0] - site.dir[0] * 0.55, k[1] - 1.25, k[2] - site.dir[1] * 0.55], [k[0], k[1] - 0.16, k[2]], null, heading)
           await ticks(page, 120)
           if (!existsSync(names[1])) { await page.screenshot({ path: names[1] }); row.shots.push(names[1]) }
         }
@@ -169,6 +200,7 @@ try {
         if (!existsSync(names[3])) { await page.screenshot({ path: names[3] }); row.shots.push(names[3]) }
         if (look > 0 && !existsSync(names[2])) {
           // Lamps: the buggy in the door with its headlamps on, and time for the roof to answer.
+          await stage(page, `look ${look} lamps`)
           await page.evaluate(() => window.mira.params.set('light.headlights', true))
           await pose(page, errors, eye, aim, stand(site, site.door, 0), heading)
           await ticks(page, 720)
@@ -191,7 +223,7 @@ try {
 for (const r of report) {
   if (r.errors.length || r.builtInPlay?.length) failed = true
   console.log(`${r.world} ${r.size} gfx ${r.gfx} profile ${r.profile}: hosts ${r.hosts} site ${JSON.stringify(r.site && { index: r.site.index, lights: r.site.lights, water: r.site.water, height: r.site.height })} colonies ${JSON.stringify(r.colonies)} frames ${r.shots.length} built in play ${r.builtInPlay?.length ?? 'not counted'} errors ${r.errors.length}`)
-  for (const b of (r.builtInPlay ?? []).slice(0, 10)) console.log(`  built: ${b}`)
+  for (const b of (r.builtInPlay ?? [])) console.log(`  built, ${b}`)
   for (const e of r.errors.slice(0, 6)) console.log(`  ${e.slice(0, 300)}`)
 }
 console.log(failed ? 'GLOW WORM SHOTS: builds in play or errors, see above' : 'GLOW WORM SHOTS: clean')

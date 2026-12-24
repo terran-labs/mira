@@ -364,10 +364,10 @@ export const PRESET_IDS: readonly string[] = Object.freeze(Object.keys(PRESET_TA
  * and introduces volumetric raymarched clouds at Cinematic and Ultra.
  */
 const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
-  // A phone keeps its glow worms at every level: a thinner sky, silk only from Cinematic.
-  'gfx.glowWormShare': [0.15, 0.2, 0.3, 0.45, 0.65, D],
+  // A phone keeps its glow worms at every level: a thinner sky, reflected in water from Medium
+  // as on a desktop (half the picture is in the water), and silk only from Cinematic.
+  'gfx.glowWormShare': [0.2, 0.3, 0.45, 0.6, 0.8, D],
   'gfx.glowWormSilk': [0, 0, 0, 0, D, D],
-  'gfx.glowWormMirror': [0, 0, 0, D, D, D],
   'gfx.shadowQuality': [0, 0, 1, 1, 2, 2],
   'gfx.vehicleShading': [0, 0, 2, 2, 2, 3],
   'vehicle.detailNear': [25, 25, 35, 50, 70, 90],

@@ -8,8 +8,8 @@
  *
  * plan.ts says where they live, material.ts how they are drawn. This system owns the meshes:
  *
- *  - One material for the world, built with it and warmed under the entry cover through a one
- *    instance mesh of the same layout, so the first colony to appear compiles nothing.
+ *  - Two materials for the world, built with it and warmed under the entry cover through one
+ *    instance meshes of the same layout, so the first colony to appear compiles nothing.
  *  - A cavern's colony is planned a couple of milliseconds a frame while the player is still a
  *    long way off, and its buffers are made when the plan is done. At most COLONY_CAP are kept.
  *  - Cost is set by the level through three registry rows (core/quality.ts): the share of the
@@ -28,9 +28,10 @@ import { registerAcrossWater, unregisterAcrossWater } from '../../../water/acros
 import type { HeightSampler } from '../../sampler'
 import { type CavernPlacement, centreline, chamberCentreS, floorAt, hasChamber, toWorld, tunnelEndS } from '../cavernShape'
 import {
-  GLOW_WORM_LOOKS, GLOW_WORM_REACH, KIND_LIGHT, KIND_MIRROR, KIND_SILK, KIND_WASH,
-  applyGlowWormLook, createGlowWormMaterial, glowWormQuad, glowWormUniforms,
+  GLOW_WORM_LOOKS, GLOW_WORM_REACH, KIND_LIGHT, KIND_MIRROR, KIND_SILK,
+  applyGlowWormLook, createGlowWormMaterial, createGlowWormWashMaterial, glowWormQuad, glowWormUniforms,
 } from './material'
+import type { GlowWormLook } from './material'
 import { type GlowWormColony, NO_WATER, cavernHostsGlowWorms, planGlowWormSteps } from './plan'
 
 const P = { group: 'Caves', scope: 'client' } as const
@@ -59,8 +60,6 @@ export const COLONY_CAP = 3
 const PLAN_AHEAD = GLOW_WORM_REACH + 60
 /** Milliseconds a frame spent planning. */
 const PLAN_BUDGET_MS = 2
-/** Lights nearest the camera that get silk: the brightest share of a colony carry it. */
-const SILK_SHARE = 0.45
 /** Seconds for a colony to go dim under a disturbance, and to come back. */
 const DIM_SECONDS = 3.5
 const RETURN_SECONDS = 45
@@ -73,6 +72,10 @@ interface Colony {
   silk: THREE.Mesh | null
   mirrors: THREE.Mesh | null
   count: number
+  silkCount: number
+  /** Reflections drawn, and the number of lights that was worked out for. */
+  mirrorCount: number
+  mirrorsFor: number
   plan: GlowWormColony
   lastSeen: number
 }
@@ -103,7 +106,8 @@ function instanced(material: THREE.Material, name: string, n: number, fill: (i: 
 export class CaveGlowWorms implements System {
   private readonly group = new THREE.Group()
   private material: THREE.MeshBasicNodeMaterial | null = null
-  private warm: THREE.Mesh | null = null
+  private washMaterial: THREE.MeshBasicNodeMaterial | null = null
+  private warm: THREE.Mesh[] = []
   private hosts: CavernPlacement[] = []
   private readonly colonies = new Map<CavernPlacement, Colony>()
   private readonly empty = new Set<CavernPlacement>()
@@ -176,7 +180,7 @@ export class CaveGlowWorms implements System {
    * For capture tools: every cavern that can hold a colony, with places to stand taken from the
    * cave's own shape. Each place is a point on the floor of the passage's centreline.
    */
-  sites(): { index: number; mid: number[]; back: number[]; door: number[]; mouth: number[]; park: number[]; dir: number[]; height: number; water: number | null }[] {
+  sites(): { index: number; mid: number[]; back: number[]; door: number[]; mouth: number[]; park: number[]; dir: number[]; height: number; water: number | null; world: number }[] {
     const w = { x: 0, z: 0 }
     return this.hosts.map((c, index) => {
       const chamber = hasChamber(c)
@@ -190,6 +194,7 @@ export class CaveGlowWorms implements System {
         door: at(c.portal + 3), mouth: at(c.portal - 5), park: at(c.portal - 18),
         height: chamber ? c.chamberHeight : c.tunnelHeight,
         water: Number.isFinite(level) && level > mid[1] + 0.05 ? level : null,
+        world: this.sampler.data.size,
       }
     })
   }
@@ -203,7 +208,10 @@ export class CaveGlowWorms implements System {
     this.hosts = (data.caverns ?? []).filter(c => cavernHostsGlowWorms(data, c))
     // The material exists from the world's first moment on any world that can use it, so the
     // covered warm-up compiles it; a world with no host builds nothing at all.
-    if (this.hosts.length && !this.material) this.material = createGlowWormMaterial()
+    if (this.hosts.length && !this.material) {
+      this.material = createGlowWormMaterial()
+      this.washMaterial = createGlowWormWashMaterial()
+    }
   }
 
   private clear(): void {
@@ -225,15 +233,20 @@ export class CaveGlowWorms implements System {
     retire(colony.group)
   }
 
-  /** A one-instance mesh with the colonies' exact layout, for the covered warm-up. */
+  /** One instance meshes with the colonies' exact layout, for the covered warm-up. */
   *precompileMeshes(): Iterable<THREE.Mesh> {
-    if (!this.material) return
-    if (!this.warm) {
-      this.warm = instanced(this.material, 'cave-glow-worms-warm', 1, (_i, _p, nrm) => { nrm[1] = -1 })
-      this.warm.visible = false
+    if (!this.material || !this.washMaterial) return
+    if (!this.warm.length) {
+      for (const material of [this.material, this.washMaterial]) {
+        const mesh = instanced(material, `${material.name}-warm`, 1, (_i, _p, nrm) => { nrm[1] = -1 })
+        mesh.visible = false
+        this.warm.push(mesh)
+      }
     }
-    if (this.warm.parent !== this.group) this.group.add(this.warm)
-    yield this.warm
+    for (const mesh of this.warm) {
+      if (mesh.parent !== this.group) this.group.add(mesh)
+      yield mesh
+    }
   }
 
   precompileQualityMeshes(): Iterable<THREE.Mesh> {
@@ -293,8 +306,25 @@ export class CaveGlowWorms implements System {
     const drawn = Math.max(1, Math.round(colony.count * share))
     const lights = colony.lights.geometry as THREE.InstancedBufferGeometry
     if (lights.instanceCount !== drawn) lights.instanceCount = drawn
-    if (colony.silk) colony.silk.visible = Number(glowWormSilk.value) > 0.5
-    if (colony.mirrors) colony.mirrors.visible = Number(glowWormMirror.value) > 0.5
+    // Silk and reflections are of the lights that are drawn, and of no others.
+    if (colony.silk) {
+      colony.silk.visible = Number(glowWormSilk.value) > 0.5
+      const silk = colony.silk.geometry as THREE.InstancedBufferGeometry
+      const threads = Math.min(drawn, colony.silkCount)
+      if (silk.instanceCount !== threads) silk.instanceCount = threads
+    }
+    if (colony.mirrors) {
+      const mirrors = colony.mirrors.geometry as THREE.InstancedBufferGeometry
+      if (colony.mirrorsFor !== drawn) {
+        const over = colony.plan.overWater
+        let n = 0
+        while (n < over.length && over[n] < drawn) n++
+        colony.mirrorsFor = drawn
+        colony.mirrorCount = n
+        mirrors.instanceCount = Math.max(1, n)
+      }
+      colony.mirrors.visible = Number(glowWormMirror.value) > 0.5 && colony.mirrorCount > 0
+    }
   }
 
   private plan(nearest: CavernPlacement | null, lookId: number): void {
@@ -309,7 +339,7 @@ export class CaveGlowWorms implements System {
       const step = job.steps.next()
       if (step.done) {
         this.planning = null
-        if (step.value) this.attach(job.cavern, step.value)
+        if (step.value) this.attach(job.cavern, step.value, GLOW_WORM_LOOKS[job.look as 1 | 2 | 3])
         else this.empty.add(job.cavern)
         return
       }
@@ -317,7 +347,7 @@ export class CaveGlowWorms implements System {
     }
   }
 
-  private attach(cavern: CavernPlacement, plan: GlowWormColony): void {
+  private attach(cavern: CavernPlacement, plan: GlowWormColony, look: GlowWormLook): void {
     const material = this.material!
     const group = new THREE.Group()
     group.name = 'cave-glow-worm-colony'
@@ -333,15 +363,15 @@ export class CaveGlowWorms implements System {
     const lights = instanced(material, 'cave-glow-worm-lights', plan.count, copy(KIND_LIGHT, () => 0))
     let washes: THREE.Mesh | null = null
     if (plan.washCount > 0) {
-      washes = instanced(material, 'cave-glow-worm-wash', plan.washCount, (i, pos, nrm, dat) => {
+      washes = instanced(this.washMaterial!, 'cave-glow-worm-wash', plan.washCount, (i, pos, nrm, dat) => {
         const w = plan.washes, o = i * 8
         pos[i * 3] = w[o]; pos[i * 3 + 1] = w[o + 1]; pos[i * 3 + 2] = w[o + 2]
         nrm[i * 3] = w[o + 3]; nrm[i * 3 + 1] = w[o + 4]; nrm[i * 3 + 2] = w[o + 5]
-        dat[i * 4] = (i * 0.6180339) % 1; dat[i * 4 + 1] = w[o + 7]; dat[i * 4 + 2] = KIND_WASH; dat[i * 4 + 3] = w[o + 6]
+        dat[i * 4] = (i * 0.6180339) % 1; dat[i * 4 + 1] = w[o + 7]; dat[i * 4 + 3] = w[o + 6]
       })
     }
-    // Silk for the brighter lights: the shuffle already made any prefix an even sample.
-    const silkCount = Math.round(plan.count * SILK_SHARE)
+    // Silk for a share of the lights: the shuffle already made any prefix an even sample.
+    const silkCount = Math.round(plan.count * look.silkShare)
     const silkCopy = copy(KIND_SILK, i => plan.data[i * 4 + 2])
     const silk = silkCount > 0 ? instanced(material, 'cave-glow-worm-silk', silkCount, silkCopy) : null
     const mirrorCopy = copy(KIND_MIRROR, i => plan.data[i * 4 + 3])
@@ -363,7 +393,7 @@ export class CaveGlowWorms implements System {
     this.group.add(group)
     group.updateMatrixWorld(true)
     markStaticCurveTree(this.group)
-    this.colonies.set(cavern, { cavern, group, lights, washes, silk, mirrors, count: plan.count, plan, lastSeen: this.frame })
+    this.colonies.set(cavern, { cavern, group, lights, washes, silk, mirrors, count: plan.count, silkCount, mirrorCount: plan.overWater.length, mirrorsFor: -1, plan, lastSeen: this.frame })
     if (this.colonies.size > COLONY_CAP) {
       let oldest: Colony | null = null
       for (const c of this.colonies.values()) if (c.cavern !== cavern && (!oldest || c.lastSeen < oldest.lastSeen)) oldest = c
@@ -408,10 +438,12 @@ export class CaveGlowWorms implements System {
 
   dispose(): void {
     this.clear()
-    if (this.warm) { this.warm.geometry.dispose(); retire(this.warm) }
+    for (const mesh of this.warm) { mesh.geometry.dispose(); retire(mesh) }
+    this.warm = []
     this.material?.dispose()
+    this.washMaterial?.dispose()
     this.material = null
-    this.warm = null
+    this.washMaterial = null
     this.scene.remove(this.group)
   }
 }
