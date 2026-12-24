@@ -16,7 +16,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { params } from '../../shared/params'
 import { terrainBedBreakup } from '../../shared/previewParams'
-import { BED_BREAK, bedJoint, bedShift, bedState, bedWide, blockAt, cellHash, dipSlope, packBeds, partingOpen, rockBlocks, type BedBreakStyle } from '../../src/world/terrain/bedBreakup'
+import { BED_BREAK, bandPhase, bandRun, bedJoint, bedMove, bedShift, bedState, bedWide, blockAt, cellHash, dipSlope, packBeds, partingOpen, rockBlocks, type BedBreakStyle } from '../../src/world/terrain/bedBreakup'
 import { GEOLOGY_STYLES } from '../../src/world/terrain/cliffGeology'
 import { LOOK_MARS } from '../../src/world/terrain/marsRegolith'
 import { createTerrainMaterial, terrainCliffGeologyDetail } from '../../src/world/terrain/material'
@@ -54,6 +54,21 @@ describe('bed breakup (#898)', () => {
         }
       }
     }
+  })
+
+  it('fades the beds out beside a sharp fault and never cuts them off at a line', () => {
+    const style = styleOf(0), step = 0.05
+    let last = bedMove(-900, 0, style).crush, most = 0, whole = 0, n = 0
+    for (let d = -900 + step; d < 900; d += step) {
+      const now = bedMove(d, d * 0.3, style, d * 0.1).crush
+      expect(now).toBeGreaterThanOrEqual(0)
+      expect(now).toBeLessThanOrEqual(1)
+      // A quarter of the fade in one step would be a line a pixel wide from thirty metres off.
+      if (n) expect(Math.abs(now - last)).toBeLessThan(0.1)
+      last = now; most = Math.max(most, now); if (now < 0.01) whole++; n++
+    }
+    expect(most).toBeGreaterThan(0.9)
+    expect(whole / n).toBeGreaterThan(0.6)
   })
 
   it('cuts blocks of uneven width, none narrower than 0.6 of a cell or wider than 1.4', () => {
@@ -164,6 +179,34 @@ describe('bed breakup (#898)', () => {
     }
   })
 
+  it("ends each of Badlands' painted bands along the face, spaces them unevenly, and never steps", () => {
+    const wave = (even: number, x: number, z: number): number => {
+      const phase = bandPhase(even)
+      return Math.max(0, Math.sin(phase) * 0.5 + 0.5 - (1 - bandRun(phase, x, z, 0)) * 0.85 - 0.15)
+    }
+    const crests: number[] = []
+    let last = -Infinity, steepest = 0
+    for (let even = 0; even < 160; even += 0.01) {
+      const phase = bandPhase(even)
+      expect(phase, 'a band folds back on itself').toBeGreaterThan(last)
+      if (Math.floor(phase / (Math.PI * 2) - 0.25) > Math.floor(last / (Math.PI * 2) - 0.25)) crests.push(even)
+      last = phase
+      steepest = Math.max(steepest, Math.abs(wave(even + 0.01, 300, -700) - wave(even, 300, -700)))
+    }
+    expect(steepest).toBeLessThan(0.04)
+    const gaps = crests.slice(2).map((c, i) => c - crests[i + 1])
+    expect(Math.max(...gaps) / Math.min(...gaps)).toBeGreaterThan(1.5)
+    for (const even of crests.slice(1)) {
+      let most = 0, least = 1
+      for (let s = 0; s < 400; s += 2) {
+        const run = bandRun(bandPhase(even), s * 0.8, -s * 0.6, 0)
+        most = Math.max(most, run); least = Math.min(least, run)
+      }
+      expect(least, 'a band that never ends').toBeLessThan(0.05)
+      expect(most, 'a band that never shows').toBeGreaterThan(0.5)
+    }
+  })
+
   it('draws no level line on the Moon: no height is cracked all the way along', () => {
     for (let y = 0; y < 60; y += 0.1) {
       let cracked = 0
@@ -215,8 +258,29 @@ describe('the bed breakup switch reaches the drawn ground (#898)', () => {
     } finally { ground.dispose() }
   })
 
-  // Tier 0 is a phone: it draws no near beds, only the wide ones and Fire's violet veins.
-  for (const [name, look] of [['Fire', 0], ['the Moon', 7]] as const) for (const tier of [0, 1, 2]) {
+  it('leaves a phone at Medium alone where it draws no beds, and reaches it once it does', () => {
+    turn(0)
+    params.set(terrainCliffGeologyDetail.def.id, 0)
+    const ground = createTerrainMaterial()
+    try {
+      for (const look of [1, 7]) {
+        ground.setLook(look, false, false, 1e6)
+        const key = ground.material.customProgramCacheKey(), colour = ground.material.colorNode
+        turn(1)
+        expect(ground.material.customProgramCacheKey()).toBe(key)
+        expect(ground.material.colorNode).toBe(colour)
+        turn(0)
+      }
+      turn(1)
+      const key = ground.material.customProgramCacheKey()
+      params.set(terrainCliffGeologyDetail.def.id, 1)
+      expect(ground.material.customProgramCacheKey()).not.toBe(key)
+    } finally { ground.dispose() }
+  })
+
+  // Tier 0 is a phone at Medium: no near beds, only the wide ones, on the two worlds whose own colour runs in bands.
+  for (const [name, look] of [['Fire', 0], ['the Moon', 7], ['Badlands', 6]] as const) for (const tier of [0, 1, 2]) {
+    if (tier === 0 && look === 7) continue
     it(`compiles the ground of ${name} to a different, valid shader at geology tier ${tier}`, () => {
       turn(0)
       params.set(terrainCliffGeologyDetail.def.id, tier)

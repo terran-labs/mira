@@ -18,7 +18,8 @@
  *   - the whole stack dips by the planet's own angle.
  *
  * The offset is continuous everywhere: a sharp fault is a ramp a metre or two wide, never a step,
- * so it cannot alias. It moves colour and bed normals only. No geometry, no collider.
+ * so it cannot alias. Beds fade out over the two metres beside one, since beds cut off at a line read as a
+ * drawn line. It moves colour and bed normals only. No geometry, no collider.
  *
  * Joints (the full geology tier only) are the dark cracks along the sharp part of a fault, and a
  * second, sparser set inside some blocks. Each fades along its length and up the face.
@@ -31,6 +32,9 @@
  * What the rock looks like from afar is drawn from the same beds (`bedWide`), in place of the two evenly spaced waves
  * of height that drew it before, one in colour and one in ledges: most beds do not stand out, and one that does is a
  * lens that swells and ends along the face.
+ *
+ * Badlands is banded rock, so its cream and rose bands stay a wave of height, but an uneven one (`bandPhase`) whose
+ * bands each come and go along the face (`bandRun`).
  *
  * The Moon has no sediment, so it has no beds: `rockBlocks` breaks its rock into blocks along three leaning joint sets.
  *
@@ -64,12 +68,10 @@ export const BED_BREAK = {
   massLo: 0.42, massHash: 0.16, massWave: 0.08, massKx: 0.023, massKz: 0.019,
   /** A parting shows where two waves along it, plus the fine grain, pass these: about 40 percent of its length. */
   openKx: 0.13, openKz: 0.11, openLo: 0.1, openHi: 0.5, openGrain: 0.3,
-  /** A fault plane leans: metres along the strike per metre of height. */
-  lean: 0.4,
-  /** Beds fade out where a fault drags them steeper than this, and are gone by the second: squeezed beds read as a zipper. */
-  shearFrom: 0.7, shearGone: 1.6,
-  /** A joint wanders by these many metres up the face, on two waves. */
-  wanderK: 0.35, wander: 0.5, wanderK2: 1.1, wander2: 0.18,
+  /** A fault plane leans, metres along the strike per metre of height, and wanders by these many metres on two waves of height and the distance across, so no fault is a straight line. */
+  lean: 0.4, wanderK: 0.35, wanderX: 0.21, wander: 0.7, wanderK2: 0.11, wanderX2: 0.083, wander2: 1.8,
+  /** Beds are crushed beside a fault that drags them steeper than `shearFrom` (metres up per metre along), wholly by `shearGone`: squeezed beds read as a zipper. They come back over `drag` cells. */
+  shearFrom: 0.7, shearGone: 1.6, drag: 0.05,
   /** The rock seen from afar is the same beds: how a massive bed or a run of thin ones stands out. Few do (`strongLo` to `strongHi` of the hash), each a lens that swells and ends along the face. */
   strongLo: 0.4, strongHi: 0.78, lensKx: 0.061, lensKz: 0.053, lensLo: -0.1, lensHi: 1.1, lensBig: 3, lensMid: 0.8, lensGrain: 0.6,
   massTone: 1, runTone: 1.2, noseShare: 0.15, runNose: 0.5,
@@ -89,15 +91,18 @@ export const ROCK_BLOCKS = {
   size: [1, 0.7, 0.85],
   /** The joints wander with the slow noise, metres. */
   wander: 3.5,
-  /** The third set is healed beside this share of blocks, so two run together into one. */
-  healed: 0.6,
+  /** This share of the pairs along the second set is one block, and this share of the third set's joints is healed, so blocks come in every size. */
+  paired: 0.6, healed: 0.6,
   /** Half a crack's width, how far in from it a block rounds over, and how far its middle stands proud, metres. */
-  crack: 0.12, round: 2.4, nose: 0.45,
+  crack: 0.12, round: 2.4, nose: 0.34,
   /** How much of the rock's tone a crack takes. */
   crackTone: 0.9,
-  /** Broken ground comes in patches; between them the rock is nearly whole. */
-  kx: 0.043, ky: 0.031, kz: 0.037, patchLo: -0.2, patchHi: 0.9, least: 0.12,
+  /** The blocks stand out in patches, and never less than `least`: rock with none reads as a smooth egg. */
+  kx: 0.043, ky: 0.031, kz: 0.037, patchLo: -0.2, patchHi: 0.9, least: 0.28,
 } as const
+
+/** Badlands' painted bands: how uneven their spacing is (radians of the wave), and where along the face each one shows. */
+export const BAND_RUN = { uneven: 1.4, unevenK: 0.37, kx: 0.075, kz: 0.066, lo: -0.6, hi: 0.6, grain: 0.4 } as const
 
 const clamp01 = (x: number): number => (Number.isFinite(x) ? Math.max(0, Math.min(1, x)) : 0)
 const smooth = (lo: number, hi: number, x: number): number => {
@@ -119,6 +124,7 @@ export function blockAt(x: number, z: number, seed: number, y = 0): Block {
   const B = BED_BREAK
   const across = z * B.strikeX - x * B.strikeZ
   const along = x * B.strikeX + z * B.strikeZ + Math.sin(across * B.bendK + 0.9) * B.bend + Math.sin(across * B.bendK2 + 2.3) * B.bend2 + y * B.lean
+    + Math.sin(y * B.wanderK + across * B.wanderX) * B.wander + Math.sin(y * B.wanderK2 - across * B.wanderX2 + 1.7) * B.wander2
   const w = along / B.cell
   const cell = Math.floor(w)
   const pick = cellHash2(cell, seed)
@@ -126,16 +132,16 @@ export function blockAt(x: number, z: number, seed: number, y = 0): Block {
   return { cell, into: w - cell, across, fault: B.faultLo + pick * B.faultSpan, ramp: B.rampSharp + (B.rampFold - B.rampSharp) * (1 - sharp), sharp }
 }
 
-/** Metres to add to a point's height before a bedded term reads it, and how steeply a fault drags the beds there (metres up per metre along). */
-export function bedMove(x: number, z: number, style: BedBreakStyle, y = 0): { shift: number; shear: number } {
-  if (!Number.isFinite(x + y + z)) return { shift: 0, shear: 0 }
+/** Metres to add to a point's height before a bedded term reads it, and how far a fault has crushed the beds there, 0 whole to 1 gone. */
+export function bedMove(x: number, z: number, style: BedBreakStyle, y = 0): { shift: number; crush: number } {
+  if (!Number.isFinite(x + y + z)) return { shift: 0, crush: 0 }
   const B = BED_BREAK, g = B.cell / blockOf(style), k = blockAt(x * g, z * g, style.seed, y * g)
   const side = (h: number, into: number): number => (h * 2 - 1) * style.throwMetres * (1 + (fr(h * 91.7) * 2 - 1) * B.tilt * into)
   const s0 = side(cellHash(k.cell, style.seed), k.into), s1 = side(cellHash(k.cell + 1, style.seed), k.into - 1)
   const u = clamp01((k.into - k.fault) / k.ramp + 0.5)
   return {
     shift: s0 + (s1 - s0) * u * u * (3 - 2 * u) + (x * B.dipX + z * B.dipZ) * style.slope,
-    shear: 6 * u * (1 - u) / k.ramp * Math.abs(s1 - s0) / blockOf(style),
+    crush: smooth(B.shearFrom, B.shearGone, 1.5 / k.ramp * Math.abs(s1 - s0) / blockOf(style)) * (1 - smooth(k.ramp / 2, k.ramp / 2 + B.drag, Math.abs(k.into - k.fault))),
   }
 }
 /** The height offset alone. Continuous everywhere. */
@@ -146,8 +152,7 @@ export function bedJoint(x: number, y: number, z: number, style: BedBreakStyle, 
   if (!Number.isFinite(x + y + z)) return 0
   const B = BED_BREAK, g = B.cell / blockOf(style), k = blockAt(x * g, z * g, style.seed, y * g)
   const h = cellHash(k.cell, style.seed)
-  const wander = Math.sin(y * B.wanderK + h * 9) * B.wander + Math.sin(y * B.wanderK2 + h * 5) * B.wander2
-  const line = (at: number): number => 1 - smooth(B.jointWidth, B.jointWidth + Math.max(0.05, foot * 1.5), Math.abs((k.into - at) * blockOf(style) + wander))
+  const line = (at: number): number => 1 - smooth(B.jointWidth, B.jointWidth + Math.max(0.05, foot * 1.5), Math.abs((k.into - at) * blockOf(style)))
   const up = (phase: number): number => smooth(-0.2, 0.5, Math.sin(y * B.jointUpK + phase))
   const main = line(k.fault) * k.sharp * (0.35 + 0.65 * up(h * 11))
   const second = h > B.secondFrom
@@ -203,22 +208,33 @@ export function rockBlocks(x: number, y: number, z: number, seed: number, block:
   const R = ROCK_BLOCKS, w = R.wander, X = x + mid * w, Y = y + (big - mid * 0.6) * w, Z = z
   const along = (a: readonly number[], size: number): number => (X * a[0] + Y * a[1] + Z * a[2]) / (block * size)
   const a = along(R.a, R.size[0]), ia = Math.floor(a), ha = cellHash(ia, seed)
-  const b = along(R.b, R.size[1]) * (0.7 + 0.6 * ha) + ha * 7, ib = Math.floor(b), hb = cellHash(ib + ia * 17, seed + 2)
+  const b = along(R.b, R.size[1]) * (0.7 + 0.6 * ha) + ha * 7, even = Math.floor(Math.floor(b) / 2) * 2
+  // The joint inside a pair, and whether it is healed. A joined pair has one number, so nothing changes across the join.
+  const joined = cellHash(even + ia * 11, seed + 6) < R.paired, ib = joined ? even : Math.floor(b), hb = cellHash(ib + ia * 17, seed + 2)
   const c = along(R.c, R.size[2]) * (0.7 + 0.6 * hb) + hb * 5
   /** Metres to the nearest joint of a set. */
   const rim = (v: number, size: number): number => Math.abs(v - Math.round(v)) * block * size
-  // Whether a joint of the third set is healed hangs on the joint, not on the block, so nothing steps at one.
+  // Whether a joint is healed hangs on the joint, not on the block, so nothing steps at one.
   const healed = cellHash(Math.round(c) + ib * 13 + ia * 7, seed + 4) < R.healed ? 9 : 0
-  const da = rim(a, R.size[0]), db = rim(b, R.size[1]), dc = rim(c, R.size[2]) + healed
+  const da = rim(a, R.size[0]), db = rim(b, R.size[1]) + (joined && Math.round(b) === even + 1 ? 9 : 0), dc = rim(c, R.size[2]) + healed
   const patch = R.least + (1 - R.least) * smooth(R.patchLo, R.patchHi, Math.sin(X * R.kx + Y * R.ky) + Math.sin(Z * R.kz - Y * R.ky * 1.4) + big)
   const px = foot / (block * R.size[1]), round = (d: number): number => smooth(0, R.round, d)
   const crack = (1 - smooth(R.crack * 0.4, R.crack + Math.max(0.12, foot * 1.5), Math.min(da, db, dc))) * patch * (1 - smooth(JOINT_PIXELS.dark, JOINT_PIXELS.gone, foot))
   return {
     // The crack darkens the tone too: a phone draws the tone and nothing finer.
-    tone: 0.5 + (hb - 0.5) * smooth(0, 0.6 + foot * 2, Math.min(da, db)) * patch * (1 - smooth(0.2, 0.5, px)) - crack * R.crackTone,
+    tone: 0.5 + (hb - 0.5) * smooth(0, 1.2 + foot * 2, Math.min(da, db)) * patch * (1 - smooth(0.2, 0.5, px)) - crack * R.crackTone,
     crack,
     nose: round(da) * round(db) * round(dc) * R.nose * patch * (1 - smooth(0.1, 0.25, px)),
   }
+}
+
+/** A band wave's phase with its spacing made uneven. Always rises with the phase, so no band folds back. */
+export const bandPhase = (phase: number): number => phase + Math.sin(phase * BAND_RUN.unevenK) * BAND_RUN.uneven
+/** How much of the band at `phase` shows at a point, 0 where it has ended to 1. The band's number changes where the wave is at its lowest, so nothing steps. */
+export function bandRun(phase: number, x: number, z: number, salt: number, grain = 0): number {
+  if (!Number.isFinite(phase + x + z)) return 0
+  const R = BAND_RUN, band = Math.floor(phase / (Math.PI * 2) + 0.25)
+  return smooth(R.lo, R.hi, Math.sin(x * R.kx + band * 2.1 + salt) + Math.sin(z * R.kz + band * 3.7 + salt) + grain * R.grain)
 }
 
 /** Slope of a dip of `degrees`. */
@@ -232,7 +248,8 @@ const hashOf = (cell: any, seed: any): any => fract(sin(cell.mul(12.9898).add(se
 const blockNodes = (pos: any, seed: any) => {
   const across = pos.z.mul(B.strikeX).sub(pos.x.mul(B.strikeZ)).toVar()
   const w = pos.x.mul(B.strikeX).add(pos.z.mul(B.strikeZ))
-    .add(sin(across.mul(B.bendK).add(0.9)).mul(B.bend)).add(sin(across.mul(B.bendK2).add(2.3)).mul(B.bend2)).add(pos.y.mul(B.lean)).div(B.cell).toVar()
+    .add(sin(across.mul(B.bendK).add(0.9)).mul(B.bend)).add(sin(across.mul(B.bendK2).add(2.3)).mul(B.bend2)).add(pos.y.mul(B.lean))
+    .add(sin(pos.y.mul(B.wanderK).add(across.mul(B.wanderX))).mul(B.wander)).add(sin(pos.y.mul(B.wanderK2).sub(across.mul(B.wanderX2)).add(1.7)).mul(B.wander2)).div(B.cell).toVar()
   const cell = floor(w).toVar()
   const into = w.sub(cell).toVar()
   const pick = fract(sin(cell.mul(78.233).add(seed.mul(1.7))).mul(24634.6345)).toVar()
@@ -246,8 +263,7 @@ export const bedJointFn = Fn(([pos, style, foot, block]: [any, any, any, any]) =
   const k = blockNodes(pos.mul(float(B.cell).div(block)), style.w)
   const h = hashOf(k.cell, style.w).toVar()
   const soft = max(foot.mul(1.5), float(0.05)).add(B.jointWidth).toVar()
-  const wander = sin(pos.y.mul(B.wanderK).add(h.mul(9))).mul(B.wander).add(sin(pos.y.mul(B.wanderK2).add(h.mul(5))).mul(B.wander2)).toVar()
-  const line = (at: any): any => float(1).sub(smoothstep(float(B.jointWidth), soft, k.into.sub(at).mul(block).add(wander).abs()))
+  const line = (at: any): any => float(1).sub(smoothstep(float(B.jointWidth), soft, k.into.sub(at).mul(block).abs()))
   const up = (phase: any): any => smoothstep(-0.2, 0.5, sin(pos.y.mul(B.jointUpK).add(phase)))
   const main = line(k.fault).mul(k.sharp).mul(up(h.mul(11)).mul(0.65).add(0.35))
   const second = line(fract(k.fault.add(0.5))).mul(up(h.mul(17).add(2)))
@@ -286,7 +302,7 @@ export const bedStateFn = Fn(([coord, pos, seed, seam, grain]: [any, any, any, a
 
 /**
  * `bedMove` and `bedWide` in the shader, once per pixel for every term that reads the beds: vec4(metres to add to the
- * height, how steeply a fault drags the beds, the rock's tone from afar, metres it stands proud).
+ * height, how far a fault has crushed the beds, the rock's tone from afar, metres it stands proud).
  * `rock` is vec3(bed thickness, fault block size, the pixel's span), `wave` vec3(the beds' warp, the slow noise, the middle noise).
  */
 export const bedRockFn = Fn(([pos, style, rock, wave]: [any, any, any, any]) => {
@@ -297,7 +313,8 @@ export const bedRockFn = Fn(([pos, style, rock, wave]: [any, any, any, any]) => 
   const ramp: any = mix(float(B.rampFold), float(B.rampSharp), k.sharp).toVar()
   const u: any = k.into.sub(k.fault).div(ramp).add(0.5).clamp(0, 1).toVar()
   const shift: any = mix(s0, s1, u.mul(u).mul(float(3).sub(u.mul(2)))).add(pos.x.mul(B.dipX).add(pos.z.mul(B.dipZ)).mul(style.x)).toVar()
-  const shear: any = u.mul(float(1).sub(u)).mul(6).div(ramp).mul(s1.sub(s0).abs()).div(rock.y).toVar()
+  const crush: any = smoothstep(B.shearFrom, B.shearGone, s1.sub(s0).abs().mul(1.5).div(ramp.mul(rock.y)))
+    .mul(float(1).sub(smoothstep(ramp.mul(0.5), ramp.mul(0.5).add(B.drag), k.into.sub(k.fault).abs()))).toVar()
 
   const b0: any = pos.y.add(shift).add(wave.x).add(wave.y.mul(BED_WAVE.big)).add(wave.z.mul(BED_WAVE.mid)).div(rock.x).toVar()
   const level: any = b0.add(sin(b0.mul(BED_UNEVEN.k).add(BED_UNEVEN.p)).mul(BED_UNEVEN.a)).div(B.pack).toVar()
@@ -310,12 +327,12 @@ export const bedRockFn = Fn(([pos, style, rock, wave]: [any, any, any, any]) => 
   const along: any = sin(pos.x.mul(B.lensKx).add(unit.mul(2.1)).add(wave.y.mul(B.lensBig)))
     .add(sin(pos.z.mul(B.lensKz).add(unit.mul(3.7)).add(wave.z.mul(B.lensMid)))).add(wave.z.mul(B.lensGrain))
   const lens: any = smoothstep(B.strongLo, B.strongHi, hashOf(unit, style.w.add(5))).mul(smoothstep(B.lensLo, B.lensHi, along))
-    .mul(float(1).sub(smoothstep(B.shearFrom, B.shearGone, shear))).toVar()
+    .mul(float(1).sub(crush)).toVar()
   const px: any = rock.z.div(thick).toVar(), soft: any = min(px.mul(2), float(0.5)).toVar(), reach: any = lens.mul(0.6).toVar()
   const body: any = lens.mul(float(1).sub(smoothstep(reach.add(0.25).sub(soft), reach.add(0.45).add(soft), c))).mul(float(1).sub(smoothstep(0.2, 0.5, px)))
   const tone: any = mass.mul(B.massTone + B.runTone).sub(B.runTone).mul(body).add(0.5)
   const nose: any = mass.mul(1 + B.runNose).sub(B.runNose).mul(lens).mul(float(1).sub(c.mul(c))).mul(thick).mul(B.noseShare).mul(float(1).sub(smoothstep(0.1, 0.25, px)))
-  return vec4(shift, shear, tone, nose)
+  return vec4(shift, crush, tone, nose)
 }, { pos: 'vec3', style: 'vec4', rock: 'vec3', wave: 'vec3', return: 'vec4' })
 
 /** `rockBlocks` in the shader, in `bedRockFn`'s order: vec4(0, how dark the crack is, the block's tone, metres it stands proud). `rock` is vec3(seed, block size, the pixel's span). */
@@ -324,18 +341,29 @@ export const rockBlocksFn = Fn(([pos, rock, wave]: [any, any, any]) => {
   const at: any = pos.add(vec3(wave.z, wave.y.sub(wave.z.mul(0.6)), 0).mul(R.wander)).toVar()
   const along: any = (a: readonly number[], size: number): any => at.dot(vec3(a[0], a[1], a[2])).div(block.mul(size))
   const a: any = along(R.a, R.size[0]).toVar(), ia: any = floor(a).toVar(), ha: any = hashOf(ia, seed).toVar()
-  const b: any = along(R.b, R.size[1]).mul(ha.mul(0.6).add(0.7)).add(ha.mul(7)).toVar(), ib: any = floor(b).toVar(), hb: any = hashOf(ib.add(ia.mul(17)), seed.add(2)).toVar()
+  const b: any = along(R.b, R.size[1]).mul(ha.mul(0.6).add(0.7)).add(ha.mul(7)).toVar(), even: any = floor(floor(b).mul(0.5)).mul(2).toVar()
+  const joined: any = select(hashOf(even.add(ia.mul(11)), seed.add(6)).lessThan(R.paired), float(1), float(0)).toVar()
+  const ib: any = mix(floor(b), even, joined).toVar(), hb: any = hashOf(ib.add(ia.mul(17)), seed.add(2)).toVar()
   const c: any = along(R.c, R.size[2]).mul(hb.mul(0.6).add(0.7)).add(hb.mul(5)).toVar()
   const rim = (v: any, size: number): any => v.sub(round(v)).abs().mul(block).mul(size)
   const healed: any = select(hashOf(round(c).add(ib.mul(13)).add(ia.mul(7)), seed.add(4)).lessThan(R.healed), float(9), float(0))
-  const da: any = rim(a, R.size[0]).toVar(), db: any = rim(b, R.size[1]).toVar(), dc: any = rim(c, R.size[2]).add(healed).toVar()
+  const da: any = rim(a, R.size[0]).toVar(), dc: any = rim(c, R.size[2]).add(healed).toVar()
+  const db: any = rim(b, R.size[1]).add(select(round(b).sub(even).sub(1).abs().lessThan(0.5), joined.mul(9), float(0))).toVar()
   const patch: any = smoothstep(R.patchLo, R.patchHi, sin(at.x.mul(R.kx).add(at.y.mul(R.ky))).add(sin(at.z.mul(R.kz).sub(at.y.mul(R.ky * 1.4)))).add(wave.y))
     .mul(1 - R.least).add(R.least).toVar()
   const px: any = foot.div(block.mul(R.size[1])).toVar(), over = (d: any): any => smoothstep(0, R.round, d)
-  const tone: any = hb.sub(0.5).mul(smoothstep(float(0), foot.mul(2).add(0.6), min(da, db))).mul(patch).mul(float(1).sub(smoothstep(0.2, 0.5, px))).add(0.5)
+  const tone: any = hb.sub(0.5).mul(smoothstep(float(0), foot.mul(2).add(1.2), min(da, db))).mul(patch).mul(float(1).sub(smoothstep(0.2, 0.5, px))).add(0.5)
   const crack: any = float(1).sub(smoothstep(float(R.crack * 0.4), max(foot.mul(1.5), float(0.12)).add(R.crack), min(min(da, db), dc))).mul(patch)
     .mul(float(1).sub(smoothstep(JOINT_PIXELS.dark, JOINT_PIXELS.gone, foot))).toVar()
   const nose: any = over(da).mul(over(db)).mul(over(dc)).mul(R.nose).mul(patch).mul(float(1).sub(smoothstep(0.1, 0.25, px)))
   return vec4(0, crack, tone.sub(crack.mul(R.crackTone)), nose)
 }, { pos: 'vec3', rock: 'vec3', wave: 'vec3', return: 'vec4' })
+
+/** `bandPhase` in the shader. */
+export const bandPhaseOf = (phase: any): any => phase.add(sin(phase.mul(BAND_RUN.unevenK)).mul(BAND_RUN.uneven))
+/** `bandRun` in the shader. */
+export const bandRunFn = Fn(([phase, pos, salt, grain]: [any, any, any, any]) => {
+  const R = BAND_RUN, band: any = floor(phase.div(Math.PI * 2).add(0.25)).toVar()
+  return smoothstep(R.lo, R.hi, sin(pos.x.mul(R.kx).add(band.mul(2.1)).add(salt)).add(sin(pos.z.mul(R.kz).add(band.mul(3.7)).add(salt))).add(grain.mul(R.grain)))
+}, { phase: 'float', pos: 'vec3', salt: 'float', grain: 'float', return: 'float' })
 /* eslint-enable @typescript-eslint/no-explicit-any */
