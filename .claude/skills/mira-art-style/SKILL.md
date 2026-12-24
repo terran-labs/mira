@@ -33,7 +33,7 @@ Paths are in this folder.
 | Before you show anyone | [proof-and-review.md](proof-and-review.md) |
 | Why a technique is here, with links | [sources.md](sources.md) |
 
-Then read the section for your subject in [docs/ART-STYLE.md](../../../docs/ART-STYLE.md), which holds the rulings world by world, and [docs/PERFORMANCE-STANDARDS.md](../../../docs/PERFORMANCE-STANDARDS.md). Vehicles also follow `src/vehicles/PATTERN.md`; world code follows `src/world/AGENTS.md`.
+Then read the section for your subject in [docs/ART-STYLE.md](../../../docs/ART-STYLE.md), which holds the rulings world by world, and [docs/PERFORMANCE-STANDARDS.md](../../../docs/PERFORMANCE-STANDARDS.md). Vehicles also follow `src/vehicles/PATTERN.md`, and every vehicle that is fully generated today stays generated ([why](generate-or-load.md#vehicles-are-already-decided)); world code follows `src/world/AGENTS.md`.
 
 **Every rule here is in force,** with its source beside it: a decision, an issue, a test or a measurement. The owner approved the rules numbered N1 to N26 together on 24 December 2026 (#1065).
 
