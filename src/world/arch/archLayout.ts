@@ -26,7 +26,7 @@
  * it is used, so a last-bit difference in `sin` cannot change which candidate wins.
  */
 import { wrapCoord } from '../../../shared/wrap'
-import { ROAD_DIST_CAP, type TerrainData } from '../terrain/generate'
+import { ROAD_DIST_CAP, SPAWN_BLEND_RADIUS, type TerrainData } from '../terrain/generate'
 import { lavaSurfaceAt } from '../terrain/lava'
 import { ROAD_FLAT_HALF } from '../terrain/roadConstants'
 import { HeightSampler } from '../terrain/sampler'
@@ -76,6 +76,14 @@ export const ARCH_FAR = 200
  */
 export const ARCH_WALL_STEP = 1.5
 export const ARCH_WALL_GRADE = 0.3
+
+/**
+ * How far from the arrival point the ground is open without the arch doing anything: the
+ * forest keeps SPAWN_BLEND_RADIUS clear of a pad (sceneryOccupancy.ts) and the corridor reaches
+ * ARCH_APPROACH out from the arch. A site within this has no forest between the two. Farther
+ * sites are allowed and cost half a point a metre; it is a preference, never a limit.
+ */
+export const ARCH_OPEN_REACH = SPAWN_BLEND_RADIUS + ARCH_APPROACH
 
 /** Liquid deeper than this over the ground cannot be driven through on wheels, metres. */
 const WADE = 0.6
@@ -132,6 +140,8 @@ export interface ArchSiteSearch {
   readonly ahead: boolean
   /** 1 ahead and at most ARCH_DECK_MAX_PROUD proud, 2 ahead and at most ARCH_DECK_MAX_PROUD_AHEAD, 3 not ahead. */
   readonly rung: 1 | 2 | 3
+  /** Forest plants within 8 m of the straight line from the arrival point to the corridor's start. */
+  readonly standingOnLine: number
   /** Metres from the landing to the opening's centre. */
   readonly distance: number
   /** Unit direction from the landing to the arch on the ground (x, z). */
@@ -243,6 +253,7 @@ interface Candidate {
   groundY: number
   wet: boolean
   score: number
+  onLine: number
 }
 
 /** Radii searched by each pass: nearest, farthest. Every pass stays more than 100 m from the landing. */
@@ -377,15 +388,20 @@ function consider(
   if (pass === 0 && crossings > 0) return out_('waterBetween')
   if (ahead && hidden > 0) return out_('hidden')
 
-  // Standing things on the plinth and in the corridor through it.
-  let crowd = 0
+  // Standing things on the plinth and in the corridor through it, and on the line a player
+  // drives from where they arrive to the corridor's start.
+  let crowd = 0, onLine = 0
   const standing = g.standing
   if (standing) {
     for (let i = 0; i + 1 < standing.length; i += 2) {
       const dx = wrapCoord(standing[i] - x, size), dz = wrapCoord(standing[i + 1] - z, size)
       const along = dx * nx + dz * nz
-      if (along < -ARCH_RUNOUT || along > ARCH_APPROACH) continue
+      if (along < -ARCH_RUNOUT || along > dist) continue
       const across = dx * rx + dz * rz
+      if (along > ARCH_APPROACH) {
+        if (across > -8 && across < 8) onLine += 1
+        continue
+      }
       if (across > -8 && across < 8) crowd += 1
       else if (dx * dx + dz * dz < sq(ARCH_FOOTPRINT_RADIUS)) crowd += 2
     }
@@ -403,11 +419,14 @@ function consider(
     + hidden * 5
     + (wade + crossings) * 3
     + Math.min(crowd, 40) * 1.5
-    + Math.abs(dist - 150) * 0.08
+    // An open line from the arrival point is worth more than any other term: uncapped.
+    + onLine * 1.5
+    + Math.abs(dist - 130) * 0.08
+    + Math.max(0, dist - ARCH_OPEN_REACH) * 0.5
     + (wet ? depth * 3 : 0)
     + tie
   out.x = x; out.z = z; out.nx = nx; out.nz = nz; out.dist = dist
-  out.sill = sill; out.groundY = hMin; out.wet = wet; out.score = score
+  out.sill = sill; out.groundY = hMin; out.wet = wet; out.score = score; out.onLine = onLine
   return score
 }
 
@@ -427,7 +446,7 @@ export function archSiteSearch(ground: ArchGround, recipe: string, seed: number,
   const originX = Math.round(lx) + (hash32(salt, 1, 0) % LATTICE)
   const originZ = Math.round(lz) + (hash32(salt, 2, 0) % LATTICE)
 
-  const trial: Candidate = { x: 0, z: 0, nx: 0, nz: 1, dist: 0, sill: 0, groundY: 0, wet: false, score: Infinity }
+  const trial: Candidate = { x: 0, z: 0, nx: 0, nz: 1, dist: 0, sill: 0, groundY: 0, wet: false, score: Infinity, onLine: 0 }
   const best: Candidate = { ...trial }
   let found = -1
   let ahead = false
@@ -472,7 +491,7 @@ export function archSiteSearch(ground: ArchGround, recipe: string, seed: number,
     groundY: best.groundY,
     wet: best.wet,
   }
-  return { site, pass: found as 0 | 1 | 2 | 3, ahead, rung, distance: best.dist, dirX: -best.nx, dirZ: -best.nz }
+  return { site, pass: found as 0 | 1 | 2 | 3, ahead, rung, standingOnLine: best.onLine, distance: best.dist, dirX: -best.nx, dirZ: -best.nz }
 }
 
 /** Where this world's arch stands. See `archSiteSearch`. */
