@@ -32,8 +32,9 @@ import {hotExposureNode} from '../skins/hotExposure'
 import {luminousEnergyNode, pickEnergyTint} from './energyTint'
 import {fxLuminousEnergy} from '../../../shared/previewParams'
 import {vehicleNightAmount} from '../skins/nightReadability'
+import {skyExposure} from '../../world/sky/skyParams'
 import { retire } from '../../core/retire'
-import { COLUMN_DAY_GAIN, columnAspectScale, materializeBeamDown, materializeColumnDay, materializeScanIn, materializeXray, materializeXrayGlow, materializeXrayGrid, solidifyProgress, xrayScanInProgress } from './materializeParams'
+import { columnAspectScale, columnDayGain, materializeBeamDown, materializeColumnDay, materializeScanIn, materializeXray, materializeXrayGlow, materializeXrayGrid, solidifyProgress, xrayScanInProgress } from './materializeParams'
 import { registerAcrossWater, unregisterAcrossWater } from '../../world/water/acrossSurface'
 
 // TSL nodes are dynamically typed; sprites.ts uses the same alias.
@@ -93,8 +94,9 @@ const sharedDaylight: N = uniform(1).setGroup(renderGroup).onRenderUpdate(frame 
  * does not read against a bright sky; at night it glows.
  */
 const daylight = (): N => sharedDaylight
-/** `materialize.columnDay`: how far the near column is lifted over a bright sky by day (#1029). */
+/** `materialize.columnDay`, and what it multiplies the column's colour by in full daylight at this frame's exposure (#1029). */
 const sharedColumnDay: N = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Number(materializeColumnDay.value) || 0))
+const sharedColumnDayGain: N = uniform(1).setGroup(renderGroup).onRenderUpdate(frame => columnDayGain(frame.renderer?.toneMappingExposure ?? skyExposure.value))
 const sharedXrayGlow: N = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Number(materializeXrayGlow.value))
 const sharedXrayGrid: N = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Number(materializeXrayGrid.value))
 
@@ -373,11 +375,14 @@ function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
     clamp(u.strength, 0, 1),
   ).toVarying('vArrBeam')
   const level = vBeam.x, day = vBeam.y
-  // By day the near column's own colour is dimmer than the sky behind it, and drawn over the sky
-  // it left a dull band (#1029): whiten it and raise it above the daylight. x the lift, y the whitening.
-  const vBeamDay: N = vec2(
-    float(1).add(daylight().mul(sharedColumnDay).mul(COLUMN_DAY_GAIN - 1)),
-    daylight().mul(sharedColumnDay).mul(.4).min(.6),
+  // By day the picture is exposed for the sun and the column's colours came out darker than the sky
+  // behind them (#1029): raise them above the daylight and whiten them a little. x the lift, y the
+  // whitening, z how far the distant column's face is filled with light.
+  const dayLift: N = daylight().mul(sharedColumnDay)
+  const vBeamDay: N = vec3(
+    float(1).add(daylight().mul(sharedColumnDayGain.sub(1))),
+    dayLift.mul(.25).min(.5),
+    dayLift.mul(2.4).add(.22),
   ).toVarying('vArrBeamDay')
   // Guard pow(1.2), view facing dot, and daytime/nighttime branches behind active strength/level and v < 0.999.
   const beamOut: N = Fn(() => {
@@ -402,7 +407,7 @@ function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
         If(facing.greaterThan(.5), () => {
           If(facing.lessThan(.9), () => { dayFace.assign(hermite(facing, .5, 2.5)) }).Else(() => { dayFace.assign(1) })
         })
-        const daytime = u.accent.mul(.22).mul(dayFace).add(mix(u.accent, vec3(1, 1, 1), .4).mul(rim.mul(2.2)))
+        const daytime = mix(u.accent, vec3(1, 1, 1), vBeamDay.y).mul(vBeamDay.z).mul(dayFace).add(mix(u.accent, vec3(1, 1, 1), .4).mul(rim.mul(2.2)))
         col.addAssign(daytime.mul(fadeLevel).mul(day))
         const opFace = float(0).toVar()
         If(facing.greaterThan(.1), () => {
@@ -413,10 +418,10 @@ function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
         op.assign(lit.mul(.8))
       })
       If(day.lessThan(0.999), () => {
-        const night = mix(u.accent, vec3(1, 1, 1), f2.mul(f2).mul(f2).mul(.5).add(vBeamDay.y).min(1)).mul(lit.mul(2.5)).mul(vBeamDay.x)
+        const night = mix(u.accent, vec3(1, 1, 1), f2.mul(f2).mul(f2).mul(.5).add(vBeamDay.y).min(1)).mul(lit.mul(2.5))
         col.addAssign(night.mul(float(1).sub(day)))
       })
-      out.xyz.assign(col.mul(vBeam.z))
+      out.xyz.assign(col.mul(vBeam.z).mul(vBeamDay.x))
       out.w.assign(clamp(op, 0, 1).mul(vBeam.w))
     })
     return out
@@ -661,7 +666,9 @@ export class ArrivalLook {
   *getPrecompileMeshes(): Iterable<T.Mesh> {
     yield this.volume
     yield this.ground
-    if (this.groundFlash) yield this.flash
+    // Always, drawn or not: a level change in play can turn the ground light on, and its one
+    // pipeline must already have been built under cover (#1029).
+    yield this.flash
     yield this.beam
     yield* this.silhouetteWarmMeshes
   }

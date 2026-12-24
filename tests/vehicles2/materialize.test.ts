@@ -399,6 +399,15 @@ describe('arrival level',()=>{
     expect(presetCell('materialize.groundFlash',3,'desktop')).toBe(1)
     expect(arrivalLevel(Number.NaN)).toBe(0);expect(arrivalLevel(9)).toBe(2)
   })
+  it('only ever brightens the light column by day, and holds its level as the exposure moves (#1029)',async()=>{
+    const {columnDayGain,COLUMN_DAY_LEVEL}=await import('../../src/vehicles/effects/materializeParams')
+    // Whatever the daytime exposure, the column shows at the same level: gain times exposure is constant.
+    for(const exposure of [.2,.3,.5])expect(columnDayGain(exposure,1)*exposure).toBeCloseTo(COLUMN_DAY_LEVEL,6)
+    // A bright exposure, a switched-off lift and a bad value never darken it.
+    for(const exposure of [1,2.3,Number.NaN,0,-1])expect(columnDayGain(exposure,1)).toBeGreaterThanOrEqual(1)
+    expect(columnDayGain(.24,0)).toBe(1)
+    expect(columnDayGain(2.3,1)).toBe(1)
+  })
   it('keeps the light column as slender on an upright phone as on a landscape screen (#1029)',async()=>{
     const {columnAspectScale,COLUMN_MIN_SHARE,COLUMN_REFERENCE_ASPECT}=await import('../../src/vehicles/effects/materializeParams')
     // Every landscape view keeps the column it had.

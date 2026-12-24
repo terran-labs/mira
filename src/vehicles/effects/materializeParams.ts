@@ -193,17 +193,27 @@ export const materializeColumnAspect=defineParam({
 })
 
 /**
- * The light column's lift by day, seen from near (#1029). Its light was tuned against a night sky;
- * by day the same colour is dimmer than the sky behind it, and drawn over that sky it darkened it
- * to a dull band. At 1 the column is whitened and raised COLUMN_DAY_GAIN times in daylight, so it
- * is brighter than what stands behind it. 0 is the column as shipped. Night is untouched at any value.
+ * The light column's lift by day (#1029). Its colours were set against a night sky. By day the
+ * picture is exposed for the sun, about a quarter of the value, so the same colours came out darker
+ * than the sky behind them: a dull band from near and a black pillar from far. At 1 the column is
+ * raised in daylight until it shows at COLUMN_DAY_LEVEL whatever the exposure, and whitened a
+ * little. 0 is the column as shipped. Night is untouched at any value.
  */
 export const materializeColumnDay=defineParam({
   id:'materialize.columnDay',label:'Arrival light column: brightness by day',group:'Vehicle looks',scope:'client',
-  default:1,min:0,max:3,step:.05,
+  default:1,min:0,max:2,step:.05,
 })
-/** How many times brighter the near column is in full daylight, at `materialize.columnDay` 1. */
-export const COLUMN_DAY_GAIN=5
+/** How bright the column's own colour shows on screen by day, at `materialize.columnDay` 1. */
+export const COLUMN_DAY_LEVEL=.75
+/**
+ * What the column's colour is multiplied by in full daylight at exposure `exposure`: never under 1,
+ * so the lift only ever brightens.
+ */
+export function columnDayGain(exposure:number,amount:number=Number(materializeColumnDay.value)):number {
+  const k=Math.max(0,Number.isFinite(amount)?amount:0)
+  const e=Number.isFinite(exposure)&&exposure>.05?exposure:.05
+  return 1+k*Math.max(0,COLUMN_DAY_LEVEL/e-1)
+}
 
 /** At this width over height and wider, the light column is drawn at its full width. */
 export const COLUMN_REFERENCE_ASPECT=4/3
