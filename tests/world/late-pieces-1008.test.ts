@@ -82,10 +82,11 @@ describe('pieces that could not be fetched arrive later (#1008)', () => {
   it.each(['cyber', 'omega'] as const)('%s: the body mounts only once everything it draws with has been built', async kind => {
     const h = harness()
     const looks: THREE.Object3D[] = []
+    let expose: (draw: () => void) => void = () => {}
     let built: (ok: boolean) => void = () => {}
     Object.assign(h.game, {
       worldInView: true,
-      prepareInPlay: (look: THREE.Object3D) => { looks.push(look); return new Promise<boolean>(resolve => { built = resolve }) },
+      prepareInPlay: (look: THREE.Object3D, show: typeof expose) => { looks.push(look); expose = show; return new Promise<boolean>(resolve => { built = resolve }) },
     })
     const truck = createVehicle(h.game, h.terrain, kind, new THREE.Vector3(0, 1.8, 0), 0.4, 0, true) as Vehicle & { bodyReady: boolean }
     await vi.waitFor(() => expect(net.asked).toEqual([kind]), 20_000); await settle()
@@ -98,6 +99,11 @@ describe('pieces that could not be fetched arrive later (#1008)', () => {
     // Cyber's own new body waits hidden on the truck; Omega's parked twin stays out of the scene.
     if (kind === 'cyber') expect([truck.object.children.includes(looks[0]), looks[0].visible]).toEqual([true, false])
     else expect(looks[0].parent).toBeNull()
+    // The same materials every frame: one dressed anew for each draw is built for each draw, and the wait never ends.
+    const worn = () => { const all = new Set<unknown>(); expose(() => looks[0].traverseVisible(o => { if (o instanceof THREE.Mesh) all.add(o.material) })); return all }
+    const first = worn(), second = worn()
+    expect(first.size).toBeGreaterThan(0)
+    expect([...second].filter(material => !first.has(material))).toEqual([])
     built(true)
     await vi.waitFor(() => expect(truck.bodyReady).toBe(true), 20_000)
     if (kind === 'cyber') expect(looks[0].visible).toBe(true)

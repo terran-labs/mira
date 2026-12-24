@@ -1128,7 +1128,8 @@ export class CyberSkin implements BuggySkin {
     if (water && (active > 0 || safeDt > 0)) plume.setWater(water, safeDt)
   }
 
-  drawCoveredParts(draw: () => void): void {
+  /** `alternates`: also the solar canopy this build does not carry. It is dressed anew for each draw, so not for a draw made every frame. */
+  drawCoveredParts(draw: () => void, alternates = true): void {
     const prevBody = this.body.visible, prevL1 = this.lod1.visible, prevL2 = this.lod2.visible, prevW = this.wheelsGroup.visible
     this.body.visible = true; this.lod1.visible = true; this.lod2.visible = true; this.wheelsGroup.visible = true
     const plume = this.plume
@@ -1138,7 +1139,7 @@ export class CyberSkin implements BuggySkin {
     // Config 0 is the only Cyber variant warmed during covered boot, so temporarily mount the
     // procedural solar tonneau here too when enabled on this channel: swapping to Leviathan and
     // unfolding the 3x3 canopy then compiles zero pipelines mid-play (#408).
-    const tempSolar = !this.solar.isEnabled && cyberSolarArray.value >= 1
+    const tempSolar = alternates && !this.solar.isEnabled && cyberSolarArray.value >= 1
     let detachSolar: (() => void) | undefined
     if (tempSolar) {
       this.solar.setEnabled(true)

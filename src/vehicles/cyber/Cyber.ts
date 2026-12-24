@@ -760,7 +760,7 @@ export class Cyber extends Vehicle {
   private async buildBeside(skin: CyberSkin): Promise<void> {
     // A headless game draws nothing, so it has nothing to build for.
     if (typeof (this.game as Partial<Game>).prepareInPlay !== 'function' || this.disposed) return
-    await this.game.prepareInPlay(skin.object, draw => skin.drawCoveredParts(draw), this.stopped.signal)
+    await this.game.prepareInPlay(skin.object, draw => skin.drawCoveredParts(draw, false), this.stopped.signal)
   }
 
   /** False when the body still cannot be fetched. */
