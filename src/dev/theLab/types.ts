@@ -10,8 +10,6 @@ export interface Model {
   daylight?: number
   /** A creature that is not under water: it stands in the studio's own light, on a floor of its own, and casts a shadow. */
   dry?: boolean
-  /** 0 to 1: how much of the picture before this one still shows, for a model that has just jumped. */
-  readonly fade?: number
   /** What a visitor may choose about it, as it stands now. */
   choices?(): Choice[]
 }
