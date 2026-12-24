@@ -33,10 +33,10 @@
  * 1011) through `kindProfile`, the one function that reads that record; crowns are measured from
  * the vertices the generator draws; mushrooms come from `grottoExtent`.
  */
+import type { BufferGeometry } from 'three/webgpu'
 import { wrapDelta } from '../../../shared/wrap'
 import type { HardShape } from './hardParts'
 import { grottoExtent } from './grottoShapes'
-import { grow as growTropic } from './tropicFlora/tropicSpecies'
 
 /** Metres two hard parts of different kinds may overlap: none. */
 export const HARD_GAP = 0
@@ -165,33 +165,46 @@ export function setKindProfile(profile: KindProfile): void {
   profiles.set(profile.id, profile)
 }
 
-/** The Tropic species' index in `tropicSpecies.species`, by the ids vegetationKinds.ts uses. */
-const TROPIC_KINDS: Record<string, number> = {
-  'tropic:Sunscroll Tree Fern': 0,
-  'tropic:Cathedral Fig': 1,
-  'tropic:Tidewheel Lily Pad': 2,
-  'tropic:Moonfire Lotus': 3,
-}
-
 /**
- * A kind's profile by its id (the ids of VEGETATION_KINDS, issue 1011). THE ONE PLACE that reads the
- * generators' hard-part record: a change to that record's shape is a change here only.
+ * A kind's profile by its id (the ids of VEGETATION_KINDS, issue 1011: `tropic:Cathedral Fig`,
+ * `mire:spire`). THE ONE PLACE that reads the generators' hard-part record (`userData.hard` on a
+ * grown geometry): a change to that record's shape is a change here only.
  *
- * Measured once a kind a session from the closest level of detail, whatever level is on screen, so
- * a plant's room never changes with the device. Mushrooms are not kinds here: see `mushroomStack`.
+ * `grow` grows the kind at its closest level of detail, whatever level is on screen, so a plant's
+ * room never changes with the device. It is called once a kind a session, by the layout that
+ * plants the kind, which runs under the entry cover; this module imports no generator, so a biome
+ * that loads on demand still does.
  */
-export function kindProfile(id: string): KindProfile {
+export function kindProfile(id: string, grow: () => BufferGeometry): KindProfile {
   let profile = profiles.get(id)
   if (profile) return profile
-  const tropic = TROPIC_KINDS[id]
-  if (tropic === undefined) throw new Error(`plantSpace: no profile for kind ${id}`)
-  const geometry = growTropic(tropic, 0)
+  const geometry = grow()
   const positions = geometry.getAttribute('position').array as ArrayLike<number>
-  // The geometry carries the hard parts recorded while it was grown (issue 1011).
   profile = profileFrom(id, positions, geometry.userData.hard as HardShape | undefined)
   geometry.dispose()
   profiles.set(id, profile)
   return profile
+}
+
+/**
+ * Seat one layout's plants in a written order of kinds: each is tested against everything already
+ * in `space`, stands if it clashes with nothing, and is dropped if it clashes. Returns the
+ * survivors in their planted order. A kind not named in `order` is kept and takes no room here
+ * (floating plants, until their own rule is written).
+ */
+export function seatInOrder<P>(
+  plants: readonly P[], order: readonly string[], kindOf: (plant: P) => string, stackOf: (plant: P) => PlantStack, space: PlantSpace,
+): P[] {
+  const dropped = new Uint8Array(plants.length)
+  for (const kind of order) {
+    for (let i = 0; i < plants.length; i++) {
+      if (kindOf(plants[i]) !== kind) continue
+      const stack = stackOf(plants[i])
+      if (space.mayStand(stack)) space.stand(stack)
+      else dropped[i] = 1
+    }
+  }
+  return plants.filter((_, i) => dropped[i] === 0)
 }
 
 function finish(kind: string, family: string, x: number, z: number, discs: number[]): PlantStack {

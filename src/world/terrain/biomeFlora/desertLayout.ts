@@ -9,7 +9,8 @@ import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from '../roadConstants'
 import type { HeightSampler } from '../sampler'
 import { structuralOccupancy } from '../sceneryOccupancy'
 import { materializationPointOf } from '../spawn'
-import type { Species } from './desertSpecies'
+import { PlantSpace, kindProfile, plantStack, seatInOrder, type PlantStack } from '../plantSpace'
+import { grow, species as desertSpecies, type Species } from './desertSpecies'
 
 /** Desert biome look index (`terrain.look === 1`, `palettes.ts`). */
 export const LOOK_DESERT = 1
@@ -40,6 +41,14 @@ export interface DesertFloraLayout {
 }
 
 const EMPTY_LAYOUT: DesertFloraLayout = { sites: [], groves: [] }
+
+/** A Desert plant's room (plantSpace.ts), as BiomeFloraSystem stands it: `girth` sideways, `height` upward. */
+export function desertPlantStack(site: DesertFloraSite): PlantStack {
+  const id = 'desert:' + site.species
+  return plantStack(kindProfile(id, () => grow(site.species, 0, 802)), id, {
+    x: site.x, y: site.y, z: site.z, yaw: site.yaw, girth: site.girth, height: site.height,
+  })
+}
 
 const ROAD_CLEAR = ROAD_FLAT_HALF + 8.5
 const PAD_CLEAR = Math.max(38, SPAWN_BLEND_RADIUS * 0.65, PAD_VEGETATION_CLEAR + 10)
@@ -74,6 +83,8 @@ export function buildDesertFloraLayout(
   sampler: HeightSampler,
   liquidTop?: (x: number, z: number) => number,
   wet?: (x: number, z: number) => boolean,
+  /** `unfiltered` returns every plant the layout planted, clashes included (the census's "before"). */
+  options: { unfiltered?: boolean; space?: PlantSpace } = {},
 ): DesertFloraLayout {
   if (data.settings.look !== LOOK_DESERT) return EMPTY_LAYOUT
 
@@ -335,5 +346,10 @@ export function buildDesertFloraLayout(
     }
   }
 
-  return { sites, groves }
+  if (options.unfiltered) return { sites, groves }
+  // Issue 1016: the layout above is exactly what it always was. Only now is a plant that cuts
+  // through another kind dropped, the larger kinds seated first (the species list's own order:
+  // Sunvault, Ember Harp, then the low flowers), so every survivor stands where it stood.
+  const standing = seatInOrder(sites, desertSpecies, site => site.species, desertPlantStack, options.space ?? new PlantSpace(size))
+  return { sites: standing, groves }
 }

@@ -5,7 +5,8 @@ import { rng, subSeed } from '../noise'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import type { HeightSampler } from '../sampler'
 import { materializationPointOf } from '../spawn'
-import type { Species } from './plants'
+import { PlantSpace, kindProfile, plantStack, seatInOrder, type PlantStack } from '../plantSpace'
+import { grow, species, type Species } from './plants'
 
 export interface FireSite {
   x: number
@@ -16,8 +17,22 @@ export interface FireSite {
   yaw: number
 }
 
-/** Reservations are local to this layout. These plants never enter the physics forest. */
-export function fireSites(sampler: HeightSampler, liquid: (x: number, z: number) => number, banks: BankSources) {
+/** A Volcanic plant's room (plantSpace.ts), as FireFlora stands it: sunk 0.08 of its scale, one scale both ways. */
+export function firePlantStack(site: FireSite): PlantStack {
+  const id = 'fire:' + site.kind
+  return plantStack(kindProfile(id, () => grow(site.kind, 0, 802)), id, {
+    x: site.x, y: site.y - 0.08 * site.scale, z: site.z, yaw: site.yaw, girth: site.scale, height: site.scale,
+  })
+}
+
+/**
+ * Reservations are local to this layout. These plants never enter the physics forest.
+ * `unfiltered` returns every plant the layout planted, clashes included (the census's "before").
+ */
+export function fireSites(
+  sampler: HeightSampler, liquid: (x: number, z: number) => number, banks: BankSources,
+  options: { unfiltered?: boolean; space?: PlantSpace } = {},
+) {
   const { data } = sampler,
     sites: FireSite[] = []
   if (data.settings.look !== 0) return sites
@@ -123,5 +138,9 @@ export function fireSites(sampler: HeightSampler, liquid: (x: number, z: number)
       plant(p.x + r * Math.cos(angle), p.z + r * Math.sin(angle), kind)
     }
   }
-  return sites
+  if (options.unfiltered) return sites
+  // Issue 1016: the layout above is exactly what it always was, its one random stream untouched.
+  // Only now is a plant that cuts through another kind dropped, the larger kinds seated first (the
+  // species list's own order: araucaria, tree fern, cycad, rosette); every survivor stands where it stood.
+  return seatInOrder(sites, species, site => site.kind, firePlantStack, options.space ?? new PlantSpace(size))
 }

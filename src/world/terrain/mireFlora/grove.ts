@@ -20,6 +20,7 @@ import { grow, mireHardShape, species, type Kind, type Tier } from './flora'
 import { FloatingPads, newPad, type Pad, type PadMover } from '../floatingPads'
 import { padMovers } from '../padMovers'
 import { paintVeins, surface } from './surface'
+import { PlantSpace, kindProfile, plantStack, seatInOrder, type PlantStack } from '../plantSpace'
 
 export type Water = (x: number, z: number) => number
 export type Site = { x: number; z: number }
@@ -40,7 +41,17 @@ export function poolFits(sampler: HeightSampler, level: Water, x: number, z: num
   return true
 }
 
-export function mireSites(sampler: HeightSampler, level: Water, grottos: readonly Site[]) {
+/** A Mire grove plant's room (plantSpace.ts), as createGrove stands it: one scale both ways. */
+export function mirePlantStack(p: Site & { y: number; kind: Kind; scale: number; yaw: number }): PlantStack {
+  const id = 'mire:' + p.kind
+  return plantStack(kindProfile(id, () => grow(p.kind, 0, 802)), id, { x: p.x, y: p.y, z: p.z, yaw: p.yaw, girth: p.scale, height: p.scale })
+}
+
+/** The standing kinds, largest first: the order they are seated in (issue 1016). The floating pads and lotuses are not seated yet. */
+const MIRE_SEATING = ['spire', 'crown', 'lantern'] as const
+
+/** `unfiltered` returns every plant the layout planted, clashes included (the census's "before"). */
+export function mireSites(sampler: HeightSampler, level: Water, grottos: readonly Site[], options: { unfiltered?: boolean; space?: PlantSpace } = {}) {
   const { data } = sampler, { size } = data
   const sites: Plant[] = []
   if (Math.round(data.settings.look) !== LOOK_MIRE) return sites
@@ -89,7 +100,10 @@ export function mireSites(sampler: HeightSampler, level: Water, grottos: readonl
       }
     }
   }
-  return sites
+  if (options.unfiltered) return sites
+  // Issue 1016: the layout above is exactly what it always was, its one random stream untouched.
+  // Only now is a spire, crown or lantern that cuts through another kind dropped.
+  return seatInOrder(sites, MIRE_SEATING, p => p.kind, mirePlantStack, options.space ?? new PlantSpace(size))
 }
 
 function batch(kind: Kind, tier: Tier, capacity: number, material: T.Material) {

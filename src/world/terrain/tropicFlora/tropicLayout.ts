@@ -11,6 +11,7 @@ import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import { PlantSpace, kindProfile, plantStack, type PlantStack } from '../plantSpace'
 import { buildSpaceCrabColonies } from '../SpaceCrabs'
 import { sampleGrid } from '../surface'
+import { grow, species } from './tropicSpecies'
 
 export type TropicCanopyKind = 'sunscroll' | 'cathedral-fig'
 export type TropicLagoonKind = 'tidewheel' | 'moonfire'
@@ -48,11 +49,17 @@ export interface TropicFloraLayout {
   canopyPlanned?: number
 }
 
+/** A canopy kind as drawn, measured once (plantSpace.ts). The species' index is its place in `species`. */
+export function tropicCanopyProfile(kind: TropicCanopyKind) {
+  const index = kind === 'cathedral-fig' ? 1 : 0
+  return kindProfile('tropic:' + species[index], () => grow(index, 0))
+}
+
 /** A canopy tree's room (plantSpace.ts): its trunk, roots and crown by height, as it is drawn. */
 export function tropicCanopyStack(site: TropicCanopySite): PlantStack {
   const fig = site.kind === 'cathedral-fig'
   return plantStack(
-    kindProfile(fig ? 'tropic:Cathedral Fig' : 'tropic:Sunscroll Tree Fern'),
+    tropicCanopyProfile(site.kind),
     fig ? 'tropic:fig' : 'tropic:sunscroll',
     { x: site.x, y: site.y, z: site.z, yaw: site.yaw, girth: site.scale, height: site.scale },
   )

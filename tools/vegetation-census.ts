@@ -9,8 +9,12 @@
  *   npx tsx tools/vegetation-census.ts --json
  *
  * What it counts today: the kinds that have a room in plantSpace.ts, which are the Tropic canopy
- * (Cathedral Fig, Sunscroll) and the grotto mushrooms. A planet with none of these prints zeros;
- * each further generator joins `plantsOf` when its filter is written.
+ * (Cathedral Fig, Sunscroll), the grotto mushrooms, the Desert and Volcanic plants and the Mire
+ * grove's standing kinds. Not yet: forest trees, Mire succulents, star-blooms, Glacial plants,
+ * floating and seabed plants. A planet with none of the counted kinds prints zeros.
+ *
+ * Mushrooms are filtered against the Tropic canopy only, so a mushroom cutting a Desert, Volcanic
+ * or Mire plant shows in the "after" column: that pair is counted here before its filter exists.
  *
  * Stop lines, from the lead: a world that loses more than one plant in twelve of any kind, and
  * more than a handful of grottos left with fewer than three mushrooms. Both are flagged in the
@@ -22,10 +26,13 @@ import { buildGrottoLayout } from '../src/world/terrain/Grottos'
 import { GROTTO_SPECIES } from '../src/world/terrain/grottoSpecies'
 import { generateTerrain, type TerrainData } from '../src/world/terrain/generate'
 import { canopySpace } from '../src/world/terrain/plantOrder'
-import { kindProfile, mushroomStack, stacksClash, type PlantStack } from '../src/world/terrain/plantSpace'
+import { mushroomStack, stacksClash, type PlantStack } from '../src/world/terrain/plantSpace'
 import { HeightSampler } from '../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../src/world/terrain/settings'
-import { buildTropicFloraLayout, tropicCanopyStack } from '../src/world/terrain/tropicFlora/tropicLayout'
+import { buildDesertFloraLayout, desertPlantStack } from '../src/world/terrain/biomeFlora/desertLayout'
+import { firePlantStack, fireSites } from '../src/world/terrain/fireFlora/layout'
+import { mirePlantStack, mireSites } from '../src/world/terrain/mireFlora/grove'
+import { buildTropicFloraLayout, tropicCanopyProfile, tropicCanopyStack } from '../src/world/terrain/tropicFlora/tropicLayout'
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1] }
 const seeds = (arg('--seeds') ?? '4,7,42,751482').split(',').map(Number).filter(Number.isFinite)
@@ -53,6 +60,11 @@ function plantsOf(data: TerrainData, sea: number, filtered: boolean): Census {
     const build = GROTTO_SPECIES[site.species]
     for (const p of site.plants) plants.push(mushroomStack(site.style, p, data.seed, build.girth, build.tall))
   }
+  // Each of these returns nothing off its own world. The sea stands in for the liquid surface.
+  const unfiltered = !filtered
+  for (const site of buildDesertFloraLayout(data, sampler, () => sea, (x, z) => height(x, z) < sea, { unfiltered }).sites) plants.push(desertPlantStack(site))
+  for (const site of fireSites(sampler, () => sea, { worldSize: data.size, discs: [], strips: [] }, { unfiltered })) plants.push(firePlantStack(site))
+  for (const p of mireSites(sampler, () => sea, sites, { unfiltered })) if (!p.floating) plants.push(mirePlantStack(p))
   return { plants, grottoSizes: sites.map(site => site.plants.length) }
 }
 
@@ -100,7 +112,7 @@ interface Row {
 
 // The one-off cost of measuring the two Tropic kinds, apart from any world.
 const profileStart = process.cpuUsage()
-kindProfile('tropic:Cathedral Fig'); kindProfile('tropic:Sunscroll Tree Fern')
+tropicCanopyProfile('cathedral-fig'); tropicCanopyProfile('sunscroll')
 const profileMs = cpuMs(profileStart)
 
 const rows: Row[] = []
