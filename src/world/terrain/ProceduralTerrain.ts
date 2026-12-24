@@ -111,7 +111,7 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
 import { createCast, hasCast, type CastHandle } from '../creatures/cast'
-import { meetSpot } from '../creatures/meet'
+import { meetStartAt } from '../creatures/meet'
 import type { MeetStart } from '../Terrain'
 import { dayNow } from '../sky/dayCycle'
 import { hasGlacialBasin } from './worldTraits'
@@ -2079,25 +2079,22 @@ export class ProceduralTerrain implements Terrain {
 
   /**
    * A start beside one of this world's animals, for `?meet=` (creatures/meet.ts): open ground 20
-   * to 40 m from where it is at this room time, facing it. Undefined when none lives here, or
-   * when nowhere round it is fit to start on.
+   * to 40 m from where it is at this room time, facing it. An animal of the water is met on the
+   * water by a vehicle that `floats`; one that does not is offered dry ground, if any is that near.
+   * Undefined when none lives here, or when nowhere round it is fit to start on.
    */
-  meetStart(animal: string): MeetStart | undefined {
+  meetStart(animal: string, floats = false): MeetStart | undefined {
     const at = this.fauna?.whereabouts(animal, dayNow())
     if (!at) return undefined
     const up = new THREE.Vector3()
-    const spot = meetSpot(at, (x, z) => {
-      const y = this.heightAt(x, z)
-      if (!Number.isFinite(y) || this.liquidKindAt(x, z) === 'lava' || this.liquidHeightAt(x, z) > y + .15) return NaN
-      if (this.normalAt(x, z, up).y < .8) return NaN
-      // Level for a vehicle's length each way, so the start is not on a lip or against a wall.
-      for (let i = 0; i < 4; i++) {
-        const dx = i === 0 ? 3 : i === 1 ? -3 : 0, dz = i === 2 ? 3 : i === 3 ? -3 : 0
-        if (!(Math.abs(this.heightAt(x + dx, z + dz) - y) < 1.6)) return NaN
-      }
-      return this.faunaClear?.(x, z, 4) === false ? NaN : y
-    })
-    return spot && { position: new THREE.Vector3(spot.x, this.heightAt(spot.x, spot.z), spot.z), heading: spot.heading, animal: at }
+    const spot = meetStartAt(at, {
+      heightAt: (x, z) => this.heightAt(x, z),
+      liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
+      lavaAt: (x, z) => this.liquidKindAt(x, z) === 'lava',
+      upAt: (x, z) => this.normalAt(x, z, up).y,
+      clear: this.faunaClear,
+    }, floats)
+    return spot && { position: new THREE.Vector3(spot.x, spot.y, spot.z), heading: spot.heading, animal: at }
   }
 
   thermalVentSites() { return this.seabed.sites }
