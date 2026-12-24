@@ -105,7 +105,9 @@ export function accountsFrom(history) {
 export function worktreesFrom(rescue, now, limit = 2 * 3_600_000) {
   const good = time(rescue?.goodAt ?? rescue?.at)
   if (rescue?.version !== 1 || !good || now - good > limit) return null
-  return rescue.rows.map((r) => {
+  // A local branch at the commit a worktree is on is the same work, and the worktree says more about it.
+  const shown = new Set(rescue.rows.filter((r) => r.path).map((r) => r.head))
+  return rescue.rows.filter((r) => r.path || !shown.has(r.head)).map((r) => {
     const edited = time(r.newestEdit), pushed = !r.unpushed || Boolean(r.pushedTo), copied = !(r.files || r.untracked) || (r.copiedAt && (!edited || edited <= time(r.copiedAt)))
     return { path: r.path ?? `(no worktree) ${r.branch}`, branch: r.branch, head: r.head, unpushed: r.unpushed, newestCommit: time(r.lastCommitAt ?? r.newestEdit), files: r.files, untracked: r.untracked ?? 0, newestEdit: edited,
       push: r.push, heldBecause: r.heldBecause, pushCommand: r.pushCommand, skipped: Object.values(r.skipped ?? {}).filter(Array.isArray).flat(),
@@ -273,11 +275,18 @@ async function readRecord({ root, common, out, state, memory, noWalk }) {
   const unshipped = (record.branches ?? []).filter((b) => !b.beta && !b.next && b.issue && b.state !== 'ISSUE NOT FOUND')
   const titles = new Map((record.branches ?? []).map((b) => [b.issue, b.title]))
   const text = await part('the issue text', false, () => issueText(root, [...new Set(unshipped.map((b) => b.issue))]))
-  for (const b of unshipped) {
-    const found = text?.get(b.issue), name = b.branch.replace(/^origin\//, '')
-    if (!found) continue
-    b.named = found.text.includes(name) || found.text.includes(b.sha.slice(0, 7))
-    b.parked = parkedLines(found.comments).filter((l) => l.branch === name && b.sha.startsWith(l.tip)).sort((x, y) => y.at - x.at)[0] ?? null
+  // A branch whose name gives no issue may be parked on one: any number in the name says where to look. Asked
+  // one by one, because GitHub refuses the whole question when an issue does not exist.
+  const nameOf = (b) => b.branch.replace(/^origin\//, ''), nameless = (record.branches ?? []).filter((b) => !b.beta && !b.next && !b.issue)
+  if (text) await pool([...new Set(nameless.map((b) => Number(/\d{2,4}/.exec(nameOf(b))?.[0])))].filter((n) => n && !text.has(n)), async (n) => {
+    try { for (const [number, found] of await issueText(root, [n])) text.set(number, found) } catch { /* no such issue: the branch stays without one */ }
+  }, 3)
+  const lines = [...text ?? []].flatMap(([issue, found]) => parkedLines(found.comments).map((l) => ({ ...l, issue }))).sort((x, y) => y.at - x.at)
+  for (const b of [...unshipped, ...nameless]) {
+    const found = text?.get(b.issue)
+    if (found) b.named = found.text.includes(nameOf(b)) || found.text.includes(b.sha.slice(0, 7))
+    b.parked = lines.find((l) => l.branch === nameOf(b) && b.sha.startsWith(l.tip)) ?? null
+    if (b.parked && !b.issue) { b.issue = b.parked.issue; b.title = titles.get(b.issue) ?? b.title }
   }
 
   // A check that failed is named in `problems`, and the last one stands, with its age.

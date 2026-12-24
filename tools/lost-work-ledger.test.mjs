@@ -150,6 +150,9 @@ test('the local rescue file is believed only while it is fresh, and an edit afte
   const partly = only({ worktrees: worktreesFrom(file({}, { skipped: { secretLike: ['notes.key'], buildOutput: 3 } }), NOW).map((w) => ({ ...w, issue: 11 })) })
   assert.deepEqual([partly.level, partly.notes[0]], ['watch', 'Never copied, and nothing else will save them: notes.key.'])
   assert.equal(worktreesFrom(null, NOW), null)
+  // Bug: a branch made to keep a worktree's commit listed the same work twice. One without a worktree still counts.
+  const both = file({}, { head: 'a'.repeat(40) }), kept = (head) => ({ ...both.rows[0], path: null, branch: 'keep/11-thing', head })
+  assert.deepEqual(worktreesFrom({ ...both, rows: [both.rows[0], kept('a'.repeat(40)), kept('b'.repeat(40))] }, NOW).map((w) => w.path), [both.rows[0].path, '(no worktree) keep/11-thing'])
 })
 
 test('red: a finished Nexus job whose thread has not worked since', () => {
@@ -270,6 +273,9 @@ function fakeRecord(dir) {
   git('add', '-A'); git('commit', '-qm', 'record'); git('push', '-q', 'origin', 'main', 'main:release/beta-3537')
   for (const name of ['fix/11-no-label', 'fix/12-nobody', 'fix/13-accepted']) { git('checkout', '-q', '-b', name, 'main'); commit(name.replace('/', '-')); git('push', '-q', 'origin', name) }
   git('push', '-q', 'origin', 'fix/13-accepted:refs/accepted/fix/13-accepted')
+  // Its name gives no issue number, and a comment on #15 parks it.
+  git('checkout', '-q', '-b', 'tmp/15f-before', 'main'); const before = commit('before'); git('push', '-q', 'origin', 'tmp/15f-before')
+  const parks = JSON.stringify({ body: '', comments: { nodes: [{ body: `Parked: \`${before.slice(0, 9)}\` on \`tmp/15f-before\` (the look before, for frames)`, createdAt: old, authorAssociation: 'OWNER', author: { login: 'someone' } }] } })
   git('checkout', '-q', '-b', 'fix/14-this-disk', 'main'); commit('only-here')
   writeFileSync(join(repo, 'game'), 'edited'); utimesSync(join(repo, 'game'), new Date(old), new Date(old))
   const issue = (number, ...labels) => ({ number, state: 'OPEN', title: `Thing ${number}`, labels: ['graphics', ...labels].map((name) => ({ name })) })
@@ -277,7 +283,7 @@ function fakeRecord(dir) {
   const agents = [agent(11), agent(12), agent(13, { tasks: [{ id: 'h', text: 'Wait', status: 'blocked', wakeCondition: { kind: 'deadline', at: old } }] })]
   for (const a of agents) writeFileSync(join(host, 'agents/repo', `${a.id}.json`), JSON.stringify(a))
   const fake = (name, body) => writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> "$FAKE_LOG"\n${body}\n`, { mode: 0o755 })
-  fake('gh', `case "$1 $2" in "issue list") echo '${JSON.stringify([issue(11), issue(12, 'built-unshipped'), issue(13, 'ready-to-merge'), issue(14)])}' ;; "api graphql") echo '{"data":{"repository":{"i11":{"body":"","comments":{"nodes":[]}},"i12":{"body":"on fix/12-nobody","comments":{"nodes":[]}},"i13":null}}}' ;; esac`)
+  fake('gh', `case "$1 $2" in "issue list") echo '${JSON.stringify([issue(11), issue(12, 'built-unshipped'), issue(13, 'ready-to-merge'), issue(14)])}' ;; "api graphql") echo '{"data":{"repository":{"i11":{"body":"","comments":{"nodes":[]}},"i12":{"body":"on fix/12-nobody","comments":{"nodes":[]}},"i13":null,"i15":${parks}}}}' ;; esac`)
   fake('paseo', `case "$1" in ls) echo '${JSON.stringify(agents.map((a) => ({ id: a.id, status: 'closed' })))}' ;; inspect) echo '{"Status":"closed"}' ;; esac`)
   const ledger = (...flags) => runs(process.execPath, [fileURLToPath(new URL('./lost-work-ledger.mjs', import.meta.url)), '--out', out, '--host-state', host, ...flags], { cwd: repo, env, encoding: 'utf8' })
   const data = () => JSON.parse(readFileSync(join(out, 'ledger.json'), 'utf8'))
@@ -298,6 +304,9 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     assert.deepEqual(red, ['11 no-state', '12 nobody', '13 accepted-left', '13 hold-over', '14 one-disk'], plain.stdout + plain.stderr)
     assert.match(plain.stdout, /^New work is stopped: 5 rows red/)
     assert.deepEqual(data().rows.find((r) => r.issue === 11).notes, ['The issue never names this branch or its tip.'])
+    // Bug: a parking line was read, and its branch stayed red because its name had no issue number.
+    const parked = data().rows.find((r) => r.branch === 'tmp/15f-before')
+    assert.deepEqual([parked.level, parked.issue, parked.reasons[0].text], ['parked', 15, 'Parked on purpose. the look before, for frames'])
     assert.match(readFileSync(join(out, 'ledger.html'), 'utf8'), /Thing 12/)
     assert.equal(readFileSync(join(out, '.gitignore'), 'utf8'), '*\n')
     const writes = () => readFileSync(log, 'utf8').split('\n').filter((l) => /^(gh issue (?!list)|gh api (?!graphql)|paseo (?!ls|inspect))/.test(l))
