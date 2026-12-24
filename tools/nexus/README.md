@@ -22,6 +22,7 @@ AGENTS.md and ops/PROTOCOL.md section 4.
 | `add --by <thread id> ...` | Any of the above, with the thread that queued it on record (`echo $PASEO_AGENT_ID` on the Mac). `tools/nexus-collector.mjs` reads it, so the result finds its thread |
 | `add --base ...` | An older commit on purpose, the "before" of a comparison: never skipped as stale |
 | `add --here capture ...` | Keeps a capture on Nexus; otherwise the M5 may make it |
+| `add --away capture ...` | Only the M5 may make it, and it waits for that however long it takes. For WebKit, which crashes on Nexus, and for a page Nexus cannot reach |
 | `list` | Every job in the order it will start, its state and its last line |
 | `wait <id>` | Returns when that job is done, with its last lines |
 | `drop <id> [why]` | Withdraws a job that has not started. Its result says `NEXUS DROPPED` and why |
@@ -172,7 +173,8 @@ processors, so compare pictures only with others from the same machine.
 
 That is why the M5 takes one issue at a time. The issue's other captures wait for it while it keeps working on
 them, and an issue with a picture made on Nexus in the last half hour stays on Nexus. Say `add --here ...` to
-keep a capture on Nexus. The coordinator's list `away add <issue>` names the issues that go there first.
+keep a capture on Nexus, and `add --away ...` for one that Nexus must not make. One of those that comes back undone three
+times ends with `NEXUS UNDONE`. The coordinator's list `away add <issue>` names the issues that go there first.
 
 The M5 belongs to other work too:
 
@@ -196,6 +198,8 @@ The M5 belongs to other work too:
   started, one it saw below that before (by number and start time), and one whose parent or whose process group's member
   is the job's in the same listing. A remembered group number proves nothing, since the number may be an owner's
   program's by now. What a job hides in a session of its own between two looks stays.
+- The pictures go straight from the disk into the connection. The worker held them in its memory once, and 314 MB of them
+  took it over its memory limit on 24 December 2026: the worker and that result were lost.
 - If the pictures cannot be packed, the capture comes back and runs on Nexus, and what was made stays on the M5. The
   worker's log says where.
 - Whoever can add a job to this queue can run something on the owner's laptop. So only our own threads add to it.
@@ -283,12 +287,12 @@ home folder with stand-in scripts and touch nothing real. On Nexus, from a check
 
     bash tools/nexus/tests/turn.sh  "$PWD/tools/nexus/nexus-queue.py"   # ends TURN TEST PASS 9/9
     bash tools/nexus/tests/aside.sh "$PWD/tools/nexus/nexus-queue.py"   # ends ASIDE TEST PASS 9/9
-    bash tools/nexus/tests/direct.sh "$PWD/tools/nexus/nexus-queue.py"  # ends DIRECT TEST PASS 14/14
+    bash tools/nexus/tests/direct.sh "$PWD/tools/nexus/nexus-queue.py"  # ends DIRECT TEST PASS 15/15
     bash tools/nexus/tests/gate.sh "$PWD/tools/nexus/nexus-queue.py"    # ends GATE TEST PASS 18/18
     bash tools/nexus/tests/fast.sh "$PWD/tools/nexus/nexus-queue.py"    # ends FAST TEST PASS 10/10
     bash tools/nexus/tests/stale.sh "$PWD/tools/nexus/nexus-queue.py"   # ends STALE TEST PASS 18/18
     bash tools/nexus/tests/age.sh "$PWD/tools/nexus/nexus-queue.py"     # ends AGE TEST PASS 9/9
-    bash tools/nexus/tests/away.sh "$PWD/tools/nexus/nexus-queue.py"    # ends AWAY TEST PASS 28/28
+    bash tools/nexus/tests/away.sh "$PWD/tools/nexus/nexus-queue.py"    # ends AWAY TEST PASS 32/32
     bash tools/nexus/tests/short.sh "$PWD/tools/nexus/nexus-queue.py"   # ends SHORT TEST PASS 12/12
     bash tools/nexus/tests/fetch.sh "$PWD/tools/nexus/nexus-queue.py"   # ends FETCH TEST PASS 3/3
     bash tools/nexus/tests/strays.sh "$PWD/tools/nexus/nexus-queue.py"  # ends STRAYS TEST PASS

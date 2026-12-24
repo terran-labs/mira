@@ -8,14 +8,20 @@
 #   $NEXUS_OUT                ~/mira-out/<name>, where the capture writes what you want to keep
 # --server  default: the dev server without file watching, nexus-serve.mjs   ('none' for no server)
 # --with    copy an uncommitted script into the worktree's tools folder
-# --limit   the capture's own limit, default 900
+# --limit   the capture's own limit in seconds, default 900. The queue ends any capture after two hours in all
 set -u
 [ $# -ge 4 ] || { sed -n 2,14p "$0"; exit 2; }
 if [ -z "${NEXUS_INNER:-}" ]; then
   . "$HOME/mira-runner/nexus-lanes.sh"
   queue_only capture "$@"
+  # The limit around the whole job: 45 minutes, or what --limit asks for and 15 minutes to set up. Until 24 December
+  # 2026 it was 45 minutes whatever --limit said, and a production tier that had asked for two hours met it.
+  ASKED=0; before=""
+  for a in "$@"; do [ "$a" != -- ] || break; [ "$before" != --limit ] || ASKED="${a%.*}"; before="$a"; done
+  case "$ASKED" in ''|*[!0-9]*) ASKED=0 ;; esac
+  WHOLE=$((ASKED + 900)); [ "$WHOLE" -gt 2700 ] || WHOLE=2700
   exec env NEXUS_INNER=1 MIRA_HEAVY_ROOT="$HOME/mira-locks/${NEXUS_LANE:-browser}" MIRA_HEAVY_SLOTS="${NEXUS_SLOTS:-$BROWSER_SLOTS}" MIRA_HEAVY_LANE=heavy \
-    MIRA_HEAVY_TIMEOUT_S="${NEXUS_TIMEOUT_S:-2700}" python3 "$HOME/mira-runner/heavy.py" bash "$0" "$@"
+    MIRA_HEAVY_TIMEOUT_S="${NEXUS_TIMEOUT_S:-$WHOLE}" python3 "$HOME/mira-runner/heavy.py" bash "$0" "$@"
 fi
 . "$HOME/mira-runner/nexus-lib.sh"
 COMMIT="$1"; NAME="$2"; shift 2

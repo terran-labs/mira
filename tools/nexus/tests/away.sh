@@ -21,7 +21,7 @@ cat > "$M/mira-runner/nexus-capture.sh" <<'SH'
 C="$1" NAME="$2"; O="$HOME/mira-out/$NAME"; mkdir -p "$O"
 git -C "$HOME/mira" cat-file -e "$C^{commit}" && echo "has the commit"
 for a in "$@"; do case "$a" in *.mjs) cat "$a" > "$O/copy.txt" ;; esac; done
-echo $$ >> "$HOME/started"; env | cut -d= -f1 | sort | tr '\n' ' ' > "$HOME/saw.txt"; [ "${@: -1}" != 1.5 ] || { rm -rf "$O"; ln -s "$HOME/keep" "$O"; }; sleep "${@: -1}"; echo "a picture" > "$O/look.png"; [ "${@: -1}" != 1.2 ] || chmod 000 "$O/look.png"; echo "NEXUS CAPTURE DONE $C rc=0 wall=1s out=$O"
+echo $$ >> "$HOME/started"; env | cut -d= -f1 | sort | tr '\n' ' ' > "$HOME/saw.txt"; [ "${@: -1}" != 1.5 ] || { rm -rf "$O"; ln -s "$HOME/keep" "$O"; }; sleep "${@: -1}"; echo "a picture" > "$O/look.png"; [ "${@: -1}" != 1.3 ] || dd if=/dev/zero of="$O/big.bin" bs=1048576 count=250 2>/dev/null; [ "${@: -1}" != 1.2 ] || chmod 000 "$O/look.png"; echo "NEXUS CAPTURE DONE $C rc=0 wall=1s out=$O"
 SH
 for s in capture run suite; do printf '#!/bin/bash\nO="$HOME/mira-out/$2"; mkdir -p "$O"; echo "a picture from here" > "$O/look.png"; echo "made here"; sleep "$(cat "%s/takes")"; echo "NEXUS CAPTURE DONE $1 rc=0 wall=1s out=$O"\n' "$B" > "$N/mira-runner/nexus-$s.sh"; done; echo 1 > "$B/takes"
 git init -q "$N/mira"; G() { git -C "$N/mira" -c user.name=t -c user.email=t@t "$@"; }
@@ -73,6 +73,7 @@ full() { local n; n=$(grep -c "cores are busy" "$N/work.log"); echo 5 > "$B/core
 echo 5 > "$B/cores"; echo 20 > "$B/idle"
 HOME="$N" python3 -I "$NEW" work --hours 0.5 --memory 40 > "$N/work.log" 2>&1 & W=$!
 HOME="$M" GITHUB_TOKEN=secret NEXUS_TOKEN=secret python3 -I "$HERE/nexus-away.py" m5 --take captures --hours 1 > "$M/away.log" 2>&1 & AWAY=$!
+( while kill -0 "$AWAY"; do ps -o rss= -p "$AWAY"; sleep 0.2; done ) > "$M/rss.txt" 2>/dev/null &
 sleep 4; HOME="$M" python3 -I "$HERE/nexus-away.py" m5 --take captures > "$M/second.txt" 2>&1; echo "rc=$?" >> "$M/second.txt"; Q list > "$N/list-busy.txt"; touch "$M/mira-lent/timing"; echo 95 > "$B/idle"; sleep 3; ls "$N/mira-queue/running" > "$N/running-busy.txt"
 echo 'Battery Power' > "$B/power"; rm "$M/mira-lent/timing"; sleep 4; ls "$N/mira-queue/running" > "$N/running-battery.txt"; Q list > "$N/list-battery.txt"
 echo 41 > "$B/load"; echo 'AC Power' > "$B/power"; sleep 4; ls "$N/mira-queue/running" > "$N/running-load.txt"; Q list > "$N/list-load.txt"
@@ -90,7 +91,13 @@ echo '{"new": 1}' > "$N/mira/package-lock.json"; G commit -q -a -m c; C2=$(G rev
 Y=$(Q add capture "$C" 914-link -- 1.5 | tail -1); until_ 'grep -q "goes back, nothing sent" "$M/away.log"'
 # One whose pictures cannot be read: half a folder must not pass for a whole one.
 U=$(Q add capture "$C" 915-unread -- 1.2 | tail -1); until_ 'grep -q "could not be packed" "$M/away.log"'
-echo 90 > "$B/cores"; until_ '[ "$(has done "$P")$(has done "$Y")$(has done "$U")" = 111 ]'; full
+echo 90 > "$B/cores"; until_ '[ "$(has done "$P")$(has done "$Y")$(has done "$U")" = 111 ]'
+# Captures for the other Mac alone. It is busy and the cores here are free, and still this machine does not start one.
+echo 20 > "$B/idle"; sleep 2; X=$(Q add --away capture "$C" 917-only -- 1 | tail -1); H=$(Q add --here capture "$C" 917-here -- 1 | tail -1); until_ '[ "$(has done "$H")" = 1 ]'; sleep 2.5; has waiting "$X" > "$N/only.txt"; Q list > "$N/list-only.txt"
+HOME="$N" python3 -I "$NEW" add --away capture "$C" 917-fps -- 1 > /dev/null 2> "$N/only-said.txt"; echo "rc=$?" >> "$N/only-said.txt"; echo 85 > "$B/idle"; until_ '[ "$(has done "$X")" = 1 ]'
+# One it cannot make goes there three times and ends. And one with 250 MB of pictures, which never pass through a script's memory.
+Z=$(Q add --away --base capture "$C2" 918-never -- 1 | tail -1); until_ '[ "$(has done "$Z")" = 1 ]'; Q wait "$Z" > "$N/never.txt"
+V=$(Q add --away capture "$C" 916-big -- 1.3 | tail -1); until_ '[ "$(has done "$V")" = 1 ]'; full
 # Nexus cannot be reached when a job ends there: the result waits and arrives afterwards.
 K=$(Q add capture "$C" 908-cut -- 2 | tail -1); until_ 'grep -q "908-cut started" "$M/away.log"'; touch "$B/cut"; sleep 4; has done "$K" > "$N/cut.txt"; rm "$B/cut"; until_ '[ "$(has done "$K")" = 1 ]'
 # The other Mac sleeps through the end of a job, as a laptop with its lid closed does. Nexus takes the job back and is in
@@ -134,6 +141,10 @@ checks = {
     'and says where it was made': 'made on the M5 and not on Nexus' in read(n / 'told.txt') and f'out={n}/mira-out/900-one' in read(n / 'told.txt'),
     'nothing is left on the other Mac but the job it died in, the one with the link and the one that could not be packed': all(len([p for p in (m / f).iterdir() if re.fullmatch(r'\d{4}-\d{6}-\d+', p.name) and not p.name.startswith('1224-130000-')]) == 3 for f in ('mira-lent', 'mira-out')),
     'a result waits there while Nexus cannot be reached': read(n / 'cut.txt').strip() == '0' and done.get(cut, {}).get('host') == 'm5' and done[cut]['rc'] == 0,
+    'a capture for another Mac alone waits for it, though this machine is free and makes others': read(n / 'only.txt').strip() == '1' and 'host' not in name['917-here'] and name['917-only'].get('host') == 'm5' and name['917-only']['rc'] == 0 and 'only on another Mac  917-only' in read(n / 'list-only.txt'),
+    'and one that measures time cannot be added so': 'nothing was added' in read(n / 'only-said.txt') and 'rc=1' in read(n / 'only-said.txt') and '917-fps' not in name,
+    'nor does one that cannot be made there go round for ever': name['918-never']['rc'] == 'undone' and 'came back from the M5 3 times' in read(n / 'never.txt') and away.count('918-never') == 0 and away.count(name['918-never']['id'] + ' goes back') == 3,
+    '250 MB of pictures arrive whole and never pass through the memory of the worker': (n / 'mira-out/916-big/big.bin').stat().st_size == 250 << 20 and name['916-big'].get('host') == 'm5' and 0 < max(map(int, read(m / 'rss.txt').split())) < 100 << 10,
     'nothing is installed there: a commit with a new lockfile comes back': '913-packages' not in ''.join(re.findall(r'.* started, pid', away)) and 'host' not in done[packages] and done[packages]['rc'] == 0 and len(list((m / 'mira-nm').iterdir())) == 1,
     'one whose pictures cannot be packed comes back, and what it made there stays': 'host' not in done[unread] and done[unread]['rc'] == 0 and read(n / 'mira-out/915-unread/look.png') == 'a picture from here\n'
         and len([p for p in (m / 'mira-out').glob('*/look.png') if not os.access(p, os.R_OK)]) == 1,

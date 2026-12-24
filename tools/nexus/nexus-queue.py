@@ -13,7 +13,9 @@
         older commit is meant, the "before" of a comparison, so the job is never skipped as stale. An issue may
         have 8 jobs waiting, short runs not counted: put several captures into one job. `add --here ...` keeps a
         capture or a run on Nexus; otherwise another Mac may take it (nexus-away.py) and send the result back here.
-        A run can go only when it is typechecks and named tests, joined with && and nothing else
+        A run can go only when it is typechecks and named tests, joined with && and nothing else. `add --away` is
+        for a capture that only another Mac can make, such as a look at a page Nexus cannot reach: it waits for that
+        Mac however long that takes, and never starts here
   list                  every job in the order it will start, its state and its last line
   stale [tips file]     waiting jobs that probably need not run: on a commit that is no longer a branch's tip,
                         or the same command twice on one commit. It only lists; the worker skips a stale one when
@@ -83,6 +85,7 @@ GIB = {'suite': 3.5, 'capture': 4.6, 'film': 4.6, 'run': 1.5, 'fast': 1.5, 'rest
 # 5 cost runs): medians 5.7, 1.7, 0.4, 1.3, 2.9 and 8.9 minutes, rounded up. The table before it said 10, 2.5,
 # 1.5, 6, 4 and 12: for the line of 10:20 that day `list` would say 187 minutes with it and 130 with this one.
 MINUTES = {'suite': 6, 'capture': 2, 'film': 2, 'run': 1, 'rest': 3, 'cost': 9}
+AWAY_TRIES = 3  # a capture for another Mac alone that came back undone so often ends, and its result says so
 BESIDE_FILM = 2  # captures beside a film
 # The fast lane (#1066): short `run` jobs, typechecks and a few test files, start outside the core gate and beside
 # the line, so nobody waits 18 minutes behind captures for 26 seconds of work. In the 12 hours to 11:23 on
@@ -214,7 +217,7 @@ def kind_of(kind, args):
     return 'film' if kind == 'capture' and re.search(r'cinema|clip|recordVideo', args[-1], re.I) else kind
 
 
-def add(kind, args, by=None, base=False, here=False):
+def add(kind, args, by=None, base=False, here=False, away=False):
     commits = 2 if kind == 'cost' else 1
     if kind not in SCRIPT or len(args) < commits:
         sys.exit(__doc__)
@@ -239,7 +242,9 @@ def add(kind, args, by=None, base=False, here=False):
     while any((d / f'{jid}.json').exists() for d in (WAITING, RUNNING, DONE)):
         n += 1
         jid = re.sub(r'(~\d+)?$', f'~{n}', jid, count=1)
-    job = describe({'id': jid, 'kind': 'v2', 'type': kind, 'args': args, 'added': time.time(), 'by': by, **({'base': True} if base else {}), **({'here': True} if here else {})})
+    job = describe({'id': jid, 'kind': 'v2', 'type': kind, 'args': args, 'added': time.time(), 'by': by, **({'base': True} if base else {}), **({'here': True} if here else {}), **({'away': True} if away else {})})
+    if away and (here or not may_be_lent(job)):
+        sys.exit('--away is for one capture that another Mac can make, so nothing was added. It cannot go with --here, with something that measures time, or with a path that only this machine has')
     for old in jobs(WAITING):
         if old.get('type') != kind or not old.get('name', '') == job['name']:
             continue
@@ -286,6 +291,8 @@ def add(kind, args, by=None, base=False, here=False):
         args[2] = jid
     if kind == 'run' and not may_be_fast(job):
         print(f'this run asks for {asks(job):.0f} s, so it waits in the ordinary line. With --limit {FAST_ASKS_S} or less it could take the fast lane', file=sys.stderr)
+    if away:
+        print('this capture waits for another Mac and never starts here. ' + (' '.join(f"{h.upper()}: {note_of(h).get('say') or 'ready'}" for h in hosts() if time.time() - note_of(h).get('seen', 0) < 180) or 'None is taking jobs now'), file=sys.stderr)
     put(WAITING / f'{jid}.json', job)
     print(jid)
 
@@ -304,9 +311,9 @@ def show():
     for j in jobs(RUNNING):
         print(f"running  {j['id']}  {j.get('name', '')}  {(time.time() - j['started']) / 60:.0f} min{', fast lane' if j.get('fast') else ''}{', on the ' + j['host'].upper() if j.get('host') else ''}" if 'started' in j else f"running  {j['id']}")
     for i, j in enumerate(order, 1):
-        print(f"waiting  {j['id']}  {i}. {rank(j, accept)[1]}{', alone' if j['type'] == 'cost' else ''}{', aside since ' + time.strftime('%H:%M', time.localtime(j['aside_since'])) if j.get('aside_since') else ''}  {j.get('name', '') or j.get('branch') or ''}")
-    left = {k: sum(j['type'] == k for j in order) for k in MOST}
-    minutes = max([left[k] * MINUTES[k] / MOST[k] for k in ('suite', 'capture', 'film', 'run', 'rest')]) + left['cost'] * MINUTES['cost'] if order else 0
+        print(f"waiting  {j['id']}  {i}. {rank(j, accept)[1]}{', alone' if j['type'] == 'cost' else ''}{', only on another Mac' if j.get('away') else ''}{', aside since ' + time.strftime('%H:%M', time.localtime(j['aside_since'])) if j.get('aside_since') else ''}  {j.get('name', '') or j.get('branch') or ''}")
+    left, ours = ({k: sum(j['type'] == k for j in some) for k in MOST} for some in (order, [j for j in order if not j.get('away')]))
+    minutes = max([ours[k] * MINUTES[k] / MOST[k] for k in ('suite', 'capture', 'film', 'run', 'rest')]) + ours['cost'] * MINUTES['cost'] if order else 0
     print(f"{len(order)} waiting ({', '.join(f'{n} {k}' for k, n in left.items() if n)}), about {minutes:.0f} minutes if other people leave us the room")
     short = [j for j in order if may_be_fast(j)]
     print(f"fast lane: {sum(bool(j.get('fast')) for j in jobs(RUNNING))} of {FAST_SLOTS} running, {len(short)} waiting" + (f", the oldest for {(time.time() - min(j['added'] for j in short)) / 60:.0f} minutes" if short else '') + '. It does not wait for the cores, only for the load')
@@ -454,7 +461,7 @@ def lend(host, kind):
     can = [j for j in in_order()[0] if may_be_lent(j, kind)]
     wanted = {'#' + i for i in listed('away')}  # the coordinator's list of issues that go there first
     free = [j for j in can if lane(j) not in here | issues_away()]
-    for job in can if kind == 'run' else [j for j in can if lane(j) in wanted] + [j for j in can if lane(j) == its] + free:
+    for job in can if kind == 'run' else [j for j in can if lane(j) in wanted or j.get('away')] + [j for j in can if lane(j) == its] + free:
         jid, why = job['id'], outdated(job)
         try:
             os.rename(WAITING / f'{jid}.json', RUNNING / f'{jid}.json')
@@ -508,8 +515,8 @@ def returned(jid, rc, host=None, started=None):
     if (back / 'pictures').is_dir():
         out = HOME / 'mira-out' / job['args'][1]
         out.mkdir(parents=True, exist_ok=True)
-        tar = subprocess.run(['tar', '-C', str(back / 'pictures'), '-cf', '-', '.'], capture_output=True, check=True)
-        subprocess.run(['tar', '-C', str(out), '-xf', '-'], input=tar.stdout, check=True)
+        # From one to the other, never through this script's memory: a job can bring hundreds of megabytes.
+        subprocess.run(['bash', '-o', 'pipefail', '-c', 'tar -C "$1" -cf - . | tar -C "$2" -xf -', 'copy', str(back / 'pictures'), str(out)], check=True)
     there = re.search(r'(?m)^NEXUS CAPTURE .*out=(\S+)$', text)
     if there:  # the folder has another name there
         text = text.replace(there[1], str(HOME / 'mira-out' / job['args'][1]))
@@ -522,7 +529,10 @@ def come_back(job, why):
     jid = job['id']
     for part in BACK.glob(f'{jid}-*'):  # what arrived of a result that will not be used
         shutil.rmtree(part, ignore_errors=True)
-    put(WAITING / f'{jid}.json', {**{k: v for k, v in job.items() if k not in ('host', 'started')}, 'here': True})
+    tries = job.get('tries', 0) + 1
+    if job.get('away') and tries >= AWAY_TRIES:  # it can wait for nobody else, and it must not go round for ever
+        return finish(job, None, 'undone', f"NEXUS UNDONE {jid} came back from the {job['host'].upper()} {tries} times without a result, and only another Mac may make it. The log of the worker there says why")
+    put(WAITING / f'{jid}.json', {**{k: v for k, v in job.items() if k not in ('host', 'started')}, 'tries': tries, **({} if job.get('away') else {'here': True})})
     (RUNNING / f'{jid}.json').unlink(missing_ok=True)
     print(f"[queue {time.strftime('%H:%M:%S')}] {jid} {why} from the {job['host'].upper()} and waits here again", flush=True)
 
@@ -880,6 +890,7 @@ def work(hours, memory):
             kinds, fresh = [slot_kind(j) for j in now], [slot_kind(j) for j in now if time.time() - j.get('started', 0) < 25]
             started, held = 0, False
             order, accept = in_order()
+            order = [j for j in order if not j.get('away')]  # those wait for another Mac and are none of this worker's business
             by, why = holds(box)
             # Those that could start now. One that the gate holds as well would only take the box from a measurement.
             release = [j for j in order if rank(j, accept)[0][0] == 0 and (not why or may_pass_gate(j))]
@@ -999,7 +1010,7 @@ if what in ('wait', 'drop', 'first', 'next', 'release', 'returned', 'lend', 'bea
     sys.exit(f'{rest[0]!r} is not the id of a job or the name of a machine')
 if what == 'add' and rest:
     by, said = None, set()
-    while len(rest) > 2 and rest[0] in ('--by', '--base', '--here'):  # before the kind of job, so a job's own arguments are never read
+    while len(rest) > 2 and rest[0] in ('--by', '--base', '--here', '--away'):  # before the kind of job, so a job's own arguments are never read
         if rest[0] == '--by':
             by, rest = rest[1], rest[2:]
         else:
@@ -1007,7 +1018,7 @@ if what == 'add' and rest:
             rest = rest[1:]
     if not by:
         print('no --by <thread id>: nobody can be told when this job ends', file=sys.stderr)
-    add(rest[0], rest[1:], by=by, base='--base' in said, here='--here' in said)
+    add(rest[0], rest[1:], by=by, base='--base' in said, here='--here' in said, away='--away' in said)
 elif what == 'list':
     show()
 elif what == 'stale':

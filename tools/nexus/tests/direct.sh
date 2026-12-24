@@ -22,6 +22,12 @@ try heavy env MIRA_HEAVY_ROOT="$H/mira-locks/suite" python3 -I "$R/heavy.py" tru
 try status env MIRA_HEAVY_ROOT="$H/mira-locks/suite" python3 -I "$R/heavy.py" status
 try marked env NEXUS_QUEUE_JOB=test MIRA_HEAVY_ROOT="$H/mira-locks/suite" python3 -I "$R/heavy.py" true
 try elsewhere env MIRA_HEAVY_ROOT="$H/elsewhere" python3 -I "$R/heavy.py" true
+# How long the whole job may take, as the scripts tell heavy.py, which a stand-in python3 prints instead of running it.
+printf '#!/bin/bash\necho "whole=$MIRA_HEAVY_TIMEOUT_S"\n' > "$H/elsewhere/python3"; chmod +x "$H/elsewhere/python3"
+whole() { env NEXUS_QUEUE_JOB=test PATH="$H/elsewhere:$PATH" "$@" 2>&1 | grep -o 'whole=.*'; }
+{ whole bash "$R/nexus-capture.sh" "$A" shots -- 'node tools/x.mjs --limit 9000'; whole bash "$R/nexus-capture.sh" "$A" shots --limit 1800 -- 'node tools/x.mjs'
+  whole bash "$R/nexus-capture.sh" "$A" shots --server none --limit 7200 -- 'node tools/x.mjs'; whole bash "$R/nexus-run.sh" "$A" check --limit 3600 -- 'npm run test:tools'
+  whole env NEXUS_TIMEOUT_S=60 bash "$R/nexus-capture.sh" "$A" shots --limit 7200 -- 'node tools/x.mjs'; } > "$H/whole.txt"
 for n in suite run capture cost build heavy; do echo "== $n rc=$(cat "$H/$n.rc")"; grep -E 'refused|add' "$H/$n.out" | cut -c1-200; done
 
 # Part two: the queue, with stand-in scripts. A live job waits for a suite slot beside the queue; cost-1 is
@@ -52,6 +58,7 @@ for i, e in enumerate(events):
 done = {p.stem: json.loads(p.read_text()) for p in (h / 'mira-queue/done').glob('*.json')}
 ran = (h / 'mira-queue/results/run-a.log').read_text() if (h / 'mira-queue/results/run-a.log').exists() else ''
 checks = {
+    'a job may take as long as its --limit asks and 15 minutes more, and never less than 45 minutes': (h / 'whole.txt').read_text().split() == ['whole=2700', 'whole=2700', 'whole=8100', 'whole=4500', 'whole=60'],
     'a suite by hand is refused with its add line': rc('suite') == '2' and 'nexus-queue.py add suite ' in out('suite'),
     'a run by hand is refused with its add line': rc('run') == '2' and re.search(r"add run \w+ check -- npm\\ run\\ test:tools", out('run')) is not None,
     'a capture by hand is refused with its add line': rc('capture') == '2' and 'nexus-queue.py add capture ' in out('capture'),

@@ -56,10 +56,11 @@ def say(text):
     print(f"[away {time.strftime('%H:%M:%S')}] {text}", flush=True)
 
 
-def on_nexus(command, data=None, limit=60):
-    """Run one command line in our home folder on Nexus: (exit code, output)."""
+def on_nexus(command, source=subprocess.DEVNULL, limit=60):
+    """Run one command line in our home folder on Nexus: (exit code, output). `source` is an open file or pipe that it
+    reads. It goes there directly and never through this script's memory."""
     try:
-        r = subprocess.run([*SSH, NEXUS, command], input=data, capture_output=True, timeout=limit)
+        r = subprocess.run([*SSH, NEXUS, command], stdin=source, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=limit)
         return r.returncode, r.stdout.decode(errors='replace')
     except subprocess.TimeoutExpired:
         return 124, ''
@@ -289,6 +290,19 @@ class Job:
         with open(self.log, 'a') as out:
             out.write(f'[away] {after}\n')
 
+    def pack(self, pictures, there):
+        """Pack the pictures straight into the connection: (whether they arrived, what tar said when it could not read
+        them). On 24 December 2026 this script held them in memory first. A job with 314 MB of them took it over its
+        memory limit, and the worker and that result were lost."""
+        with open(places(self.mark)[0] / 'tar.txt', 'w+b') as said:
+            tar = subprocess.Popen(['tar', '-C', str(pictures), '-cf', '-', '.'], stdout=subprocess.PIPE, stderr=said)
+            code = on_nexus(f'mkdir -p {there}/pictures && tar -C {there}/pictures -xf -', tar.stdout, 600)[0]
+            tar.stdout.close()  # when the connection broke, tar ends on its next write
+            if tar.wait() in (0, -signal.SIGPIPE):
+                return code == 0 and tar.returncode == 0, ''
+            said.seek(0)
+            return False, said.read().decode(errors='replace').strip()[-200:] or f'tar ended with {tar.returncode}'
+
     def send(self):
         """Send the log and the pictures to a folder of their own on Nexus, then report the end. Only that report moves
         them into place there, and only while the job is still lent to this Mac. False while Nexus cannot be reached;
@@ -303,13 +317,14 @@ class Job:
                 say(f'{self.id} goes back, nothing sent: {e}')
                 return self.report('again')[0] in (0, NOT_YOURS)
             there = 'mira-queue/back/' + shlex.quote(f"{self.id}-{self.job['started']!r}")
-            tar = subprocess.run(['tar', '-C', str(pictures), '-cf', '-', '.'], capture_output=True)
-            if tar.returncode:  # half a folder must not pass for a whole one: Nexus makes this one itself, and what is here stays
+            arrived, fault = self.pack(pictures, there)
+            if fault:  # half a folder must not pass for a whole one: Nexus makes this one itself, and what is here stays
                 self.keep = True
-                say(f"{self.id} goes back, its pictures could not be packed and stay in {pictures}: {tar.stderr.decode(errors='replace').strip()[-200:]}")
+                say(f'{self.id} goes back, its pictures could not be packed and stay in {pictures}: {fault}')
                 return self.report('again')[0] in (0, NOT_YOURS)
-            if on_nexus(f'mkdir -p {there}/pictures && tar -C {there}/pictures -xf -', tar.stdout, 600)[0] or on_nexus(f'cat > {there}/log.txt', self.log.read_bytes(), 120)[0]:
-                return False
+            with open(self.log, 'rb') as log:
+                if not arrived or on_nexus(f'cat > {there}/log.txt', log, 120)[0]:
+                    return False
         code, text = self.report(self.word)
         if code not in (0, NOT_YOURS):
             if code != 255:  # Nexus answered, and could not take it
