@@ -119,6 +119,18 @@ export interface GroupSpec {
    * blocked. Slope means nothing afloat. Pose it with the water's surface as the ground.
    */
   swim?: number
+  /**
+   * Followers walk round companions who are standing, as the leader already does: those still
+   * waiting to set off from the stop it is leaving, and those already arrived where it is going.
+   * Without it a follower walks the leader's line whoever stands on it, which three deer get
+   * away with and a family of ten does not (#1012). Off by default: it changes a group's paths.
+   */
+  courteous?: boolean
+  /**
+   * Extra metres between any two members' standing spots, beyond their bodies and a hand's width.
+   * A large family needs it so that one of them can walk out between two others (#1012).
+   */
+  spread?: number
 }
 
 export interface CreatureWorld {
@@ -498,6 +510,9 @@ export function bodiesOverlap(ax: number, az: number, ahx: number, ahz: number, 
   return true
 }
 
+/** Clearance written over ground somebody is standing on while a companion's path is planned round them. */
+const OCCUPIED = -8
+
 /**
  * Whether member `m`, setting off `wait` seconds into leg `s`, would overlap an earlier member
  * at any moment of the leg, with a tenth to spare. Earlier members' starts are relative to the
@@ -719,7 +734,8 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
     const tz = lead.z[e] + lead.hx[e] * side - lead.hz[e] * back * .5
     const c = cellAt(g, tx, tz)
     const sx = c < 0 ? taken[0] % g.n : c % g.n, sz = Math.floor((c < 0 ? taken[0] : c) / g.n)
-    const span = Math.ceil((2 * widest + 2.5) / g.cell)
+    const apart = spec.spread ?? 0
+    const span = Math.ceil((2 * widest + 2.5 + 2 * apart) / g.cell)
     const last = taken[taken.length - 1]
     const behind = taken.length > 1 ? (cellX(g, last) - lead.x[e]) * lead.hx[e] + (cellZ(g, last) - lead.z[e]) * lead.hz[e] : .25
     let pick = -1, score = Infinity
@@ -736,7 +752,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
       let free = true
       for (let o = 0; o < taken.length; o++) {
         const d = Math.sqrt((cellX(g, k) - cellX(g, taken[o])) ** 2 + (cellZ(g, k) - cellZ(g, taken[o])) ** 2)
-        if (d < radii[m] + radii[o] + .3) free = false
+        if (d < radii[m] + radii[o] + .3 + apart) free = false
       }
       const value = (cellX(g, k) - tx) ** 2 + (cellZ(g, k) - tz) ** 2
       if (free && value < score) { score = value; pick = k }
@@ -801,6 +817,31 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
                 if ((cellX(g, k) - x) ** 2 + (cellZ(g, k) - z) ** 2 < (radii[0] + .3) ** 2) continue
                 held.push(k, g.clearance[k])
                 g.clearance[k] = 0
+              }
+            }
+          }
+          if (m && spec.courteous) {
+            const gx = cellX(g, goal), gz = cellZ(g, goal)
+            const standing: number[] = []
+            // Everyone behind it in the order is still at this stop; everyone ahead is at the next by the time it arrives.
+            for (let f = m + 1; f < members.length; f++) if (places[s][f] !== undefined) standing.push(places[s][f], f)
+            for (let f = 0; f < m; f++) if (places[to][f] !== undefined) standing.push(places[to][f], f)
+            for (let i = 0; i < standing.length; i += 2) {
+              const c = standing[i], f = standing[i + 1], cx = c % g.n, cz = (c - cx) / g.n
+              // Half a cell further than the bodies reach, since a point is judged by the cell it falls in.
+              const reach = radii[f] + .85 * radii[m] + .5 * g.cell, span = Math.ceil(reach / g.cell)
+              for (let dz = -span; dz <= span; dz++) for (let dx = -span; dx <= span; dx++) {
+                const ix = cx + dx, iz = cz + dz
+                if (ix < 0 || iz < 0 || ix >= g.n || iz >= g.n || (dx * dx + dz * dz) * g.cell * g.cell > reach * reach) continue
+                const k = iz * g.n + ix
+                // Never the ground it stands on, or the spot it is walking to.
+                if ((cellX(g, k) - x) ** 2 + (cellZ(g, k) - z) ** 2 < (radii[m] + .3) ** 2) continue
+                if ((cellX(g, k) - gx) ** 2 + (cellZ(g, k) - gz) ** 2 < (radii[m] + .3) ** 2) continue
+                if (g.clearance[k] <= 0) continue
+                held.push(k, g.clearance[k])
+                // Below zero, not zero: a smoothed line is allowed a cell's width of blocked ground
+                // (`pursue`), which for a small animal on a coarse grid is all of it.
+                g.clearance[k] = OCCUPIED
               }
             }
           }
