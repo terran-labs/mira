@@ -185,7 +185,7 @@ function mount(animal: Animal, phone: boolean): Live {
 const place = new THREE.Vector3(), turn = new THREE.Quaternion(), facing = new THREE.Vector3(), corner = new THREE.Vector3()
 
 /** The disc of ground under an animal's feet, half a metre to a line of its grid. */
-class Patch {
+export class Patch {
   readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardNodeMaterial>
   private static readonly RINGS = 26
   private static readonly SPOKES = 72

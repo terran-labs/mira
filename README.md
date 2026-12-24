@@ -203,7 +203,7 @@ Append options to the destination, for example `/?forge=hover-sub-morph&scheme=m
 | Section or study | Optional parameters |
 | --- | --- |
 | Vegetation, NPCs, Structures, Effects | `item`, `biome`, `lineup` (0 or 1). |
-| One animal in NPCs | `item`, `pose`, `detail` (`near`, `middle` or `far`), `shapes` (`desktop` or `phone`), `light` (`day` or `night`). |
+| Rey or one animal in NPCs | `item`, `pose`, `detail` (`near`, `middle` or `far`), `light` (`day` or `night`), and for an animal `shapes` (`desktop` or `phone`). |
 | Planets | `planet`, `volcano`, `camera`, `display`, `seed` (1 to 999998), `hour` (0 to 23.75), `roads` and `flows` (0 or 1). Terrain controls are `height`, `angle`, `sharpness`, `erosion`, `vents` and `depth`. |
 | Vehicles | `vehicle`, `group`, `design`. |
 | Jet headlights | `scheme`, `pair`, `angle`. |
