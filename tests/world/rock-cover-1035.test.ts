@@ -51,7 +51,8 @@ function whereRockMeetsSoil(data: TerrainData, rock: RockField, sea: number): { 
 
 const SIERRA = Object.entries(ALPINE_SIERRA_SETTINGS)
 const worlds: { name: string; id: string; settings: [string, number][] }[] = [
-  ...PLANETS.map(({ id }) => ({ name: id, id, settings: [] as [string, number][] })),
+  // Every world that grows something; ice, the moon and Mars are bare.
+  ...PLANETS.filter(({ values }) => FLORA[values['terrain.look'] as number].layers(100).length).map(({ id }) => ({ name: id, id, settings: [] as [string, number][] })),
   ...[1, 3].map(relief => ({
     name: `alpine, saved relief ${relief}`, id: 'alpine',
     settings: [['terrain.alpineAscent', 1], ['terrain.alpineRelief', relief]] as [string, number][],
@@ -69,7 +70,6 @@ it.each(worlds)('grass and flowers never grow out of ground drawn as rock: $name
   // The Sierra's height bands and lakes need its own grid; elsewhere a coarser world has the same rock rule.
   const sierra = settings.length > 2
   const terrain = currentTerrainSettings()
-  if (!FLORA[terrain.look].layers(100).length) return // Bare worlds grow nothing.
   const data = sharedTerrain(seed, terrain, sierra ? undefined : { resolution: 257 })
   const rock = terrainRockField(data, {
     pbr: pbrRocksActive(), blend: terrainBlendWidth.value, cavityOn: terrainCavityAO.value > 0.5,
