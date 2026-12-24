@@ -32,6 +32,15 @@ it('a world full of any one piece is one a phone can hold', () => {
   expect(Object.entries(heaviest).filter(([, mb]) => !(mb < FULL_WORLD_MB))).toEqual([])
 }, 30_000)
 
+it('counts a bridge by its length, wherever it stands', () => {
+  for (const pieces of [1, 2, 3, 4]) for (let i = 0; i < 4000; i++) {
+    // -561.58 and its like: places where the ends are a hair more than 50 m apart in floating point.
+    const x = -1000 + i * 0.51, long = { id: 1, k: 'span', y: 0, r: 0, s: 1, g: 1 as const, z: 0, z2: 0, y2: 0 }
+    expect(pieceWeight({ ...long, x, x2: x + pieces * BUILD_SPAN_PER_PIECE }), `${x}`).toBe(pieces)
+    expect(pieceWeight({ ...long, x, x2: x + pieces * BUILD_SPAN_PER_PIECE + 0.02 }), `${x}`).toBe(pieces + 1)
+  }
+})
+
 it('counts gardens and long bridges the same in a save, in a whole send and in the room', () => {
   const heavy = Array.from({ length: MAX_BUILD_PIECES }, (_, i) => i % 2
     ? { id: i + 1, k: 'garden', x: i * 30, y: 0, z: 0, r: 0, s: 1, g: 1 as const }

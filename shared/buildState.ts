@@ -90,8 +90,9 @@ export function pieceWeight(p: Pick<WirePiece, 'k'> & Partial<WirePiece>): numbe
   if (form === 'base') return BUILD_BASE_WEIGHT
   if (form !== 'span') return BUILD_HEAVY[p.k] ?? 1
   if (p.x === undefined || p.z === undefined || p.x2 === undefined || p.z2 === undefined) return 1
-  // Between the ends as they are sent, to the centimetre, so a page and the room count it the same.
-  return Math.max(1, Math.ceil(Math.hypot(round(p.x2, 2) - round(p.x, 2), round(p.z2, 2) - round(p.z, 2)) / BUILD_SPAN_PER_PIECE))
+  // Between the ends as they are sent, and to the centimetre again: 50 m is 50.00000000000001 at some
+  // places, and a bridge must count the same wherever it stands, on a page and in the room.
+  return Math.max(1, Math.ceil(round(Math.hypot(round(p.x2, 2) - round(p.x, 2), round(p.z2, 2) - round(p.z, 2)), 2) / BUILD_SPAN_PER_PIECE))
 }
 
 /** Pieces from untrusted JSON: unknown kinds, repeated ids and broken numbers are dropped. */
