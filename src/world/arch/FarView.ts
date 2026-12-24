@@ -9,8 +9,9 @@
  * Three ways to make the picture, by the `arch.farView` setting:
  *  - painted: the far scene is drawn once, as a wide and a long still picture from a driver's
  *    place before the far arch, and read along each sight line through the opening: the ground
- *    where that line meets it, all else by direction. Redrawn only when the destination or the
- *    side changes.
+ *    where that line meets it, all else by direction. Repainted, both stills in one frame, when
+ *    the destination or the side changes and each time the far sun has moved two degrees
+ *    (WorldArch `followSun`).
  *  - low rate: a 256 px picture drawn about ten times a second by a camera at the driver's own
  *    place carried through the arch, with the opening as its window, so near ground slides against
  *    far ground as it would through a real door.
@@ -1141,7 +1142,7 @@ export class FarView {
   }
 
   /**
-   * Paint the far scene once per destination and side, as two stills from a driver's place before
+   * Paint the far scene for this destination, side and sun, as two stills from a driver's place before
    * the far sill: each drawn through a many-sample picture that lives only for this call, then
    * copied into the still.
    */
