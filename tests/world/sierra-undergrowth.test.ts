@@ -156,6 +156,7 @@ describe('ferns by the Alpine lake (#1007)', () => {
       cover.update()
       interface BatchView { drawn: number; originArr: Float32Array; mesh: THREE.Mesh }
       const layers = (cover as unknown as { layers: { name: string; allBatches: BatchView[]; refreshDrawn(x: number, z: number): void }[] }).layers
+      expect(layers.map((l) => l.name)).toEqual(expect.arrayContaining(['under', 'edge']))
       for (const layer of layers) {
         layer.refreshDrawn(camera.position.x, camera.position.z)
         const drawn = layer.allBatches.map((b) => b.drawn)
