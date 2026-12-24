@@ -21,7 +21,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { presetCell, resolvedQualityProfile, type QualityLevel } from '../../core/quality'
-import { ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, type ArchSite, type FarViewTier } from './contract'
+import { ARCH_OPENING_HEIGHT, ARCH_RING_CENTRE_Y, ARCH_RING_RADIUS, ARCH_SILL_HALF_WIDTH, type ArchSite, type FarViewTier } from './contract'
 import { archFarPaint, archFarView, farViewPaintBytes, farViewTier } from './farViewParams'
 import { ARCH_SHEET_ORDER, ARCH_SHEET_WIPE_ORDER, FarView } from './FarView'
 import { buildFarMesh, farMeshIndices } from './farMesh'
@@ -101,19 +101,19 @@ scene.add(sun, new THREE.HemisphereLight(new THREE.Color(sky.light.fillSky[0], s
     scene.add(sea)
   }
 }
-// A stand-in frame: three dark slabs round the opening's box. The real monolith is another part.
+// A stand-in frame: a dark ring round the opening, its foot in the ground. The real stone is another part.
 const frame = new THREE.Group()
 {
   const stone = new THREE.MeshStandardMaterial({ color: 0x15171c, roughness: 0.55, metalness: 0.2 })
-  const W = ARCH_OPENING_WIDTH, H = ARCH_OPENING_HEIGHT, T = 2.4, D = 3
-  const left = new THREE.Mesh(new THREE.BoxGeometry(T, H + T + 4, D), stone), right = left.clone(), top = new THREE.Mesh(new THREE.BoxGeometry(W + T * 2, T, D), stone)
-  left.position.set(-W / 2 - T / 2, T / 2 - 2, 0); right.position.set(W / 2 + T / 2, T / 2 - 2, 0); top.position.set(0, H / 2 + T / 2, 0)
-  // The opening's arched top: a slab with the arch cut out of it, in front of the view.
+  const T = 3.5, D = 3, foot = -ARCH_OPENING_HEIGHT / 2, below = Math.atan2(foot - ARCH_RING_CENTRE_Y, ARCH_SILL_HALF_WIDTH)
+  // From the sill's right end over the crown to its left, and back round the outside under the ground.
   const shape = new THREE.Shape()
-  shape.moveTo(-W / 2, H / 2 - W / 2); shape.absarc(0, H / 2 - W / 2, W / 2, Math.PI, 0, true); shape.lineTo(W / 2, H / 2); shape.lineTo(-W / 2, H / 2); shape.closePath()
-  const spandrel = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: D, bevelEnabled: false }), stone)
-  spandrel.position.z = -D / 2
-  frame.add(left, right, top, spandrel)
+  shape.absarc(0, ARCH_RING_CENTRE_Y, ARCH_RING_RADIUS, below, Math.PI - below, false)
+  shape.absarc(0, ARCH_RING_CENTRE_Y, ARCH_RING_RADIUS + T, Math.PI - below, below, true)
+  shape.closePath()
+  const ring = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: D, bevelEnabled: false, curveSegments: 96 }), stone)
+  ring.position.z = -D / 2
+  frame.add(ring)
 }
 const p = nearSite.pose.p, n = nearSite.pose.n
 const right = new THREE.Vector3(0, 1, 0).cross(new THREE.Vector3(n[0], n[1], n[2])).normalize()
