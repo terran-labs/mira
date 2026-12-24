@@ -57,9 +57,13 @@ export class ChatChannel {
   private readonly heard = new Set<ChatListener>()
   private readonly changed = new Set<() => void>()
   private seq = 0
-  /** Lines sent and not yet answered by the room, oldest first: it answers in the order they went. */
-  private awaiting: string[] = []
+  /**
+   * Lines sent and not yet answered by the room, oldest first: it answers in the order they went.
+   * `settled`: nothing more is owed to the player. It went back already, or a copy of it arrived.
+   */
+  private awaiting: { text: string; settled: boolean }[] = []
   private readonly returned = new Set<(text: string) => void>()
+  private readonly delivered = new Set<(text: string) => void>()
   /** The room has answered a chat line, so it has chat whatever else goes wrong. */
   private roomHasChat = false
   private echoTimer: ReturnType<typeof setTimeout> | undefined
@@ -110,15 +114,16 @@ export class ChatChannel {
     if (!text || !this.canSend().ok) return false
     if (this.now() < this.refusedUntil) { this.note('Slow down a little: one line every couple of seconds.'); return false }
     this.host.send({ type: 'chat', text })
-    this.awaiting.push(text)
+    this.awaiting.push({ text, settled: false })
     clearTimeout(this.echoTimer)
     this.echoTimer = setTimeout(() => {
       this.echoTimer = undefined
-      if (this.disposed || !this.awaiting.length) return
+      if (this.disposed || this.awaiting.every((l) => l.settled)) return
       // A room with chat is only slow, or the connection is dying: keep the line for connectionLost.
       if (this.roomHasChat) { this.note('That line has not reached the room yet. The connection may be slow.'); return }
-      this.note('That line did not reach the room. It may be running an older version without chat.')
-      this.awaiting = []
+      // It may still answer: the line goes back to the box, and stays here so a late answer finds it.
+      this.note('The room has not answered that line. It may be slow, or running an older version without chat.')
+      this.giveBack(this.awaiting)
     }, ECHO_MS)
     return true
   }
@@ -138,7 +143,7 @@ export class ChatChannel {
         const waitSec = typeof msg.wait === 'number' && Number.isFinite(msg.wait) ? Math.max(0, Math.min(60, msg.wait)) : 2
         this.refusedUntil = this.now() + waitSec * 1000
         this.note('Slow down a little: one line every couple of seconds.')
-        this.giveBack(this.awaiting.shift())
+        this.giveBack(this.awaiting.splice(0, 1))
         return true
       } else if (msg.reason === 'muted') {
         this.note('You are muted in this room.')
@@ -150,7 +155,7 @@ export class ChatChannel {
     const text = typeof msg.text === 'string' ? cleanChatText(msg.text) : null
     if (!text || typeof msg.from !== 'number' || !Number.isFinite(msg.from)) return true
     const mine = msg.from === this.host.selfId()
-    if (mine) this.awaiting.shift()
+    if (mine) this.answered(text)
     const bot = isBotId(msg.from), role = bot ? undefined : this.host.roleOf?.(msg.from)
     this.add({ from: msg.from, name: this.host.nameOf(msg.from), color: this.host.colorOf(msg.from), bot, ...(role ? { role } : {}), text, mine })
     return true
@@ -178,15 +183,32 @@ export class ChatChannel {
 
   /** A line of this player's that the room did not take (#989): the panel puts it back in the box. */
   onReturned(listener: (text: string) => void): () => void { this.returned.add(listener); return () => this.returned.delete(listener) }
-  private giveBack(text: string | undefined): void {
-    if (text) for (const l of this.returned) l(text)
+  /** The room has a line of this player's: the panel takes it out of the box if it had gone back there. */
+  onDelivered(listener: (text: string) => void): () => void { this.delivered.add(listener); return () => this.delivered.delete(listener) }
+
+  private giveBack(lines: { text: string; settled: boolean }[]): void {
+    for (const line of lines) {
+      if (line.settled) continue
+      line.settled = true
+      for (const l of this.returned) l(line.text)
+    }
+  }
+
+  /** The room relayed `text` for this player: settle the line it answers. */
+  private answered(text: string): void {
+    // By its words, because the room can drop a line without an answer; by order when its word
+    // filter changed them.
+    const [line] = this.awaiting.splice(Math.max(0, this.awaiting.findIndex((l) => l.text === text)), 1)
+    // Given back and sent again by the player before this answer came: that copy is not owed either.
+    if (line?.settled) for (const l of this.awaiting) if (l.text === line.text) l.settled = true
+    for (const l of this.delivered) l(line?.text ?? text)
   }
 
   /** The connection dropped: say so for any line still unanswered, and give it back. */
   connectionLost(): void {
-    const lost = this.awaiting.join(' ')
+    const lost = this.awaiting.filter((l) => !l.settled)
     this.clearPendingEcho()
-    if (!lost || this.disposed) return
+    if (!lost.length || this.disposed) return
     this.note('The connection dropped before the room had your last line.')
     this.giveBack(lost)
   }
@@ -202,7 +224,7 @@ export class ChatChannel {
   dispose(): void {
     this.disposed = true
     this.clearPendingEcho()
-    this.shown.clear(); this.heard.clear(); this.returned.clear(); this.changed.clear()
+    this.shown.clear(); this.heard.clear(); this.returned.clear(); this.delivered.clear(); this.changed.clear()
   }
 
   private add(fields: Omit<ChatLine, 'seq' | 'at' | 'wall'>): void {

@@ -128,6 +128,8 @@ export class ChatCard {
   private shiftReturn = false
   private readonly form: HTMLFormElement
   private readonly status: HTMLElement
+  /** Lines the room did not take, back in the box and not touched since (#989). */
+  private handedBack: string[] = []
   private activeTab: ChatTab = 'messages'
   private hasVoice = false
   private voiceSummary: (() => string) | null = null
@@ -228,7 +230,7 @@ export class ChatCard {
       this.shiftReturn = false
       this.followKeyboard(false)
     }, { signal })
-    this.field.addEventListener('input', () => { this.resizeComposer(); this.syncSend() }, { signal })
+    this.field.addEventListener('input', () => { this.handedBack = []; this.resizeComposer(); this.syncSend() }, { signal })
     this.field.addEventListener('compositionstart', () => { this.composing = true }, { signal })
     this.field.addEventListener('compositionend', () => { this.composing = false; this.resizeComposer(); this.syncSend() }, { signal })
     this.field.addEventListener('keydown', (e) => {
@@ -296,8 +298,16 @@ export class ChatCard {
     this.unsubscribe.push(channel.onChange(() => this.redraw()))
     // A line the room did not take comes back to be sent again, unless something new is being typed.
     this.unsubscribe.push(channel.onReturned((text) => {
-      if (this.field.value.trim()) return
-      this.field.value = text; this.resizeComposer(); this.syncSend()
+      if (this.field.value.trim() && !this.handedBack.length) return
+      this.handedBack.push(text)
+      this.showHandedBack()
+    }))
+    // The room had it after all: it leaves the box, so it is not sent twice. Edited text is left alone.
+    this.unsubscribe.push(channel.onDelivered((text) => {
+      const at = this.handedBack.indexOf(text)
+      if (at < 0) return
+      this.handedBack.splice(at, 1)
+      this.showHandedBack()
     }))
     // "Show new chat over the game" (shared/chat.ts) is switched in the Me card's Interface
     // group. Off, lines go only into the log and the unread count.
@@ -609,11 +619,16 @@ export class ChatCard {
     this.openAndFocus()
   }
 
+  private showHandedBack(): void {
+    this.field.value = this.handedBack.join(' ')
+    this.resizeComposer(); this.syncSend()
+  }
+
   private submit(): void {
     const text = this.field.value
     // Enter on an empty field is the way back to driving, as Escape is.
     if (!text.trim()) { this.leave(); return }
-    if (this.options.channel.send(text)) { this.field.value = ''; this.resizeComposer() }
+    if (this.options.channel.send(text)) { this.field.value = ''; this.handedBack = []; this.resizeComposer() }
     this.syncStatus()
   }
 

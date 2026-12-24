@@ -605,6 +605,44 @@ describe('ChatCard Messages / Voice tabs', () => {
     chat.dispose()
   })
 
+  // Issue #989. Bug caught: the room answers after the line went back to the box, and the box still holds
+  // a line everyone has read, one press of Enter from being said twice.
+  describe('a line that went back to the box and was delivered after all (#989)', () => {
+    function unanswered(...lines: string[]) {
+      const s = setup()
+      s.setCardOpen(true)
+      const field = s.card.querySelector('.chat-field')!, send = s.card.querySelector('.chat-send')!
+      const type = (text: string) => { field.value = text; field.dispatchEvent({ type: 'input' }) }
+      for (const line of lines) { type(line); s.card.querySelector('.chat-form')!.requestSubmit() }
+      expect(field.value).toBe('')
+      vi.advanceTimersByTime(10_000)
+      expect(field.value).toBe(lines.join(' ')); expect(send.disabled).toBe(false)
+      return { ...s, field, send, type, answer: (text: string) => s.receive(text, 1) }
+    }
+
+    it('leaves the box when the late answer comes', () => {
+      const { chat, field, send, sent, answer } = unanswered('hello')
+      answer('hello')
+      expect(field.value).toBe(''); expect(send.disabled).toBe(true); expect(sent).toEqual(['hello'])
+      chat.dispose()
+    })
+
+    it('leaves only the line that arrived out of the box when two went back', () => {
+      const { chat, field, answer } = unanswered('one', 'two')
+      answer('one')
+      expect(field.value).toBe('two')
+      chat.dispose()
+    })
+
+    it('leaves alone what the player has typed or edited since', () => {
+      const { chat, field, type, answer } = unanswered('hello')
+      type('hello again')
+      answer('hello')
+      expect(field.value).toBe('hello again')
+      chat.dispose()
+    })
+  })
+
   it('keeps the Send button disabled until non-whitespace text is entered and resets after sending (#171)', () => {
     const { chat, card, setCardOpen, sent, setConnected } = setup()
     const field = card.querySelector('.chat-field')!
