@@ -8,7 +8,7 @@
 import type { RecipeId } from '../../../shared/recipes'
 import {
   type Colours, type Frame, type GroundFn, type MonumentCollider, type Paint, type Profile, type RGB, type V3,
-  BAR_CHAMFERS, SQUARE, ShapeBuilder, anchorY, bar, clamp, cross, level, mixc, monumentColours, oculusFrame, rgb, sub,
+  BAR_CHAMFERS, ShapeBuilder, add, anchorY, bar, clamp, cross, level, mixc, monumentColours, mul, oculusFrame, rgb, sub,
 } from '../terrain/monumentShapes'
 import {
   ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_RAMP_MAX_LENGTH, ARCH_RAMP_SLOPE,
@@ -148,45 +148,26 @@ class Kit {
 }
 
 interface PrismOptions {
-  /** Chamfer and inlay strip width, metres. */
-  c?: number
-  g?: number
-  /** Which `a` face carries the seam of light: +1, -1 or none. */
-  glow?: -1 | 0 | 1
-  /** The first sweep segment that carries it. */
-  glowFrom?: number
+  c: number
   paint: Paint
-  /** Paint for a face: 0 the -b face, 1 +a, 2 +b, 3 -a. */
-  face?: (face: 0 | 1 | 2 | 3) => Paint | undefined
   cap?: Paint
-  capStart?: boolean
   capEnd?: boolean
-  /** Square edges at every detail level: for masses whose edges nobody sees. */
-  plain?: boolean
 }
 
-const BAR_FACE = [0, -1, 1, 1, 1, -1, 2, -1, 3, 3, 3, -1] as const
-const PLAIN_FACE = [0, 1, 2, 3] as const
-
-/** A chamfered bar, `ha` by `hb` half sizes, carried along `frames`. The far level drops the chamfers. */
+/** The cradles and causeway lose their corner bevels at long range. */
 function prism(k: Kit, frames: readonly Frame[], ha: number, hb: number, o: PrismOptions): void {
-  const plain = o.plain === true || k.detail === 2
-  const profile: Profile = plain ? [[-ha, -hb], [ha, -hb], [ha, hb], [-ha, hb]] : bar(ha, hb, o.c ?? 0.08, o.g ?? 0.06)
-  const faces: readonly number[] = plain ? PLAIN_FACE : BAR_FACE
-  // A sharp edge: the face's own colour, a little brighter in its sheen so it draws as a crisp line.
-  const chamfer: Paint = { c: o.paint.c, gloss: Math.max(0.6, (o.paint.gloss ?? 0) + 0.2), course: SURF_ARRIS }
-  const seam: Paint = { c: k.C.inlay, glow: 1, gloss: 0.3 }
-  const glow = o.glow ?? 0, glowFrom = o.glowFrom ?? 0
-  k.b.sweep(frames, profile, (edge, _t, seg) => {
-    if (edge < 0) return o.cap ?? o.paint
-    const face = faces[edge] ?? 0
-    if (face < 0) return chamfer
-    if (!plain && glow !== 0 && seg >= glowFrom && edge === (glow > 0 ? 3 : 9)) return seam
-    return o.face?.(face as 0 | 1 | 2 | 3) ?? o.paint
-  }, { capStart: o.capStart === true, capEnd: o.capEnd === true })
+  const { c, paint } = o
+  const profile: Profile = k.detail === 2 ? [[-ha, -hb], [ha, -hb], [ha, hb], [-ha, hb]] : [
+    [-ha + c, -hb], [ha - c, -hb], [ha, -hb + c], [ha, hb - c],
+    [ha - c, hb], [-ha + c, hb], [-ha, hb - c], [-ha, -hb + c],
+  ]
+  const bevel: Paint = { c: paint.c, gloss: 0.6, course: SURF_ARRIS }
+  k.b.sweep(frames, profile, edge => {
+    if (edge < 0) return o.cap ?? paint
+    return k.detail !== 2 && edge % 2 === 1 ? bevel : paint
+  }, { capEnd: o.capEnd === true })
   k.seal()
 }
-
 
 /** A frame for a deck or ramp running along z: a is x, b is up. */
 const along = (y: number, z: number): Frame => ({ o: [0, y, z], u: [1, 0, 0], v: [0, 1, 0] })
@@ -401,7 +382,7 @@ function footing(k: Kit, world: ArchWorld, halfWidth: number, back: number): num
     }
     const half = 4.5, thick = 1.1
     prism(k, [along(-thick / 2, FORECOURT), along(-thick / 2, shore)], half, thick / 2, {
-      c: 0.08, paint: { c: k.C.body, gloss: 0.3, course: 1 }, face: face => (face === 2 ? deck : undefined), capEnd: true,
+      c: 0.08, paint: deck, capEnd: true,
     })
     k.box([0, -thick / 2, (FORECOURT + shore) / 2], [half, thick / 2, (shore - FORECOURT) / 2])
     // Blade piers under the deck, each sunk well below the bed.
@@ -463,53 +444,118 @@ function cradles(k: Kit, world: ArchWorld, recipes: readonly RecipeId[], half: n
   return top
 }
 
-/** A closed Oculus sweep. The twist lives in the moving frame, so the two
- * inlays turn from the front to the inside and disappear behind the crown. */
-function ring(k: Kit, world: ArchWorld, recipes: readonly RecipeId[]): Built {
-  const half = 1.45, turns = 1, chamfer = 0.32, hair = 0.08, polish = 0.36
-  const count = [132, 60, 32][k.detail]
+// Every look keeps the view and wheel clearance identical. Change how much
+// basalt winds around the rim, the direction of the twist and how it is cut.
+const RINGS = [
+  // Oculus. The broad uninterrupted faces and two frost lines of Alpine.
+  { turns: 1, half: 1.45, width: 1.45, bevel: 0.464, hair: 0.08, polish: 0.36, split: 0 },
+  // Eclipse. Two turns in the opposite direction, with the light sunk into a channel.
+  { turns: -2, half: 1.72, width: 1.36, bevel: 0.42, hair: 0.075, polish: 0.55, split: 0 },
+  // Helix. The band parts into two rails. After three half turns each rail
+  // returns as the other one, and sky shows between them.
+  { turns: 3, half: 0.63, width: 1.18, bevel: 0.2, hair: 0.064, polish: 0.48, split: 1 },
+] as const
+
+/** Take a little stone off either side of the hairline. The mouth of the
+ * groove is bevelled and its floor is recessed behind the polished shoulders. */
+function fluted(half: number, width: number, bevel: number, hair: number): Profile {
+  const face: Profile = [
+    [-half + bevel, -width], [half - bevel, -width], [half, -width + bevel],
+    [half, -0.32], [half - 0.09, -0.2], [half - 0.18, -hair],
+    [half - 0.18, hair], [half - 0.09, 0.2], [half, 0.32], [half, width - bevel],
+  ]
+  return [...face, ...face.map(([x, z]) => [-x, -z] as const)]
+}
+
+/** From beyond half a kilometre the seat and the winding band merge into
+ * one silhouette. Keep a bright winding thread on both faces, even there. */
+function distantRing(k: Kit, look: ArchLook, orbit: number, basalt: Paint, frost: Paint): void {
+  const { turns, half, split, width, bevel } = RINGS[look]
+  const n = 24
+  const buried = Math.acos(ARCH_RING_CENTRE / ARCH_RING_RADIUS) * 0.86
+  const arc = 2 * (Math.PI - buried)
+  const inner = ARCH_RING_RADIUS / Math.cos(arc / (2 * n))
+  const profiles: Profile[] = []
+  const frames = Array.from({ length: n + 1 }, (_, i) => {
+    const s = (buried + arc * i / n) / (2 * Math.PI)
+    const a = s * Math.PI * turns, c = Math.abs(Math.cos(a)), t = Math.abs(Math.sin(a))
+    const outer = orbit + c * (half + split) + t * width - bevel * Math.min(c, t)
+    const r = (outer - inner) / 2, line = (r - 0.46) * Math.cos(a), h = 0.39
+    profiles.push([
+      [-r, -1.5], [-line - h, -1.5], [-line + h, -1.5], [r, -1.5],
+      [r, 1.5], [line + h, 1.5], [line - h, 1.5], [-r, 1.5],
+    ])
+    return oculusFrame(s, inner + r, ARCH_RING_CENTRE, 0, 0)
+  })
+  k.b.sweep(frames, profiles[0], e => e === 1 || e === 5 ? frost : basalt,
+    { sectionAt: i => profiles[i], smoothAlong: true })
+  k.seal()
+}
+
+/** The frame is shared with the Alpine Oculus, including the winding inlay. */
+function ring(k: Kit, world: ArchWorld, recipes: readonly RecipeId[], look: ArchLook): Built {
+  const { turns, half, width, bevel, hair, polish, split } = RINGS[look]
+  const count = k.detail === 0 ? 132 : split ? 40 : 56
   const frames = (radius: number, twists: number) => Array.from({ length: count + 1 },
     (_, i) => oculusFrame(i / count, radius, ARCH_RING_CENTRE, twists, 0))
-  const far = k.detail === 2
-  // A square's farthest corner after its chamfer. The larger orbit leaves room for
-  // a thin continuous seat behind the twisted band, even at the tightest corner.
-  const orbit = ARCH_RING_RADIUS + Math.hypot(half, half * (1 - chamfer)) + 0.24
-  const band = frames(orbit, turns)
-  const profile = far ? SQUARE.map(([a, b]) => [a * half * 0.85, b * half * 0.85] as const) : bar(half, half, chamfer * half, hair)
-  const basalt: Paint = { c: mixc(k.C.body, k.C.obsidian, 0.36), gloss: polish }
-  const glass: Paint = { c: k.C.obsidian, gloss: 0.85, course: SURF_ARRIS }
-  const frost: Paint = { c: k.C.inlay, glow: 0.92, gloss: 0.4 }
-  k.b.sweep(band, profile, edge => {
-    if (far) return basalt
-    if (edge === 3 || edge === 9) return frost
-    return BAR_CHAMFERS.has(edge) ? glass : basalt
-  }, { smoothAlong: true })
-  k.seal()
-
-  // At z=0 the sheet can overshoot into this solid lip. Use tangent segments:
-  // a chord between points on the circle would cut into the view at its midpoint.
-  const inner = ARCH_RING_RADIUS / Math.cos((k.detail === 0 ? 2 : 1) * Math.PI / count)
+  const flutes = look === 1 && k.detail === 0
+  // The farthest corner after chamfering sets the orbit for every detail level.
+  const reach = Math.max(Math.hypot(half + split, width - bevel), Math.hypot(half + split - bevel, width))
+  const orbit = ARCH_RING_RADIUS + reach + 0.24
   const t = 1.5
-  const lip: Profile = k.detail === 0
-    ? [[-0.5, -t + 0.16], [-0.34, -t], [0.5, -0.5], [0.5, 0.5], [-0.34, t], [-0.5, t - 0.16]]
-    : [[-0.5, -t], [0.5, -0.5], [0.5, 0.5], [-0.5, t]]
-  const cut: Paint = { c: k.C.obsidian, gloss: 0.78, course: SURF_REVEAL }
-  const edge: Paint = { c: k.C.rim, gloss: 0.63 }
-  const liner = frames(inner + 0.5, 0)
-  k.b.sweep(liner, lip, e => {
-    if (e === lip.length - 1) return cut
-    return k.detail === 0 && (e === 0 || e === 4) ? edge : glass
-  }, { smoothAlong: true })
-  k.seal()
-  if (k.detail === 0) {
-    // One hull per two segments, as on the landmark. The seat is tangent
-    // across that full span, so the hulls cannot shave the opening.
-    k.b.hulls(band, profile, -half * 2, 2)
-    k.b.hulls(liner, lip, -half * 2, 2)
-    k.colliders.push(...k.b.fitted)
+  const basalt: Paint = { c: mixc(k.C.body, k.C.obsidian, look === 1 ? 0.58 : 0.36), gloss: polish }
+  const glass: Paint = { c: k.C.obsidian, gloss: 0.85, course: SURF_ARRIS }
+  const metal: Paint = { c: k.C.rim, gloss: 0.72, course: SURF_ARRIS }
+  const frost: Paint = { c: k.C.inlay, glow: [0.92, 1.38, 1.7][k.detail], gloss: 0.4 }
+  if (k.detail === 2) {
+    distantRing(k, look, orbit, basalt, frost)
+  } else {
+    const band = frames(orbit, turns)
+    // At the middle distance a sixteen-centimetre line would fall between pixels.
+    const strip = k.detail === 0 ? hair : 0.19
+    const profile = flutes ? fluted(half, width, bevel, strip) : bar(half, width, bevel, strip)
+    for (const offset of split ? [-split, split] : [0]) {
+      const path = offset ? band.map(f => ({ ...f, o: add(f.o, mul(f.u, offset)) })) : band
+      k.b.sweep(path, profile, edge => {
+        if (flutes) {
+          const e = edge % 10
+          if (e === 5) return frost
+          if (e === 3 || e === 7) return metal
+          return e === 0 || e === 2 || e === 8 ? basalt : glass
+        }
+        if (edge === 3 || edge === 9) {
+          const outer = !offset || (offset > 0) === (edge === 3)
+          return outer ? frost : glass
+        }
+        return BAR_CHAMFERS.has(edge) ? glass : basalt
+      }, { smoothAlong: true })
+      if (k.detail === 0) k.b.hulls(path, profile, -reach, 2)
+    }
+    k.seal()
+
+    // At z=0 the sheet can overshoot into this solid lip. Use tangent segments:
+    // a chord between points on the circle would cut into the view at its midpoint.
+    const inner = ARCH_RING_RADIUS / Math.cos((k.detail === 0 ? 2 : 1) * Math.PI / count)
+    const lip: Profile = k.detail === 0
+      ? [[-0.5, -t + 0.16], [-0.34, -t], [0.5, -0.5], [0.5, 0.5], [-0.34, t], [-0.5, t - 0.16]]
+      : [[-0.5, -t], [0.5, -0.5], [0.5, 0.5], [-0.5, t]]
+    const cut: Paint = { c: k.C.obsidian, gloss: 0.78, course: SURF_REVEAL }
+    const edge: Paint = { c: k.C.rim, gloss: 0.63 }
+    const liner = frames(inner + 0.5, 0)
+    k.b.sweep(liner, lip, e => {
+      if (e === lip.length - 1) return cut
+      return k.detail === 0 && (e === 0 || e === 4) ? edge : glass
+    }, { smoothAlong: true })
+    k.seal()
+    if (k.detail === 0) {
+      // One hull per two segments, as on the landmark. The seat is tangent
+      // across that full span, so the hulls cannot shave the opening.
+      k.b.hulls(liner, lip, -reach, 2)
+      k.colliders.push(...k.b.fitted)
+    }
   }
   const top = k.b.top
-  const foot = cradles(k, world, recipes, half)
+  const foot = cradles(k, world, recipes, Math.max(width, half + split))
   const terraces = footing(k, world, ARCH_DECK_HALF_WIDTH, ARCH_DECK_BACK)
   return { depth: t * 2, terraces, ledges: [top, 0, foot, -100] }
 }
@@ -518,7 +564,7 @@ function ring(k: Kit, world: ArchWorld, recipes: readonly RecipeId[]): Built {
  * Build a look for a world: three detail levels, its colliders, plates and the opening. Pure:
  * the same look and world give the same arch on every client.
  */
-export function buildArchShape(_look: ArchLook, world: ArchWorld): ArchShape {
+export function buildArchShape(look: ArchLook, world: ArchWorld): ArchShape {
   const base = monumentColours(world.look)
   // Alpine pairs blue-black slate with a warm bronze cut. Leave its rain marks
   // visible against the slate, without lifting the whole face towards grey.
@@ -540,7 +586,7 @@ export function buildArchShape(_look: ArchLook, world: ArchWorld): ArchShape {
   const lods = ([0, 1, 2] as const).map((detail): ArchLodMesh => {
     const k = new Kit(detail, C, ground)
     k.plateOn = world.plate !== false
-    const made = ring(k, world, recipes)
+    const made = ring(k, world, recipes, look)
     if (detail === 0) {
       depth = made.depth
       terraces = made.terraces
