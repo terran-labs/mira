@@ -32,6 +32,9 @@
  * of height that drew it before, one in colour and one in ledges: most beds do not stand out, and one that does is a
  * lens that swells and ends along the face.
  *
+ * Badlands is banded rock, so its cream and rose bands stay a wave of height, but an uneven one (`bandPhase`) whose
+ * bands each come and go along the face (`bandRun`).
+ *
  * The Moon has no sediment, so it has no beds: `rockBlocks` breaks its rock into blocks along three leaning joint sets.
  *
  * It reads no texture and no noise of its own: sines and hashes of the position, and the slow noise the colour already read.
@@ -98,6 +101,9 @@ export const ROCK_BLOCKS = {
   /** Broken ground comes in patches; between them the rock is nearly whole. */
   kx: 0.043, ky: 0.031, kz: 0.037, patchLo: -0.2, patchHi: 0.9, least: 0.12,
 } as const
+
+/** Badlands' painted bands: how uneven their spacing is (radians of the wave), and where along the face each one shows. */
+export const BAND_RUN = { uneven: 1.4, unevenK: 0.37, kx: 0.075, kz: 0.066, lo: -0.6, hi: 0.6, grain: 0.4 } as const
 
 const clamp01 = (x: number): number => (Number.isFinite(x) ? Math.max(0, Math.min(1, x)) : 0)
 const smooth = (lo: number, hi: number, x: number): number => {
@@ -221,6 +227,15 @@ export function rockBlocks(x: number, y: number, z: number, seed: number, block:
   }
 }
 
+/** A band wave's phase with its spacing made uneven. Always rises with the phase, so no band folds back. */
+export const bandPhase = (phase: number): number => phase + Math.sin(phase * BAND_RUN.unevenK) * BAND_RUN.uneven
+/** How much of the band at `phase` shows at a point, 0 where it has ended to 1. The band's number changes where the wave is at its lowest, so nothing steps. */
+export function bandRun(phase: number, x: number, z: number, salt: number, grain = 0): number {
+  if (!Number.isFinite(phase + x + z)) return 0
+  const R = BAND_RUN, band = Math.floor(phase / (Math.PI * 2) + 0.25)
+  return smooth(R.lo, R.hi, Math.sin(x * R.kx + band * 2.1 + salt) + Math.sin(z * R.kz + band * 3.7 + salt) + grain * R.grain)
+}
+
 /** Slope of a dip of `degrees`. */
 export const dipSlope = (degrees: number): number => Math.tan((Number.isFinite(degrees) ? degrees : 0) * Math.PI / 180)
 
@@ -338,4 +353,12 @@ export const rockBlocksFn = Fn(([pos, rock, wave]: [any, any, any]) => {
   const nose: any = over(da).mul(over(db)).mul(over(dc)).mul(R.nose).mul(patch).mul(float(1).sub(smoothstep(0.1, 0.25, px)))
   return vec4(0, crack, tone.sub(crack.mul(R.crackTone)), nose)
 }, { pos: 'vec3', rock: 'vec3', wave: 'vec3', return: 'vec4' })
+
+/** `bandPhase` in the shader. */
+export const bandPhaseOf = (phase: any): any => phase.add(sin(phase.mul(BAND_RUN.unevenK)).mul(BAND_RUN.uneven))
+/** `bandRun` in the shader. */
+export const bandRunFn = Fn(([phase, pos, salt, grain]: [any, any, any, any]) => {
+  const R = BAND_RUN, band: any = floor(phase.div(Math.PI * 2).add(0.25)).toVar()
+  return smoothstep(R.lo, R.hi, sin(pos.x.mul(R.kx).add(band.mul(2.1)).add(salt)).add(sin(pos.z.mul(R.kz).add(band.mul(3.7)).add(salt))).add(grain.mul(R.grain)))
+}, { phase: 'float', pos: 'vec3', salt: 'float', grain: 'float', return: 'float' })
 /* eslint-enable @typescript-eslint/no-explicit-any */

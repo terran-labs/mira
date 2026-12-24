@@ -16,7 +16,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { params } from '../../shared/params'
 import { terrainBedBreakup } from '../../shared/previewParams'
-import { BED_BREAK, bedJoint, bedShift, bedState, bedWide, blockAt, cellHash, dipSlope, packBeds, partingOpen, rockBlocks, type BedBreakStyle } from '../../src/world/terrain/bedBreakup'
+import { BED_BREAK, bandPhase, bandRun, bedJoint, bedShift, bedState, bedWide, blockAt, cellHash, dipSlope, packBeds, partingOpen, rockBlocks, type BedBreakStyle } from '../../src/world/terrain/bedBreakup'
 import { GEOLOGY_STYLES } from '../../src/world/terrain/cliffGeology'
 import { LOOK_MARS } from '../../src/world/terrain/marsRegolith'
 import { createTerrainMaterial, terrainCliffGeologyDetail } from '../../src/world/terrain/material'
@@ -164,6 +164,34 @@ describe('bed breakup (#898)', () => {
     }
   })
 
+  it("ends each of Badlands' painted bands along the face, spaces them unevenly, and never steps", () => {
+    const wave = (even: number, x: number, z: number): number => {
+      const phase = bandPhase(even)
+      return Math.max(0, Math.sin(phase) * 0.5 + 0.5 - 0.15) * bandRun(phase, x, z, 0)
+    }
+    const crests: number[] = []
+    let last = -Infinity, steepest = 0
+    for (let even = 0; even < 160; even += 0.01) {
+      const phase = bandPhase(even)
+      expect(phase, 'a band folds back on itself').toBeGreaterThan(last)
+      if (Math.floor(phase / (Math.PI * 2) - 0.25) > Math.floor(last / (Math.PI * 2) - 0.25)) crests.push(even)
+      last = phase
+      steepest = Math.max(steepest, Math.abs(wave(even + 0.01, 300, -700) - wave(even, 300, -700)))
+    }
+    expect(steepest).toBeLessThan(0.04)
+    const gaps = crests.slice(2).map((c, i) => c - crests[i + 1])
+    expect(Math.max(...gaps) / Math.min(...gaps)).toBeGreaterThan(1.5)
+    for (const even of crests.slice(1)) {
+      let most = 0, least = 1
+      for (let s = 0; s < 400; s += 2) {
+        const run = bandRun(bandPhase(even), s * 0.8, -s * 0.6, 0)
+        most = Math.max(most, run); least = Math.min(least, run)
+      }
+      expect(least, 'a band that never ends').toBeLessThan(0.05)
+      expect(most, 'a band that never shows').toBeGreaterThan(0.5)
+    }
+  })
+
   it('draws no level line on the Moon: no height is cracked all the way along', () => {
     for (let y = 0; y < 60; y += 0.1) {
       let cracked = 0
@@ -216,7 +244,7 @@ describe('the bed breakup switch reaches the drawn ground (#898)', () => {
   })
 
   // Tier 0 is a phone: it draws no near beds, only the wide ones and Fire's violet veins.
-  for (const [name, look] of [['Fire', 0], ['the Moon', 7]] as const) for (const tier of [0, 1, 2]) {
+  for (const [name, look] of [['Fire', 0], ['the Moon', 7], ['Badlands', 6]] as const) for (const tier of [0, 1, 2]) {
     it(`compiles the ground of ${name} to a different, valid shader at geology tier ${tier}`, () => {
       turn(0)
       params.set(terrainCliffGeologyDetail.def.id, tier)

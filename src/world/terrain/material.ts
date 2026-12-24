@@ -44,7 +44,7 @@ import {
 import { zoneGroundColour, zoneIceLine, zoneLedgeSnow, zoneSnow, zoneSnowOn, zoneTalus, zoneTalusAmount, zoneSnowAspect, zoneSnowColour, zoneSnowHold, zoneSnowLine, zoneSnowSoftness, zoneTint, zoneWeights, zoneWindScour } from './elevationZonesShader'
 import { defineParam, params } from '../../../shared/params'
 import { alpineGranite, alpineRoadLook, terrainBedBreakup, terrainBedDip, terrainBedJoints, terrainBedThrow, terrainCliffGeology, terrainMacroNormalsAA, terrainMarsRealism, terrainWetShores } from '../../../shared/previewParams'
-import { BED_BREAK, JOINT_PIXELS, bedJointFn, bedRockFn, bedStateFn, dipSlope, packBedsFn, rockBlocksFn } from './bedBreakup'
+import { BED_BREAK, JOINT_PIXELS, bandPhaseOf, bandRunFn, bedJointFn, bedRockFn, bedStateFn, dipSlope, packBedsFn, rockBlocksFn } from './bedBreakup'
 import {
   LOOK_MARS, MARS_BASALT_ROUGHNESS, MARS_COLORS, MARS_CROSS, MARS_DUST_ROUGHNESS, MARS_FINE_AMP, MARS_FINE_FREQ,
   MARS_FINE_REACH, MARS_MEGA_AMP, MARS_MEGA_FREQ, MARS_MEGA_REACH, MARS_RIPPLE_SLOPE_HI, MARS_RIPPLE_SLOPE_LO,
@@ -2941,12 +2941,19 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           out.assign(mix(out, basaltFinal, basaltAmt.clamp(0, 0.88).mul(routeKeepB)))
         })
         const hoodooAmt = bp.w.toVar()
-        // Badlands is banded rock, so its cream and rose bands stay; with the bed breakup they follow its faults and dip (#898).
+        // Badlands is banded rock, so its cream and rose bands stay. With the bed breakup (#898) they follow its faults and
+        // dip, lie unevenly, and each one ends along the face.
         const bandY: GroundNode = curBed ? p.y.add(curBed.x).toVar() : p.y
         If(hoodooAmt.greaterThan(0.005), () => {
-          const bandPhase = bandY.mul(0.52).add(big.mul(5.2)).add(mid.mul(1.7))
-          const creamBand = smoothstep(0.15, 0.85, sin(bandPhase).mul(0.5).add(0.5))
-          const roseBand = smoothstep(0.35, 0.9, sin(bandPhase.mul(0.47).add(1.9)).mul(0.5).add(0.5))
+          const evenPhase: GroundNode = bandY.mul(0.52).add(big.mul(5.2)).add(mid.mul(1.7))
+          const phase: GroundNode = curBed ? bandPhaseOf(evenPhase.toVar()).toVar() : evenPhase
+          const rosePhase: GroundNode = curBed ? phase.mul(0.47).add(1.9).toVar() : phase.mul(0.47).add(1.9)
+          let creamBand: GroundNode = smoothstep(0.15, 0.85, sin(phase).mul(0.5).add(0.5))
+          let roseBand: GroundNode = smoothstep(0.35, 0.9, sin(rosePhase).mul(0.5).add(0.5))
+          if (curBed) {
+            creamBand = creamBand.mul(bandRunFn(phase, p, float(0), mid))
+            roseBand = roseBand.mul(bandRunFn(rosePhase, p, float(1.3), mid))
+          }
           const sandCol = mix(color(BADLANDS_PROVINCE_COLORS.hoodooOchre), color(BADLANDS_PROVINCE_COLORS.hoodooCream), creamBand.mul(0.65)).toVar()
           sandCol.assign(mix(sandCol, color(BADLANDS_PROVINCE_COLORS.hoodooRose), roseBand.mul(0.35)))
           const hoodooFinal = mix(sandCol, color(BADLANDS_PROVINCE_COLORS.hoodooRoad).mul(rutDim), roadMix.mul(0.72))
