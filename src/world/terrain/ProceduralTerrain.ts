@@ -2132,7 +2132,7 @@ export class ProceduralTerrain implements Terrain {
   private mapColourKeyLeads = ''
   /** See Terrain.mapColourKey: the inputs of mapColourAt's bake, read without baking. */
   mapColourKey(): string {
-    const sea = seaLevel(), kind = worldSeaKind.value as number, ice = this.iceTop, version = this.mapHold < 0 ? this.version : this.mapHold
+    const sea = seaLevel(), kind = worldSeaKind.value as number, ice = this.iceTop, leads = this.leads.key, version = this.mapHold < 0 ? this.version : this.mapHold
     if (
       version !== this.mapColourKeyVer || sea !== this.mapColourKeySea
       || kind !== this.mapColourKeyKind || ice !== this.mapColourKeyIce || leads !== this.mapColourKeyLeads

@@ -54,7 +54,7 @@ export function bakeMapColours(data: TerrainData, sampler: Pick<HeightSampler, '
 }
 
 /** The same, a quarter of the grid a step: after a brush stroke it is baked while somebody plays (#542). */
-export function* mapColourSteps(data: TerrainData, sampler: Pick<HeightSampler, 'heightAt' | 'normalAt'>, sea: { sea: number; lava: boolean; frozen: boolean; snow: number },
+export function* mapColourSteps(data: TerrainData, sampler: Pick<HeightSampler, 'heightAt' | 'normalAt'>, sea: { sea: number; lava: boolean; frozen: boolean; snow: number; open?: (x: number, z: number) => boolean },
   rivers?: readonly (readonly { x: number; y: number; z: number }[])[], layers?: MapSurface): Generator<undefined, Uint32Array> {
   const n = MAP_GRID, invN = 1 / n, size = data.size, pal = paletteFor(data.settings.look), dry = data.settings.dry > 0
   const summit = Math.max(1, data.layout.summitHeight), invSummit = 1 / summit
