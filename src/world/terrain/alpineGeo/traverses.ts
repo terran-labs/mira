@@ -282,7 +282,9 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       const gr = gradient(x, z)
       const ground = height(x, z)
       // Joined a tread at our level (gentle ground at the floor, not where we started, not yet reached).
-      if (along > 24 && gr.s < grade && Math.abs(ground - floor) < 1.5 && floor - y0 >= T.minRise * 0.25 && !reach[cellOf(x, z)]) {
+      // (Gentle means under the same slope that otherwise ends a trace as flat: a tread's lip between the two
+      // used to end every climb that topped out onto it.)
+      if (along > 24 && gr.s < T.minFace * 0.5 && Math.abs(ground - floor) < 1.5 && floor - y0 >= 3 && !reach[cellOf(x, z)]) {
         const u = shape.length ? [shape[shape.length - 5], shape[shape.length - 4]] : [1, 0]
         pts.push(x, z, floor, w / 2); shape.push(u[0], u[1], w / 2, w / 2, 0)
         return { pts, shape, end: 'join' }
@@ -297,10 +299,9 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       const ux = gr.x / gr.s, uz = gr.z / gr.s
       // Inner edge cut depth: the tread lies inward of the contour but for its lip.
       if (height(x + ux * (w - T.lip), z + uz * (w - T.lip)) - floor > T.maxCut) return fail('deepCut')
-      // Outer edge: the lip stands on the contour; ground dropping away under it more than the face explains
-      // (a gully across the line) stops it.
-      const out = T.lip + cell
-      if (floor - height(x - ux * out, z - uz * out) > T.maxFill + gr.s * out) return fail('dip')
+      // The floor in the air: more than maxFill over the ground at the line (the trace lost its contour). Ground
+      // falling away past the lip is the riser below on a stepped face, and the carve fills at most maxFill there.
+      if (floor - ground > T.maxFill) return fail('dip')
       if (along >= runEnd) {
         runEnd = along + T.biteRun * (1 + 1.3 * rand())
         bite = rand() < T.biteShare ? T.biteMin + (T.biteMax - T.biteMin) * rand() : 0
