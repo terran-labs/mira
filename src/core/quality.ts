@@ -209,6 +209,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Cliff geology (issue 448, terrain/cliffGeology.ts): 0 none, 1 the beds, 2 with partings, dust, ribs and
   // grain in colour and roughness. Read only with terrain.cliffGeology on.
   'terrain.cliffGeologyDetail': [0, 0, 1, 2, 2, 2],
+  // Bed breakup (issue 898, terrain/bedBreakup.ts): faults, dips and bed packages on cliffs. Every desktop level draws it;
+  // a phone draws it only where it can pay (MOBILE_PRESET_OVERRIDES).
+  'terrain.bedBreakup': [D, D, D, D, D, D],
   'terrain.detailNormal': [0, D, D, D, D, D],
   'terrain.surfaceResponse': [0, D, D, D, D, D],
   'terrain.macroColour': [0, D, D, D, D, D],
@@ -375,6 +378,9 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'terrain.rtinPixels': [2.5, 2.0, 1.75, 1.25, 1.0, 1.0],
   'terrain.microDisplacementScale': [0, 0, 0, 0, 0, 0.65],
   'terrain.cliffGeologyDetail': [0, 0, 0, 1, 2, 2],
+  // On a Pixel 11 Pro with rock filling the picture (issue 898, 24 December 2026) the broken beds cost at least 1.06 ms of
+  // GPU time at High and 0.30 ms at Medium, before the saving.
+  'terrain.bedBreakup': [0, 0, 0, 0, D, D],
   'sky.atmoRaySteps': [4, 4, 4, 6, 8, 10],
   'sky.viewLut': [1, 1, 1, 1, 0, 0],
   'sky.ionoLayers': [0, 0, 3, 4, 6, 8],
