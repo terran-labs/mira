@@ -199,6 +199,7 @@ it.skipIf(process.env.BASE_LANDING_WIDTH_AUDIT !== '1')('reports elevated landin
   const ids = [
     ...BASE_ARCHETYPE_IDS, ...DESERT_SANCTUARY_IDS,
     ...ARES_BASE_IDS,
+    'shard-crown',
     'arrival-court',
   ] as const
   for (const id of ids) {

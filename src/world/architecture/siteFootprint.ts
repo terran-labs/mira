@@ -81,6 +81,7 @@ export function districtFootprintClear(
       case 'oasis-pool': return disk(p.x, p.z, p.radius)
       case 'minaret':
       case 'spire': return disk(p.x, p.z, p.baseRadius * 1.5)
+      case 'shard': return disk(p.x, p.z, p.width * 0.5)
       case 'plinth': return disk(p.x, p.z, p.topRadius)
       case 'sail': return disk(p.x, p.z, p.mastRadius * 2, p.y + p.foot)
       case 'room': return disk(p.x, p.z, Math.hypot(p.length * 0.5, p.halfWidth + p.wallThickness))

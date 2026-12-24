@@ -93,6 +93,13 @@ export const SPACE_BASE_DESIGNS: readonly SpaceBaseDesignOption[] = [
     defaultBiome: 'ares',
     summary: 'One long causeway climbing through launch hoops to a railed lookout, with a mast and a greenhouse.',
   },
+  {
+    id: 'shard-crown',
+    label: 'Shard Crown',
+    group: 'Sci-Fi Station',
+    defaultBiome: 'volcanic',
+    summary: 'Nine leaning blades of black glass round a ring gallery, a lookout bridge, and a conservatory heart.',
+  },
 ] as const
 
 export interface SpaceBaseVehicleOption {
@@ -277,7 +284,9 @@ export function spaceBaseSpawnPose(plan: SpaceBasePlan, designId: SpaceBaseDesig
   if (bestRamp) {
     const isClearOfObstacles = (px: number, pz: number): boolean => {
       for (const prim of plan.primitives) {
-        if (prim.kind === 'spire' || prim.kind === 'minaret') {
+        if (prim.kind === 'shard') {
+          if (Math.hypot(px - prim.x, pz - prim.z) < prim.width * 0.5 + 4.5) return false
+        } else if (prim.kind === 'spire' || prim.kind === 'minaret') {
           if (Math.hypot(px - prim.x, pz - prim.z) < prim.baseRadius * 1.8 + 4.5) return false
         } else if (prim.kind === 'dome' || prim.kind === 'onion-dome') {
           if (prim.y <= 1.5 && Math.hypot(px - prim.x, pz - prim.z) < prim.radius + 4.5) return false
