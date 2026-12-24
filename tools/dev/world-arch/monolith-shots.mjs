@@ -20,7 +20,8 @@
  *   ledge     under the highest run-off edge, for streaks
  * The far and approach eyes are found by testing sight lines over the ground (a far take with
  * none is skipped, not saved); a near camera with ground in the way is raised until it sees. The
- * hour `auto` is the afternoon hour at which the sun stands about ten degrees up.
+ * hour `auto` is the one at which the sun stands about ten degrees up, `sunny` the one at which it
+ * stands well up, each before the arch's front if it can. With `sunny` the far world is by day too.
  *
  * A take FAILS (its file is named -FAILED and the job exits 3) when the monument's bounds do not
  * project inside a wide, approach or far frame, when hiding the arch changes no draw call, or
@@ -39,7 +40,7 @@ const out = process.env.NEXUS_OUT || outArg
 const SIZES = { desktop: { width: 1440, height: 900, scale: 1 }, phone: { width: 412, height: 915, scale: 2 } }
 const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
 // 17.3 and 18.6 were both night on Alpine (24 December), so the low-sun hour is found from the sun itself.
-const HOURS = (hoursArg ?? 'day:14,golden:auto,night:19').split(',').map(h => { const [label, hour] = h.split(':'); return [label, hour === 'auto' ? 'auto' : Number(hour)] })
+const HOURS = (hoursArg ?? 'day:14,golden:auto,night:19').split(',').map(h => { const [label, hour] = h.split(':'); return [label, hour === 'auto' || hour === 'sunny' ? hour : Number(hour)] })
 const comparison = ['outer', 'approach', 'inner', 'middle', 'near', 'inside']
 const SHOTS = {
   day: ['wide', ...comparison, 'foot'], golden: ['wide', 'approach', 'sign'],
@@ -70,29 +71,40 @@ const ticks = async (page, n) => {
   await page.waitForFunction(({ from, n }) => window.mira.game.tick >= from + n, { from, n }, { timeout: 120000 })
 }
 
-/** Runs in the page: the sun's height above the horizon, degrees; null when no sun is lit. */
-const sunHeight = () => {
-  let best = null
-  window.mira.game.scene.traverse(o => {
-    if (!o.isDirectionalLight || !(o.intensity > 0)) return
-    const x = o.position.x - o.target.position.x, y = o.position.y - o.target.position.y, z = o.position.z - o.target.position.z
-    const deg = Math.atan2(y, Math.hypot(x, z)) * 180 / Math.PI
-    if (best === null || o.intensity > best.intensity) best = { deg, intensity: o.intensity }
-  })
-  return best ? best.deg : null
+/**
+ * Runs in the page: this world's sun (`far` false), or the one the picture in the opening is lit by: its
+ * height above the horizon in degrees, and how far it stands before the arch's front (1) or behind it (-1).
+ * The scene's directional light is not asked: after dark that is the moon. Null when it cannot be read.
+ */
+const sunNow = far => {
+  const s = window.mira, view = s.worldArch?.view, at = far ? view?.uSun?.value : window.__miraTerminator?.sun
+  const [x, y, z] = far ? [at?.x, at?.y, at?.z] : at ?? []
+  if (!Number.isFinite(x + y + z)) return null
+  const { nx, nz } = window.archSite, flat = Math.hypot(x, z) || 1
+  return { deg: Math.atan2(y, flat) * 180 / Math.PI, front: (x * nx + z * nz) / flat }
 }
+/** How high the sun may stand, degrees: by day it shows the stone's form, low it rakes across it. */
+const SUN_UP = { day: [25, 55], auto: [6, 14] }
 
-/** The afternoon hour at which the sun stands nearest ten degrees up; 16.5 when the sun cannot be read. */
-async function lowSunHour(page) {
-  let best = { hour: 16.5, off: Infinity, deg: null }
-  for (let hour = 14.5; hour <= 18.5; hour += 0.25) {
-    await page.evaluate(h => window.mira.params.set('sun.timeOfDay', h), hour)
-    await ticks(page, 8)
-    const deg = await page.evaluate(sunHeight)
-    if (deg === null || deg < 4) continue
-    if (Math.abs(deg - 10) < best.off) best = { hour, off: Math.abs(deg - 10), deg }
+/** The hour that puts a sun in the band asked for and, of those, most before the arch's front. Leaves the clock there. */
+async function hourWith(page, far, [low, high]) {
+  const set = async hour => {
+    await page.evaluate(({ far, hour }) => {
+      const s = window.mira, arch = s.worldArch
+      if (far) { arch.options.hour = () => hour; arch.farSun = null; arch.sunLook = 0 } else s.params.set('sun.timeOfDay', hour)
+    }, { far, hour })
+    // The far sky, light and haze come together some fifteen frames after the sun is handed in.
+    await ticks(page, far ? 40 : 8)
+    return page.evaluate(sunNow, far)
   }
-  return best
+  let best = null
+  for (let hour = 0; hour < 24; hour += 0.5) {
+    const sun = await set(hour)
+    if (!sun) return null
+    const off = Math.max(low - sun.deg, sun.deg - high, 0), front = far ? 0 : sun.front
+    if (!best || off < best.off || (off === best.off && front > best.front)) best = { hour, off, front }
+  }
+  return { hour: best.hour, ...(await set(best.hour)), off: best.off }
 }
 
 /** Runs in the page: choose a site, once per page. */
@@ -250,7 +262,20 @@ const aim = ({ shot }) => {
     c = { x: found.x, z: found.z }; y = found.y; bearing = found.bearing
     t = { x: site.x, z: site.z }
   } else {
-    c = window.archWorld(spec.cam[0], spec.cam[2])
+    let [side, , ahead] = spec.cam
+    if (shot === 'wide') {
+      // Nothing built may stand between the eye and the ring: a phone's eye is far enough back for a space base to.
+      const open = degrees => {
+        const r = degrees * Math.PI / 180, eye = window.archWorld(Math.sin(r) * dWide, Math.cos(r) * dWide), ey = Math.max(surface(eye.x, eye.z), site.y) + 1.6
+        return [[0, 3], [0, Ht - 2], [-15, 10], [15, 10]].every(([across, up]) => {
+          const to = window.archWorld(across, 0), dx = to.x - eye.x, dy = site.y + up - ey, dz = to.z - eye.z, d = Math.hypot(dx, dy, dz)
+          return !s.game.world.castRay({ origin: { x: eye.x, y: ey, z: eye.z }, dir: { x: dx / d, y: dy / d, z: dz / d } }, Math.max(1, d - 26), true, 8)
+        })
+      }
+      bearing = [-16, 16, -28, 28, 0, -40, 40, -52, 52].find(open) ?? null
+      if (bearing !== null) { side = Math.sin(bearing * Math.PI / 180) * dWide; ahead = Math.cos(bearing * Math.PI / 180) * dWide }
+    }
+    c = window.archWorld(side, ahead)
     // Driver's eye height, and for the wide frame never below the deck, so the buggy on it is not hidden by its edge.
     y = spec.cam[1] === 'eye' ? Math.max(surface(c.x, c.z) + 1.6, shot === 'wide' ? site.y + 1.6 : -Infinity) : Math.max(surface(c.x, c.z) + 1.2, site.y + spec.cam[1])
     // A near camera is raised until no ground stands between it and what it looks at.
@@ -385,10 +410,11 @@ try {
       console.log(`SITE ${planet}:${seed} ${sizeName} ${JSON.stringify(site)}`)
       for (const [label, wantedHour] of HOURS) {
         let hour = wantedHour
-        if (hour === 'auto') {
-          const low = await lowSunHour(page)
-          hour = low.hour
-          console.log(`HOUR ${planet} ${label} hour=${low.hour} sunHeight=${low.deg === null ? 'unread' : low.deg.toFixed(1)}`)
+        if (typeof hour === 'string') {
+          const found = await hourWith(page, false, hour === 'sunny' ? SUN_UP.day : SUN_UP.auto)
+          if (!found || found.deg < 2) throw new Error(`no hour with the sun up for ${label}: ${JSON.stringify(found)}`)
+          hour = found.hour
+          console.log(`HOUR ${planet} ${label} hour=${hour} sunHeight=${found.deg.toFixed(1)} front=${found.front.toFixed(2)}${found.off > 0 ? ' (the nearest there is)' : ''}`)
         }
         await page.evaluate(h => window.mira.params.set('sun.timeOfDay', h), hour)
         await ticks(page, 60)
@@ -407,6 +433,11 @@ try {
           await page.evaluate(aim, { shot: 'wide', look })
           // Four seconds for the buggy to come to rest before any frame of this look.
           await ticks(page, 240)
+          // Once a light, with the opening in view: only then is its sun followed.
+          if (wantedHour === 'sunny' && site.real && look === looks[0]) {
+            const far = await hourWith(page, true, SUN_UP.day)
+            console.log(`FAR-HOUR ${planet} ${label} ${far ? `hour=${far.hour} sunHeight=${far.deg.toFixed(1)}` : 'unread: the picture keeps its own hour'}`)
+          }
           const rest = await page.evaluate(() => { const v = window.mira.player.velocity ?? window.mira.player.body?.linvel?.(); return v ? Math.hypot(v.x, v.y, v.z) : null })
           for (const shot of SHOTS[label] ?? ['wide', 'sign']) {
             const aimed = await page.evaluate(aim, { shot, look })
