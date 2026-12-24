@@ -15,6 +15,7 @@ import {
   inArchClearing, withoutArchPlants,
 } from '../../src/world/arch/archClearing'
 import { archGroundOf, archSite } from '../../src/world/arch/archLayout'
+import type { ArchSite } from '../../src/world/arch/contract'
 import { LOBBY_ORBIT_HIDDEN, PLANETS } from '../../src/world/planetRecipes'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
@@ -80,7 +81,7 @@ describe('world arch clearing (#993)', () => {
 
 // Outcroppings place themselves by their own rules, so they are filtered against the same shape.
 it('keeps outcroppings off the plinth and out of the corridor, and leaves the rest alone', () => {
-  const site = { pose: { p: [100, 20, -50], n: [1, 0, 0], up: [0, 1, 0] }, groundY: 14, wet: false } as const
+  const site: ArchSite = { pose: { p: [100, 20, -50], n: [1, 0, 0], up: [0, 1, 0] }, groundY: 14, wet: false }
   const rock = (x: number, z: number, radius = 3, sx = 4, sz = 4) => ({ x, z, radius, sx, sz })
   const onPlinth = rock(104, -46)
   const onApproach = rock(100 + ARCH_APPROACH - 5, -50 + ARCH_CORRIDOR_HALF_WIDTH - 2)
