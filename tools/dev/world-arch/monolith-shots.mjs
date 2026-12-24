@@ -18,7 +18,7 @@ import { spawn } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 
-const [out = '/tmp/world-arch-monolith', worldsArg = 'alpine:1,ares:1,archipelago:1', sizesArg = 'desktop,phone', looksArg = '0,1,2'] = process.argv.slice(2)
+const [out = '/tmp/world-arch-monolith', worldsArg = 'alpine:1,desert:1,archipelago:1', sizesArg = 'desktop,phone', looksArg = '0,1,2'] = process.argv.slice(2)
 const SIZES = { desktop: { width: 1440, height: 900, scale: 1 }, phone: { width: 412, height: 915, scale: 2 } }
 const HOURS = [['day', 14], ['dusk', 18.6]]
 const LOOK_NAMES = ['trilithon', 'obelisks', 'slab']
@@ -110,7 +110,7 @@ const stand = ({ look, worldLook, name, towardSun }) => {
   window.archBuilt = built
   window.archWorld = world
   // The buggy on the ground beside the forecourt (on the shore beside the causeway's end when wet).
-  let car = world(-21, 12)
+  let car = world(-23, 12)
   if (site.wet) for (let t = 20; t < 120; t += 2) { const p = world(-9, t); if (s.terrain.heightAt(p.x, p.z) > site.y - 0.4) { car = p; break } }
   const gy = Math.max(s.terrain.heightAt(car.x, car.z), s.terrain.liquidHeightAt?.(car.x, car.z) ?? -Infinity)
   s.player.teleport(new V(car.x, gy + 1.1, car.z), Math.atan2(car.x - site.x, car.z - site.z))
@@ -122,7 +122,7 @@ const aim = ({ shot, look }) => {
   const s = window.mira, site = window.archSite, V = s.game.camera.position.constructor
   const spec = shot === 'wide'
     ? { cam: site.wet ? [-26, 5, 78] : [-17, 3.2, 50], at: [0, 6, 0], fov: 50 }
-    : { cam: look === 1 ? [-15, 2.4, 13] : [-9, 2.2, 15], at: look === 1 ? [-9, 3, 3] : [-3, 13, 2], fov: 42 }
+    : { cam: look === 1 ? [-15, 2.4, 13] : [-9, 2.2, 15], at: look === 1 ? [-10, 4, 3] : [-3, 13.5, 2], fov: 46 }
   const c = window.archWorld(spec.cam[0], spec.cam[2]), t = window.archWorld(spec.at[0], spec.at[2])
   const floor = Math.max(s.terrain.heightAt(c.x, c.z), s.terrain.liquidHeightAt?.(c.x, c.z) ?? -Infinity) + 1.5
   s.camera.setCinematicPose(new V(c.x, Math.max(floor, site.y + spec.cam[1]), c.z), new V(t.x, site.y + spec.at[1], t.z), spec.fov)

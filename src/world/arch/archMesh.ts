@@ -35,6 +35,12 @@ const PULSE_SECONDS = 1.1
 export interface BuiltArch {
   /** Add this to the scene. Origin at the centre of the opening; +z is the front. */
   readonly group: THREE.Group
+  /**
+   * The object the arch bends with the planet about (its `rigidCurveRoot`). Anything drawn in the
+   * opening should be a child of it, or name it with `setCurveOwner` (curve.ts), so the far view
+   * and the stone round it bend as one piece and never part along the hole's edge.
+   */
+  readonly curveOwner: THREE.Object3D
   /** LOD0 near, LOD1, LOD2. Exactly one is visible. */
   readonly lods: readonly [THREE.Mesh, THREE.Mesh, THREE.Mesh]
   readonly triangles: readonly [number, number, number]
@@ -85,6 +91,7 @@ export function buildArch(look: ArchLook, world: ArchWorld, shared?: ArchMateria
   const shape = buildArchShape(look, world)
   const group = new THREE.Group()
   group.name = 'world-arch'
+  group.userData.rigidCurveRoot = true
   const lods = shape.lods.map((lod, level) => {
     const mesh = new THREE.Mesh(geometryOf(lod), material.material)
     mesh.name = `world-arch-lod${level}`
@@ -148,7 +155,7 @@ export function buildArch(look: ArchLook, world: ArchWorld, shared?: ArchMateria
   }
 
   return {
-    group, lods, triangles: shape.triangles, colliders: shape.colliders, plates: shape.plates,
+    group, curveOwner: group, lods, triangles: shape.triangles, colliders: shape.colliders, plates: shape.plates,
     aperture: shape.aperture, top: shape.top, material,
     seat, selectLod, setDestinationIndex, pulsePlate, update, dispose,
   }

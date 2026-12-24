@@ -9,7 +9,7 @@
  *
  * No renderer imports: `archShapes.ts` lays these on a face as flat ribbons, and tests read them.
  */
-import { RECIPE_IDS, type RecipeId } from '../../../shared/recipes'
+import type { RecipeId } from '../../../shared/recipes'
 import { biomeGlyph } from '../../ui/galaxy/biomeGlyphs'
 
 /** One open or closed polyline. Points are in the unit square, centred: x right, y up, -0.5..0.5. */
@@ -167,8 +167,11 @@ export function glyphStrokes(recipe: RecipeId): readonly Stroke[] {
   return strokes
 }
 
-/** The worlds an arch's sign lists when it is given no list of its own: every recipe, in order. */
-export const DEFAULT_ARCH_DESTINATIONS: readonly RecipeId[] = RECIPE_IDS
+/**
+ * The worlds an arch's sign lists when it is given no list of its own: Fire, Desert, Alpine,
+ * Tropic, Glacial, Moon and Mire (the lead's list for #993, 24 December 2026).
+ */
+export const DEFAULT_ARCH_DESTINATIONS: readonly RecipeId[] = ['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'moon', 'swamp']
 
 /**
  * The plate's alphabet. Each letter is polylines on a grid 4 wide and 6 tall, written as two

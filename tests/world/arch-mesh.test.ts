@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest'
 import { RECIPE_IDS } from '../../shared/recipes'
 import { ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, type ArchLook } from '../../src/world/arch/contract'
 import { archDesignation, glyphStrokes, textStrokes } from '../../src/world/arch/archGlyphs'
-import { type ArchWorld, buildArchShape } from '../../src/world/arch/archShapes'
+import { type ArchWorld, archOpeningTop, buildArchShape } from '../../src/world/arch/archShapes'
 
 const LOOKS: readonly ArchLook[] = [0, 1, 2]
 const HW = ARCH_OPENING_WIDTH / 2, HH = ARCH_OPENING_HEIGHT / 2
@@ -55,11 +55,12 @@ describe('world arch monolith', () => {
     })
 
     it(`look ${look} on ${site.name}: nothing drawn stands in the opening`, () => {
-      // A hand's width inside the contract's rectangle, the whole depth of the stone.
+      // A hand's width inside the hole's outline (straight jambs, a half circle over), the whole depth of the stone.
+      expect(shape.aperture.depth).toBeGreaterThanOrEqual(3)
       for (const lod of shape.lods) {
         for (let i = 0; i < lod.position.length; i += 3) {
           const x = lod.position[i], y = lod.position[i + 1]
-          if (Math.abs(x) < HW - 0.1 && Math.abs(y) < HH - 0.1) throw new Error(`vertex in the opening at ${x.toFixed(2)}, ${y.toFixed(2)}, ${lod.position[i + 2].toFixed(2)}`)
+          if (Math.abs(x) < HW - 0.1 && y > -HH + 0.1 && y < archOpeningTop(x) - 0.1) throw new Error(`vertex in the opening at ${x.toFixed(2)}, ${y.toFixed(2)}, ${lod.position[i + 2].toFixed(2)}`)
         }
       }
     })
@@ -68,7 +69,7 @@ describe('world arch monolith', () => {
       expect(shape.colliders.length).toBeGreaterThan(0)
       for (const col of shape.colliders) expect(col.kind).toBe('box')
       for (let x = -HW + 0.2; x <= HW - 0.2; x += 1.1) {
-        for (let y = -HH + 0.2; y <= HH - 0.2; y += 1.3) {
+        for (let y = -HH + 0.2; y <= archOpeningTop(x) - 0.2; y += 0.9) {
           for (let z = -6; z <= 14; z += 1) {
             const hit = shape.colliders.find(col => insideBox([x, y, z], col))
             if (hit) throw new Error(`collider at ${hit.p.join(', ')} holds ${x.toFixed(1)}, ${y.toFixed(1)}, ${z}`)
