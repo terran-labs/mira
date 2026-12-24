@@ -24,11 +24,11 @@ export interface VisitObstacle extends Bounds { top: number }
 export function visitObstacles(scene: Object3D): VisitObstacle[] {
   const obstacles: VisitObstacle[] = []
   const box = new Box3()
-  for (const name of ['natural-arches', 'spring-caves', 'volcanics']) {
+  for (const name of ['natural-arches', 'volcanics']) {
     const group = scene.getObjectByName(name)
     group?.traverse(object => {
       if (!(object instanceof Mesh)) return
-      const rock = object.name === 'natural-arch' || object.name === 'spring-cave'
+      const rock = object.name === 'natural-arch'
       const ice = !Array.isArray(object.material) && object.material.name === 'sea-ice'
       // The open sea is handled by its uniform surface level.
       if (!rock && !(ice && object.userData.spacing)) return

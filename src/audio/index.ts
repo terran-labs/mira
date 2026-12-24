@@ -48,10 +48,13 @@ const WHEELS_SPLASH_GAP=.06
  * the centre rises back through the surface faster than EMERGE_RISE m/s.
  */
 const EMERGE_UNDER=1.3,EMERGE_RISE=.3
+import { synthFootstep, type FootSurface } from './Footsteps'
 import { CONTACT_FLOOR, ContactLimiter, CrashWatcher, ScrapeVoice, contactStrength, createImpactCeiling, impactStrength, synthImpact, type ImpactKind } from './Impacts'
 const UI_CUES = new Set<Cue>(['click', 'capture', 'win', 'tag', 'tick', 'join', 'leave', 'contested', 'lost'])
 const TRANSIENT_LIMIT = 32
 const ACTION_TRANSIENT_LIMIT = TRANSIENT_LIMIT - 4
+/** Another rider's footsteps are heard within this many metres. */
+const FOOTSTEP_HEARING = 35
 const UI_TRANSIENT_LIMIT = TRANSIENT_LIMIT - 2
 import { synthMaterialize, synthMaterializeDrop, synthZorbPulse, type MaterializeVoice } from './VehicleCues'
 import type { SurfaceKind } from '../world/terrain/surface'
@@ -71,7 +74,7 @@ import { LandmarkVoice } from './landmarkVoice'
 import { landmarkResonance } from '../world/terrain/landmarkResonance'
 import { senseConvoy, senseRelief, type ConvoyVoice } from './scoreSenses'
 import { audioContext, declareAudioSession, hadGesture, markSoundStarted, onGesture } from './unlock'
-import { cuesVolume, worldVolume, remoteVolume, crossfade, effectsVolume, masterVolume, musicMuted, musicVolume, muted, panningModel, playOnSilent } from './params'
+import { cuesVolume, worldVolume, remoteVolume, crossfade, effectsVolume, footstepVolume, masterVolume, musicMuted, musicVolume, muted, panningModel, playOnSilent } from './params'
 import { voiceVolume, voiceRange } from '../../shared/params'
 import { VehicleLiquidFx, type LiquidFxSink } from '../world/water/vehicleWaterFx'
 import type { VoiceChannel } from '../../shared/voice'
@@ -204,7 +207,7 @@ export class GameAudio implements System {
   private vehicleSource: () => readonly Vehicle[] = () => []
   private readonly remote = new Map<Vehicle, {engine:Engine;panner:PannerNode;px:number;py:number;pz:number}>()
   private readonly cueStops = new Set<() => void>()
-  private readonly events = new Map<Vehicle,{wings:boolean;landed:boolean;liquid:'lava'|'water'|null;planingAt:number;under:boolean;deepest:number}>()
+  private readonly events = new Map<Vehicle,{wings:boolean;landed:boolean;liquid:'lava'|'water'|null;planingAt:number;under:boolean;deepest:number;steps?:number}>()
   /** Each vehicle's tyre strikes already heard, when each tyre last splashed, and when any did. */
   private readonly wheelHeard = new WeakMap<Vehicle,{last:number;any:number}>()
   private readonly wheelPoint = new THREE.Vector3()
@@ -1124,6 +1127,36 @@ export class GameAudio implements System {
     out.at = at
     return out
   }
+  /**
+   * One boot coming down (#883). The rider's own steps always sound; another rider's only when
+   * near, and only while there is room among the short sounds, so a crowd on foot stays a crowd.
+   */
+  private footstep(v: Vehicle, p: Position, liquid: number, liquidKind: string | null, vel?: { x: number; y: number; z: number }): void {
+    const level = footstepVolume.value
+    if (!this.enabled || this.paused || v.zorbed || !(level > 0) || this.context?.state !== 'running') return
+    const own = v === this.local
+    if (this.cueStops.size >= ACTION_TRANSIENT_LIMIT - (own ? 2 : 8)) return
+    if (!own) {
+      // The nearest copy of the stepper on a wrapped world, as output() places it: a rider just across the seam is near.
+      const size = this.worldSize(), wrap = size > 0 && Number.isFinite(this.position.x + this.position.z)
+      const dx = (wrap ? nearestImage(p.x, this.position.x, size) : p.x) - this.position.x, dy = p.y - this.position.y
+      const dz = (wrap ? nearestImage(p.z, this.position.z, size) : p.z) - this.position.z
+      if (!(dx * dx + dy * dy + dz * dz < FOOTSTEP_HEARING * FOOTSTEP_HEARING)) return
+    }
+    const sole = p.y - Math.max(0, v.restHeight?.() ?? 0)
+    const ground = this.groundImpact(p)
+    // A splash is water's sound: a boot in shallow lava keeps the voice of the ground under it.
+    const surface: FootSurface = liquidKind === 'water' && liquid > sole + 0.02 ? 'water' : ground === 'vehicle' ? 'rock' : ground
+    // Another rider's steps arrive from the fixed step with no velocity handed in: read the body's, as the events above do.
+    const lv = vel ?? v.body.linvel()
+    const speed = Math.hypot(lv.x, lv.z)
+    const output = this.output(p)
+    let stop: () => void
+    stop = synthFootstep(this.context, output.node, {
+      surface, strength: Math.min(1, Math.max(0, (speed - 1) / 6)), seed: ++this.impactSeed,
+    }, () => { this.cueStops.delete(stop); output.dispose() }, level)
+    this.cueStops.add(stop)
+  }
   private groundImpact(position: Position): ImpactKind {
     // Inside a cave the floor is rock (terrain.groundAt, #724).
     const surface = this.terrain?.groundAt?.(position.x, position.y, position.z) ?? this.terrain?.surfaceAt?.(position.x, position.z) ?? 'rock'
@@ -1385,8 +1418,11 @@ export class GameAudio implements System {
       if(this.enabled&&rise>EMERGE_RISE)this.cue('emerge',p,{level:THREE.MathUtils.clamp(rise/4*(1+.08*Math.min(30,deepest)),.2,1.2)*(r?1.6:1)})
       under=false;deepest=0
     }
+    const steps = v.footfalls ?? 0
+    if (previous && steps !== (previous.steps ?? steps)) this.footstep(v, p, liquid, rawKind, knownVel)
+    if (previous) previous.steps = steps
     const nextPlaningAt=planing?now:previous?.planingAt??-Infinity
-    const next = previous ?? {wings:v.wingsOpen,landed:v.landedThisStep,liquid:liquidKind,planingAt:nextPlaningAt,under,deepest}
+    const next = previous ?? {wings:v.wingsOpen,landed:v.landedThisStep,liquid:liquidKind,planingAt:nextPlaningAt,under,deepest,steps}
     if (previous) {
       next.wings=v.wingsOpen;next.landed=v.landedThisStep;next.liquid=liquidKind
       next.planingAt=nextPlaningAt;next.under=under;next.deepest=deepest

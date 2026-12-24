@@ -84,7 +84,7 @@ export interface CaveRock {
   outsideGround: { value: THREE.Vector3 }
   /** The sky's light on an up-facing surface in the open: the hemisphere light's sky colour (Environment.ts). */
   skyLight: { value: THREE.Vector3 }
-  /** Strength of a lava spring's inner glow (`world.springCaveGlow`). */
+  /** Strength of the lava glow inside caves (`world.springCaveGlow`). */
   lavaGlow: { value: number }
   /** Seconds, for the glow's slow flicker. */
   clock: { value: number }
@@ -98,7 +98,7 @@ export interface CaveRockOptions {
 
 export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}): CaveRock {
   const isArch = !!opts.isArch
-  // Set once a frame for every cave (SpringCaves.update) and read by every rock mesh: one write a
+  // Set once a frame for every cave (Caverns.update) and read by every rock mesh: one write a
   // pass in the render group, not one for each mesh sharing the material.
   const lavaGlow = uniform(1).setGroup(renderGroup), clock = uniform(0).setGroup(renderGroup)
   // Sunlight on the ground outside (#602, light.caveBounce), set once a frame for every cave.

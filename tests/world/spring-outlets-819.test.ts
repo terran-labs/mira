@@ -8,16 +8,16 @@ import { applyPlanet, applyWorldLink, encodeWorld } from '../../src/world/planet
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { SpringCaves } from '../../src/world/terrain/SpringCaves'
-import { lavaSurfaceAt, RIVER_LAVA_DEPTH } from '../../src/world/terrain/lava'
+import { RIVER_LAVA_DEPTH } from '../../src/world/terrain/lava'
 import { Caverns } from '../../src/world/terrain/caves/Caverns'
+import { worldEnclosures } from '../../src/world/terrain/caves/skyAccess'
 import { distantSpring, exposeSpringBanks } from '../../src/world/terrain/caves/springBanks'
 import {
   CLEAR_LANE_HALF, CLEAR_LANE_TOP, centreline, floorAt, isSpringOutlet, rockField, rockFieldColumn, toWorld,
 } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { applyRealHoleOpenings, terrainSurfaceAt } from '../../src/world/terrain/caves/realHoles'
-import { springBed, springCavePoolSurfaceAt, visitSpringBed } from '../../src/world/terrain/springCaveLayout'
+import { springBed, visitSpringBed } from '../../src/world/terrain/springCaveLayout'
 
 // The raw Float32 ground of the same worlds on beta 3524, including the sealed edge. Betas 3527 and 3528
 // moved Alpine's river banks for saved worlds by mistake (#816); the pin holds the ground players saved.
@@ -75,7 +75,7 @@ describe('a cave drawn as an object on the hill (#819)', () => {
   }, 60_000)
 
   for (const [planet, seed, hash] of worlds) {
-    it(`${planet} ${seed} keeps saved ground byte for byte and draws no roof over an old pool`, () => {
+    it(`${planet} ${seed} keeps saved ground byte for byte and builds no roof over an old pool`, () => {
       applyPlanet(planet, seed, { fresh: true, nameSeed: 165886336, resetWorld: true })
       const fresh = encodeWorld()
       expect(fresh).not.toContain('terrain.springRevision')
@@ -99,27 +99,8 @@ describe('a cave drawn as an object on the hill (#819)', () => {
       const resumed = generateTerrain(seed, currentTerrainSettings())
       sealSeam(resumed)
       expect(createHash('sha256').update(new Uint8Array(resumed.heights.buffer)).digest('hex')).toBe(hash)
-      const ground = new HeightSampler(data)
-      const world = createWorld(9.81)
-      const banks = new SpringCaves(new THREE.Scene(), world, ground)
-      try {
-        expect(banks.group.children.length).toBeGreaterThan(0)
-        expect(world.colliders.len()).toBe(banks.group.children.length)
-        for (const mesh of banks.group.children as THREE.Mesh[]) {
-          expect(mesh.name).toBe('spring-talus')
-          const p = mesh.geometry.attributes.position
-          let clearance = Infinity
-          for (let i = 0; i < p.count; i++) {
-            const x = p.getX(i) + mesh.position.x, z = p.getZ(i) + mesh.position.z
-            const wet = springCavePoolSurfaceAt(data.caves, x, z, lavaSurfaceAt(data.lava, x, z, -Infinity))
-            clearance = Math.min(clearance, ground.heightAt(x, z) - wet)
-          }
-          expect(clearance).toBeGreaterThan(0)
-        }
-      } finally {
-        banks.dispose()
-        world.free()
-      }
+      expect(data.caves!.length).toBeGreaterThan(0)
+      expect(worldEnclosures(data)).toHaveLength(data.caverns?.length ?? 0)
     }, 60_000)
 
     it(`${planet} ${seed} keeps the actual spring lining below the slope and the channel open`, () => {
@@ -132,14 +113,6 @@ describe('a cave drawn as an object on the hill (#819)', () => {
       const outlets = data.caverns?.filter(isSpringOutlet) ?? []
       expect(outlets.length).toBeGreaterThan(0)
       const sampler = new HeightSampler(data)
-      const physics = createWorld(9.81)
-      const banks = new SpringCaves(new THREE.Scene(), physics, sampler)
-      try {
-        for (const mesh of banks.group.children) expect(mesh.name).toBe('spring-talus')
-      } finally {
-        banks.dispose()
-        physics.free()
-      }
       const bed = springBed(sampler)
       const gpuBed = new Map<number, number>()
       visitSpringBed(data, (i, h) => gpuBed.set(i, h))

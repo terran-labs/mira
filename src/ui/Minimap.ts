@@ -565,7 +565,6 @@ export class Minimap {
     this.terrainDirty = true
     this.element.dataset.ring = mapRing.value ? 'on' : 'off'
     this.stopWatchingLayers = params.onChange(id => {
-      if (id === 'world.springCaves' && !this.terrainDirty) this.cutaways.prepare(this.terrain, this.width)
       if (!id.startsWith('hud.map')) return
       if (surfaceIds.has(id)) this.terrainDirty = true
       this.describe()

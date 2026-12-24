@@ -23,7 +23,6 @@ import { defaultPasses, generateTerrain, terrainChecksum } from '../../src/world
 import { sharedTerrain } from './sharedTerrain'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
-import { SpringCaves } from '../../src/world/terrain/SpringCaves'
 import { Caverns } from '../../src/world/terrain/caves/Caverns'
 import { createClipmap } from '../../src/world/terrain/clipmap'
 import { ClipmapField } from '../../src/world/terrain/clipmapField'
@@ -287,23 +286,22 @@ describe('the cavern volume', () => {
 })
 
 describe('rebuilds', () => {
-  it('a cavern and its spring banks leave nothing behind when rebuilt or disposed', () => {
+  it('a cavern leaves nothing behind when rebuilt or disposed', () => {
     const { data, ground } = world('volcanic', 3, 1)
     const scene = new THREE.Scene(), physics = createWorld(9.81)
     const look = createTerrainMaterial(), rock = createCaveRock(look)
     const before = physics.colliders.len()
     const caverns = new Caverns(scene, physics, ground, undefined, look, rock)
-    const springs = new SpringCaves(scene, physics, ground)
     const count = () => ({ colliders: physics.colliders.len(), meshes: scene.children.reduce((sum, group) => sum + group.children.length, 0) })
     const first = count()
     const cavernCount = data.caverns?.length ?? 0
     expect(cavernCount).toBeGreaterThanOrEqual(1)
-    expect(first.colliders).toBe(before + cavernCount + springs.group.children.length)
+    expect(first.colliders).toBe(before + cavernCount)
     expect(caverns.stats).toMatchObject({ count: cavernCount })
     expect(caveLevelMeshes(caverns)).toHaveLength(cavernCount * 4)
-    for (let i = 0; i < 3; i++) { caverns.rebuild(); springs.rebuild() }
+    for (let i = 0; i < 3; i++) caverns.rebuild()
     expect(count()).toEqual(first)
-    caverns.dispose(); springs.dispose()
+    caverns.dispose()
     expect(physics.colliders.len()).toBe(before)
     expect(scene.children).toHaveLength(0)
     rock.dispose(); look.dispose(); physics.free()

@@ -1,7 +1,16 @@
 /**
- * Follow each river upstream to a covered passage or an open seep.
- * Only revision zero reproduces the old basin and approach cuts. Its
- * placement records support pool queries and saved ground, never a roof.
+/**
+ * Mountain springs: where each river's water leaves the ground, and the bed it leaves by.
+ *
+ * Nothing is built over a spring (#819). The owner, 24 December 2026: "Why do you still have the
+ * Eskimo hut shape for every single cave that water flows out of?" On `terrain.springRevision` 1 the
+ * ground at the spring decides: a covered passage where the hill can hold a roof, otherwise open
+ * water that follows the hill. Revision 0 is the ground older worlds were made with. Its cut is
+ * unchanged, so saved worlds, links and rooms keep their hills; `archHeight`, `wallThick` and
+ * `roofThick` still size that cut.
+ *
+ * Pure TypeScript with zero Three.js or Rapier imports so generation matches identically across
+ * Web Workers, headless tests, and the server.
  */
 import { defineParam } from '../../../shared/params'
 import { wrapDelta } from '../../../shared/wrap'
@@ -18,12 +27,25 @@ import { carveCavern } from './caves/cavernLayout'
 import { springFloorRise } from './caves/springSection'
 import { centreline, type CavernPlacement, floorAt, FLOOR_LIFT, isSpringOutlet, planDistance, toLocal, toWorld } from './caves/cavernShape'
 
+/** Showed or hid the rock shell removed for #819. Kept, unread, so worlds and rooms that carry it still load. */
 export const worldSpringCaves = defineParam({
   id: 'world.springCaves',
   label: 'Spring bank stones',
   group: 'World',
   scope: 'world',
   default: true as boolean,
+  hidden: true,
+})
+
+export const worldSpringCaveGlow = defineParam({
+  id: 'world.springCaveGlow',
+  label: 'Lava cave glow',
+  group: 'World',
+  scope: 'world',
+  default: 1,
+  min: 0,
+  max: 2,
+  step: 0.1,
 })
 
 /** Minimum entrance clearance (m) so Omega Leviathan (~2.8 m wide, ~3.1 m tall, 6.3 m long) drives in easily. */
@@ -84,12 +106,6 @@ export interface SpringCavePlacement {
   hot: boolean
   /** Deterministic sub-seed for craggy rock displacement. */
   seed: number
-  /** Pre-carve hillside height above `y` at the spring mouth `(x, z)` (#705). */
-  preMouthHill?: number
-  /** Pre-carve hillside height above `y` over the interior chamber center `(poolX, poolZ)` (#705). */
-  preBackHill?: number
-  /** Pre-carve cross-slope gradient (dH/dlx) across the spring mouth flanks (#705). */
-  preSideSlope?: number
 }
 
 const MAX_SPRING_CAVES = 6
@@ -530,11 +546,8 @@ export const springCavesPass: TerrainPass = {
       if (nearCave) continue
 
       const frontSurfaceY = sampleSurfaceAlongRiver(r.points, depthFront)
-      // Capture pre-carve hillside reference heights before springCavesPass lowers data.heights,
-      // and fit chamberHeight to natural hillside overburden so non-dome roofs stay flush with the slope (#705).
-      const preMouthHill = mouthGround - floorY
+      // Fit the hollow to the hill it is cut from, measured before the pass lowers it (#705).
       const preBackHill = s.heightAt(poolX, poolZ) - floorY
-      const preSideSlope = (s.heightAt(p0.x + dirZ * 10, p0.z - dirX * 10) - s.heightAt(p0.x - dirZ * 10, p0.z + dirX * 10)) / 20
       const minChamberH = v2 ? Math.max(11.0, archHeight + 1.2) : archHeight + 1.2
       chamberHeight = Math.max(minChamberH, Math.min(chamberHeight, preBackHill - 0.8))
       const clearRadius = Math.max(chamberRadius + wallThick + 4, Math.max(depthBack, depthFront) + 4)
@@ -562,9 +575,6 @@ export const springCavesPass: TerrainPass = {
         clearRadius,
         hot,
         seed: caveSeed,
-        preMouthHill,
-        preBackHill,
-        preSideSlope,
       }
       caves.push(spring)
       cavesByRiver.set(r, spring)

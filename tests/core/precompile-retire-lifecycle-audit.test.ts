@@ -167,7 +167,7 @@ describe('core precompile, retire, LobbyWarm, deviceLoss, and Game lifecycle', (
       takePixelRatio: () => {},
       settleCoveredPostBudget: () => {},
       markVehicleShadingWarmed: () => {},
-      setLevel: () => {},
+      holdLevel: () => () => false,
     }
     let resolveReady!: () => void
     let markReadyCalled!: () => void

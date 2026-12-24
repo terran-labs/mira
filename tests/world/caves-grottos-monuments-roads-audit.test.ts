@@ -11,7 +11,6 @@ import { type BankSources } from '../../src/world/terrain/lavaBanks'
 import { MaterializationPad } from '../../src/world/terrain/MaterializationPad'
 import { SunkenStructures } from '../../src/world/terrain/SunkenStructureSystem'
 import { sunkenGateForceAt } from '../../src/world/terrain/sunkenStructures'
-import { SpringCaves } from '../../src/world/terrain/SpringCaves'
 import { Monument } from '../../src/world/terrain/MonumentSystem'
 import { monumentForceAt } from '../../src/world/terrain/monumentLayout'
 import { Grottos } from '../../src/world/terrain/Grottos'
@@ -137,7 +136,7 @@ describe('caves, grottos, monuments, lava banks, and roads audit', () => {
     expect(out).toEqual({ x: 0, y: 0, z: 0 })
   })
 
-  it('guards non-finite dt and syncColliders inputs on Monument, SpringCaves, SunkenStructures, Grottos, and SpringFlora', () => {
+  it('guards non-finite dt and syncColliders inputs on Monument, SunkenStructures, Grottos, and SpringFlora', () => {
     world = createWorld(9.81)
     const data = generateTerrain(1, { ...defaultTerrainSettings(), look: 2 })
     const sampler = new HeightSampler(data)
@@ -152,13 +151,6 @@ describe('caves, grottos, monuments, lava banks, and roads audit', () => {
     monuments.update(-2)
     expect(Number.isFinite((monuments as unknown as { clock: { value: number } }).clock.value)).toBe(true)
     monuments.dispose()
-
-    const caves = new SpringCaves(scene, world, sampler, cam)
-    caves.syncColliders(0, 0)
-    caves.syncColliders(NaN, 0)
-    caves.update()
-    caves.group.traverse(mesh => expect(mesh.position.toArray().every(Number.isFinite)).toBe(true))
-    caves.dispose()
 
     const archData = generateTerrain(1, { ...defaultTerrainSettings(), look: 3, dry: 0 })
     const archSampler = new HeightSampler(archData)

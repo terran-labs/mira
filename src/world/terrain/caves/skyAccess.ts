@@ -13,7 +13,7 @@
  *
  * How `d` is known everywhere: at world build every enclosed space (each cavern placement in
  * `data.caverns`: hillside caverns, through tunnels, spring outlets, sea caves and tide grottos,
- * volcano chambers and lava tubes) gets a small plan grid
+ * volcano chambers, lava tubes) gets a small plan grid
  * in its own frame, through one `Enclosure` interface. Cells under open sky are the openings
  * (d = 0); `d` floods from them through the passage's covered cells by shortest path, so it is
  * measured along the passage, never through rock. Rock cells take the value of the nearest open
@@ -299,7 +299,7 @@ export function cavernEnclosure(data: TerrainData, c: CavernPlacement): Enclosur
   }
 }
 
-/** Open springs and historical headwater depressions have no roof. */
+/** Every enclosed space of a world: its cavern placements. Mountain springs have no roof (#819). */
 export function worldEnclosures(data: TerrainData): Enclosure[] {
   const out: Enclosure[] = []
   for (const c of data.caverns ?? []) out.push(cavernEnclosure(data, c))

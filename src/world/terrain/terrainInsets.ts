@@ -21,9 +21,8 @@
  *  - `cavern` (`data.caverns`: hillside caverns, through tunnels, volcano chambers, burrows,
  *    spring outlets and sea caves): every part. The plan test is `nearOneCavern`, the roof is the
  *    uncarved hill (`cavernRoofAt`), the own surface is `cavernOwnSurface`.
- *  - `spring-cave` (`data.caves`): footprint and plan test. Its hood is a mesh over open carved
- *    ground and draws no ground of its own, so it declares no own surface; it has no roof query
- *    yet (NaN), as before this registry.
+ *  - `spring-cave` (`data.caves`): footprint and plan test of an open spring's hollow. It is carved
+ *    ground under open sky (#819), so it declares no own surface and no roof (NaN).
  *
  * Pure TypeScript with no Three.js, DOM or Rapier imports, deterministic.
  */
