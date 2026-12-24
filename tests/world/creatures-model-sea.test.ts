@@ -7,6 +7,7 @@ import {
   octopusJoints, octopusSkin, gardenEelGeometry, pufferJoints, pufferSkin,
   sandGrazerJoints, sandGrazerSkin, sandRayJoints, sandRaySkin, silverFishGeometry, SILVER_FISH_LENGTH,
   mireWalkerJoints, mireWalkerSkin, mudHopperJoints, mudHopperSkin, fryGeometry,
+  shellDrifterJoints, shellDrifterSkin,
 } from '../../src/world/creatures/seaFauna/models'
 
 type Levels = (THREE.BufferGeometry | undefined)[]
@@ -46,7 +47,7 @@ function check(label: string, batch: Sample, joints: Parts, skin: Parts, names: 
   const totals = [0, 0, 0]
   const geometry = (id: string) => batch.partsByAnchor.get(skin[id])!
   for (const id in skin) {
-    const name = id === 'eyes' ? ('head' in joints ? 'head' : 'body') : id
+    const name = id === 'eyes' ? ('head' in joints ? 'head' : 'hood' in joints ? 'hood' : 'body') : id
     const parent = joints[name]
     expect(parent.name).toBe(name)
     expect(skin[id].parent).toBe(parent)
@@ -244,6 +245,14 @@ it.each([false,true])('keeps the hopper eyes and walking fins attached (mobile %
 it('can bend the fry without a separate lighting mesh', () => {
   const totals = ([0,1] as const).map(i => schoolMesh(fryGeometry(i),.03,[24,8][i]))
   console.info('Fry',totals)
+})
+
+it.each([false,true])('keeps the drifter feelers with the retracting hood (mobile %s)',mobile => {
+  const ctx = sample(mobile)
+  const j = shellDrifterJoints(new THREE.Group())
+  expect(j.tentacles.parent).toBe(j.hood)
+  check('Shell drifter',ctx.batch,j,shellDrifterSkin(ctx,j),['shell','hood','tentacles'],[5000,1400,400])
+  ctx.palette.dispose()
 })
 
 it.each([false, true])('keeps the turtle skinned, smooth and within budget (mobile %s)', mobile => {
