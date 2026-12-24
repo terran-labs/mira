@@ -238,6 +238,10 @@ export class ConiferForest {
         this.farOf[i] = far
         this.far.push(far)
       }
+      // An upright tree's meshes leave over the second half of the band (coniferMaterial.ts leavesLate).
+      if (CONIFER_VARIANTS[i].upright) {
+        for (const mesh of [detail, this.mid[i], this.midShadow[i], this.farOf[i]]) if (mesh) mesh.userData.coniferLate = true
+      }
     })
   }
 

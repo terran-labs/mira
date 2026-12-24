@@ -46,6 +46,14 @@ const detailLayer = (uniform(0) as any).onObjectUpdate(({ object }: { object?: T
 const farNear = (uniform(0) as any).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => Number(object?.userData.coniferFar) || 0) as Node<'float'>
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const farFrom = (uniform(-1e9) as any).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => (object?.userData.coniferFar ? CONIFER_FADE.near.value : -1e9)) as Node<'float'>
+/**
+ * 1 for a mesh that leaves late (userData.coniferLate, per object): an upright tree, a redwood.
+ * Its two forms are 60 m tall and do not cover the same pixels, so trading them pixel for pixel
+ * through one dither showed sky through the crown as a grey net. Its next form fades in over the
+ * first half of the band and this mesh fades out over the second, so one of them is always whole.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const leavesLate = (uniform(0) as any).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => (object?.userData.coniferLate ? 1 : 0)) as Node<'float'>
 
 export interface ConiferMaterialOptions {
   /** Bark bump strength; 0 leaves the bump out of the shader entirely (phones, shrubs). */
@@ -80,9 +88,10 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
     const root = Fn((_: unknown[], builder: { object: THREE.Object3D }) =>
       builder.object instanceof THREE.InstancedMesh ? batchCurvePivot('instance') : modelPosition)()
     const distance = length(root.sub(cameraPosition)).toVarying()
-    const toImpostor = distance.sub(CONIFER_FADE.near.max(farNear)).div(CONIFER_FADE.band).clamp()
-    // 1 for every mesh but a far one, which rises over the band past the mesh reach.
-    const fromMid = distance.sub(farFrom).div(CONIFER_FADE.band).clamp()
+    const toImpostor = distance.sub(CONIFER_FADE.near.max(farNear)).sub(CONIFER_FADE.band.mul(leavesLate).mul(0.5))
+      .div(CONIFER_FADE.band.mul(leavesLate.mul(-0.5).add(1))).clamp()
+    // 1 for every mesh but a far one, which rises over the first half of the band past the mesh reach.
+    const fromMid = distance.sub(farFrom).div(CONIFER_FADE.band.mul(0.5)).clamp()
     // The detail layer dissolves out from detailNear - detailBand to detailNear.
     const detailOut = distance.sub(CONIFER_FADE.detailNear.sub(CONIFER_FADE.detailBand)).div(CONIFER_FADE.detailBand).clamp()
     const out = toImpostor.max(detailOut.mul(detailLayer))

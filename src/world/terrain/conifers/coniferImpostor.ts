@@ -44,6 +44,8 @@ export interface ImpostorVariant {
    * far mesh, ConiferForest): its impostor starts at the farther of the two. Absent for the rest.
    */
   near?: number
+  /** Baked upright (bakeImpostors): it fades in over the first half of the band, ahead of its mesh leaving. */
+  upright?: boolean
   /** Block origin in the atlas, in blocks. */
   col: number
   row: number
@@ -197,7 +199,7 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
     // each side so the next frame's edge never filters into it.
     const halfWidth = upright?.[i] ? Math.min(radius, across / (1 - 3 / frame)) : radius
     const col = i % cols, row = Math.floor(i / cols)
-    variants.push({ radius, halfWidth, centerY, col, row })
+    variants.push({ radius, halfWidth, centerY, col, row, upright: !!upright?.[i] })
     const mesh = new THREE.InstancedMesh(geometry, colour, n * n)
     for (let fy = 0; fy < n; fy++) for (let fx = 0; fx < n; fx++) {
       const d = hemiOctDecode((fx + 0.5) / n, (fy + 0.5) / n)
@@ -337,6 +339,8 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   // Where a variant has a mesh reach of its own its impostor starts there; an atlas with none
   // (every atlas before redwoods) keeps the one uniform.
   const meshReach = table.some(v => (v.near ?? 0) > 0) ? max(near, pick(v => v.near ?? 0)) : near
+  // An upright tree is whole by the middle of the band, where its mesh starts to leave (coniferMaterial.ts leavesLate).
+  const riseBand = table.some(v => v.upright) ? band.mul(pick(v => (v.upright ? 0.5 : 1))) : band
 
   // Three baked views round the true direction, blended by barycentric weight, so the
   // image turns smoothly as you pass instead of snapping every 22 degrees.
@@ -417,7 +421,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     // same band) and falls over the far band before the draw distance, both through the screen-door
     // dither, so a distant tree dissolves in as you approach instead of appearing in one frame.
     const farBand = far.mul(IMPOSTOR_FAR_BAND.share).clamp(IMPOSTOR_FAR_BAND.min, IMPOSTOR_FAR_BAND.max)
-    fade.assign(clamp(dist.sub(meshReach).div(band), 0, 1).mul(clamp(far.sub(dist).div(farBand), 0, 1)))
+    fade.assign(clamp(dist.sub(meshReach).div(riseBand), 0, 1).mul(clamp(far.sub(dist).div(farBand), 0, 1)))
     yawV.assign(yaw)
     tint.assign(form.w)
     // Texels per pixel, for keeping the outline as full in small mips as at full size.
