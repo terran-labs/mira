@@ -32,7 +32,7 @@ import { TURN_GENTLE, TURN_HAIRPIN, normalize2, sq, steer, withinPolyline } from
 import { HeightSampler } from './sampler'
 import { ALPINE_VALLEY_START } from './alpineValley'
 import { ROAD_WIDTH, ROAD_FLAT_HALF, ROAD_SHOULDER, MAX_GRADE } from './roadConstants'
-import { TURNOUT_RADIUS, arrivingApproaches, gradeTurnouts, levelThroughDisc, planLap, readDisc, summitTurnout } from './roadArrivals'
+import { TURNOUT_RADIUS, arrivingApproaches, gradeTurnouts, levelRoadEndsInTurnouts, levelThroughDisc, planLap, readDisc, summitTurnout } from './roadArrivals'
 // Preserve existing callers while keeping eager dimension reads outside the pass cycle.
 export { FORD_DEPTH, ROAD_WIDTH, ROAD_FLAT_HALF, ROAD_SHOULDER, MAX_GRADE } from './roadConstants'
 
@@ -1662,6 +1662,7 @@ export const roadsPass: TerrainPass = {
     planLap(data)
     if (style) {
       data.roads = massifRoads(data, s, style)
+      levelRoadEndsInTurnouts(data)
       gradeMassifBanks(data)
       planLap(data, 'banks')
       flattenRoads(data, data.roads)
@@ -1697,6 +1698,7 @@ export const roadsPass: TerrainPass = {
     planLap(data, 'hill roads')
     data.summitRim = rim
     data.roads = [main, rim, foot, ...approaches, ...hills]
+    levelRoadEndsInTurnouts(data)
     flattenRoads(data, data.roads)
     planLap(data, 'flatten')
     gradeTurnouts(data)

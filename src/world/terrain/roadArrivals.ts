@@ -386,6 +386,55 @@ export function levelThroughDisc(points: RoadPoint[], atStart: boolean, x: numbe
 }
 
 /**
+ * Plan every road that ends inside a turnout level through its disc, whatever order the two
+ * were built in (#1009). Call once every road is planned and before flattenRoads.
+ *
+ * A turnout's own road is levelled where the turnout is made. A road planned afterwards knows
+ * nothing of it: a hill road hung from the foot ring 10 m from the ring's open end, inside the
+ * overlook there, came down to the ring at its full grade, and the disc levelled its last 8 m
+ * into a 1.5 m step at the disc's edge, 17 degrees on the collider (Volcanic 417, 24 December
+ * 2026). The same rule is applied here to any road's end, so it holds for roads not yet thought
+ * of. A road already level through its disc is left exactly as it is.
+ *
+ * A hill road's last step may be up to 24 m long (it runs straight to its far end once close);
+ * it is first cut into steps of 4 m so that the disc's edge falls between two points near it.
+ */
+export function levelRoadEndsInTurnouts(data: TerrainData): void {
+  for (const t of data.roadTurnouts ?? []) {
+    if (t.bench) continue
+    for (const road of data.roads) {
+      if (road.closed || road.points.length < 2) continue
+      for (const atStart of [true, false]) {
+        const pts = road.points
+        const end = atStart ? pts[0] : pts[pts.length - 1]
+        if (sq(end.x - t.x) + sq(end.z - t.z) >= sq(t.radius)) continue
+        // Walk in from the end while still near the disc, splitting any long step met.
+        const near = sq(t.radius + 8)
+        for (let k = 0; k < pts.length - 1; k++) {
+          const ia = atStart ? k : pts.length - 1 - k
+          const ib = atStart ? k + 1 : pts.length - 2 - k
+          const a = pts[ia], b = pts[ib]
+          if (sq(a.x - t.x) + sq(a.z - t.z) >= near) break
+          const len = Math.sqrt(sq(b.x - a.x) + sq(b.z - a.z))
+          const parts = Math.ceil(len / 4 - 1e-9)
+          if (len <= 6 || parts < 2) continue
+          const mid: RoadPoint[] = []
+          for (let q = 1; q < parts; q++) {
+            // From the lower index to the higher, so the points stay in the road's order.
+            const lo = atStart ? a : b, hi = atStart ? b : a
+            const u = q / parts
+            mid.push({ x: lo.x + (hi.x - lo.x) * u, y: lo.y + (hi.y - lo.y) * u, z: lo.z + (hi.z - lo.z) * u })
+          }
+          pts.splice(Math.max(ia, ib), 0, ...mid)
+          // (The next step in from the end is now the first of the new short ones.)
+        }
+        levelThroughDisc(pts, atStart, t.x, t.z, t.radius, t.y)
+      }
+    }
+  }
+}
+
+/**
  * Level the turnouts and paint them. Call after flattenRoads.
  *
  * Nothing built beside a road regrades the road (#1009). The disc is level out to its radius,
