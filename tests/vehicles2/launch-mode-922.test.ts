@@ -50,6 +50,8 @@ const ONE_EACH = BUILDS.filter(b => b.name === 'Omega Standard' || b.name === 'C
 
 const groundSpeed = (t: Truck) => { const v = t.body.linvel(); return Math.hypot(v.x, v.z) }
 const upY = (t: Truck) => { const q = t.body.rotation(); return 1 - 2 * (q.x * q.x + q.z * q.z) }
+/** How far the nose points up: the world Y share of the body's forward axis (local -Z). */
+const noseUp = (t: Truck) => { const q = t.body.rotation(); return -2 * (q.y * q.z - q.w * q.x) }
 const finiteBody = (t: Truck) => {
   const p = t.body.translation(), v = t.body.linvel(), w = t.body.angvel(), q = t.body.rotation()
   return [p.x, p.y, p.z, v.x, v.y, v.z, w.x, w.y, w.z, q.x, q.y, q.z, q.w].every(Number.isFinite)
@@ -152,13 +154,27 @@ describe('launch mode: the gesture (chassis/LaunchControl.ts)', () => {
     expect(s.pedal).toBe(0)
   })
 
+  it('trembles only the drawn body while the armed motor spins, and leaves it exactly where it was', () => {
+    const s = new LaunchState()
+    let offset = 0
+    for (let i = 0; i < 30; i++) offset += s.trembleStep(i / 60)
+    expect(offset).toBe(0)
+    tap(s); run(s, 0.3, input({ brakes: true, throttle: 1 }))
+    let moved = false
+    for (let i = 0; i < 60; i++) { offset += s.trembleStep(i / 60); moved ||= offset !== 0 }
+    expect(moved).toBe(true)
+    stepLaunch(s, input({ throttle: 1 }), dt)
+    offset += s.trembleStep(2)
+    expect(Math.abs(offset)).toBeLessThan(1e-12)
+  })
+
   it('stays finite whatever it is given', () => {
     const s = new LaunchState()
     for (const bad of [NaN, Infinity, -Infinity]) {
       tap(s, { throttle: bad, speed: bad })
       stepLaunch(s, input({ brakes: true, throttle: bad, speed: bad }), bad)
       stepLaunch(s, input({ throttle: bad, speed: bad }), dt)
-      for (const v of [s.squat, s.spin, s.surge, s.pedal, s.forceScale, s.gripScale, s.surgeLevel, s.drop(0.3), s.drop(bad)]) expect(Number.isFinite(v)).toBe(true)
+      for (const v of [s.squat, s.spin, s.surge, s.pedal, s.forceScale, s.gripScale, s.surgeLevel, s.drop(0.3), s.drop(bad), s.frontDrop(0.3), s.frontDrop(bad), s.trembleStep(bad), s.trembleStep(1)]) expect(Number.isFinite(v)).toBe(true)
     }
   })
 
@@ -190,6 +206,7 @@ describe('launch mode on the trucks', () => {
     const still = launchStandstill.value
     expect(groundSpeed(t)).toBeLessThan(still)
     const restY = t.body.translation().y, startZ = t.body.translation().z
+    const restPitch = noseUp(t)
 
     doubleTapAndHold(bed, t)
     expect(t.launch.armed).toBe(true)
@@ -203,9 +220,9 @@ describe('launch mode on the trucks', () => {
     expect(t.launch.armed).toBe(true)
     expect(t.creeping).toBe(false)
     expect(heldSpeed).toBeLessThan(still)
-    // A squat a player can see: a fair part of what the registry asks of this build's own travel.
-    const travel = (t as unknown as { build: { travel: number } }).build.travel
-    expect(restY - t.body.translation().y).toBeGreaterThan(0.3 * launchSquat.value * travel)
+    // A stance a player can see: the tail sits lower against the nose than it did at rest (the body pitches back).
+    expect(launchSquat.value).toBeGreaterThan(0)
+    expect(noseUp(t)).toBeGreaterThan(restPitch + 0.002)
     expect(Math.abs(t.body.translation().z - startZ)).toBeLessThan(0.5)
 
     // The brake comes off: it leaves forward (local forward is -Z), faster than standing still.

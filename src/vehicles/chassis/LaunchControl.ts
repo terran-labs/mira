@@ -39,8 +39,8 @@
  * Bots and the autopilot do not use it: the caller passes `human: false` for them.
  */
 import {
-  launchDoubleTap, launchEnabled, launchGrip, launchLampPulse, launchRebound, launchSpinTime, launchSquat, launchSquatTime,
-  launchStandstill, launchSurge, launchSurgeTime,
+  launchDoubleTap, launchEnabled, launchGrip, launchLampPulse, launchRebound, launchSpinTime, launchSquat, launchSquatFront, launchSquatTime,
+  launchStandstill, launchSurge, launchSurgeTime, launchTremble,
 } from '../../../shared/launchParams'
 
 /** What the truck knows this step. */
@@ -126,12 +126,34 @@ export class LaunchState {
     this.pedal = 0; this.forceScale = 1; this.gripScale = 1; this.launched = false; this.lampPhase = 0
   }
 
-  /** The squat in metres for a suspension of this travel. */
+  /** The rear axles' squat in metres for a suspension of this travel. */
   drop(travel: number): number {
     const s = this.squat
     if (!(s > 0) || !Number.isFinite(travel) || !(travel > 0)) return 0
     // Eased at both ends, so the body neither starts down nor arrives with a step.
     return s * s * (3 - 2 * s) * clamp01(finite(launchSquat.value)) * travel
+  }
+
+  /** The front axle's share of that drop (launch.squatFront): below 0 it rises, for the rake of a loaded start. */
+  frontDrop(travel: number): number {
+    return this.drop(travel) * Math.max(-1, Math.min(1, finite(launchSquatFront.value)))
+  }
+
+  /** The drawn body's tremble last applied, in metres, so the next call can take it off again. */
+  private trembleWas = 0
+  /**
+   * The change to make to the drawn body's height this frame: a small tremble while the armed
+   * motor spins, growing with the spin. It returns a difference from the last call, so whatever
+   * else places the drawn body is left alone, and it comes back to exactly 0 when not spinning.
+   * The picture only, never the physics body. Off under the reduced motion setting.
+   */
+  trembleStep(seconds: number): number {
+    const amp = this.armed && this.spin > 0 && !prefersReducedMotion() ? Math.max(0, finite(launchTremble.value)) * this.spin : 0
+    const t = finite(seconds)
+    const now = amp > 0 ? amp * Math.sin(t * 2 * Math.PI * (19 + 9 * this.spin)) * (0.6 + 0.4 * Math.sin(t * 2 * Math.PI * 3.1)) : 0
+    const change = now - this.trembleWas
+    this.trembleWas = now
+    return change
   }
 
   /** What the HUD shows. */
@@ -151,11 +173,13 @@ export class LaunchState {
 /**
  * The spring's compression as the suspension load sees it during the squat: `drop` less than it
  * is, fading to the real figure as the wheel nears its bump stop, so the stop itself stays where
- * it was. Continuous, never negative, and the real squeeze whenever `drop` is 0.
+ * it was. Continuous, never negative, and the real squeeze whenever `drop` is 0. A negative
+ * `drop` raises that axle the same way, and likewise never reaches past the bump stop.
  */
 export function launchSqueeze(squeeze: number, travel: number, drop: number): number {
-  if (!(drop > 0)) return squeeze
-  return Math.max(0, squeeze - Math.min(drop, Math.max(0, travel - squeeze)))
+  if (drop > 0) return Math.max(0, squeeze - Math.min(drop, Math.max(0, travel - squeeze)))
+  if (drop < 0) return Math.max(squeeze, Math.min(travel, squeeze - drop))
+  return squeeze
 }
 
 const finite = (v: number, fallback = 0): number => Number.isFinite(v) ? v : fallback
