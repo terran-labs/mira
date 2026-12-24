@@ -176,7 +176,13 @@ try {
             return { h: +atlas.data[k].toFixed(2), g: +atlas.data[k + 1].toFixed(3), b: +atlas.data[k + 2].toFixed(3), n: [ox / l, oy / l, oz / l].map(v => +v.toFixed(3)), sink: Math.floor(w / 2 ** 22) }
           }
           const hit = (px, py) => {
-            const o = cam.position, d = new V(px / innerWidth * 2 - 1, 1 - py / innerHeight * 2, 0.5).unproject(cam).sub(o).normalize()
+            // Two points on the pixel's ray, both unprojected: the camera's own position is not its
+            // world position when it hangs from a rig.
+            const nx = px / innerWidth * 2 - 1, ny = 1 - py / innerHeight * 2
+            const o = new V(nx, ny, 0.2).unproject(cam), far = new V(nx, ny, 0.8).unproject(cam)
+            const d = far.sub(o).normalize()
+            if (d.dot(fwd) < 0) d.negate()
+            o.copy(eye)
             let best = null
             for (const m of meshes) {
               const g = m.geometry, P = g.getAttribute('position').array, F = g.getAttribute('insetFrame').array, I = g.getIndex().array
@@ -202,7 +208,8 @@ try {
             }
             return best
           }
-          const out = [`meshes ${meshes.map(m => `${m.name} ${m.geometry.getIndex().count / 3} tris`).join(', ')}; atlas ${atlas?.width}; cell ${cell}`]
+          const eye = new V().setFromMatrixPosition(cam.matrixWorld), fwd = new V(); cam.getWorldDirection(fwd)
+          const out = [`eye ${eye.toArray().map(v => v.toFixed(1))} (position ${cam.position.toArray().map(v => v.toFixed(1))}) forward ${fwd.toArray().map(v => v.toFixed(2))}`, `meshes ${meshes.map(m => `${m.name} ${m.geometry.getIndex().count / 3} tris`).join(', ')}; atlas ${atlas?.width}; cell ${cell}`]
           const pixels = []
           for (let x = 40; x <= 600; x += 40) pixels.push([x, row])
           for (let y = col === 0 ? 1e9 : 300; y <= 520; y += 20) pixels.push([col, y])
@@ -210,9 +217,7 @@ try {
             const h = hit(px, py)
             if (!h) { out.push(`px ${px},${py} | no inset mesh (the clipmap or sky)`); continue }
             const l = Math.hypot(...h.n), over = h.y - terrain.heightAt(h.x, h.z), a = atlasAt(h.x, h.z)
-            // What the shader computes from the interpolated w: its share and occlusion code.
-            const code = Math.floor(h.mixedW / 2), shaderShare = Math.min(1, Math.max(0, h.mixedW - code * 2))
-            out.push(`px ${px},${py} | ${h.mesh} | at ${h.x.toFixed(1)},${h.y.toFixed(1)},${h.z.toFixed(1)} | over terrain ${over.toFixed(2)} m | normal ${h.n.map(v => (v / l).toFixed(3)).join(',')} | share ${h.share.toFixed(2)} own ao ${h.own.toFixed(2)} | shader reads share ${shaderShare.toFixed(2)} ao ${(code / 255).toFixed(2)} | atlas ${JSON.stringify(a)}`)
+            out.push(`px ${px},${py} | ${h.mesh} | at ${h.x.toFixed(1)},${h.y.toFixed(1)},${h.z.toFixed(1)} | over terrain ${over.toFixed(2)} m | normal ${h.n.map(v => (v / l).toFixed(3)).join(',')} | share ${h.share.toFixed(2)} own ao ${h.own.toFixed(2)} | atlas ${JSON.stringify(a)}`)
           }
           return out
         }, { index: Number(shot.name.match(/\d+$/)?.[0] ?? 0), row: Number(process.env.PROBE_ROW ?? 600), col: Number(process.env.PROBE_COL ?? 160) })
