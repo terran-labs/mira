@@ -38,7 +38,7 @@ import { pathsFor } from './pathStore'
 import type { RoomBuild } from './roomBuild'
 import { cleanBuildPieces } from '../../shared/buildState'
 import { nearestImage, wrapCoord, wrapDelta } from '../../shared/wrap'
-import { blockedByVehicle, returningBlocked } from './vehicleGuard'
+import { blockedByVehicle, clearArrival, returningBlocked } from './vehicleGuard'
 import './build-mode.css'
 import {
   EMPTY_SAVE, MAX_PIECES, PIECE_GROUPS, PIECE_KINDS, PlacementCache, buildFuse, clampScale, parseSave, pieceCenter, pieceKind, pieceRadius, pieceTops,
@@ -85,6 +85,10 @@ export interface BuildHost {
   worldSize?(): number
   /** Where every other vehicle this client knows of is (other drivers in the room, bots), for the same guard. */
   others?(): { x: number; y: number; z: number }[]
+  /** True while someone has just joined the room and this client has not yet heard where they are. */
+  arriving?(): boolean
+  /** Put the player's vehicle at rest on the floor at (x, y, z): only for arriving in a room (arriveClear). */
+  arriveAt?(x: number, y: number, z: number): void
 }
 
 const STORE = 'mira.build.v1:'
@@ -180,6 +184,10 @@ export class BuildMode {
   private sentVersion = -1
   /** True when the piece in hand cannot be built because the player's vehicle is under it. */
   private parkedUnder = false
+  /** True when the piece in hand waits for a player who has just joined to say where they are. */
+  private awaitingGuest = false
+  /** The room join (RoomBuild.joined) this player's arrival has been checked for. */
+  private arrivedFor = 0
   /** Pieces of the save kept out of the world because a vehicle stands where they go (waitForVehicles). */
   private held = new Set<number>()
   /** A line the dock shows in place of the tool's hint for a moment: why something was refused. */
@@ -314,6 +322,11 @@ export class BuildMode {
       this.shown = true
       // Not before both halves are here: an edit sends a whole half, and must not send a blank one.
       this.canEdit = mayEdit && room!.ready(key)
+      // Once, when a guest's join has brought the whole build: see arriveClear.
+      if (!mayEdit && room!.ready(key) && room!.joined === room!.epoch && this.arrivedFor !== room!.epoch) {
+        this.arrivedFor = room!.epoch
+        this.arriveClear()
+      }
     } else if (live && mayEdit) {
       if (!this.storeOk) this.loadOwn()
       if (this.save.pieces.length || this.land.length || this.scatter.length || this.paths.any) {
@@ -404,6 +417,11 @@ export class BuildMode {
    * and the dock says why: the piece is not dropped, and the vehicle is not trapped or thrown.
    */
   private refused(state: State, verb: 'undo' | 'redo'): boolean {
+    if (this.host.arriving?.() && state.save.pieces.some(p => !this.save.pieces.includes(p))) {
+      this.refuse(`Someone is just arriving. Try ${verb} again in a moment.`)
+      this.lastHint = ''
+      return true
+    }
     const back = returningBlocked(this.save.pieces, state.save.pieces, this.drivers(), this.size, (x, z) => this.host.heightAt(x, z))
     if (!back) return false
     this.refuse(`Your vehicle is where the ${pieceKind(back.k)?.name.toLowerCase() ?? 'piece'} would come back. Drive it clear, then ${verb} again.`)
@@ -614,8 +632,28 @@ export class BuildMode {
   /** The piece that would be built where the cursor is, or null when nothing can be. */
   private propose(hit: Hit | null): BuildPiece | null {
     const piece = this.proposeAt(hit)
-    this.parkedUnder = !!piece && this.blockedByVehicle(piece)
-    return this.parkedUnder ? null : piece
+    // Someone just joined and has not said where they are: no solid appears until they have, or
+    // it could be set down around them (the guard below can only count vehicles it knows of).
+    this.awaitingGuest = !!piece && this.host.arriving?.() === true
+    this.parkedUnder = !!piece && !this.awaitingGuest && this.blockedByVehicle(piece)
+    return this.parkedUnder || this.awaitingGuest ? null : piece
+  }
+
+  /**
+   * Arriving in a room whose host has built where this player's saved pose is. The world they
+   * come into is not the one they left: a dome may stand where they parked. That is an arrival
+   * into a different world, as entering another planet is, and not the game moving a player for
+   * where they drove (AGENTS.md, "nothing but physics moves a player for where they drove": "Only
+   * entering a different world starts at a spawn pad"). So at the moment of joining, and only
+   * then, a vehicle found inside a piece arrives on the deck above it or on the nearest clear
+   * ground. Never on a reconnect, and never for anything built after they arrived: the host's
+   * guard keeps new solids off every vehicle it knows of.
+   */
+  private arriveClear(): void {
+    const v = this.host.vehicle?.()
+    if (!v || !this.host.arriveAt) return
+    const to = clearArrival(v, this.save.pieces, this.size, (x, z) => this.host.heightAt(x, z))
+    if (to) this.host.arriveAt(to.x, to.y, to.z)
   }
 
   /**
@@ -1206,7 +1244,8 @@ export class BuildMode {
       can = !!this.candidate
       text = this.candidate
         ? touch ? 'Press Place to build it here.' : 'Click to build. Wheel turns it. Right drag looks around.'
-        : this.parkedUnder ? 'Your vehicle is in the way. Build beside it, or drive it clear first.'
+        : this.awaitingGuest ? 'Someone is just arriving. One moment.'
+        : this.parkedUnder ? 'A vehicle is in the way. Build beside it, or wait until it is clear.'
           : touch ? 'Tap the ground, a deck or a roof.' : 'Point at the ground, a deck or a roof.'
     }
     if (this.notice) {

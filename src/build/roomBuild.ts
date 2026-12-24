@@ -70,12 +70,21 @@ export class RoomBuild {
 
   /** The room's welcome: `sync` is its buildSync flag, `world` the world it already holds. */
   onWelcome(sync: boolean, world: unknown, link: BuildLink): void {
+    const next = sync ? cleanBuildKey(world) : null
+    // Welcomed back to the room still holding the same world's build (a reconnect): what is held
+    // stays on show until the room's halves replace it, so no deck vanishes from under a vehicle.
+    const kept = next !== null && next === this.world ? this.held : null
     this.clear()
     this.link = sync ? link : null
-    this.world = sync ? cleanBuildKey(world) : null
+    this.world = next
+    if (kept) this.held = kept
+    else this.joined = this.epoch + 1
     this.epoch++
     this.version++
   }
+
+  /** The epoch of the last welcome that brought a build this client was not already showing: a join, not a reconnect. */
+  joined = 0
 
   onClose(): void {
     if (!this.link && !this.world) return

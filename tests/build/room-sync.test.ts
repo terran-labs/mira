@@ -17,6 +17,7 @@ import {
 } from '../../shared/buildState'
 import { MAX_PIECES, PIECE_KINDS, PlacementCache, parseSave, serializeSave } from '../../src/build/playerBase'
 import { RoomBuild } from '../../src/build/roomBuild'
+import { clearArrival } from '../../src/build/vehicleGuard'
 import { ARCH_PALETTES } from '../../src/world/architecture/grammar'
 import { MAX_RIVERS, MAX_ROADS, MAX_ROAD_POINTS, parsePaths, type PlayerPaths } from '../../src/world/terrain/playerPaths'
 import { MAX_SCATTER, SCATTER, parseScatter, type ScatterStamp } from '../../src/world/terrain/scatter'
@@ -236,6 +237,42 @@ describe('what a guest builds from the room\'s pieces', () => {
     expect(plans(guest.copy.pieces(KEY))).toBe(reloaded)
     expect(plans(host.copy.pieces(KEY))).toBe(reloaded)
     expect(reloaded).toContain('"fuseDecks":true')
+  })
+})
+
+describe('joining a room that has been built in', () => {
+  const flat = () => 30
+  const dome = parseSave({ v: 1, pieces: [{ id: 1, k: 'dome', x: 100, y: 30, z: 100, r: 0, s: 1, g: 1 }] }).pieces
+  const plaza = parseSave({ v: 1, pieces: [{ id: 2, k: 'plaza', x: 0, y: 40, z: 0, r: 0, s: 1, g: 1 }] }).pieces
+
+  it('brings a vehicle saved inside a piece out to clear ground, and leaves any other alone', () => {
+    const to = clearArrival({ x: 101, y: 30.9, z: 100 }, dome, 0, flat)
+    expect(to).not.toBeNull()
+    expect(clearArrival({ x: to!.x, y: to!.y + 0.9, z: to!.z }, dome, 0, flat)).toBeNull()
+    expect(clearArrival({ x: 600, y: 30.9, z: 600 }, dome, 0, flat)).toBeNull()
+  })
+
+  it('brings a vehicle saved under a deck up onto it, and leaves one standing on a deck alone', () => {
+    // On the ground at 30 where a plaza now stands with its floor at 40.
+    expect(clearArrival({ x: 3, y: 30.9, z: 2 }, plaza, 0, flat)).toEqual({ x: 3, y: 40, z: 2 })
+    expect(clearArrival({ x: 3, y: 40.9, z: 2 }, plaza, 0, flat)).toBeNull()
+  })
+
+  it('keeps the build on show through a reconnect to the same world, and calls only the first welcome a join', () => {
+    const host = join('Host')
+    const guest = join('Guest')
+    host.copy.push('p', KEY, pieces(3))
+    guest.pump()
+    expect(guest.copy.joined).toBe(guest.copy.epoch)
+    // Welcomed again to the room still holding this world: nothing vanishes, and it is no join.
+    guest.copy.onWelcome(true, KEY, { send: () => {}, isHost: () => false })
+    expect(guest.copy.pieces(KEY)!.length).toBe(3)
+    expect(guest.copy.ready(KEY)).toBe(true)
+    expect(guest.copy.joined).not.toBe(guest.copy.epoch)
+    // Welcomed to a room holding nothing, or another world: the old build goes.
+    guest.copy.onWelcome(true, undefined, { send: () => {}, isHost: () => false })
+    expect(guest.copy.pieces(KEY)).toBeNull()
+    expect(guest.copy.joined).toBe(guest.copy.epoch)
   })
 })
 

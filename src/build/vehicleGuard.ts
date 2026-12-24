@@ -7,7 +7,7 @@
  * piece does not appear while a vehicle stands where its solid parts go.
  */
 import { wrapDelta } from '../../shared/wrap'
-import { pieceFootprint, pieceKind, pieceRadius, type BuildPiece } from './playerBase'
+import { pieceFootprint, pieceKind, pieceRadius, pieceTops, type BuildPiece } from './playerBase'
 
 export interface Driver { readonly x: number; readonly y: number; readonly z: number }
 
@@ -82,4 +82,36 @@ export function returningBlocked(
 ): BuildPiece | null {
   if (!drivers.length) return null
   return then.find(p => !now.includes(p) && blockedByVehicle(p, drivers, size, groundAt)) ?? null
+}
+
+/**
+ * Where a vehicle arriving in a world goes when its saved pose is inside something built there
+ * since: onto the deck above it when it is under one, else the nearest clear ground, looking
+ * outward from where it was in widening rings. Null when it is in nothing, or already stands on a
+ * deck. Used at the moment of joining a room only (BuildMode.arriveClear).
+ */
+export function clearArrival(
+  at: Driver, pieces: readonly BuildPiece[], size: number, groundAt: (x: number, z: number) => number,
+): { x: number; y: number; z: number } | null {
+  const inside = (v: Driver) => pieces.some(p => blockedByVehicle(p, [v], size, groundAt))
+  // Standing on a deck (a pad, a terrace, a roof) is where a vehicle may be.
+  const decks = pieces.flatMap(p => pieceTops(p)).filter(t => {
+    const away = Math.hypot(wrapDelta(t.x, at.x, size), wrapDelta(t.z, at.z, size))
+    return away <= t.r && away >= t.inner
+  })
+  if (decks.some(t => at.y >= t.y - 0.5 && at.y <= t.y + VEHICLE_HEADROOM)) return null
+  if (!inside(at)) return null
+  // Under a deck: the lowest one above it is the floor it comes up onto.
+  const above = decks.filter(t => t.y > at.y).sort((a, b) => a.y - b.y)[0]
+  if (above) return { x: at.x, y: above.y, z: at.z }
+  for (let ring = 1; ring <= 24; ring++) {
+    const reach = ring * 8
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2
+      const x = at.x + Math.cos(a) * reach, z = at.z + Math.sin(a) * reach
+      const y = groundAt(x, z)
+      if (Number.isFinite(y) && !inside({ x, y: y + 1, z })) return { x, y, z }
+    }
+  }
+  return null
 }
