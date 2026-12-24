@@ -6,7 +6,7 @@
  * every run. Needs `npx vite build` in that checkout first.
  *
  *   node tools/lod-drive-clips.mjs --dir <built checkout> --out <folder> --tag before
- *     [--shots grove,palm] [--sizes desktop,phone] [--levels 3] [--stills] [--line <file>]
+ *     [--shots grove,palm] [--world tropic|desert|fire|mire] [--sizes desktop,phone] [--palm-sizes palm,phone] [--levels 3] [--stills] [--line <file>]
  *     [--speed 9] [--seconds 12] [--query webgl=1] [--params '{"lod.fadeSeconds":0}'] [--port 5915] [--minutes 40]
  *
  * Arriquis Tropic, seed 751482, from the owner's report of 24 December 2026.
@@ -18,7 +18,8 @@
  *   short and driven for `lead` seconds first, so it is at its speed on frame 0. A take that is
  *   not, or that slows, is refused: three takes were lost to trunks before this.
  * palm: the camera moves steadily toward one tree fern standing alone, from far to near, so the
- *   plant passes every switch in the middle of the picture. Crop it to compare one plant.
+ *   plant passes every switch in the middle of the picture. Crop it to compare one plant. --world
+ *   films another world's tallest kind the same way (WORLDS below); the grove shot is Tropic only.
  *
  * Writes <tag>-<shot>-<size>-L<level>.mp4 (or numbered .png stills once a second with --stills)
  * and a .json trace: per frame the vehicle's speed, vertical speed, throttle, wheels on the ground
@@ -41,7 +42,19 @@ const has = (name) => args.includes('--' + name)
 
 const FPS = Number(opt('fps', 60)), SECONDS = Number(opt('seconds', 12))
 const EPOCH = Date.UTC(2026, 11, 24, 12, 0, 0)
-const SEED = opt('seed', '751482')
+/**
+ * The palm shot in each world: the kind it films, where the camera starts and ends in metres from a
+ * plant of scale 1 (outside its last switch at High, inside its first), and the height it looks at.
+ */
+const WORLDS = {
+  tropic: { planet: 'archipelago', seed: '751482', kind: 'sunscroll', from: 112, to: 22, look: 5.5, room: 1 },
+  desert: { planet: 'desert', seed: '8021', kind: 'Sunvault', from: 150, to: 20, look: 5, room: 0 },
+  fire: { planet: 'volcanic', seed: '1', kind: 'araucaria', from: 115, to: 22, look: 6, room: 0 },
+  mire: { planet: 'swamp', seed: '1', kind: 'spire', from: 165, to: 30, look: 5.5, room: 0 },
+}
+const WORLD = opt('world', 'tropic'), PLACE = WORLDS[WORLD]
+if (!PLACE) throw new Error(`--world is one of ${Object.keys(WORLDS).join(', ')}`)
+const SEED = opt('seed', PLACE.seed)
 /** The owner's spot. */
 const AT = JSON.parse(opt('at', '{"x":-344.4,"z":-448.3}'))
 const SCENE = { speed: Number(opt('speed', 9)), lead: Number(opt('lead', 8)), back: Number(opt('back', 60)) }
@@ -54,7 +67,7 @@ const SIZES = {
   palm: { width: 720, height: 900, ratio: 2, touch: false },
 }
 /** The palm shot: metres from the plant for one of size 1, metres a second, and the game's own field of view. */
-const PALM = { from: 112, to: 22, speed: 9, lead: 3, fov: 80 }
+const PALM = { from: PLACE.from, to: PLACE.to, look: PLACE.look, speed: 9, lead: 3, fov: 80 }
 const out = resolve(opt('out', '/tmp/mira-1015/clips')), dir = resolve(opt('dir', join(here, '..'))), tag = opt('tag', 'now')
 const port = Number(opt('port', 5915)), still = has('stills')
 await mkdir(out, { recursive: true })
@@ -132,12 +145,28 @@ function aim({ at, back, ahead }) {
   return found.filter((f) => f.ahead >= ahead && f.behind >= back && f.clear >= 0.3).map((f) => ({ ...f, x: at.x, z: at.z }))
 }
 
-/** In the page: the tree fern that stands most alone, seen from the side with the clearest view of it. */
-function lonePalm({ near, from }) {
-  const s = window.mira, t = s.terrain, canopy = t.tropicFlora.getLayout().canopy, H = (x, z) => t.heightAt(x, z)
+/**
+ * In the page: a world's plants as the shots need them. `field` is the plants' own levels and fades
+ * (LodField), on builds that have it; `mobile` the profile the plants were built for, which a built
+ * page offers no other way to read.
+ */
+function plantsOf(world) {
+  const t = window.mira.terrain, lean = (material) => material.userData.leanFog === 'fx'
+  if (world === 'desert') {
+    const { forest, mobile } = t.biomeFlora.resources
+    return { sites: t.biomeFlora.layout().sites.map((p) => ({ x: p.x, y: p.y, z: p.z, kind: p.species, scale: Math.max(p.height, p.girth) })), field: forest.field, stats: forest.stats, mobile }
+  }
+  if (world === 'fire') return { sites: t.fireFlora.sites, field: t.fireFlora.field, stats: t.fireFlora.stats, mobile: lean(t.fireFlora.surface.material) }
+  if (world === 'mire') { const { sites, field, skin } = t.mireFlora.grove; return { sites, field, stats: {}, mobile: lean(skin.material) } }
+  return { sites: t.tropicFlora.getLayout().canopy, field: t.tropicFlora.fields?.[0], stats: t.tropicFlora.getStats(), mobile: t.tropicFlora.mobile === true }
+}
+
+/** In the page: the plant of its kind that stands most alone, seen from the side with the clearest view of it. */
+function lonePalm({ near, from, kind, roomNeeded, world }) {
+  const s = window.mira, t = s.terrain, canopy = window.__plantsOf(world).sites, H = (x, z) => t.heightAt(x, z)
   let best = null
   canopy.forEach((site, index) => {
-    if (site.kind !== 'sunscroll' || site.scale < 0.9 || Math.hypot(site.x - near.x, site.z - near.z) > 700) return
+    if (site.kind !== kind || site.scale < 0.9 || (near && Math.hypot(site.x - near.x, site.z - near.z) > 700)) return
     const others = canopy.filter((o) => o !== site && Math.hypot(o.x - site.x, o.z - site.z) < from * site.scale + 40)
     for (let k = 0; k < 24; k++) {
       const a = k * Math.PI / 12, fx = Math.sin(a), fz = Math.cos(a), far = from * site.scale + 30
@@ -148,20 +177,20 @@ function lonePalm({ near, from }) {
         if (along < -30 || along > far) continue
         room = Math.min(room, Math.abs(dx * fz - dz * fx) - 5 * o.scale)
       }
-      if (room < 1) continue
+      if (room < roomNeeded || (best && room <= best.room)) continue
       let open = true
       for (let d = 5; d < far && open; d += 5) {
         const x = site.x + fx * d, z = site.z + fz * d, h = H(x, z), liquid = t.liquidHeightAt?.(x, z)
         if ((Number.isFinite(liquid) && liquid > h - 0.3) || h > site.y + 2.5 || h < site.y - 14) open = false
       }
-      if (open && (!best || room > best.room)) best = { index, x: site.x, y: site.y, z: site.z, scale: site.scale, fx, fz, room: +room.toFixed(1) }
+      if (open) best = { index, x: site.x, y: site.y, z: site.z, scale: site.scale, fx, fz, room: +room.toFixed(1) }
     }
   })
   return best
 }
 
 /** In the page: the whole clip. Frames go to the sink as RGB; the trace comes back. */
-async function film({ scene, start, fps, seconds, epoch, hour, sink, still, palm, rehearse }) {
+async function film({ scene, start, fps, seconds, epoch, hour, sink, still, palm, rehearse, world }) {
   const s = window.mira, g = s.game, wall = window.__cinemaWall
   s.params.set('camera.mode', 0)
   await s.capture.begin({ epochMs: epoch, seed: 'mira-1015' })
@@ -191,7 +220,7 @@ async function film({ scene, start, fps, seconds, epoch, hour, sink, still, palm
     at += 1 / fps
     const d = scene.from * palm.scale - scene.speed * at, x = palm.x + palm.fx * d, z = palm.z + palm.fz * d
     ext.brakes = true
-    s.camera.setCinematicPose(new V(x, s.terrain.heightAt(x, z) + 3, z), new V(palm.x, palm.y + 5.5 * palm.scale, palm.z), scene.fov)
+    s.camera.setCinematicPose(new V(x, s.terrain.heightAt(x, z) + 3, z), new V(palm.x, palm.y + scene.look * palm.scale, palm.z), scene.fov)
   }
   const act = palm ? dolly : drive
   const waitBuilt = async () => {
@@ -228,13 +257,13 @@ async function film({ scene, start, fps, seconds, epoch, hour, sink, still, palm
       const v = s.player.body.linvel(), row = { i, speed: +Math.hypot(v.x, v.y, v.z).toFixed(3), vy: +v.y.toFixed(3), throttle: +ext.z.toFixed(3),
         grounded: s.player.wheelsGrounded, wheels: s.player.getWaterWheels().map((w) => +w.y.toFixed(4)) }
       if (palm) {
-        const c = g.camera.position, field = s.terrain.tropicFlora.fields?.[0]
+        const c = g.camera.position, { field } = window.__plantsOf(world)
         row.distance = +Math.hypot(c.x - palm.x, c.y - palm.y, c.z - palm.z).toFixed(2)
         if (field) { row.plantLevel = field.level[palm.index]; row.plantMix = +field.mix[palm.index].toFixed(3) }
       }
       if (i % 6 === 0) {
         const p = s.player.body.translation(); row.at = [p.x, p.y, p.z].map((n) => +n.toFixed(2))
-        row.flora = Object.fromEntries(Object.entries(s.terrain.tropicFlora.getStats()).filter(([, n]) => typeof n === 'number').map(([k, n]) => [k, +n.toFixed(2)]))
+        row.flora = Object.fromEntries(Object.entries(window.__plantsOf(world).stats).filter(([, n]) => typeof n === 'number').map(([k, n]) => [k, +n.toFixed(2)]))
       }
       if (shoot) {
         const f = await s.capture.frame('rgb')
@@ -258,8 +287,9 @@ const shots = String(opt('shots', 'grove')).split(','), levels = String(opt('lev
 const takes = [
   ...(shots.includes('grove') && !line ? [{ shot: 'rehearsal', sizeName: 'rehearsal', levels: [0] }] : []),
   ...(shots.includes('grove') ? String(opt('sizes', 'desktop,phone')).split(',').map((sizeName) => ({ shot: 'grove', sizeName, levels })) : []),
-  ...(shots.includes('palm') ? [{ shot: 'palm', sizeName: 'palm', levels }] : []),
+  ...(shots.includes('palm') ? String(opt('palm-sizes', 'palm')).split(',').map((sizeName) => ({ shot: 'palm', sizeName, levels })) : []),
 ]
+if (WORLD !== 'tropic' && shots.includes('grove')) throw new Error('the grove drive is a Tropic shot')
 SIZES.rehearsal = { width: 480, height: 270, ratio: 1, touch: false }
 try {
   for (const { shot, sizeName, levels } of takes) {
@@ -271,13 +301,13 @@ try {
       for (const name of ['createRenderPipeline', 'createRenderPipelineAsync']) if (D?.[name]) { const make = D[name]; D[name] = function (d) { built.push(d.label); return make.call(this, d) } }
     })
     for (const level of levels) {
-      const clip = shot === 'grove' ? `${tag}-grove-${sizeName}-L${level}` : `${tag}-${shot}-L${level}`, t0 = Date.now()
+      const clip = shot === 'grove' ? `${tag}-grove-${sizeName}-L${level}` : `${tag}-${WORLD === 'tropic' ? shot : WORLD}${sizeName === 'palm' ? '' : `-${sizeName}`}-L${level}`, t0 = Date.now()
       const w = size.width * size.ratio, h = size.height * size.ratio
       const page = await context.newPage(), errors = []
       page.on('pageerror', (e) => errors.push(e.message))
       page.on('console', (m) => { if (m.type() === 'error' || /validation|device lost/i.test(m.text())) errors.push(m.text().slice(0, 300)) })
       const room = `lod1015-${Date.now().toString(36)}-${sizeName}`
-      await page.goto(`http://127.0.0.1:${port}/?capture=1&autoplay=1&planet=archipelago&seed=${SEED}&vehicle=buggy&daydream=0&gfx=${level}&room=${room}${opt('query') ? `&${opt('query')}` : ''}`)
+      await page.goto(`http://127.0.0.1:${port}/?capture=1&autoplay=1&planet=${PLACE.planet}&seed=${SEED}&vehicle=buggy&daydream=0&gfx=${level}&room=${room}${opt('query') ? `&${opt('query')}` : ''}`)
       try {
         await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning && window.mira.game.tick > 30, null, { timeout: 300000 })
         const held = await page.evaluate(pageHoldLook, { look: {
@@ -285,21 +315,21 @@ try {
           'sun.dayLength': 0, 'sun.spatialScale': 0, 'sun.timeOfDay': Number(opt('hour', 14)), 'camera.autoFollow': false, 'camera.distance': 6, ...JSON.parse(opt('params', '{}')) } })
         await page.evaluate(`window.__placeAtStart = ${placeAtStart}`)
         console.log(`${clip}: room after ${held.waitedMs} ms, missing ${held.missing.join(',') || 'none'}, settled ${await page.evaluate(settle, { quiet: 15, max: 120000 })} ms`)
-        // The flora holds the profile it was built for; a built page offers no other way to read it.
-        const profile = await page.evaluate(() => (window.mira.terrain.tropicFlora.mobile ? 'mobile' : 'desktop'))
+        await page.evaluate(`window.__plantsOf = ${plantsOf}`)
+        const profile = await page.evaluate((world) => (window.__plantsOf(world).mobile ? 'mobile' : 'desktop'), WORLD)
         if (profile !== (size.touch ? 'mobile' : 'desktop')) throw new Error(`the game runs its ${profile} profile on a ${sizeName} page`)
         // Stand at the owner's spot first, so the layout around it is the one in play.
-        await page.evaluate(({ at }) => window.__placeAtStart(window.mira, at), { at: AT })
+        if (WORLD === 'tropic') await page.evaluate(({ at }) => window.__placeAtStart(window.mira, at), { at: AT })
         await page.evaluate(settle, { quiet: 10, max: 60000 })
-        const palm = shot === 'palm' ? await page.evaluate(lonePalm, { near: AT, from: PALM.from }) : null
-        if (shot === 'palm' && !palm) throw new Error('no tree fern stands alone near here')
+        const palm = shot === 'palm' ? await page.evaluate(lonePalm, { near: WORLD === 'tropic' ? AT : null, from: PALM.from, kind: PLACE.kind, roomNeeded: PLACE.room, world: WORLD }) : null
+        if (shot === 'palm' && !palm) throw new Error(`no ${PLACE.kind} stands alone here`)
         if (palm) console.log(`${clip}: palm ${JSON.stringify(palm)}`)
         if (shot === 'rehearsal') {
           const spots = [AT, ...[0, 1, 2, 3, 4, 5].map((k) => ({ x: AT.x + Math.sin(k * Math.PI / 3) * 28, z: AT.z + Math.cos(k * Math.PI / 3) * 28 }))]
           const lines = (await Promise.all(spots.map((at) => page.evaluate(aim, { at, back: SCENE.back + 8, ahead: SCENE.speed * SECONDS + 12 })))).flat().sort((a, b) => b.plants - a.plants).slice(0, 24)
           for (const one of lines) {
             const start = { x: one.x + Math.sin(one.heading) * SCENE.back, z: one.z + Math.cos(one.heading) * SCENE.back, heading: one.heading }
-            const r = await page.evaluate(film, { scene: SCENE, start, fps: FPS, seconds: SECONDS, epoch: EPOCH, hour: 14, rehearse: true })
+            const r = await page.evaluate(film, { scene: SCENE, start, fps: FPS, seconds: SECONDS, epoch: EPOCH, hour: 14, rehearse: true, world: WORLD })
             console.log(`rehearsal: ${JSON.stringify({ ...one, ...r })}`)
             if (r.clean) { line = one; break }
           }
@@ -312,6 +342,11 @@ try {
         const heading = palm ? Math.atan2(palm.fx, palm.fz) : line.heading
         const start = palm ? { x: palm.x + palm.fx * (PALM.from * palm.scale + PALM.speed * PALM.lead + 14), z: palm.z + palm.fz * (PALM.from * palm.scale + PALM.speed * PALM.lead + 14), heading }
           : { x: line.x + Math.sin(heading) * SCENE.back, z: line.z + Math.cos(heading) * SCENE.back, heading }
+        // Another world's plant may be far from the arrival pad: let its ground load before the run-up.
+        if (WORLD !== 'tropic') {
+          await page.evaluate((at) => window.__placeAtStart(window.mira, at), start)
+          await page.evaluate(settle, { quiet: 10, max: 60000 })
+        }
         const seconds = palm ? Math.round((PALM.from - PALM.to) * palm.scale / PALM.speed) : SECONDS
         await page.evaluate((r) => window.mira.game.renderer.setPixelRatio(r), size.ratio)
         const wss = new WebSocketServer({ host: '127.0.0.1', port: 0, maxPayload: w * h * 3 + 1024 })
@@ -322,7 +357,7 @@ try {
         const ended = new Promise((ok) => ff.once('exit', ok))
         wss.on('connection', (ws) => ws.on('message', (data) => { const next = () => ws.send('ok'); ff.stdin.write(data) ? next() : ff.stdin.once('drain', next) }))
         try {
-          const r = await page.evaluate(film, { scene: palm ? PALM : SCENE, palm, start, fps: FPS, seconds, epoch: EPOCH, hour: Number(opt('hour', 14)), sink: `ws://127.0.0.1:${wss.address().port}`, still })
+          const r = await page.evaluate(film, { scene: palm ? PALM : SCENE, palm, start, fps: FPS, seconds, epoch: EPOCH, hour: Number(opt('hour', 14)), sink: `ws://127.0.0.1:${wss.address().port}`, still, world: WORLD })
           ff.stdin.end(); const code = await ended
           const off = Math.max(...r.trace.filter((x) => x.at).map((x) => Math.abs((x.at[0] - start.x) * -Math.cos(heading) - (x.at[2] - start.z) * -Math.sin(heading))))
           const report = { clip, code, profile, ...(palm ? { palm } : { offLine: +off.toFixed(2) }), backend: r.backend, level: r.level, heading, start, seconds: (Date.now() - t0) / 1000, builtInView: r.built, builtNames: r.names, builtBefore: r.builtBefore,

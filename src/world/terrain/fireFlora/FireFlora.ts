@@ -235,6 +235,8 @@ export function createFireFlora(
     sites,
     stats,
     surface,
+    /** Each plant's level and hand-over, in the order of `sites`. */
+    field,
     get floraSprings() {
       return physics.floraSprings
     },

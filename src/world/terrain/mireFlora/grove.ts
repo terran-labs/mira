@@ -171,6 +171,8 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
   const warmPos = new T.Vector3(), warmQuat = new T.Quaternion(), warmScale = new T.Vector3(0.001, 0.001, 0.001)
   return {
     sites, skin,
+    /** Each plant's level and hand-over, in the order of `sites`. */
+    field,
     get floraSprings() { return physics.floraSprings },
     get springPlantCount() { return physics.springPlantCount },
     colliderCount() { return physics.activeTrunkColliderCount },
