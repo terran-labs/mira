@@ -387,8 +387,8 @@ export class ProceduralTerrain implements Terrain {
     // planted at the covered entry, when its result can have arrived (trees.ts plantDeferredConifers).
     if (alpineLandscapeEnabled({ settings: currentTerrainSettings() })) void prefetchConiferPrep(!!coniferDeepCrowns.value)
     resetSeamShift()
-    // Keep the boot worker for later worlds, whether or not it delivered this one: a boot request
-    // that only timed out leaves it in place. It is null only after an error event (bootTerrain.ts).
+    // Keep the boot worker for later worlds. After a boot timeout there is none yet (undefined) and
+    // one is made on the next request; it is null only after an error event (bootTerrain.ts).
     if (boot) this.worker = boot.worker
     const ready = boot?.result && boot.key === ProceduralTerrain.key(seed, currentTerrainSettings()) ? boot.result : null
     if (ready) {
@@ -1093,7 +1093,14 @@ export class ProceduralTerrain implements Terrain {
   private readonly prepared = new Map<string, TerrainResult & { rtinFinest: number }>()
   private readonly preparing = new Map<string, Promise<void>>()
   private worker: Worker | null | undefined
-  /** The terrain worker, made on first use; null where workers cannot run or this one broke. */
+  /** Workers ended for silence in a row since one last delivered a world: the second is not replaced. */
+  private silentWorkers = 0
+  /** The world whose last request got no answer: it is not asked of a worker a second time running. */
+  private unansweredKey: string | null = null
+  /**
+   * The terrain worker, made on first use. Undefined is "none yet", null is "never this visit":
+   * where workers cannot run, after an error event, or after two silent ones in a row.
+   */
   terrainWorker(): Worker | null {
     if (this.worker === undefined) {
       try { this.worker = typeof Worker === 'undefined' ? null : new Worker(new URL('./terrainWorker.ts', import.meta.url), { type: 'module' }) } catch { this.worker = null }
@@ -1136,6 +1143,10 @@ export class ProceduralTerrain implements Terrain {
     if (this.prepared.has(key)) return Promise.resolve()
     const known = this.preparing.get(key)
     if (known) return known
+    // One wait per world: a request that got no answer at the tap is not made again when the dive
+    // reaches the rebuild, which generates on the main thread at once. Another world asks afresh.
+    if (key === this.unansweredKey) return Promise.resolve()
+    this.unansweredKey = null
     const spanStart = longFrames.start()
     try {
       const worker = this.terrainWorker()
@@ -1143,19 +1154,28 @@ export class ProceduralTerrain implements Terrain {
       longFrames.event('terrain.worker.request')
       const rtinFinest = Number(rtinFinest_.value) || 1
       const rtinLevels = rtinOn.value > 0.5 ? levelsDownTo(rtinFinest) : undefined
-      // Any failure leaves the world to be generated on the main thread (rebuildSteps). The worker
-      // is given up only when it is shown dead: an error event, or not a word for any request for
-      // the whole allowance. One still reporting on a job queued ahead of this request (a boot
-      // request that timed out, #866) is alive and is kept for the next world.
+      // Any failure leaves the world to be generated on the main thread (rebuildSteps). What
+      // becomes of the worker is judged apart from the request (#866):
+      // - heard at work on another job: alive, kept.
+      // - an error event or failed post: it cannot run here. Never again this visit (null).
+      // - not a word for any request for the whole allowance: most likely its script is still
+      //   downloading. This instance is ended and the next world makes a fresh one (undefined).
+      //   A second silent worker in a row is not replaced, which bounds the waiting: no world
+      //   waits more than one allowance, and a visit spends at most two on silent workers.
       const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels).then(result => {
         this.preparing.delete(key)
         if ('data' in result) {
           // Two worlds at most: the one being entered and perhaps the room's own.
           if (this.prepared.size >= 2) this.prepared.delete(this.prepared.keys().next().value!)
           this.prepared.set(key, { ...result, rtinFinest })
+          this.silentWorkers = 0
         } else if ('broken' in result) {
           console.warn(result.dead ? 'Terrain worker unavailable; generating on the main thread.' : 'Terrain worker busy; generating this world on the main thread.', result.broken)
-          if (result.dead && this.worker === worker) { worker.terminate(); this.worker = null }
+          this.unansweredKey = key
+          if (result.dead && this.worker === worker) {
+            worker.terminate()
+            this.worker = result.dead === 'silent' && ++this.silentWorkers < 2 ? undefined : null
+          }
         } else console.warn('Terrain worker failed; generating on the main thread.', result.failed)
       })
       this.preparing.set(key, job)

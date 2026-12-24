@@ -2,13 +2,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { settleBootTerrain, startBootTerrain, terrainKey } from '../../src/world/terrain/bootTerrain'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { WORKER_TIMEOUT_MS, requestTerrain } from '../../src/world/terrain/terrainWorkerClient'
+import { WORKER_TIMEOUT_MS } from '../../src/world/terrain/terrainWorkerClient'
 
 /**
  * The first world is asked of the terrain worker at boot (#866), the worst moment to judge a
- * worker: its script is still loading. A boot request that fails must cost that one request and
+ * worker: its script is still loading. A request that fails must cost that one request and
  * nothing after it. The bug these hold off: a phone on a slow link starts slower than before and
- * then generates every later world on the main thread, with the page frozen, for the whole visit.
+ * then generates every later world on the main thread, with the page frozen, for the whole visit,
+ * or waits on a worker that will not answer every time it dives.
  */
 class FakeWorker {
   static made: FakeWorker[] = []
@@ -27,11 +28,13 @@ class FakeWorker {
 }
 
 /** A terrain with only what prepare() uses: its worker and the worlds it has been given. */
-function terrainWith(worker: FakeWorker): { terrain: ProceduralTerrain; prepared: Map<string, unknown> } {
+function terrainWith(worker: unknown): { terrain: ProceduralTerrain; prepared: Map<string, unknown> } {
   const prepared = new Map<string, unknown>()
-  const terrain = Object.assign(Object.create(ProceduralTerrain.prototype), { prepared, preparing: new Map(), worker }) as ProceduralTerrain
+  const terrain = Object.assign(Object.create(ProceduralTerrain.prototype),
+    { prepared, preparing: new Map(), worker, silentWorkers: 0, unansweredKey: null }) as ProceduralTerrain
   return { terrain, prepared }
 }
+const latest = () => FakeWorker.made[FakeWorker.made.length - 1]
 /** Settings for a world whose trees need no worker of their own. */
 const settings = () => ({ ...currentTerrainSettings(), alpineAscent: 0 })
 const world = (key: string) => ({ key, data: { heights: new Float32Array(4) }, seam: 0, ms: 1 })
@@ -54,71 +57,92 @@ function arrange() {
 }
 
 describe('the first world from the terrain worker (#866)', () => {
-  it('a boot that times out falls back alone: the worker is kept, never ended', async () => {
+  it('a boot that times out ends that worker, and the next world gets a fresh one and comes from it', async () => {
     arrange()
     const { worker, ground } = await bootThatTimesOut(7, 50)
-    // The terrain generates this world itself, and is handed the same live worker for later ones.
+    // The terrain generates this world itself. The abandoned job is ended, so it neither runs
+    // beside that build nor stands in the queue ahead of the first dive.
     expect(ground.result).toBeNull()
-    expect(ground.worker).toBe(worker)
-    expect(worker.terminated).toBe(false)
+    expect(worker.terminated).toBe(true)
+    // "None yet", not "never": the terrain makes another worker when it next needs one.
+    expect(ground.worker).toBeUndefined()
+    const { terrain, prepared } = terrainWith(ground.worker)
+    const next = terrain.prepare(11, settings())
+    expect(FakeWorker.made).toHaveLength(2)
+    const fresh = latest()
+    expect(fresh).not.toBe(worker)
+    fresh.say(world(fresh.posted[0].key))
+    await next
+    expect(prepared.has(terrainKey(11, settings()))).toBe(true)
+    expect(fresh.terminated).toBe(false)
   })
 
-  it('after a boot timeout, a request queued behind the boot job falls back, the worker survives, and the next world comes from it', async () => {
+  it('a worker silent at the first dive is replaced once: one wait per world, two silent workers at most', async () => {
     arrange()
-    const { worker, ground } = await bootThatTimesOut(7, 50)
-    const { terrain, prepared } = terrainWith(ground.worker as unknown as FakeWorker)
-    const bootJob = worker.posted[0].key
+    const first = new FakeWorker()
+    const { terrain, prepared } = terrainWith(first)
+    // Its script is still downloading at the tap: not a word for the whole allowance.
+    const tap = terrain.prepare(11, settings())
+    await vi.advanceTimersByTimeAsync(WORKER_TIMEOUT_MS + 1)
+    await tap
+    expect(first.terminated).toBe(true)
+    // The dive reaches the rebuild and asks for the same world: no second wait, no new worker.
+    await terrain.prepare(11, settings())
+    expect(FakeWorker.made).toHaveLength(1)
+    expect(prepared.size).toBe(0)
+    // Another world tries a fresh worker. That one is silent too, and is not replaced.
+    const again = terrain.prepare(12, settings())
+    expect(FakeWorker.made).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(WORKER_TIMEOUT_MS + 1)
+    await again
+    expect(latest().terminated).toBe(true)
+    expect(terrain.terrainWorker()).toBeNull()
+    await terrain.prepare(13, settings())
+    expect(FakeWorker.made).toHaveLength(2)
+  })
 
-    // The player picks another world while the worker, loaded at last, is still on the boot job.
-    // It reports that job's stages; it has not reached this request, which hears nothing of its own.
+  it('a fresh worker that answers clears the count: a later silent one is replaced again', async () => {
+    arrange()
+    const { terrain } = terrainWith(new FakeWorker())
+    const tap = terrain.prepare(11, settings())
+    await vi.advanceTimersByTimeAsync(WORKER_TIMEOUT_MS + 1)
+    await tap
+    const served = terrain.prepare(12, settings())
+    latest().say(world(latest().posted[0].key))
+    await served
+    const quiet = terrain.prepare(13, settings())
+    await vi.advanceTimersByTimeAsync(WORKER_TIMEOUT_MS + 1)
+    await quiet
+    // Not "never": the next world may try once more.
+    terrain.prepare(14, settings())
+    expect(FakeWorker.made).toHaveLength(3)
+  })
+
+  it('a request queued behind another job falls back, the busy worker survives, and the next world comes from it', async () => {
+    arrange()
+    const worker = new FakeWorker()
+    const { terrain, prepared } = terrainWith(worker)
+    // The worker reports another job's stages; it has not reached this request.
     const queued = terrain.prepare(11, settings())
-    expect(worker.posted).toHaveLength(2)
     const third = WORKER_TIMEOUT_MS / 3
     await vi.advanceTimersByTimeAsync(third)
-    worker.say({ key: bootJob, progress: 'shape' })
+    worker.say({ key: 'another job', progress: 'shape' })
     await vi.advanceTimersByTimeAsync(third)
-    worker.say({ key: bootJob, progress: 'rivers' })
+    worker.say({ key: 'another job', progress: 'rivers' })
     await vi.advanceTimersByTimeAsync(third + 1)
     await queued
-    // That world is generated on the main thread: the dive is not held on the queue.
+    // That world is generated on the main thread; the worker was heard at work, so it is kept.
     expect(prepared.has(terrainKey(11, settings()))).toBe(false)
-    // The worker was heard at work throughout, so it is alive and is kept.
     expect(worker.terminated).toBe(false)
     expect(terrain.terrainWorker()).toBe(worker)
-
-    // Its late answers, for the boot world and for the request that gave up, land on nobody.
-    worker.say(world(bootJob))
-    worker.say(world(worker.posted[1].key))
-    expect(prepared.size).toBe(0)
-
-    // The next world is asked of the same worker and comes from it.
     const next = terrain.prepare(12, settings())
-    expect(worker.posted).toHaveLength(3)
-    worker.say(world(worker.posted[2].key))
+    worker.say(world(worker.posted[1].key))
     await next
     expect(prepared.has(terrainKey(12, settings()))).toBe(true)
-    expect(worker.terminated).toBe(false)
+    expect(FakeWorker.made).toHaveLength(1)
   })
 
-  it('a worker that says nothing at all to a later request is still given up, so no dive waits on it twice', async () => {
-    arrange()
-    const { worker, ground } = await bootThatTimesOut(7, 50)
-    const { terrain } = terrainWith(ground.worker as unknown as FakeWorker)
-    const queued = terrain.prepare(11, settings())
-    await vi.advanceTimersByTimeAsync(WORKER_TIMEOUT_MS + 1)
-    await queued
-    expect(worker.terminated).toBe(true)
-    expect(terrain.terrainWorker()).toBeNull()
-  })
-
-  it('asks for the ground only: no far chunks at a level the graphics level has not set yet', () => {
-    arrange()
-    startBootTerrain(7, 50)
-    // Chunks built at the registry's default level would be thrown away on every device below it.
-    expect(FakeWorker.made[0].posted[0]).not.toHaveProperty('rtinLevels')
-  })
-
-  it('a worker that cannot run is given up at boot, as before', async () => {
+  it('a worker that cannot run is given up at boot and never remade', async () => {
     arrange()
     const boot = startBootTerrain(7, 50)!
     const worker = FakeWorker.made[0]
@@ -127,19 +151,15 @@ describe('the first world from the terrain worker (#866)', () => {
     expect(ground.result).toBeNull()
     expect(ground.worker).toBeNull()
     expect(worker.terminated).toBe(true)
+    const { terrain } = terrainWith(ground.worker)
+    await terrain.prepare(11, settings())
+    expect(FakeWorker.made).toHaveLength(1)
   })
 
-  it('a late boot answer is not taken by a later request for the same world', async () => {
+  it('asks for the ground only: no far chunks at a level the graphics level has not set yet', () => {
     arrange()
-    const { worker, ground } = await bootThatTimesOut(7, 50)
-    // The boot job goes over the wire under a key of its own: it carries no far chunks, which a
-    // later request for the same world asks for.
-    expect(worker.posted[0].key).not.toBe(ground.key)
-    const later = requestTerrain(worker, ground.key, 7, settings(), 50)
-    const late = world(worker.posted[0].key), own = world(ground.key)
-    worker.say(late)
-    worker.say(own)
-    const result = await later
-    expect('data' in result && result.data).toBe(own.data)
+    startBootTerrain(7, 50)
+    // Chunks built at the registry's default level would be thrown away on every device below it.
+    expect(FakeWorker.made[0].posted[0]).not.toHaveProperty('rtinLevels')
   })
 })
