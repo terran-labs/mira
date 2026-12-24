@@ -22,6 +22,7 @@
  */
 import * as T from 'three/webgpu'
 import { Fn, If, attribute, cameraPosition, cross, dot, exp, float, floor, fract, instanceIndex, inverseSqrt, max, mix, normalize, positionGeometry, sin, uniform, varying, vec3, vec4 } from 'three/tsl'
+import { whiteHot as heated } from '../plasma/heat'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
 
@@ -58,6 +59,7 @@ interface SparkBatchState {
   readonly maxLength: { value: number }
   readonly heat: { value: number }
   readonly look: { value: number }
+  readonly taper: { value: number }
   readonly glow: { value: number }
   readonly opacity: { value: number }
 }
@@ -68,6 +70,7 @@ const DEFAULT_SPARK_BATCH_STATE: SparkBatchState = {
   maxLength: { value: 3 },
   heat: { value: 1 },
   look: { value: 1 },
+  taper: { value: 0 },
   glow: { value: 1 },
   opacity: { value: 1 },
 }
@@ -84,6 +87,7 @@ function buildPooledSparkMaterial(solid: boolean): T.MeshBasicNodeMaterial {
   const maxLength: N = uniform(3).onObjectUpdate(({ object }) => readSparkState(object).maxLength.value)
   const heat: N = uniform(1).onObjectUpdate(({ object }) => readSparkState(object).heat.value)
   const look: N = uniform(1).onObjectUpdate(({ object }) => readSparkState(object).look.value)
+  const taper: N = uniform(0).onObjectUpdate(({ object }) => readSparkState(object).taper.value)
   const glow: N = uniform(1).onObjectUpdate(({ object }) => readSparkState(object).glow.value)
   const opacity: N = uniform(1).onObjectUpdate(({ object }) => readSparkState(object).opacity.value)
 
@@ -226,9 +230,9 @@ function buildPooledSparkMaterial(solid: boolean): T.MeshBasicNodeMaterial {
       const cooled: N = float(1).toVar()
       // Skip pow(1.8) and division on round non-streaked stars and on the head cap (trailv == 0).
       If(streakedv.greaterThan(0.001).and(trailv.greaterThan(0.001)), () => {
-        const narrow: N = mix(float(1), float(0.28), trailv.mul(streakedv)).toVar()
+        const narrow: N = mix(float(1), mix(float(0.28), float(0.12), taper), trailv.mul(streakedv)).toVar()
         invNarrow2.assign(float(1).div(narrow.mul(narrow)))
-        cooled.assign(mix(float(1), float(1).sub(trailv).max(1e-4).pow(1.8), streakedv))
+        cooled.assign(mix(float(1), float(1).sub(trailv).max(1e-4).pow(float(1.8).sub(taper.mul(0.6))), streakedv))
       })
       const edge: N = float(1).sub(q2v).toVar(), window: N = edge.mul(edge).toVar()
       const negQ2InvN2: N = q2v.negate().mul(invNarrow2).toVar()
@@ -266,7 +270,7 @@ function buildPooledSparkMaterial(solid: boolean): T.MeshBasicNodeMaterial {
         } else {
           const emberTint: N = tint.mul(vec3(0.9, 0.35, 0.25))
           const body: N = mix(tint, emberTint, uEmber.max(trail.mul(streaked).mul(0.7)))
-          const whiteHot: N = mix(vec3(6, 5.5, 4.8), tint.mul(1.6), 0.3)
+          const whiteHot: N = mix(mix(vec3(6, 5.5, 4.8), tint.mul(1.6), 0.3), heated(tint, 0.5), taper)
           const hot: N = mix(whiteHot, body.mul(1.6), uHot)
           const litA = hot.mul(pv).add(body.mul(hv.mul(0.16).add(bv.mul(0.3))))
           out.assign(vec4(litA.mul(hotGain), opacity.mul(fade).mul(flicker)))
@@ -311,6 +315,8 @@ export class SparkBatch {
   readonly heat = uniform(1)
   /** An incandescent batch only: 0 draws the flat streak, 1 the hot core, tapered trail and halo. */
   readonly look = uniform(1)
+  /** An incandescent batch only: 1 draws a spark out to a point behind its head and keeps its own colour in the heat; 0 as the fireworks are. */
+  readonly taper = uniform(0)
   private origin!: T.InstancedBufferAttribute
   private velocity!: T.InstancedBufferAttribute
   private settings!: T.InstancedBufferAttribute
@@ -374,6 +380,7 @@ export class SparkBatch {
       maxLength: this.maxLength,
       heat: this.heat,
       look: this.look,
+      taper: this.taper,
       glow: this.glow,
       opacity: this.opacity,
     }

@@ -150,6 +150,10 @@ const off4: PresetRow = [0, 0, 0, 0, D, D]
 const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'gfx.shadowQuality': [0, 0, 1, 1, 2, 3],
   'gfx.vehicleShading': [0, 0, 1, 2, 3, 3],
+  // Blur behind the interface glass while playing (src/ui/hudFrost.ts, issue 810): the owner, "disable it
+  // on all layers below high". Read by the stylesheets and by the shader glass; a uniform there, so a
+  // change of level builds nothing.
+  'gfx.glassBlur': [false, false, false, D, D, D],
   // Other vehicles in full detail within this many metres (src/vehicles/skins/mergeStatic.ts):
   // weak levels keep 30, capable ones see full detail further out. Higher levels set by measurement.
   'vehicle.detailNear': [30, 30, 45, 70, 90, 110],
@@ -159,6 +163,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Share of Plasma Thunder's charge funnel drawn (src/gear/chargeField.ts): fewer motes orbit
   // the same orb at lower levels. This uniform needs no material rebuild.
   'thunder.chargeDetail': [0.35, 0.5, 0.7, 0.85, 1, 1],
+  // Share of the light volumes gear plasma throws on the world (src/gear/plasma/PlasmaLights.ts, issue
+  // 825). Each reads the frame's depth, so none at Minimal and Low, where soft ground discs stand in.
+  'fx.plasma.lightDetail': [0, 0, 0.35, 0.6, 1, 1],
   'water.ripples': [false, true, true, true, true, true],
   'water.rippleSize': [64, 64, 96, 128, 128, 256],
   'water.spray': [false, true, true, true, true, true],
@@ -168,6 +175,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Fine ripple streaks in the Alpine lake's reflections (surface.ts, issue 762): one more noise per
   // near lake pixel, so High and up only. The phone path never draws them.
   'water.lakeStreaks': [0, 0, 0, D, D, D],
+  // River bed stones (#816, water/riverBed.ts): how many sizes are drawn near the camera. Phones up to
+  // High read one drawn texture of all three instead.
+  'water.riverStones': [1, 2, D, D, D, D],
   'water.caustics': [0, D, D, D, D, D],
   'water.sunPath': [0, 0.35, 0.75, D, D, D],
   'water.seabedLife': [0, 0, 0.45, 0.75, D, D],
@@ -1917,9 +1927,38 @@ export class QualityController implements QualitySource {
   /** Covers cold graphics settings behind the transition veil; defaults to immediate execution. */
   preparePostChange: (label: string, apply: () => void, rollbackShading?: () => void) => void = (_label, apply) => apply()
 
+  /** Counts the player's level choices, so a late fallback never replaces a newer one. */
+  private levelChoices = 0
+  /** The change that puts a level back, known by itself: one the shell drops leaves nothing set. */
+  private levelReturn: (() => void) | null = null
+  /**
+   * Remember the level a covered change is about to replace. The returned function puts it back with
+   * its pin and the player's own settings, and says whether there was a level to put back: nothing
+   * automatic may change the level a player chose, pin Auto or clear their settings (#931).
+   * `change` is what is about to be applied.
+   */
+  holdLevel(change: () => void): () => boolean {
+    // It is itself such a return: if that runs out of time too, it ends there.
+    if (change === this.levelReturn) return () => false
+    const { level, levelPinned } = this.governor, overrides = { ...this.overrides }, choices = this.levelChoices
+    return () => {
+      if (this.disposed || this.governor.level === level || this.levelChoices !== choices) return false
+      this.manualChange(level, this.levelReturn = () => {
+        if (this.disposed || this.levelChoices !== choices) return
+        this.governor.reset(level, 'manual')
+        this.governor.levelPinned = levelPinned
+        this.overrides = { ...overrides }
+        this.lastReason = 'manual'
+        this.reapply = true
+        this.apply('governor', true) // not 'player', which clears the settings just put back
+      })
+      return true
+    }
+  }
   /** The player chooses a level: its whole preset applies and every override is cleared. */
   setLevel(level: number) {
     if (this.disposed) return
+    this.levelChoices++
     const target = levelNumber(level)
     this.manualChange(target, () => {
       if (this.disposed) return

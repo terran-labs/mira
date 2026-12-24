@@ -28,6 +28,12 @@ export const flatShaderSelected = (isWebGPU = true, level = qualityLevel.value) 
 export const glassShaderSelected = (isWebGPU = true, level = qualityLevel.value) =>
   (glassStyle.value === GLASS_LIQUID && level >= 2) || flatShaderSelected(isWebGPU, level)
 
+/** The Diagnostics line while the stylesheets, not the shader, paint the glass (glass.css, --flat-control-filter). */
+export function cssGlassLine(): string {
+  const filter = getComputedStyle(document.documentElement).getPropertyValue('--flat-control-filter').trim()
+  return `Glass: Flat, drawn by CSS, blur ${filter && filter !== 'none' ? 'on' : 'off'}; shader glass not in use`
+}
+
 // The selected style starts shader preparation. The painted style changes only when a
 // renderer presents its first frame. A retiring renderer cannot clear its successor.
 type GlassRenderer = 'lobby' | 'drive'

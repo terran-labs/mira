@@ -3,12 +3,13 @@
  * sees a translucent centre, while an observer sees a short tip along the aim.
  */
 import * as T from 'three/webgpu'
-import { Fn, If, attribute, cameraPosition, cameraWorldMatrix, cos, cross, dot, exp, float, floor, fract, inverseSqrt, max, mix, normalize, positionGeometry, positionWorld, sin, uniform, uniformArray, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, cameraPosition, cameraViewMatrix, cameraWorldMatrix, cos, cross, dot, exp, float, floor, fract, inverseSqrt, max, mix, normalize, positionGeometry, positionWorld, sin, uniform, uniformArray, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../shared/params'
 import type { Game } from '../core/Game'
 import { hotExposureNode } from '../vehicles/skins/hotExposure'
 import { vehicleNightAmount } from '../vehicles/skins/nightReadability'
 import { attachWaterHalf, waterHalfWeight } from '../world/water/sideOfSurface'
+import { gasLight } from './plasma/heat'
 import { thunderChargeFocus, thunderChargeGlow, thunderChargeLength, thunderChargeRush } from './thunderParams'
 import { sharedLook, warmGear } from './warm'
 
@@ -31,6 +32,8 @@ const MOTES = 32
 /** Each charger has a set of motes, a central orb and a short aim tip. */
 export const PER_SLOT = MOTES + 2
 const ORB = 1, TIP = 2
+/** A mote's wake: the share of its path it reaches back over, and the longest it is drawn, in the mote's own radii. */
+const WAKE = 0.05, WAKE_MOST = 1.4
 
 /** The funnel starts this far ahead of the cockpit, m, and this wide. */
 export const FUNNEL_NEAR = 0.8, FUNNEL_NEAR_RADIUS = 0.62
@@ -235,6 +238,29 @@ export class ChargeField {
       return e
     })().toVar()
     const billboardOffset = cameraWorldMatrix.mul(vec4(corner.xy, 0, 0)).xyz
+    const tipRadius: N = mix(float(FUNNEL_TIP_RADIUS), reach.mul(this.focusTan), eye)
+    const moteSize: N = seed.z.mul(0.10).add(0.075).mul(charge.mul(0.4).add(0.8)).mul(mix(float(1), float(0.72), eye))
+    /** Where on its spiral a mote is, `u` of the way along it. */
+    const spiral = (u: N): N => {
+      const axis = way.xyz
+      const ref = axis.y.abs().greaterThan(0.95).select(vec3(1, 0, 0), vec3(0, 1, 0))
+      const radial = normalize(cross(ref, axis)).toVar(), tangent = cross(axis, radial)
+      const angle = floor(seed.y).mul(2 * Math.PI / 3).add(u.mul(6.4)).add(way.w.mul(0.7)).add(seed.z.mul(0.22)).toVar()
+      const radius = mix(float(FUNNEL_NEAR_RADIUS), tipRadius, u.pow(0.85)).add(seed.z.mul(0.14).mul(float(1).sub(u)))
+      return origin.add(axis.mul(mix(float(FUNNEL_NEAR), reach, u))).add(radial.mul(cos(angle)).add(tangent.mul(sin(angle))).mul(radius))
+    }
+    // Which way a mote crosses the view (xy, a unit vector) and how long its wake is, in its own radii (z).
+    const travel: N = Fn(() => {
+      const out = vec3(0, 1, 0).toVar()
+      If(shown.and(isOrb.or(isTip).not()), () => {
+        const gone = cameraViewMatrix.mul(vec4(spiral(run).sub(spiral(max(run.sub(WAKE), 0))), 0)).xy.toVar()
+        const length = gone.length().toVar()
+        If(length.greaterThan(1e-4), () => { out.assign(vec3(gone.div(length), length.div(moteSize.mul(0.5)).min(WAKE_MOST))) })
+      })
+      return out
+    })().toVar()
+    // Across and along the quad in the ball's own radii: its centre at 0, a mote's wake below it.
+    const ball: N = vec3(corner.x.mul(2), corner.y.greaterThan(0).select(float(1), travel.z.add(1).negate()), travel.z).toVar()
 
     const positionNode: N = Fn(() => {
       const out = vec3(origin).toVar()
@@ -256,16 +282,13 @@ export class ChargeField {
           If(isOrb, () => {
             diameter.assign(charge.mul(0.98).add(0.55).mul(mix(float(1), float(0.58), eye)))
           }).Else(() => {
-            const ref = axis.y.abs().greaterThan(0.95).select(vec3(1, 0, 0), vec3(0, 1, 0))
-            const radial = normalize(cross(ref, axis)).toVar(), tangent = cross(axis, radial)
-            const angle = floor(seed.y).mul(2 * Math.PI / 3).add(run.mul(6.4)).add(way.w.mul(0.7)).add(seed.z.mul(0.22)).toVar()
-            const tipRadius = mix(float(FUNNEL_TIP_RADIUS), reach.mul(this.focusTan), eye)
-            const radius = mix(float(FUNNEL_NEAR_RADIUS), tipRadius, run.pow(0.85)).add(seed.z.mul(0.14).mul(float(1).sub(run)))
-            centre.assign(origin.add(axis.mul(mix(float(FUNNEL_NEAR), reach, run)))
-              .add(radial.mul(cos(angle)).add(tangent.mul(sin(angle))).mul(radius)))
-            diameter.assign(seed.z.mul(0.10).add(0.075).mul(charge.mul(0.4).add(0.8)).mul(mix(float(1), float(0.72), eye)))
+            centre.assign(spiral(run))
+            diameter.assign(moteSize)
           })
-          out.assign(centre.add(billboardOffset.mul(diameter)))
+          // Turned to the way it crosses the view. The orb has no wake and does not turn.
+          const x = ball.x.mul(0.5), y = ball.y.mul(0.5)
+          const flat = vec4(travel.y.mul(x).add(travel.x.mul(y)), travel.y.mul(y).sub(travel.x.mul(x)), 0, 0)
+          out.assign(centre.add(isOrb.select(billboardOffset, cameraWorldMatrix.mul(flat).xyz).mul(diameter)))
         })
       })
       return out
@@ -290,7 +313,7 @@ export class ChargeField {
       })
       return m
     })().toVarying('vChargeMeta')
-    const xy: N = corner.xy.mul(2)
+    const drawn: N = ball.toVarying('vChargeBall'), xy: N = drawn.xy, wake: N = drawn.z
 
     const evalChargeFor = (half: 'near' | 'far' | 'auto') => Fn(() => {
       const out = vec4(0, 0, 0, 0).toVar()
@@ -309,7 +332,7 @@ export class ChargeField {
         }).Else(() => {
           const r2 = xy.dot(xy).toVar()
           // Reject outer quad corners before evaluating 10-wave-sine waterHalfWeight.
-          If(r2.lessThan(1), () => {
+          If(r2.lessThan(1).or(wake.greaterThan(0.001).and(xy.y.lessThan(0))), () => {
             const weight = meta.x.mul(waterHalfWeight(positionWorld, half)).toVar()
             If(weight.greaterThan(0.001), () => {
               // Project soft gas lobes through the sphere. Their emission falls continuously
@@ -321,7 +344,7 @@ export class ChargeField {
               const red = vec3(1.55, 0.052, 0.018), warm = vec3(2.6, 0.82, 0.39)
               If(meta.y.greaterThan(0.5), () => {
                 const t = this.clock.mul(0.83)
-                const depth = float(1).sub(r2).sqrt()
+                const depth = max(float(1).sub(r2), 0).sqrt()
                 const fold = sin(xy.y.mul(5.4).add(depth.mul(2.8)).sub(t)).toVar()
                 const filament = xy.x.mul(1.35).add(xy.y.mul(0.55)).add(fold.mul(0.39)).toVar()
                 const eddy = xy.y.sub(sin(xy.x.mul(5.2).add(fold).add(t)).mul(0.38)).toVar()
@@ -350,8 +373,20 @@ export class ChargeField {
                 })
                 out.assign(vec4(gas.add(warm.mul(wisps).mul(halo)).add(core).mul(aperture), weight))
               }).Else(() => {
-                const core = body.mul(body)
-                out.assign(vec4(red.mul(halo.mul(0.42)).add(mix(red, warm, meta.w.mul(0.65)).mul(body)).add(warm.mul(core)), weight))
+                // A small ball of the same gas: a thread folds slowly through it, no two alike, over a
+                // thin red glow, and a short wake lies back along its spiral (#825).
+                const t = this.clock.mul(1.4).add(meta.w.mul(43))
+                const fold = sin(xy.y.mul(3.7).add(max(float(1).sub(r2), 0).sqrt().mul(2.2)).sub(t))
+                const strand = xy.x.mul(1.5).add(fold.mul(0.45)).toVar()
+                const thread = exp(strand.mul(strand).mul(-4)).toVar()
+                const trail = float(0).toVar()
+                If(xy.y.lessThan(0).and(wake.greaterThan(0.001)), () => {
+                  const s = xy.y.negate().div(wake.add(1)).clamp(0, 1).toVar(), left = float(1).sub(s)
+                  const side = xy.x.div(float(1).sub(s.mul(0.65))).toVar()
+                  trail.assign(exp(side.mul(side).mul(-5)).mul(max(float(1).sub(xy.x.mul(xy.x)), 0)).mul(left).mul(left).mul(hermite(xy.y.negate(), 0, 1 / 0.6)))
+                })
+                const dense = halo.mul(0.55).add(body.mul(thread.mul(0.6).add(0.9))).add(trail.mul(0.24)).toVar()
+                out.assign(vec4(gasLight(vec3(1.55, 0.06, 0.02), dense).add(vec3(2.2, 1, 0.3).mul(body.mul(body).mul(thread.mul(0.6).add(0.4)).mul(0.7))), weight))
               })
             })
           })

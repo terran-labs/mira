@@ -2,6 +2,10 @@
  * A WebSocket that reconnects. Binary frames arrive as ArrayBuffer, text as string.
  */
 import { longFrames } from '../core/longFrames'
+import { releaseOf } from '../../shared/protocol'
+
+/** The build's calendar version, from the bundler (vite.config.ts); absent on a development build. */
+declare const __MIRA_BUILD__: string | undefined
 export type ConnectionState = 'connecting' | 'open' | 'closed'
 
 /** Close code for a socket this client gave up on because its open handler failed. */
@@ -333,6 +337,10 @@ export class Connection {
 export function serverUrl(room: string, extra: Record<string, string> = {}): string {
   let q = `/ws?room=${encodeURIComponent(room)}`
   for (const [k, v] of Object.entries(extra)) q += `&${encodeURIComponent(k)}=${encodeURIComponent(v)}`
+  // Players share a room only on the same release (#836): the room server seats a client that
+  // names another release than its own with that release's players. A development build has none.
+  const release = releaseOf(typeof __MIRA_BUILD__ === 'string' ? __MIRA_BUILD__ : null)
+  if (release) q += `&rel=${release}`
   // A build whose pages are not served by the room server (the Android app in
   // tools/android-webview carries them inside the package) names the server at build time.
   // An HTTPS page can only open secure sockets, so there a plain ws:// setting (a development

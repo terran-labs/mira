@@ -13,7 +13,7 @@ import { bakeCanopyCover, packRoadCanopy } from '../../src/world/terrain/canopyC
 import { ClipmapField, SMOOTH_FLAG, packClipmap } from '../../src/world/terrain/clipmapField'
 import { MICRO_FLAG, reliefExclusions } from '../../src/world/terrain/clipmapMicro'
 import { COLLIDER_MARGIN, createTerrainCollider, heightfieldDesc } from '../../src/world/terrain/collider'
-import { MAX_TREES, MIN_PLANT_HEIGHT, ROAD_CLEARANCE, SPECIES, TREE_STRIDE, desertCactusShare, forestPass } from '../../src/world/terrain/forest'
+import { MAX_TREES, MIN_PLANT_HEIGHT, ROAD_CLEARANCE, SPECIES, TREE_STRIDE, desertCactusShare, forestPass, onCliffFace } from '../../src/world/terrain/forest'
 import { SPAWN_BLEND_RADIUS, generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { fbm, hash2, smoothstep, subSeed } from '../../src/world/terrain/noise'
 import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
@@ -290,7 +290,12 @@ function referenceForestPass(data: TerrainData): Float32Array {
       if (out.length >= MAX_TREES * TREE_STRIDE) break
     }
   }
-  return new Float32Array(out)
+  // #917: the shipped pass takes trees off cliff faces after placement; the reference does the same.
+  const culled: number[] = []
+  for (let at = 0; at < out.length; at += TREE_STRIDE) {
+    if (!onCliffFace((px, pz) => s.heightAt(px, pz), out[at], out[at + 1], out[at + 2])) culled.push(...out.slice(at, at + TREE_STRIDE))
+  }
+  return new Float32Array(culled)
 }
 
 describe('Wave 45C/46D clipmap, collider, and forest bit-exact acceleration (#151)', () => {

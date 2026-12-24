@@ -1,0 +1,25 @@
+#!/bin/bash
+# nexus-build.sh <commit>: a production build kept in ~/mira-builds/<short commit> for captures and frame
+# cost, laid out as tools/promote-stable.sh freezes one. The last line is the folder. A build already there
+# is reused. It takes a suite slot, except inside a job of ours that holds one (NEXUS_NESTED=1).
+set -eu
+SHA="$(git -C "$HOME/mira" rev-parse -q --verify "$1^{commit}")" || { echo "$1 is not on Nexus; ship it first" >&2; exit 2; }
+DEST="$HOME/mira-builds/${SHA:0:9}"
+[ ! -f "$DEST/dist/build.json" ] || { echo "$DEST"; exit 0; }
+if [ -z "${NEXUS_INNER:-}${NEXUS_NESTED:-}" ]; then
+  . "$HOME/mira-runner/nexus-lanes.sh"
+  queue_only run "$1" "build-${SHA:0:9}" -- "~/mira-runner/nexus-build.sh $1"
+  exec env NEXUS_INNER=1 MIRA_HEAVY_ROOT="$HOME/mira-locks/suite" MIRA_HEAVY_SLOTS="$SUITE_SLOTS" MIRA_HEAVY_LANE=heavy \
+    MIRA_HEAVY_TIMEOUT_S=1500 python3 "$HOME/mira-runner/heavy.py" bash "$0" "$@"
+fi
+. "$HOME/mira-runner/nexus-lib.sh"
+trap drop_tree EXIT; trap 'exit 143' TERM INT
+make_tree "$SHA" >&2
+ID="nexus-${SHA:0:9}"; export MIRA_FREEZE_ID="$ID"
+limit 900 npm run build >"$HOME/mira-logs/build-${SHA:0:9}.log" 2>&1 || { tail -30 "$HOME/mira-logs/build-${SHA:0:9}.log" >&2; exit 1; }
+NEW="$DEST.$$"; mkdir -p "$NEW"
+cp -R dist wrangler.toml wrangler.staging.toml server shared src package.json tsconfig.json "$NEW/"
+mv node_modules "$NEW/node_modules"
+printf '{"id":"%s","commit":"%s","version":"%s"}\n' "$ID" "$SHA" "${SHA:0:9}" > "$NEW/dist/build.json"
+if [ -d "$DEST" ]; then rm -rf "$NEW"; else mv "$NEW" "$DEST"; fi
+echo "$DEST"
