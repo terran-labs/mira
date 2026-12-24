@@ -293,6 +293,9 @@ class EffectWorld implements System {
       const waterSplit=mayHaveWaterSplit()
       let index=0
       const list=this.vehicleList
+      // Read here and not in update: PostChain sets a frame's share after update and before this draw, so the
+      // cones and the volume split a beam by the same number, however far one slow frame moved it (#954).
+      setConeHandoff(froxelBeamShare())
       beginFroxelLamps(eye.x,eye.y,eye.z)
       for(let i=0;i<list.length;i++)index=list[i].writeCones(this.cones,index,list[i].coneLevel*gain,eye,waterSplit)
       hideUnusedCones(this.cones,index)
@@ -544,7 +547,6 @@ class EffectWorld implements System {
     }
     // While the volume fades the cones draw the rest of each beam, so none goes dark or doubles (#954).
     const beamShare=froxelBeams?froxelBeamShare():0
-    setConeHandoff(beamShare)
     const drawCones=conesOn && (beamShare<1 || wetLamp)
     const waterSplit=(drawCones||poolsOn)?mayHaveWaterSplit():false
     this.cones.visible=drawCones

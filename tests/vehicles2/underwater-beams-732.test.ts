@@ -16,7 +16,7 @@ import * as T from 'three/webgpu'
 import type { Game, System } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
 import { attachVehicleEffects } from '../../src/vehicles/effects'
-import { hasCone, headlightCones } from '../../src/vehicles/effects/cones'
+import { froxelLampDryShare, hasCone, headlightCones } from '../../src/vehicles/effects/cones'
 import { headlightsEnabled } from '../../src/vehicles/effects/headlights'
 import { LAMP_POSES } from '../../src/vehicles/effects/lamps'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
@@ -32,7 +32,7 @@ afterEach(() => { while (restore.length) restore.pop()!() })
 const CONE_KINDS = VEHICLE_KINDS.map(v => v.kind).filter(k => hasCone(k) && k in LAMP_POSES) as (keyof typeof LAMP_POSES)[]
 
 /** One vehicle's lamps `lampHeight` above (negative: below) a sea at 0 over a bed 30 m down. */
-function rig(kind: keyof typeof LAMP_POSES, lampHeight: number, opts: { froxel: boolean; night: number; share?: number }) {
+function rig(kind: keyof typeof LAMP_POSES, lampHeight: number, opts: { froxel: boolean; night: number; share?: number; drawnShare?: number }) {
   const prev = { lights: headlightsEnabled.value, cones: headlightCones.value, quality: qualityLevel.value }
   restore.push(() => {
     headlightsEnabled.value = prev.lights
@@ -78,6 +78,8 @@ function rig(kind: keyof typeof LAMP_POSES, lampHeight: number, opts: { froxel: 
   restore.push(detach)
   const world = systems[0] as unknown as { update(dt: number): void }
   world.update(1)
+  // The post chain sets the frame's share between the update and the draw.
+  setFroxelBeamShare(opts.drawnShare ?? opts.share ?? 1)
   const near = scene.getObjectByName('headlight-cones') as T.InstancedMesh
   const far = scene.getObjectByName('headlight-cones-beyond-water') as T.InstancedMesh
   // Write the batch as the renderer would just before drawing it.
@@ -119,6 +121,30 @@ describe('headlight beams under water (#732)', () => {
       expect(r.near.visible).toBe(true)
       expect(r.light(0) + whole * share).toBeCloseTo(whole, 5)
     }
+  })
+
+  it('splits a beam by the share of the frame being drawn, not the one before (#954)', () => {
+    // A slow frame can move the share by half in one step: a cone still on the old one leaves a dim or a double beam.
+    const whole = rig('buggy', 2, { froxel: false, night: 1 }).light(0)
+    for (const [before, now] of [[0.9, 0.2], [0.2, 0.9]]) {
+      const r = rig('buggy', 2, { froxel: true, night: 1, share: before, drawnShare: now })
+      expect(r.light(0)).toBeCloseTo(whole * (1 - now), 5)
+    }
+  })
+
+  it('leaves a deep lamp its whole cone while the volume fades (#954)', () => {
+    const whole = rig('buggy', -25, { froxel: false, night: 1 }).light(0)
+    expect(whole).toBeGreaterThan(0)
+    expect(rig('buggy', -25, { froxel: true, night: 1, share: 0.3 }).light(0)).toBeCloseTo(whole, 5)
+  })
+
+  it('takes only the dry part of a lamp just under the surface from its cone as the volume fades (#954)', () => {
+    const at = (share?: number) => rig('buggy', -0.1, { froxel: share !== undefined, night: 1, share }).light(0)
+    const whole = at(), dry = 1 - at(1) / whole
+    expect(dry).toBeCloseTo(froxelLampDryShare(0.1), 5)
+    expect(dry).toBeGreaterThan(0)
+    expect(dry).toBeLessThan(1)
+    expect(at(0.3)).toBeCloseTo(whole * (1 - dry * 0.3), 5)
   })
 })
 
