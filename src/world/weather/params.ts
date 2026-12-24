@@ -69,6 +69,15 @@ export const weatherShared = defineParam<number>({
   id: 'weather.shared', label: 'One weather for every player and level (preview)', group, scope: w,
   default: 0, min: 0, max: 1, step: 1,
 })
+let sharedInPlay = weatherShared.value > 0
+/**
+ * weather.shared as the world in play has it. Shaders are built for the one or the other (weatherStateNodes.ts
+ * sharedTurn), and the setting itself moves the moment anyone in the room switches it. This follows only where a
+ * build is out of sight: as a world is made, and behind the settings veil (Environment.ts). Whatever answers to
+ * the setting reads this, so that shaders, drift and map all change together, and no build key reads the setting.
+ */
+export const sharedWeather = (): boolean => sharedInPlay
+export function adoptSharedWeather(): void { sharedInPlay = weatherShared.value > 0 }
 
 /**
  * The land's weather follows this world's own wind (#954): cloud builds on the slopes that face it, the

@@ -57,7 +57,7 @@ import { BASE_DIP, BASE_LIFT, OROGRAPHIC_DIP, TOWER_RISE } from '../../fx/post/c
 import { COVER_MOST, KIND_TOP, LIFT_COVER, MOIST_TOP } from '../../fx/post/cloudLook'
 import { CLOUD_STORM_SPEEDUP } from './clouds'
 import type { MovingWeather } from './movingWeather'
-import { weatherShared } from './params'
+import { sharedWeather } from './params'
 import type { WeatherMap } from './weatherMap'
 import { type FogMap, type WeatherMapData, type WeatherSample, fogHourWeights, sampleFogMap, sampleWeatherMap } from './weatherSample'
 import { type WindFrame, windAt } from './wind'
@@ -338,7 +338,7 @@ export interface WeatherSource {
 }
 
 export interface WeatherState {
-  /** weather.shared is on: drift comes from the room's clock. */
+  /** weather.shared is on in this world (params.ts sharedWeather): drift comes from the room's clock. */
   readonly shared: boolean
   /** The weather jumped. Key a history to this, and to nothing else here (the list at the top of the file). */
   readonly version: number
@@ -375,14 +375,14 @@ export function activeWeather(): WeatherState | null { return active }
 export function createWeatherState(source: WeatherSource): WeatherState {
   let version = 1, frame = source.frame(), turn = 0, clock = source.now()
   const drift = { x: 0, z: 0 }
-  const seen = { layout: source.weatherMap.layout, fog: frame.fog, air: frame.air > 0, clock: NaN, law: { ...source.law() }, on: weatherShared.value > 0 }
+  const seen = { layout: source.weatherMap.layout, fog: frame.fog, air: frame.air > 0, clock: NaN, law: { ...source.law() }, on: sharedWeather() }
   const update = (now = source.now(), hold = false): boolean => {
     clock = now
     source.weatherMap.move(now, hold)
     // One map at a time, the fog's first: the cloud's takes its share of the fog as it is built.
     const placed = !hold && !source.stepFog?.(BUILD_BUDGET_MS) && source.weatherMap.step(BUILD_BUDGET_MS)
     frame = source.frame()
-    const law = source.law(), map = source.weatherMap, on = weatherShared.value > 0
+    const law = source.law(), map = source.weatherMap, on = sharedWeather()
     let jumped = map.layout !== seen.layout || seen.fog !== null && frame.fog !== seen.fog
     if (seen.air !== frame.air > 0) jumped = true
     const was = seen.law
@@ -400,7 +400,7 @@ export function createWeatherState(source: WeatherSource): WeatherState {
     return placed
   }
   const state: WeatherState = {
-    get shared() { return weatherShared.value > 0 },
+    get shared() { return sharedWeather() },
     get version() { return version },
     get revision() { return source.weatherMap.revision },
     get frame() { return frame },
