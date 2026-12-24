@@ -239,7 +239,7 @@ describe('the room', () => {
     room.receive(peer, encodeState({ id: 0, bot: false, t: now(), p, q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0], input: { x: 0, y: 0, z: 0, w: 0, brakes: false, special: false, fire: false } }))
   const offer = (peer: Peer, v: UfoVisit) => { place(peer, [v.anchor.x, v.anchor.y, v.anchor.z]); room.receive(peer, JSON.stringify({ type: 'ufo', v: encodeUfoVisit(v) })) }
 
-  beforeEach(() => { clock = BASE * 1000; room = new Room({ name: 'ufo-test', now: () => clock }) })
+  beforeEach(() => { clock = BASE * 1000; room = new Room('ufo-test', { now: () => clock }) })
 
   it('relays a call to everyone, keeps one visit, and hands it to a late joiner in progress', () => {
     const a = join('a'), b = join('b')
