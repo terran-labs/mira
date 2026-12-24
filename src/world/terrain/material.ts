@@ -22,6 +22,7 @@ import { shadeAt } from './seamShift'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { applyCurve } from '../curve'
 import { MIRE_MUD_DROWNED, mireGroundZones } from './mireZones'
+import { MIRE_LITTER, MIRE_SCUM, MIRE_SURFACE, mireSurfaceNode } from './mireSurface'
 import { LOOK_MIRE, MIRE_WETLAND, paletteFor } from './palettes'
 import { LOOK_GLACIAL, type GlacialFieldPhases } from './glacialFields'
 import { glacialSurface } from './glacialMaterial'
@@ -73,6 +74,11 @@ import { qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core
 const R = { group: 'Terrain', scope: 'client', default: 1, min: 0, max: 1, step: 0.01 } as const
 /** Centimetre to decimetre grain in the normal near the camera, gone by 60 m; ripples on sand. */
 export const terrainDetailNormal = defineParam({ ...R, id: 'terrain.detailNormal', label: 'Ground: close-up grain' })
+/**
+ * The Mire's mud close up (#919, mireSurface.ts): cracked plates, pits, ripples and single stems near
+ * the camera. A uniform, so a level drops it without a new shader (PRESET_TABLE).
+ */
+export const terrainMireSurface = defineParam({ ...R, id: 'terrain.mireSurface', label: 'Mire: mud surface close up' })
 /** Roughness by zone (rock, ash, road) and glitter on sand and snow. Half by default since 30 November 2026. */
 export const terrainSurfaceResponse = defineParam({ ...R, default: 0.5, id: 'terrain.surfaceResponse', label: 'Ground: surface response and glitter' })
 /** Hue and value drift every few hundred metres. */
@@ -1073,6 +1079,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const mireOn = uniform(0)
   /** The colour of each of its zones (MIRE_WETLAND, palettes.ts). */
   const mirePal: Record<'crust' | 'mud' | 'turf', GroundNode> = { crust: U(MIRE_WETLAND.crust), mud: U(MIRE_WETLAND.mud), turf: U(MIRE_WETLAND.turf) }
+  /** terrain.mireSurface: how much of the mud's close detail is drawn. */
+  const uMireSurface = uniform(terrainMireSurface.value)
+  const mireLitter = U(MIRE_LITTER), mireScum = U(MIRE_SCUM)
   const snowLine = uniform(1e6)
   // Elevation zones (#762, elevationZones.ts): the live snow and ice settings, shares of the summit height.
   // The highest ground: zones are shares of it (setZoneTop; until set, the summit).
@@ -2174,6 +2183,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     .mul(float(2).div(cameraProjectionMatrix.mul(vec4(0, 1, 0, 0)).y.mul(viewportSize.y)))
     .div(max(cameraPosition.sub(p).normalize().dot(surfaceNormal).abs(), 0.12))
   const resolved = (frequency: number) => float(1).sub(smoothstep(0.25, 0.75, worldFoot.mul(frequency)))
+  /**
+   * The Mire's mud surface at this pixel (#919, mireSurface.ts): relief, tone, water film and
+   * litter, worked out once and read by colour, roughness and the normal. Zero, for one uniform
+   * test, off the Mire's look.
+   */
+  const mireSurf: GroundNode = mireSurfaceNode({
+    on: mireOn, amount: uMireSurface, at: pN, zones: mireZones, above: aboveSea, slope: terrainSlope,
+    cliff: terrainCliff, foot: worldFoot, dist: camDist, fine, mid: terrainMid,
+  }).toVar()
   // A stretched grain in the ground plane. Use the same transform for its
   // position and derivatives so grazing pixels filter across the short axis.
   const duffCoordinates = (at: GroundNode) => vec3(
@@ -2700,7 +2718,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       // Anchor the shared grain before the natural-ground branch so colour
       // and the other material outputs can reference it in the same scope.
       if (sierraCloseGrain) anchorNode = anchorNode.add(sierraCloseGrain)
-      if (withWetShore) anchorNode = anchorNode.add(shoreWet).add(mireZones.x)
+      if (withWetShore) anchorNode = anchorNode.add(shoreWet).add(mireZones.x).add(mireSurf.x)
       if (withSnow) anchorNode = anchorNode.add(curSnow)
       if (withRouteLook) {
         anchorNode = anchorNode
@@ -2962,6 +2980,16 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         })
       }
       if (withWetShore) {
+        // The Mire's mud (#919): paler plate rims, dark cracks and pits, dead stems and the
+        // water's scum line, laid before the wet darkening so wet mud darkens them with it.
+        If(mireOn.greaterThan(0.5), () => {
+          const natural = float(1).sub(max(paved, max(padMask, padShoulder))).clamp(0, 1).toVar()
+          const surf = vec4(mireSurf).toVar()
+          const laid = out.mul(surf.y.mul(natural).add(1).max(0.2)).toVar()
+          laid.assign(mix(laid, mireLitter, surf.w.max(0).mul(natural)))
+          laid.assign(mix(laid, mireScum, surf.w.negate().max(0).mul(natural).mul(0.8)))
+          out.assign(laid.mul(float(1).sub(surf.z.mul(natural).mul(0.3))))
+        })
         // Sierra's natural bank already darkens toward the water. Keep the
         // shared wet colour where the underlying pad and road still show.
         const wetColour = granitic ? shoreWet.mul(max(paved, max(padMask, padShoulder))).toVar() : shoreWet
@@ -3212,12 +3240,22 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const sheenWet = biomeGranitic
       ? shoreWet.mul(float(1).sub(smoothstep(0.04, 0.1, float(1).sub(vec3(surfaceNormal).y)))).mul(0.5).toVar()
       : shoreWet
-    const wetted = (r: GroundNode): GroundNode => !withWetShore ? r : Fn((_: unknown[], builder: GroundNode) => {
+    const wetSheen = (r: GroundNode): GroundNode => Fn((_: unknown[], builder: GroundNode) => {
       if (useShaderF16(builder)) {
         enableF16(builder)
         return terrainWettedRoughF16({ rIn: r, midIn: mid, shoreWetIn: sheenWet })
       }
       return mix(r, mid.mul(0.5).add(0.5).clamp().mul(WET_ROUGHNESS[1] - WET_ROUGHNESS[0]).add(WET_ROUGHNESS[0]), sheenWet)
+    })()
+    // A film of water on the Mire's mud (#919, mireSurface.ts) is a mirror for the sky; dead stems lying on it are matt.
+    const wetted = (r: GroundNode): GroundNode => !withWetShore ? r : Fn(() => {
+      const out = float(wetSheen(r)).toVar()
+      If(mireOn.greaterThan(0.5), () => {
+        const surf = vec4(mireSurf).toVar()
+        const natural = float(1).sub(paved)
+        out.assign(mix(mix(out, float(0.9), surf.w.max(0).mul(natural)), float(MIRE_SURFACE.filmRoughness), surf.z.mul(natural)))
+      })
+      return out
     })()
     if (!rich) {
       const plain = withTrack
@@ -3415,6 +3453,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         height.addAssign((withSparkle ? close.add(ripple).add(roadMicro) : close.add(roadMicro)).mul(closeFade).mul(uDetail))
       })
     }
+    // The Mire's mud (#919, mireSurface.ts): its plates, pits, ripples and stems; a water film lies flat.
+    If(mireOn.greaterThan(0.5), () => {
+      const natural = float(1).sub(paved)
+      height.assign(height.mul(float(1).sub(mireSurf.z.mul(natural).mul(0.92))).add(mireSurf.x.mul(natural)))
+    })
     // Granite height supplies the relief on these faces. Keep the original
     // normal bands in the uncovered surface, with a gradual handoff at its edges.
     if (!pbrAlpine) {
@@ -3828,6 +3871,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       return
     }
     if (id === terrainRelief.def.id) { uRelief.value = terrainRelief.value; return }
+    if (id === terrainMireSurface.def.id) { uMireSurface.value = terrainMireSurface.value; return }
     if (id === terrainCliffRelief.def.id) { uCliffRelief.value = terrainCliffRelief.value; return }
     if (id === terrainMacroNormalsAA.def.id) { uFarRelief.value = terrainMacroNormalsAA.value > 0 ? 1 : 0; return }
     if (id === terrainMarsRealism.def.id) { syncMarsRealism(); return }

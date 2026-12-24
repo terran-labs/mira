@@ -210,6 +210,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // grain in colour and roughness. Read only with terrain.cliffGeology on.
   'terrain.cliffGeologyDetail': [0, 0, 1, 2, 2, 2],
   'terrain.detailNormal': [0, D, D, D, D, D],
+  // The Mire's mud close up (#919): plates, pits, ripples and stems near the camera. A uniform in the
+  // ground's shader, so the level that drops it compiles nothing.
+  'terrain.mireSurface': [0, D, D, D, D, D],
   'terrain.surfaceResponse': [0, D, D, D, D, D],
   'terrain.macroColour': [0, D, D, D, D, D],
   'terrain.accent': [0, D, D, D, D, D],
