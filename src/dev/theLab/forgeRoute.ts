@@ -88,6 +88,7 @@ export function forgeRoute(query: URLSearchParams): URLSearchParams {
     choice('state', GAMEPLAY_STATES.map(s => s.id))
     number('seed', 1, 999998, true)
   } else if (section === 'vehicles') {
+    choice('study1065', ['0', '1', '2', '3'])
     if (studies.includes(exhibit)) result.set('vehicle', exhibit)
     else id('vehicle')
     id('group'); id('design')

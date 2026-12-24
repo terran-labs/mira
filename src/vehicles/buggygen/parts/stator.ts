@@ -1,5 +1,6 @@
 import type * as THREE from 'three/webgpu'
 import { Mesh } from './kit'
+import { study } from '../study'
 
 /**
  * The hub motor's stator, after the owner's RimSimple: an angular bow tie across the hub. Its
@@ -44,7 +45,8 @@ function buildSection(row: number[]): readonly [number, number, number][] {
 const STATOR_SECTIONS = STATOR_STATIONS.map(buildSection)
 const ROWS_LOD2 = [0, 3, 4] as const
 const ROWS_LOD1 = [0, 1, 3, 4] as const
-const ROWS_LOD0 = [0, 1, 2, 3, 4] as const
+// Omit the nearly parallel inner station to pay for the recessed bodywork.
+const ROWS_LOD0 = study ? [0, 2, 3, 4] as const : [0, 1, 2, 3, 4] as const
 
 export function buildStator(detail: 0 | 1 | 2): { part: 'stator'; role: string; geometry: THREE.BufferGeometry }[] {
   // Further away the in-between stations go: hub, wing end and tip still make the bow tie.
@@ -75,7 +77,10 @@ export function buildStator(detail: 0 | 1 | 2): { part: 'stator'; role: string; 
       verts = new Array<number>(pts.length)
       for (let p = 0; p < pts.length; p++) {
         const pt = pts[p]
-        verts[p] = m.vert(pt[0], pt[1], pt[2] * side)
+        // Sweep through the waist and return to the original motor contacts at the rim.
+        const bend = study && (i === 2 || i === 3) ? study.motor * (i === 2 ? 1 : .55) : 0
+        const waist = study && i === 2 ? (study.motor === 0 ? 1.22 : .75) : 1
+        verts[p] = m.vert(pt[0], pt[1] * waist + side * bend, pt[2] * side)
       }
       cache.set(key, verts)
     }

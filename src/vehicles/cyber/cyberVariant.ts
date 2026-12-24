@@ -15,5 +15,5 @@ export function cyberVariant(config: Variant, hardware: readonly Group[]) {
     bodies.set(config, body)
   }
   if (config === CYBER_CONFIG.tracks) return { body, wheels: null }
-  return { body, wheels: cyberBajaWheel() }
+  return { body, wheels: cyberBajaWheel(config === CYBER_CONFIG.knobby) }
 }

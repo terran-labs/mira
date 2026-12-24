@@ -1,4 +1,5 @@
 import { ShapeUtils, Vector2, Vector3 } from 'three/webgpu'
+import { roadStudy } from './roadStudy'
 import { StockParts, type Point } from './stockGeometry'
 import { dIn, hermite, quarterBulge, stockSpec, xPlan } from './stockShell'
 import { CARGO_SAIL_BELT_Y, fixedRoofZ, glassX, planSweep, stockCrown } from './stockTrim'
@@ -284,7 +285,7 @@ function frontRecoveryLoop(p: StockParts, cx: number, hybrid: boolean) {
   // Chamfer the front edges of the cast section. Bury the end caps in the hinge ears.
   const section = [[-0.014, -0.017], [0.014, -0.017], [0.014, 0.012],
     [0.009, 0.017], [-0.009, 0.017], [-0.014, 0.012]]
-  p.rings('gloss', path.map(([x, z, nx, nz]) => {
+  p.rings(roadStudy?.loop ?? 'gloss', path.map(([x, z, nx, nz]) => {
     const y = mix(2.497, 2.525, (top - z) / (top - bottom))
     return section.map(([radial, depth]): Point => [cx + x + nx * radial, y + depth, z + nz * radial])
   }), 38)

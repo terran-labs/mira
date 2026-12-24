@@ -2,6 +2,7 @@ import * as T from 'three/webgpu'
 import { cyberArches } from './shape'
 import { CYBER_CONFIG } from './params'
 import { LEVIATHAN_CARRY } from './leviathanCarry'
+import { tandemRails } from './tandemStudy'
 import { solidGroup, transform, type Solid } from './cyberSolid'
 import {
   cladding,
@@ -193,5 +194,13 @@ export function buildCyberVariantHull(config: number, hardware: readonly T.Group
     2,
     carryHardware
   )
-  return [solidGroup('LOD0_Steel', [body(hull, true)]), solidGroup('LOD0_Cladding', trim), middle, far]
+  const claddingGroup = solidGroup('LOD0_Cladding', trim)
+  if (six) {
+    const nearRail = tandemRails(false), midRail = tandemRails(true)
+    if (nearRail && midRail) {
+      claddingGroup.add(nearRail)
+      middle.add(midRail)
+    }
+  }
+  return [solidGroup('LOD0_Steel', [body(hull, true)]), claddingGroup, middle, far]
 }

@@ -180,6 +180,17 @@ describe('Cyber procedural base and configuration meshes', () => {
       expect(rock.rotation.x).toBeCloseTo(0.22, 5)
       const belt = wheelsGroup.children[0].getObjectByName('Track_Belt')!
       expect(belt.userData.trackScroll).not.toBe(0)
+      // A turned truck must not apply its pose twice to the drawn belt.
+      wheelsGroup.position.set(9, 2, -4)
+      wheelsGroup.rotation.y = .7
+      wheelsGroup.updateMatrixWorld(true)
+      skin.setPodRock(0, .16)
+      const tracks = wheelsGroup.getObjectByName('cyber-track-pod:Track_Belt') as THREE.InstancedMesh
+      const transform = new THREE.Matrix4()
+      tracks.getMatrixAt(0, transform)
+      transform.premultiply(wheelsGroup.matrixWorld)
+      for (let i = 0; i < 16; i++) expect(transform.elements[i]).toBeCloseTo(belt.matrixWorld.elements[i], 5)
+      expect(tracks.geometry.getAttribute('trackScroll').getX(0)).not.toBe(0)
     }
 
     let drew = false
