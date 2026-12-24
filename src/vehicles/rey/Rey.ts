@@ -1048,6 +1048,26 @@ export class Rey extends Vehicle {
     }
   }
 
+  /** An occasional glance at the nearest visible rider ahead or alongside.
+   * Use the drawn positions so this works while remote physics is asleep. */
+  private readonly lookAside = (): number | undefined => {
+    const p = this.object.position, wrap = this.terrain.wrapSize ?? 0
+    const right = this.tmpRight.set(1, 0, 0).applyQuaternion(this.object.quaternion)
+    const front = this.tmpFwd.set(0, 0, -1).applyQuaternion(this.object.quaternion)
+    let nearest = 12 * 12, bearing: number | undefined
+    for (const v of activeVehicles) {
+      if (v === this || !v.object.visible || v.object.parent !== this.object.parent) continue
+      const q = v.object.position
+      const x = wrap > 0 ? wrapDelta(p.x, q.x, wrap) : q.x - p.x
+      const z = wrap > 0 ? wrapDelta(p.z, q.z, wrap) : q.z - p.z
+      const d = x * x + z * z + (q.y - p.y) ** 2
+      if (!(d > 0 && d < nearest) || x * front.x + z * front.z < 0) continue
+      nearest = d
+      bearing = (x * right.x + z * right.z) / Math.sqrt(d)
+    }
+    return bearing
+  }
+
   override update(dt: number, alpha: number): void {
     this.liveDetail = true
     try {
@@ -1080,6 +1100,8 @@ export class Rey extends Vehicle {
     const near = this.hoverboard.detail === 0
     const pose: ReyPoseInput = {
       dt,
+      riderName: this.name,
+      lookAside: this.lookAside,
       speed: horizSpd,
       forwardSpeed: fwdSpd,
       lateralSpeed: latSpd,

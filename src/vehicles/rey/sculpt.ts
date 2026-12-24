@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { retire } from '../../core/retire'
+import type { EyePose } from './eyes'
 import { GECKO_COLOURS } from '../drivers/GeckoDriver'
 import { craftMaterial } from '../omega/craftKit'
 import { mergedMaterial } from '../skins/mergeStatic'
@@ -26,7 +27,7 @@ export interface ReySculpt {
   /** Mount at identity under the same rig root as pelvis. The near head mounts under joints.head. */
   readonly object: T.Group
   /** Copies joint matrices after animation. Call for the active LOD and when switching to a new one. */
-  update(boardBlend?: number): void
+  update(boardBlend?: number, eyes?: EyePose): void
   /** Sets visibility of both the body and any separately mounted head. */
   setVisible(visible: boolean): void
   setColors(body: string, accent: string, trim?: string): void
@@ -293,7 +294,7 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
     handForms(at(elbow, 'fingers'), level)
   }
   const bodyIndices = bodyParts.reduce((total, part) => total + part.index!.count, 0)
-  headForms(at(head, 'face', new T.Matrix4()), level)
+  const eyes = headForms(at(head, 'face', new T.Matrix4()), level, () => headVertices)
   const shadow: number[] | undefined = attachedHead ? [] : undefined
   const bodyGeometry = pack(bodyParts, shadow)
   const fullIndices = bodyGeometry.index!.count
@@ -313,6 +314,7 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   if (headMesh) {
     useShadowRange(headMesh, headShadow)
     headMesh.name = 'rey-sculpt-head'
+    eyes?.update(headMesh.geometry, undefined, 1)
     headMesh.castShadow = true
     headMesh.receiveShadow = true
     head.add(headMesh)
@@ -331,12 +333,13 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   }
   const scale = new T.Vector3()
   let faceDepth = 1, fingerLength = 1, bootSize = 1
-  const update = (boardBlend = 0) => {
+  const update = (boardBlend = 0, pose?: EyePose) => {
     updateBones()
     if (faceDepth !== reyFaceDepth.value) {
       faceDepth = reyFaceDepth.value
       applyProportion(headMesh?.geometry ?? bodyGeometry, tunable.face, scale.set(1, 1, faceDepth))
     }
+    if (headMesh) eyes?.update(headMesh.geometry, pose, faceDepth)
     if (fingerLength !== reyFingerLength.value && tunable.fingers.length) {
       fingerLength = reyFingerLength.value
       applyProportion(bodyGeometry, tunable.fingers, scale.set(1, fingerLength, 1))

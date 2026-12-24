@@ -1,13 +1,17 @@
 
-import { Matrix4, Object3D, Quaternion, Vector3 } from 'three/webgpu'
+import { MathUtils, Matrix4, Object3D, Quaternion, Vector3 } from 'three/webgpu'
+import { dayNow } from '../../world/sky/dayCycle'
 import type { ReyPoseInput } from './ReyRig'
 import { REY_BOARD_Y, REY_BOARD_CAMBER } from './boardContact'
 import { ReyFootGait, type ReyGaitFoot, type ReyTerrainProbe } from './footGait'
-import { REY_REST_HEIGHT } from './params'
+import { REY_REST_HEIGHT, reyEyeMotion } from './params'
 
 export type { ReyGroundContact, ReyTerrainProbe } from './footGait'
 
 export interface ReyMotionInput {
+  readonly riderName?: string
+  /** Sample the bearing only once when the eyes pick a new point of interest. */
+  readonly lookAside?: () => number | undefined
   readonly terrain?: ReyTerrainProbe
   readonly root?: Object3D
   readonly boardActive?: boolean
@@ -41,6 +45,7 @@ interface Arm {
 }
 
 export interface ReyMotionRig {
+  readonly detail?: number
   readonly object: Object3D
   readonly pelvis: Object3D
   readonly head: Object3D
@@ -68,6 +73,17 @@ const DOWN = new Vector3(0, -1, 0)
 const UP = new Vector3(0, 1, 0)
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
 
+// Jitter one event inside each four-second window. Sampling room time directly
+// keeps a rider's blinks in phase across joins, dropped frames and detail changes.
+function jitter(seed: number): number {
+  const h = Math.imul(seed ^ (seed >>> 16), 0x7feb352d)
+  return (Math.imul(h ^ (h >>> 15), 0x846ca68b) >>> 0) / 4294967296
+}
+
+function blinkAt(t: number): number {
+  return MathUtils.smoothstep(t, 0, .058) * (1 - MathUtils.smoothstep(t, .073, .165))
+}
+
 class FootPose {
   readonly point = new Vector3()
   readonly up = new Vector3(0, 1, 0)
@@ -76,6 +92,43 @@ class FootPose {
 
 /** Procedural poses for the existing two-joint legs. The rig retains mesh and secondary motion ownership. */
 export class ReyMotion {
+  readonly eyes = { blink: 0, gaze: 0 }
+  private rider = ''
+  private eyeSeed = 0
+  private lookSlot = -1
+  private lookTarget = 0
+  private turnGaze = 0
+
+  private look(p: ReyMotionInput, steer: number, dt: number): void {
+    const name = p.riderName ?? ''
+    if (this.rider !== name) {
+      this.rider = name
+      this.eyeSeed = 0
+      for (let i = 0; i < name.length; i++) this.eyeSeed = Math.imul(31, this.eyeSeed) + name.charCodeAt(i)
+      this.lookSlot = -1
+    }
+    const now = dayNow()
+    const slot = Math.floor(now / 4)
+    const seed = this.eyeSeed ^ Math.imul(slot, 31)
+    const local = now - slot * 4
+    const t = local - (1 + jitter(seed) * 2)
+    this.eyes.blink = blinkAt(t) + (jitter(seed + 1) < .14 ? blinkAt(t - .24) : 0)
+
+    const glance = local - (.4 + 2 * jitter(seed + 2))
+    const hold = .35 + .55 * jitter(seed + 3)
+    const attention = MathUtils.smoothstep(glance, 0, .12) * (1 - MathUtils.smoothstep(glance, hold, hold + .24))
+    if (attention && this.lookSlot !== slot) {
+      this.lookSlot = slot
+      const idle = (jitter(seed + 4) < .5 ? -1 : 1) * (.4 + .45 * jitter(seed + 5))
+      const target = p.lookAside?.()
+      this.lookTarget = target !== undefined && Number.isFinite(target) ? MathUtils.clamp(target, -1, 1) : idle
+    }
+    this.turnGaze = mix(this.turnGaze, steer, 1 - Math.exp(-25 * dt))
+    // Stop dirtying the head buffer once the remaining travel is below a micron.
+    if (Math.abs(this.turnGaze - steer) < .0001) this.turnGaze = steer
+    this.eyes.gaze = this.turnGaze + (1 - Math.abs(this.turnGaze)) * attention * this.lookTarget
+  }
+
   private readonly gait = new ReyFootGait()
   /** Boots that have come down so far, for the footstep sound (#883). */
   get footfalls(): number { return this.gait.footfalls }
@@ -221,7 +274,10 @@ export class ReyMotion {
     }
 
     this.headYaw = mix(this.headYaw, -stanceYaw * 0.86 - steer * 0.32, 1 - Math.exp(-9 * dt))
-    rig.head.rotation.set(boardLean * 0.6 - 0.08, this.headYaw, carve * 0.3)
+    const looking = rig.detail === 0 && reyEyeMotion.value
+    if (looking) this.look(p, steer, dt)
+    const glance = looking ? this.eyes.gaze : 0
+    rig.head.rotation.set(boardLean * 0.6 - 0.08, this.headYaw - .075 * glance ** 3, carve * 0.3)
     if (p.towed || glide > 0) {
       if (!p.towed) {
         this.aim.set(lateralSpeed, verticalSpeed, -Math.max(0.1, forwardSpeed)).normalize()

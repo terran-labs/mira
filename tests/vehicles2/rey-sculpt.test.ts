@@ -180,6 +180,88 @@ describe('Rey sculpt', () => {
     }
   })
 
+  it('keeps moving eye surfaces inside the sockets and covers both pupils on a blink', () => {
+    const { joints } = rig()
+    const sculpt = buildSculpt(joints, 0)
+    const depth = reyFaceDepth.value
+    try {
+      const head = joints.head.getObjectByName('rey-sculpt-head') as T.Mesh<T.BufferGeometry, T.Material>
+      const { position: p, surfaceId } = head.geometry.attributes
+      sculpt.setColors('#f2e5cf', '#ef7719')
+      const palette = mergedSurfaces.get(head.material)!
+      const skin = palette.findIndex(m => m.color.getHex() === 0xef7719)
+      const white = palette.findIndex(m => m.color.getHex() === 0xffefd7)
+      // Measure the actual rim of the white, independent of the authored eye size.
+      const rim = new T.Box3()
+      for (let i = 0; i < p.count; i++) {
+        if (surfaceId.getX(i) === white && p.getX(i) > 0) rim.expandByPoint(new T.Vector3().fromBufferAttribute(p, i))
+      }
+      const center = rim.getCenter(new T.Vector3()), radius = rim.getSize(new T.Vector3()).multiplyScalar(.5)
+      expect(radius.x * radius.y).toBeGreaterThan(0)
+      // The white and both lids once ended at exactly the same depth. Sample the
+      // actual boundary vertices on both eyes, where bright pinholes appeared.
+      const edge: number[] = []
+      for (let i = 0; i < p.count; i++) {
+        if (surfaceId.getX(i) !== white) continue
+        const u = (Math.abs(p.getX(i)) - center.x) / radius.x, v = (p.getY(i) - center.y) / radius.y
+        if (u * u + v * v >= 1 - 1e-5) edge.push(i)
+      }
+      for (const side of [-1, 1]) expect(edge.some(i => side * p.getX(i) > 0)).toBe(true)
+      const probe = new T.Raycaster(new T.Vector3(), new T.Vector3(0, 0, 1))
+      for (const scale of [reyFaceDepth.def.min!, depth, reyFaceDepth.def.max!]) {
+        params.set(reyFaceDepth.def.id, scale)
+        sculpt.update()
+        const rest = p.array.slice()
+        let furthest = 0, slide = 0, lid = 0
+        for (let b = 0; b <= 10; b++) for (let g = -10; g <= 10; g++) {
+          sculpt.update(0, { blink: b / 10, gaze: g / 10 })
+          for (let i = 0; i < p.count; i++) {
+            const x = p.getX(i), y = p.getY(i), z = p.getZ(i)
+            if (x === rest[i * 3] && y === rest[i * 3 + 1] && z === rest[i * 3 + 2]) continue
+            if (!Number.isFinite(x + y + z)) throw new Error('Non-finite eye vertex')
+            slide = Math.max(slide, Math.abs(x - rest[i * 3]))
+            lid = Math.max(lid, Math.abs(y - rest[i * 3 + 1]))
+            furthest = Math.max(furthest, ((Math.abs(x) - center.x) / radius.x) ** 2 + ((y - center.y) / radius.y) ** 2)
+          }
+          if (g === 0) for (const i of edge) {
+            probe.ray.origin.set(p.getX(i), p.getY(i), -1)
+            const hit = probe.intersectObject(head, false)[0]
+            if (!hit || surfaceId.getX(hit.face!.a) !== skin || hit.point.z >= p.getZ(i) - 1e-6) {
+              throw new Error(`Uncovered sclera at vertex ${i}, blink ${b / 10}, face depth ${scale}`)
+            }
+          }
+          if ((b === 0 || b === 10) && g % 10 === 0) for (const side of [-1, 1]) {
+            const ray = new T.Raycaster(new T.Vector3(side * center.x + radius.x * .05, center.y, -1), new T.Vector3(0, 0, 1))
+            const hit = ray.intersectObject(head, false)[0]
+            expect(surfaceId.getX(hit.face!.a) === skin).toBe(b === 10)
+          }
+        }
+        expect(furthest).toBeLessThanOrEqual(1 + 1e-5)
+        expect(slide).toBeGreaterThan(0)
+        expect(lid).toBeGreaterThan(0)
+        sculpt.update()
+        expect(p.array).toEqual(rest)
+      }
+    } finally {
+      params.set(reyFaceDepth.def.id, depth)
+      sculpt.dispose()
+    }
+  })
+
+  it.each([1, 2] as const)('leaves the LOD %i buffer untouched during eye motion', level => {
+    const sculpt = buildSculpt(rig().joints, level)
+    try {
+      const mesh = sculpt.object.getObjectByName('rey-sculpt-body') as T.SkinnedMesh
+      const position = mesh.geometry.getAttribute('position') as T.BufferAttribute
+      const version = position.version, rest = position.array.slice()
+      sculpt.update(0, { blink: 1, gaze: -1 })
+      expect(position.version).toBe(version)
+      expect(position.array).toEqual(rest)
+    } finally {
+      sculpt.dispose()
+    }
+  })
+
   it('keeps the chest armor finish when crossing between near and middle', () => {
     const near = buildSculpt(rig().joints, 0)
     const middle = buildSculpt(rig().joints, 1)

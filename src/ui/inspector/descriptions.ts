@@ -153,6 +153,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'sky.nightGlowPlanetshine': 'How much light from neighbouring worlds and moons adds to the night-side glow. A big, brightly lit neighbour above the horizon brightens and tints its side of the planet\'s edge. 0 leaves only the air\'s own glow and starlight.',
   'terrain.volcanicAccentBands': 'On Volcanic worlds, draws the violet mineral accent along broken seams in the rock beds instead of broad patches on steep faces. 0 keeps the broad patch look; 1 follows the rock beds.',
   'hover.maglevFeel': 'How expressively the hovercraft pitches and rolls under throttle, braking, steering and Q/E side thrust as its repulsor pads and thrusters pull the hull around. 0 restores the flatter turn-lean feel.',
+  'rey.eyeMotion': 'Rey blinks and glances toward turns and nearby riders. Turn this off to keep his eyes still.',
   'rey.maglevFeel': 'How expressively Rey\'s energy hoverboard pitches and banks into carving, braking, Q/E edge-cuts and wakeboard pulls using the shared maglev attitude model.',
   'omega.airRoll': 'Continuous cooperative midair roll control when holding steer with throttle or reverse, with extra recovery leverage toward level and zero hands-off auto-levelling. 0 keeps legacy steer-rate precession.',
   'vehicle.wheelShapeCast': 'Sweeps a rounded 3D tyre cylinder per wheel on Buggy, Omega, and Cyber for exact contact on irregular terrain, ridges, rocks, and curved mushroom caps without rim clipping. 0 falls back to steered multi-ray sampling.',

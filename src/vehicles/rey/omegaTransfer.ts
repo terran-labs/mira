@@ -1,5 +1,6 @@
 /** Local, render-only choreography for the existing Rey rig. Coordinates are in Omega's body frame. */
 import * as T from 'three/webgpu'
+import { reyBootSize } from './params'
 import type { Terrain } from '../../world/Terrain'
 import type { Omega } from '../omega/Omega'
 import { OMEGA_SEAT } from '../omega/omegaBody'
@@ -398,8 +399,13 @@ export class OmegaTransfer {
     this.capeGather = T.MathUtils.smoothstep(time, .28, .69) * (1 - T.MathUtils.smoothstep(time, 1.47, DURATION))
     // With the rider still sideways, a positive pelvis-local roll carries the
     // hanging tail rearward in the cab as the trailing toe turns inboard.
-    this.tailDeflection = .38 * T.MathUtils.smoothstep(time, 1.14, 1.23)
-      * (1 - T.MathUtils.smoothstep(time, 1.33, 1.44))
+    // A larger boot (rey.bootSize) needs more room both times it passes the tail (#862). Over the
+    // sill its cuff brushes the hanging tail, which swings the other way to let it by. In the turn
+    // the same rearward roll goes further and holds longer. At the shipped size neither changes.
+    const big = Math.max(0, (Number(reyBootSize.value) - 1) / .2)
+    this.tailDeflection = (.38 + .3 * big) * T.MathUtils.smoothstep(time, 1.14 - .1 * big, 1.23)
+      * (1 - T.MathUtils.smoothstep(time, 1.33, 1.44 + .1 * big))
+      - .3 * big * T.MathUtils.smoothstep(time, .55, .68) * (1 - T.MathUtils.smoothstep(time, .80, .95))
     rig.syncPose(dt, this.capeGather, this.tailDeflection)
   }
 
