@@ -29,7 +29,7 @@ import {
 import { hash2, perlin, rng, smoothstep, subSeed } from './noise'
 import { TURN_GENTLE, TURN_HAIRPIN, normalize2, sq, steer, withinPolyline } from './raster'
 import { HeightSampler } from './sampler'
-import { ALPINE_VALLEY_START } from './alpineValley'
+import { ALPINE_VALLEY_START, alpineAscentActive } from './alpineValley'
 import { ROAD_WIDTH, ROAD_FLAT_HALF, ROAD_SHOULDER, MAX_GRADE } from './roadConstants'
 import { arrivingApproaches, gradeTurnouts, planLap, readDisc, roadArrivalsOn, summitTurnout, TURNOUT_RADIUS } from './roadArrivals'
 // Preserve existing callers while keeping eager dimension reads outside the pass cycle.
@@ -1477,8 +1477,12 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
   curve(u, side * 0.11 * R, u + 0.035 * R, side * 0.2 * R, u + 0.06 * R, side * 0.29 * R)
   // The spur as it has always been drawn. With roads that arrive the summit road ends at a place
   // the ground can hold (#1009): on this spur, short of its end, or at the landing with no spur.
-  // (Not on the surveyed valley: its route and its ascent run on the climb's top and this spur.)
-  const surveyed = roadArrivalsOn(data) ? data.layout.surveyAnchor ?? 0 : 0
+  // (Not on the surveyed valley with its Ascent on: the reveal spur carries on from this spur's
+  // end to the crest, so the end is no dead end and the climb and spur stay as surveyed. With the
+  // valley's pilot alone the spur just stops, at a wall, and nothing a player finds hangs on its
+  // end, so that world gets a summit place like any other; its route follows the road as laid,
+  // alpineValley.ts.)
+  const surveyed = roadArrivalsOn(data) && !!data.layout.surveyAnchor && alpineAscentActive(data)
   const place = roadArrivalsOn(data) && !surveyed ? summitTurnout(data, s, points.map(p => ({ ...p })), main) : null
   profile(points, false, last.y)
   let rim: Road | null = { kind: 'rim', points, width: ROAD_WIDTH, closed: false, fords: [] }
@@ -1489,7 +1493,7 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
     const disc = readDisc((x, z) => s.heightAt(x, z), end.x, end.z, ROAD_FLAT_HALF, 1, end.y)
     data.roadSummit = {
       x: end.x, y: end.y, z: end.z, radius: ROAD_FLAT_HALF, relief: disc.relief, view: disc.view, where: 'classic', cut: 0,
-      refused: 'kept as surveyed (the Alpine valley route runs on it)',
+      refused: 'kept as surveyed (the Alpine ascent carries on from it to the crest)',
     }
   }
   if (place && data.roadSummit && !data.roadSummit.refused) {

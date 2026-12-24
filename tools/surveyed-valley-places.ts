@@ -24,7 +24,11 @@
  *  - VERDICT: one line a state. "the survey stands" needs the ascent (or the pilot's route) found
  *    in both builds and no place moved by more than a centimetre in plan. A place that stands
  *    where it stood on ground that changed height is said so and does not fail the verdict: the
- *    arrival point is expected to, since it now has a turnout.
+ *    arrival point is expected to, since it now has a turnout. With the pilot alone the route's
+ *    end is expected to move and does not fail it either: the classic summit spur ends at a
+ *    wall, so that world gets a built summit place and the route ends where the road does
+ *    (ruled 24 December 2026). With the Ascent on the spur is kept, since the reveal spur
+ *    carries on from its end to the crest.
  *
  * The world built is the Alpine planet's own recipe on this seed, as the ascent and pilot tests
  * build it (tests/world/alpine-ascent.test.ts, alpine-valley-pilot.test.ts): the survey is fitted
@@ -124,9 +128,12 @@ for (const relief of reliefs) for (const ascent of [1, 0]) {
     const q = b.places.find(candidate => candidate.name === p.name)
     if (!q) { missing++; console.log(`PLACES ${p.name}: classic ${at(p)}; arrive MISSING`); continue }
     const d = Math.hypot(p.x - q.x, p.z - q.z), dy = Math.abs((p.y ?? 0) - (q.y ?? 0))
-    if (d > 0.01) moved++
-    else if (dy > 0.01) lifted++
-    console.log(`PLACES ${p.name}: classic ${at(p)}; arrive ${at(q)}; moved ${d.toFixed(3)} m, height ${dy.toFixed(3)} m${d > 0.01 ? ' MOVED' : dy > 0.01 ? ` GROUND CHANGED; nearest road there, classic ${beside(classic, p)}; arrive ${beside(arrive, p)}` : ''}`)
+    // Ruled 24 December 2026: with the pilot alone the summit spur's walled end is not kept, the
+    // world gets a built summit place and the route ends where that road does.
+    const ruled = !ascent && p.name === 'route end' && !!arrive.roadSummit && !arrive.roadSummit.refused
+    if (d > 0.01 && !ruled) moved++
+    else if (dy > 0.01 && !ruled) lifted++
+    console.log(`PLACES ${p.name}: classic ${at(p)}; arrive ${at(q)}; moved ${d.toFixed(3)} m, height ${dy.toFixed(3)} m${ruled ? ` MOVED AS RULED (the summit road now ends at a built place, ${arrive.roadSummit!.where})` : d > 0.01 ? ' MOVED' : dy > 0.01 ? ` GROUND CHANGED; nearest road there, classic ${beside(classic, p)}; arrive ${beside(arrive, p)}` : ''}`)
   }
   for (const q of b.places) if (!a.places.some(p => p.name === q.name)) console.log(`PLACES ${q.name}: classic none; arrive ${at(q)} NEW`)
   console.log(`PLACES route: classic ${a.route.length} points, ${a.found ? 'found' : 'NOT FOUND'}; arrive ${b.route.length} points, ${b.found ? 'found' : 'NOT FOUND'}`)
@@ -160,6 +167,8 @@ for (const relief of reliefs) for (const ascent of [1, 0]) {
     const walled = all.filter(e => e.walled)
     console.log(`ROADS ${name}: ${world.roads.length} roads, walled ends ${walled.length}${walled.length ? ': ' + walled.map(e => `road ${e.road}${world.roads[e.road]?.kind === 'rim' ? ' (the summit spur, kept as surveyed)' : ''} ${e.which} at x ${Math.round(e.x)} z ${Math.round(e.z)} (${e.wall.toFixed(1)} m)`).join('; ') : ''}; shut in though named ${all.filter(e => e.shut && !e.walled).map(e => `road ${e.road} ${e.which} ${e.destination ?? ''}`.trim()).join('; ') || 'none'}`)
   }
+  const top = arrive.roadSummit
+  console.log(`ROADS arrive, the summit: ${!top ? 'no record' : top.refused ? `classic top (${top.refused})` : `a built place, ${top.where}, radius ${top.radius.toFixed(1)} m at ${at(top)}`}; horizon open ${top ? Math.round(top.view * 100) + ' percent' : 'unread'}`)
   const refusals = (arrive.roadRefusals ?? []).map(r => `direction ${r.index}: ${r.why}`)
   console.log(`ROADS arrive, directions without a road: ${refusals.join('; ') || 'none'}`)
   const stands = a.found && b.found && moved === 0 && missing === 0 && index >= 0

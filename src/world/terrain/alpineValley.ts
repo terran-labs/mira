@@ -79,8 +79,7 @@ export function alpineValleyApproach(data: TerrainData): RoadPoint[] {
   // (Not an outer road: one planned from the ground, #1009, can be longer than the foot ring.)
   const foot = plains.filter(road => !road.arrives).reduce<Road | undefined>((best, road) => !best || road.points.length > best.points.length ? road : best, undefined)
   const climb = data.roads.find(road => road.kind === 'volcano')
-  const rim = data.summitRim ?? data.roads.find(road => road.kind === 'rim')
-  if (!foot || !climb || !rim) return []
+  if (!foot || !climb) return []
   const start = { x, y: new HeightSampler(data).heightAt(x, z), z }
   const approach = plains.filter(road => road !== foot && road.surface !== 'causeway')
     .map(road => ({ road, first: nearest(road.points, x, z) }))
@@ -115,7 +114,10 @@ export function alpineValleyApproach(data: TerrainData): RoadPoint[] {
 export function alpineValleyRoute(data: TerrainData): RoadPoint[] {
   const approach = alpineValleyApproach(data)
   if (!approach.length) return []
-  const rim = data.summitRim ?? data.roads.find(road => road.kind === 'rim')
+  // Where the summit road ends at a built place (#1009, the pilot alone with roads that arrive) the
+  // route ends where the road does: on the spur as laid, or at the climb's end where none is.
+  const built = !!data.roadSummit && !data.roadSummit.refused
+  const rim = built ? data.roads.find(road => road.kind === 'rim') : data.summitRim ?? data.roads.find(road => road.kind === 'rim')
   return [...approach, ...(rim?.points.slice(1) ?? [])]
     .filter((p, i, points) => i === 0 || distance(p, points[i - 1]) > 0.5)
 }
