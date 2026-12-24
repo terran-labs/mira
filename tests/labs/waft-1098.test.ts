@@ -50,6 +50,20 @@ it('holds a chosen moment without a jump, and says how things stand', () => {
   choice('pose').set('')
 })
 
+it('is looked at from beside and above while its hands work', () => {
+  choice('view').set('hands')
+  expect(choice('pose').value).toBe('tend')
+  const { at, across } = model.view!
+  for (let i = 0; i < 30; i++) {
+    model.update!(.5)
+    model.object.updateMatrixWorld(true)
+    for (const name of ['Left hand', 'Right hand', 'Eye']) {
+      expect(model.object.getObjectByName(name)!.getWorldPosition(new THREE.Vector3()).distanceTo(at!)).toBeLessThan(across! / 2 + .1)
+    }
+  }
+  choice('view').set(''); choice('pose').set('')
+})
+
 it('is lit by day, by the moon, or by itself alone, from a link too', () => {
   const link = forgeRoute(new URLSearchParams({ forge: 'npcs', item: 'waft', view: 'profile', light: 'own' }))
   expect([link.get('view'), link.get('light')]).toEqual(['profile', 'own'])

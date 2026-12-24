@@ -17,10 +17,11 @@ const REY = new THREE.Vector3(-1.9, 0, -1.5)
 const ROUND = .15, LOOKS = 28, WATCHED = 28
 /** A long lens, so that Rey, a little farther off, is not drawn smaller. */
 const LENS = 6
-const VIEWS: readonly { id: string; label: string; view: View }[] = [
-  { id: 'front', label: 'Front', view: { yaw: 0, pitch: .07, lens: LENS } },
-  { id: 'profile', label: 'Profile', view: { yaw: Math.PI / 2, pitch: .07, lens: LENS } },
-]
+const FRONT: View = { yaw: 0, pitch: .07, lens: LENS }, PROFILE: View = { ...FRONT, yaw: Math.PI / 2 }
+/** Its hands at work, past the edge of the mushroom: from how far round and how far above them, radians, and how much round them, metres. */
+const ASIDE = 35 * Math.PI / 180, ABOVE = 15 * Math.PI / 180, ACROSS = 2.6
+/** When they are at it, seconds, and how far over them the middle of that picture is, so that its face is in it too, metres. */
+const AT_WORK = 12, OVER = .6
 const LEVELS = ['near', 'middle', 'far'] as const
 
 export function standWaft(camera: THREE.Object3D): Model {
@@ -58,6 +59,15 @@ export function standWaft(camera: THREE.Object3D): Model {
     const waft = boundsOf(study.root.getObjectByName('Waft')!)
     tall = waft.max.y - waft.min.y
   }
+  t = AT_WORK
+  pose()
+  object.updateMatrixWorld(true)
+  const hands = new THREE.Vector3()
+  for (const side of ['Left', 'Right']) hands.add(study.root.getObjectByName(side + ' hand')!.getWorldPosition(new THREE.Vector3()))
+  const views: readonly { id: string; label: string; view: View }[] = [
+    { id: 'front', label: 'Front', view: FRONT }, { id: 'profile', label: 'Profile', view: PROFILE },
+    { id: 'hands', label: 'Its hands at work', view: { yaw: ASIDE, pitch: ABOVE, lens: 30, at: hands.divideScalar(2).add(new THREE.Vector3(0, OVER, 0)), across: ACROSS } },
+  ]
   t = 0
   frame.expandByScalar(ROUND)
   // The floor is where the picture ends.
@@ -70,12 +80,16 @@ export function standWaft(camera: THREE.Object3D): Model {
   return {
     object, frame, dry: true,
     caption: `Waft ${tall.toFixed(1)} m from its fingertips to its crown, Rey ${stands.max.y.toFixed(1)} m`,
-    get view() { return VIEWS.find(({ id }) => id === view)?.view },
+    get view() { return views.find(({ id }) => id === view)?.view },
     get daylight() { return light === 'day' ? .9 : 0 },
     get unlit() { return light === 'own' },
     choices: () => [
-      { id: 'view', label: 'View', value: view, options: [{ value: '', label: 'Walk round it' }, ...VIEWS.map(({ id, label }) => ({ value: id, label }))],
-        set(value) { view = value } },
+      { id: 'view', label: 'View', value: view, options: [{ value: '', label: 'Walk round it' }, ...views.map(({ id, label }) => ({ value: id, label }))],
+        set(value) {
+          view = value
+          // They are looked at while they work.
+          if (value === 'hands' && !chosen) { chosen = 'tend'; t = 0; pose() }
+        } },
       { id: 'pose', label: 'Pose', value: chosen, options: [{ value: '', label: 'Each in turn' }, ...study.moments.map(({ id, label }) => ({ value: id, label }))],
         set(value) { chosen = value; t = 0; pose() } },
       { id: 'detail', label: 'Detail', value: level, options: [{ value: 'near', label: 'Near' }, { value: 'middle', label: 'Middle' }, { value: 'far', label: 'Far' }],
