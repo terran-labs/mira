@@ -58,9 +58,38 @@ describe.each([false, true])('Goat family, mobile %s', mobile => {
       const meshes = top.children.filter((o): o is THREE.SkinnedMesh => o instanceof THREE.SkinnedMesh && o.name.includes(', '))
       expect(meshes.length).toBeGreaterThan(0)
       for (const mesh of meshes) checkSkin(mesh)
+      top.updateMatrixWorld(true)
+      const normal = new THREE.Vector3(-ground(1, 0), 1, -ground(0, 1)).normalize()
       const sole = new THREE.Vector3(), vertex = new THREE.Vector3()
       for (const { rig, animate, member } of goats) {
         const { scale, species } = member.spec
+        const skin = meshes.find(m => m.name === rig.root.name + ', near coat')!
+        const rest = skinPlacer(skin, new THREE.Matrix4())
+        const { position, skinIndex, skinWeight } = skin.geometry.attributes
+        // The top of each socket must move with the limb. A blend entirely
+        // below the opening still leaves a hard cuff at the shoulder or hip.
+        const uses = new Uint8Array(position.count)
+        for (const i of skin.geometry.index!.array) uses[i]++
+        const soles = rig.legs.map((leg, j) => {
+          const spec = species.legs[j], vertices = []
+          let low = Infinity, flank = false
+          for (let i = 0; i < position.count; i++) {
+            if (uses[i] < 2) continue
+            rest(i, vertex)
+            if (skinWeight.getX(i) === 1 && skin.skeleton.bones[skinIndex.getX(i)] === leg.foot) {
+              vertices.push(i)
+              low = Math.min(low, vertex.y)
+            }
+            if (vertex.y <= spec.hipY * scale || vertex.z * spec.hipZ <= 0) continue
+            for (let k = 0; k < 4; k++) {
+              const bone = skin.skeleton.bones[skinIndex.getComponent(i, k)]
+              if (bone === (spec.fore ? leg.upper.parent : leg.upper) && skinWeight.getComponent(i, k) > 0) flank = true
+            }
+          }
+          expect(flank, leg.upper.name).toBe(true)
+          expect(vertices.length).toBeGreaterThan(0)
+          return { vertices, low }
+        })
         const pose = newCreaturePose(species.legs.length)
         pose.pitch = Math.atan(.12)
         pose.roll = Math.atan(.16)
@@ -69,6 +98,7 @@ describe.each([false, true])('Goat family, mobile %s', mobile => {
           foot.x = leg.footX * scale
           foot.z = leg.footZ * scale
           foot.y = ground(foot.x, foot.z)
+          foot.hx = 1
         }
         // The body turns over three planted hooves while one swings. Include
         // both ends of the graze and a look back across the shoulder.
@@ -85,8 +115,19 @@ describe.each([false, true])('Goat family, mobile %s', mobile => {
             pace: Math.sin(t * Math.PI), stride: t, rest: 0 })
           applyCreatureLegs(rig, member, pose)
           top.updateMatrixWorld(true)
+          const draw = skinPlacer(skin, new THREE.Matrix4())
           for (const [i, leg] of rig.legs.entries()) {
             const foot = pose.feet[i]
+            leg.lower.localToWorld(vertex.set(0, -species.legs[i].lower, 0))
+            expect(vertex.distanceTo(leg.cannon.getWorldPosition(sole))).toBeLessThan(1e-6)
+            if (!foot.swing) {
+              // The lowest rendered point has the same clearance perpendicular
+              // to the plane as on level ground, even as the trunk turns.
+              const { vertices, low } = soles[i]
+              let gap = Infinity
+              for (const v of vertices) gap = Math.min(gap, draw(v, vertex).dot(normal))
+              expect(gap).toBeCloseTo(low, 6)
+            }
             const p = leg.foot.getWorldPosition(sole)
             expect(Math.hypot(p.x - foot.x, p.y - foot.y, p.z - foot.z)).toBeLessThan(1e-6)
           }

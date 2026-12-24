@@ -107,29 +107,54 @@ function goatHead(ctx: Coat, root: THREE.Group, bones: GoatSkeleton, build: Goat
   return V(x, y)
 }
 
-function goatLeg(ctx: Coat, root: THREE.Group, spec: LegSpec, limb: GoatSkeleton['limbs'][number],
-  back: Hold, body: Sculpt, socket: Socket) {
-  const { upper, lower, cannon, foot, blade } = limb
-  const { fore, hipX, hipY, footX, footZ, ankle } = spec
-  const outer = Math.sign(spec.hipZ), z = footZ, x = footX
-  const elbow = V(0, 0), wrist = V(0, 0)
-  placeOf(lower, root, elbow)
-  placeOf(cannon, root, wrist)
+/** The same weights on both sides of a socket. The blade and upper arm
+ * carry the flank above the opening, fading towards spine and belly. */
+function goatSkin(root: THREE.Group, b: GoatSkeleton, legs: readonly LegSpec[], back: Hold): Hold {
   const down = V(0, -1)
-  const support = blade ? strand(root, back, [
-    { bone: blade, at: V(hipX, hipY + .054), way: down, soft: .16 },
-  ]) : back
-  const leg = strand(root, support, [
-    { bone: upper, at: V(hipX, hipY - .053), way: down, soft: .147 },
-    { bone: lower, at: elbow, way: down, soft: .12 },
-    { bone: cannon, at: wrist, way: down, soft: .062 },
-    { bone: foot, at: V(x, ankle), way: down, soft: .039 },
-  ])
+  const limbs = legs.map(({ hipX, hipY, hipZ, footX, ankle }, i) => {
+    const { upper, lower, cannon, foot, blade } = b.limbs[i]
+    const elbow = V(0, 0), wrist = V(0, 0)
+    placeOf(lower, root, elbow)
+    placeOf(cannon, root, wrist)
+    const support = blade ? strand(root, back, [
+      { bone: blade, at: V(hipX, hipY + .062), way: down, soft: .184 },
+    ]) : back
+    const hold = strand(root, support, [
+      { bone: upper, at: V(hipX, hipY - .066), way: down, soft: .177 },
+      { bone: lower, at: elbow, way: down, soft: .134 },
+      { bone: cannon, at: wrist, way: down, soft: .075 },
+      { bone: foot, at: V(footX, ankle), way: down, soft: .05 },
+    ])
+    return { hipX, side: Math.sign(hipZ), hold }
+  })
+  return {
+    root, bones: [...new Set(limbs.flatMap(l => l.hold.bones))],
+    weigh(p, amount, shares) {
+      // The four patches end before either midline. Below the belly, the
+      // inside of the leg belongs to its own joint just as the outside does.
+      const limb = limbs.find(l => p.x * l.hipX > 0 && p.z * l.side > 0)
+      if (!limb) return back.weigh(p, amount, shares)
+      const inner = smooth(Math.abs(p.z), 0, .087)
+      const around = 1 - smooth(Math.abs(p.x - limb.hipX), .093, .262)
+      const share = 1 - smooth(p.y, .368, .554) * (1 - inner * around)
+      back.weigh(p, amount * (1 - share), shares)
+      limb.hold.weigh(p, amount * share, shares)
+    },
+  }
+}
+
+function goatLeg(ctx: Coat, root: THREE.Group, spec: LegSpec, limb: GoatSkeleton['limbs'][number],
+  body: Sculpt, socket: Socket) {
+  const { cannon, foot } = limb
+  const { fore, hipX, footX, footZ, ankle } = spec
+  const outer = Math.sign(spec.hipZ), z = footZ, x = footX
+  const wrist = V(0, 0)
+  placeOf(cannon, root, wrist)
   // The inside of the socket reaches the belly. Start there and flare out
   // towards the blade. Keep the front and back of each section level: a ring
   // square to the bent leg doubles back on its neighbour above the elbow.
   const dx = fore ? -.055 : .061, h = fore ? .129 : .14
-  body.over(leg).limb(socket, [
+  body.limb(socket, [
     [hipX + .58 * dx, .522, .76 * z, h, .095],
     [hipX + .87 * dx, .481, .87 * z, h * .93, .092],
     [hipX + dx, .446, .91 * z, h * .84, .084],
@@ -167,7 +192,7 @@ function goatBody(ctx: Coat, root: THREE.Group, b: GoatSkeleton, build: GoatBuil
     { bone: upper, at: V(.537, y + .082), way: V(1, .64), soft: .132 },
     { bone: head, at: V(.586, y + .125), way: V(1, .19), soft: .084 },
   ])
-  const body = new Sculpt(ctx, root, 'Mountain goat', false, back)
+  const body = new Sculpt(ctx, root, 'Mountain goat', false, goatSkin(root, b, legs, back))
   const skull = [
     [-.038, .004, .114, .102], [.022, -.012, .11, .087], [.077, -.045, .09, .076],
     [.122, -.084, .071, .059], [.167, -.128, .056, .048], [.199, -.158, .049, .047],
@@ -200,7 +225,7 @@ function goatBody(ctx: Coat, root: THREE.Group, b: GoatSkeleton, build: GoatBuil
     const crease = Math.exp(-(((p.x + .17 - h * .088) / .069) ** 2)) * (1 - smooth(h, .1, .8))
     return mix(mix(mix(ridge, oat, under + .32 * crease), umber, .62 * under * under), face, smooth(t, .49, .7))
   }, { rings: 22, steps: 2, fixedUp: [0, 1, 0], sockets })
-  legs.forEach((spec, i) => goatLeg(ctx, root, spec, b.limbs[i], back, body, sockets[i]))
+  legs.forEach((spec, i) => goatLeg(ctx, root, spec, b.limbs[i], body, sockets[i]))
   body.finish(true, comb(ctx, 'back', shag))
   const flag = new Sculpt(ctx, tail, 'Stub tail', false, strand(root, pelvis, [
     { bone: tail, at: V(-.53, .828), way: V(-1, -.2), soft: .036 },
@@ -233,27 +258,39 @@ export function mountainGoat(ctx: Coat, root: THREE.Group, kind: GoatKind, legs:
     const breath = Math.sin(t * (young ? 2.25 : 1.54) + .31 * Math.sin(t * .52))
     const bite = t * (young ? 8.7 : 6.6) + .35 * Math.sin(t)
     const chew = Math.sin(bite)
-    const gaze = (still * watch(t - .09) + alert * look.turn) * (1 - dip)
+    // The game supplies four stages of a glance. The stand-alone model can
+    // also sample the same idle scan at four offsets on its own clock.
+    const lookAt = look.gaze
+    const idle = lookAt ? .73 * still : still
+    const tracking = idle + alert
+    const gaze = (1 - dip) * (lookAt ? tracking * lookAt.head : still * watch(t - .09) + alert * look.turn)
+    const chestTurn = lookAt ? tracking * lookAt.chest : still * watch(t - .31) + alert * look.turn
     const bounce = young ? play * Math.max(0, Math.sin(t * 3.1)) ** 6 : 0
-    const step = pace * Math.sin(cycle - .6)
+    // Front and rear pairs gather together in a bound. The pose already
+    // lifts and pitches the whole trunk, so only flex the back here.
+    const bound = look.gait?.bound
+    const step = bound ? 0 : pace * Math.sin(cycle - .6)
+    const extend = bound ? pace * Math.cos(cycle - 2 * Math.PI * bound.at) : 0
     pelvis.position.z = -.015 * step
-    pelvis.rotation.set(.039 * step, -.04 * step, .041 * bounce - .024 * dip)
-    loin.rotation.set(-.041 * step, .042 * step, -.046 * dip + .011 * pace * Math.sin(2 * cycle))
-    chest.rotation.set(-.029 * step, .042 * step + .13 * still * watch(t - .31), -.143 * dip)
-    chest.scale.z = 1 + .011 * breath
+    pelvis.rotation.set(.039 * step, -.04 * step, .041 * bounce - .024 * dip + .038 * extend)
+    loin.rotation.set(-.041 * step, .042 * step, -.046 * dip + (bound ? -.083 * extend : .011 * pace * Math.sin(2 * cycle)))
+    chest.rotation.set(-.029 * step, .042 * step + .13 * (1 - dip) * chestTurn, -.143 * dip + .062 * extend)
+    // Scaling just the ribs shears the rotating legs under them. Let the
+    // breast rise instead so the forearm stays the length the solver used.
+    chest.position.y = .015 + .0025 * breath
     for (const { blade } of limbs) {
       if (blade) {
         const side = Math.sign(blade.position.z)
-        blade.rotation.z = side * (.112 * step + .067 * dip)
+        blade.rotation.z = side * (-.112 * step + .067 * dip) + .11 * extend
         blade.position.y = .12 - .017 * dip * (1 + .63 * side)
       }
     }
     // The breast sinks first. The base slides down and forward between the blades,
     // spreading the reach over the back and the full length of the neck.
     base.position.set(.036 + .078 * dip, bones.withers - .855 - .08 * dip, 0)
-    const nod = pace * (.048 * Math.sin(2 * cycle - .5) - .12)
+    const nod = bound ? -.12 * pace - .069 * extend : pace * (.048 * Math.sin(2 * cycle - .5) - .12)
     const carry = .018 * breath + .145 * alert + .13 * play - .17 * easy + nod
-    const reach = .54 * (still * watch(t - .21) + alert * look.turn)
+    const reach = .54 * (lookAt ? tracking * lookAt.neck : still * watch(t - .21) + alert * look.turn)
     neck.spread((1 - dip) * reach, (carry - .2 * trunk.rotation.z) * (1 - dip) - 1.69 * dip)
     placeOf(chest, root, place, turn)
     aim.set((.22 * play * Math.sin(t * 2) + still * .045 * glance(t)) * (1 - dip),
@@ -268,7 +305,11 @@ export function mountainGoat(ctx: Coat, root: THREE.Group, kind: GoatKind, legs:
       // In the jaw's frame gravity turns against both the neck and the bite. The
       // hanging end trails the chew and footfalls, and gathers against the grass.
       placeOf(jaw, root, place, turn)
-      const swing = .049 * eating * Math.sin(bite - .72) + .097 * pace * Math.sin(2 * cycle - 1.2)
+      // While lifting, let the tip pass through vertical and settle. Use
+      // the eased height for phase, including on the stationary feed loop.
+      const rising = (look.since ?? 0) > 3 && (look.until ?? 0) > 0
+      const settle = rising ? .13 * Math.sin(2 * Math.PI * smooth(dip, 0, .24)) * smooth(look.until ?? 0, 0, .4) : 0
+      const swing = settle + .049 * eating * Math.sin(bite - .72) + .097 * pace * Math.sin(2 * cycle - 1.2)
         - .13 * Math.sin(Math.PI * dip) - .12 * dip
       fall.set(swing, -1, .055 * (watch(t - .26) - watch(t))).normalize().applyQuaternion(turn.invert())
       beardRoot.quaternion.setFromUnitVectors(down, fall)
@@ -279,7 +320,8 @@ export function mountainGoat(ctx: Coat, root: THREE.Group, kind: GoatKind, legs:
         if (Number.isFinite(room)) beardRoot.scale.y = THREE.MathUtils.clamp(room / (.208 * build.beard), .38, 1)
       }
     }
-    eyes.position.x = .047 + .008 * (watch(t) - watch(t - .2))
+    const lead = lookAt ? lookAt.eyes - lookAt.head : watch(t) - watch(t - .2)
+    eyes.rotation.y = .039 * Math.tanh(lead * 3) * (1 - dip)
     const blink = smooth(Math.cos(t * 1.17 + .28 * Math.sin(t * .63)), .991, .9999)
     eyes.scale.y = (1 - .97 * blink) * (1 - .14 * easy)
     for (let i = 0; i < 2; i++) {
