@@ -1,4 +1,6 @@
 import * as T from 'three/webgpu'
+import { radialWeb } from '../skins/radialWeb'
+import { roadStudy } from './roadStudy'
 import { hoodBase, stockSpec, type OmegaShapeSpec } from './stockShell'
 import { StockParts, type Point } from './stockGeometry'
 import { REAR_GLASS_CROWN, REAR_GLASS_FOOT_Y, REAR_GLASS_FOOT_Z, REAR_GLASS_HEADER_Y, REAR_GLASS_HEADER_Z, ROOF_BAY_Z } from './omegaGlb'
@@ -276,9 +278,13 @@ export function buildOmegaWheel(r = 0.47, w = 0.18, addShoulders?: (parts: Stock
       (k * tau) / 12,
       (inner + outer) / 2
     )
+  const web = addShoulders ? null : roadStudy
+  if (web) {
+    for (const blade of radialWeb(face, .038, inner + .01, web)) p.rings('wheel', blade, 24)
+  }
   for (let k = 0; k < 6; k++) {
     const a = (k * tau) / 6
-    for (const twin of [-1, 1]) {
+    if (!web) for (const twin of [-1, 1]) {
       const l = inner - 0.075,
         y = twin * 0.034,
         z = 0.07 + l / 2
