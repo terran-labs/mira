@@ -27,7 +27,8 @@ import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { LocalRescue } from '../../src/modes/Koth'
 import { BoundsGuard } from '../../src/modes/Tag'
 import { Omega } from '../../src/vehicles/omega/Omega'
-import { OMEGA_COLOURS, OMEGA_EYE } from '../../src/vehicles/omega/omegaBody'
+import { OMEGA, OMEGA_COLOURS, OMEGA_EYE } from '../../src/vehicles/omega/omegaBody'
+import { omegaTireLimit } from '../../src/vehicles/omega/omegaStance'
 import { cockpitDistance, cockpitVolumeOf } from '../../src/world/water/vehicleCutout'
 import { BELT_LINKS, beltAt } from '../../src/vehicles/omega/omegaWheels'
 import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
@@ -148,8 +149,10 @@ describe('the Omega\'s builds', () => {
     const y0 = v.body.translation().y
     params.set(omegaTireScale.def.id, 1.4)
     h.step(v, 300)
-    // The six-wheeler holds the setting to what its tandem tyres allow (#925), so it rises less.
-    expect(v.body.translation().y).toBeGreaterThan(y0 + 0.02)
+    // It rides higher by its tyre's growth, held to the build's own limit: the six-wheeler's tandem tyres allow little (#925).
+    const grown = OMEGA.wheelRadius * v.build.tyre * (Math.min(1.4, omegaTireLimit(v.build)) - 1)
+    expect(grown).toBeGreaterThan(0)
+    expect(v.body.translation().y).toBeGreaterThan(y0 + grown / 2)
     expect(v.wheelsGrounded).toBe(v.wheelCount)
     expect(up()).toBeGreaterThan(0.97)
   })

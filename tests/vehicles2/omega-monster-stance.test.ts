@@ -36,9 +36,9 @@ afterEach(() => { for (const p of params.all()) params.set(p.def.id, p.def.defau
 const TYRED = OMEGA_BUILDS.filter(b => b.gear !== 'tracks')
 const NAMES = TYRED.map(b => [b.name, b] as const)
 const SET = omegaTireScale.def.id, MIN = omegaTireScale.def.min!
-/** The share of a big tyre's room taken by lift (omega.stanceLift): both ends of the slider and where it ships. */
+/** The share of a big tyre's room taken by lift (omega.stanceLift): both ends of the slider, where it ships, and between. */
 const SHARE = omegaStanceLift.def.id
-const SHARES = [...new Set([omegaStanceLift.def.min!, omegaStanceLift.def.default as number, omegaStanceLift.def.max!])]
+const SHARES = [...new Set([0, 0.25, 0.5, 0.75, 1, omegaStanceLift.def.default as number])]
 
 /** The sizes a build is held at: every 0.05 from the smallest to its limit, the fit point, just past it, and the limit. */
 function sizes(build: OmegaBuild): number[] {
