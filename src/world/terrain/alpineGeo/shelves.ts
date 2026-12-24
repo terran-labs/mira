@@ -106,10 +106,20 @@ export const SHELVES = {
   step: 2,
   maxTurnCos: 0.82,
   /**
-   * 1: undo a carve whose floor band keeps a cell more than 0.8 m off its level (a gap the fill could
-   * not close). Goat ledges on steep rock need it; shelves, on gentler ground, are held by their test.
+   * 1: undo a carve whose floor band keeps any cell more than 0.5 m off its level, including cells the
+   * carve had to leave (a road's envelope, another bench's floor). Goat ledges on steep rock need it;
+   * shelves, on gentler ground, are held by their test.
    */
   fullFloor: 0,
+  /**
+   * The broken rock rim along a shelf's open edge (#820 round 6): ground just outside the floor on its
+   * downhill side is raised up to this far above the floor (m), in runs with gaps, so the edge and the
+   * drop beyond it read from the floor. 0 for none. Never on an approach, never inside the floor band.
+   */
+  rimHeight: 1.2,
+  /** How far past the floor's edge the rim reaches (m), and the share of its length left open. */
+  rimReach: 5,
+  rimGap: 0.4,
   /** Spacing between shelves, centreline to centreline, and the most per tile. */
   spacing: 110,
   maxShelves: 36,
@@ -117,9 +127,9 @@ export const SHELVES = {
 
 /**
  * Goat ledges (#820 prototype): the same carve on the steep rock above the shelves, where every shelf
- * seed fails (too steep for an Omega-width bench). An 8 m floor (two grid cells, the narrowest the
- * 4 m ground can hold level), a steeper cut wall so it meets rock steeper than a shelf's, and shorter
- * runs. No vehicle approach: on ten seeds every ledge's approach ended on rock too steep for a ramp a
+ * seed fails (too steep for an Omega-width bench). A 12 to 14 m floor (round 4: wide enough for a
+ * riser above, a tread and a lip below to read on the 4 m ground), a steeper cut wall so it meets rock
+ * steeper than a shelf's, and shorter runs. No vehicle approach: on ten seeds every ledge's approach ended on rock too steep for a ramp a
  * vehicle climbs. Carved with `approach: false`; a vehicle that lands on one drives off its open outer
  * edge. They keep the other shelf rules: no new step above maxStep, no tree or rock on them.
  */
@@ -137,6 +147,8 @@ export const GOAT_LEDGES: Partial<Tuning> = {
   wall: 3,
   wallRun: 12,
   fullFloor: 1,
+  /** No rim: a vehicle that lands on a ledge leaves it over its open edge. */
+  rimHeight: 0,
   spacing: 50,
 }
 
@@ -435,10 +447,13 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
   // reach instead turned a smooth ramp into steps, since a cell sits within reach of several
   // segments whose floors differ along the grade.
   /** Carve one line; returns what it changed, to undo it if the shelf turns out unreachable. */
-  const carvePath = (path: Float32Array): { cells: Int32Array; before: Float32Array; after: Float32Array; cleared: Int32Array; floor: Int32Array; claimedNow: Int32Array } => {
+  const carvePath = (path: Float32Array, floorEnd = path.length / 4) => {
     const count = path.length / 4
     const newlyClear: number[] = []
-    const best = new Map<number, { d: number; target: number; floorBand: boolean }>()
+    const best = new Map<number, { d: number; target: number; floorBand: boolean; floor: number; halfW: number; level: boolean; along: number }>()
+    // Distance along the line at each point, for the rim's runs and gaps.
+    const alongAt = new Float32Array(count)
+    for (let p = 1; p < count; p++) alongAt[p] = alongAt[p - 1] + Math.hypot(path[4 * p] - path[4 * p - 4], path[4 * p + 1] - path[4 * p - 3])
     for (let p = 1; p < count; p++) {
       const ax = path[4 * p - 4], az = path[4 * p - 3], af = path[4 * p - 2], ah = path[4 * p - 1]
       const bx = path[4 * p], bz = path[4 * p + 1], bf = path[4 * p + 2], bh = path[4 * p + 3]
@@ -458,7 +473,8 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
           const prev = best.get(k)
           if (prev && prev.d <= d) continue
           const halfW = ah + (bh - ah) * t, floor = af + (bf - af) * t
-          best.set(k, { d, target: d <= halfW ? floor : floor + (d - halfW) * T.wall, floorBand: d <= halfW })
+          best.set(k, { d, target: d <= halfW ? floor : floor + (d - halfW) * T.wall, floorBand: d <= halfW, floor, halfW,
+            level: p < floorEnd, along: alongAt[p - 1] + (alongAt[p] - alongAt[p - 1]) * t })
           if (d <= halfW + 3 && !clear[k]) { clear[k] = 1; newlyClear.push(k) }
         }
       }
@@ -477,6 +493,22 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
         cells.push(k); before.push(heights[k])
         heights[k] = Math.fround(b.target)
         after.push(heights[k])
+      } else if (T.rimHeight > 0 && b.level && !b.floorBand && b.d <= b.halfW + T.rimReach && heights[k] < b.floor - 0.3) {
+        // The broken rim: on the open (downhill) side of a level floor, a lip of rock up to rimHeight
+        // above the floor, in runs of 6 to 12 m with gaps between, so the edge and its drop read.
+        const run = Math.floor(b.along / 9 + 0.5 * Math.sin(b.along * 0.37 + options.seed))
+        const open = ((Math.imul(run ^ (options.seed | 0), 0x27d4eb2d) >>> 0) % 1000) / 1000 < T.rimGap
+        // It starts 1.7 m past the edge: a cell nearer would tilt the floor's own outer metres through
+        // the ground's bilinear filtering (the floor is held level to 2 m inside its edge).
+        const across = (b.d - b.halfW - 1.7) / T.rimReach
+        if (!open && across >= 0) {
+          const lip = b.floor + T.rimHeight * Math.min(1, 0.4 + across * 3) * (1 - across * across * 0.6)
+          if (lip > heights[k]) {
+            cells.push(k); before.push(heights[k])
+            heights[k] = Math.fround(lip)
+            after.push(heights[k])
+          }
+        }
       }
       if (b.floorBand) {
         claimed[k] = b.target; claimedNow.push(k)
@@ -597,7 +629,7 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
     let clash = false
     for (let k = 0; k < count && !clash; k++) clash = clashes(path[4 * k], path[4 * k + 1], path[4 * k + 3], path[4 * k + 2])
     if (clash) { tally('drop.claimed'); continue }
-    const done = carvePath(path)
+    const done = carvePath(path, approachStart)
     // Where the carve meets ground no shelf has touched, it may not leave a step above T.maxStep that
     // is higher than the hill already had there (review N1: a cut wall ending in mid air). The
     // trace checks uphill as it goes; this holds the whole outline, ends and bends included.
@@ -612,6 +644,19 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
       // (a road's envelope, another bench's floor): a wide goat ledge would otherwise keep a step in it.
       let holed = false
       for (let q = 0; q < done.band.length; q++) if (Math.abs(heights[done.band[q]] - done.bandLevel[q]) > 0.5) { holed = true; break }
+      // And level as a wheel meets it: the ground between cells blends in the rock beyond a wide ledge's
+      // edge, metres lower on steep rock. Inside the floor (2 m in from its edges and ends), no step of
+      // one cell may rise more than half the tested climb.
+      const margin = Math.ceil(path[3] / 2) + 1
+      for (let k = margin; k < approachStart - margin && !holed; k++) {
+        const x = path[4 * k], z = path[4 * k + 1], r = path[4 * k + 3] - 2
+        for (let ox = -r; ox <= r && !holed; ox += cell) for (let oz = -r; oz <= r; oz += cell) {
+          if (Math.hypot(ox, oz) > r) continue
+          const y = height(x + ox, z + oz)
+          if ((Math.hypot(ox + cell, oz) <= r && Math.abs(height(x + ox + cell, z + oz) - y) > T.climb * 0.5 * cell)
+            || (Math.hypot(ox, oz + cell) <= r && Math.abs(height(x + ox, z + oz + cell) - y) > T.climb * 0.5 * cell)) { holed = true; break }
+        }
+      }
       if (holed) {
         for (let q = done.cells.length - 1; q >= 0; q--) heights[done.cells[q]] = done.before[q]
         for (const k of done.claimedNow) claimed[k] = NaN

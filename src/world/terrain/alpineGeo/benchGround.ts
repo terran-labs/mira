@@ -2,7 +2,8 @@
  * The ground of granite shelves and goat ledges (#820), baked once per world for the terrain
  * shader. The heightfield is 4 m a cell, so a bench's tread, lip and soil margin cannot be
  * carried by the mesh, and a colour rule read from the mesh normal follows its triangles. This
- * bake gives the shader two fields that do not depend on the mesh at all:
+ * bake gives the shader three fields that do not depend on the mesh at all. The shader reads them
+ * per vertex and interpolates (no extra fragment texture: #772), which a distance field survives:
  *
  * - R: signed distance from the edge of a bench's level tread, in metres, from the carved
  *   centrelines (`GraniteShelf.path`). Negative inside the tread, positive outside, -BENCH_RANGE
@@ -11,9 +12,9 @@
  *   it with noise far below the cell size.
  * - G: bare crest, 0..1: gentle ground ringed by steep rock within CREST_REACH, where the
  *   meadow rule paints a green diamond on a ridge top. The shader paints granite there.
- *
- * - B: 1 on the uphill (riser) side of a bench, 0 on the downhill (lip) side. It changes over
- *   the centreline, inside the tread, where the shader does not read it, so filtering never shows.
+ * - B: 1 on the uphill (riser) side of a bench, where the ground stands more than 1.5 m above the
+ *   floor, 0 on the downhill (lip) side, a shelf's rim (at most rimHeight, 1.2 m) included. It
+ *   changes inside the tread, where the shader does not read it, so filtering never shows.
  *
  * One texel per heightfield cell, wrapping like the world. RGBA8 (A unused): 1 MB for a 2048 m world.
  * Only worlds with shelves (alpineShelves, link version 2) build it; every other world keeps
@@ -110,7 +111,7 @@ function bake(grid: BenchGrid): BenchGround | null {
       const at = j * n + i
       const s = signed[at]
       data[4 * at] = Math.round(Math.min(1, Math.max(0, (s + BENCH_RANGE) / (2 * BENCH_RANGE))) * 255)
-      if (floor[at] === floor[at] && height(i, j) > floor[at] + 0.5) data[4 * at + 2] = 255
+      if (floor[at] === floor[at] && height(i, j) > floor[at] + 1.5) data[4 * at + 2] = 255
       if (grad[at] >= CREST_GENTLE || s < BENCH_RANGE * 0.5) continue
       let steep = 0
       for (let dj = -r; dj <= r; dj++) {
