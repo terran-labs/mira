@@ -12,6 +12,7 @@ import { deviceFacts } from './deviceFacts'
 import { longFrames } from '../core/longFrames'
 import * as THREE from 'three/webgpu'
 import { joinedText } from '../ui/toastText'
+import { pausedNote } from '../ui/pausedNote'
 import { ChatChannel } from './chat'
 import type { VoiceControl, VoiceSwitches } from '../voice/VoiceControl'
 import type { GameAudio } from '../audio'
@@ -433,6 +434,8 @@ export class NetClient implements System {
   private voice?: VoiceControl
   /** Whose microphone is open to the room, true, or off, false, as the room last said (#966). */
   private readonly mics = new Map<number, boolean>()
+  /** Counts the room's words about microphones, so the player list knows to look again. */
+  micsRevision = 0
   private voiceRoom = 0
   private readonly listenerAbort = new AbortController()
   private readonly offHooks: (() => void)[] = []
@@ -1866,6 +1869,8 @@ export class NetClient implements System {
   private readonly botRams = new BotRamReporter(RAM_REPEAT)
   /** Whether a remote person's game is paused (a hidden tab). */
   pausedOf(id: number): boolean { return this.remotes.get(id)?.paused ?? false }
+  /** Whether that player's microphone is open to the room; undefined when nobody can say (#966). */
+  micOpenOf(id: number): boolean | undefined { return this.mics.get(id) }
   /** Host: player `by` broke free of bot `bot`'s cord themselves. The play director counts these. */
   onBotUnhooked: (by: number, bot: number) => void = () => {}
   /** The last hit (accepted by the room) or Yoink grab or fling on each vehicle id: by whom, when in game seconds. */
@@ -2986,6 +2991,7 @@ export class NetClient implements System {
         this.voice?.receive(msg)
         break
       case 'voice-mics':
+        this.micsRevision++
         this.mics.clear()
         if (Array.isArray(msg.off)) for (const id of msg.off) this.mics.set(id, false)
         if (Array.isArray(msg.open)) for (const id of msg.open) this.mics.set(id, true)
@@ -2994,6 +3000,7 @@ export class NetClient implements System {
         this.raceBridge.receive(msg.race)
         break
       case 'welcome': {
+        this.micsRevision++
         this.mics.clear() // the room says again, after this, if anyone is in voice
         const sierraWelcome = msg.params['terrain.kind'] === KIND_ALPINE && msg.params['terrain.alpineAscent'] === 1
           && msg.params['terrain.alpineRelief'] === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
@@ -3810,15 +3817,6 @@ export class NetClient implements System {
     for (const e of this.events.slice(-3)) if (now - e.at < 5000) lines.push(e.text)
     return lines
   }
-}
-
-/**
- * The name tag's word for a paused player (#966). A microphone left open through a pause must show,
- * to the room as to its owner, so a player in voice says which. One who is not in voice, only
- * listens, or has a build that cannot say (undefined) is shown as neither.
- */
-export function pausedNote(micOpen: boolean | undefined): string {
-  return micOpen === undefined ? 'PAUSED' : micOpen ? 'PAUSED · MIC ON' : 'PAUSED · MIC OFF'
 }
 
 /** The bot manager's colours (BotManager.spawn), so a replica looks like the host's bot. */

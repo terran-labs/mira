@@ -5832,7 +5832,7 @@ export class Shell implements System {
     const rows = this.sessionLines.filter(line => /^([ >]) /.test(line)).join('\n')
     const peers = net?.connected ? net.players : undefined
     const localCount = !net?.connected ? (this.localBotStatus?.count() ?? 0) : ''
-    const key = `${peers ? net?.id : ''}:${net?.hostId ?? 0}:${localCount}\n${rows}`
+    const key = `${peers ? net?.id : ''}:${net?.hostId ?? 0}:${net?.micsRevision ?? 0}:${localCount}\n${rows}`
     let membershipChanged = peers?.size !== this.sessionPeers?.size
     if (!membershipChanged && peers) {
       for (const [id, peer] of peers) {
@@ -5860,6 +5860,7 @@ export class Shell implements System {
           score: net.game.scores[player.id] ?? 0,
           it: king || (net.mode !== MODE_KOTH && player.id === net.game.it),
           paused: !player.bot && (self ? (this.pauseControl?.paused ?? this.userPaused) : net.pausedOf(player.id)),
+          micOpen: net.micOpenOf(player.id),
           muted: !self && net.chat.muted.has(player.id),
         }
       }).sort((a, b) => Number(a.bot) - Number(b.bot) ||
