@@ -641,7 +641,7 @@ export class CavernAcoustics {
     const dS = sc - this.lastScale
     const dA = airTarget - this.lastAir
     const dC = crystalTarget - this.lastCrystal
-    // Experiment (#870): with it on and a measured section, the shape's own echoes take part of the send.
+    // With a measured section, the shape's own echoes take part of the send (#870).
     const shapeOn = caveShapeEcho.value && wet > 0 && !!shape && (shape.wide ?? 0) > 0 && (shape.high ?? 0) > 0 && (shape.long ?? 0) > 0
     if (shapeOn && !this.shapeEcho) this.shapeEcho = new CaveShapeEcho(this.context, this.preHighpass, this.wetLeft, this.wetRight)
     if (this.shapeEcho) {

@@ -1,5 +1,5 @@
 /**
- * Caves that sound like their shape (#870, an experiment behind `audio.caveShape`, off by default).
+ * Caves that sound like their shape (#870), turned off with `audio.caveShape`.
  *
  * The standing cave reverb (CavernAcoustics.ts) has two fixed characters, a tight bore and a
  * cathedral, crossfaded by one size figure. This adds what the shape itself does to sound: a

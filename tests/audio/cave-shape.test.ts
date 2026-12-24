@@ -1,11 +1,8 @@
 /** Caves that sound like their shape (#870): the echoes follow the dimensions, and stay finite. */
 import { describe, expect, it } from 'vitest'
 import { SHAPE_DELAY_MAX, SHAPE_DELAY_MIN, caveShapeMoved, caveShapeTaps } from '../../src/audio/caveShape'
-import { caveShapeEcho } from '../../src/audio/params'
 
 describe('cave shape echoes', () => {
-  // Bug caught: the experiment reaching players before the owner has heard it.
-  it('is off by default', () => { expect(caveShapeEcho.def.default).toBe(false) })
   // Bug caught: a tunnel and a hall given the same echo, which is what the experiment replaces.
   it('times each echo from its own dimension', () => {
     const tunnel = { ...caveShapeTaps({ wide: 7, high: 5, long: 90 }) }
