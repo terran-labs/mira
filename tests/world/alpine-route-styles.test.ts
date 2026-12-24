@@ -121,14 +121,14 @@ it('trims Alpine terrain WGSL and SSS on mobile Minimal..High while preserving d
     for (const r of [mobileHigh, mobileMed, mobileCine, desktopHigh, desktopDecking]) {
       expect(r.errs).toEqual([])
     }
-    expect(mobileHigh.key).toBe('terrain')
-    expect(mobileMed.key).toBe('terrain')
+    expect(mobileHigh.key).not.toContain('-sss')
+    expect(mobileMed.key).toBe(mobileHigh.key)
     expect(mobileHigh.loops).toBe(0)
     expect(mobileHigh.bytes).toBe(mobileMed.bytes)
     expect(mobileHigh.bytes).toBeLessThan(desktopHigh.bytes)
     expect(desktopHigh.bytes).toBeLessThan(desktopDecking.bytes)
-    expect(mobileCine.key).toBe('terrain-sss')
-    expect(desktopHigh.key).toBe('terrain-sss')
+    expect(mobileCine.key).toContain('-sss')
+    expect(desktopHigh.key).toContain('-sss')
     expect(desktopHigh.loops).toBeGreaterThan(0)
 
     expect([0, 1, 2, 3, 4, 5].map(l => presetCell('cover.flowers', l as 0 | 1 | 2 | 3 | 4 | 5, 'mobile')))

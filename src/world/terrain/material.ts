@@ -1210,11 +1210,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // the violet mineral, with gaps within a seam and whole beds left bare (#643).
   const mineralAccent = (
     at: GroundNode, base: GroundNode, cliff: GroundNode, big: GroundNode, mid: GroundNode, slow: GroundNode,
-    includeVolcanicBands = true,
+    includeVolcanicBands = true, broken: GroundNode | null = null,
   ): GroundNode => Fn(() => {
     const out = vec3(base).toVar()
     const atN = at === p ? pN : shadeAt(at)
-    const core = at === p && curBed && !bedBlocks ? vec4(curBed).toVar() : null, grain = core ? float(fine).toVar() : null
+    const core = broken && !bedBlocks ? vec4(broken).toVar() : null, grain = core ? float(fine).toVar() : null
     If(accentMode.x.greaterThan(0.01).and(uAccent.greaterThan(0.001)), () => {
       const amount = float(0).toVar()
       const addStandardAccent = () => {
@@ -1249,7 +1249,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const through = bed.fract().toVar()
           const edge: GroundNode = packed ? min(through, float(1).sub(through)).mul(packed.y) : min(through, float(1).sub(through))
           const line = bed.add(0.5).floor().toVar(), bears = sin(line.mul(3.7).add(1.1))
-          // Broken beds bring more partings into any one view, so fewer of them carry the mineral.
+          // At the old share the threads were the longest lines left on a cliff of broken beds (#898).
           const seam = core ? smoothstep(0.55, 0.97, bears) : smoothstep(0.25, 0.9, bears)
           const exposed = smoothstep(-0.22, 0.48, big.mul(0.55).add(mid.mul(0.45)))
           const width = mix(0.105, 0.20, exposed)
@@ -1284,11 +1284,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     normalY: any,
     rockMask: any,
     rockOnly: boolean | GroundNode = false,
-    opts: { alpine: boolean; snow: boolean; lava: boolean; accent?: boolean; volcanicBands?: boolean; ascent?: boolean; roadWeather?: GroundNode } = { alpine: true, snow: true, lava: true, accent: true, volcanicBands: true },
+    opts: { alpine: boolean; snow: boolean; lava: boolean; accent?: boolean; volcanicBands?: boolean; ascent?: boolean; roadWeather?: GroundNode; beds?: boolean } = { alpine: true, snow: true, lava: true, accent: true, volcanicBands: true },
   ) => {
     const isDynamicRock = typeof rockOnly !== 'boolean'
-    // Bed breakup: the rock's wide banding is its beds' own tone, in place of one even wave of height.
-    const beds: GroundNode | null = at === p ? curBed : null
+    // Bed breakup: the rock's wide banding is its beds' own tone, in place of one even wave of height. Only the ground
+    // itself asks for it. Caves and springs read this colour at the same position node, and keep one program across worlds.
+    const beds: GroundNode | null = opts.beds ? curBed : null
     const atN = at === p ? pN : shadeAt(at).toVar()
     const slow = at === p ? terrainSlow : slowNoise(atN).toVar()
     const huge = slow.x
@@ -1413,7 +1414,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     col = basaltShoreMacro.xyz
     const rockAmount = basaltShoreMacro.w
 
-    if (rich && opts.accent !== false) col = mineralAccent(at, col, cliff, big, mid, slow, opts.volcanicBands !== false)
+    if (rich && opts.accent !== false) col = mineralAccent(at, col, cliff, big, mid, slow, opts.volcanicBands !== false, beds)
 
     // Compile-time omit Alpine tundra zone on non-Alpine worlds.
     let zone: GroundNode = float(0)
@@ -3796,7 +3797,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         : null
       curBed = bedBreakOn ? makeBedNode() : null
       base = ground(p, surfaceNormal.y, volcanic, false, {
-        alpine: biomeAlpine, snow: biomeSnow, lava: biomeLava,
+        beds: true, alpine: biomeAlpine, snow: biomeSnow, lava: biomeLava,
         accent: biomeAccent, volcanicBands: biomeVolcanicBands, ascent: biomeAscent,
         roadWeather: roadWeather ?? undefined,
       })

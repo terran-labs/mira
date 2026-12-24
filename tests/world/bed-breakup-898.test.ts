@@ -14,6 +14,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
+import { Fn, float, normalGeometry, positionWorld } from 'three/tsl'
 import { params } from '../../shared/params'
 import { terrainBedBreakup } from '../../shared/previewParams'
 import { BED_BREAK, BED_LOOKS, bandPhase, bandRun, bedJoint, bedMove, bedShift, bedState, bedWide, blockAt, cellHash, dipSlope, packBeds, partingOpen, rockBlocks, type BedBreakStyle } from '../../src/world/terrain/bedBreakup'
@@ -268,6 +269,26 @@ describe('the bed breakup switch reaches the drawn ground (#898)', () => {
       expect(ground.material.customProgramCacheKey()).toBe(offKey)
       expect(ground.material.colorNode).toBe(offColour)
     } finally { ground.dispose() }
+  })
+
+  // Caves and springs keep one program from world to world, so a setting only some worlds have must not reach them.
+  it("leaves the caves' and springs' rock alone, which borrow the ground's colour", () => {
+    const geo = new T.PlaneGeometry(4, 4, 2, 2), shaders: string[] = []
+    for (const on of [0, 2]) {
+      turn(on)
+      const ground = createTerrainMaterial(), rock = new T.MeshStandardNodeMaterial()
+      try {
+        ground.setLook(0, true, false, 1e6)
+        const steep = normalGeometry.y, always = float(1).greaterThan(0)
+        rock.colorNode = Fn(() => {
+          const pair = ground.groundColourPair(positionWorld, steep, float(0), float(0), always, always)
+          return ground.groundColour(positionWorld, steep, float(0)).add(pair.rockBase).add(pair.groundCol)
+        })()
+        shaders.push(buildStages(new T.Mesh(geo, rock), T.WGSLNodeBuilder).fragment)
+      } finally { rock.dispose(); ground.dispose() }
+    }
+    geo.dispose()
+    expect(shaders[1] === shaders[0]).toBe(true)
   })
 
   // Tier 0 is a phone at Medium, which draws no near beds. A world ships broken only at the sizes it was signed off at.
