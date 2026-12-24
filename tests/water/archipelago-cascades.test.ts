@@ -106,9 +106,10 @@ describe('Archipelago stepped cascades and giant fern groves (#571)', () => {
   })
 
   it('keeps the far fern a cheaper distinct mesh with finite vertices and <= 8 vertex buffers', () => {
-    const near = buildFernGeometry(true), far = buildFernGeometry(false)
-    expect(far.index!.count).toBeLessThan(near.index!.count)
-    for (const geo of [near, far]) {
+    const near = buildFernGeometry('near'), middle = buildFernGeometry('middle'), far = buildFernGeometry('far')
+    expect(middle.index!.count).toBeLessThan(near.index!.count)
+    expect(far.index!.count).toBeLessThan(middle.index!.count)
+    for (const geo of [near, middle, far]) {
       expect(Object.keys(geo.attributes).length + 2).toBeLessThanOrEqual(8)
       expect(Array.from(geo.getAttribute('position').array).every(Number.isFinite)).toBe(true)
       expect(Array.from(geo.getAttribute('normal').array).every(Number.isFinite)).toBe(true)
@@ -133,6 +134,7 @@ describe('Archipelago stepped cascades and giant fern groves (#571)', () => {
     expect(countVertexBuffers(firstStand).count).toBeLessThanOrEqual(WEBGPU_MAX_VERTEX_BUFFERS)
     const origX = firstStand.position.x
     const origZ = firstStand.position.z
+    const bank = fernSites(ground)[0][0]
     expect(firstStand.material).toBeInstanceOf(THREE.MeshStandardNodeMaterial)
     expect((firstStand.material as THREE.Material).userData.leanFog).toBeUndefined()
     // The stands never cast; the ferns' own casters do (plantShadows.ts).
@@ -141,7 +143,7 @@ describe('Archipelago stepped cascades and giant fern groves (#571)', () => {
     expect(firstStand.receiveShadow).toBe(true)
 
     // Move camera one full tile away: toroidal wrap must move the stand to origX + size (NOT to cam.x!).
-    camera.position.set(origX + data.size + 12, 40, origZ - data.size - 8)
+    camera.position.set(origX + data.size, bank.y + 1, origZ - data.size)
     desktopFerns.update()
     desktopFerns.update(1)
     expect(firstStand.position.x).toBeCloseTo(origX + data.size, 3)
@@ -149,18 +151,18 @@ describe('Archipelago stepped cascades and giant fern groves (#571)', () => {
     expect(firstStand.matrixWorld.elements[12]).toBeCloseTo(origX + data.size, 3)
     expect(firstStand.matrixWorld.elements[14]).toBeCloseTo(origZ - data.size, 3)
     expect(firstStand.visible).toBe(true)
-    expect(desktopMeshes[1].visible).toBe(false)
 
-    // Past the near shape's reach for the stand's nearest and biggest fern, in this camera's narrow
-    // view: both shapes for the hand-over, then the far one alone.
-    camera.position.set(origX + 3 * FERN_LOD.reaches()[0], 40, origZ)
+    // Moving from under a frond to across the valley must pass through the middle
+    // shape, then settle on the distant one even if the camera stops moving.
+    camera.position.set(origX, bank.y + 2 * FERN_LOD.reaches()[1], origZ)
+    camera.fov = 90
     desktopFerns.update()
-    desktopFerns.update(0.1)
-    expect(firstStand.visible).toBe(true)
     expect(desktopMeshes[1].visible).toBe(true)
     desktopFerns.update(1)
+    desktopFerns.update(1)
     expect(firstStand.visible).toBe(false)
-    expect(desktopMeshes[1].visible).toBe(true)
+    expect(desktopMeshes[1].visible).toBe(false)
+    expect(desktopMeshes[2].visible).toBe(true)
     desktopFerns.dispose()
 
     // Mobile profile: leanFog='fx', shadows disabled on fern stands.

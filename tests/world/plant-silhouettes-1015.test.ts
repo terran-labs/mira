@@ -50,7 +50,7 @@ function checkTransitions(kind: string, levels: BufferGeometry[]) {
 }
 
 it('keeps the same plant in view as the player approaches', () => {
-  checkTransitions('cascade fern', [buildFernGeometry(true), buildFernGeometry(false)])
+  checkTransitions('cascade fern', [buildFernGeometry('near'), buildFernGeometry('middle'), buildFernGeometry('far')])
   // Both groves use seed 802. Fire bakes the three taller species from their near meshes.
   for (const kind of firePlants) {
     const levels = [fire(kind, 0, 802), fire(kind, 1, 802)]

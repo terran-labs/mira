@@ -10,6 +10,8 @@ import { LodSlots, lodWholeShape } from '../lod/lodInstances'
 import { lodEdge, LodField, lodViewFactor, registerLodKind, solidMask } from '../lod/lodTransitions'
 import { freezeMatrix } from '../staticMatrix'
 import { ARCHIPELAGO_LOOK } from './archipelagoCascades'
+import { composeTiltedMatrix } from './astraFloraPhysics'
+import { buildFernGeometry, FERN_LEVELS } from './cascadeFronds'
 import { nearEnclosurePlan } from './caves/enclosurePlan'
 import { lavaSurfaceAt } from './lava'
 import { rng, subSeed } from './noise'
@@ -25,84 +27,21 @@ import { chainShape, geometryPoints, plantChain, plantChainContact, type ChainSh
 import { stationaryHistory } from './chainSlots'
 import { addPartingPlants, landPartKey, landPartPatch, landPartingPosition, type PartingPlant } from './landParting'
 
-/**
- * Procedural giant fern rosette geometry with two discrete LODs (#571).
- * Uses position, normal, and botanical vertex colour attributes (plus instanced matrix/colour
- * = 5 vertex buffers, strictly within WebGPU/mobile limits).
- */
-export function buildFernGeometry(near: boolean): THREE.BufferGeometry {
-  const positions: number[] = []
-  const colors: number[] = []
-  const indices: number[] = []
-  const fronds = 8, pairs = 11
-  const segments = near ? pairs : 6
-  for (let f = 0; f < fronds; f++) {
-    const angle = (f * Math.PI * 2) / fronds
-    const dx = Math.cos(angle), dz = Math.sin(angle)
-    const length = 1.85 + (f % 3) * 0.22
-    const point = (t: number, cross: number, along: number, lift: number, tipBoost = 0) => {
-      const reach = t * length + along
-      positions.push(
-        dx * reach - dz * cross,
-        Math.sin(t * 2.15) * 1.38 + 0.18 * t + lift,
-        dz * reach + dx * cross,
-      )
-      // Darker mossy stem at the crown transitioning to bright sunlit chartreuse-emerald blades.
-      const g = Math.min(1, t * 0.85 + tipBoost * 0.25)
-      colors.push(
-        0.58 + 0.44 * g,
-        0.72 + 0.40 * g,
-        0.50 + 0.34 * g,
-      )
-    }
-    // A slim arched rachis with paired curved pinnae rolled above it.
-    for (let i = 0; i <= segments; i++) {
-      const t = i / segments, width = 0.048 * (1 - 0.85 * t)
-      const j = positions.length / 3
-      // Longer chords would cut below the arch between the leaves.
-      const rise = near || i === segments ? 0 : 0.01 * Math.sin(t * 2.15)
-      point(t, -width, 0, rise, 0)
-      point(t, width, 0, rise, 0)
-      if (i > 0) indices.push(j - 2, j, j - 1, j - 1, j, j + 1)
-    }
-    for (let i = 1; i <= pairs; i++) {
-      const t = i / (pairs + 1)
-      const width = 0.54 * Math.sin(Math.PI * (0.12 + t * 0.87))
-      for (const side of [-1, 1]) {
-        const j = positions.length / 3
-        if (near) {
-          // A raised midrib and rounded edges give each pinna a curved botanical blade close up.
-          point(t, side * width * 0.43, 0.11, 0.088, 0.65)
-          point(t, 0, 0, 0, 0.1)
-          point(t, side * width * 0.33, -0.04, 0.045, 0.4)
-          point(t, side * width * 0.67, 0.02, 0.042, 0.75)
-          point(t, side * width * 0.92, 0.11, 0.024, 0.95)
-          point(t, side * width, 0.20 * (1 - t), 0.016, 1.0)
-          point(t, side * width * 0.72, 0.22, 0.026, 0.8)
-          point(t, side * width * 0.38, 0.19, 0.034, 0.45)
-          for (let k = 1; k <= 7; k++) indices.push(j, j + k, j + (k === 7 ? 1 : k + 1))
-          continue
-        }
-        // Fold two triangles over the ridge. The base takes up half the
-        // lost trailing edge and the tip stays on the near blade's tip.
-        point(t, 0, -0.02, 0, 0.1)
-        point(t, side * width * 0.43, 0.06 + 0.06 * t, 0.09, 0.65)
-        point(t, side * width, 0.20 * (1 - t), 0.016, 1.0)
-        point(t, side * width * 0.39, 0.21, 0.032, 0.55)
-        indices.push(j, j + 1, j + 3, j + 1, j + 2, j + 3)
-      }
-    }
-  }
-  const geometry = new THREE.BufferGeometry()
-  geometry.name = near ? 'archipelago-fern-near' : 'archipelago-fern-far'
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
-  geometry.setIndex(indices)
-  geometry.computeVertexNormals()
-  return geometry
+export { buildFernGeometry }
+
+export interface FernSite {
+  x: number; y: number; z: number
+  scale: number; yaw: number; height: number; tilt: THREE.Quaternion
 }
 
-export interface FernSite { x: number; y: number; z: number; scale: number; yaw: number }
+export function fernPose(p: FernSite, x = 0, z = 0) {
+  return composeTiltedMatrix(new THREE.Matrix4(), p.x - x, p.y - .08, p.z - z, p.yaw, p.scale, p.height, p.scale, p.tilt)
+}
+
+export function fernColor(p: FernSite) {
+  const warmth = .5 + .5 * Math.sin(p.yaw + p.scale)
+  return new THREE.Color(.078 + .036 * warmth, .226 + .05 * warmth, .081 - .024 * warmth)
+}
 
 /**
  * Compute deterministic giant fern grove stands flanking Archipelago cascade shelf banks.
@@ -134,33 +73,39 @@ export function fernSites(ground: HeightSampler): FernSite[][] {
       if (sampleGrid(data, data.roadDist, x, z) < 18 || sites.some(q => Math.hypot(q.x - x, q.z - z) < 3.4)) continue
       // Never in a cave's mouth or lane (#705), nor under a spring hood's vault (#724).
       if (nearEnclosurePlan(data, x, z, 6, y)) continue
-      sites.push({ x, y, z, scale, yaw: next() * Math.PI * 2 })
+      const yaw = next() * Math.PI * 2
+      const height = scale * (.93 + .07 * Math.cos(yaw * 3 + scale))
+      const tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(Math.cos(yaw), 0, Math.sin(yaw)), .08)
+      sites.push({ x, y, z, scale, yaw, height, tilt })
     }
     return sites
   }).filter(sites => sites.length > 0)
 }
 
 /** `first`: the place of its first fern in the field. Each fern keeps its slot, which its parting key is made of. */
-interface Stand { x: number; z: number; first: number; sites: readonly FernSite[]; slots: LodSlots; meshes: [THREE.InstancedMesh, THREE.InstancedMesh] }
+interface Stand { x: number; z: number; first: number; sites: readonly FernSite[]; slots: LodSlots; meshes: THREE.InstancedMesh[] }
 
 /**
- * The cascade ferns' two levels (issue 1015): each fern's own distance for its own size, a middling
+ * The cascade ferns' three levels (issue 1015): each fern's own distance for its own size, a middling
  * one (`MIDDLING`, its scale) being 1. Before, a whole stand swapped in one frame at 95 m.
  */
 const MIDDLING = 1.86
 const REACH = 380
 export const FERN_LOD = registerLodKind({
-  id: 'tropic.cascadeFern', levels: ['near', 'far'], transition: 'dither', shadow: 'separate',
-  reaches: () => [100 * qualityBudget(resolvedQualityProfile()).detail],
+  id: 'tropic.cascadeFern', levels: FERN_LEVELS, transition: 'dither', shadow: 'separate',
+  reaches: () => {
+    const far = 100 * qualityBudget(resolvedQualityProfile()).detail
+    return [.4 * far, far]
+  },
 })
 
 /** Whole to 95 m, whichever shape a fern is drawn at. */
 const FERN_SHADOWS = new PlantShadowReach(() => 95)
 
-/** Two discrete frond meshes, each instanced once per cascade bank stand and warmed under the entry veil. */
+/** Three discrete frond meshes, each instanced once per cascade bank stand and warmed under the entry veil. */
 export class ArchipelagoFerns implements System {
   private readonly group = new THREE.Group()
-  private geometry?: readonly [THREE.BufferGeometry, THREE.BufferGeometry]
+  private geometry?: THREE.BufferGeometry[]
   private material?: THREE.MeshStandardNodeMaterial
   private readonly stands: Stand[] = []
   private field = new LodField(FERN_LOD, 0)
@@ -212,7 +157,7 @@ export class ArchipelagoFerns implements System {
     const groups = fernSites(this.ground)
     if (!groups.length) return
     const mobile = resolvedQualityProfile() === 'mobile'
-    const geometry = this.geometry ??= [buildFernGeometry(true), buildFernGeometry(false)]
+    const geometry = this.geometry ??= FERN_LEVELS.map(buildFernGeometry)
     if (!this.material) {
       this.material = new THREE.MeshStandardNodeMaterial({
         side: THREE.DoubleSide,
@@ -238,8 +183,6 @@ export class ArchipelagoFerns implements System {
     } else {
       delete this.material.userData.leanFog
     }
-    const pose = new THREE.Object3D()
-    const color = new THREE.Color()
     if (this.world && scenerySpringPhysics.value > 0 && plantChainContact.value > 0) {
       this.springs = new SpringFlora(this.world, this.ground.data.size)
       if (!this.chain) {
@@ -265,28 +208,21 @@ export class ArchipelagoFerns implements System {
     let first = 0
     for (const sites of groups) {
       const { x, z } = sites[0]
-      const meshes: Stand['meshes'] = [
-        new THREE.InstancedMesh(shape(geometry[0], sites.length), this.material, sites.length),
-        new THREE.InstancedMesh(shape(geometry[1], sites.length), this.material, sites.length),
-      ]
+      const meshes = geometry.map(level => new THREE.InstancedMesh(shape(level, sites.length), this.material!, sites.length))
       const patches = meshes.map(mesh => { const patch = landPartPatch(); mesh.userData.partPatch = patch; return patch })
       for (const [i, p] of sites.entries()) {
         for (const patch of patches) this.partList.push({ x: p.x, y: p.y - 0.08, z: p.z, key: landPartKey(patch, i), reach: reach * p.scale })
         if (this.springs && this.chain) {
-          const chain = plantChain(this.chain, p.scale, p.scale, p.yaw)
+          const chain = plantChain(this.chain, p.scale, p.height, p.yaw)
           this.springs.register({ x: p.x, y: p.y - 0.08, z: p.z, yaw: p.yaw, radius: reach * p.scale, chain, wake: reach * p.scale + 16,
             visible: () => true, shapes: () => [], draw: () => {} })
         }
-        if (casts >= 0) this.shadows.plant(casts, p.x, p.y - 0.08, p.z, p.yaw, p.scale, p.scale)
-        pose.position.set(p.x - x, p.y - 0.08, p.z - z)
-        pose.rotation.y = p.yaw
-        pose.scale.setScalar(p.scale)
-        pose.updateMatrix()
-        color.setHSL(0.27 + 0.06 * (p.yaw / (2 * Math.PI)), 0.58, 0.24 + (i % 3) * 0.04)
-        for (const mesh of meshes) { mesh.setMatrixAt(i, pose.matrix); mesh.setColorAt(i, color) }
+        if (casts >= 0) this.shadows.plant(casts, p.x, p.y - .08, p.z, p.yaw, p.scale, p.height, p.tilt)
+        const pose = fernPose(p, x, z), color = fernColor(p)
+        for (const mesh of meshes) { mesh.setMatrixAt(i, pose); mesh.setColorAt(i, color) }
       }
       for (const [lod, mesh] of meshes.entries()) {
-        mesh.name = lod === 0 ? 'cascade-fern-stand-near' : 'cascade-fern-stand-far'
+        mesh.name = 'cascade-fern-stand-' + FERN_LEVELS[lod]
         mesh.receiveShadow = !mobile
         mesh.position.set(x, 0, z)
         freezeMatrix(mesh)
