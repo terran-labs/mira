@@ -19,7 +19,7 @@ import { params, worldGravity, worldSeed } from '../../shared/params'
 import { recipeIdForLook, type RecipeId } from '../../shared/recipes'
 import { Engine, SLIP_ALLOW, unit, whiteBuffer, type MotionAudio } from './Engine'
 import { BiomeAmbience } from './BiomeAmbience'
-import { HORN_HZ, HORN_MAJOR, HORN_MINOR, synthCue, type Cue, type CueOptions } from './Cues'
+import { CUE_NEAR, HORN_HZ, HORN_MAJOR, HORN_MINOR, synthCue, type Cue, type CueOptions } from './Cues'
 import { HORN_LONGEST, HornVoice } from './HornVoice'
 import { HORN_HOLD_MS, HORN_HZ_MAX, HORN_HZ_MIN } from '../../shared/protocol'
 import { hornLevel } from './params'
@@ -1017,7 +1017,7 @@ export class GameAudio implements System {
     const sx = size > 0 && Number.isFinite(this.position.x) ? nearestImage(position.x, this.position.x, size) : position.x
     const sz = size > 0 && Number.isFinite(this.position.z) ? nearestImage(position.z, this.position.z, size) : position.z
     const panner = this.context!.createPanner()
-    panner.panningModel = panningModel(); panner.distanceModel = 'inverse'; panner.refDistance = 8; panner.maxDistance = 600; panner.rolloffFactor = 1
+    panner.panningModel = panningModel(); panner.distanceModel = 'inverse'; panner.refDistance = CUE_NEAR; panner.maxDistance = 600; panner.rolloffFactor = 1
     panner.positionX.value = sx; panner.positionY.value = position.y; panner.positionZ.value = sz
     panner.connect(bus)
     return { node: panner, dispose: () => panner.disconnect() }

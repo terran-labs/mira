@@ -61,6 +61,8 @@ export function synthCue(context:BaseAudioContext,output:AudioNode,cue:Cue,noise
   return ()=>{stopSources(sources);clean()}
 }
 
+/** A positioned cue has its whole level within this many metres, and from there falls off as the distance grows. */
+export const CUE_NEAR = 8
 /** The horn's pitch with no music playing: G above middle C. */
 export const HORN_HZ = 392
 /** The horn lasts this long, in seconds. */

@@ -11,6 +11,7 @@
  * everyone together. The melodies are old and out of copyright, and the first is the world's
  * own theme. Nothing here is a recording: each note is the game's horn (Cues.ts) at a pitch.
  */
+import { CUE_NEAR } from './Cues'
 import type { WorldTheme } from './score/WorldThemes'
 
 /** Every bot in the band, spread over a chord built on the note. */
@@ -139,7 +140,7 @@ const REPLY = 10 ** (4 / 20)
  * which carry anyway. Distances in metres from the listener, the first bot's and this one's.
  */
 export function replyLift(first: number, own: number): number {
-  const loud = (metres: number): number => 8 / Math.max(8, metres) // The positioned cues' own falloff.
+  const loud = (metres: number): number => CUE_NEAR / Math.max(CUE_NEAR, metres) // The positioned cues' own falloff.
   return Math.min(REPLY, Math.max(1, loud(first) / REPLY / loud(own)))
 }
 
