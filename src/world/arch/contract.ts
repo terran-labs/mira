@@ -15,9 +15,11 @@ import type { PortalPose, Vec3Tuple } from '../../gear/portal/portalMath'
 
 export type { PortalPose, Vec3Tuple }
 
-/** Clear opening of the arch, metres. Wide and tall enough for every vehicle, the jet included. */
+/** Clear opening of the arch, metres: 14 wide to a springing at 6, then a half circle to a 13 m crown.
+ * Every vehicle passes, and so does the default Zorb ball round a jet (radius about 5.95 m) with a metre
+ * of air. A ball enlarged past radius 6.5 m does not fit and meets the stone. */
 export const ARCH_OPENING_WIDTH = 14
-export const ARCH_OPENING_HEIGHT = 11
+export const ARCH_OPENING_HEIGHT = 13
 
 /** Which of the three planned looks to build (owner card pending, docs/ART-STYLE.md). */
 export type ArchLook = 0 | 1 | 2
