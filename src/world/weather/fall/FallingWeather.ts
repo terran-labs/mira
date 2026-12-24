@@ -537,6 +537,8 @@ function soft(): THREE.MeshBasicNodeMaterial {
   const material = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide })
   material.forceSinglePass = true
   material.fog = false
+  // Three builds the scene's lights and their shadow reads into an unlit material too, unless told.
+  material.lights = false
   return material
 }
 
