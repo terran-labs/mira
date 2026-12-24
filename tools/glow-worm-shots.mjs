@@ -8,6 +8,7 @@
  *   wide    from the floor back toward the mouth, looking up into the chamber: the roof as a sky,
  *           with the water under it where the cave has any. Lamps off.
  *   close   under the densest knot of lights, a little over a metre from it: the silk. Lamps off.
+ *   mouth   from outside the portal looking in, lamps off: what a driver sees arriving.
  *   lamps   the wide pose with the buggy's headlamps on: the rock, and the roof in the beam gone dim.
  *
  * The buggy is parked behind the camera and has been at rest for over a second before each frame.
@@ -55,7 +56,7 @@ const chooseCave = ({ pick }) => {
     // Submerged to the roof is a sea cave, not a cave with a pool.
     if (wet && level > mid[1] + c.chamberHeight - 2.5) continue
     const score = (pick === 'water' && wet ? 1000 : 0) + c.chamberLong + c.chamberHeight + (deep - c.portal) * 0.5
-    if (!best || score > best.score) best = { score, wet, level: wet ? level : null, deep, portal: c.portal, height: c.chamberHeight, long: c.chamberLong, mid, back: at(Math.max(c.portal + 9, deep - c.chamberLong - 4)), door: at(c.portal + 3), dir: [c.dirX, c.dirZ] }
+    if (!best || score > best.score) best = { score, wet, level: wet ? level : null, deep, portal: c.portal, height: c.chamberHeight, long: c.chamberLong, mid, back: at(Math.max(c.portal + 9, deep - c.chamberLong - 4)), door: at(c.portal + 3), mouth: at(c.portal - 5), dir: [c.dirX, c.dirZ] }
   }
   return best
 }
@@ -112,7 +113,7 @@ try {
       if (!cave) throw new Error(`no chambered cave on ${world}`)
       const heading = Math.atan2(-cave.dir[0], -cave.dir[1])
       for (const look of looks) {
-        const names = ['wide', 'close', 'lamps'].map((k) => `${out}/look${look}-${size}-${k}.png`)
+        const names = ['wide', 'close', 'lamps', 'mouth'].map((k) => `${out}/look${look}-${size}-${k}.png`)
         if (names.every((p) => existsSync(p))) continue
         await page.evaluate((look) => { const p = window.mira.params; p.set('caves.glowWorms', look); p.set('light.headlights', false) }, look)
         // Park at the door, nose in, and let the colony be planned and built.
@@ -136,6 +137,10 @@ try {
         await pose(page, errors, near, [k[0], k[1] - 0.12, k[2]], null, heading)
         await ticks(page, 120)
         if (!existsSync(names[1])) { await page.screenshot({ path: names[1] }); row.shots.push(names[1]) }
+        // Mouth: from outside the portal, standing height, looking in. What a driver sees arriving.
+        await pose(page, errors, [cave.mouth[0], cave.mouth[1] + 1.9, cave.mouth[2]], [cave.mid[0], cave.mid[1] + cave.height * 0.55, cave.mid[2]], null, heading)
+        await ticks(page, 120)
+        if (!existsSync(names[3])) { await page.screenshot({ path: names[3] }); row.shots.push(names[3]) }
         // Lamps: the wide pose again with the headlamps on, after the roof has had time to answer.
         await page.evaluate(() => window.mira.params.set('light.headlights', true))
         await pose(page, errors, eye, aim, null, heading)
