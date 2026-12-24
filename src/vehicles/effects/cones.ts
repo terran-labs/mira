@@ -35,12 +35,13 @@ import { addFroxelLamp, froxelLampsActive } from '../../fx/post/froxelLamps'
 import { FROXEL_NO_WATER_CEIL, LAMP_REACH_SCALE } from '../../fx/post/froxelGrid'
 
 /**
- * True while the froxel volume draws the dry-air beams (effects/index.ts): each cone then carries
- * only the share of its lamp the volume does not, so a submerged lamp still throws its beam
- * (#732: at Cinematic and Ultra every beam under water was lost between the two).
+ * How much of each dry-air beam the froxel volume draws, 0 to 1 (effects/index.ts): each cone then
+ * carries only the share of its lamp the volume does not, so a submerged lamp still throws its beam
+ * (#732: at Cinematic and Ultra every beam under water was lost between the two), and a beam crosses
+ * between the two while the volume fades (#954).
  */
-let coneHandoff = false
-export function setConeHandoff(on: boolean): void { coneHandoff = on }
+let coneHandoff = 0
+export function setConeHandoff(share: number): void { coneHandoff = share }
 
 /** Share of a lamp's beam injected into the dry-air froxel volume: 1 in air, smoothly 0 once >= 0.35 m under water (#508). */
 export function froxelLampDryShare(depth: number): number {
@@ -412,8 +413,9 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
     let fade = 1
     if (camera) fade = insideFadeOrthogonal(se, camera, radius, length)
     // While the froxel volume draws the dry-air beams, this cone carries only what the volume
-    // does not: none of a lamp in the air, all of one under water, a blend in its first 0.35 m.
-    if (coneHandoff) fade *= 1 - froxelLampDryShare(depth)
+    // does not: none of a lamp in the air, all of one under water, a blend in its first 0.35 m,
+    // and the rest of each while the volume is fading.
+    if (coneHandoff > 0) fade *= 1 - froxelLampDryShare(depth) * coneHandoff
     lampEye.setXYZW(index, camera ? local.x : 0, camera ? local.y : 0, camera ? local.z : 1, slope)
     if (lampWater) {
       const sea = water?.[k * 2 + 1] ?? 0

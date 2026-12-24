@@ -3,7 +3,7 @@ import { params } from '../../../shared/params'
 import { fxLuminousEnergy, lightTwilightReadability, rigidCurve, underwaterReachScale, wingScan } from '../../../shared/previewParams'
 import {hotExposureDim} from '../skins/hotExposure'
 import {HeadlightFade,headlightScale,headlightsEnabled,headlightBrightness,headlightDrl} from './headlights'
-import {beginFroxelLamps,isFroxelVolumeEnabled} from '../../fx/post/froxelLamps'
+import {beginFroxelLamps,froxelBeamShare,isFroxelVolumeEnabled} from '../../fx/post/froxelLamps'
 import {type ConeHaze,MAX_CONES,beamFactorFor,createConeBatch,createConeHaze,hasCone,headlightCones,hideUnusedCones,setConeHandoff,writeVehicleCones,writeVehicleFroxelLamps} from './cones'
 import {MAX_SPREAD,SPOT_MATCH,groundHit,lampAxis,lampDepth,lampPoseFor,lampRangeScale,lampWetness,poseSpot,underwaterAmount,underwaterBeam,type LampPose} from './lamps'
 import {HeadlightSpot} from './headlightSpot'
@@ -542,8 +542,10 @@ class EffectWorld implements System {
       beginFroxelLamps(eye.x,eye.y,eye.z)
       for(let i=0;i<list.length;i++)if(list[i].writeFroxelLamps(list[i].coneLevel*gain))wetLamp=true
     }
-    setConeHandoff(froxelBeams)
-    const drawCones=conesOn && (!froxelBeams || wetLamp)
+    // While the volume fades the cones draw the rest of each beam, so none goes dark or doubles (#954).
+    const beamShare=froxelBeams?froxelBeamShare():0
+    setConeHandoff(beamShare)
+    const drawCones=conesOn && (beamShare<1 || wetLamp)
     const waterSplit=(drawCones||poolsOn)?mayHaveWaterSplit():false
     this.cones.visible=drawCones
     // The far half of the beams draws only while a beam drawn last frame reaches past the sea from

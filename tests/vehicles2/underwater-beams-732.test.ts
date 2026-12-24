@@ -23,7 +23,7 @@ import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { VEHICLE_KINDS } from '../../src/vehicles'
 import { qualityLevel } from '../../src/core/quality'
 import { params } from '../../shared/params'
-import { setFroxelVolumeEnabled } from '../../src/fx/post/froxelLamps'
+import { setFroxelBeamShare, setFroxelVolumeEnabled } from '../../src/fx/post/froxelLamps'
 
 const restore: (() => void)[] = []
 afterEach(() => { while (restore.length) restore.pop()!() })
@@ -32,18 +32,20 @@ afterEach(() => { while (restore.length) restore.pop()!() })
 const CONE_KINDS = VEHICLE_KINDS.map(v => v.kind).filter(k => hasCone(k) && k in LAMP_POSES) as (keyof typeof LAMP_POSES)[]
 
 /** One vehicle's lamps `lampHeight` above (negative: below) a sea at 0 over a bed 30 m down. */
-function rig(kind: keyof typeof LAMP_POSES, lampHeight: number, opts: { froxel: boolean; night: number }) {
+function rig(kind: keyof typeof LAMP_POSES, lampHeight: number, opts: { froxel: boolean; night: number; share?: number }) {
   const prev = { lights: headlightsEnabled.value, cones: headlightCones.value, quality: qualityLevel.value }
   restore.push(() => {
     headlightsEnabled.value = prev.lights
     params.set(headlightCones.def.id, prev.cones)
     qualityLevel.value = prev.quality
     setFroxelVolumeEnabled(false)
+    setFroxelBeamShare(1)
   })
   headlightsEnabled.value = false
   params.set(headlightCones.def.id, 1)
   qualityLevel.value = 4
   setFroxelVolumeEnabled(opts.froxel)
+  setFroxelBeamShare(opts.share ?? 1)
   const systems: System[] = []
   const camera = new T.PerspectiveCamera()
   camera.position.set(-9, lampHeight + 1, 0)
@@ -107,6 +109,16 @@ describe('headlight beams under water (#732)', () => {
   it('leaves a dry lamp to the froxel volume: no cone drawn for it while the volume is on', () => {
     const r = rig('buggy', 2, { froxel: true, night: 1 })
     expect(r.near.visible).toBe(false)
+  })
+
+  it('gives a dry lamp\'s cone what a fading volume does not draw, so the beam never goes dark or doubles (#954)', () => {
+    const whole = rig('buggy', 2, { froxel: false, night: 1 }).light(0)
+    expect(whole).toBeGreaterThan(0)
+    for (const share of [0, 0.3, 0.8]) {
+      const r = rig('buggy', 2, { froxel: true, night: 1, share })
+      expect(r.near.visible).toBe(true)
+      expect(r.light(0) + whole * share).toBeCloseTo(whole, 5)
+    }
   })
 })
 
