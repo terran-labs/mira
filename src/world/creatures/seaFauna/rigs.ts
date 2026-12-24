@@ -20,11 +20,19 @@ export function placeRoot(root: THREE.Object3D, pose: SwimPose, x: number, z: nu
   root.rotation.set(roll, pose.yaw, pitch, 'YZX')
 }
 
+/** Nose-up angle of a dolphin standing on its tail to look, radians: all but vertical. */
+const SPYHOP_PITCH = 1.5
+
 export interface DolphinLook {
   /** 0 to 1: holding the strand of seaweed against the body with a flipper. */
   carry: number
   /** Head turn toward something of interest, radians, left positive. */
   glance: number
+  /**
+   * Standing up to look, a turn about its own length, radians: which way its belly faces, measured
+   * from its heading in the sense of `rotation.y`. 0, or absent, leaves the belly facing ahead.
+   */
+  face?: number
 }
 
 /**
@@ -34,8 +42,8 @@ export interface DolphinLook {
  */
 export function poseDolphin(root: THREE.Object3D, j: DolphinJoints, pose: SwimPose, member: PodMember, t: number, x: number, z: number, look: DolphinLook): void {
   // Standing up to look: the track's own climb gives way to nose-to-the-sky.
-  const pitch = pose.pitch + (1.4 - pose.pitch) * pose.upright
-  placeRoot(root, pose, x, z, pitch, pose.roll * (1 - pose.upright) + pose.spin)
+  const pitch = pose.pitch + (SPYHOP_PITCH - pose.pitch) * pose.upright
+  placeRoot(root, pose, x, z, pitch, pose.roll * (1 - pose.upright) + pose.spin + (look.face ?? 0) * pose.upright)
   const effort = clamp01(0.22 + pose.speed / 5) * (1 - 0.85 * pose.air)
   // Treading water on the tail takes a quick, small stroke.
   const beat = member.beat * (0.7 + 0.5 * effort) + 1.3 * pose.upright
