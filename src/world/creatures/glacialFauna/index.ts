@@ -31,7 +31,7 @@ import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSu
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import type { CreatureMember } from '../plan'
-import { creaturePose, newCreaturePose, settlePose, standPose, type CreaturePose } from '../pose'
+import { creaturePose, newCreaturePose, settlePose, standPose, type CreatureGround, type CreaturePose } from '../pose'
 import { applyCreaturePose, trunkHeight, type CreatureRig } from '../rig'
 import {
   absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState, createShieldBounce, stepCreatureShield,
@@ -94,7 +94,8 @@ function shadeGeometry() {
     for (let j = 0; j < segments; j++) {
       const a = j * Math.PI * 2 / segments
       points.push(r * Math.cos(a), 0, r * Math.sin(a))
-      colors.push(.06, .09, .14, .34 * (1 - r * r) ** 2)
+      // Snow shade is blue and plain to see. At a third of this the first frames showed animals floating.
+      colors.push(.05, .1, .2, .58 * (1 - r * r) ** 1.5)
       if (i) {
         const n = segments * i + j, next = segments * i + (j + 1) % segments
         indices.push(n - segments, next, n, next, n - segments, next - segments)
@@ -106,6 +107,18 @@ function shadeGeometry() {
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4))
   geometry.setIndex(indices)
   return geometry
+}
+
+/**
+ * Lay a shade patch on the ground under an animal. The patch hangs from the animal's root, which
+ * stands upright, so on a slope a flat patch is half buried uphill and in the air downhill.
+ */
+function layShade(patch: THREE.Mesh, pose: CreaturePose, ground: CreatureGround): void {
+  const d = .7, { x, z, hx, hz } = pose
+  const ahead = ground(x + hx * d, z + hz * d) - ground(x - hx * d, z - hz * d)
+  // The animal's right is (-hz, hx).
+  const right = ground(x - hz * d, z + hx * d) - ground(x + hz * d, z - hx * d)
+  patch.rotation.set(Math.atan2(-right, 2 * d), 0, Math.atan2(ahead, 2 * d))
 }
 
 export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidentsHandle {
@@ -133,7 +146,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     root.scale.setScalar(member.spec.scale)
     const patch = new THREE.Mesh(shade, shadeMaterial)
     patch.name = `${name} shade`
-    patch.position.y = .02
+    patch.position.y = .05
     patch.scale.set(length, 1, width)
     root.add(patch)
     registerAcrossWater(patch, 'above')
@@ -425,6 +438,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       else driveBear(b, t + b.phase, people)
       b.root.position.x += o.x; b.root.position.z += o.z
       b.shade.visible = b.root.userData.level < 2
+      if (b.shade.visible) layShade(b.shade, pose, one.ground)
       if (!paused) syncShield(b, o, dt, now, vehicles, mobile || distance > 60 * 60)
     }
     if (rider && carrier) {

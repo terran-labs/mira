@@ -4,13 +4,13 @@
  * family of Yeti-like creatures".
  *
  * Adorable comes from proportion and movement, not from drawing style (docs/ART-STYLE.md): a round
- * belly under heavy shoulders, short legs, arms that hang to the knee, a large head set low with a
+ * belly under heavy shoulders, short legs, hands that reach below the knee, a large head set low with a
  * small bare face and wide-set dark eyes, and a long coat that hangs and hides the joints. The
  * young have a head far too big for them and a shorter trunk. Every form is a smooth loft; nothing
  * is faceted, outlined or flat shaded.
  *
- * Metres at unit scale (a grown adult about 2.6 m) in the body frame: +X forward, +Y up from the
- * ground, +Z right. A vertical loft's first radius runs front to back and its second side to side;
+ * Metres at unit scale (a grown adult about 2.8 m) in the body frame: +X forward, +Y up from the
+ * ground, +Z right. An upward loft's first radius runs front to back and its second side to side;
  * its `top` paint coordinate is +1 at the back and -1 at the front.
  */
 import * as THREE from 'three/webgpu'
@@ -28,10 +28,7 @@ interface Palette {
   fur: THREE.Color; pale: THREE.Color; under: THREE.Color; mantle: THREE.Color
   /** Bare skin of the face, hands and soles, and its lighter middle. */
   skin: THREE.Color; skinLight: THREE.Color
-  /**
-   * The bare face. Pale, so that two dark eyes and a nose read from a vehicle's distance: on the
-   * first frames a slate face on a white head was a grey bill with no eyes in it (#1012).
-   */
+  /** The darker rim of the face and the lighter skin around the eyes and mouth. */
   face: THREE.Color; faceLight: THREE.Color
   /** How much of the mantle shows, 0 to 1. */
   mantled: number
@@ -39,15 +36,21 @@ interface Palette {
   ruff: number; round: number
 }
 
-// Cream, not white: under Glacial's sky a whiter coat keeps no shape at a few metres, and against
-// snow it would not be found at all. The shaded underfur is painted, since the sky fills in shadow.
+// The snow fills in most of the shadows. Give the roots their own colour so a lock
+// still reads against the next layer of coat in the light of the midday sky.
 const LOOKS: readonly Palette[] = [
-  // Snow: long cream shag, a pale blue face, slate hands and feet.
-  { fur: color(0xd9cfba), pale: color(0xebe4d3), under: color(0x9a907f), mantle: color(0xb9ad98), skin: color(0x47505f), skinLight: color(0x6a7484), face: color(0x9db0c6), faceLight: color(0xc6d3df), mantled: .25, ruff: 1, round: 1 },
-  // Glacier grey: silver with a blue cast, a pale ruff round the face, rounder.
-  { fur: color(0xb4bdc8), pale: color(0xe4e8ea), under: color(0x6f7a88), mantle: color(0x8d98a6), skin: color(0x363c4a), skinLight: color(0x596275), face: color(0xb9a9bd), faceLight: color(0xdccfd9), mantled: .45, ruff: 1.35, round: 1.07 },
-  // Honey: warm tawny cream under a darker mantle.
-  { fur: color(0xd6b98a), pale: color(0xecdcb8), under: color(0x8b6f4c), mantle: color(0x94734a), skin: color(0x4a3e3a), skinLight: color(0x74625a), face: color(0xd2ab8c), faceLight: color(0xead0b6), mantled: .8, ruff: 1.1, round: 1.02 },
+  // Wind-weathered charcoal skin inside a hood of ivory fur.
+  { fur: color(0xc7bfaf), pale: color(0xede7d8), under: color(0x756c63), mantle: color(0x998d7e),
+    skin: color(0x493f3d), skinLight: color(0x786862), face: color(0x433d3b), faceLight: color(0x927c6b),
+    mantled: .45, ruff: 1, round: 1 },
+  // A fuller silver ruff and a blue-grey face.
+  { fur: color(0xa5b2bf), pale: color(0xe3e7ed), under: color(0x586479), mantle: color(0x737e94),
+    skin: color(0x333b4b), skinLight: color(0x637285), face: color(0x637c93), faceLight: color(0xb5ccdb),
+    mantled: .6, ruff: 1.12, round: 1.05 },
+  // Tan cheeks, honey guard hairs and a dark saddle.
+  { fur: color(0xc6a77b), pale: color(0xf0dfc2), under: color(0x795939), mantle: color(0x876039),
+    skin: color(0x453431), skinLight: color(0x886453), face: color(0x986953), faceLight: color(0xe0b88c),
+    mantled: .85, ruff: 1.04, round: 1.02 },
 ]
 
 interface Build {
@@ -62,14 +65,14 @@ interface Build {
 }
 
 const BUILDS: Readonly<Record<YetiAge | 'baby', Build>> = {
-  elder: { tall: .96, girth: 1.04, head: .98, eye: .95, arm: 1.04, shag: .15, stoop: 1, grey: 1 },
-  adult: { tall: 1, girth: 1, head: 1, eye: 1, arm: 1, shag: .12, stoop: .25, grey: 0 },
-  adolescent: { tall: .95, girth: .86, head: 1.14, eye: 1.1, arm: 1.02, shag: .1, stoop: 0, grey: 0 },
-  young: { tall: .76, girth: 1.06, head: 1.5, eye: 1.3, arm: .88, shag: .13, stoop: 0, grey: 0 },
-  baby: { tall: .72, girth: 1.1, head: 1.62, eye: 1.38, arm: .84, shag: .14, stoop: 0, grey: 0 },
+  elder: { tall: .96, girth: 1.04, head: .98, eye: .95, arm: 1, shag: .073, stoop: 1, grey: 1 },
+  adult: { tall: 1, girth: 1, head: 1, eye: 1, arm: 1, shag: .057, stoop: .25, grey: 0 },
+  adolescent: { tall: .95, girth: .86, head: 1.14, eye: 1.1, arm: .95, shag: .052, stoop: 0, grey: 0 },
+  young: { tall: .76, girth: 1.06, head: 1.5, eye: 1.3, arm: .795, shag: .061, stoop: 0, grey: 0 },
+  baby: { tall: .72, girth: 1.1, head: 1.62, eye: 1.38, arm: .735, shag: .063, stoop: 0, grey: 0 },
 }
 
-const HIP = 1.05, SHOULDER = 2, UPPER_ARM = .56, FOREARM = .54
+const HIP = 1.05, SHOULDER = 2.14, UPPER_ARM = .72, FOREARM = .735
 
 export interface YetiLook {
   /** Head up and turned to something, 0 to 1, and where, radians from straight ahead. */
@@ -103,55 +106,84 @@ export interface Yeti {
   seat: THREE.Object3D
 }
 
-function yetiHead(ctx: Coat, neck: THREE.Group, look: Palette, build: Build, coatPaint: Paint) {
-  const head = joint(neck, 'Skull', .05 + .05 * build.stoop, .2)
+// A lock starts under the coat, swells out of it, then curls back towards the
+// next layer. The small fringe is for close views. The curve survives without it.
+function lock(part: Sculpt, rows: number[][], look: Palette, across: [number, number, number] = [0, 0, 1]) {
+  part.loft(rows, (p, h, f, t) => {
+    const ridge = mix(look.fur, look.pale, .35 * (1 - f * f))
+    return mix(ridge, look.under, .5 * (1 - smooth(t, .08, .52)) + .4 * f * f + .26 * t * t)
+  }, { rings: 7, steps: 2, axis: across, grain: 1.6, coat: .023, direction: 1 })
+}
+
+function yetiHead(ctx: Coat, neck: THREE.Group, look: Palette, build: Build) {
+  const head = joint(neck, 'Skull', .09 + .04 * build.stoop, .14)
   head.scale.setScalar(build.head)
   const skull = new Sculpt(ctx, head, 'Crown and ruff')
   const face = new Sculpt(ctx, head, 'Bare face')
   const wet = new Sculpt(ctx, head, 'Nose', true)
-  // Half proud of the face: set any deeper and the cheeks close over the eyes.
-  const lids = joint(head, 'Eyelids', .25, .012, 0)
+  const lids = joint(head, 'Eyelids', .315, .008)
   const glass = new Sculpt(ctx, lids, 'Eyes', true)
-  const ruff = look.ruff
-  // The skull, back to front, in a deep coat that stands out round the face like a hood.
-  skull.loft([[-.27, .0, 0, .05, .06], [-.22, .02, 0, .2, .21], [-.1, .05, 0, .28 * ruff, .29 * ruff], [.03, .04, 0, .3 * ruff, .31 * ruff],
-    [.13, .01, 0, .27 * ruff, .28 * ruff], [.19, -.01, 0, .2, .21], [.215, -.02, 0, .12, .13]],
-  (p, h, f, t) => {
-    const crown = mix(coatPaint(p, h, f, t), look.pale, .7 * smooth(h, .2, 1) + .35 * (look.ruff - 1) * smooth(t, .55, .95))
-    // An old one has gone grey round the face.
-    return mix(crown, color(0xcfd0cf), .55 * build.grey * smooth(t, .5, .95))
-  }, { rings: 26, steps: 4, coat: .085 + .03 * (ruff - 1), grain: 1.6, direction: -1 })
-  // A tuft on the crown, standing up and falling forward.
-  skull.loft([[-.06, .27, 0, .07, .09], [0, .34, 0, .06, .07], [.08, .37, 0, .03, .035], [.14, .35, 0, .002, .002]],
-    (p, h) => mix(look.fur, look.pale, .6 + .4 * h), { rings: 10, steps: 3, coat: .07, direction: 1 })
-  // The bare face: small, low on the head, short in the muzzle, paler round the mouth.
-  face.loft([[.15, -.015, 0, .175, .185], [.21, -.025, 0, .16, .17], [.245, -.04, 0, .125, .14], [.268, -.06, 0, .08, .095], [.278, -.072, 0, .02, .03]],
-    (p, h, f, t) => {
-      const cheek = mix(look.face, look.faceLight, .7 * smooth(t, .35, .9) * (1 - .6 * smooth(h, .1, .9)))
-      // The edge of the face is lost in fur, so it takes the coat's colour.
-      return mix(look.fur, cheek, smooth(t, .02, .2))
-    }, { rings: 22, steps: 4, grain: 2 })
-  // A soft brow over each eye, and the line of the mouth, corners barely turned.
+  const r = look.ruff
+  // High at the back, widest at the cheeks and tucked in under the chin.
+  const frost = mix(look.fur, look.pale, .45 + .5 * build.grey)
+  skull.loft([[-.04, .363, 0, .032, .055], [-.04, .324, 0, .16, .18], [-.04, .23, 0, .246, .272 * r],
+    [-.04, .105, 0, .292, .327 * r], [-.04, -.04, 0, .29, .357 * r], [-.04, -.157, 0, .269, .335 * r],
+    [-.04, -.244, 0, .2, .245 * r], [-.04, -.284, 0, .08, .11]],
+  (p, h, f, t) => mix(frost, look.under, .7 * smooth(t, .27, 1) + .32 * smooth(h, .4, 1)),
+  { rings: 24, steps: 3, coat: .044, grain: 1.5, direction: 1 })
+
+  // Two overlapping sweeps of hair, a little off centre at the parting.
+  lock(skull, [[-.16, .24, -.06, .066, .11], [-.055, .344, -.04, .072, .126],
+    [.092, .367, .013, .045, .085], [.185, .317, .083, .004, .009]], look)
+  lock(skull, [[-.046, .245, .118, .061, .079], [.09, .298, .124, .066, .094],
+    [.188, .262, .08, .045, .067], [.237, .189, -.04, .003, .008]], look)
   for (const s of sides) {
-    face.tube([[.235, .075, s * .04, .012], [.258, .09, s * .09, .022], [.25, .078, s * .145, .014], [.225, .05, s * .17, .003]], mix(look.face, look.skin, .45), 8, 3)
-    face.tube([[.272, -.118, 0, .006], [.266, -.122, s * .045, .006], [.247, -.112, s * .08, .003]], color(0x1d1f24), 6, 2)
+    // Cheek locks spread to the sides of the hood, then turn back in under the jaw.
+    lock(skull, [[.04, .195, s * .205 * r, .054, .076], [.074, .086, s * .294 * r, .077, .132],
+      [.045, -.067, s * .347 * r, .06, .102], [-.055, -.182, s * .382 * r, .004, .008]], look, [1, 0, 0])
+    lock(skull, [[.158, .089, s * .203, .065, .086], [.2, -.016, s * .247, .076, .099],
+      [.175, -.164, s * .278 * r, .056, .074], [.111, -.264, s * .25 * r, .004, .008]], look)
+    lock(skull, [[.117, -.076, s * .16, .056, .089], [.206, -.155, s * .162, .068, .094],
+      [.197, -.244, s * .13, .056, .073], [.126, -.315 - .055 * build.grey, s * .07, .005, .009]], look)
   }
-  wet.oval([.279, -.06, 0], [.014, .026, .04], 0x15171b, -.2, 12)
-  for (const s of sides) wet.oval([.289, -.062, s * .016], [.006, .006, .008], 0x050506, 0, 6)
-  // Eyes wide apart and low: dark, a warm ring round a large pupil, and one small light.
-  const e = .052 * build.eye
+
+  // A shallow, broad face. Keep the centre line vertical so the front of the
+  // loft stays at x + depth, including at the corners of the smile.
+  face.loft([[.19, .17, 0, .063, .106], [.19, .111, 0, .117, .2], [.19, .016, 0, .136, .242],
+    [.19, -.064, 0, .144, .233], [.19, -.132, 0, .143, .19], [.19, -.186, 0, .115, .129], [.19, -.21, 0, .047, .048]],
+  (p, h, f) => {
+    const cheek = .6 * (1 - smooth(p.y, -.13, .017)) + .2 * smooth(Math.abs(f), .35, .82)
+    return mix(look.face, look.faceLight, cheek * smooth(h, .12, .92))
+  }, { rings: 26, steps: 3, grain: 2 })
+  const border = mix(look.faceLight, look.pale, .23)
+  const iris = color(0x53321e), pupil = color(0x100b0b)
+  const e = .056 * build.eye
   for (const s of sides) {
-    const z = s * .1
-    glass.oval([0, 0, z], [.018, e, e * 1.05], 0x1c1410, 0, 14)
-    glass.oval([.006, 0, z], [.015, e * .82, e * .86], 0x4a2f1b, 0, 12)
-    glass.oval([.011, 0, z], [.012, e * .6, e * .62], 0x050404, 0, 12)
-    glass.oval([.019, e * .32, z + s * e * .22], [.004, e * .13, e * .13], 0xe6eef2, 0, 7)
+    // A deep arched brow with high inner ends. The young get room for larger eyes.
+    const lift = e - .056
+    skull.loft([[.253, .118 + lift, 0, .044, .044], [.274, .137 + lift, s * .087, .066, .067],
+      [.252, .119 + lift, s * .177, .058, .068], [.195, .065, s * .263, .02, .03]],
+    (p, h) => mix(frost, look.under, .72 * (1 - smooth(p.y, .056, .145))),
+    { rings: 12, steps: 3, axis: [1, 0, 0], coat: .022, direction: 1 })
+
+    // Keep the eyes facing forward. Tilting the pupils out towards the cheeks
+    // makes the two eyes appear to be looking in different directions.
+    // Paint iris and pupil into successive rings of one cornea.
+    const z = s * .111
+    face.oval([.285, .004, z], [.042, e * 1.36, e * 1.42], border, 0, 12)
+    glass.loft([[-.037, 0, z, .65 * e], [-.008, 0, z, e, e * 1.06],
+      [.011, 0, z, .93 * e], [.021, 0, z, .76 * e],
+      [.027, 0, z, .59 * e], [.032, 0, z, .06 * e]],
+    (p, h, f, t) => mix(pupil, iris, smooth(t, .2, .43) * (1 - smooth(t, .5, .72)) * (.68 - .32 * h)),
+    { rings: 14, steps: 2 })
+    glass.oval([.03, e * .34, z - e * .2], [.006, e * .18, e * .16], 0xf1f8ff, 0, 7)
   }
-  // Small round ears, mostly lost in the ruff.
-  for (const s of sides) {
-    skull.loft([[-.02, .1, s * .26 * ruff, .03, .03], [-.03, .17, s * .31 * ruff, .055, .03], [-.04, .24, s * .33 * ruff, .03, .02], [-.045, .27, s * .335 * ruff, .003, .003]],
-      (p, h, f, t) => mix(look.fur, look.skin, .5 * smooth(p.x, -.03, .0) * (1 - smooth(t, .7, 1))), { rings: 10, steps: 2, coat: .03, axis: [1, 0, 0] })
-  }
+  // A flat bridge, nostrils and a closed mouth with the corners lifted.
+  wet.oval([.337, -.066, 0], [.028, .031, .059], 0x261f1e, 0, 12)
+  for (const s of sides) wet.oval([.359, -.073, s * .027], [.007, .009, .012], 0x090707, 0, 7)
+  face.tube([[.303, -.115, -.117, .002], [.318, -.13, -.088, .007], [.331, -.145, -.04, .008],
+    [.333, -.147, 0, .008], [.331, -.145, .04, .008], [.318, -.13, .088, .007], [.303, -.115, .117, .002]],
+  0x281a18, 7, 2)
   skull.finish(true)
   face.finish(true)
   wet.finish(true)
@@ -165,55 +197,75 @@ function yetiLeg(ctx: Coat, root: THREE.Group, spec: LegSpec, look: Palette, bui
   const part = (name: string) => joint(root, name)
   const upper = part('Thigh'), lower = part('Shin'), cannon = part('Heel'), foot = part('Foot')
   const u = spec.upper, l = spec.lower, c = spec.cannon, g = build.girth, shag = build.shag
-  const leg: Paint = (p, h, f, t) => mix(coatPaint(p, h, f, 0), look.under, .25 + .3 * t)
+  // Carry one gradient across overlapping parts, including the heel.
+  const leg = (start: number): Paint => (p, h, f) =>
+    mix(coatPaint(p, h, f, 0), look.under, .21 + .35 * smooth(start - p.y, 0, u + l + c))
   const thigh = new Sculpt(ctx, upper, 'Thigh coat')
   thigh.loft([[0, .16, 0, .2 * g, .2 * g], [0, .02, 0, .26 * g, .24 * g], [0, -u * .5, 0, .22 * g, .2 * g], [0, -u, 0, .17, .16], [0, -u - .05, 0, .1, .1]],
-    leg, { rings: 16, steps: 3, coat: shag, direction: 1 })
+    leg(0), { rings: 16, steps: 2, coat: shag, direction: 1 })
   thigh.finish(true)
   // Long hair down the shin, falling over the foot like a boot.
   const shin = new Sculpt(ctx, lower, 'Shin coat')
   shin.loft([[0, .06, 0, .15, .15], [0, -l * .3, 0, .17, .16], [0, -l * .7, 0, .16, .15], [0, -l, 0, .15, .145], [0, -l - .04, 0, .09, .09]],
-    leg, { rings: 14, steps: 3, coat: shag * 1.25, direction: 1 })
+    leg(u), { rings: 14, steps: 2, coat: shag * 1.15, direction: 1 })
   shin.finish(true)
   const heel = new Sculpt(ctx, cannon, 'Heel coat')
-  heel.loft([[0, .04, 0, .11, .11], [0, -c * .5, 0, .13, .125], [0, -c, 0, .12, .12], [0, -c - .03, 0, .07, .07]], leg, { rings: 12, steps: 2, coat: shag, direction: 1 })
+  heel.loft([[0, .04, 0, .11, .11], [0, -c * .5, 0, .13, .125], [0, -c, 0, .12, .12], [0, -c - .03, 0, .07, .07]], leg(u + l), { rings: 12, steps: 2, coat: shag, direction: 1 })
   heel.finish(true)
   // A broad, flat foot, furred on top and bare underneath, with five round toes.
   const sole = new Sculpt(ctx, foot, 'Broad foot')
   sole.loft([[-.14, .06, 0, .05, .08], [-.07, .08, 0, .085, .12], [.08, .075, 0, .075, .15], [.22, .055, 0, .052, .15], [.3, .04, 0, .03, .11]],
-    (p, h) => mix(look.skin, coatPaint(p, 0, 0, 0), smooth(h, -.5, .1)), { rings: 14, steps: 3, coat: shag * .5, direction: -1 })
+    (p, h) => mix(look.skin, coatPaint(p, 0, 0, 0), smooth(h, -.5, .1)), { rings: 14, steps: 2, coat: shag * .5, direction: -1 })
   for (let toe = 0; toe < 5; toe++) {
     const z = (toe - 2) * .056
-    sole.oval([.31 - .012 * Math.abs(toe - 1.6), .032, z], [.04, .03, .026], look.skin.getHex(), 0, 8)
+    sole.oval([.31 - .012 * Math.abs(toe - 1.6), .032, z], [.04, .03, .026], look.skin, 0, 8)
   }
   sole.finish(true)
   return { upper, lower, cannon, foot }
 }
 
-function yetiArm(ctx: Coat, torso: THREE.Group, side: number, y: number, look: Palette, build: Build, coatPaint: Paint) {
-  const g = build.girth, a = build.arm, shag = build.shag
-  const shoulder = joint(torso, 'Shoulder', 0, y, side * .47 * g)
-  const elbow = joint(shoulder, 'Elbow', 0, -UPPER_ARM * a, 0)
-  const wrist = joint(elbow, 'Wrist', 0, -FOREARM * a, 0)
-  const arm: Paint = (p, h, f, t) => mix(coatPaint(p, h, f, .8), look.under, .2 + .25 * t)
-  const upper = new Sculpt(ctx, shoulder, 'Upper arm coat')
-  upper.loft([[0, .1, 0, .17 * g, .15 * g], [0, 0, 0, .19 * g, .17 * g], [0, -UPPER_ARM * a * .5, 0, .16, .15], [0, -UPPER_ARM * a, 0, .13, .125], [0, -UPPER_ARM * a - .05, 0, .08, .08]],
-    arm, { rings: 14, steps: 3, coat: shag, direction: 1 })
-  upper.finish(true)
-  // The forearm is the shaggiest part of all: a long cuff that hangs past the wrist.
-  const fore = new Sculpt(ctx, elbow, 'Forearm coat')
-  fore.loft([[0, .06, 0, .12, .12], [0, -FOREARM * a * .35, 0, .15, .145], [0, -FOREARM * a * .75, 0, .16, .15], [0, -FOREARM * a, 0, .13, .13], [0, -FOREARM * a - .05, 0, .07, .07]],
-    arm, { rings: 14, steps: 3, coat: shag * 1.4, direction: 1 })
-  fore.finish(true)
-  const hand = new Sculpt(ctx, wrist, 'Hand')
-  hand.loft([[0, .03, 0, .075, .08], [.01, -.07, 0, .06, .1], [.02, -.15, 0, .04, .1], [.025, -.19, 0, .015, .07]],
-    (p, h, f, t) => mix(coatPaint(p, 0, 0, 0), look.skin, smooth(t, .15, .5)), { rings: 12, steps: 3 })
-  // Four blunt fingers and a thumb, curled a little.
-  for (let k = 0; k < 4; k++) {
-    const z = (k - 1.5) * .045
-    hand.tube([[.02, -.16, z, .024], [.035, -.23, z, .022], [.03, -.29, z, .017], [.015, -.32, z, .006]], look.skin, 7, 2)
+function yetiArm(ctx: Coat, torso: THREE.Group, side: number, y: number, look: Palette, build: Build) {
+  const g = build.girth * look.round, u = UPPER_ARM * build.arm, l = FOREARM * build.arm
+  const shoulder = joint(torso, 'Shoulder', -.015, y, side * .555 * g)
+  const elbow = joint(shoulder, 'Elbow', 0, -u, 0)
+  const wrist = joint(elbow, 'Wrist', 0, -l, 0)
+  // Both parts meet at the same shade, even with a light crown on a dark coat.
+  const arm = (start: number): Paint => (p, h, f) => {
+    const t = (start - p.y) / (u + l)
+    const outer = mix(look.pale, look.fur, smooth(t, -.1, .26))
+    return mix(outer, look.under, .52 * smooth(-side * f, -.15, .94) + .37 * smooth(t, .32, 1))
   }
-  hand.tube([[.02, -.08, -side * .08, .026], [.05, -.13, -side * .125, .022], [.06, -.18, -side * .13, .008]], look.skin, 7, 2)
+  const upper = new Sculpt(ctx, shoulder, 'Upper arm coat')
+  upper.loft([[0, .19, 0, .1 * g, .078 * g], [0, .104, 0, .237 * g, .196 * g],
+    [0, -.07, 0, .296 * g, .262 * g], [0, -u * .49, 0, .244 * g, .221 * g],
+    [0, -u, 0, .178, .164], [0, -u - .082, 0, .132, .117]],
+  arm(0), { rings: 16, steps: 2, coat: build.shag, direction: 1 })
+  // The cap of the shoulder hangs down over the upper arm.
+  for (const s of sides) {
+    lock(upper, [[s * .074, .12, side * .073, .075, .09], [s * .145, .005, side * .167, .096, .148],
+      [s * .147, -u * .26, side * .218, .081, .131], [s * .083, -u * (.56 - .081 * s), side * .231, .006, .01]],
+    look, [1, 0, -s * side])
+  }
+  upper.finish(true)
+  const fore = new Sculpt(ctx, elbow, 'Forearm coat')
+  fore.loft([[0, .11, 0, .124, .11], [0, 0, 0, .182, .176], [0, -l * .34, 0, .223, .21],
+    [0, -l * .69, 0, .206, .182], [0, -l, 0, .163, .147], [0, -l - .068, 0, .106, .093]],
+  arm(u), { rings: 16, steps: 2, coat: build.shag * 1.25, direction: 1 })
+  lock(fore, [[0, -l * .21, side * .135, .06, .111], [-.044, -l * .46, side * .183, .078, .14],
+    [-.055, -l * .72, side * .201, .054, .098], [.007, -l * 1.03, side * .165, .005, .01]], look, [1, 0, 0])
+  fore.finish(true)
+
+  const hand = new Sculpt(ctx, wrist, 'Hand')
+  hand.loft([[0, .04, 0, .106, .12], [.01, -.087, 0, .091, .146], [.023, -.18, 0, .071, .133], [.028, -.236, 0, .038, .095]],
+    (p, h, f, t) => mix(look.under, look.skin, smooth(t, .05, .51)), { rings: 12, steps: 2 })
+  // Relaxed fingers fold back into the palm, the little finger first.
+  for (let k = 0; k < 4; k++) {
+    const z = side * (k - 1.5) * .062, end = -.388 + .014 * (k - 1) ** 2
+    hand.tube([[.02, -.178, z, .037], [.043, -.267, z, .035], [.068, end + .035, z, .03], [.093, end, z, .012]],
+      (p, h, f, t) => mix(look.skin, look.skinLight, .57 * t), 7, 2)
+  }
+  hand.tube([[.021, -.076, -side * .091, .047], [.082, -.147, -side * .151, .039],
+    [.113, -.228, -side * .132, .022]], look.skin, 8, 2)
   hand.finish(true)
   return { shoulder, elbow, wrist }
 }
@@ -240,21 +292,40 @@ export function yeti(ctx: Coat, root: THREE.Group, age: YetiAge | 'baby', varian
   const sway = joint(trunk, 'Yeti sway')
   const torso = joint(sway, 'Yeti torso', 0, -hipHeight)
   const body = new Sculpt(ctx, torso, 'Yeti body')
-  const sections = [[0, .86, 0, .2, .26], [0, .98, 0, .36, .43], [.035, 1.24, 0, .45, .5], [.045, 1.5, 0, .44, .49],
-    [.02, 1.76, 0, .39, .47], [0, 1.95, 0, .32, .45], [-.01, 2.08, 0, .23, .31], [0, 2.17, 0, .14, .18]]
-  body.loft(sections.map(([x, y, z, d, w]) => [x * g, Y(y), z, d * g, w * g]), coatPaint,
-    { rings: 30, steps: 4, coat: build.shag, grain: 1, direction: -1 })
-  // A second, longer layer over the first: the shag that hangs off the belly and shoulders and
-  // gives the outline its softness. Slightly proud of the body so its tufts start outside it.
-  body.loft(sections.slice(1, 7).map(([x, y, z, d, w]) => [x * g, Y(y - .03), z, d * g + .012, w * g + .012]), coatPaint,
-    { rings: 24, steps: 3, coat: build.shag * 1.5, grain: 1, direction: -1 })
+  // Broad across the shoulder blades, narrower at the waist. On the youngest
+  // the belly still sticks out further than the chest.
+  const belly = .44 + .14 * (build.head - 1)
+  const sections = [[.86, .21, .28], [.98, .367, .442], [1.21, belly, .494], [1.47, belly, .498],
+    [1.72, .438, .538], [1.96, .461, .627], [2.13, .442, .683], [2.27, .384, .595],
+    [2.386, .253, .36], [2.425, .083, .132]]
+  body.loft(sections.map(([y, d, w]) => [0, Y(y), 0, d * g, w * g]), coatPaint,
+    { rings: 28, steps: 3, coat: build.shag, grain: 1.2, direction: -1 })
+
+  // A staggered collar over the shoulder blades and a shorter bib below the
+  // chin. Keep the roots inside the body so there is no seam across the chest.
+  for (const s of sides) {
+    for (const front of sides) {
+      const fall = front > 0 ? .04 : 0
+      lock(body, [[front * .18 * g, Y(2.3), s * .31 * g, .067, .11],
+        [front * .322 * g, Y(2.17), s * .411 * g, .112, .212],
+        [front * .37 * g, Y(1.99), s * .429 * g, .084, .157],
+        [front * .31 * g, Y(1.79 + fall), s * .466 * g, .005, .011]], look, [-s * front * .65, 0, 1])
+      lock(body, [[front * .25 * g, Y(2.264), s * .138 * g, .061, .105],
+        [front * .421 * g, Y(2.084), s * .193 * g, .113, .184],
+        [front * .453 * g, Y(1.892), s * .182 * g, .08, .142],
+        [front * .46 * g, Y(1.64 + fall), s * .116 * g, .005, .01]], look)
+    }
+  }
+  lock(body, [[.366 * g, Y(2.106), 0, .06, .113], [.479 * g, Y(1.922), 0, .109, .179],
+    [.505 * g, Y(1.746), .028, .073, .116], [.473 * g, Y(1.532), -.019, .005, .01]], look)
   body.finish(true)
   const joints = legs.map(spec => yetiLeg(ctx, root, spec, look, build, coatPaint))
-  const arms = sides.map(side => yetiArm(ctx, torso, side, Y(SHOULDER), look, build, coatPaint))
-  const neck = joint(torso, 'Yeti neck', .02 + .07 * build.stoop, Y(2.1) - .04 * build.stoop)
-  const { head, lids } = yetiHead(ctx, neck, look, build, coatPaint)
-  const seat = joint(torso, 'Shoulder seat', -.12, Y(2.16), 0)
-  const idle = .04 + .1 * build.stoop
+  const arms = sides.map(side => yetiArm(ctx, torso, side, Y(SHOULDER), look, build))
+  const neckHeight = Y(2.23) - .055 * build.stoop + .14 * (build.head - 1)
+  const neck = joint(torso, 'Yeti neck', .188 + .067 * build.stoop, neckHeight)
+  const { head, lids } = yetiHead(ctx, neck, look, build)
+  const seat = joint(torso, 'Shoulder seat', -.175, Y(2.39), 0)
+  const idle = .025 + .073 * build.stoop
 
   function animate(t: number, v: YetiLook) {
     const sit = clamp01(v.sit), pace = clamp01(v.pace) * (1 - sit), huddle = clamp01(v.huddle), carry = clamp01(v.carry)
@@ -266,25 +337,25 @@ export function yeti(ctx: Coat, root: THREE.Group, age: YetiAge | 'baby', varian
     const breath = Math.sin(t * 1.15)
     sway.position.y = .11 * hop
     sway.rotation.set(roll, .55 * play * Math.sin(t * 1.25), -(.05 * pace + .12 * sit + .14 * huddle + .05 * build.stoop) + .03 * hop)
-    neck.position.y = Y(2.1) - .04 * build.stoop + .006 * breath
+    neck.position.y = neckHeight + .006 * breath
     // An easy look about when nothing has its attention; toward whatever does when something has.
     const scan = .34 * Math.sin(t * .31) * (1 - alert) * (1 - pace) * (1 - huddle)
     neck.rotation.set(-.5 * roll, .45 * (v.turn * alert + scan), -(idle + .22 * huddle) * (1 - .6 * alert) + .03 * breath * (1 - pace))
     head.rotation.set(-.5 * roll + .3 * clamp01(Math.abs(v.tilt)) * Math.sign(v.tilt) + .18 * play * Math.sin(t * 2.1),
       .55 * (v.turn * alert + scan), -.25 * huddle + .09 * alert + .05 * pace * Math.sin(2 * step))
-    lids.scale.y = 1 - .94 * smooth(Math.cos(t * 1.07 + .2 * Math.sin(t * .63)), .993, .9999) - .3 * huddle
+    lids.scale.y = (1 - .3 * huddle) * (1 - .94 * smooth(Math.cos(t * 1.07 + .2 * Math.sin(t * .63)), .993, .9999))
     for (let i = 0; i < 2; i++) {
       const s = sides[i], arm = arms[i]
       // Arms swing against the legs: the right one comes forward as the left foot does.
       const swing = .34 * pace * Math.sin(step - 1.95) * s
       // Standing: hanging a little out from the body and forward, elbows soft.
-      let fwd = .1 + swing, out = .17, bend = .28 + .2 * pace * Math.max(0, s * Math.sin(step - 1.95)), twist = 0
-      // Sitting: hands on the knees.
-      fwd = lerp(fwd, .8, sit); bend = lerp(bend, .55, sit)
+      let fwd = -.09 + swing, out = .095, bend = .35 + .2 * pace * Math.max(0, s * Math.sin(step - 1.95)), twist = 0
+      // Sitting: the forearms turn in and the hands hang over the knees.
+      fwd = lerp(fwd, .5, sit); bend = lerp(bend, 1.14, sit)
       // Huddled: arms folded across the chest.
-      fwd = lerp(fwd, .55, huddle); out = lerp(out, -.42, huddle); bend = lerp(bend, 1.7, huddle)
+      fwd = lerp(fwd, .55, huddle); out = lerp(out, .08, huddle); bend = lerp(bend, 1.7, huddle)
       // Carrying: hands up at its own shoulders, holding a small foot each.
-      fwd = lerp(fwd, .5, carry); out = lerp(out, .1, carry); bend = lerp(bend, 2.25, carry)
+      fwd = lerp(fwd, .25, carry); out = lerp(out, .16, carry); bend = lerp(bend, 2.85, carry)
       // Playing: both arms flung up, one after the other.
       const fling = play * (.5 + .5 * Math.sin(t * 3.3 + i * Math.PI))
       out = lerp(out, 2.1, fling); bend = lerp(bend, .4, fling)
@@ -294,8 +365,9 @@ export function yeti(ctx: Coat, root: THREE.Group, age: YetiAge | 'baby', varian
         twist = wave * .42 * Math.sin(t * 2.6)
       }
       arm.shoulder.rotation.set(-s * out, 0, fwd)
-      arm.elbow.rotation.set(-s * twist, 0, bend)
-      arm.wrist.rotation.set(0, 0, .12 + .3 * sit)
+      const inward = lerp(.58 * sit, 1.2, huddle) * (1 - carry)
+      arm.elbow.rotation.set(-s * twist, s * inward, bend)
+      arm.wrist.rotation.set(s * .72 * carry, 0, .06 - sit + .62 * carry)
     }
   }
 
