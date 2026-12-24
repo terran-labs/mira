@@ -18,6 +18,9 @@ it('every light in the Tropic sky has a stone under it, and the unseen worlds ha
   let above = 0
   for (const now of [0, 97, 311, 640, 1203, 2750]) {
     const stones: Stone[] = stonesAt('archipelago', place, radius, [], now)
+    // Two clients with the room's settings and clock lay every stone in the same place, whatever each computed before.
+    stonesAt('archipelago', { ...place, x: -50 }, radius, [], now + 400)
+    expect(stonesAt('archipelago', place, radius, [], now)).toEqual(stones)
     const { hour, latitude, azimuth } = floorObserver(place, now)
     const sun: Vec3 = [0, 1, 0]
     const sky = surfaceSky('archipelago', now, hour, latitude, azimuth, sun)
