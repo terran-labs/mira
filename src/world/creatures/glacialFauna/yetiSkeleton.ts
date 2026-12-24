@@ -4,9 +4,10 @@ import { Chain } from '../chain'
 import type { LegSpec } from '../plan'
 import { standLeg } from '../rig'
 import { joint, sides } from '../worldFauna/sculpt'
+import type { BipedBuild } from './yeti'
 
 export function yetiSkeleton(root: THREE.Group, legs: readonly LegSpec[], hip: number,
-  build: { tall: number; head: number; arm: number; stoop: number }, width: number) {
+  build: BipedBuild, width: number) {
   const { tall, head: size, arm, stoop } = build
   const height = (y: number) => hip + (y - 1.05) * tall
   const trunk = joint(root, 'Yeti stance', 0, hip)
@@ -41,7 +42,7 @@ export function yetiSkeleton(root: THREE.Group, legs: readonly LegSpec[], hip: n
   const arms = sides.map(s => {
     const side = s > 0 ? 'Right ' : 'Left '
     const clavicle = joint(chest, side + 'collar', .02, .12 * tall, s * .15 * width)
-    const upper = joint(clavicle, side + 'arm', -.02, .02 * tall, s * .47 * width)
+    const upper = joint(clavicle, side + 'arm', -.02, .02 * tall - (build.forest?.drop ?? 0), s * .47 * width)
     const lower = joint(upper, side + 'forearm', 0, -spec.upper)
     const foot = joint(lower, side + 'palm', 0, -spec.lower)
     const thumb = joint(foot, side + 'thumb', .04 * arm, -.08 * arm, -s * .09 * arm)

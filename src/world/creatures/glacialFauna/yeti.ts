@@ -15,7 +15,7 @@ import type { YetiAge } from './yetiSpecies'
 
 export const YETI_LOOK_COUNT = 3
 
-interface Palette {
+export interface BipedPalette {
   /** The coat, the paler fur of the back and crown, the shaded underfur, and a darker mantle over the shoulders. */
   fur: THREE.Color; pale: THREE.Color; under: THREE.Color; mantle: THREE.Color
   /** Bare skin of the face, hands and soles, and its lighter middle. */
@@ -30,7 +30,7 @@ interface Palette {
 
 // The snow fills in most of the shadows. Give the roots their own colour so a lock
 // still reads against the next layer of coat in the light of the midday sky.
-const LOOKS: readonly Palette[] = [
+const LOOKS: readonly BipedPalette[] = [
   // Wind-weathered charcoal skin inside a hood of ivory fur.
   { fur: color(0xc9c4b9), pale: color(0xede7d8), under: color(0x67758b), mantle: color(0x928f91),
     skin: color(0x493f3d), skinLight: color(0x786862), face: color(0x433d3b), faceLight: color(0x927c6b),
@@ -45,7 +45,7 @@ const LOOKS: readonly Palette[] = [
     mantled: .85, ruff: 1.04, round: 1.02 },
 ]
 
-interface Build {
+export interface BipedBuild {
   /** Height of the trunk above the hips against an adult's, and its girth. */
   tall: number; girth: number
   /** Head and eye size against an adult's. */
@@ -54,9 +54,11 @@ interface Build {
   arm: number; shag: number
   /** How far it carries its head forward and down, and how grey its face fur has gone, 0 to 1. */
   stoop: number; grey: number
+  /** Alpine adults carry less around the waist and more over the brow. */
+  forest?: { waist: number; brow: number; drop: number }
 }
 
-const BUILDS: Readonly<Record<YetiAge | 'baby', Build>> = {
+const BUILDS: Readonly<Record<YetiAge | 'baby', BipedBuild>> = {
   elder: { tall: .96, girth: 1.04, head: .98, eye: .95, arm: 1, shag: .073, stoop: 1, grey: 1 },
   adult: { tall: 1, girth: 1, head: 1, eye: 1, arm: 1, shag: .057, stoop: .25, grey: 0 },
   adolescent: { tall: .95, girth: .86, head: 1.14, eye: 1.1, arm: .95, shag: .052, stoop: 0, grey: 0 },
@@ -120,7 +122,7 @@ const link = (bone: THREE.Object3D, at: THREE.Vector3, way: THREE.Vector3, soft:
 type YetiCoat = Coat & { detail?: number; lockWidth?: number; shorn?: boolean; carries?: boolean }
 
 /** Near gets more sections around the silhouette. Never remove a hinge ring to pay for hair. */
-function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: Palette, build: Build, g: number) {
+function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: BipedBuild, g: number) {
   const { root, height: y } = b
   const origin = (bone: THREE.Object3D) => at(bone, root)
   const { x: hx, y: hy } = origin(b.skull)
@@ -154,13 +156,14 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: Palette, build: Build,
     },
   }
   const skin = new Sculpt(ctx, root, 'Yeti skin', false, flank)
-  const frost = mix(mix(look.fur, look.pale, .58), color(0xb1bac3), .63 * build.grey)
+  const forest = build.forest
+  const frost = mix(mix(look.fur, look.pale, forest ? .23 : .58), color(0xb1bac3), .63 * build.grey)
   const hips: Socket[] = b.limbs.map(l => {
     const z = l.upper.position.z
     return { at: new V(0, y(.985), z * 1.19), way: new V(0, -1, z * 4), along: .331, across: .232 }
   })
   const shoulders: Socket[] = b.arms.map(({ s }) => ({
-    at: new V(0, y(2.02), s * .555 * g), way: new V(0, -.42, s), along: .255 * g, across: .256 * build.tall,
+    at: new V(0, y(2.02) - (forest?.drop ?? 0), s * .555 * g), way: new V(0, -.42, s), along: .255 * g, across: .256 * build.tall,
   }))
   const body: Paint = (p, h) => {
     // Lift only the front of the lowest rings into the arch between the thighs.
@@ -178,7 +181,12 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: Palette, build: Build,
   const trunk = [[-.108, .828, .046, .049], [-.081, .867, .196, .252], [-.054, .95, .308, .411], [0, 1.084, .402, .475],
     [.078, 1.308, belly, .491], [.066, 1.47, belly*.978, .476], [.025, 1.677, .464, .544], [.018, 1.84, .489, .604],
     [0, 1.98, .495, .638], [0, 2.09, .479, .603], [.021, 2.16, .469, .534], [.038, 2.206, .456, .483]]
-    .map(([x, h, d, w]) => [x, y(h), 0, d * g, w * g])
+    .map(([x, h, d, w]) => {
+      if (!forest) return [x, y(h), 0, d * g, w * g]
+      const taper = smooth(h, 1.02, 1.30) * (1 - smooth(h, 1.47, 1.93))
+      const waist = 1 - taper * (1 - forest.waist)
+      return [x * (1 - taper), y(h), 0, d * g * waist, w * g * waist]
+    })
   const crown = [[-.188, -.04, .435, .435], [-.122, .046, .407, .432], [-.066, .15, .359, .389],
     [-.042, .249, .279, .311], [-.036, .324, .189, .226], [-.024, .362, .082, .096], [.01, .378, .019, .025]]
     .map(([x, h, d, w]) => {
@@ -261,7 +269,7 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: Palette, build: Build,
   const pack = ctx.carries ? makePack(b, g, ctx.mobile, detail) : undefined
   const fit = {
     pack, detail, chest: flank.bones.indexOf(b.chest), width: ctx.lockWidth ?? 1, length: build.shag * 1.94, shoulder: y(2.08),
-    wrist: origin(b.arms[0].foot).y, head: origin(b.skull), size, girth: g,
+    wrist: origin(b.arms[0].foot).y, head: origin(b.skull), size, girth: g, forest: !!forest,
   }
   const groom = ctx.shorn ? undefined : combYeti(ctx, fit)
   skin.finish(true, (surface, level) => {
@@ -272,7 +280,7 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: Palette, build: Build,
   return pack
 }
 
-function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: Palette, build: Build, frost: THREE.Color,
+function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: BipedPalette, build: BipedBuild, frost: THREE.Color,
   fringe?: ReturnType<typeof combYeti>) {
   const { root, skull, jaw, gaze, lids } = b
   const jawSkin = strand(root, skull, [link(jaw, at(jaw, root).add(new V(0, -.033*build.head, 0)), down, .082*build.head)])
@@ -305,9 +313,10 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: Palette, build: Buil
   const hood = mix(frost, look.fur, .22)
   const lid = new Sculpt(ctx, lids,'Eyelids', false, strand(root, skull, [link(lids, at(lids, root).add(new V(-.155*build.head, 0, 0)), ahead, .06*build.head)]))
   for (const s of sides) {
-    const z = s*.143, lift = e-.079
-    ruff.loft([[.222, .112+lift, 0, .075, .045], [.24, .13+lift, s*.093, .083, .053],
-      [.214, .115+lift, s*.196, .092, .062], [.153, .057, s*.283, .085, .066], [.079, -.06, s*.327, .04, .04]],
+    const brow = build.forest?.brow ?? 0
+    const z = s*.143, lift = e-.079 - brow * .31
+    ruff.loft([[.222, .112+lift, 0, .075+brow, .045], [.24, .13+lift, s*.093, .083+brow, .053+brow*.48],
+      [.214, .115+lift, s*.196, .092+brow, .062+brow*.33], [.153, .057, s*.283, .085, .066], [.079, -.06, s*.327, .04, .04]],
     (p, h) => mix(hood, look.under, .57*(1-smooth(p.y, .031, .13))), { rings: 9, nearRings: ctx.mobile ? 12 : 16, steps: 2, axis:[1, 0, 0] })
     skin.over(smile).oval([.205, -.028, z], [.068, e*1.23, e*1.29], mix(look.faceLight, look.pale, .32), 0, 12)
     glass.loft([[-.061, 0, z, .38*e], [-.034, 0, z, .9*e], [-.005, 0, z, e, e*1.03],
@@ -337,7 +346,12 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: Palette, build: Buil
 export function yeti(ctx: YetiCoat, root: THREE.Group, age: YetiAge | 'baby', variant: number,
   legs: readonly LegSpec[], hipHeight: number): Yeti {
   const look = LOOKS[Math.min(LOOKS.length - 1, Math.max(0, Math.round(variant)))]
-  const build = BUILDS[age], width = build.girth * look.round
+  return buildBiped(ctx, root, BUILDS[age], look, legs, hipHeight)
+}
+
+export function buildBiped(ctx: YetiCoat, root: THREE.Group, build: BipedBuild, look: BipedPalette,
+  legs: readonly LegSpec[], hipHeight: number): Yeti {
+  const width = build.girth * look.round
   const bones = yetiSkeleton(root, legs, hipHeight, build, width)
   const pack = sculptBody(ctx, bones, look, build, width)
   const rig: CreatureRig = { root, trunk: bones.trunk, legs: bones.limbs, fold: [0, .48] }

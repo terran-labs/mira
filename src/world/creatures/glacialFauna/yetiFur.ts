@@ -7,6 +7,7 @@ import { smooth, type Coat } from '../worldFauna/sculpt'
 const distantWool = new THREE.Vector3(.49, .39, .27)
 
 interface YetiFur {
+  forest: boolean
   pack?: YetiPack
   detail: number
   chest: number
@@ -52,6 +53,11 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
     const belly = smooth(x, .21, .36) * smooth(y, .73, 1.02) * (1 - smooth(y, 1.24, 1.6))
     const hem = belly * (.54 + .23 * Math.sin(19 * z + 13 * y) + .21 * Math.sin(49 * z - 9 * y))
     const fringe = smooth(y, head.y + (.1 + edge) * size, head.y + (.27 + edge) * size)
+    if (fit.forest) {
+      const breast = smooth(x, .08, .35) * (1 - sleeve) * smooth(y, .99, 1.53) * (1 - hood)
+      const face = cheek * smooth(y, shoulder, head.y) * (1 - fringe)
+      return base * (.78 + .45 * back + .32 * collar + .6 * drape) * (1 - .72 * breast) * (1 - face)
+    }
     return base * (1 - pressure(x, y, z)) * (mane + drape + hem)
       * (1 - .975 * cheek * smooth(y, shoulder, head.y) * (1 - fringe))
   }
@@ -98,6 +104,17 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
       along.addScaledVector(n, -along.dot(n)).normalize()
       const len = length * Math.max(.08, coat(p.x, p.y, p.z)) * (.55 + .67 * random()) * (1 - .31 * crown)
       hair.spread = width * (hair.level ? 1.83 : nearWidth)
+      if (fit.forest) {
+        // Neighbouring locks share a dark channel or a weathered tip.
+        const mat = .5 + .5 * Math.sin(36 * p.z + 17 * p.x + 4 * p.y + .55 * curl)
+        hair.lift = .62
+        hair.flare = .06 * crown
+        hair.spread *= 1.17
+        hair.shade.multiplyScalar(.69 + .51 * mat)
+        hair.shade.y *= 1 + .16 * mat
+        hair.tip = 1.15
+        return len * (.75 + .33 * mat)
+      }
       hair.flare = .31 * crown
       hair.lift = 1.04
       hair.shade.x *= .88
@@ -122,6 +139,7 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
     const { color, skinIndex, skinWeight } = surface.attributes
     // Each lock ends at the third vertex. Warm just that end, leaving the
     // underfur and the two buried corners in the blue of the snow.
+    if (fit.forest) return
     for (let tip = base + 2; tip < color.count; tip += 3) {
       color.setX(tip, color.getX(tip) * (1.62 / 1.31))
       color.setZ(tip, color.getZ(tip) * (1.16 / 1.31))
