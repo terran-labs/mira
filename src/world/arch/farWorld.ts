@@ -28,7 +28,7 @@ import {
 } from '../terrain/regionalGeology'
 import { KIND_VOLCANIC } from '../terrain/settings'
 import { SKY_PRESETS } from '../sky/presets'
-import { autoExposure, horizonColors, lowSunGrade, luminance, skyRadiance, sunDirection, sunlightColor, type RGB, type SkyParams, type Vec3 } from '../sky/skyMath'
+import { autoExposure, horizonColors, lowSunGrade, luminance, skyRadiance, solarCoordinates, sunDirection, sunlightColor, wrapHour, type RGB, type SkyParams, type Vec3 } from '../sky/skyMath'
 import { archGroundOf, archSite } from './archLayout'
 import type { ArchDestination, ArchSite } from './contract'
 
@@ -178,6 +178,33 @@ export function farSkyParams(recipe: PlanetRecipe): SkyParams {
   }
 }
 
+/**
+ * The radius the destination's planet is drawn with: the game's own rule (curve.ts `planetRadius`
+ * and `curveRadius`, written out here so this file stays free of the renderer). The sphere whose
+ * area is the tile's, R = size / (2 sqrt(pi)), over the world's roundness setting. Infinity: flat.
+ */
+export function farPlanetRadius(recipe: PlanetRecipe): number {
+  const curve = num(recipe, 'world.curve', 0.75)
+  const size = tileSize(settingsForRecipe(recipe).planetSize)
+  return curve > 0 && size > 0 ? size / (2 * Math.sqrt(Math.PI)) / curve : Infinity
+}
+
+/**
+ * How far under level the edge of a sea `overSea` metres below the eye is seen. `game`: on a true
+ * sphere of the planet's radius. `drawn`: by the mapping the game's curve and the far view both
+ * apply (a point d away along the ground goes to angle d / R on the sphere, the eye staying where
+ * it is). Degrees. The two differ only where the mapping does from a sphere.
+ */
+export function farSeaDip(radius: number, overSea: number): { game: number; drawn: number } {
+  if (!(overSea > 0) || !Number.isFinite(radius) || !(radius > 0)) return { game: 0, drawn: 0 }
+  let highest = -Math.PI / 2
+  for (let i = 1; i <= 2000; i++) {
+    const t = (i / 2000) * Math.PI / 2
+    highest = Math.max(highest, Math.atan2(radius * (Math.cos(t) - 1) - overSea, radius * Math.sin(t)))
+  }
+  return { game: Math.acos(radius / (radius + overSea)) * 180 / Math.PI, drawn: -highest * 180 / Math.PI }
+}
+
 /** When and where the far sky is seen: the hour of the destination's day, or the sun's own direction there if the caller knows it. */
 export interface FarSkyAt {
   hour?: number | undefined
@@ -186,6 +213,24 @@ export interface FarSkyAt {
    * globe give it. The game's sun moves with both, so a recipe's opening hour is only a stand-in.
    */
   sun?: readonly [number, number, number] | undefined
+  /**
+   * Where on the far world the sky is seen from (x, z), when no sun is handed in: the far arch's
+   * site. The game's hour and the sun's height both follow the observer's place on the globe
+   * (`solarCoordinates`), so the recipe's hour is shifted and tilted as the game would there.
+   */
+  place?: readonly [number, number] | undefined
+}
+
+/**
+ * The sun as the game finds it for an observer (Environment.ts): the planet's hour moved on by the
+ * observer's longitude, at the observer's latitude, with no season. Without a place: the planet's hour at the recipe's tilt.
+ */
+function sunAt(recipe: PlanetRecipe, hour: number, place: readonly [number, number] | undefined): Vec3 {
+  const tilt = num(recipe, 'sun.tilt', 30), azimuth = num(recipe, 'sun.azimuth', 0)
+  if (!place) return sunDirection(hour, tilt, azimuth, [0, 0, 0])
+  const observer = { longitude: 0, latitude: 0 }
+  solarCoordinates(place[0], place[1], tileSize(settingsForRecipe(recipe).planetSize), num(recipe, 'sun.spatialScale', 1), tilt, observer)
+  return sunDirection(wrapHour(hour + observer.longitude * 12 / Math.PI), observer.latitude * 180 / Math.PI, azimuth, [0, 0, 0])
 }
 
 /** One atmosphere table, refilled per call. Ray steps as at the default quality, and the sunrise air path at its default. */
@@ -212,14 +257,14 @@ export function farSky(recipe: PlanetRecipe, at?: number | FarSkyAt): { sky: Far
   const given = when.sun, givenLength = given ? Math.hypot(given[0], given[1], given[2]) : 0
   const sun: Vec3 = given && givenLength > 1e-6
     ? [given[0] / givenLength, given[1] / givenLength, given[2] / givenLength]
-    : sunDirection(when.hour ?? num(recipe, 'sun.timeOfDay', 16.5), num(recipe, 'sun.tilt', 30), num(recipe, 'sun.azimuth', 0), [0, 0, 0])
+    : sunAt(recipe, when.hour ?? num(recipe, 'sun.timeOfDay', 16.5), when.place)
   const h = horizonColors(sun, p)
   // The sky a player sees is the planetary atmosphere's (sky.planetaryAtmo, on by default): the
-  // same scattering marched through the round planet's shell of air. The planet's radius is the
-  // tile's (curve.ts planetRadius, written out here so this file stays free of the renderer).
+  // same scattering marched through the round planet's shell of air.
   let seen: typeof skyRadiance = skyRadiance
   if (p.atmosphere! > 0.01 && num(recipe, 'sky.planetaryAtmo', 1) > 0) {
-    const radius = tileSize(settingsForRecipe(recipe).planetSize) / (2 * Math.sqrt(Math.PI))
+    const round = farPlanetRadius(recipe)
+    const radius = Number.isFinite(round) ? round : 50_000 // planetaryAtmo.ts FLAT_WORLD_RADIUS
     const atmo = updateAtmoState(ATMO, p, radius, num(recipe, 'sky.atmoHeight', 720), num(recipe, 'sky.atmoDensity', 1), ATMO_STEPS, ATMO_SUN_PATH)
     seen = (dir, sunDir, params, out) => planetarySkyRadiance(dir, sunDir, ATMO_EYE_HEIGHT, atmo, params, out)
   }

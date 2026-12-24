@@ -301,7 +301,7 @@ async function comparison(base) {
     console.log(`COMPARE ${recipe} game: ${show(row.game)}${sun ? ` sun ${sun.map(v => v.toFixed(2))}` : ' sun not read'}${row.game?.placed ? ` camera lifted ${row.game.placed.lifted.toFixed(1)} m` : ''}`)
     for (const [, label] of TIERS) console.log(`COMPARE ${recipe} ${label}: ${show(row.tiers[label])}`)
     const hz = row.horizon
-    if (hz) console.log(`HORIZON ${recipe}: level line at row ${hz.levelRow.toFixed(3)} of the frame for both worlds; near eye ${hz.nearEyeAboveSill.toFixed(2)} m above its sill, far eye ${Number(hz.farEyeAboveSill).toFixed(2)} m above its sill, ${Number.isFinite(hz.farEyeAboveSea) ? `${hz.farEyeAboveSea.toFixed(1)} m above its sea; the game's round planet would put that sea's edge ${hz.gameSeaDipDegrees.toFixed(1)} degrees under level, the far view draws it at level` : 'no sea'}`)
+    if (hz) console.log(`HORIZON ${recipe}: level line at row ${hz.levelRow.toFixed(3)} of the frame for both worlds; near eye ${hz.nearEyeAboveSill.toFixed(2)} m above its sill, far eye ${Number(hz.farEyeAboveSill).toFixed(2)} m above its sill, ${Number.isFinite(hz.farEyeAboveSea) ? `${hz.farEyeAboveSea.toFixed(1)} m above its sea; planet radius ${Number(hz.farRadius).toFixed(0)} m: the game puts that sea's edge ${hz.gameSeaDipDegrees.toFixed(2)} degrees under level, the far view draws it ${hz.drawnSeaDipDegrees.toFixed(2)} under, residual ${(hz.gameSeaDipDegrees - hz.drawnSeaDipDegrees).toFixed(2)}` : `no sea, planet radius ${Number(hz.farRadius).toFixed(0)} m`}`)
     results.comparison.push(row)
   }
   await ctx.close()

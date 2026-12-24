@@ -22,11 +22,11 @@ import { ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, type ArchSite, type FarViewTie
 import { archFarView, farViewTier } from './farViewParams'
 import { FarView } from './FarView'
 import { buildFarMesh, farMeshIndices } from './farMesh'
-import { buildFarWorld, farHeightAt, farRecipe, type FarWorld } from './farWorld'
+import { buildFarWorld, farHeightAt, farRecipe, farSeaDip, type FarWorld } from './farWorld'
 
 const q = new URLSearchParams(location.search)
 const num = (k: string, d: number) => { const v = Number(q.get(k)); return q.has(k) && Number.isFinite(v) ? v : d }
-const bench = { profile: '', level: -1, tier: -1, ready: false, settled: false, stats: {} as Record<string, unknown>, ms: {} as Record<string, number>, errors: [] as string[], targetBytes: 0, farEye: [0, 0, 0], farLook: [0, 0, -1], farExposure: 0, nearExposure: 0, farHour: 0, fov: 0, far: { recipe: '', seed: 0 }, horizon: { levelRow: 0, nearEyeAboveSill: 0, farEyeAboveSill: 0, farEyeAboveSea: 0, gameSeaDipDegrees: 0 } }
+const bench = { profile: '', level: -1, tier: -1, ready: false, settled: false, stats: {} as Record<string, unknown>, ms: {} as Record<string, number>, errors: [] as string[], targetBytes: 0, farEye: [0, 0, 0], farLook: [0, 0, -1], farExposure: 0, nearExposure: 0, farHour: 0, fov: 0, far: { recipe: '', seed: 0 }, horizon: { levelRow: 0, nearEyeAboveSill: 0, farEyeAboveSill: 0, farEyeAboveSea: 0, farRadius: 0, gameSeaDipDegrees: 0, drawnSeaDipDegrees: 0 } }
 ;(window as unknown as { farViewBench: typeof bench }).farViewBench = bench
 addEventListener('error', e => bench.errors.push(String(e.message)))
 addEventListener('unhandledrejection', e => bench.errors.push(String(e.reason)))
@@ -178,12 +178,12 @@ renderer.setAnimationLoop(() => {
     level.copy(camera.position).add(camera.getWorldDirection(new THREE.Vector3()).setY(0).normalize().multiplyScalar(1000)).project(camera)
     const sea = farCopy.liquid.kind === 'none' ? null : farCopy.liquid.level
     const above = site ? view.farEye.y - (site.pose.p[1] - ARCH_OPENING_HEIGHT / 2) : NaN
-    const radius = farCopy.size / (2 * Math.sqrt(Math.PI))
     const overSea = sea === null ? NaN : view.farEye.y - sea
+    const dip = farSeaDip(view.farRadius, overSea)
     bench.horizon = {
       levelRow: (1 - level.y) / 2, nearEyeAboveSill: camera.position.y - sillY, farEyeAboveSill: above, farEyeAboveSea: overSea,
-      // What the far view does not draw: on the game's round planet a sea that far below the eye has its edge this many degrees under level.
-      gameSeaDipDegrees: overSea > 0 ? Math.acos(radius / (radius + overSea)) * 180 / Math.PI : 0,
+      // How far under level the far sea's edge sits: on the game's round planet, and as the far view's own bend draws it.
+      farRadius: view.farRadius, gameSeaDipDegrees: dip.game, drawnSeaDipDegrees: dip.drawn,
     }
   }
   bench.farExposure = view.farExposure; bench.nearExposure = renderer.toneMappingExposure; bench.fov = camera.fov
