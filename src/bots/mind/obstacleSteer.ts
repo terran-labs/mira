@@ -5,11 +5,18 @@ import { forEachAstraSolidTrunkNear } from '../../world/terrain/astraFloraPhysic
 /**
  * Extra lateral clearance added to each solid obstacle's physical radius for local steering:
  * vehicle half-width plus steering margin so bots thread cleanly between trunks without grazing.
+ *
+ * The margin is measured from the bark a driver sees. Until issue 1011 a trunk's radius here was
+ * thinner than its drawn bark (by about 0.3 m on a full-size fir), so the old margins of 2.05 and
+ * 2.45 m kept a hull roughly 0.4 m off the bark. With trunks at their drawn width the same numbers
+ * closed gaps a hull fits through, and a bot shuttled in front of them.
  */
 export function solidAvoidMargin(kind: Vehicle['kind']): number {
-  if (kind === 'buggy' || kind === 'buggy-syn3h' || kind === 'hovercraft') return 2.05
-  return 2.45
+  if (kind === 'buggy' || kind === 'buggy-syn3h' || kind === 'hovercraft') return 2.05 - BARK_GAIN
+  return 2.45 - BARK_GAIN
 }
+/** How much of the old margin was the trunk being thinner than its bark, metres. */
+const BARK_GAIN = 0.3
 
 interface SolidSlot {
   px: number
