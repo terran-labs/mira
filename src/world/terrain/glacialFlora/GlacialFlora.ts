@@ -226,6 +226,7 @@ export class GlacialFlora implements System {
       for (const v of this.variants ?? []) {
         v.hero.dispose()
         v.mid.dispose()
+        v.cast.dispose()
         v.far.dispose()
       }
       this.skin?.material.dispose()
@@ -287,9 +288,9 @@ export class GlacialFlora implements System {
     const sunroseShape = cachedAstraChainShape('glacial:sunrose', variants[1].mid)
     const chimesShape = cachedAstraChainShape('glacial:chimes', variants[2].mid)
     this.tilts = new Array(count)
-    // Phones cast the light shape at every distance; the mid one would cost them up to three times the triangles.
+    // One light shape casts at every distance, with every part of the mid one; phones cast the far shape.
     const phone = resolvedQualityProfile() === 'mobile'
-    for (const v of variants) this.shadows.kind(v.kind, phone ? v.far : v.mid, material)
+    for (const v of variants) this.shadows.kind(v.kind, phone ? v.far : v.cast, material)
 
     for (let i = 0; i < count; i++) {
       const p = this.placed[i],
@@ -417,7 +418,7 @@ export class GlacialFlora implements System {
     const variants = this.variants ?? buildGlacialVariants()
     await yieldFrame('Glacial flora')
     if (rev !== this.revision || this.disposed || this.stats.active) {
-      if (!this.variants) for (const v of variants) { v.hero.dispose(); v.mid.dispose(); v.far.dispose() }
+      if (!this.variants) for (const v of variants) { v.hero.dispose(); v.mid.dispose(); v.far.dispose(); v.cast.dispose() }
       return
     }
     this.plant(placed, variants)

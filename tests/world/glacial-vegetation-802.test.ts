@@ -127,7 +127,7 @@ describe('Live Glacial procedural vegetation (#802)', () => {
     } finally {
       params.set(shaderF16Enabled.def.id, prevF16)
       mesh.dispose()
-      for (const v of variants) for (const g of [v.hero, v.mid, v.far]) g.dispose()
+      for (const v of variants) for (const g of [v.hero, v.mid, v.far, v.cast]) g.dispose()
       mat.dispose()
       atlas.texture.dispose()
     }

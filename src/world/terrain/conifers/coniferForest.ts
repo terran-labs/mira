@@ -13,7 +13,6 @@
  */
 import * as THREE from 'three/webgpu'
 import { defineParam } from '../../../../shared/params'
-import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { PlantShadows } from '../plantShadows'
 import { CONIFER_FADE, CONIFER_SHADOWS } from './coniferMaterial'
@@ -241,8 +240,6 @@ export class ConiferForest {
     // Mid meshes dissolve out over the band where impostors dissolve in (coniferImpostor.ts).
     const counts = new Array(this.variants.length).fill(0)
     for (const t of trees) counts[t.variant]++
-    // Phones cast a lighter crown (docs/PERFORMANCE-STANDARDS.md, plant shadows).
-    const phone = resolvedQualityProfile() === 'mobile'
     this.variants.forEach((v, i) => {
       const make = (geometry: THREE.BufferGeometry, mat: THREE.Material, capacity: number, name: string) => {
         const mesh = new THREE.InstancedMesh(geometry, mat, Math.max(1, capacity))
@@ -262,7 +259,7 @@ export class ConiferForest {
       detail.userData.coniferDetail = true
       this.hero.push(detail)
       this.mid.push(make(v.base, material, n, `Conifer ${i} base`))
-      this.shadows.kind(`Conifer ${i}`, phone ? v.flat ??= flatCards(v.base) : v.base, material)
+      this.shadows.kind(`Conifer ${i}`, v.flat ??= flatCards(v.base), material)
     })
     for (const t of trees) this.shadows.plant(t.variant, t.x, t.y, t.z, t.yaw, t.girth, t.height)
     this.shadows.ready(worldSize)

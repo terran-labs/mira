@@ -117,7 +117,7 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | `terrain.microDisplacementScale` | 0 | 0 | 0 | 0 | 0.65 | 1 |
 | `terrain.cliffGeologyDetail` | 0 | 0 | 1 | 2 | 2 | 2 |
 | `gfx.shadowQuality` | 0 | 0 | 1 | 1 | 2 | 3 |
-| `light.plantShadowReach` | 60 | 60 | 60 | 90 | 120 | 140 |
+| `light.plantShadowReach` | 60 | 60 | 60 | 70 | 100 | 130 |
 | `gfx.vehicleShading` | 0 | 0 | 1 | 2 | 3 | 3 |
 | `gfx.glassBlur` | false | false | false | default | default | default |
 | `vehicle.detailNear` | 30 | 30 | 45 | 70 | 90 | 110 |
@@ -428,17 +428,21 @@ sun's shadow cameras draw, one draw a shape in each shadow map. A plant is given
 its shadow can land in view. The casters are built with the covered entry. Each kind keeps its shadows whole at least as far
 as its drawn plants did: conifers 35, 58 or 82 m by shadow level, older Alpine patches and bank willows 50, 74 or
 98 m, Tropic trees 90 m times the level's detail less 14, ferns 95 m, glacial plants 105 m (60 m on phones) and
-desert plants 142 m (17 m on phones). The last quarter of the reach dissolves. Phones cast the far shape of glacial
-and desert plants and a conifer crown with flat foliage cards, and cast no Tropic plants or ferns. Counted at six places a world, looking 24
+desert plants 142 m (17 m on phones). The last quarter of the reach dissolves. A kind casts one
+light shape at every distance, so no shadow changes shape as a player drives up: conifers their crown with each bent
+foliage card laid flat, about 60 per cent of a fir's triangles; glacial plants every part of the mid shape at half the
+steps, 29 to 44 per cent. Phones cast the far shape of glacial and desert plants, and no Tropic plants or ferns. Counted at six places a world, looking 24
 ways (script count of what is handed to each shadow map, 24 December 2026), mean and most triangles:
 
 | World | Device and level | Before | Now |
 |---|---|---|---|
-| Alpine | desktop High | 129,075 (256,484) | 170,287 (498,225) |
+| Alpine | desktop High | 129,075 (256,484) | 81,748 (251,027) |
+| Alpine | desktop Cinematic | 164,703 (330,003) | 116,763 (325,576) |
+| Alpine | desktop Ultra | 201,734 (363,616) | 146,522 (358,148) |
 | Alpine | phone Medium and High | 129,075 (256,484) | 58,022 (174,905) |
 | Alpine | phone Cinematic and Ultra | 166,636 (330,003) | 91,408 (273,174) |
 | Tropic | desktop High | 84,953 (172,882) | 73,540 (189,676) |
-| Glacial | desktop High | 114,686 (290,370) | 149,384 (573,016) |
+| Glacial | desktop High | 114,686 (290,370) | 50,802 (169,806) |
 | Glacial | phone, every level | 29,992 (47,354) | 14,301 (71,610) |
 | Desert | desktop High | 52,731 (138,844) | 37,014 (94,672) |
 | Desert | phone Medium and High | 17,651 (46,780) | 4,880 (10,232) |
