@@ -598,7 +598,12 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     sz.addAssign(ripple.y.mul(detailShare))
 
     const slopeSq = sx.mul(sx).add(sz.mul(sz)).toConst()
-    const upNormal = vec3(sx.negate(), 1, sz.negate()).mul(inverseSqrt(slopeSq.add(1))).toConst()
+    const current = stream.mul(smoothstep(0.08, 0.58, steep)).toConst()
+    // A fall leans, but its ripples take the water as level: seen from below it would face away, a
+    // whole mirror that every ripple flips on or off. Turn it to the eye by as much as it is steep.
+    // Alpine water keeps its level normal: its own Fresnel already hides a facet tilted past the eye.
+    const facing = vec3(sx.negate(), 1, sz.negate()).mul(inverseSqrt(slopeSq.add(1)))
+    const upNormal = (calm ? facing : mix(facing, viewDir, stream.mul(steep.min(0.6)))).toConst()
 
     const out = vec4(0, 0, 0, 0).toVar()
     // Anchor per-pixel medium once at top-level before branching on the face so both arms
@@ -637,16 +642,15 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       })
 
       const path = sightPath(depth, grazingHere).toConst()
-      const riverFade = float(1).toVar(), film = float(1).toVar()
+      // How much of a stream is there: its body and foam, then its shine.
+      const riverFade = vec2(1).toVar()
       If(uIsRiver, () => {
         const flow = riverFlow(waterNoise3DFn, riverUv, depth, edge, steep, flowSpeed, churn, riverRipple, settle, null).toVar()
         foam.assign(max(foam, flow.x))
-        riverFade.assign(flow.y.mul(thinAttr))
         // The shine reaches the edge of the water. Only the body and foam thin out before it.
-        film.assign(flow.z.mul(thinAttr).mul(smoothstep(0.01, 0.14, depth)))
+        riverFade.assign(vec2(flow.y, mix(flow.z.mul(smoothstep(0.01, 0.14, depth)), flow.y, current)).mul(thinAttr))
       })
 
-      const current = stream.mul(smoothstep(0.08, 0.58, steep)).toConst()
       // On Sierra V4, the combined amount is a coverage fraction for the optical terms.
       if (glacialGravel) {
         If(glacialGravel.greaterThan(0.5), () => { foam.assign(foam.clamp(0, 1).mul(mix(float(calmLakeOptics.foamKeep), float(1), stream))) })
@@ -781,17 +785,17 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         const foamOp = foam.mul(0.9).toConst()
         const opticalGrazing = clearLook ? clearLook.grazing(grazingHere, upNormal, viewDir) : grazingHere
         const waterOp = callWaterOpacity(float(0), foamOp, path, extinction, opticalGrazing)
-        const alpha = max(waterOp.mul(shoreClear), foamOp).mul(riverFade).mul(inAirSurface).toConst()
+        const alpha = max(waterOp.mul(shoreClear), foamOp).mul(riverFade.x).mul(inAirSurface).toConst()
         out.assign(vec4(body.add(shine), alpha))
         // Clear shallow water has little body to blend, and its shine is not body: fading both
         // together left a stream over its stones with no surface at all. Keep the shine whole.
         If(uIsRiver.and(settle.lessThan(0.99)), () => {
-          const cover = film.mul(inAirSurface).mul(stream).toConst()
+          const cover = riverFade.y.mul(inAirSurface).mul(stream).toConst()
           const veil = max(fresnel, shine.y.min(0.9)).mul(cover)
           // The stones are drawn only near the camera (riverBed.ts). Past them the water's own colour
           // closes over the bed, as it does at a low angle anyway, and no turf shows through.
           const deep = max(alpha, cover.mul(dist.mul(0.06).sub(1.9).clamp(0, 0.9))).toConst()
-          const whole = float(1).sub(float(1).sub(deep).mul(float(1).sub(veil))).toConst()
+          const whole = mix(deep, float(1), veil).toConst()
           out.assign(vec4(body.mul(deep).add(shine.mul(max(cover, deep))).div(whole.max(0.002)), whole))
         })
       })

@@ -370,6 +370,7 @@ export function computeContainedHalfWidths(
   const rawRight = new Float64Array(n)
   /** Whether each side, left then right, found a real bank. */
   const onBank = [new Uint8Array(n), new Uint8Array(n)]
+  const steep = new Uint8Array(n)
 
   const unitSeg = (i: number): [number, number] | null => {
     const a = points[i], b = points[i + 1]
@@ -402,6 +403,7 @@ export function computeContainedHalfWidths(
       const run = Math.hypot(pb.x - pa.x, pb.z - pa.z)
       if (run > 1e-4) localSlope = Math.max(0, pa.y - pb.y) / run
     }
+    steep[i] = localSlope > 0.5 ? 1 : 0
     const measureSide = (dir: -1 | 1): number => {
       const outerX = p.x + sideX * dir * halfWidth
       const outerZ = p.z + sideZ * dir * halfWidth
@@ -437,7 +439,7 @@ export function computeContainedHalfWidths(
       // No bank at all: the sheet rolls down to the highest ground beside it, where it is thinnest,
       // or keeps its own width over flat ground. Where the ground falls away it stays pinched.
       let best = minHalf, top = -Infinity
-      for (let d = minHalf; d <= halfWidth + RIVER_WIDEN; d += 0.25) {
+      for (let d = minHalf; d <= halfWidth + (localSlope < 0.5 ? RIVER_WIDEN : 0); d += 0.25) {
         const g = groundAt(d + 1.25), score = g - 0.15 * Math.abs(d - halfWidth)
         if (score > top && g >= p.y - RIVER_DRAPE_DEPTH - 0.55) { top = score; best = d }
       }
@@ -445,6 +447,12 @@ export function computeContainedHalfWidths(
     }
     rawLeft[i] = measureSide(-1)
     rawRight[i] = measureSide(1)
+  }
+
+  // A nook a few metres long is no bank to follow: the water ran out into it and back as a spike.
+  if (cascadeBedSupport) for (const raw of [rawLeft, rawRight]) {
+    const least = raw.map((_, i) => Math.min(...raw.subarray(Math.max(0, i - 2), i + 3)))
+    for (let i = 0; i < n; i++) raw[i] = Math.min(raw[i], Math.max(halfWidth, ...least.subarray(Math.max(0, i - 2), i + 3)))
   }
 
   // Smooth half-widths only when the smoothed skirt still lands inside solid bank (never pulling
@@ -465,10 +473,10 @@ export function computeContainedHalfWidths(
       const i11 = i + 2 < n ? i + 2 : i1
       const sL = (rawLeft[i00] + rawLeft[i0] * 2 + rawLeft[i] * 4 + rawLeft[i1] * 2 + rawLeft[i11]) * 0.1
       const sR = (rawRight[i00] + rawRight[i0] * 2 + rawRight[i] * 4 + rawRight[i1] * 2 + rawRight[i11]) * 0.1
-      out[i] = {
-        left: onBank[0][i] ? rawLeft[i] : Math.min(rawLeft[i], sL),
-        right: onBank[1][i] ? rawRight[i] : Math.min(rawRight[i], sR),
-      }
+      // Held to every ledge it passes, a fall's outline comes out in notches, so its sides run smooth.
+      const side = (k: 0 | 1, raw: number, smooth: number): number =>
+        onBank[k][i] ? (steep[i] ? smooth : raw) : Math.min(raw, smooth)
+      out[i] = { left: side(0, rawLeft[i], sL), right: side(1, rawRight[i], sR) }
       continue
     }
     const sL = (rawLeft[i0] + rawLeft[i] * 2 + rawLeft[i1]) * 0.25

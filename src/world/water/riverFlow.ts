@@ -13,8 +13,9 @@ export function riverFlow(
   const fringe = float(0).toVar(), foam = float(0).toVar()
   If(settle.lessThan(0.998).and(depth.greaterThan(0)), () => {
     const rapid = smoothstep(0.12, 0.85, steep).toVar()
-    const froude = speed.mul(inverseSqrt(depth.max(0.05).mul(9.81)))
-    const breaking = max(max(churn, rapid.mul(0.16)), smoothstep(2, 4, froude).mul(0.2)).toVar()
+    // The Froude number times the root of g: white from 2 to 4.
+    const froude = speed.mul(inverseSqrt(depth.max(0.05)))
+    const breaking = max(max(churn, rapid.mul(0.16)), smoothstep(6.26, 12.53, froude).mul(0.2)).toVar()
     const rock = ripple.clamp(-1, 1)
     fringe.assign(rock.mul(0.32))
     If(breaking.greaterThan(0.002), () => {
@@ -28,10 +29,9 @@ export function riverFlow(
       // ripples' shape: strands would turn the corner with the river.
       const ropes = smoothstep(-0.34, 0.61, eddy.add(threads.mul(0.71)))
       const plunge = rapid.mul(3).oneMinus().max(0)
-      const lace = mix(ropes.mul(0.84).add(0.1), eddy.add(rock).mul(0.4).add(breaking).max(0), plunge)
-      const contact = float(1).sub(smoothstep(0.18, 0.82, depth))
+      const lace = mix(ropes.mul(0.84).add(0.1), eddy.add(rock).mul(0.4).add(breaking), plunge)
       fringe.addAssign(eddy.mul(0.45).add(threads.mul(0.15)))
-      foam.assign(lace.add(contact.mul(0.14)).min(1).mul(breaking).mul(float(1).sub(settle)))
+      foam.assign(lace.clamp(0, 1).mul(breaking).mul(float(1).sub(settle)))
     })
   })
   // A grazing sight ray through a millimetre of water can be metres long.
@@ -39,8 +39,8 @@ export function riverFlow(
   const wet = smoothstep(0.04, 0.85, depth.mul(fringe.mul(0.4).add(1)))
   // End visible water before the buried skirt, even on coarse distant
   // ground. Narrow reaches retain a full core rather than disappearing.
-  const halfWidth = edge.add(abs(uv.x))
-  const span = edge.sub(1.25).div(halfWidth.sub(1.25).max(0.4))
+  const inside = edge.sub(1.25)
+  const span = inside.div(inside.add(abs(uv.x)).max(0.4))
   const margin = smoothstep(0, 0.68, span.mul(fringe.mul(0.42).add(1).max(0.6)))
   const cover = mix(wet, float(1), settle).mul(fillMouth ? mix(margin, float(1), settle.mul(fillMouth)) : margin).toVar()
   If(churn.lessThan(-0.5), () => {

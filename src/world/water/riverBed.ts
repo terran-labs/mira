@@ -53,21 +53,23 @@ export class RiverBed {
         const a = points[i - 1], b = points[i]
         // Out on a lake the lake's own bed shows.
         if ((a.blend ?? 0) > 0.99 && (b.blend ?? 0) > 0.99) continue
-        // Stones lie across the river's planned width even where its water is pinched.
-        const left0 = Math.max(half, halves?.[i - 1].left ?? 0), left1 = Math.max(half, halves?.[i].left ?? 0)
-        const right0 = Math.max(half, halves?.[i - 1].right ?? 0), right1 = Math.max(half, halves?.[i].right ?? 0)
+        const dx = b.x - a.x, dz = b.z - a.z
+        const length = Math.hypot(dx, dz)
+        if (length < 1e-5) continue
+        // Stones lie across the river's planned width even where its water is pinched, but none stay on
+        // the dry hillside beside a fall.
+        const planned = half * Math.max(0, Math.min(1, 2 - 2.5 * (a.y - b.y) / length))
+        const left0 = Math.max(planned, halves?.[i - 1].left ?? half), left1 = Math.max(planned, halves?.[i].left ?? half)
+        const right0 = Math.max(planned, halves?.[i - 1].right ?? half), right1 = Math.max(planned, halves?.[i].right ?? half)
         const reach = Math.max(left0, left1, right0, right1) + CELL * 2
         const ax = a.x + Math.round((cx * CELL - a.x) / this.size) * this.size - ox
         const az = a.z + Math.round((cz * CELL - a.z) / this.size) * this.size - oz
-        const dx = b.x - a.x, dz = b.z - a.z
         const from = Math.max(0, Math.ceil((ax + Math.min(0, dx) - reach) / CELL))
         const to = Math.min(N - 1, Math.floor((ax + Math.max(0, dx) + reach) / CELL))
         if (to < from) continue
         const lo = Math.max(0, Math.ceil((az + Math.min(0, dz) - reach) / CELL))
         const hi = Math.min(N - 1, Math.floor((az + Math.max(0, dz) + reach) / CELL))
         if (hi < lo) continue
-        const length = Math.hypot(dx, dz)
-        if (length < 1e-5) continue
         const flow = riverSpeed((a.y - b.y) / length, this.speed) / Math.max(this.speed, 0.1)
         const prev = points[Math.max(0, i - 2)], next = points[Math.min(points.length - 1, i + 1)]
         const turn = ((a.x - prev.x) * dz - (a.z - prev.z) * dx + dx * (next.z - b.z) - dz * (next.x - b.x))

@@ -1469,7 +1469,13 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   sx = sx.toVar()
   sz = sz.toVar()
   const slopeSq = sx.mul(sx).add(sz.mul(sz)).toVar()
-  const upNormal = vec3(sx.negate(), 1, sz.negate()).mul(inverseSqrt(slopeSq.add(1))).toVar()
+  const toEye = toCam.mul(invDist)
+  const current = waterModeU.y.mul(float(1).sub(settle)).mul(smoothstep(0.08, 0.58, steep)).toVar()
+  // A fall leans, but its ripples take the water as level: seen from below it would face away, a
+  // whole mirror that every ripple flips on or off. Turn it to the eye by as much as it is steep.
+  // Alpine water keeps its level normal: its own Fresnel already hides a facet tilted past the eye.
+  const facing = vec3(sx.negate(), 1, sz.negate()).mul(inverseSqrt(slopeSq.add(1)))
+  const upNormal = (canopyBed ? facing : mix(facing, toEye, waterModeU.y.mul(settle.oneMinus()).mul(steep.min(0.6)).mul(faceDirection.max(0)))).toVar()
 
   // Colour from above: shallows to deep by depth, lifted a little on the crests.
   const crestN = crest.mul(invAmpTotal).add(crestFar).mul(shoalHere).add(surfFrag.z.mul(1.15)).toVar()
@@ -1480,7 +1486,6 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   const clearLook = alpineAscentLake ? clearLakeOptics : null
   const calm = canopyBed ? calmLakeOptics : null
   const lakeGust = calm ? calm.gustAt(p.xz).toVar() : float(0)
-  const toEye = toCam.mul(invDist)
   // Fine ripple streaks (#762): the reference's reflections break into thin horizontal streaks at
   // glancing angles. Crests about 1.5 m apart across the wind, their phase bent by one slow noise so
   // they never read as rulings; foreshortening at a low sight line stretches them along the view
@@ -1669,7 +1674,6 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
     .setGroup(renderGroup)
     .onRenderUpdate(() => -CLARITY_TENTH / Math.max(1e-4, waterClarity.value))
   const extinction = clearLook ? negInvClarity1.mul((calm ?? clearLook).extinction) : negInvClarity1
-  const current = waterModeU.y.mul(float(1).sub(settle)).mul(smoothstep(0.08, 0.58, steep))
   const foamOpacity = foam.mul(0.9)
   const surfaceOpacity = Fn(() => {
     // Plain blending reads along the straight screen ray. Its bed estimate uses the local
@@ -2030,7 +2034,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       // A stream is all there within a few centimetres of its edge: clear water shows its stones
       // because it is clear, not because it is missing. Its foam still thins out over the shallows.
       // The depth receiver is the rendered rock, including coarse terrain and outcrops.
-      .mul(mix(riverFade, mix(shoreFoamState.w, riverFade, foam.clamp(0, 1)).mul(smoothstep(0.004, 0.07, distance)), running)),
+      .mul(mix(riverFade, mix(shoreFoamState.w, riverFade, foam.clamp(0, 1).max(current)).mul(smoothstep(0.004, 0.07, distance)), running)),
     // A shallow stream bends its stones by the water it has, not by the sea's three metres.
     bendOver: mix(float(REFRACT_DEPTH), float(2), running),
     // Where it meets the stones its edge curls up and catches the sky: a thin line, broken by the ripples.
