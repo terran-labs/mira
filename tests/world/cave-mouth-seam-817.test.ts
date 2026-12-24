@@ -210,8 +210,8 @@ function walkMouth(data: TerrainData, soup: Soup, m: Mouth, c: CavernPlacement):
   const faults: Fault[] = []
   const latX = -m.outZ, latZ = m.outX
   const span = Math.min(9, m.half + 4)
-  // The whole width of the door and both its jambs, a line every half metre.
-  const wide = m.half + 4, step = 0.5
+  // The whole width of the door and both its jambs: a line every half metre in, and every metre across.
+  const wide = m.half + 4, step = 0.5, across = 1
   // Eyes in the open in front of the mouth: low and high, left, centre and right.
   const eyes: [number, number, number][] = []
   for (const side of [-1, 0, 1]) for (const up of [1.6, 6.5]) {
@@ -227,7 +227,7 @@ function walkMouth(data: TerrainData, soup: Soup, m: Mouth, c: CavernPlacement):
   if (!eyes.length) faults.push({ kind: 'see-through', x: m.x, y: m.floor, z: m.z, what: 'no eye in the open before this mouth' })
   // What is drawn round the cave ends here (soupFor): a line is judged only as far as that.
   const reach = c.clearRadius + 40
-  for (let a = -span; a <= span; a += step) for (let b = -wide; b <= wide; b += step) {
+  for (let a = -span; a <= span; a += step) for (let b = -wide; b <= wide; b += across) {
     // Off the lattice lines, so no line runs exactly along a shared edge.
     const x = m.x + m.outX * (a + 0.0371) + latX * (b + 0.0113), z = m.z + m.outZ * (a + 0.0371) + latZ * (b + 0.0113)
     const ground = terrainSurfaceAt(data, x, z)
