@@ -83,6 +83,8 @@ describe('lamp welcome sweep (#923)', () => {
         const swept = bed.add(build(bed, 0)), plain = bed.add(build(bed, 30))
         for (const truck of [swept, plain]) { truck.input.y = input.y; truck.input.brakes = input.brakes }
         const frame = () => { bed.run(DT); swept.update(DT, 1); plain.update(DT, 1) }
+        // Headless, the Omega makes its marker lamp material on first request: ask before the first write.
+        lampsOf(swept); lampsOf(plain)
         frame()
         const normal = glow(lampsOf(plain))
         expect(glow(lampsOf(swept)), `${state}: the same before the sweep`).toEqual(normal)
@@ -126,6 +128,7 @@ describe('lamp welcome sweep (#923)', () => {
     bed.game.scene.userData.headlightLevel = 1
     const swept = bed.add(TRUCKS[0][1](bed, 0)), plain = bed.add(TRUCKS[0][1](bed, 30))
     const frame = () => { bed.run(DT); swept.update(DT, 1); plain.update(DT, 1) }
+    lampsOf(swept); lampsOf(plain)
     frame()
     welcomeLamps(swept, Promise.resolve())
     expect(swept.lampWelcome.active).toBe(false)
