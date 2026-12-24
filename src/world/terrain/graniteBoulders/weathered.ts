@@ -148,11 +148,12 @@ function blockFaces(shape: GraniteShape, q: () => number, wedge: boolean) {
   if (TALUS_FACES === 'a') {
     // Knocked-off corners: two deep corner breaks and one vertical edge, so a face's outline is
     // never a rectangle.
-    for (let i = 0; i < 3; i++) {
-      const sx = q() < 0.5 ? -1 : 1, sz = q() < 0.5 ? -1 : 1, up = i < 2 ? 0.55 + q() * 0.4 : (q() - 0.5) * 0.3
+    for (let i = 0; i < 4; i++) {
+      // Corners alternate sides so each broad face loses at least one; two are crown corners.
+      const sx = q() < 0.5 ? -1 : 1, sz = i % 2 ? -1 : 1, up = i < 2 ? 0.55 + q() * 0.4 : (q() - 0.5) * 0.3
       const corner = new Vector3(sx * long * 0.95, i < 2 ? height : 0.1, sz * 0.92)
       const n = new Vector3(sx * (0.7 + q() * 0.6), up, sz * (0.7 + q() * 0.6)).normalize()
-      add(n, corner.dot(n) * (0.8 + q() * 0.07))
+      add(n, corner.dot(n) * (0.69 + q() * 0.07))
     }
   } else if (TALUS_FACES === 'b') {
     // Stepped spalls: each side and the crown break across one ragged riser into a sheet set back
@@ -162,14 +163,14 @@ function blockFaces(shape: GraniteShape, q: () => number, wedge: boolean) {
       const t = Math.abs(c.normal.y) > 0.7 ? new Vector3(1, 0, 0) : new Vector3(0, 1, 0)
       const dir = t.addScaledVector(c.normal, -t.dot(c.normal)).normalize()
         .applyAxisAngle(c.normal, (q() - 0.5) * 2.4)
-      c.spall = { dir, at: 0.12 + q() * 0.3, depth: 0.045 + q() * 0.03 }
+      c.spall = { dir, at: 0.05 + q() * 0.3, depth: 0.09 + q() * 0.05 }
     }
   } else {
     // A second joint set: each long side becomes two planes meeting along a softened ridge.
     const sides = shape.cuts.slice(2, 6)
     for (const c of sides) {
-      const axis = new Vector3(0, 1, 0).applyAxisAngle(c.normal, (q() - 0.5) * 1.2)
-      const tilt = 0.14 + q() * 0.08
+      const axis = new Vector3(0, 1, 0).applyAxisAngle(c.normal, (q() - 0.5) * 2.6)
+      const tilt = 0.26 + q() * 0.1
       const a = c.normal.clone().applyAxisAngle(axis, tilt), b = c.normal.clone().applyAxisAngle(axis, -tilt)
       c.normal.copy(a)
       add(b, c.offset * (0.97 + q() * 0.05))
@@ -276,7 +277,7 @@ function blockAt(shape: GraniteShape, noise: (x: number, y: number, z: number) =
     if (c.spall) {
       // A spall: past a ragged riser across the face the rock stands one sheet lower.
       const u = x * c.spall.dir.x + y * c.spall.dir.y + z * c.spall.dir.z - c.spall.at
-      ri -= c.spall.depth * smoothstep(-0.05, 0.05, u + 0.12 * noise(x * 1.7 + i, y * 1.7 - 9, z * 1.7 + 3))
+      ri -= c.spall.depth * smoothstep(-0.05, 0.05, u + 0.12 * noise(x * 1.7 + i, y * 1.7 - 9, z * 1.7 + 3)) * (1 + 0.9 * Math.max(0, u))
     }
     if (r === Infinity) { r = ri; return }
     const h = Math.max(0, Math.min(1, 0.5 + 0.5 * (ri - r) / BEVEL))
