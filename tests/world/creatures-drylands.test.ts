@@ -110,6 +110,11 @@ for (const biome of ['desert','badlands']) describe.each([373048,1,4242,90210])(
         handle.update(1)
         desktop.handle.update(1)
         expect(desktop.bones()).toEqual(phone.bones())
+        // On a phone its shade is all that keeps an animal from seeming to hover, and the fennec had none.
+        const shade = phone.scene.getObjectByName('Animal ground shade') as T.InstancedMesh, laid = new T.Matrix4()
+        const patches = Array.from({ length: shade.count }, (_, i) => { shade.getMatrixAt(i,laid); return laid.determinant() ? new T.Vector3().setFromMatrixPosition(laid) : undefined })
+        for (const { role, root } of handle.animals) if (root.visible && role !== 'owl')
+          expect(patches.some(p => p && p.distanceTo(root.position) < .15),role + ' has a shade under it').toBe(true)
         if (site.town) {
           const pair = handle.animals.filter(a => a.role==='west' || a.role==='east')
           const noses = pair.map(a => a.nose.getWorldPosition(new T.Vector3()))

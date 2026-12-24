@@ -73,6 +73,7 @@ export function createVolcanicFauna(ctx: WorldFaunaContext): FamilyHandle {
     root.scale.setScalar(member.spec.scale)
     const model = basaltTortoise(coat, root, i)
     const frame = newFamilyPose()
+    root.userData.stance = frame.body
     const moths = frame.moths.map((pose, j) => {
       const wing = joint(top, 'Cinder moth ' + (2 * i + j + 1))
       wing.scale.setScalar(pose.scale)
