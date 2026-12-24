@@ -21,6 +21,7 @@ AGENTS.md and ops/PROTOCOL.md section 4.
 | `add rest <commit>` | A release's local checks on a built commit: the Workers runtime, the two player smoke test and the startup profile |
 | `add --by <thread id> ...` | Any of the above, with the thread that queued it on record (`echo $PASEO_AGENT_ID` on the Mac). `tools/nexus-collector.mjs` reads it, so the result finds its thread |
 | `add --base ...` | An older commit on purpose, the "before" of a comparison: never skipped as stale |
+| `add --here capture ...` | Keeps a capture on Nexus; otherwise the M5 may make it |
 | `list` | Every job in the order it will start, its state and its last line |
 | `wait <id>` | Returns when that job is done, with its last lines |
 | `drop <id>` | Withdraws a job that has not started |
@@ -128,6 +129,33 @@ Why: in the 12 hours to 11:23 on 24 December 2026, 700 runs took a median of 26 
 those hours half of them had waited over 18 minutes behind captures. Of the 578 that asked for 900 s or less
 none took over 300. Held by `tests/fast.sh` (#1066).
 
+## Captures on another Mac: the M5
+
+`nexus-away.py` runs on the M5 and takes captures from this same line, so nobody queues anything twice. When a
+capture has run there, its log, its pictures and its result are where a Nexus one's would be, `wait` returns as
+usual, and the result has one line more: `made on the M5 and not on Nexus`. The two Macs have different graphics
+processors, so compare pictures only with others from the same machine.
+
+That is why the M5 takes one issue at a time. The issue's other captures wait for it while it keeps working on
+them, and an issue with a picture made on Nexus in the last half hour stays on Nexus. Say `add --here ...` to
+keep a capture on Nexus. The coordinator's list `away add <issue>` names the issues that go there first.
+
+The M5 belongs to other work too:
+
+- A capture starts there only when the processors were at least 40 percent idle over the last 30 seconds, and
+  a second beside it at 60 percent. The load average says nothing there: it read 40 with half the Mac idle.
+- Nothing starts while somebody measures time there: `touch ~/mira-lent/timing` before, remove it afterwards.
+- Never sent: anything that measures time, a build, a smoke test, a film, and a capture whose command or
+  script names a path in the Nexus home folder. Put what it needs in `--with` and it can go.
+- Everything stays in the home folder. The M5 reaches Nexus by an SSH entry it already had.
+
+`list` says what the M5 is doing and how many of the waiting captures could go there. If it goes silent for ten
+minutes its jobs come back to the line here, once, and run on Nexus. To start it, on the M5:
+
+    python3 ~/mira-runner/nexus-away.py m5 --hours 12     # `touch ~/mira-lent/drain` ends it after its last job
+
+It is installed like the runner here, after a `git -C ~/mira fetch nexus:mira <commit>`. Held by `tests/away.sh`.
+
 ## No quiet times
 
 There are no clock-based quiet windows, here or on any machine. On 24 December 2026 a window
@@ -181,6 +209,7 @@ home folder with stand-in scripts and touch nothing real. On Nexus, from a check
     bash tools/nexus/tests/gate.sh "$PWD/tools/nexus/nexus-queue.py"    # ends GATE TEST PASS 12/12
     bash tools/nexus/tests/fast.sh "$PWD/tools/nexus/nexus-queue.py"    # ends FAST TEST PASS 10/10
     bash tools/nexus/tests/stale.sh "$PWD/tools/nexus/nexus-queue.py"   # ends STALE TEST PASS 15/15
+    bash tools/nexus/tests/away.sh "$PWD/tools/nexus/nexus-queue.py"    # ends AWAY TEST PASS 11/11
     bash tools/nexus/tests/fetch.sh "$PWD/tools/nexus/nexus-queue.py"   # ends FETCH TEST PASS 3/3
     bash tools/nexus/tests/strays.sh "$PWD/tools/nexus/nexus-queue.py"  # ends STRAYS TEST PASS
     bash tools/nexus/tests/result.sh "$PWD/tools/nexus/nexus-queue.py"  # ends RESULT TEST PASS
