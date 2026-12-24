@@ -28,6 +28,7 @@ import { Omega } from '../../src/vehicles/omega/Omega'
 import { OMEGA_BUILDS } from '../../src/vehicles/omega/omegaChassis'
 import { FIXED_DT } from '../../src/core/physics'
 import { makeBed, type Bed } from '../vehicles/harness'
+import { slope } from '../vehicles/miraScenarios'
 
 afterEach(() => { for (const p of params.all()) params.set(p.def.id, p.def.default) })
 
@@ -299,6 +300,35 @@ describe('launch mode on the trucks', () => {
       expect(armed).toBe(false)
       expect(scaled).toBe(false)
       expect(finiteBody(t)).toBe(true)
+    })
+
+    // The bed's gravity is tilted, so the truck faces up a rising slope (positive) or down a falling one.
+    for (const deg of [12, -12]) it(`${build.name}: holds armed on a ${Math.abs(deg)} degree slope and launches ${deg > 0 ? 'uphill' : 'downhill'} finite and upright`, async () => {
+      const { bed, t } = await parked(build)
+      const still = launchStandstill.value
+      slope(bed, deg)
+      // Stand on the brake until the slope has stopped moving it, then lift: the tap after stopping is the first press.
+      t.input.brakes = true; bed.run(2)
+      t.input.brakes = false; bed.run(launchDoubleTap.value + 0.1)
+      expect(groundSpeed(t)).toBeLessThan(still)
+      const startZ = t.body.translation().z
+      doubleTapAndHold(bed, t)
+      expect(t.launch.armed).toBe(true)
+      t.input.y = 1
+      let finite = true, heldSpeed = 0
+      bed.run(launchSpinTime.value + 0.5, () => { finite &&= finiteBody(t); heldSpeed = Math.max(heldSpeed, groundSpeed(t)) })
+      expect(t.launch.armed).toBe(true)
+      expect(heldSpeed).toBeLessThan(still)
+      expect(Math.abs(t.body.translation().z - startZ)).toBeLessThan(0.5)
+      t.input.brakes = false
+      let launched = false
+      bed.run(launchSurgeTime.value + 1, () => { finite &&= finiteBody(t); launched ||= t.launch.launched })
+      expect(launched).toBe(true)
+      expect(t.body.translation().z).toBeLessThan(startZ - 1)
+      t.input.y = 0; t.input.brakes = true
+      bed.run(8, () => { finite &&= finiteBody(t) })
+      expect(finite).toBe(true)
+      expect(upY(t)).toBeGreaterThan(0.95)
     })
 
     it(`${build.name}: a bot never arms`, async () => {
