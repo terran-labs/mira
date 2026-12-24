@@ -125,8 +125,8 @@ class HeadlightSpotNode extends T.SpotLightNode {
     })().toVar()
     // Headlights light dark ground (#715): the lamps see every surface as reflecting at least
     // light.headlightDarkGround, so basalt and black glass return a visible pool (lampDarkGround.ts).
-    // What is no ground keeps its own black (#1065): an animal's pupil came back as grey as a road.
-    if (builder.material?.userData.ownDark) return { lightColor: packed.xyz, lightDirection: lightVector.mul(packed.w) }
+    // What is marked as no ground, an animal above all, is lit as it is painted (`lampsAsPainted`, #1065).
+    if (builder.material?.userData.lampsAsPainted) return { lightColor: packed.xyz, lightDirection: lightVector.mul(packed.w) }
     const albedo = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)).max(1e-4)
     const darkGain = leastReflectance.div(albedo).clamp(1, LAMP_DARK_GAIN_MAX)
     return { lightColor: packed.xyz.mul(darkGain), lightDirection: lightVector.mul(packed.w) }

@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
+import { lampsAsPainted } from '../../../vehicles/effects/lampDarkGround'
 import { applyCurve } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
 import { useRoughEnvironment } from '../../terrain/vegBlend'
@@ -61,9 +62,8 @@ interface LoftOptions {
 }
 
 export function scenery<T extends THREE.Material>(material: T, mobile: boolean): T {
-  // Headlights raise whatever they find nearly black, for the ground's sake (headlightSpot.ts). An animal is as dark
-  // as it is painted: its pupils and its nose, a raven's back.
-  material.userData.ownDark = true
+  // An animal is as dark as it is painted, by headlight too: its pupils and its nose, a raven's back.
+  if (material instanceof THREE.MeshStandardNodeMaterial) lampsAsPainted(material)
   if (mobile) material.userData.leanFog = 'fx'
   applyCurve(material)
   return material
