@@ -77,6 +77,23 @@ const PART_LIFT = [0.72, 0.78, 0.68]
  * knob 28 m wide, more on a narrower one. The low end's beds run into the turf.
  */
 const BED_DIP = 0.46
+/**
+ * A bedding plane in granite is not flat: it swells and sags by a decimetre or two over a few metres.
+ * This is the swell's height as a share of the rock's height (about 0.3 m on a knob 7.5 m high),
+ * with a finer one at a third of it. Every bed carries it, so a ledge follows the top's warp. Without
+ * it the tilted top is one plane 40 m2 across, which the art guide bans on natural rock.
+ */
+const BED_SWELL = 0.045
+/**
+ * How far a bed's top rolls over toward the lip where it ends, as a share of the rock's height: the
+ * edge of a bed is worn round, not cut square. The roll is in the bed's top only; the joints stay crisp.
+ */
+const BED_LIP = 0.03
+/**
+ * The bed under the lowest ledge, which the turf covers: its height over the seat ring as a share of
+ * the rock's height. It swells like the others, so the foot of the low end is not a level floor.
+ */
+const BED_UNDER = 0.03
 /** The thickness of the stack of beds the face cuts through, as a share of the rock's height. */
 const FACE_STACK = 0.8
 /** Where the joints cross the brink, across the slope: the two through joints, then a short one that cuts only the lower beds. Unevenly spaced. */
@@ -100,11 +117,16 @@ function knobSurface(x: number, z: number): { y: number; cavity: number } {
   const j3 = JOINT_AT[2] + JOINT_LEAN[2] * (z - 0.2) + perlin(z * 2.3 + 9, 2.5, SEED + 9) * 0.06
   const part = x < j1 ? 0 : x < j2 ? 1 : 2
   const brink = 0.2 + PART_BRINK[part] + perlin(x * 1.6 + 3.3, 0.2, SEED + 8) * 0.1
-  // The top bed: a tilted plane rising across the slope, highest at the brink, falling back toward the hill, and bowed.
-  const bed = PART_LIFT[part] * (1 - 0.2 * clamp01((brink - z) / (brink + 1)) - 0.05 * x * x) + BED_DIP * x
+  // Every bed swells and sags together, by decimetres over metres.
+  const swell = perlin(x * 2.7 + 11.1, z * 2.1 - 3.7, SEED + 12) + perlin(x * 6.1 - 4.2, z * 4.7 + 8.3, SEED + 13) * 0.33
   // Down the face: a riser where a bed ends, then the top of the bed below, falling outward.
   const along = (z - brink) / (0.97 - brink)
-  const d = clamp01(along + FACE_SLANT * x * (1 - clamp01(along)))
+  const reach = along + FACE_SLANT * x * (1 - clamp01(along))
+  const d = clamp01(reach)
+  // The top bed: tilted, rising across the slope, highest just behind the brink, falling back toward
+  // the hill, bowed, warped by the swell, and rolled over where it ends.
+  const bed = PART_LIFT[part] * (1 - 0.2 * clamp01((brink - z) / (brink + 1)) - 0.05 * x * x) + BED_DIP * x
+    + BED_SWELL * swell - BED_LIP * smoothstep(-0.3, 0, reach) ** 2
   // The short joint cuts the lower beds only: it opens at the second thick bed and is not there above it.
   const through = 1 - smoothstep(0, 0.05, Math.min(Math.abs(x - j1), Math.abs(x - j2)))
   const groove = Math.max(through, (1 - smoothstep(0, 0.04, Math.abs(x - j3))) * smoothstep(0.4, 0.5, d) * 0.8)
@@ -113,14 +135,18 @@ function knobSurface(x: number, z: number): { y: number; cavity: number } {
     let k = 0
     while (k < LEDGE_DROP.length - 1 && d > LEDGE_AT[k + 1]) k++
     const phase = (d - LEDGE_AT[k]) / (LEDGE_AT[k + 1] - LEDGE_AT[k])
-    // The bed top above ended 0.02 lower than its riser's foot, having fallen outward.
-    const above = k === 0 ? 0 : LEDGE_DROP[k - 1] + 0.02
-    drop = above + (LEDGE_DROP[k] - above) * smoothstep(0, 0.34, phase) + 0.02 * smoothstep(0.34, 1, phase)
+    // The bed top above ended lower than its riser's foot, having fallen outward and rolled over.
+    const fall = 0.02 + BED_LIP
+    const above = k === 0 ? 0 : LEDGE_DROP[k - 1] + fall
+    // The bed's top falls outward a little all the way, then rolls over into its lip.
+    const out = clamp01((phase - 0.34) / 0.66)
+    drop = above + (LEDGE_DROP[k] - above) * smoothstep(0, 0.34, phase) + 0.02 * smoothstep(0.34, 1, phase) + BED_LIP * out ** 3
     foot = Math.max(0, 1 - Math.abs(phase - 0.36) * 7)
   }
   // Each ledge is a bedding plane parallel to the top, so its line across the face tilts with it,
-  // and at the low end the lower beds are under the ground.
-  return { y: Math.max(0, bed - FACE_STACK * Math.min(1, drop)), cavity: clamp01(0.99 - groove * 0.8 - foot * 0.42) }
+  // and at the low end the lower beds are under the ground, down to the one the turf covers.
+  const under = Math.max(0, BED_UNDER + BED_SWELL * swell)
+  return { y: Math.max(under, bed - FACE_STACK * Math.min(1, drop)), cavity: clamp01(0.99 - groove * 0.8 - foot * 0.42) }
 }
 
 /**
