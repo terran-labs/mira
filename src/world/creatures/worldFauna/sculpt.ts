@@ -60,6 +60,9 @@ interface LoftOptions {
 }
 
 export function scenery<T extends THREE.Material>(material: T, mobile: boolean): T {
+  // Headlights raise whatever they find nearly black, for the ground's sake (headlightSpot.ts). An animal is as dark
+  // as it is painted: its pupils and its nose, a raven's back.
+  material.userData.ownDark = true
   if (mobile) material.userData.leanFog = 'fx'
   applyCurve(material)
   return material
