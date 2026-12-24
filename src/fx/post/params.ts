@@ -111,12 +111,14 @@ export const postShaftRework = defineParam({ id: 'post.shaftRework', label: 'Sun
 export const postShaftStyle = defineParam({ id: 'post.shaftStyle', label: 'Sun shaft look: 1 lobby golden silk, 2 cinematic haze, 3 golden-hour drama', group: g, scope: c, default: 1, min: 1, max: 3, step: 1 })
 export const postShaftBeams = defineParam({ id: 'post.shaftBeams', label: 'Sun shaft beam strength (of the look)', group: g, scope: c, default: 1, min: 0, max: 3, step: 0.05 })
 export const postShaftCorona = defineParam({ id: 'post.shaftCorona', label: 'Sun shaft corona round the sun (of the look)', group: g, scope: c, default: 1, min: 0, max: 3, step: 0.05 })
+export const postShaftShade = defineParam({ id: 'post.shaftShade', label: 'Sun shaft shade behind cloud and ridges (of the look)', group: g, scope: c, default: 1, min: 0, max: 3, step: 0.05 })
 /**
- * How much of the look's shade a ridge or cloud over the sun lays on the sky round it. Where the sun's
- * disc is covered too, the stronger of this and post.sunGlare counts, never both (#823). 0.5 keeps the
- * rays past a ridge and leaves no dark smudge over a peak; it was 1.
+ * The share of post.shaftShade left when land or an object covers the whole of the sun's disc (#823). With
+ * the sun showing in a gap the shade is whole, and it is what makes the rays bold (#494). Behind a peak the
+ * same shade stood over it as one wide dark smudge, so it eases to this as the disc goes. Where the lost
+ * glare (post.sunGlare) darkens the same pixel, the stronger of the two counts, never both.
  */
-export const postShaftShade = defineParam({ id: 'post.shaftShade', label: 'Sun shaft shade behind cloud and ridges (of the look)', group: g, scope: c, default: 0.5, min: 0, max: 3, step: 0.05 })
+export const postShaftShadeCovered = defineParam({ id: 'post.shaftShadeCovered', label: 'Sun shaft shade left when the sun is covered', group: g, scope: c, default: 0.5, min: 0, max: 1, step: 0.05 })
 export const postLowSun = defineParam({ id: 'post.lowSun', label: 'Extra shafts at low sun', group: g, scope: c, default: 0.6, min: 0, max: 3, step: 0.05 })
 /**
  * The sun's glare: share of the light round the sun that is the lens's own glare from the sun's

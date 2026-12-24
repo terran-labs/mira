@@ -17,7 +17,7 @@
  * thin high veil at a low sun the disc's glow went dark. The shafts keep their transmittance for
  * their beams; the probe now uses these thresholds on every path.
  */
-import { Fn, If, clamp, exp, float, max, mix, smoothstep } from 'three/tsl'
+import { Fn, If, clamp, exp, float, max, min, mix, smoothstep } from 'three/tsl'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -99,6 +99,20 @@ export function sierraCloudEdgeRadiance(light: N, diffuseSky: N, opacity: N, day
 const smooth = (e0: number, e1: number, x: number): number => {
   const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)))
   return t * t * (3 - 2 * t)
+}
+
+/**
+ * What a covered sun leaves of a sky pixel's light (#823). `glareKept` is what the lost glare leaves and
+ * `shadeKept` what the ridge's shade leaves. Both read the same covered sun, so the stronger one counts
+ * and they never multiply: together they stood a near black slab over a peak at dusk.
+ */
+export const coveredSunKept = (glareKept: N, shadeKept: N): N => min(glareKept, shadeKept)
+/** CPU mirror of coveredSunKept. */
+export const coveredSunKeptCpu = (glareKept: number, shadeKept: number): number => Math.min(glareKept, shadeKept)
+/** Share of the ridge's shade that counts with `seen` of the sun's disc in view: whole in plain view, `covered` (post.shaftShadeCovered) with none of it. */
+export function shaftShadeShareCpu(covered: number, seen: number): number {
+  const c = Math.min(1, Math.max(0, Number.isFinite(covered) ? covered : 1))
+  return c + (1 - c) * Math.min(1, Math.max(0, Number.isFinite(seen) ? seen : 0))
 }
 
 /** CPU mirror of cloudSolarExcessTrans. */

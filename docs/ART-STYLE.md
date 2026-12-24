@@ -218,7 +218,9 @@ smoothly as cover closes over the disc (#495, 10 December 2026; `src/fx/post/sun
 
 A mountain over a low sun never leaves a dark slab in the sky. The owner, on a peak at dusk (`#823`):
 "large dark bands that look terrible". The lost glare and the ridge's shade (`post.shaftShade`) read the
-same covered sun, so the stronger one counts and they never multiply. The mountain's own shadow through
+same covered sun, so the stronger one counts and they never multiply. The ridge's shade is whole while the
+sun shows in a gap, which keeps its rays bold (`#494`), and eases as land covers the disc
+(`post.shaftShadeCovered`). The mountain's own shadow through
 the air keeps most of the sky's light inside it (`sky.shaftSkyFloor`), so it reads as a soft graded wedge
 and the rest of the dusk sky stays lit.
 

@@ -63,7 +63,7 @@ import {
 import { acesToSrgbF16, enableF16, useShaderF16 } from '../../core/shaderF16'
 import { liveGrade } from '../../world/terrain/caves/skyAccessParams'
 import { BLOOM_MIPS, fastBloom } from './FastBloomNode'
-import { CLOUD_SUN_TRIGGER_LO, cloudCompositeHdr, cloudHdrBackgroundScale, sierraCloudEdgeRadiance, sunProbeCloudOpen } from './sunGlare'
+import { CLOUD_SUN_TRIGGER_LO, cloudCompositeHdr, cloudHdrBackgroundScale, coveredSunKept, shaftShadeShareCpu, sierraCloudEdgeRadiance, sunProbeCloudOpen } from './sunGlare'
 import { effectiveAoScale, effectiveCloudScale } from '../../core/captureLimits'
 import { PreparedGTAONode } from './PreparedGTAONode'
 import { BilateralAONode, bilateralAoSample, heatShimmerFactor, setTemporalDitherActive, submergedAoFactor, temporalDitherOffset } from './aoFilter'
@@ -649,6 +649,8 @@ export class PostChain {
     shaftHaze: uniform(0.35),
     shaftReach: uniform(0.05),
     invShaftReach: uniform(1 / 0.05),
+    /** Share of the ridge's shade with the sun's disc covered (x), and what plain view of it adds (y) (#823). */
+    shadeSeen: uniform(new THREE.Vector2(1, 0)),
     /** Swing at a fully edged path (post.gapShafts times post.gapContrast). */
     gapGain: uniform(1),
     /** Share of the forward glow the rays carry at this sun height (skyMath.rayGlowShare). */
@@ -1017,6 +1019,9 @@ export class PostChain {
       gt.corona = P.postShaftCorona.value
       gt.physical = physicalAir
       gt.shade = P.postShaftShade.value
+      // The disc's reading means nothing once the sun is off the frame, so what it adds fades with the sun.
+      const covered = shaftShadeShareCpu(P.postShaftShadeCovered.value, 0)
+      ;(u.shadeSeen.value as THREE.Vector2).set(covered, (1 - covered) * this.screenFade)
       gt.length = P.postShaftLength.value
       writeGodRayFrame(this.godRays, godRayFrame(godRayStyle(P.postShaftStyle.value), this.sun.sunDirection.y, gt, this.godRayFrameBuf), godRayTaps(spec.tier))
     }
@@ -1204,7 +1209,7 @@ export class PostChain {
     // quality at night / away from the sun compiles them behind the veil instead of hitching mid-play.
     const warmShafts = this.covered ? 1 : 0
     updateFocusPass(built.maskTex, warmShafts || (sunLit && (reworkShaftsActive || debugView === 3) ? 1 : 0))
-    updateFocusPass(built.sunSeenTex, warmShafts || (sunLit && (u.glare.value > 0 || u.flare.value > 0 || debugView === 3) ? 1 : 0))
+    updateFocusPass(built.sunSeenTex, warmShafts || (sunLit && (reworkShaftsActive || u.glare.value > 0 || u.flare.value > 0 || debugView === 3) ? 1 : 0))
     updateFocusPass(built.raysTex, warmShafts || (sunLit && reworkShaftsActive ? 1 : 0))
     updateFocusPass(built.raysFirstTex, warmShafts || (sunLit && reworkShaftsActive ? 1 : 0))
     // In air the blur is neither redrawn nor read (the composite branches on the same strength).
@@ -3209,7 +3214,8 @@ export class PostChain {
             const inAir = float(1).sub(postWaterMedium(ctx.pw, float(0))).toVar()
             If(inAir.greaterThan(0.001), () => {
               const at = ctx.p
-              const glareRaw = u.glare.mul(float(1).sub(sunDepthSeen)).mul(inAir).toVar()
+              const discSeen = sunDepthSeen.toVar()
+              const glareRaw = u.glare.mul(float(1).sub(discSeen)).mul(inAir).toVar()
               const glareActive = glareRaw.greaterThan(0.0005).toVar()
               let cosSun: N = null
               let reworkInCone: N = null
@@ -3276,7 +3282,11 @@ export class PostChain {
                       })
                       const share = mix(haze, float(1), skyOpen).mul(inAir).toVar()
                       If(share.greaterThan(0.0005), () => {
-                        kept.assign(min(kept, godRayShade(vec3(1), blurred, share, cosSun, this.godRays).r))
+                        // Whole while the sun shows in a gap, so its rays stay bold (#494); eased as land
+                        // covers the disc, where the same shade is one wide smudge (#823).
+                        const shadeShare = u.shadeSeen.x.add(u.shadeSeen.y.mul(discSeen))
+                        const shaded = float(1).sub(godRayShade(vec3(1), blurred, share, cosSun, this.godRays).r)
+                        kept.assign(coveredSunKept(kept, float(1).sub(shaded.mul(shadeShare))))
                       })
                     })
                   })
