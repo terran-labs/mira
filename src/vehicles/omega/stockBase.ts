@@ -4,6 +4,7 @@ import { buildStockHardware } from './stockHardware'
 import { buildOmegaDistant, buildStockMovingParts } from './stockMovingParts'
 import { stockSpec } from './stockShell'
 import { omegaGlbNodes } from './omegaGlb'
+import type { OmegaSculpt } from './omegaAsset'
 
 let shared: Group | undefined
 let standard: Group | undefined
@@ -47,7 +48,11 @@ const assetUrls: Record<string, () => Promise<string>> = typeof window === 'unde
 })
 
 async function hybridShape(build: number, baseUrl: string, variantUrl: string): Promise<Shape> {
-  const sculpt = await import('./omegaAsset').then(module => module.loadOmegaAsset(baseUrl, variantUrl))
+  return omegaHybridShape(build, await import('./omegaAsset').then(module => module.loadOmegaAsset(baseUrl, variantUrl)))
+}
+
+/** The shape players see, from an already decoded sculpt. Tools and tests measure it without a browser (#925). */
+export async function omegaHybridShape(build: number, sculpt: OmegaSculpt): Promise<Shape> {
   const base = new Group()
   base.name = 'omega-hybrid-source'
   const [front, rear] = buildStockHardware(true, build === 2)

@@ -1,9 +1,10 @@
 import * as T from 'three/webgpu'
-import { loadMeshoptGlb } from '../skins/meshoptGlb'
+import { loadMeshoptGlb, parseMeshoptGlb } from '../skins/meshoptGlb'
 import { omegaAssetNode } from './omegaGlb'
 
 const groups = ['body', 'rear', 'cabin', 'tub', 'dash', 'steering'] as const
-type Sculpt = Record<typeof groups[number], T.Group>
+export type OmegaSculpt = Record<typeof groups[number], T.Group>
+type Sculpt = OmegaSculpt
 
 const materials = new Map<string, T.MeshStandardMaterial>()
 const sources = new Map<string, Promise<Sculpt>>()
@@ -77,14 +78,23 @@ function loadSource(url: string): Promise<Sculpt> {
   return pending
 }
 
-/** Keep decoded sources immutable. Each build owns the nodes it installs in the stock mount. */
-export async function loadOmegaAsset(baseUrl: string, variantUrl: string): Promise<Sculpt> {
-  const [base, variant] = await Promise.all([loadSource(baseUrl), loadSource(variantUrl)])
-  const sculpt = Object.fromEntries(groups.map(group => {
+function compose(base: Sculpt, variant: Sculpt): Sculpt {
+  return Object.fromEntries(groups.map(group => {
     const node = new T.Group()
     node.add(...[...base[group].children, ...variant[group].children].map(part => part.clone()))
     if (!node.children.length) throw new Error(`Omega sculpt has no ${group} meshes`)
     return [group, node]
   })) as Sculpt
-  return sculpt
+}
+
+/** Keep decoded sources immutable. Each build owns the nodes it installs in the stock mount. */
+export async function loadOmegaAsset(baseUrl: string, variantUrl: string): Promise<Sculpt> {
+  const [base, variant] = await Promise.all([loadSource(baseUrl), loadSource(variantUrl)])
+  return compose(base, variant)
+}
+
+/** The same sculpt from file contents already in memory: for tools and tests that measure the shipped shape (#925). */
+export async function parseOmegaAsset(base: Uint8Array, variant: Uint8Array): Promise<Sculpt> {
+  const [a, b] = await Promise.all([parseMeshoptGlb(base), parseMeshoptGlb(variant)])
+  return compose(sculptGroups(a.scene), sculptGroups(b.scene))
 }
