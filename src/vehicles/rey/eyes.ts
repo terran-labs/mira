@@ -4,12 +4,13 @@ import { frontPatch } from './sculptGeometry'
 export interface EyePose {
   blink: number
   gaze: number
+  elevation?: number
 }
 
 type Face = (x: number, y: number) => number
 type Eye = { start: number; iris: number; end: number }
 
-/** The near head is a rigid, packed draw. Animate only its two eye spans, using
+/** The near head is a single skinned draw. Animate only its two eye spans, using
  * the same curved surface as the rest of the face. No per-frame mesh rebuild. */
 export class ReyEyes {
   // Only the lid and its seat need the finer arc. Keep the iris bands coarse.
@@ -18,6 +19,7 @@ export class ReyEyes {
   private neutral!: Float32Array
   private blink = -1
   private gaze = 0
+  private elevation = 0
   private depth = 1
 
   constructor(private readonly face: Face, private readonly sides: number, private readonly offset: () => number) {
@@ -54,7 +56,8 @@ export class ReyEyes {
   update(geometry: T.BufferGeometry, pose: EyePose | undefined, depth: number): void {
     const blink = pose && Number.isFinite(pose.blink) ? T.MathUtils.clamp(pose.blink, 0, 1) : 0
     const gaze = pose && Number.isFinite(pose.gaze) ? T.MathUtils.clamp(pose.gaze, -1, 1) : 0
-    if (blink === this.blink && gaze === this.gaze && depth === this.depth) return
+    const elevation = pose && Number.isFinite(pose.elevation) ? T.MathUtils.clamp(pose.elevation!, -1, 1) : 0
+    if (blink === this.blink && gaze === this.gaze && elevation === this.elevation && depth === this.depth) return
     const p = geometry.attributes.position
     const first = this.spans[0].start
     const end = this.spans[1].end
@@ -73,11 +76,11 @@ export class ReyEyes {
           p.setXYZ(i, x, y, z * depth)
         }
       }
-      if (gaze !== this.gaze || depth !== this.depth) {
+      if (gaze !== this.gaze || elevation !== this.elevation || depth !== this.depth) {
         for (let i = eye.iris; i < eye.end; i++) {
           const k = (i - first) * 3
-          const x = rest[k] + .008 * gaze, y = rest[k + 1]
-          const z = rest[k + 2] + this.face(x, y) - this.face(rest[k], y)
+          const x = rest[k] + .008 * gaze, y = rest[k + 1] + .004 * elevation
+          const z = rest[k + 2] + this.face(x, y) - this.face(rest[k], rest[k + 1])
           p.setXYZ(i, x, y, z * depth)
         }
       }
@@ -85,6 +88,7 @@ export class ReyEyes {
     p.needsUpdate = true
     this.blink = blink
     this.gaze = gaze
+    this.elevation = elevation
     this.depth = depth
   }
 }

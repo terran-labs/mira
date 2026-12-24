@@ -4,14 +4,18 @@ import { dayNow } from '../../world/sky/dayCycle'
 import type { ReyPoseInput } from './ReyRig'
 import { REY_BOARD_Y, REY_BOARD_CAMBER } from './boardContact'
 import { ReyFootGait, type ReyGaitFoot, type ReyTerrainProbe } from './footGait'
-import { REY_REST_HEIGHT, reyEyeMotion } from './params'
+import { REY_REST_HEIGHT, reyEyeMotion, reyTurnLead, reyWeightShift } from './params'
+import type { ReySkeleton } from './skeleton'
+import { ContactIK } from './contactIK'
 
 export type { ReyGroundContact, ReyTerrainProbe } from './footGait'
 
 export interface ReyMotionInput {
   readonly riderName?: string
-  /** Sample the bearing only once when the eyes pick a new point of interest. */
-  readonly lookAside?: () => number | undefined
+  /** A point relative to the rider, sampled when attention shifts. */
+  readonly lookAside?: (out: Vector3, now: number) => boolean
+  /** Explicit world-space focal point for a directed look. */
+  readonly attention?: Readonly<Vector3>
   readonly terrain?: ReyTerrainProbe
   readonly root?: Object3D
   readonly boardActive?: boolean
@@ -33,27 +37,11 @@ export interface ReyMotionInput {
  */
 const WAVE_RAISE = 2.45, WAVE_SWAY = 0.3, WAVE_RATE = 15, WAVE_ELBOW = 0.4, WAVE_PITCH = -0.12
 
-interface Leg {
-  readonly hip: Object3D
-  readonly knee: Object3D
-  readonly ankle: Object3D
-}
+type Leg = ReySkeleton['leftLeg']
+type Arm = ReySkeleton['leftArm']
 
-interface Arm {
-  readonly shoulder: Object3D
-  readonly elbow: Object3D
-}
-
-export interface ReyMotionRig {
+export interface ReyMotionRig extends ReySkeleton {
   readonly detail?: number
-  readonly object: Object3D
-  readonly pelvis: Object3D
-  readonly head: Object3D
-  readonly boardAnchor: Object3D
-  readonly leftLeg: Leg
-  readonly rightLeg: Leg
-  readonly leftArm: Arm
-  readonly rightArm: Arm
 }
 
 export interface ReyMotionPose {
@@ -92,14 +80,20 @@ class FootPose {
 
 /** Procedural poses for the existing two-joint legs. The rig retains mesh and secondary motion ownership. */
 export class ReyMotion {
-  readonly eyes = { blink: 0, gaze: 0 }
+  readonly eyes = { blink: 0, gaze: 0, elevation: 0 }
   private rider = ''
   private eyeSeed = 0
   private lookSlot = -1
-  private lookTarget = 0
-  private turnGaze = 0
+  private readonly focus = new Vector3()
+  private readonly sight = new Vector3()
+  private headPitch = 0
+  private neckYaw = 0
+  private neckPitch = 0
+  private chestYaw = 0
+  private effort = 0
+  private breath = 0
 
-  private look(p: ReyMotionInput, steer: number, dt: number): void {
+  private look(p: ReyMotionInput, steer: number, dt: number, looking: boolean): void {
     const name = p.riderName ?? ''
     if (this.rider !== name) {
       this.rider = name
@@ -116,17 +110,30 @@ export class ReyMotion {
 
     const glance = local - (.4 + 2 * jitter(seed + 2))
     const hold = .35 + .55 * jitter(seed + 3)
-    const attention = MathUtils.smoothstep(glance, 0, .12) * (1 - MathUtils.smoothstep(glance, hold, hold + .24))
-    if (attention && this.lookSlot !== slot) {
+    const attention = !looking ? 0 : p.attention ? 1 :
+      MathUtils.smoothstep(glance, 0, .12) * (1 - MathUtils.smoothstep(glance, hold, hold + .24))
+    if (attention && !p.attention && (this.lookSlot !== slot || p.reset)) {
       this.lookSlot = slot
-      const idle = (jitter(seed + 4) < .5 ? -1 : 1) * (.4 + .45 * jitter(seed + 5))
-      const target = p.lookAside?.()
-      this.lookTarget = target !== undefined && Number.isFinite(target) ? MathUtils.clamp(target, -1, 1) : idle
+      if (!p.lookAside?.(this.focus, now)) {
+        this.focus.set((jitter(seed + 4) - .5) * 6, jitter(seed + 5) * 2, -6)
+      }
+      this.focus.applyQuaternion(this.rootRotation).add(this.rootPosition)
     }
-    this.turnGaze = mix(this.turnGaze, steer, 1 - Math.exp(-25 * dt))
-    // Stop dirtying the head buffer once the remaining travel is below a micron.
-    if (Math.abs(this.turnGaze - steer) < .0001) this.turnGaze = steer
-    this.eyes.gaze = this.turnGaze + (1 - Math.abs(this.turnGaze)) * attention * this.lookTarget
+    const target = this.sight.copy(p.attention ?? this.focus).sub(this.rootPosition).applyQuaternion(this.inverseRoot)
+    const influence = Number.isFinite(target.lengthSq()) ? attention * (1 - Math.abs(steer)) : 0
+    const yaw = -steer * MathUtils.degToRad(reyTurnLead.value) - (influence ?
+      influence * MathUtils.clamp(Math.atan2(target.x, -target.z), -1.88, 1.88) : 0)
+    const pitch = influence ? influence * MathUtils.clamp(Math.atan2(target.y - .74, Math.hypot(target.x, target.z)), -.99, .68) : 0
+    // Solve in sight order. The pupils keep the residual as the skull catches up.
+    // Each slower stage follows the previous one, never the raw steering signal.
+    const ease = (rate: number) => p.reset ? 1 : 1 - Math.exp(-rate * dt)
+    this.eyes.gaze = mix(this.eyes.gaze, MathUtils.clamp((this.headYaw - yaw) * 3 - yaw * .25, -1, 1), ease(44))
+    this.eyes.elevation = mix(this.eyes.elevation, MathUtils.clamp((pitch - this.headPitch) * 3 + pitch * .25, -1, 1), ease(44))
+    this.headYaw = mix(this.headYaw, yaw, ease(12))
+    this.headPitch = mix(this.headPitch, pitch, ease(12))
+    this.neckYaw = mix(this.neckYaw, this.headYaw, ease(9))
+    this.neckPitch = mix(this.neckPitch, this.headPitch, ease(9))
+    this.chestYaw = mix(this.chestYaw, this.neckYaw, ease(7))
   }
 
   private readonly gait = new ReyFootGait()
@@ -164,6 +171,8 @@ export class ReyMotion {
   private readonly basis = new Matrix4()
   private readonly aim = new Vector3()
   private readonly aimRotation = new Quaternion()
+  private readonly armIK = new ContactIK()
+  private readonly skull = new Quaternion()
   private readonly parentFrame = new Quaternion()
   private readonly riderToParent = new Quaternion()
 
@@ -192,7 +201,8 @@ export class ReyMotion {
       // On takeoff, carry the last pose in the rider frame. Old world contacts are invalid.
       this.groundWeight = p.reset ? 0 : this.groundWeight * Math.exp(-16 * dt)
     }
-    this.strideWeight = mix(this.strideWeight, Math.min(1, speed / 4) * Number(onFoot), 1 - Math.exp(-12 * dt))
+    const activity = Math.min(1, speed / 4) * Number(onFoot)
+    this.strideWeight = mix(this.strideWeight, activity, p.reset ? 1 : 1 - Math.exp(-12 * dt))
 
     const phase = this.gait.phase
     const swing = Math.cos(phase) * this.strideWeight * (1 - blend)
@@ -201,6 +211,9 @@ export class ReyMotion {
     const carve = blend * bankRad
     const steer = Math.max(-1, Math.min(1, Number.isFinite(p.steer) ? p.steer : 0))
     const glide = Math.max(0, Math.min(1, Number.isFinite(p.glideBlend) ? p.glideBlend : 0)) * (1 - blend)
+    const run = this.gait.runBlend
+    const support = -Math.sin(phase + .32) * Math.sqrt(this.strideWeight) * (1 - blend) * (1 - .55 * run)
+    this.look(p, steer, dt, rig.detail !== 2 && reyEyeMotion.value && !p.towed && !glide)
     rig.boardAnchor.position.set(0, REY_BOARD_Y, 0)
     rig.boardAnchor.rotation.set(0, 0, p.physicalBank ? 0 : -carve)
 
@@ -210,13 +223,13 @@ export class ReyMotion {
     const load = blend * Math.min(1, speed / 10 + Math.abs(carve) * 0.75)
     const boardLean = blend * 0.14 + load * 0.18
     rig.pelvis.position.y = -0.047 - blend * 0.16 - load * 0.065 - crouch * 0.095
-      - this.strideWeight * (1 - blend) * (0.117 - 0.016 * Math.abs(Math.sin(phase)))
-    rig.pelvis.position.x = -carve * 0.16
+      - this.strideWeight * (1 - blend) * (.117 - (.021 + .031 * run) * Math.sin(phase - .24) ** 2)
+    rig.pelvis.position.x = -carve * .16 + support * reyWeightShift.value * .01
     rig.pelvis.position.z = boardLean * 0.21 + blend * 0.04 * Math.max(-1, Math.min(1, -verticalSpeed / 5))
     // The torso extends along +Y, so negative pitch brings the chest toward -Z.
     const walkLean = Math.min(0.18, Math.max(-0.14, forwardSpeed * 0.016))
     rig.pelvis.rotation.set(-boardLean - glide * 1.05 - (1 - blend) * (1 - glide) * walkLean,
-      stanceYaw, -carve * 0.23 + twist * 0.036)
+      stanceYaw - swing * .09, -carve * .23 + support * .052)
     this.inversePelvis.copy(rig.pelvis.quaternion).invert()
     if (onFoot && board === 0) {
       // Forecast a short segment of the measured climb while the planted foot eases into swing.
@@ -232,6 +245,20 @@ export class ReyMotion {
     this.solveLeg(rig, rig.leftLeg, this.gait.left, this.leftFoot, blend, glide, onFoot)
     this.solveLeg(rig, rig.rightLeg, this.gait.right, this.rightFoot, blend, glide, onFoot)
 
+    // Counter-rotate the shoulders against the leading leg. Keep breath in the
+    // ribs, independent of the load carried by each planted boot.
+    this.effort = mix(this.effort, activity, 1 - Math.exp(-(activity > this.effort ? 1.8 : .46) * dt))
+    this.breath = (this.breath + dt * (1.85 + this.effort * 2.4)) % (2 * Math.PI)
+    const inhale = Math.sin(this.breath) * (.009 + this.effort * .014)
+    const turn = this.chestYaw * .24 + swing * .19 - stanceYaw * (p.towed ? 1 : .31)
+    const bow = -crouch * .115 - run * this.strideWeight * .075
+    rig.torso.rotation.set(bow * .32, turn * .24, -support * .024)
+    rig.back.rotation.set(bow * .43 + inhale * .36, turn * .36, -support * .036)
+    rig.chest.rotation.set(bow * .25 + inhale, turn * .40, -support * .022)
+    rig.jaw.rotation.x = -.022 * this.effort * (1 - Math.cos(this.breath))
+    rig.leftArm.clavicle.rotation.set(0, -swing * .06, -twist * .07)
+    rig.rightArm.clavicle.rotation.set(0, -swing * .06, -twist * .07 + this.waveWeight * .14)
+
     if (p.towed) {
       this.aim.set(0, 0, -1)
       if (p.towDirection && Number.isFinite(p.towDirection.x) && Number.isFinite(p.towDirection.y) && Number.isFinite(p.towDirection.z)) {
@@ -241,8 +268,8 @@ export class ReyMotion {
       this.aim.z = Math.min(-0.22, this.aim.z)
       if (this.aim.lengthSq() < 1e-8) this.aim.set(0, 0, -1)
       else this.aim.normalize()
-      this.reach(rig.leftArm, -1)
-      this.reach(rig.rightArm, 1)
+      this.reach(rig, rig.leftArm, -1)
+      this.reach(rig, rig.rightArm, 1)
     } else {
       const strafe = lateralSpeed / Math.max(1, speed)
       const longitudinal = forwardSpeed / Math.max(1, speed)
@@ -253,8 +280,8 @@ export class ReyMotion {
       const elbow = 0.22 + this.strideWeight * 0.38 + blend * 0.28
       rig.leftArm.shoulder.rotation.set(armX - armSwing + blend * steer * 0.22, 0, -armZ + twist * strafe * 0.12)
       rig.rightArm.shoulder.rotation.set(armX + armSwing - blend * steer * 0.22, 0, armZ + twist * strafe * 0.12)
-      rig.leftArm.elbow.rotation.set(elbow, 0, 0)
-      rig.rightArm.elbow.rotation.set(elbow, 0, 0)
+      rig.leftArm.elbow.rotation.set(elbow - twist * .23 + run * .24, 0, 0)
+      rig.rightArm.elbow.rotation.set(elbow + twist * .23 + run * .24, 0, 0)
     }
 
     // A wave eases the right arm from whatever it was doing up over the shoulder, sways it and
@@ -273,11 +300,14 @@ export class ReyMotion {
       this.waveClock = 0
     }
 
-    this.headYaw = mix(this.headYaw, -stanceYaw * 0.86 - steer * 0.32, 1 - Math.exp(-9 * dt))
-    const looking = rig.detail === 0 && reyEyeMotion.value
-    if (looking) this.look(p, steer, dt)
-    const glance = looking ? this.eyes.gaze : 0
-    rig.head.rotation.set(boardLean * 0.6 - 0.08, this.headYaw - .075 * glance ** 3, carve * 0.3)
+    this.hand(rig.leftArm, twist, 0, p.towed)
+    this.hand(rig.rightArm, -twist, this.waveWeight, p.towed)
+
+    // Decide the skull's rider-space orientation first. Let the neck catch up
+    // without pulling the gaze off target when the shoulders roll or twist.
+    rig.head.rotation.set(this.headPitch - .08 - boardLean * .4 - walkLean * .2,
+      this.headYaw + stanceYaw * .14, carve * .07, 'YXZ')
+    this.skull.copy(rig.head.quaternion)
     if (p.towed || glide > 0) {
       if (!p.towed) {
         this.aim.set(lateralSpeed, verticalSpeed, -Math.max(0.1, forwardSpeed)).normalize()
@@ -287,9 +317,13 @@ export class ReyMotion {
       else this.right.normalize()
       this.up.crossVectors(this.right, this.aim)
       this.aimRotation.setFromRotationMatrix(this.basis.makeBasis(this.right, this.up, this.forward.copy(this.aim).negate()))
-      this.aimRotation.premultiply(this.jointParentFrame(rig.head))
-      rig.head.quaternion.slerp(this.aimRotation, p.towed ? 1 : glide)
+      this.skull.slerp(this.aimRotation, p.towed ? 1 : glide)
     }
+    const neckYaw = this.neckYaw - (p.towed ? 0 : .55 * stanceYaw)
+    const neckPitch = this.neckPitch + boardLean * .6 + glide * .76 - bow
+    rig.neck.rotation.set(neckPitch * .21, neckYaw * .18, 0)
+    rig.nape.rotation.set(neckPitch * .39, neckYaw * .31, 0)
+    rig.head.quaternion.copy(this.jointParentFrame(rig.head)).multiply(this.skull)
 
     this.pose.gaitPhase = phase
     this.pose.boardBlend = blend
@@ -309,13 +343,20 @@ export class ReyMotion {
     return this.riderToParent
   }
 
-  private reach(arm: Arm, side: -1 | 1): void {
-    this.forward.copy(this.aim)
-    this.forward.x -= side * 0.24
-    this.forward.y -= 0.12
-    this.forward.applyQuaternion(this.jointParentFrame(arm.shoulder)).normalize()
-    arm.shoulder.quaternion.setFromUnitVectors(DOWN, this.forward)
-    arm.elbow.rotation.set(0.16, 0, 0)
+  private hand(arm: Arm, swing: number, wave: number, grip: boolean): void {
+    arm.wrist.rotation.set(grip ? .28 : -.09 + .18 * swing, 0, .34 * wave * Math.sin(this.waveClock * WAVE_RATE - .8))
+    arm.fingers.forEach((finger, i) => {
+      finger.rotation.x = grip ? 1.13 - .08 * i : (1 - wave) * (.21 + .06 * i - .11 * swing)
+    })
+  }
+
+  private reach(rig: ReyMotionRig, arm: Arm, side: number): void {
+    // Aim at two grips on a short bar across the line. Keep the elbows below it.
+    this.target.copy(this.aim).multiplyScalar(.42)
+    this.target.y += .34
+    this.target.x += side * .108
+    rig.object.localToWorld(this.target)
+    this.armIK.solve(arm.shoulder, arm.elbow, this.target, DOWN, .263)
   }
 
   private lowerToContact(rig: ReyMotionRig, leg: Leg, foot: ReyGaitFoot, openingSupport: boolean): void {
@@ -326,7 +367,7 @@ export class ReyMotion {
     this.target.copy(foot.sole.point).sub(this.rootPosition).applyQuaternion(this.inverseRoot)
       .addScaledVector(this.up, -SOLE_Y).addScaledVector(this.forward, SOLE_Z)
     const hip = this.jointDirection.copy(leg.hip.position).applyQuaternion(rig.pelvis.quaternion)
-    const dx = this.target.x - hip.x, dz = this.target.z - hip.z
+    const dx = this.target.x - hip.x - rig.pelvis.position.x, dz = this.target.z - hip.z - rig.pelvis.position.z
     const length = leg.knee.position.length() + leg.ankle.position.length() - 0.003
     const lengthSq = length * length
     const reachY = Math.sqrt(Math.max(0, lengthSq - dx * dx - dz * dz))
@@ -353,6 +394,7 @@ export class ReyMotion {
   private solveLeg(rig: ReyMotionRig, leg: Leg, foot: ReyGaitFoot, localPose: FootPose,
     board: number, glide: number, onFoot: boolean): void {
     const side = foot.side
+    leg.toes.rotation.x = !onFoot || foot.planted ? 0 : .26 * (1 - board) * Math.sin(foot.phase * Math.PI) ** 2
     if (onFoot) {
       localPose.point.copy(foot.sole.point).sub(this.rootPosition).applyQuaternion(this.inverseRoot)
       localPose.up.copy(foot.sole.normal).applyQuaternion(this.inverseRoot)

@@ -1048,24 +1048,34 @@ export class Rey extends Vehicle {
     }
   }
 
-  /** An occasional glance at the nearest visible rider ahead or alongside.
-   * Use the drawn positions so this works while remote physics is asleep. */
-  private readonly lookAside = (): number | undefined => {
+  private lastLook?: Vehicle
+  private lookedAt = -Infinity
+  /** Prefer a new arrival to staring at the same neighbour. Use the drawn
+   * positions so a remote rider can still be interesting while physics sleeps. */
+  private readonly lookAside = (out: THREE.Vector3, now: number): boolean => {
     const p = this.object.position, wrap = this.terrain.wrapSize ?? 0
     const right = this.tmpRight.set(1, 0, 0).applyQuaternion(this.object.quaternion)
     const front = this.tmpFwd.set(0, 0, -1).applyQuaternion(this.object.quaternion)
-    let nearest = 12 * 12, bearing: number | undefined
+    let best = 0, chosen: Vehicle | undefined
     for (const v of activeVehicles) {
       if (v === this || !v.object.visible || v.object.parent !== this.object.parent) continue
       const q = v.object.position
       const x = wrap > 0 ? wrapDelta(p.x, q.x, wrap) : q.x - p.x
       const z = wrap > 0 ? wrapDelta(p.z, q.z, wrap) : q.z - p.z
       const d = x * x + z * z + (q.y - p.y) ** 2
-      if (!(d > 0 && d < nearest) || x * front.x + z * front.z < 0) continue
-      nearest = d
-      bearing = (x * right.x + z * right.z) / Math.sqrt(d)
+      const ahead = x * front.x + z * front.z
+      if (!(d > 0 && d < 144) || ahead < -.32 * Math.sqrt(d)) continue
+      const interest = v === this.lastLook ? THREE.MathUtils.smoothstep(now - this.lookedAt, 4, 12) : 1
+      const score = interest / (1 + d)
+      if (score <= best) continue
+      best = score
+      chosen = v
+      out.set(x * right.x + z * right.z, q.y - p.y, -ahead)
     }
-    return bearing
+    if (!chosen) return false
+    this.lastLook = chosen
+    this.lookedAt = now
+    return true
   }
 
   override update(dt: number, alpha: number): void {

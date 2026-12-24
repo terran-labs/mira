@@ -16,6 +16,10 @@ export const reyFaceDepth = defineParam({ id: 'rey.faceDepth', label: 'Face dept
 export const reyEyeMotion = defineParam({ id: 'rey.eyeMotion', label: 'Blinks and glances', group: 'Rey', scope: 'client', default: true })
 export const reyFingerLength = defineParam({ id: 'rey.fingerLength', label: 'Finger length', group: 'Rey', scope: 'client', default: 1, min: 0.8, max: 1.25, step: 0.01 })
 export const reyBootSize = defineParam({ id: 'rey.bootSize', label: 'Boot size', group: 'Rey', scope: 'client', default: 1, min: 0.9, max: 1.2, step: 0.01 })
+export const reyWeightShift = defineParam({ id: 'rey.weightShift', label: 'Step weight shift (cm)', group: 'Rey', scope: 'client', default: 3.4, min: 0, max: 6, step: .1 })
+export const reyTurnLead = defineParam({ id: 'rey.turnLead', label: 'Look into turns (degrees)', group: 'Rey', scope: 'client', default: 32, min: 0, max: 55, step: 1 })
+export const reyTailResponse = defineParam({ id: 'rey.tailResponse', label: 'Tail response', group: 'Rey', scope: 'client', default: 1, min: .5, max: 2, step: .05 })
+export const reyRunAt = defineParam({ id: 'rey.runAt', label: 'Break into a run (m/s)', group: 'Rey', scope: 'client', default: 3.8, min: 2, max: 10, step: .1 })
 
 /**
  * Pick a non-black luminous hex tint from preferred + fallback colours so Rey's collar rim,

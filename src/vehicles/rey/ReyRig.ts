@@ -86,7 +86,7 @@ export class ReyRig extends ReySkeleton {
     sculpt.update(this.lastPose?.boardBlend)
     if (this.lastPose && drape) {
       if (previousDrape) drape.copyMotionFrom(previousDrape)
-      drape.update({ ...this.lastPose, dt: 0, reset: !previousDrape }, this.transferGather, this.transferTail)
+      drape.update({ ...this.lastPose, dt: 0, reset: !previousDrape }, this.transferGather)
     }
   }
 
@@ -137,7 +137,8 @@ export class ReyRig extends ReySkeleton {
       if (this.transferGather < .005) this.transferGather = 0
       if (Math.abs(this.transferTail) < .005) this.transferTail = 0
     }
-    drape?.update(p, this.transferGather, this.transferTail)
+    this.tail.update(p, this.transferTail)
+    drape?.update(p, this.transferGather)
   }
 
   /** Transfers pose the joints directly while vehicle physics stays in the active slot. */
@@ -151,7 +152,8 @@ export class ReyRig extends ReySkeleton {
     this.transferTail = safeTail
     this.transferPose.dt = safeDt
     this.transferPose.reset = safeDt === 0
-    drape?.update(this.transferPose, safeGather, safeTail)
+    this.tail.update(this.transferPose, safeTail, true)
+    drape?.update(this.transferPose, safeGather)
   }
 
   get triangles(): number {

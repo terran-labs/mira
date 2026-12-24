@@ -228,6 +228,12 @@ export function buildSculpt(joints: ReySkeleton, level: SculptLevel): ReySculpt 
         if (geometry === core.g) blend = core.weights[i]
         else if (joint === head) blend = faceWeights(joints, y, z)
         else if (joint === torso && geometry.userData.reyCape !== true) blend = spineWeights(joints, y)
+        else if (joint === pelvis && level === 2) {
+          const chain = joints.tail.bones
+          const f = T.MathUtils.clamp(Math.floor(i / geometry.userData.reyRingSize) - .5, 0, chain.length - 1)
+          const t = f - Math.floor(f)
+          blend = [[chain[Math.floor(f)], 1 - t], [chain[Math.ceil(f)], t]]
+        }
         else if (joint === pelvis && level === 0) blend = spineWeights(joints, y - .08)
         else if (joint === leftArm.shoulder || joint === rightArm.shoulder) {
           const a = joint === leftArm.shoulder ? leftArm : rightArm

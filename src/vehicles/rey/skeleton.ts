@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { ReyTail } from './tail'
 
 function joint(parent: T.Object3D, name: string, x: number, y: number, z = 0) {
   const node = new T.Bone()
@@ -41,6 +42,7 @@ export class ReySkeleton {
   readonly rightLeg = leg(this.pelvis, 1)
   readonly leftArm = arm(this.chest, -1)
   readonly rightArm = arm(this.chest, 1)
+  readonly tail = new ReyTail(this.pelvis)
   readonly skeleton: T.Skeleton
 
   constructor() {
