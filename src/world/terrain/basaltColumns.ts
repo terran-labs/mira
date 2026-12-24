@@ -48,11 +48,13 @@ export function coolingCells(): Cell[] {
     }
     lattice.push(strip)
   }
+  // Pinch the front between two cooling centres. The short diagonal of
+  // this diamond flips, taking one side off each neighbouring hexagon.
+  lattice[0][5] = { x: -0.05, z: 1.81 }
+  lattice[2][4] = { x: 0.04, z: 0.17 }
+  lattice[1][4] = { x: -1.03, z: 1.04 }
+  lattice[1][5] = { x: 1.04, z: 0.96 }
   const field = lattice.flat()
-  // Pull the outer neighbour towards the end pair to break the regular grid.
-  const flank = lattice[2][1]
-  flank.x += 0.68
-  flank.z += 0.33
   // Heights above the local bed for two cooling fronts. The highest step
   // changes sides, and the rear joint disappears into the hill at the low end.
   const fronts = [
