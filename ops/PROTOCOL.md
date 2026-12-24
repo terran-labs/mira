@@ -90,7 +90,7 @@ Set down on 24 December 2026 from one night's lessons, at the owner's direction:
 | Nexus | 32 | `python3 ~/mira-runner/nexus-queue.py` (commands below) | Suites, typechecks, named tests, captures, films and frame cost runs |
 | M5 | 18 | No queue. Start one job directly, after reading its load | Overflow for suites, typechecks and builds, and the single managed preview |
 
-On Nexus we work in our home directory only: no sudo, no credentials on the machine, and never a signal to another user's process. Other people use it, so its load is not ours to manage.
+On Nexus we work in our home directory only: no sudo, no credentials on the machine, and never another user's files or processes: do not read, change or signal them. Give every search there a full path inside our home, never one built from a variable that could be empty or cut short. Other people use it, so its load is not ours to manage.
 
 The M5 carries load from outside this project. A load rule there only binds the lanes that obey it, so nobody can clear it by asking. Read its load once before starting a job, never poll it, and when it is busy move the job to another machine.
 
