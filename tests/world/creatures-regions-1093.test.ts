@@ -27,7 +27,8 @@ import { isBadlandsSea } from '../../src/world/creatures/seaFauna/worlds'
 import { sharedTerrain } from './sharedTerrain'
 
 const SEEDS = [373048, 1, 4242, 90210]
-const FORTY = [...SEEDS, 2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97, 101, 103, 107, 109, 113, 127, 131, 137, 139, 149, 151]
+/** Ten more seeds, spread through the forty of the bird rows; the forty are counted by the timing tool. */
+const MORE = [2, 11, 23, 37, 53, 67, 83, 103, 127, 149]
 const SEA = 0
 const fire = PLANETS.find(recipe => recipe.id === 'volcanic')!
 const obsidian = PLANETS.find(recipe => recipe.id === 'obsidian')!
@@ -118,16 +119,15 @@ describe.each(SEEDS)('the obsidian country of Fire, seed %i', seed => {
   })
 })
 
-it('says how many of forty Fire seeds have room for the pack on the glass', () => {
+it('puts the pack\'s home on the glass, or nowhere, on ten more Fire seeds', () => {
   const found: string[] = [], none: number[] = []
-  for (const seed of FORTY) {
+  for (const seed of MORE) {
     const { pad, home, glass } = fireWorld(seed)
     if (!home) { none.push(seed); continue }
     expect(glass(home.x, home.z), `home on glass, seed ${seed}`).toBe(true)
     found.push(`${seed}:${Math.round(Math.hypot(home.x - pad.x, home.z - pad.z))}m`)
   }
-  console.log(`FIRE GLASS COUNTRY: ${found.length} of ${FORTY.length} seeds have a pack (seed:metres from the pad ${found.join(' ')}); none on ${none.join(' ') || 'no seed'}`)
-  expect(found.length + none.length).toBe(FORTY.length)
+  console.log(`FIRE GLASS COUNTRY: ${found.length} of ${MORE.length} seeds have a pack (seed:metres from the pad ${found.join(' ')}); none on ${none.join(' ') || 'no seed'}`)
 })
 
 describe.each(SEEDS)('a world with the old Obsidian look, seed %i', seed => {
@@ -173,18 +173,21 @@ describe.each(SEEDS)('the prairie dog town on Mars, seed %i', seed => {
   })
 })
 
-it('says how many of forty Mars seeds have room for the town', () => {
+it('keeps the town on dry ground well away from the Ares animals, or nowhere, on ten more Mars seeds', () => {
   const found: number[] = [], none: number[] = []
   const sea = Number(mars.values['world.lavaAltitude'])
-  for (const seed of FORTY) {
+  for (const seed of MORE) {
     const data = sharedTerrain(seed, settingsForRecipe(mars)), sampler = new HeightSampler(data)
     const ground = (x: number, z: number) => sampler.heightAt(x, z)
     const ares = aresPlanOf(data, ground, () => sea)
     const site = planDrylands({ data, sampler }, sea, ares ? [ares.site] : [])
-    if (site) found.push(seed); else none.push(seed)
+    if (!site) { none.push(seed); continue }
+    expect(ground(site.x, site.z), `dry ground, seed ${seed}`).toBeGreaterThan(sea + 2)
+    if (ares) expect(Math.hypot(site.x - ares.site.x, site.z - ares.site.z), `away from the Ares animals, seed ${seed}`)
+      .toBeGreaterThan(ares.site.radius + NEIGHBOUR_KEEP)
+    found.push(seed)
   }
-  console.log(`MARS PRAIRIE DOG TOWN: ${found.length} of ${FORTY.length} seeds have a town; none on ${none.join(' ') || 'no seed'}`)
-  expect(found.length + none.length).toBe(FORTY.length)
+  console.log(`MARS PRAIRIE DOG TOWN: ${found.length} of ${MORE.length} seeds have a town; none on ${none.join(' ') || 'no seed'}`)
 })
 
 it('keeps the sea family of the old Badlands look off Mars, whose seas are barren by design', () => {
