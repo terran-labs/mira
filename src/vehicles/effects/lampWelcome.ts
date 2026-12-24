@@ -12,7 +12,7 @@
  *
  * Timing: `arm` darkens the lamps while the truck is arriving (the arrival cloud, or the concealed
  * hold of a resting switch), so the truck is never seen lit and then dark. `start` runs the sweep
- * from the moment the arrival lets go. With prefers-reduced-motion, or a length of 0, neither does
+ * a moment after the arrival lets go (lampWelcomeDelay), clear of its last cloud. With prefers-reduced-motion, or a length of 0, neither does
  * anything and the lamps are simply on.
  *
  * Who plays it is decided by the caller (main.ts): the player's own switch and world entry, and a
@@ -24,6 +24,15 @@ import { defineParam } from '../../../shared/params'
 export const lampWelcomeSeconds = defineParam<number>({
   id: 'light.lampWelcomeSeconds', label: 'Truck lamp welcome sweep (s, 0 is off)', group: 'Vehicle looks', scope: 'client',
   default: 1, min: 0, max: 3, step: 0.05,
+})
+
+/**
+ * The arrival ends in a burst of cloud round the truck. The sweep waits this long after it, lamps
+ * still dark, so it plays on a truck that can be seen and not inside the cloud.
+ */
+export const lampWelcomeDelay = defineParam<number>({
+  id: 'light.lampWelcomeDelay', label: 'Truck lamp welcome waits after arrival (s)', group: 'Vehicle looks', scope: 'client',
+  default: 0.6, min: 0, max: 2, step: 0.05,
 })
 
 export const lampWelcomeBrightness = defineParam<number>({
@@ -69,7 +78,7 @@ export class LampWelcome implements LampGains {
   marker = 1
   rear = 1
   private state = IDLE
-  /** Seconds armed, or the sweep's progress 0..1. */
+  /** Seconds armed, or the sweep's progress: below 0 waiting, then 0..1. */
   private clock = 0
   private token = 0
 
@@ -94,7 +103,8 @@ export class LampWelcome implements LampGains {
     if (token !== undefined && token !== this.token) return
     if (reducedMotion() || !(Number(lampWelcomeSeconds.value) > 0)) { this.settle(); return }
     this.state = RUNNING
-    this.clock = 0
+    // Below zero is the wait after the arrival: every lamp is dark until the clock reaches its window.
+    this.clock = -Math.max(0, Number(lampWelcomeDelay.value) || 0) / Number(lampWelcomeSeconds.value)
     this.front = this.marker = this.rear = 0
   }
 

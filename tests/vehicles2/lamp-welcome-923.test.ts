@@ -17,7 +17,7 @@ import { initPhysics } from '../../src/core/physics'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { Cyber, CYBER_WHEELS } from '../../src/vehicles/cyber/Cyber'
 import { CyberSkin } from '../../src/vehicles/cyber/CyberSkin'
-import { LampWelcome, lampWelcomeBrightness, lampWelcomeSeconds, welcomeLamps } from '../../src/vehicles/effects/lampWelcome'
+import { LampWelcome, lampWelcomeBrightness, lampWelcomeDelay, lampWelcomeSeconds, welcomeLamps } from '../../src/vehicles/effects/lampWelcome'
 import { makeBed } from '../vehicles/harness'
 
 beforeAll(initPhysics)
@@ -27,6 +27,8 @@ afterEach(() => {
 })
 
 const DT = 1 / 60
+/** Frames from the arrival letting go to the sweep's end, at the current settings. */
+const sweepFrames = (): number => Math.ceil((Number(lampWelcomeDelay.value) + Number(lampWelcomeSeconds.value)) / DT)
 type Bed = Awaited<ReturnType<typeof makeBed>>
 type Truck = Omega | Cyber
 type Lamps = Record<'head' | 'tail' | 'amber', THREE.MeshStandardMaterial>
@@ -110,7 +112,7 @@ describe('lamp welcome sweep (#923)', () => {
         release()
         await Promise.resolve()
         let lit = false
-        const frames = Math.ceil(Number(lampWelcomeSeconds.value) / DT) + 4
+        const frames = sweepFrames() + 4
         for (let i = 0; i < frames; i++) {
           frame()
           const now = glow(lampsOf(swept))
@@ -174,7 +176,7 @@ describe('lamp welcome sweep (#923)', () => {
     expect(welcome.front, 'still dark, waiting for the second arrival').toBe(0)
     second()
     await Promise.resolve()
-    for (let i = 0; i < Math.ceil(Number(lampWelcomeSeconds.value) / DT) + 2; i++) welcome.step(DT)
+    for (let i = 0; i < sweepFrames() + 2; i++) welcome.step(DT)
     expect(welcome.active).toBe(false)
     expect([welcome.front, welcome.marker, welcome.rear]).toEqual([1, 1, 1])
 
@@ -199,7 +201,7 @@ describe('lamp welcome sweep (#923)', () => {
         lampWelcomeBrightness.value = peak
         const welcome = new LampWelcome()
         welcome.start()
-        for (let i = 0; i < seconds / DT + 2; i++) {
+        for (let i = 0; i < sweepFrames() + 2; i++) {
           welcome.step(DT)
           for (const gain of [welcome.front, welcome.marker, welcome.rear]) {
             expect(gain).toBeGreaterThanOrEqual(0)
