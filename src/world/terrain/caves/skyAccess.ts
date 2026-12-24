@@ -30,7 +30,7 @@ import { cavernRoofAt } from './cavernVolume'
 import { springCaveArchLean, springCaveMouthStyle, springCaveVaultSdf, springHoodBrowReach } from './hoodVolume'
 import type { SpringCavePlacement } from '../springCaveLayout'
 import { sampleGrid as sampleSurface } from '../surface'
-import { ACCESS_CELL, ACCESS_SEALED, MAX_SIDE, ROCK_MARGIN, gridDistanceAt, skyAccess, type AccessGrid } from './skyAccessParams'
+import { ACCESS_CELL, ACCESS_SEALED, MAX_SIDE, ROCK_MARGIN, THRESHOLD_EDGE, THRESHOLD_OUTSIDE, gridDistanceAt, skyAccess, type AccessGrid } from './skyAccessParams'
 export * from './skyAccessParams'
 
 /**
@@ -144,6 +144,49 @@ export function* buildEnclosureGridSteps(e: Enclosure, out: { grid?: AccessGrid 
     if (++pops % FLOOD_STEP === 0) yield
   }
   for (let k = 0; k < n; k++) if (kind[k] === ColumnKind.Passage && !Number.isFinite(d[k])) d[k] = ACCESS_SEALED
+  // Outside the threshold (#817): an open cell beside the passage stays 0, as it always was, and the
+  // open cells beyond count down a metre a cell to -THRESHOLD_OUTSIDE, walked over open ground only.
+  // The mouth's materials read the sign; every sky access reader clamps at 0 and sees no change.
+  const away = new Float32Array(n).fill(Infinity)
+  for (let k = 0; k < n; k++) {
+    if (kind[k] !== ColumnKind.Open) continue
+    const i = k % ns, j = (k - i) / ns
+    let beside = false
+    for (let dj = -1; dj <= 1 && !beside; dj++) {
+      const jj = j + dj
+      if (jj < 0 || jj >= nt) continue
+      for (let di = -1; di <= 1; di++) {
+        const ii = i + di
+        if (ii >= 0 && ii < ns && kind[jj * ns + ii] === ColumnKind.Passage) { beside = true; break }
+      }
+    }
+    if (beside) { away[k] = 0; heap.push(k, 0) }
+  }
+  while (heap.size > 0) {
+    const k = heap.pop()
+    const ak = away[k]
+    if (ak >= THRESHOLD_OUTSIDE) continue
+    const i = k % ns, j = (k - i) / ns
+    for (let dj = -1; dj <= 1; dj++) {
+      const jj = j + dj
+      if (jj < 0 || jj >= nt) continue
+      for (let di = -1; di <= 1; di++) {
+        if (di === 0 && dj === 0) continue
+        const ii = i + di
+        if (ii < 0 || ii >= ns) continue
+        const q = jj * ns + ii
+        if (kind[q] !== ColumnKind.Open) continue
+        const na = ak + (di !== 0 && dj !== 0 ? DIAG : ACCESS_CELL)
+        if (na < away[q]) { away[q] = na; heap.push(q, na) }
+      }
+    }
+    if (++pops % FLOOD_STEP === 0) yield
+  }
+  for (let k = 0; k < n; k++) {
+    if (kind[k] !== ColumnKind.Open) continue
+    const a = away[k]
+    d[k] = a > 0 ? -Math.min(a, THRESHOLD_OUTSIDE) : 0
+  }
   // Rock takes the value of the nearest open or passage cell (breadth-first, copying, never adding),
   // so a wall reads the passage beside it and no light travels through rock.
   let frontier: number[] = []
@@ -283,6 +326,10 @@ export function cavernEnclosure(data: TerrainData, c: CavernPlacement): Enclosur
     }
   }
   tMin -= ROCK_MARGIN; tMax += ROCK_MARGIN
+  // Room outside each mouth for the threshold's ramp and its fade at the grid's edge (#817).
+  const outside = THRESHOLD_OUTSIDE + THRESHOLD_EDGE
+  sMin = Math.min(sMin, (Number.isFinite(c.portal) ? c.portal : 0) - outside)
+  if (c.through) sMax = Math.max(sMax, (c.exitPortal ?? endS) + outside)
   return {
     x: c.x, z: c.z, dirX: c.dirX, dirZ: c.dirZ, sMin, sMax, tMin, tMax, baseY: c.y,
     column(s, t, wx, wz, out) {

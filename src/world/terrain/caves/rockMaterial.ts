@@ -8,11 +8,15 @@
  * becomes rock, with the reef's stone (bedding, grain, crevices, relief). `cavernLight` darkens
  * with depth and `cavernGlow` lights a lava spring's vault.
  *
+ * At a mouth the hill's skin and the terrain's ground both pass through the same bare earth into
+ * the same stone by the signed distance to the threshold (#817, mouthBlend.ts), so the change of
+ * material between this rock and the ground is drawn the same from both sides.
+ *
  * One instance per world, shared by the systems that use it, so it is one node graph and one
  * set of pipelines however many caves there are.
  */
 import * as THREE from 'three/webgpu'
-import { abs, attribute, cameraPosition, cos, diffuseColor, float, Fn, fract, If, max, mix, mx_noise_float, normalGeometry, normalView, positionViewDirection, positionWorld, renderGroup, select, sin, smoothstep, uniform, vec3 } from 'three/tsl'
+import { abs, attribute, cameraPosition, cos, diffuseColor, float, Fn, fract, If, max, mix, mx_noise_float, normalGeometry, normalView, positionViewDirection, positionWorld, renderGroup, select, sin, smoothstep, uniform, vec3, vec4 } from 'three/tsl'
 import { applyCurve } from '../../curve'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../../core/quality'
@@ -22,7 +26,9 @@ import { useAdaptiveRoughEnvironment } from '../vegBlend'
 import type { GroundNode as N, TerrainMaterial } from '../material'
 import { caveBounce, caveBounceGround, caveBounceKnee, caveMouthSky, caveMouthSkyGain } from './caveBounce'
 import { CAVE_MIN_EDGE, caveFillFollowsAccess } from './skyAccessParams'
-import { caveInside, caveMinimumRadiance, caveSkyAccess } from './skyAccessNodes'
+import { caveInside, caveMinimumRadiance } from './skyAccessNodes'
+import { caveAccessAt, caveThresholdAt } from '../../sky/terminatorNodes'
+import { mouthBlendAt, mouthDamp, mouthEarthColour, mouthFieldNear, mouthSkyShare, mouthSurface, setMouthStoneProfile } from './mouthBlend'
 
 /** Skin weight where the clipmap takes over the entire surface. */
 export const OUTER_ROCK_ISO = 0.14
@@ -136,8 +142,11 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const initProf = caveRockBiomeProfile(terrainLook.value)
   const biomeAVec = new THREE.Vector4(initProf.moss, initProf.frost, initProf.ember, initProf.canyon)
   const biomeBVec = new THREE.Vector4(initProf.mineralTint[0], initProf.mineralTint[1], initProf.mineralTint[2], initProf.wetSheen)
+  setMouthStoneProfile(Math.max(initProf.moss, initProf.frost), initProf.frost)
   const biomeA = uniform(biomeAVec).setGroup(renderGroup).onRenderUpdate(() => {
     const pr = caveRockBiomeProfile(terrainLook.value)
+    // The mouth's shared stone tone follows the same profile (#817, mouthBlend.ts).
+    setMouthStoneProfile(Math.max(pr.moss, pr.frost), pr.frost)
     return biomeAVec.set(pr.moss, pr.frost, pr.ember, pr.canyon)
   })
   const biomeB = uniform(biomeBVec).setGroup(renderGroup).onRenderUpdate(() => {
@@ -175,11 +184,22 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const lowWall = float(1).sub(smoothstep(0.65, 3.9, p.y.sub(floorY)))
   const strike = p.x.mul(0.84).sub(p.z.mul(0.54))
   const cross = p.x.mul(0.54).add(p.z.mul(0.84))
+  // One surface across a cave mouth (#817, mouthBlend.ts): the signed distance to the threshold, from
+  // the sky light's own cave lookup, and the weights the terrain's ground makes from it too.
+  const threshold = caveThresholdAt(p)
+  const caveMouth = mouthBlendAt(p, threshold).toVar()
+  // Outside the threshold the cut's level rock lies under the same earth as the ground beside it: it
+  // takes the ground's surface there and gives way to stone as the terrain does, by the same weight.
+  // Walls stay rock. Nothing away from a cave near the camera, and never under the roof, where the
+  // stone weight is 1: the cave's floor and back wall are stone (the owner, 24 December 2026).
+  const floorSoil = mouthFieldNear(threshold).mul(float(1).sub(caveMouth.y)).mul(smoothstep(0.55, 0.85, normalGeometry.y))
   // The split edge must reach full ground albedo, roughness and relief together.
-  const inside = select(archOn, float(1).sub(a0.mul(0.67)), float(1).sub(smoothstep(0, OUTER_ROCK_ISO, a0))).toVar()
+  const inside = select(archOn, float(1).sub(a0.mul(0.67)), float(1).sub(smoothstep(0, OUTER_ROCK_ISO, a0)).mul(float(1).sub(floorSoil))).toVar()
   const exteriorStoneFade = inside
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 })
   material.name = 'cave-rock'
+  // Take the threshold distance with the sky access (terminatorNodes.ts caveAccessHere).
+  material.userData.caveThreshold = true
   if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'underwater'
   // A cave's walls span the air they are seen through: they keep the per-pixel air (#771).
   material.userData.airVolume = false
@@ -191,7 +211,10 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // emitted post-blend tail) across cave interiors, collar blends, and natural arches.
   // Rebuild colorNode if active ground biome flags (snow/alpine/lava) toggle across world switches.
   const buildColorNode = () => skipInNormalsPrePass(Fn(() => {
+    // The mouth's weights first, at the top level: the shared cave lookup is assigned where it is first built.
+    const mouth = vec4(caveMouth).toVar()
     const ny = normalGeometry.y.toVar()
+    const steep = smoothstep(0.25, 0.65, float(1).sub(ny))
     const stoneGain = stone.gain.toVar()
     const rockVol = select(archOn, volcanic, volcanic.max(0.55))
     const outCol = vec3(stone.anchor, stone.anchor, stone.anchor).toVar()
@@ -214,7 +237,8 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       // Fade exterior stone-grain relief smoothly to 0 at the split so outer cavern collar
       // lips match surrounding stratified cliffs and grassy hillsides 1:1 (#662, #705).
       const cliffW = float(1).sub(smoothstep(0.52, 0.84, ny)).mul(0.45).mul(exteriorStoneFade)
-      const groundShaded = groundCol.mul(mix(vec3(1), stoneGain, cliffW))
+      // The hill's skin through the same bare earth and stone as the terrain's ground beside it (#817).
+      const groundShaded = mouthSurface(groundCol.mul(mix(vec3(1), stoneGain, cliffW)), mouth, steep)
       const rockCol = rockBase.mul(mix(vec3(1), stoneGain, inside)).toVar()
       // Procedural rock stratification, canyon banding, damp moss, mineral veins, and glacial frost (#805).
       If(inside.greaterThan(0.001), () => {
@@ -257,6 +281,10 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         const trail = float(1).sub(smoothstep(0.001, 0.007, joint))
         const calcite = trail.mul(seep).mul(float(1).sub(smoothstep(0.28, 0.7, abs(ny))))
         rockCol.assign(mix(rockCol, vec3(0.72, 0.66, 0.52), calcite.mul(0.25)))
+        // Damp at the mouth (#817): the runs the ground's stone carries too (mouthSurface), and a soft
+        // dark band along the rock's own open joints, under the brow and for the first metres in.
+        const jointDamp = float(1).sub(smoothstep(0.02, 0.09, joint)).mul(smoothstep(-0.1, 0.4, weather))
+        rockCol.mulAssign(float(1).sub(mouth.z.mul(steep).mul(0.6)).mul(float(1).sub(jointDamp.mul(mouthDamp(threshold)).mul(steep).mul(0.4))))
         // Organic crystalline rime frost and blue-ice glazing on Glacial caves (lit only, never self-luminous).
         const frostW = biomeA.y.mul(inside).toVar()
         If(frostW.greaterThan(0.001), () => {
@@ -279,7 +307,8 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     return outCol
   })(), vec3(0.5))
   material.colorNode = buildColorNode()
-  material.aoNode = skipInNormalsPrePass(select(archOn, float(1), mix(light, float(1), inside)), float(1))
+  // On the hill's skin the baked cavity light, times the sky the brow leaves it, as the ground has it (#817).
+  material.aoNode = skipInNormalsPrePass(select(archOn, float(1), mix(light.mul(mouthSkyShare(threshold)), float(1), inside)), float(1))
   material.customProgramCacheKey = () => `cave-rock${look.groundBiomeKey ?? (look.hasSnow ? '-snow' : '')}`
   const stopBiome = (look.onGroundBiomeChange ?? look.onSnowChange)?.(() => {
     material.colorNode = buildColorNode()
@@ -347,7 +376,8 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     // Cold water spring caves (`waterBounce > 0.5`) use their own upward water-bounce path below (#660).
     // Light that came in through the mouth fades with depth like the rest of the sky's (#715), by
     // light.caveFillFollowsAccess: 0 keeps #602's fill at full depth.
-    const access = caveSkyAccess(p).toVar()
+    // The sky light's own lookup, shared (terminatorNodes.ts): one texture read a pixel, not two.
+    const access = float(caveAccessAt(p)).toVar()
     // A driver adapts to the dark in close quarters. Seen across the
     // valley, the same artificial fill made a flat bright wall visible
     // through the mouth. Fade only the extra light, leaving direct sun,
@@ -374,7 +404,8 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       // twice (#602 tuning frames, 12 December 2026).
       const rgb = diffuseColor.rgb.div(light.max(0.25))
       const rockHue = rgb.div(max(max(rgb.r, rgb.g), max(rgb.b, float(0.001))))
-      const og = outsideGround
+      // The ground at the mouth is bare earth now (#817): the bounce carries earth, never the meadow's green.
+      const og = mouthEarthColour(outsideGround, vec4(0, 0, 0, 0)).toVar()
       const groundHue = og.div(max(max(og.r, og.g), max(og.b, float(0.001))))
       const hue = mix(rockHue, groundHue, groundShare)
       const floorWeight = normalGeometry.y.mul(0.7).add(0.3).clamp(0.15, 1)
