@@ -23,7 +23,7 @@ export function wing(body: Group, side: number, plum: Plumage) {
   const coverts = joint(arm, 'Scapulars')
   const inner = joint(elbow, 'Folded wings')
   const hand = joint(wrist, 'Primaries')
-  const socket: Socket = { at: V(.024, .035, side * .085), way: V(0, .28, side), along: .109, across: .037 }
+  const socket: Socket = { at: V(.024, .035, side * .085), way: V(0, .28, side), along: .104, across: .017 }
   const hold: Hold = {
     root: body.parent!, bones: [coverts, inner, hand],
     weigh(p, amount, shares) {
@@ -37,44 +37,46 @@ export function wing(body: Group, side: number, plum: Plumage) {
     },
   }
 
-  function move(p: BirdPose, ripple: number) {
-    const open = p.spread * (1 - p.tuck), shut = 1 - open
+  function move(p: BirdPose, ripple: number, flare: number) {
+    const open = (p.spread + (1-p.spread)*flare) * (1 - p.tuck), shut = 1 - open
     const bend = open * p.flex, stroke = open * p.flap
-    const brake = p.legs * (1 - p.grip) * open
-    const lift = p.dihedral * open + .82 * stroke + .38 * brake
+    const brake = Math.max(flare, p.legs * (1 - p.grip)) * open
+    const lift = p.dihedral * open + .82 * stroke + .55 * brake
     const pack = smooth(shut, 0, 1)
-    const back = 1.34 * pack + .49 * bend
-    const forward = 1.6 * pack - .45 * bend
-    const sweep = 1.78 * pack + .76 * bend
+    const back = 1.34 * pack + .49 * bend + .12 * brake
+    const forward = 1.64 * pack - .45 * bend - .31 * brake
+    const sweep = 1.86 * pack + .76 * bend - .09 * brake
     const length = 1 + pack * (.61 / reach - 1)
     arm.position.set(.15 * pack, height - .005 * pack, side * (shoulder + .014 * pack))
     arm.rotation.set(-side * lift, -side * back, 0, 'XYZ')
     elbow.position.z = span * elbowAt * length
-    elbow.rotation.set(side * .14 * stroke, side * (back - forward), 0, 'YXZ')
+    elbow.rotation.set(side * (.14 * stroke - .19 * pack * (1-p.level)), side * (back - forward), 0, 'YXZ')
     wrist.position.z = span * (wristAt - elbowAt) * length
-    wrist.rotation.set(side * (.29 * stroke - .08 * open * ripple), side * (forward - sweep), 0, 'YXZ')
-    const twist = 1.53 * pack
+    wrist.rotation.set(side * (.29 * stroke - .08 * open * ripple + .37 * brake), side * (forward - sweep), 0, 'YXZ')
+    // Turn the leading edge down. A positive twist exposes the underside
+    // when the wing is shut and points the trailing feathers at the breast.
+    const twist = -1.36 * pack
     coverts.rotation.z = twist
     inner.rotation.z = twist + .08 * stroke
-    hand.rotation.z = twist + .18 * stroke + .14 * brake
-    coverts.scale.set(1 - .57 * pack, 1, length)
-    inner.scale.set(1 - .66 * pack, 1, length)
-    hand.scale.set(1 - .84 * pack - .2 * bend, 1 - .63 * pack, length)
+    hand.rotation.z = twist + .18 * stroke + .43 * brake
+    coverts.scale.set(1 - .57 * pack, .9 + .1 * open, length)
+    inner.scale.set(1 - .76 * pack, 1 - .44 * pack, length)
+    hand.scale.set(1 - .88 * pack - .2 * bend, 1 - .78 * pack, length)
   }
 
   function draw(s: Sculpt, tier: Tier) {
     const { outline, split, tips } = plum
     const axis: [number, number, number] = [-side, 0, 0]
     const stations = [.035, elbowAt, wristAt, split]
-    const cuts = tier === 2 ? [1, 1, 1] : tier ? [2, 3, 3] : [5, 7, 7]
+    const cuts = tier === 2 ? [1, 1, 1] : tier ? [2, 3, 3] : [5, 6, 7]
     const rows: number[][] = [], centers: number[] = []
     for (let i = 0; i < 3; i++) {
       const [a,b] = outline[i], [c,d] = outline[i+1]
       for (let j = i ? 1 : 0; j <= cuts[i]; j++) {
         const u = j / cuts[i], t = stations[i] + (stations[i+1] - stations[i]) * u
         const arch = 4 * u * (1 - u)
-        const front = a + (c-a)*u + arch * (i === 2 && !tips.length ? .065 : .014)
-        const back = b + (d-b)*u - arch * (i === 1 ? .042 : .023)
+        const front = a + (c-a)*u + arch * (i === 2 && !tips.length ? .065 : .014) - (i ? 0 : .044*(1-u)**3)
+        const back = b + (d-b)*u - arch * (i === 1 ? .042 : .023) + (i ? 0 : .057*(1-u)**3)
         centers.push((front + back) / 2)
         rows.push([0, height, side*shoulder + span*t, .043 - .039*t, (front - back) / 2])
       }
@@ -142,11 +144,11 @@ export function tail(ctx: Coat, body: Group, plum: Plumage) {
       const z = width*f, w = width*.134
       s.loft([[end,.004,z,.002,w*.4],[end+.023,.005,z*.96,.008,w],
         [end*.66,.007,z*.78,.016,w*.91],[.027,0,z*.22,.021,w*.43]],
-      (v,top,edge,t) => mix(plum.tail(v,top,edge,t),quill,.34*Math.abs(edge)), { rings: 6, steps: 1 })
+      (v,top,edge,t) => mix(plum.tail(v,top,edge,t),quill,.34*Math.abs(edge)), { rings: 5, steps: 1 })
     }
   })
-  return (p: BirdPose, follow: number) => {
-    fan.scale.z = .34 + .66*p.tail*(1-p.tuck)
-    fan.rotation.set(p.tailTwist, 0, p.tailPitch - .66*(1-p.level) + follow, 'ZXY')
+  return (p: BirdPose, follow: number, flare: number) => {
+    fan.scale.z = .34 + .66*Math.max(p.tail,flare)*(1-p.tuck)
+    fan.rotation.set(p.tailTwist, 0, p.tailPitch - .43*(1-p.level) + .16*flare + follow, 'ZXY')
   }
 }

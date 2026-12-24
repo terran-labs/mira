@@ -7,7 +7,7 @@ import { part, type Plumage, type Tier } from './plumage'
 import type { BirdPose } from './types'
 
 export const gripDepth = .272
-const up = new Vector3(0, 0, 1), down = new Vector3(0, -1, 0)
+const across = new Vector3(0, 0, 1), below = new Vector3(0, -1, 0)
 
 /** Knee inside the breast, feathered shin, backward hock and bare ankle.
  * The foot goal lives outside the pitching body, just as on a walking animal. */
@@ -26,18 +26,18 @@ export function leg(ctx: Coat, body: Group, side: number, plum: Plumage) {
     at: new Vector3(-.027,-.084,z), way: new Vector3(0,-1,.33*side), along: .046, across: .026,
   }
   const hold = strand(root, body, [
-    { bone: lower, at: new Vector3(0,-.142,z), way: down, soft: .046 },
+    { bone: lower, at: new Vector3(0,-.142,z), way: below, soft: .046 },
   ])
 
   function draw(s: Sculpt, tier: Tier) {
     const ankle = goal.at.y, { x,y } = hock
     const rows = [
       [-.043,-.119,z,.035,.032], [x+.009,y+.024,z,.031,.026],
-      [x,y,z,.022,.019], [x*.78,y-.019,z,.016,.014],
-      [x*.42,ankle+.049,z,.012,.011], [0,ankle,z,.011,.012],
+      [x,y,z,.031,.026], [x*.78,y-.019,z,plum.boots ? .029 : .016,plum.boots ? .026 : .014],
+      [x*.42,ankle+.049,z,plum.boots ? .024 : .012,plum.boots ? .022 : .011], [0,ankle,z,plum.boots ? .018 : .011,plum.boots ? .017 : .012],
     ]
     s.limb(socket, tier === 2 ? [rows[1],rows[5]] : rows, (v,h,f,u) => {
-      const sock = smooth(u, plum.boots ? .76 : .31, plum.boots ? 1 : .57)
+      const sock = plum.boots ? 0 : smooth(u, .31, .57)
       return mix(plum.breast(v,h,f,u), color(plum.leg), sock)
     }, { rings: [8,5,3][tier], steps: 1, fixedUp: [1,0,0] })
   }
@@ -57,13 +57,13 @@ export function leg(ctx: Coat, body: Group, side: number, plum: Plumage) {
 
   function move(p: BirdPose) {
     const step = side * Math.sin(p.stride) * p.legs
-    const down = smooth(p.legs, .04, .78)
+    const down = smooth(p.legs, .04, .55)
     const reach = down * (1 - smooth(p.grip, .53, 1))
     // Swing the feet forward while the tail is braking. The last few
     // centimetres are taken up by the joints above the feet as the bird sits.
-    goal.at.set(-.187*(1-down) + .083*reach + .048*step,
-      -.046 - .204*down + .02*reach + .027*Math.max(0,step), z)
-    goal.turn.setFromAxisAngle(up, -2.78*(1-down) - .12*reach)
+    goal.at.set(-.187*(1-down) + .113*reach + .048*step,
+      -.046 - .204*down + .012*reach + .027*Math.max(0,step), z)
+    goal.turn.setFromAxisAngle(across, -2.78*(1-down) - .12*reach)
     goal.pole.set(-down, 1-down, 0)
     solveLimb(limb, root, spec, goal)
     foot.scale.set(1 - .26*p.grip, .58 + .42*p.grip, 1)
