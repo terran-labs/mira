@@ -22,6 +22,7 @@ import { FLOE_FREEBOARD, type FloePlan } from '../../src/world/terrain/floes/pla
 import { FLOE_STATE, overFloe } from '../../src/world/terrain/floes/tilt'
 import { harness } from './harness'
 import { reseatPosition } from '../../src/core/worldEntry'
+import { GLIDE_SECONDS } from '../../src/world/seaLevel'
 
 beforeAll(initPhysics)
 afterEach(() => { for (const p of params.all()) params.set(p.def.id, p.def.default) })
@@ -164,6 +165,25 @@ describe('players can slide off', () => {
     expect(reseatPosition({ x: 0, y: TOP + 0.7, z: 0 }, sea, 0.7).y).toBeCloseTo(TOP + 0.7, 6)
     expect(reseatPosition({ x: 0, y: SEA - 3, z: 0 }, sea, 0.7).y).toBeCloseTo(SEA + 0.7, 6)
   })
+
+  it('a buggy on a slab rides it when the sea level is moved, up and then down', () => {
+    // The bug: a slab's body left at the old level while its top is drawn at the new one, so the vehicle hangs in the air or sits inside the ice.
+    const s = scene('buggy', new THREE.Vector3(0, TOP + 1.2, 0), seaFloeGiant.value / 2)
+    s.h.terrain.liquidHeightAt = () => s.plan.sea
+    const writes = watchWrites(s.v)
+    Object.assign(s.input.state, { brakes: true })
+    s.step(Math.round(2 / FIXED_DT))
+    for (const to of [SEA + 3, SEA - 3]) {
+      // Eased over the same time as the game's own sea (world/seaLevel.ts).
+      const from = s.plan.sea, n = Math.round(GLIDE_SECONDS / FIXED_DT)
+      for (let i = 1; i <= n; i++) { const u = i / n; s.plan.sea = from + (to - from) * u * u * (3 - 2 * u); s.step() }
+      s.step(Math.round(3 / FIXED_DT))
+      const p = s.v.body.translation()
+      expect(Math.abs(p.y - s.v.restHeight() - s.floes.topAt(p.x, p.z))).toBeLessThan(0.3)
+      expect(p.y).toBeGreaterThan(to)
+    }
+    expect(writes).toEqual([])
+  }, 60_000)
 
   it('a buggy parked at the middle of a giant stays put', () => {
     const s = scene('buggy', new THREE.Vector3(0, TOP + 1.2, 0), seaFloeGiant.value / 2)

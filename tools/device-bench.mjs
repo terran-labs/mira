@@ -78,7 +78,8 @@ import { serveStable } from './serve-stable.mjs'
 
 /**
  * The scenes. A new biome or cast is one entry. heading is radians from the spawn pad; drive
- * scenes weave with the given steering amplitude at full throttle.
+ * scenes weave with the given steering amplitude at full throttle. `at` is [x, z] in metres for a
+ * scene that starts somewhere other than the pad.
  */
 export const SCENES = {
   'alpine-drive': { planet: 'alpine', seed: 4, motion: 'drive', bots: 0, heading: 0, timeOfDay: 16.5, note: 'Alpine seed 4 from the first pad: throttle and a slow weave, no bots.' },
@@ -89,6 +90,8 @@ export const SCENES = {
   'alpine-bots': { planet: 'alpine', seed: 4, motion: 'drive', bots: 4, live: true, heading: 0, timeOfDay: 16.5, note: 'Alpine seed 4, the drive scene with four live bots driving themselves (not deterministic).' },
   'archipelago-drive': { planet: 'archipelago', seed: 1, motion: 'drive', bots: 0, heading: 0, timeOfDay: 16.5, note: 'Archipelago seed 1: the drive scene over a water-heavy planet.' },
   'volcanic-drive': { planet: 'volcanic', seed: 1, motion: 'drive', bots: 0, heading: 0, timeOfDay: 16.5, note: 'Volcanic seed 1: lava, glow and particles.' },
+  // On the ice beside a basin, looking over its slabs (#1019): for --toggle floes.
+  'glacial-floes': { planet: 'ice', seed: 373048, motion: 'parked', bots: 0, at: [715.6, -51.2], heading: -2.618, timeOfDay: 12, note: 'Glacial seed 373048, parked on the ice 10 m from open water, facing 14 floes, the widest 74 m across and 211 m off.' },
 }
 
 export const TARGETS = new Set(['desktop', 'android-chrome', 'android-webview'])
@@ -121,6 +124,8 @@ export const FEATURES = {
   bloom: param('post.bloom', 0), heat: param('post.heat', 0), temporal: param('post.temporal', false), ao: param('post.ao', 0), contact: param('post.contact', 0),
   clouds: param('post.clouds', 0), flare: param('post.flare', 0), motionBlur: param('post.motionBlur', 0), shafts: param('post.shafts', 0),
   fogBanks: param('gfx.fogBanks', 0), headlightCones: param('light.headlightCones', 0), groundPools: param('light.groundPools', 0), skyReflection: param('light.skyReflection', 0),
+  // No ice floes at all, drawn or solid: the world plans them again on the change, inside the block's settling second.
+  floes: multi([['sea.floes.perBasin', 0], ['sea.floes.perLead', 0]]),
   waterDetail: param('water.detail', false), waterRipples: param('water.ripples', false), caustics: param('water.caustics', 0), seabedLife: param('water.seabedLife', 0),
   terrainDetailNormal: param('terrain.detailNormal', 0), groundCover: param('cover.density', 0), vehicleShading: param('gfx.vehicleShading', 0), tyreMarks: param('gfx.tyreMarks.strength', 0),
   // Promotions: a higher level's setting turned on at this level. Here "off" is the promoted state.
@@ -722,7 +727,8 @@ async function rigLevel(level) {
 async function rigBlock(scene) {
   const S = window.mira, g = S.game, rig = window.__rig, d = rig.driver
   const { settle, steps, weave, period } = scene.steps
-  const pad = S.terrain.spawnPoint(0).position
+  const pad = S.terrain.spawnPoint(0).position.clone()
+  if (scene.at) { pad.x = scene.at[0]; pad.z = scene.at[1] }
   S.player.teleport(pad.clone().setY(S.terrain.heightAt(pad.x, pad.z) + 1), scene.heading)
   d.plan = scene.motion === 'drive'
     ? k => k < settle ? [0, 0] : [weave * Math.sin(2 * Math.PI * (k - settle) / period), 1]

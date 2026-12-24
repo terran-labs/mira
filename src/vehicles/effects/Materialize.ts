@@ -189,9 +189,13 @@ const MOTION_LIMIT=250
  * The surface a vehicle at (x, y, z) stands on for a switch or an arrival: the ground, or the
  * liquid's surface when that is higher, except under water, where the bed is the floor, so a
  * vehicle switched on the sea bed arrives on the bed (issue 81). Lava still lifts it out on top.
+ * On an ice floe (#1019) it is the slab's top, half a metre and more above the water; a vehicle in
+ * the water under the slab keeps the bed.
  */
-export function seabedFloor(terrain:Pick<Terrain,'heightAt'|'liquidHeightAt'|'liquidKindAt'|'supportBelow'>,x:number,z:number,y:number):number {
+export function seabedFloor(terrain:Pick<Terrain,'heightAt'|'liquidHeightAt'|'liquidKindAt'|'supportBelow'|'floeTopAt'>,x:number,z:number,y:number):number {
   const ground=terrain.supportBelow&&Number.isFinite(y)?terrain.supportBelow(x,y,z):terrain.heightAt(x,z)
+  const slab=terrain.floeTopAt?.(x,z)??-Infinity
+  if(slab>ground&&!(y<=slab-.5))return slab
   const liquid=terrain.liquidHeightAt?.(x,z)??-Infinity
   if(Number.isFinite(y)&&y<liquid&&terrain.liquidKindAt?.(x,z)==='water')return ground
   return Math.max(ground,liquid)
