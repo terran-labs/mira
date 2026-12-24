@@ -7,22 +7,19 @@
  * piece does not appear while a vehicle stands where its solid parts go.
  */
 import { wrapDelta } from '../../shared/wrap'
-import { pieceFootprint, pieceKind, pieceRadius, pieceTops, type BuildPiece } from './playerBase'
+import { SKIRT_LIP, SKIRT_SPREAD, pieceFootprint, pieceKind, pieceRadius, pieceTops, skirtDepth, type BuildPiece } from './playerBase'
 
 export interface Driver { readonly x: number; readonly y: number; readonly z: number }
 
 /** How close to a vehicle a solid may appear, m, and how far above or below it a deck is no obstacle. */
 export const VEHICLE_MARGIN = 3
 export const VEHICLE_HEADROOM = 6
-/** playerBase.ts foundation: the skirt starts this far past the piece and spreads this much per metre of fall. */
-const SKIRT_LIP = 1.6
-const SKIRT_SPREAD = 0.85
 
 /**
  * How far a piece's solid parts reach from its centre. A piece on the ground stands on a
- * foundation whose skirt collides and spreads downhill (playerBase.ts foundation: 1.6 m past the
- * piece, then 0.85 m out for every metre it falls, over the fall under the piece plus 2.5 m,
- * between 3 and 42 m).
+ * foundation whose skirt collides and spreads downhill (playerBase.ts SKIRT_LIP past the
+ * piece, then SKIRT_SPREAD out for every metre it falls, over the fall under the piece plus SKIRT_EXTRA,
+ * between SKIRT_MIN_DEPTH and SKIRT_MAX_DEPTH).
  */
 export function solidReach(piece: BuildPiece, groundAt: (x: number, z: number) => number): number {
   const r = pieceRadius(piece)
@@ -32,7 +29,7 @@ export function solidReach(piece: BuildPiece, groundAt: (x: number, z: number) =
     const a = (i / 8) * Math.PI * 2
     low = Math.min(low, groundAt(piece.x + Math.cos(a) * r, piece.z + Math.sin(a) * r))
   }
-  const depth = Math.max(3, Math.min(42, Math.max(0, piece.y - (Number.isFinite(low) ? low : piece.y)) + 2.5))
+  const depth = skirtDepth(Math.max(0, piece.y - (Number.isFinite(low) ? low : piece.y)))
   return r + SKIRT_LIP + depth * SKIRT_SPREAD
 }
 
@@ -85,32 +82,38 @@ export function returningBlocked(
 }
 
 /**
- * Where a vehicle arriving in a world goes when its saved pose is inside something built there
- * since: onto the deck above it when it is under one, else the nearest clear ground, looking
- * outward from where it was in widening rings. Null when it is in nothing, or already stands on a
- * deck. Used at the moment of joining a room only (BuildMode.arriveClear).
+ * Where a vehicle arriving in a world goes when its saved pose is in the solid parts of something
+ * built there since, or null when it stays where it is. Used at the moment of joining a room only
+ * (BuildMode.arriveClear).
+ *
+ * `solidAt` is the judge, and it asks the built colliders (builtSolid.ts): a vehicle inside a
+ * hangar or a dome, under a terrace or on a deck is in a place, and is not moved. One in a wall, a
+ * column or a tower's shaft, or under the floor of a foundation, is. Without a judge nothing is
+ * known to be solid and nothing is moved.
+ *
+ * `at` is the vehicle's body centre, `rest` its height above what the wheels stand on. The answer
+ * is a floor: the deck straight above when there is one to come up onto, else the nearest clear
+ * ground, looking outward in widening rings.
  */
 export function clearArrival(
-  at: Driver, pieces: readonly BuildPiece[], size: number, groundAt: (x: number, z: number) => number,
+  at: Driver, rest: number, pieces: readonly BuildPiece[], size: number,
+  groundAt: (x: number, z: number) => number, solidAt?: (x: number, y: number, z: number) => boolean,
 ): { x: number; y: number; z: number } | null {
-  const inside = (v: Driver) => pieces.some(p => blockedByVehicle(p, [v], size, groundAt))
-  // Standing on a deck (a pad, a terrace, a roof) is where a vehicle may be.
-  const decks = pieces.flatMap(p => pieceTops(p)).filter(t => {
+  if (!solidAt || !solidAt(at.x, at.y, at.z)) return null
+  const clear = (x: number, floor: number, z: number) => Number.isFinite(floor) && !solidAt(x, floor + rest, z)
+  // Under a deck: the lowest clear one above it is the floor it comes up onto.
+  const above = pieces.flatMap(p => pieceTops(p)).filter(t => {
     const away = Math.hypot(wrapDelta(t.x, at.x, size), wrapDelta(t.z, at.z, size))
-    return away <= t.r && away >= t.inner
-  })
-  if (decks.some(t => at.y >= t.y - 0.5 && at.y <= t.y + VEHICLE_HEADROOM)) return null
-  if (!inside(at)) return null
-  // Under a deck: the lowest one above it is the floor it comes up onto.
-  const above = decks.filter(t => t.y > at.y).sort((a, b) => a.y - b.y)[0]
-  if (above) return { x: at.x, y: above.y, z: at.z }
-  for (let ring = 1; ring <= 24; ring++) {
-    const reach = ring * 8
+    return away <= t.r - 2 && away >= t.inner + 2 && t.y > at.y - rest
+  }).sort((a, b) => a.y - b.y)
+  for (const t of above) if (clear(at.x, t.y, at.z)) return { x: at.x, y: t.y, z: at.z }
+  for (let ring = 1; ring <= 30; ring++) {
+    const reach = ring * 6
     for (let i = 0; i < 12; i++) {
       const a = (i / 12) * Math.PI * 2
       const x = at.x + Math.cos(a) * reach, z = at.z + Math.sin(a) * reach
       const y = groundAt(x, z)
-      if (Number.isFinite(y) && !inside({ x, y: y + 1, z })) return { x, y, z }
+      if (clear(x, y, z)) return { x, y, z }
     }
   }
   return null

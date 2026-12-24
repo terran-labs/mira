@@ -35,6 +35,7 @@ import { magmaGeyserForce } from './geysers'
 import { monumentForceAt } from './monumentLayout'
 import { Monument } from './MonumentSystem'
 import { SpaceBaseSystem, type BaseArrivalCue } from '../architecture/SpaceBaseSystem'
+import { builtSolidAt } from '../../build/builtSolid'
 import type { SpaceBasePlacement } from '../architecture/spaceBaseLayout'
 import { worldArchitecture } from './architectureLayout'
 import { archDraftIntensityAt, archPierPositions, archSlipstreamForceAt, worldArches } from './archLayout'
@@ -2472,6 +2473,9 @@ export class ProceduralTerrain implements Terrain {
   }
   /** Bases the player built in this world, drawn and collided by the world's base system (#542). */
   setPlayerBases(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue): void { this.spaceBases.setPlayerBases(placements, arrive) }
+  builtSolidAt(x: number, y: number, z: number, rest: number): boolean {
+    return builtSolidAt(this.spaceBases.playerColliders(), x, y, z, rest)
+  }
   /** The piece a player is about to place: see SpaceBaseSystem.setPreview. */
   setBasePreview(placement: SpaceBasePlacement | null): void { this.spaceBases.setPreview(placement) }
   moveBasePreview(x: number, y: number, z: number, yaw: number): void { this.spaceBases.movePreview(x, y, z, yaw) }

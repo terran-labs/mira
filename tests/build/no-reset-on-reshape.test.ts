@@ -90,7 +90,8 @@ describe('a reshape of the same world moves nobody', () => {
   })
 })
 
-const piece = (raw: Record<string, unknown>): BuildPiece => parseSave({ v: 1, pieces: [raw] }).pieces[0]
+/** A saved piece as the game reads it. parseSave brings it into the tile of a world `size` across (the current world's by default). */
+const piece = (raw: Record<string, unknown>, size?: number): BuildPiece => parseSave({ v: 1, pieces: [raw] }, size).pieces[0]
 const flat = () => 30
 
 describe('no solid appears around a vehicle', () => {
@@ -129,9 +130,16 @@ describe('no solid appears around a vehicle', () => {
   })
 
   it('sees a vehicle across the edge of the wrapping world', () => {
+    // A dome 8 m inside the east edge of a world 4096 m across, read as a save of that world,
+    // and a vehicle 4 m inside the west edge: 12 m apart the short way round.
     const size = 4096
-    const edge = piece({ id: 5, k: 'dome', x: 2040, y: 30, z: 0, r: 0, s: 1, g: 1 })
+    const edge = piece({ id: 5, k: 'dome', x: 2040, y: 30, z: 0, r: 0, s: 1, g: 1 }, size)
+    expect(edge.x).toBe(2040)
     expect(blockedByVehicle(edge, [{ x: -2044, y: 30.9, z: 0 }], size, flat)).toBe(true)
+    // The same piece saved from the far side of the seam is the same place.
+    const image = piece({ id: 6, k: 'dome', x: 2040 - size, y: 30, z: 0, r: 0, s: 1, g: 1 }, size)
+    expect(blockedByVehicle(image, [{ x: -2044, y: 30.9, z: 0 }], size, flat)).toBe(true)
+    // Without the wrap they are a world apart: this is what the guard would miss.
     expect(blockedByVehicle(edge, [{ x: -2044, y: 30.9, z: 0 }], 0, flat)).toBe(false)
   })
 })

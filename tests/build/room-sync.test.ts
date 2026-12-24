@@ -245,18 +245,29 @@ describe('joining a room that has been built in', () => {
   const dome = parseSave({ v: 1, pieces: [{ id: 1, k: 'dome', x: 100, y: 30, z: 100, r: 0, s: 1, g: 1 }] }).pieces
   const plaza = parseSave({ v: 1, pieces: [{ id: 2, k: 'plaza', x: 0, y: 40, z: 0, r: 0, s: 1, g: 1 }] }).pieces
 
-  it('brings a vehicle saved inside a piece out to clear ground, and leaves any other alone', () => {
-    const to = clearArrival({ x: 101, y: 30.9, z: 100 }, dome, 0, flat)
+  // What is solid is asked of the built colliders (built-solid.test.ts holds that against real
+  // ones). Here the judge is a stand-in: a wall 4 m thick along x = 100, and the ground under the
+  // plaza's floor.
+  const REST = 0.9
+  const wall = (x: number, _y: number, _z: number) => Math.abs(x - 100) < 2
+  const underPlaza = (x: number, y: number, z: number) => Math.hypot(x, z) < 30 && y < 40
+
+  it('brings a vehicle saved in a wall out to clear ground, and leaves one inside the piece alone', () => {
+    const to = clearArrival({ x: 101, y: 30 + REST, z: 100 }, REST, dome, 0, flat, wall)
     expect(to).not.toBeNull()
-    expect(clearArrival({ x: to!.x, y: to!.y + 0.9, z: to!.z }, dome, 0, flat)).toBeNull()
-    expect(clearArrival({ x: 600, y: 30.9, z: 600 }, dome, 0, flat)).toBeNull()
+    expect(wall(to!.x, to!.y + REST, to!.z)).toBe(false)
+    expect(Math.hypot(to!.x - 101, to!.z - 100)).toBeLessThanOrEqual(6)
+    // Parked inside the dome, clear of its walls: a place to be, whatever the dome's radius.
+    expect(clearArrival({ x: 106, y: 30 + REST, z: 100 }, REST, dome, 0, flat, wall)).toBeNull()
+    // With nothing to say what is solid, nothing is moved.
+    expect(clearArrival({ x: 101, y: 30 + REST, z: 100 }, REST, dome, 0, flat)).toBeNull()
   })
 
-  it('brings a vehicle saved under a deck up onto it, and leaves one standing on a deck alone', () => {
+  it('brings a vehicle saved under a foundation up onto its deck, and leaves one standing on it alone', () => {
     // On the ground at 30 where a plaza now stands with its floor at 40.
     const floor = pieceTops(plaza[0])[0].y
-    expect(clearArrival({ x: 3, y: 30.9, z: 2 }, plaza, 0, flat)).toEqual({ x: 3, y: floor, z: 2 })
-    expect(clearArrival({ x: 3, y: floor + 0.9, z: 2 }, plaza, 0, flat)).toBeNull()
+    expect(clearArrival({ x: 3, y: 30 + REST, z: 2 }, REST, plaza, 0, flat, underPlaza)).toEqual({ x: 3, y: floor, z: 2 })
+    expect(clearArrival({ x: 3, y: floor + REST, z: 2 }, REST, plaza, 0, flat, underPlaza)).toBeNull()
   })
 
   it('keeps the build on show through a reconnect to the same world, and calls only the first welcome a join', () => {

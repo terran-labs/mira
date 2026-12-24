@@ -220,6 +220,8 @@ export interface Terrain {
   /** Build mode (#542): the architectural look, and the bases a player built in this world. */
   baseLook?(): number
   setPlayerBases?(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue): void
+  /** Whether a vehicle with its body centre here, `rest` above its wheels, is in the solid parts of what players built (#542, builtSolid.ts). */
+  builtSolidAt?(x: number, y: number, z: number, rest: number): boolean
   setBasePreview?(placement: SpaceBasePlacement | null): void
   moveBasePreview?(x: number, y: number, z: number, yaw: number): void
   /** Regenerate the ground in place after the player shaped it by hand (sculpt.ts). */

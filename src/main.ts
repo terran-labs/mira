@@ -1176,6 +1176,8 @@ async function main(): Promise<void> {
       }
       return false
     },
+    vehicleRest: () => slot.current.restHeight(),
+    solidAt: (x, y, z) => terrain.builtSolidAt?.(x, y, z, slot.current.restHeight()) ?? false,
     arriveAt: (x, y, z) => {
       const vehicle = slot.current
       vehicle.teleport(new Vector3(x, y + vehicle.restHeight(), z), headingOf(vehicle.body.rotation()))

@@ -89,6 +89,13 @@ export interface BuildHost {
   arriving?(): boolean
   /** Put the player's vehicle at rest on the floor at (x, y, z): only for arriving in a room (arriveClear). */
   arriveAt?(x: number, y: number, z: number): void
+  /** The player's vehicle: how far its body centre rides above what its wheels stand on, m. */
+  vehicleRest?(): number
+  /**
+   * Whether a vehicle with its body centre at (x, y, z) would be in the solid parts of what is
+   * built here: asked of the built colliders (builtSolid.ts), so the inside of a hall is not solid.
+   */
+  solidAt?(x: number, y: number, z: number): boolean
 }
 
 const STORE = 'mira.build.v1:'
@@ -300,6 +307,7 @@ export class BuildMode {
     const mayEdit = live ? room!.mayEdit : solo
     const stamp = () => `${key}|${live ? `${room!.epoch}.${room!.version}` : ''}|${mayEdit}|${solo}`
     if (stamp() === this.settled) return
+    let arrived = false
     if (key !== this.key || live !== this.live) {
       this.key = key
       this.live = live
@@ -325,7 +333,7 @@ export class BuildMode {
       // Once, when a guest's join has brought the whole build: see arriveClear.
       if (!mayEdit && room!.ready(key) && room!.joined === room!.epoch && this.arrivedFor !== room!.epoch) {
         this.arrivedFor = room!.epoch
-        this.arriveClear()
+        arrived = true
       }
     } else if (live && mayEdit) {
       if (!this.storeOk) this.loadOwn()
@@ -355,6 +363,8 @@ export class BuildMode {
     this.settled = stamp()
     if (!this.canEdit) { this.stroke = null; this.spanStart = null }
     this.apply(false)
+    // After the pieces are in the world: where the guest may stand is asked of their colliders.
+    if (arrived) this.arriveClear()
     // Asks only: the ground regenerates when the shaped ground in play is not what it was made with.
     this.host.reshape?.()
   }
@@ -641,18 +651,21 @@ export class BuildMode {
 
   /**
    * Arriving in a room whose host has built where this player's saved pose is. The world they
-   * come into is not the one they left: a dome may stand where they parked. That is an arrival
+   * come into is not the one they left: a wall may stand where they parked. That is an arrival
    * into a different world, as entering another planet is, and not the game moving a player for
    * where they drove (AGENTS.md, "nothing but physics moves a player for where they drove": "Only
    * entering a different world starts at a spawn pad"). So at the moment of joining, and only
-   * then, a vehicle found inside a piece arrives on the deck above it or on the nearest clear
-   * ground. Never on a reconnect, and never for anything built after they arrived: the host's
-   * guard keeps new solids off every vehicle it knows of.
+   * then, a vehicle found in the solid parts of what is built arrives on the deck above it or on
+   * the nearest clear ground. A vehicle inside a hangar or a dome, under a terrace or on a deck is
+   * somewhere a vehicle can be, and stays. Never on a reconnect, and never for anything built
+   * after they arrived: the host's guard keeps new solids off every vehicle it knows of.
    */
   private arriveClear(): void {
     const v = this.host.vehicle?.()
-    if (!v || !this.host.arriveAt) return
-    const to = clearArrival(v, this.save.pieces, this.size, (x, z) => this.host.heightAt(x, z))
+    const solidAt = this.host.solidAt
+    if (!v || !solidAt || !this.host.arriveAt) return
+    const to = clearArrival(v, this.host.vehicleRest?.() ?? 0, this.save.pieces, this.size,
+      (x, z) => this.host.heightAt(x, z), (x, y, z) => solidAt(x, y, z))
     if (to) this.host.arriveAt(to.x, to.y, to.z)
   }
 
