@@ -45,7 +45,7 @@ import { alpineAscentPass, type AlpineAscentRegion } from './alpineAscent'
 import { alpineLandformPass } from './alpineLandform'
 import { alpineGeomorphPass } from './alpineGeo/pass'
 import { alpineGlaciatedPass, glaciatedRange, hornHeightFor, type AlpineLandforms } from './alpineGeo/landformPass'
-import { type Road, roadsPass } from './roads'
+import { type Road, roadsPass, surveyApproachFirst } from './roads'
 import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, alpineRevision, hasMarsOceans, isLandlocked, massifArchetype, type TerrainSettings } from './settings'
 import { massifRelief } from './massif'
 import { graniteBench } from './alpineGranite'
@@ -299,9 +299,10 @@ export interface TerrainLayout {
   routeAnchors: SpawnPad[]
   /**
    * On the surveyed Alpine valley with roads that arrive (#1009): the route anchor whose classic
-   * approach the survey follows (alpineValley.ts, alpineValleyAnchor). That direction gets no
-   * corridor and no planned road; its approach is laid as surveyed. 0 or absent on every other
-   * world.
+   * approach the survey follows (alpineValley.ts, alpineValleyAnchor), where that approach passes
+   * the survey's arrival point (roads.ts, surveyApproachFirst). That direction gets no corridor
+   * and no planned road; its approach is laid as surveyed. 0 or absent on every other world, and
+   * on this seed off the ground the survey is fitted to.
    */
   surveyAnchor?: number
   /** Only the arrival endpoint has a graded pad. */
@@ -483,6 +484,9 @@ export function computeLayout(seed: number, s: TerrainSettings, size: number): T
     spillway: null,
     windX, windZ, fields, seeds,
   }
+  // Named only where that direction's classic approach really is the survey's: the shape pass and
+  // the roads pass both read this, so they agree on every world (roads.ts, surveyApproachFirst).
+  if (L.surveyAnchor && surveyApproachFirst(L, seed, L.surveyAnchor) < 0) L.surveyAnchor = 0
   L.peaks = placePeaks(seed, Math.round(s.landforms), size, s.look, s.mesaHeight, {
     // Clear of the central mountain, its ring road, and the massif-free band round it.
     centre: R * (1 + volcano.gentleStretch) * FOOT_RING + 60,

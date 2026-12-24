@@ -393,20 +393,85 @@ function approachRoads(data: TerrainData, s: HeightSampler, foot: Road, only?: n
  * foot ring out to the arrival point and no further. The classic road ran on past that point to
  * its route anchor; nothing read that tail, and it ended at a wall. The end at the arrival point
  * is a turnout, like any other outer road's arrival. Null where the direction's classic road does
- * not pass the arrival point, and the direction is then planned like the rest.
+ * not pass the arrival point; the layout then names no direction (surveyApproachFirst) and every
+ * direction of the world is planned, with its corridor.
  */
 function surveyApproach(data: TerrainData, s: HeightSampler, foot: Road, anchor: number): Road | null {
-  const road = approachRoads(data, s, foot, anchor)[0]
-  if (!road) return null
-  let first = -1, best = sq(road.width / 2)
-  for (let i = 0; i < road.points.length; i++) {
-    const d = sq(road.points[i].x - ALPINE_VALLEY_START.x) + sq(road.points[i].z - ALPINE_VALLEY_START.z)
-    if (d <= best) { best = d; first = i }
-  }
-  if (first < 0 || road.points.length - first < 8) return null
+  const first = surveyApproachFirst(data.layout, data.seed, anchor)
+  const road = first >= 0 ? approachRoads(data, s, foot, anchor)[0] : undefined
+  // (Not reached: the layout names this direction only where the same line passed these tests.)
+  if (!road || road.points.length - first < 8) return null
   road.points = road.points.slice(first)
   road.arrives = 'viewpoint'
   return road
+}
+
+/**
+ * Whether a direction's classic approach is the one the Alpine valley is surveyed along, as the
+ * point of that road the kept part starts at (the one nearest the arrival point), or -1.
+ *
+ * A classic approach's course is the layout's and the seed's alone: approachRoads takes its x and
+ * z from the direction's ray and its meander and only its heights from the ground. So this lays
+ * the same line by the same arithmetic and puts to it every test the road itself must pass: long
+ * enough to be laid, passing the arrival point within half its width, long enough from there in,
+ * and on a massif clear of the outflow. The layout asks it once (generate.ts, computeLayout) and
+ * names the direction only where it holds, so the shape pass, which withholds that direction's
+ * corridor, and the roads pass, which lays this road and plans no other there, cannot disagree:
+ * on a world where it does not hold the direction has its corridor and is planned like the rest.
+ */
+export function surveyApproachFirst(L: Pick<TerrainData['layout'], 'routeAnchors' | 'volcano' | 'seeds' | 'massif'>, seed: number, anchor: number): number {
+  const p = L.routeAnchors[anchor]
+  if (!p || anchor < 1) return -1
+  const reader = { layout: L, seed } as unknown as TerrainData
+  const pz = p.z - L.volcano.z
+  const padR = Math.sqrt(p.x * p.x + pz * pz)
+  const xs: number[] = [], zs: number[] = []
+  // (approachRoads' own loop, line for line.)
+  for (let a = SPAWN_FLAT_RADIUS - 15; a < padR; a += STEP) {
+    const off = approachMeander(a, L.seeds.approach + 31 * anchor)
+    const x = p.dirX * (padR - a) - p.dirZ * off
+    const localZ = p.dirZ * (padR - a) + p.dirX * off
+    const z = L.volcano.z + localZ
+    const r = Math.sqrt(x * x + localZ * localZ)
+    if (r <= footRadius(reader, x / r, localZ / r)) break
+    xs.push(x); zs.push(z)
+  }
+  const n = xs.length
+  if (n < 8) return -1
+  // (smoothPlan's two passes over an open line, line for line.)
+  const nx = new Float64Array(n), nz = new Float64Array(n)
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < n; i++) {
+      if (i === 0 || i === n - 1) { nx[i] = xs[i]; nz[i] = zs[i]; continue }
+      nx[i] = 0.2 * xs[i - 1] + 0.6 * xs[i] + 0.2 * xs[i + 1]
+      nz[i] = 0.2 * zs[i - 1] + 0.6 * zs[i] + 0.2 * zs[i + 1]
+    }
+    for (let i = 0; i < n; i++) { xs[i] = nx[i]; zs[i] = nz[i] }
+  }
+  let first = -1, best = sq(ROAD_WIDTH / 2)
+  for (let i = 0; i < n; i++) {
+    const d = sq(xs[i] - ALPINE_VALLEY_START.x) + sq(zs[i] - ALPINE_VALLEY_START.z)
+    if (d <= best) { best = d; first = i }
+  }
+  if (first < 0 || n - first < 8) return -1
+  if (L.massif) {
+    // (massifRoads' outflow: an approach that would cross it is not laid.)
+    const v = L.volcano, clearance = Math.max(48, v.radius * 0.34)
+    for (let i = 0; i < n; i++) if (rayDist2D(xs[i] - v.x, zs[i] - v.z, -v.gentleX, -v.gentleZ) < clearance) return -1
+  }
+  return first
+}
+
+/**
+ * The surveyed valley's approach where the layout names its direction, with the turnout at its
+ * outer end recorded: what the planner is handed as that direction's road.
+ */
+function keptSurvey(data: TerrainData, s: HeightSampler, foot: Road): { index: number; road: Road } | undefined {
+  const index = roadArrivalsOn(data) ? data.layout.surveyAnchor ?? 0 : 0
+  const road = index ? surveyApproach(data, s, foot, index) : null
+  if (!road) return undefined
+  ;(data.roadTurnouts ??= []).push({ x: road.points[0].x, y: road.points[0].y, z: road.points[0].z, radius: TURNOUT_RADIUS })
+  return { index, road }
 }
 
 const ROAD_BOX_CHUNK = 16
@@ -1449,11 +1514,8 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
   alignCrossing(main, foot)
   const outsideOutlet = (road: Road) => road.points.every(p => rayDist2D(p.x - v.x, p.z - v.z, sx, sz) >= clearance)
   planLap(data, 'trunk roads')
-  const survey = surveyed ? surveyApproach(data, s, foot, surveyed) : null
-  const kept = survey && outsideOutlet(survey) ? survey : null
-  if (kept) (data.roadTurnouts ??= []).push({ x: kept.points[0].x, y: kept.points[0].y, z: kept.points[0].z, radius: TURNOUT_RADIUS })
   const laid = roadArrivalsOn(data)
-    ? arrivingApproaches(data, s, foot, main, (x, z) => rayDist2D(x - v.x, z - v.z, sx, sz) < clearance, kept ? { index: surveyed, road: kept } : undefined)
+    ? arrivingApproaches(data, s, foot, main, (x, z) => rayDist2D(x - v.x, z - v.z, sx, sz) < clearance, keptSurvey(data, s, foot))
     : undefined
   const approaches = laid ? laid.filter((road): road is Road => !!road) : approachRoads(data, s, foot).filter(outsideOutlet)
   if (!laid) planLap(data, 'classic approaches')
@@ -1587,7 +1649,7 @@ export const roadsPass: TerrainPass = {
     const v = data.layout.volcano
     planLap(data, 'trunk roads')
     const laid = roadArrivalsOn(data)
-      ? arrivingApproaches(data, s, foot, main, (x, z) => !!spill && rayWithin2D(x - v.x, z - v.z, spill.dirX, spill.dirZ, 48))
+      ? arrivingApproaches(data, s, foot, main, (x, z) => !!spill && rayWithin2D(x - v.x, z - v.z, spill.dirX, spill.dirZ, 48), keptSurvey(data, s, foot))
       : undefined
     const approaches = laid ? laid.filter((road): road is Road => !!road) : approachRoads(data, s, foot)
     if (!laid) planLap(data, 'classic approaches')
