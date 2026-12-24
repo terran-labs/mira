@@ -1163,6 +1163,13 @@ export class Room {
     const nextIt = wasIt ? this.nextItHolder(now) : 0
     if (wasIt) this.it = nextIt
     if (wasIt && this.mode === MODE_TAG) this.setIt(nextIt, 'leave')
+    // Whoever started this world has left for good with nothing built in it: there is no work of theirs
+    // to keep safe, so the host starts it afresh. With anything standing, nobody wins it by waiting.
+    const heir = built === id && !this.builderId() && (this.build?.empty ?? true) ? this.byId(this.host) : undefined
+    if (heir && !heir.info.bot) {
+      this.builder = { id: heir.info.id, token: heir.token, aid: heir.aid ?? null, at: now }
+      for (const [peer, p] of this.players) if (p === heir) this.sendBuildAuthors(peer, p)
+    }
     // Nobody builds until whoever started this world is back: news of its own only where a new host's does not carry it.
     if (!(hostLeft && next) && this.players.size > 0 && this.builderId() !== built) this.broadcast({ type: 'game', game: this.gameState(), actor: 0 })
     if (hostLeft && next) this.broadcastGame('host', nextId, undefined, { from: id, reason: this.leaving ?? 'left' })

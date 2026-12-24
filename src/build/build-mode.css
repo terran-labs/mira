@@ -46,6 +46,10 @@ html.mira-building .mira-build-chip { display: none; }
   /* Above the thumb controls, under the top bar. */
   .mira-build-chip { bottom: auto; top: max(58px, calc(env(safe-area-inset-top) + 50px)); }
 }
+/* Upright, the longest tool names run past the middle of the screen: under the planet's name instead. */
+@media (pointer: coarse) and (orientation: portrait) {
+  .mira-build-chip { left: auto; right: var(--edge-right, 24px); transform: none; }
+}
 
 /* The dock. */
 .mira-build-dock {

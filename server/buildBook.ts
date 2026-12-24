@@ -151,6 +151,9 @@ export class BuildBook {
     return null
   }
 
+  /** True while nobody's work stands here. */
+  get empty(): boolean { return BUILD_HALVES.every(half => this.stored(half).d.length === 0) }
+
   meta(): BookMeta {
     return { w: this.w, rev: { ...this.rev }, top: this.top, reserved: this.reserved, authors: this.authors.map(a => ({ ...a })) }
   }

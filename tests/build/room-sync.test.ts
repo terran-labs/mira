@@ -146,6 +146,29 @@ describe('a room carries its host\'s build', () => {
     expect(guest.peer.of('game').at(-1)!.game.builder).toBe(back.welcome.id)
   })
 
+  // Somebody closes the game on their computer and opens the same world on their phone.
+  it('passes to the host once whoever started the world has left for good with nothing standing in it', () => {
+    for (const emptied of [false, true]) {
+      room = new Room('t', { now: () => clock })
+      const token = 'owner-token-0123456789abcdef', owner = join('Owner', true, token), guest = join('Guest', true, 'guest-token-0123456789abcdef')
+      if (emptied) { owner.copy.push('p', KEY, pieces(2)); owner.pump(); owner.copy.push('p', KEY, []) }
+      room.disconnect(owner.peer)
+      guest.pump()
+      // Their place is kept for a dropped connection, and the world with it.
+      expect(guest.copy.mayEdit).toBe(false)
+      clock += REJOIN_GRACE * 1000 + 1000
+      room.tick()
+      guest.pump()
+      expect(guest.copy.mayEdit, `emptied ${emptied}`).toBe(true)
+      guest.copy.push('p', KEY, pieces(3))
+      guest.pump()
+      expect(guest.peer.of('build-no')).toEqual([])
+      expect(join('Late').copy.pieces(KEY)!.length).toBe(3)
+      // Whoever left comes back to a world that is somebody else's now.
+      expect(join('Owner', true, token).copy.mayEdit).toBe(false)
+    }
+  })
+
   it('remembers who started the world through a restart, whoever is back first', () => {
     const tokens = ['owner-token-0123456789abcdef', 'guest-token-0123456789abcdef']
     join('Owner', true, tokens[0])
