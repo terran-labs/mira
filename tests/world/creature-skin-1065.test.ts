@@ -5,6 +5,7 @@
 import * as THREE from 'three/webgpu'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Chain, carryHead, limitTurn, mouthToGround, placeOf } from '../../src/world/creatures/chain'
+import { followGaze } from '../../src/world/creatures/gaze'
 import type { CreatureMember, LegSpec, SpeciesSpec } from '../../src/world/creatures/plan'
 import { newCreaturePose, type CreaturePose } from '../../src/world/creatures/pose'
 import { TREAD_LIMIT, applyCreatureLegs, applyCreaturePose, padTurn, solveLimb, standLeg, type CreatureRig, type LegJoints, type LimbSpec } from '../../src/world/creatures/rig'
@@ -447,6 +448,36 @@ describe('nothing twitches', () => {
     placeOf(legs.upper, one.root, a)
     expect(solveLimb(legs, one.root, spec, { at: V(a.x + .5, a.y), turn: padTurn(V(0, 0, 1), V(0, 0, 1), turn), pole: V(1, 0) })).toBeLessThan(1e-6)
     for (const bone of bones) expect(bone.quaternion.length()).toBeCloseTo(1, 6)
+  })
+})
+
+describe('a gaze', () => {
+  it('goes to somebody eyes first and chest last, and lets them pass behind without flipping round', () => {
+    const parts = ['eyes', 'head', 'neck', 'chest'] as const, limit = .64, dt = 1 / 60
+    let gaze = followGaze(undefined, 0, limit, dt)
+    for (let i = 0; i < 20; i++) gaze = followGaze(gaze, 1.2, limit, dt)
+    expect(gaze.eyes).toBeGreaterThan(gaze.head)
+    expect(gaze.head).toBeGreaterThan(gaze.neck)
+    expect(gaze.neck).toBeGreaterThan(gaze.chest)
+    expect(gaze.chest).toBeGreaterThan(0)
+    // Straight across its back at a walk, with a wobble right behind it.
+    for (let i = 0; i < 240; i++) {
+      const before = { ...gaze }
+      gaze = followGaze(gaze, 1.2 + i / 240 * 2.4 + .1 * Math.sin(i), limit, dt)
+      for (const part of parts) {
+        expect(gaze[part]).toBeGreaterThan(0)
+        expect(Math.abs(gaze[part] - before[part])).toBeLessThan(.05)
+      }
+    }
+    // A slow frame and a fast one arrive together, and no time is no movement.
+    const slow = { ...gaze }, fast = { ...gaze }
+    for (let i = 0; i < 6; i++) followGaze(slow, .1, limit, 1 / 30)
+    for (let i = 0; i < 24; i++) followGaze(fast, .1, limit, 1 / 120)
+    for (const part of parts) expect(slow[part]).toBeCloseTo(fast[part], 9)
+    expect(followGaze({ ...slow }, -1, limit, 0)).toEqual(slow)
+    // Round to its other side: every part comes over in its own time and rests on them there.
+    for (let i = 0; i < 300; i++) gaze = followGaze(gaze, -1.2, limit, dt)
+    for (const part of parts) expect(gaze[part]).toBeCloseTo(-limit, 2)
   })
 })
 
