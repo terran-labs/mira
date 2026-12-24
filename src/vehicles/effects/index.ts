@@ -155,6 +155,8 @@ const BOOT_PRESS=1
  * from a shore; grass springs back and rock, road, ice and glass take nothing. A surface rule,
  * not an opacity: a print either reads or is not laid.
  */
+/** Half the width of the turf strip the ground material leaves along the middle of a worn track, metres. */
+const BOOT_TRACK_TURF=.6
 const BOOT_SOFT:ReadonlySet<string>=new Set(['sand','snow','mud','dust','regolith','track'])
 const bootHeel=new T.Vector3(),bootToe=new T.Vector3(),bootAlong=new T.Vector3()
 const bootJoin={widthA:0}
@@ -1039,6 +1041,8 @@ class VehicleEffects {
     const style=terrain.surfaceAt?treadStyleFor(look,kind,marsRealismActive(look,terrainMarsRealism.value),tyreMarkPressedSnow.value>0):DEFAULT_TREAD
     const laid=wheelMark(style,kind,liquid-y,BOOT_PRESS,wheelLaid)
     if(!BOOT_SOFT.has(kind)&&!laid.wet)return
+    // A worn track is drawn bare in and beside its ruts and as turf along its middle: no prints on the turf.
+    if(kind==='track'&&!laid.wet&&(terrain.roadDistanceAt?.(wp.x,wp.z)??Infinity)<BOOT_TRACK_TURF)return
     const c=markRatio(look,kind,style,markVariant(style))
     markColor.setRGB(markChannel(c[0],laid),markChannel(c[1],laid),markChannel(c[2],laid))
     const alpha=laid.alpha*press,life=laid.life*tyreMarkLife.value
