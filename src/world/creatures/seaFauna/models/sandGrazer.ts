@@ -16,16 +16,43 @@ export type SandGrazerJoints = ReturnType<typeof sandGrazerJoints>
 export type SandGrazerSkin = ReturnType<typeof sandGrazerSkin>
 const sand = color(0xedc995), milk = color(0xffebca), sienna = color(0xa25f3b), umber = color(0x52363a)
 
-// The calf wears the same scalloped saddle at half scale.
-const saddle: Paint = (p,top) => {
+const honey = color(0xc18b57), caramel = color(0x804636)
+const flecks = [
+  [-.47,.065,.085],[-.29,-.006,.064],[-.16,-.082,.052],
+  [.029,-.132,.054],[.121,-.062,.042],[.293,.075,.061],
+]
+
+const fold = (d: number) => .16*(1-smooth(Math.abs(d),0,.049)) - .05*(1-smooth(Math.abs(d+.049),0,.042))
+
+// Distances in the adult's rest frame. The large soft wash carries the saddle
+// on the sparsest rings. The broken edge follows it down both flanks.
+const saddle: Paint = (p,top,side) => {
   const { x,y } = p
-  const edge = .12-.15*Math.cos(6*x)+.012*Math.cos(20*x)
-  const mask = (1-smooth(Math.abs(x),.4,.76))*smooth(y,edge-.1,edge+.12)
-  const coat = mix(mix(sand,milk,smooth(-y,.04,.23)),sienna,mask)
+  const sun = smooth(top,-.44,.93)
+  const skin = mix(mix(sand,milk,smooth(-top,.08,.68)),honey,.36*sun)
+  const edge = y + .028 - 1.12*(x+.074)**2
+  const dapple = Math.sin(39*x+12*y+side)*Math.cos(34*y-9*x)
+  const wash = smooth(edge,-.135,.132)
+  const fleck = smooth(edge+.067*dapple,-.064,.061)
+  const mask = .54*wash+.46*fleck
+  const coat = mix(skin,mix(sienna,caramel,.52*sun),mask)
+  for (const [cx,cy,r] of flecks) {
+    const dx = x-cx, dy = y-cy
+    if (Math.abs(dx) < r && Math.abs(dy) < r)
+      coat.lerp(sienna,.62*(1-smooth(dx*dx+dy*dy,0,r*r)))
+  }
+
+  // A shaded hollow and a roll of pale skin at the neck and behind the paddle.
+  const throat = fold(x-.505-.36*y*y) + .56*fold(x-.421-.55*y*y)
+  const shoulder = fold(x-.092+.42*(y+.142))
+  const shade = throat*(1-smooth(Math.abs(y),.083,.248))
+    + shoulder*(1-smooth(Math.abs(y+.161),.048,.162))
+  coat.multiplyScalar(1-Math.abs(side)*shade)
   const bite = smooth(x,.902,.978)*smooth(-y,.13,.274)
   const cheek = smooth(x,.71,.79)*(1-smooth(x,.86,.95))
   const smile = 1-smooth(Math.abs(top+.45+.16*smooth(x,.74,.905)),.018,.144)
-  return mix(mix(coat,sienna,.74*bite),umber,.71*cheek*smile)
+  const socket = 1-smooth(((x-.742)/.075)**2+((y-.061)/.061)**2,.22,1)
+  return mix(mix(coat,sienna,.74*bite),umber,.71*cheek*smile+.26*socket)
 }
 
 const margin: Paint = (_p,top,side,t) => mix(mix(milk,sand,smooth(top,-.8,.1)),sienna,
@@ -69,9 +96,34 @@ export function sandGrazerSkin(ctx: Coat, j: SandGrazerJoints) {
   const eyes = new Sculpt(ctx,j.head,'Grazer eyes',true,fixed(j.root,j.head))
   const pores = new Sculpt(ctx,j.lip,'Grazer nostrils',false,fixed(j.root,j.lip))
   for (const s of sides) {
-    eyes.oval([.182,.061,s*.277],[.042,.037,.021],umber,0,11)
-    eyes.oval([.187,.063,s*.285],[.034,.031,.017],0x251c27,0,10)
+    // Spend the old outer oval on an open lid. Its widest row disappears
+    // into the cheek, the inner edge curls over the dark eye.
+    eyes.loft([
+      [.182,.061,s*.263,.051,.06],
+      [.182,.061,s*.274,.044,.052],
+      [.182,.061,s*.279,.038,.046],
+      [.182,.061,s*.282,.032,.04],
+      [.182,.061,s*.283,.026,.035],
+      [.182,.061,s*.284,.023,.031],
+    ],(p,_top,_side,t) => mix(sand,umber,.18+.78*smooth(t,.17,.92)+.09*smooth(p.y,.06,.1)),
+    { axis:[1,0,0],steps:1,rings:11 })
+    eyes.oval([.182,.061,s*.268],[.038,.034,.018],0x251c27,0,10)
     pores.oval([.197,-.161,s*.038],[.009,.018,.014],umber,0,7)
   }
-  return { body, eyes:eyes.finish(), pores:pores.finish() }
+  // Follow the cheek as it curves away towards the nose. Carry the normals
+  // through the same shear so the wet edge catches light from above.
+  const eyeSkin = eyes.finish(false, geometry => {
+    const { position,normal } = geometry.attributes
+    for (let i=0;i<position.count;i++) {
+      const x = position.getX(i)-.182, y = position.getY(i)-.061
+      const sign = Math.sign(position.getZ(i))
+      position.setZ(i,position.getZ(i) - sign*(.375*x+.145*y+2.4*x*x+2*y*y))
+      const nz = normal.getZ(i)
+      const nx = normal.getX(i)+sign*nz*(.375+4.8*x)
+      const ny = normal.getY(i)+sign*nz*(.145+4*y)
+      normal.setXYZ(i,nx,ny,nz)
+    }
+    geometry.normalizeNormals()
+  })
+  return { body, eyes:eyeSkin, pores:pores.finish() }
 }
