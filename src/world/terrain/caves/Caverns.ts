@@ -29,7 +29,7 @@ import { wrapDelta } from '../../../../shared/wrap'
 import type { TerrainMaterial } from '../material'
 import type { HeightSampler } from '../sampler'
 import { smoothstep } from '../noise'
-import { type CavernPlacement, isVolcanoChamber, toLocal } from './cavernShape'
+import { type CavernPlacement, isVolcanoChamber } from './cavernShape'
 import { isSubmergedCavern } from './seaCaveLayout'
 import { type CavernVolume, type CavernVolumeStepper, buildCavernVolume, createCavernVolumeStepper } from './cavernVolume'
 import { createCaveFindMaterial } from './caveFinds'
@@ -228,26 +228,6 @@ function insetGeometry(name: string, positions: Float32Array, normals: Float32Ar
   return g
 }
 
-/**
- * Fade the material only after the clipmap split. Using this distance as
- * the split score would turn the entire threshold into outdoor grass.
- * Share cavernData.x with the collar and leave the collision mesh alone.
- */
-function shadeEntrance(geo: THREE.BufferGeometry, c: CavernPlacement): void {
-  const pos = geo.getAttribute('position')
-  const attr = geo.getAttribute('cavernData')
-  const local = { s: 0, t: 0 }
-  for (let i = 0; i < pos.count; i++) {
-    toLocal(c, pos.getX(i) + c.centreX, pos.getZ(i) + c.centreZ, local)
-    // The measured portal is the first fully covered section. The
-    // driveable threshold begins out on the exposed apron at s = 0.
-    const distance = c.through ? Math.min(local.s, c.length - local.s) : local.s
-    if (distance >= 14) continue
-    const ground = 1 - Math.max(0, distance) / 14
-    attr.setX(i, Math.max(attr.getX(i), ground * OUTER_ROCK_ISO))
-  }
-}
-
 export { OUTER_ROCK_ISO }
 
 /**
@@ -379,14 +359,21 @@ function buildSplitRockGeometries(
   const glowF = new Float32Array(total)
   glowF.set(bGlow, 0); glowF.set(eGlow, baseCount)
 
+  // Inner triangles first, then the outer ones: the outer rock is drawn by the ground's material from
+  // its own geometry below, and from this one only in the shadow pass (buildLevelMeshes, #817).
+  const rockIndices = new Uint32Array(inner.length + outer.length)
+  rockIndices.set(inner, 0)
+  rockIndices.set(outer, inner.length)
   const clippedVol: CavernVolume = {
     ...v,
     rock: {
       positions, normals, volcanic: volcanicF, skin: skinF, occlusion: occF,
-      ao: aoF, fill: fillF, mouth: mouthF, glow: glowF, indices: new Uint32Array(inner),
+      ao: aoF, fill: fillF, mouth: mouthF, glow: glowF, indices: rockIndices,
     },
   }
   const rockGeo = rockGeometry(clippedVol, useCavityAO, submerged)
+  rockGeo.setDrawRange(0, inner.length)
+  rockGeo.userData.caveInnerIndices = inner.length
 
   // Compact outer vertices so cavern-outer-rock carries only its own exterior rim geometry.
   const remap = new Int32Array(total).fill(-1)
@@ -567,9 +554,21 @@ export class Caverns implements System {
     } else {
       rockGeo = rockGeometry(volume, useCavityAO, submerged)
     }
-    if (placement.realHole && !submerged && !outletPilot) shadeEntrance(rockGeo, placement)
+    // No ground colour is painted into the entrance (#817): the first 14 m of every real hole's floor
+    // and back wall used to take the meadow's colour here. The mouth's blend is the shader's, by the
+    // distance to the threshold (mouthBlend.ts), and stops at the threshold.
     const rock = new THREE.Mesh(rockGeo, this.caveRock.material)
     rock.userData.caveFloorY = placement.y
+    // The brow shades the mouth (#817). The outer rock is drawn by the ground's material, which casts
+    // no shadow (below), so the sun came in through the ring where the hill's skin was split off. Its
+    // triangles follow the inner ones in this geometry's index: the shadow pass draws them all, with
+    // the cave rock's own shadow pipeline and vertex layout, and every other pass draws the inner
+    // ones. No mesh, material or pipeline is added.
+    const innerIndices = rockGeo.userData.caveInnerIndices as number | undefined
+    if (innerIndices !== undefined) {
+      rock.onBeforeShadow = () => rockGeo.setDrawRange(0, Infinity)
+      rock.onAfterShadow = () => rockGeo.setDrawRange(0, innerIndices)
+    }
     if (outerGeo && meshGround) {
       const child = new THREE.Mesh(outerGeo, meshGround)
       child.name = `cavern-outer-rock-${voxel}m`
@@ -1332,7 +1331,10 @@ export class Caverns implements System {
       }
       const drawD = drawDist + c.clearRadius
       const useNear = distSq <= entry.lodDSq && entry.near !== null
-      const rockInRange = distSq <= drawD * drawD
+      // A real hole's rock mesh carries the hill over its changed cells and the lip (#817): it is drawn
+      // exactly as far as the ground mesh is, or the hill would open at distance. Its outer rock child
+      // follows it, and so does the shadow it casts.
+      const rockInRange = distSq <= drawD * drawD || Boolean(entry.placement.realHole)
       if (entry.near) {
         const level = entry.near
         if (useNear) {

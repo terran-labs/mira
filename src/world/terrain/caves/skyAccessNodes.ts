@@ -15,11 +15,11 @@
  * fog (terminatorNodes.ts caches it per shader build).
  */
 import { DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector2, Vector3, Vector4, ClampToEdgeWrapping, type Material, type NodeBuilder } from 'three/webgpu'
-import { Fn, If, bool, exp, float, max, min, mix, renderGroup, texture, uniform, vec2, wgslFn } from 'three/tsl'
+import { Fn, If, abs, bool, exp, float, max, min, mix, renderGroup, select, texture, uniform, vec2, wgslFn } from 'three/tsl'
 import { useShaderF16 } from '../../../core/shaderF16'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { wrapDelta } from '../../../../shared/wrap'
-import { ACCESS_CELL, CAVE_MIN_EDGE, CAVE_MIN_TINT, ROOF_SKIN, caveFalloff, caveFloor, caveMinimum, exposedForShown, liveGrade, nightGroundMinimum, openGroundTarget, type AccessGrid } from './skyAccessParams'
+import { ACCESS_CELL, CAVE_MIN_EDGE, CAVE_MIN_TINT, ROOF_SKIN, THRESHOLD_EDGE, THRESHOLD_OUTSIDE, caveFalloff, caveFloor, caveMinimum, exposedForShown, liveGrade, nightGroundMinimum, openGroundTarget, type AccessGrid } from './skyAccessParams'
 import type { GridFrame } from './skyAccess'
 import { gridDistanceAt, skyAccess } from './skyAccessParams'
 
@@ -276,10 +276,25 @@ export function setTerrainSkyHeight(material: Material, nativeHeight: (xz: N) =>
  * body once and reuses it in later materials, with the uniform and texture names of the first, which
  * the later ones never declare (WebGPU "struct member not found", WebGL a name clash with a matrix).
  */
-export const caveSkyAccess = (world: N, maxSlots = ACCESS_SLOTS): N => Fn((_: unknown[], builder: NodeBuilder) => {
+export const caveSkyAccess = (world: N, maxSlots = ACCESS_SLOTS): N => skyField(world, maxSlots, false)
+
+/**
+ * Sky access and the signed distance to the nearest cave threshold, from the one texture read (#817):
+ * `x` is caveSkyAccess exactly; `y` is metres, positive under cover (the passage distance), negative
+ * outside, and -THRESHOLD_OUTSIDE away from every cave near the camera. On the hill over a cave it is
+ * minus the passage distance under it: 0 where the brow meets the mouth, far outside on the hilltop.
+ * It eases to fully outside over the grid's last cells and follows the grid's fade in, so nothing
+ * ends at a box or pops. For the two materials that meet at a mouth (the terrain and the cave rock),
+ * through terminatorNodes.ts caveThresholdAt, which shares the lookup with the sky light.
+ */
+export const caveSkyField = (world: N): N => skyField(world, ACCESS_SLOTS, true)
+
+const skyField = (world: N, maxSlots: number, withThreshold: boolean): N => Fn((_: unknown[], builder: NodeBuilder) => {
   const out = float(1).toVar()
+  const threshold = withThreshold ? float(-THRESHOLD_OUTSIDE).toVar() : null
   const slots = Math.max(1, Math.min(ACCESS_SLOTS, maxSlots))
-  const compactWgsl = useShaderF16(builder)
+  // The compact functions return sky access alone: the threshold takes the plain path.
+  const compactWgsl = useShaderF16(builder) && !withThreshold
   If(countU.greaterThan(0.5), () => {
     const sampleNative = terrainSkyHeight.get(builder.material)
     const nativeY = sampleNative ? float(0).toVar() : null
@@ -318,7 +333,15 @@ export const caveSkyAccess = (world: N, maxSlots = ACCESS_SLOTS): N => Fn((_: un
               sampled.assign(true)
             })
           }
-          const insideRoof = nativeY ? belowRoof.and(nativeY.lessThan(roof)) : belowRoof
+          const insideRoofTest = nativeY ? belowRoof.and(nativeY.lessThan(roof)) : belowRoof
+          const insideRoof = threshold ? insideRoofTest.toVar() : insideRoofTest
+          if (threshold) {
+            // Under the roof the passage distance, signed as the grid holds it (open cells are negative);
+            // on the hill over the cave, minus it. Eased out over the grid's last cells and by its fade in.
+            const signed = select(insideRoof, cell.x, abs(cell.x).negate()).clamp(-THRESHOLD_OUTSIDE, THRESHOLD_OUTSIDE)
+            const edge = min(min(fi, fj), min(c.z.sub(1).sub(fi), c.w.sub(1).sub(fj))).mul(1 / THRESHOLD_EDGE).clamp(0, 1)
+            threshold.assign(max(threshold, mix(float(-THRESHOLD_OUTSIDE), signed, edge.mul(b.w))))
+          }
           If(insideRoof, () => {
             const access = skyParamsU.w.add(float(1).sub(skyParamsU.w).mul(exp(max(cell.x, 0).negate().div(skyParamsU.z))))
             // A grid that has just been built fades in over ACCESS_FADE_MS, so a cave never pops dark.
@@ -330,7 +353,7 @@ export const caveSkyAccess = (world: N, maxSlots = ACCESS_SLOTS): N => Fn((_: un
       else If(countU.greaterThan(k + 0.5), evalSlot)
     }
   })
-  return out
+  return threshold ? vec2(out, threshold) : out
 })()
 
 /**

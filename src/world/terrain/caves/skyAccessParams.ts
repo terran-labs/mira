@@ -149,6 +149,37 @@ export const ACCESS_SEALED = 250
 export const MAX_SIDE = 512
 /** A point this far below the hill's surface is under it. Hill skin lies on the surface itself. */
 export const ROOF_SKIN = 0.75
+/**
+ * Metres outside a cave's threshold the grid keeps counting (#817): an open cell holds minus its
+ * distance to the nearest covered passage, no further than this. Every reader of the passage
+ * distance clamps at 0, so sky access is unchanged; the mouth's materials read the sign.
+ */
+export const THRESHOLD_OUTSIDE = 12
+/** Cells from a grid's edge over which the threshold eases to fully outside, so no blend ends at the grid's box. */
+export const THRESHOLD_EDGE = 3
+
+/**
+ * The cave mouth's one surface (#817). The owner, 24 December 2026: "Cave entrance textures are
+ * still not continuous... I want textures blended perfectly smoothly." The terrain's ground and the
+ * cave's rock read one number, the signed distance to the threshold (negative outside, positive
+ * inside), and both turn it into the same two weights with these settings (mouthBlend.ts).
+ */
+export const caveMouthBare = defineParam({
+  id: 'terrain.caveMouthBare', label: 'Cave mouth: metres outside where grass starts giving way to bare earth', group: 'Terrain', scope: 'client',
+  default: 6, min: 1, max: THRESHOLD_OUTSIDE, step: 0.5,
+})
+export const caveMouthStone = defineParam({
+  id: 'terrain.caveMouthStone', label: 'Cave mouth: metres outside where earth starts giving way to cave stone', group: 'Terrain', scope: 'client',
+  default: 3, min: 0.5, max: THRESHOLD_OUTSIDE, step: 0.5,
+})
+export const caveMouthBreakup = defineParam({
+  id: 'terrain.caveMouthBreakup', label: 'Cave mouth: metres the blend wanders by its noise', group: 'Terrain', scope: 'client',
+  default: 1.6, min: 0, max: 4, step: 0.1,
+})
+export const caveMouthStain = defineParam({
+  id: 'terrain.caveMouthStain', label: 'Cave mouth: damp staining under the brow and below joints', group: 'Terrain', scope: 'client',
+  default: 0.3, min: 0, max: 1, step: 0.05,
+})
 
 /** One cavern's plan grid, in its own (s along, t across) frame. */
 export interface AccessGrid {
@@ -208,6 +239,30 @@ export function gridDistanceAt(g: AccessGrid, x: number, y: number, z: number, n
   if (passage <= 0.5) return 0
   const roof = g.baseY + (vault ? sampleGrid(g, vault.crown, fi, fj) / passage : sampleGrid(g, g.roof, fi, fj) - ROOF_SKIN)
   if (Math.max(y, nativeTerrainY ?? y) >= roof) return 0
-  return sampleGrid(g, g.d, fi, fj)
+  // Open cells hold a negative distance (#817, THRESHOLD_OUTSIDE): open sky is 0 here, as the shader clamps it.
+  return Math.max(0, sampleGrid(g, g.d, fi, fj))
+}
+
+/**
+ * Signed distance to a cave's threshold by one grid, as the shader reads it (#817, caveSkyField):
+ * positive under cover (the passage distance), negative outside, -THRESHOLD_OUTSIDE at the grid's
+ * edge and beyond. On the hill over a cave it is minus the passage distance under it, so the brow
+ * reads 0 where it meets the mouth and the hilltop reads far outside. Callers handle world wrap.
+ */
+export function gridThresholdAt(g: AccessGrid, x: number, y: number, z: number, nativeTerrainY?: number): number {
+  if (!Number.isFinite(x + y + z) || (nativeTerrainY !== undefined && !Number.isFinite(nativeTerrainY))) return -THRESHOLD_OUTSIDE
+  const dx = x - g.x, dz = z - g.z
+  const s = dx * g.dirX + dz * g.dirZ
+  const t = -dx * g.dirZ + dz * g.dirX
+  const fi = (s - g.s0) / ACCESS_CELL, fj = (t - g.t0) / ACCESS_CELL
+  if (fi < 0 || fj < 0 || fi > g.ns - 1 || fj > g.nt - 1) return -THRESHOLD_OUTSIDE
+  const vault = nativeTerrainY === undefined ? undefined : g.terrain
+  const passage = vault ? sampleGrid(g, vault.passage, fi, fj) : 1
+  const roof = g.baseY + (vault ? sampleGrid(g, vault.crown, fi, fj) / Math.max(passage, 0.5) : sampleGrid(g, g.roof, fi, fj) - ROOF_SKIN)
+  const under = passage > 0.5 && Math.max(y, nativeTerrainY ?? y) < roof
+  const d = sampleGrid(g, g.d, fi, fj)
+  const signed = Math.min(THRESHOLD_OUTSIDE, Math.max(-THRESHOLD_OUTSIDE, under ? d : -Math.abs(d)))
+  const edge = Math.min(1, Math.max(0, Math.min(fi, fj, g.ns - 1 - fi, g.nt - 1 - fj) / THRESHOLD_EDGE))
+  return -THRESHOLD_OUTSIDE + (signed + THRESHOLD_OUTSIDE) * edge
 }
 
