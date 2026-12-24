@@ -66,7 +66,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'light.caveFalloff': 'How fast caves darken with depth: the metres along the passage from the nearest opening for the sky\'s light to fall to about a third. Larger keeps caves brighter deeper in. Headlights and anything that glows are not dimmed.',
   'light.caveFloor': 'The share of the sky\'s light left at the back of the deepest cave. 0 leaves only headlights and glowing things to see by.',
   'light.headlightDarkGround': 'Headlights see every surface as at least this bright, so dark rock like basalt and black glass returns a visible pool of light ahead. Only the lamps change; the unlit night stays as dark. 0 turns it off.',
-  'light.rideLamp': 'How your own lamps look from the Ride camera, where the brightest patch of ground sits right under your eyes. 1 eases the light in over its first metres, 2 aims the beam further out, 3 turns the lamp down, 0 leaves it as Orbit shows it. Other players and the Orbit camera see no change.',
+  'light.rideLamp': 'How your own lamps look from the Ride camera, where the brightest patch of ground sits right under your eyes. 1 eases the light in over its first metres, 2 aims the beam further out, 3 turns the lamp down, 4 does all three, 0 leaves it as Orbit shows it. Other players and the Orbit camera see no change.',
   'light.rideLampNear': 'With the Ride camera fade: how far from the lamp its light reaches full strength. Larger pushes the lit ground further ahead of you.',
   'light.rideLampThrow': 'With the Ride camera throw: how much further out the beam lands than it does from Orbit.',
   'light.rideLampDim': 'With the Ride camera dim: how strong your own lamps are from the seat, against their usual strength.',

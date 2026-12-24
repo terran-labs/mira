@@ -11,19 +11,22 @@
  * (headlightSpot.ts) and, on levels without them, the local ground pool (pools.ts). What every
  * other player sees, and what Orbit shows, are untouched.
  *
- * Three looks are kept side by side until the owner picks one (light.rideLamp):
+ * Three corrections, each with its own setting, and the looks that use them (light.rideLamp):
  *   1 fade   the light eases in over the first metres from the lamp, so the pool starts ahead;
  *   2 throw  the beam is aimed further out and narrowed, so less of it falls at the feet;
- *   3 dim    the whole lamp is turned down for the driver's view.
+ *   3 dim    the whole lamp is turned down for the driver's view;
+ *   4 all three together, the default. The first frames (23 December 2026, phone and desktop)
+ *     showed that no single one is enough: the pool's core is several times brighter than white,
+ *     so fading or dimming it alone left the lower half of a phone screen blank.
  * Plain numbers and the registry only, so the shader, the pool and the tests share one definition.
  */
 import { defineParam } from '../../../shared/params'
 import type { LampPose } from './lamps'
 
-/** Which look the Ride camera gives the driver's own lamps: 0 as Orbit, 1 fade, 2 throw, 3 dim. */
+/** Which look the Ride camera gives the driver's own lamps: 0 as Orbit, 1 fade, 2 throw, 3 dim, 4 all three. */
 export const rideLamp = defineParam({
-  id: 'light.rideLamp', label: 'Ride camera, own lamps: 0 as Orbit, 1 fade near, 2 throw farther, 3 dim', group: 'Light', scope: 'client',
-  default: 1, min: 0, max: 3, step: 1,
+  id: 'light.rideLamp', label: 'Ride camera, own lamps: 0 as Orbit, 1 fade near, 2 throw farther, 3 dim, 4 all three', group: 'Light', scope: 'client',
+  default: 4, min: 0, max: 4, step: 1,
 })
 /** Look 1: the lamps reach full strength this far from the lamp, metres. */
 export const rideLampNear = defineParam({
@@ -62,12 +65,14 @@ export function rideLampView(ride: boolean, out: RideLampView = view): RideLampV
   out.near0 = RIDE_LAMP_OFF.near0; out.near1 = RIDE_LAMP_OFF.near1; out.landing = 1; out.spread = 1; out.gain = 1
   if (!ride) return out
   const look = Math.round(Number(rideLamp.value))
-  if (look === 1) {
+  if (look === 1 || look === 4) {
     const full = Math.max(0.5, Number(rideLampNear.value))
     out.near0 = full * RIDE_NEAR_START; out.near1 = full
-  } else if (look === 2) {
+  }
+  if (look === 2 || look === 4) {
     out.landing = Math.max(1, Number(rideLampThrow.value)); out.spread = out.landing > 1 ? RIDE_THROW_SPREAD : 1
-  } else if (look === 3) {
+  }
+  if (look === 3 || look === 4) {
     out.gain = Math.min(1, Math.max(0, Number(rideLampDim.value)))
   }
   return out
