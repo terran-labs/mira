@@ -54,6 +54,16 @@ describe('switch placement', () => {
     }
   })
 
+  it('puts a vehicle switched on an ice floe on top of the slab, and leaves one in the water beneath it on the bed (#1019)', () => {
+    // The bug: only the sea counted as a floor there, so a taller vehicle started with its wheels inside the ice.
+    for (const kind of KINDS) for (const top of [2.5, 9]) {
+      const sea = { heightAt: () => -10, liquidHeightAt: () => 2, liquidKindAt: () => 'water' as const, floeTopAt: () => top }
+      const at = (y: number) => swapPlacement({ position: { x: 0, y, z: 0 }, rotation: level, linvel: still, angvel: still }, kind, sea).position.y
+      expect(at(top + 0.6)).toBeCloseTo(top + REST_HEIGHT[kind] + SWAP_CLEARANCE, 9)
+      expect(at(-9.5)).toBeCloseTo(Math.max(-9.5, -10 + REST_HEIGHT[kind] + SWAP_CLEARANCE), 9)
+    }
+  })
+
   it('never produces a non-finite value', () => {
     const p = swapPlacement({ position: { x: NaN, y: Infinity, z: 0 }, rotation: level, linvel: { x: NaN, y: 0, z: 0 }, angvel: { x: 0, y: NaN, z: 0 } }, 'hovercraft', hills)
     for (const n of [...p.position.toArray(), ...p.linvel.toArray(), ...p.angvel.toArray(), p.heading]) expect(Number.isFinite(n)).toBe(true)

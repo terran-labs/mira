@@ -85,7 +85,7 @@ function swapRestHeight(kind: string, config = 0): number {
   return REST_HEIGHT[key] ?? 0.7
 }
 
-export function swapPlacement(pose: SwapPose, kind: string, terrain: Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'liquidKindAt' | 'supportBelow'>, config = 0): SwapPlacement {
+export function swapPlacement(pose: SwapPose, kind: string, terrain: Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'liquidKindAt' | 'supportBelow' | 'floeTopAt'>, config = 0): SwapPlacement {
   const t = pose.position, r = pose.rotation
   // Heading from the nose projected on the ground; from the roof when the nose points
   // straight up or down. The same rule as Vehicle.uprightRescue.
