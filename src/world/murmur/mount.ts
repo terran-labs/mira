@@ -77,7 +77,7 @@ export function mountMurmur(game: Game, hooks: MurmurGameHooks): System & { murm
   let world: TerrainData | null = null
   let seaAt = Number.NaN
   let home: MurmurHome = { seed: 0, x: 0, y: 0, z: 0 }
-  let seas = new Float32Array(0)
+  let seas: Float32Array = new Float32Array(0)
   const people: MurmurPerson[] = []
   const pool: MurmurPerson[] = []
   const vehicles = new Map<number, MurmurVehicle>()
