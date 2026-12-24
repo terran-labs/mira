@@ -13,9 +13,9 @@
  *                 world's highest ground: cap cloud on peaks, calderas and mesas
  *
  * Cloud moves through the map on the wind (the volume's noise drifts; the map does not), as
- * cloud forms on a peak and dissolves beyond it. With `weather.systemSpeed` the lows, fronts and storm
- * cells travel over the land as well (movingWeather.ts). Generated on the CPU when the terrain is built,
- * in a few milliseconds. Nothing is shipped as an image.
+ * cloud forms on a peak and dissolves beyond it. Generated on the CPU when the terrain is built, in a few
+ * milliseconds. Nothing is shipped as an image. With `weather.systemSpeed` the lows, fronts and storm cells
+ * travel over the land as well (movingWeather.ts), and a small pass draws the map as they go (weatherPass.ts).
  */
 import * as THREE from 'three/webgpu'
 import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
@@ -24,11 +24,13 @@ import { strataFor } from '../../fx/post/cloudLook'
 import type { Terrain } from '../Terrain'
 import { seaLevel } from '../seaLevel'
 import { weatherSynoptic } from '../../../shared/previewParams'
-import { sharedWeather, weatherDrying, weatherOrographic, weatherSystemSpeed, weatherWetting, weatherWindTerrain } from './params'
-import { placeSystems, sampleSystems } from './synoptic'
+import { sharedWeather, systemSpeed, weatherDrying, weatherOrographic, weatherWetting, weatherWindTerrain } from './params'
+import { type SynopticSystems, placeSystems, sampleSystems } from './synoptic'
 import { WIND_PARAM_IDS, prevailingWindBaseHeading, weatherTime } from './wind'
 import { type MovingWeather, SOAK_CELLS, type WeatherTrack, movingSteps } from './movingWeather'
 import { SLICE_ROWS, runSteps, workFor } from './steps'
+import type { WeatherFields } from './weatherMix'
+import { type MapTexture, type WeatherPass, createWeatherPass } from './weatherPass'
 import type { WeatherMapData } from './weatherSample'
 
 export { type WeatherMapData, type WeatherSample, sampleWeatherMap } from './weatherSample'
@@ -59,11 +61,17 @@ export interface WeatherGround {
 
 /** What Environment exposes on `clouds.weatherMap`. */
 export interface WeatherMap {
-  /** Active DataTexture (replaced cleanly if resolution upgrades from 128 to 256). */
-  readonly texture: THREE.DataTexture
+  /**
+   * The map as shaders read it. Another object when the resolution goes from 128 to 256 (replaced cleanly), and when
+   * systems start or stop travelling: then it is the pass's target, and has no bytes. Read it afresh each frame.
+   */
+  readonly texture: MapTexture
   /** World tile side (m) the texture covers, centred on the origin. */
   readonly worldSize: number
-  /** The bytes behind the texture, for reading the weather on the CPU. */
+  /**
+   * The bytes behind the texture, for reading the weather on the CPU. Of travelling weather this is the sky as it
+   * was up to KEY_METRES ago: ask weatherState.ts for the weather at a place.
+   */
   readonly map: WeatherMapData
   /** Main-thread time the last build took, milliseconds. */
   readonly buildMs: number
@@ -92,10 +100,14 @@ export interface WeatherMap {
   /** The ground's memory of rain as a texture, laid over the tile as the map is: its red channel. All 0 while systems stand still. */
   readonly soakTexture: THREE.DataTexture
   /**
-   * Once a frame: carry moving weather to room second `now`. Moves `revision` when the bytes change, about
-   * twice a second. `hold` leaves the next layout alone this frame. Nothing at all while systems stand still.
+   * Once a frame: carry moving weather to room second `now`, and take up a speed the world has adopted
+   * (params.ts systemSpeed). `hold` leaves the mist's next layout alone this frame. Nothing while systems stand still.
    */
   move(now: number, hold?: boolean): void
+  /** Before the world is drawn: draw moving weather where move() carried it. Nothing while systems stand still. */
+  draw(renderer: THREE.WebGPURenderer): void
+  /** Behind a cover: build the shader draw() needs, if this world's systems travel or are about to. */
+  discover(renderer: THREE.WebGPURenderer): void
   /** Lay moving weather out again because the fog under it changed: at once, or a slice a frame. */
   refeed(atOnce: boolean): void
   /** Lazily upgrade to 256x256 if target resolution grew (e.g. clouds, cloud shadows, or limb shafts enabled). */
@@ -111,8 +123,8 @@ export interface WeatherMap {
 export interface WeatherFeeder {
   /** The whole map in place, a slice at a time. The mist over the fog's cells that comes of it, or null with no fog to give. */
   map(map: WeatherMapData): Generator<void, Float32Array | null>
-  /** The same for one cell: the four bytes at `o`, standing over world (x, z). */
-  cell(bytes: Uint8Array, o: number, x: number, z: number): void
+  /** The moist air at world (x, z), 0 to 1, for weather that puts it in as it goes (weatherMix.ts LandHere.feed). */
+  feed(x: number, z: number): number
 }
 
 /** A world's weather with all that stands still worked out. What is left to say is how far the systems have been carried. */
@@ -121,6 +133,8 @@ export interface WeatherLayers {
   readonly size: number
   /** Write cells `x0` up to `x1` of row `z`, four bytes each from out[o], with the systems carried (ox, oz) tile shares on. */
   compose(z: number, x0: number, x1: number, ox: number, oz: number, out: Uint8Array, o: number): void
+  /** What weather that travels over this land is made of, worked out once. Null where no systems are. */
+  fields: (() => Generator<void, WeatherFields>) | null
 }
 
 const smooth = (e0: number, e1: number, x: number) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t) }
@@ -435,33 +449,42 @@ export function* weatherLayerSteps(ground: WeatherGround, seed: number, look: nu
     x0[x] = (ix + gn) % gn; x1[x] = (ix + 1 + gn) % gn; wx[x] = fx - ix
   }
   const invHeapedSpan = 1 / (0.6 - 0.2), invCoverSpan = 1 / (0.72 - 0.22)
-  const compose: WeatherLayers['compose'] = (z, from, to, ox, oz, data, o) => {
-    const fz = (z + 0.5) * gscale - 0.5, iz = Math.floor(fz), tz = fz - iz
-    const r0 = ((iz + gn) % gn) * gn, r1 = ((iz + 1 + gn) % gn) * gn
-    for (let x = from, i = z * n + from; x < to; x++, i++, o += 4) {
-      const c0 = x0[x], c1 = x1[x], tx = wx[x]
-      const l0 = lift[r0 + c0] + (lift[r0 + c1] - lift[r0 + c0]) * tx
-      const up = l0 + (lift[r1 + c0] + (lift[r1 + c1] - lift[r1 + c0]) * tx - l0) * tz
+  /** What the land and the noise give the cell in hand: ww its windward side, rs the rain shadow it lies in. */
+  const here = { up: 0, kind: 0, field: 0, cover: 0, ww: 0, rs: 0, regionalKind: 0 }
+  const landAt = (x: number, z: number) => {
+    const fz = (z + 0.5) * gscale - 0.5, iz = Math.floor(fz), tz = fz - iz, i = z * n + x
+    const r0 = ((iz + gn) % gn) * gn, r1 = ((iz + 1 + gn) % gn) * gn, c0 = x0[x], c1 = x1[x], tx = wx[x]
+    const l0 = lift[r0 + c0] + (lift[r0 + c1] - lift[r0 + c0]) * tx
+    const up = l0 + (lift[r1 + c0] + (lift[r1 + c1] - lift[r1 + c0]) * tx - l0) * tz
 
-      const kind = Math.min(1, Math.max(0, usual + (kindArr[i] - 0.5) * 0.7 + up * upScale))
-      // Fronts and clearings; heaped cloud breaks into streets, a sheet stays whole.
-      const field = fieldArr[i]
-      const ht = Math.min(1, Math.max(0, (kind - 0.2) * invHeapedSpan))
-      const heaped = ht * ht * (3 - 2 * ht)
-      const ct = Math.min(1, Math.max(0, (field + (streets[i] - 0.5) * 0.3 * heaped - 0.22) * invCoverSpan))
-      const cover = ct * ct * (3 - 2 * ct)
+    const kind = Math.min(1, Math.max(0, usual + (kindArr[i] - 0.5) * 0.7 + up * upScale))
+    // Fronts and clearings; heaped cloud breaks into streets, a sheet stays whole.
+    const field = fieldArr[i]
+    const ht = Math.min(1, Math.max(0, (kind - 0.2) * invHeapedSpan))
+    const heaped = ht * ht * (3 - 2 * ht)
+    const ct = Math.min(1, Math.max(0, (field + (streets[i] - 0.5) * 0.3 * heaped - 0.22) * invCoverSpan))
+    here.up = up; here.kind = kind; here.field = field; here.cover = ct * ct * (3 - 2 * ct)
+    if (!systems) return
+    here.ww = here.rs = 0
+    if (orographic) {
+      const wwGrid = orographic.windward
+      const rsGrid = orographic.shadow
+      const w0 = wwGrid[r0 + c0] + (wwGrid[r0 + c1] - wwGrid[r0 + c0]) * tx
+      here.ww = Math.min(1, (w0 + (wwGrid[r1 + c0] + (wwGrid[r1 + c1] - wwGrid[r1 + c0]) * tx - w0) * tz) * oro)
+      const s0 = rsGrid[r0 + c0] + (rsGrid[r0 + c1] - rsGrid[r0 + c0]) * tx
+      here.rs = Math.min(1, (s0 + (rsGrid[r1 + c0] + (rsGrid[r1 + c1] - rsGrid[r1 + c0]) * tx - s0) * tz) * oro)
+    }
+    // Spread regional cloud morphology across low sheets, elevated dry cumulus, and storm towers (#438).
+    const regimeShift = altRegime ? (altRegime[i] - 0.5) * 0.48 : 0
+    here.regionalKind = Math.min(1, Math.max(0, kind + regimeShift - here.rs * 0.08))
+  }
+  // Weather that travels is this formula too, in weatherMix.ts mixWeather: change both. A test holds them together.
+  const compose: WeatherLayers['compose'] = (z, from, to, ox, oz, data, o) => {
+    for (let x = from, i = z * n + from; x < to; x++, i++, o += 4) {
+      landAt(x, z)
+      const { up, kind, field, cover, ww, rs, regionalKind } = here
       if (systems) {
         sampleSystems(systems, (x + 0.5) / n, (z + 0.5) / n, weather, ox, oz)
-        let ww = 0
-        let rs = 0
-        if (orographic) {
-          const wwGrid = orographic.windward
-          const rsGrid = orographic.shadow
-          const w0 = wwGrid[r0 + c0] + (wwGrid[r0 + c1] - wwGrid[r0 + c0]) * tx
-          ww = Math.min(1, (w0 + (wwGrid[r1 + c0] + (wwGrid[r1 + c1] - wwGrid[r1 + c0]) * tx - w0) * tz) * oro)
-          const s0 = rsGrid[r0 + c0] + (rsGrid[r0 + c1] - rsGrid[r0 + c0]) * tx
-          rs = Math.min(1, (s0 + (rsGrid[r1 + c0] + (rsGrid[r1 + c1] - rsGrid[r1 + c0]) * tx - s0) * tz) * oro)
-        }
         // Between the systems, the old scatter by the planet's share; in them, their own cloud, broken a
         // little by the same scatter so an arm or a front is cloud and not a painted band.
         const inSystem = weather.cover * (0.7 + 0.3 * field * 2)
@@ -480,9 +503,6 @@ export function* weatherLayerSteps(ground: WeatherGround, seed: number, look: nu
             + ww * 0.50 * (1 - 0.45 * weather.clear),
         )
         data[o] = Math.round(255 * Math.min(1, laid * (up > 0.02 ? Math.max(open, 0.4 * up) : open)))
-        // Spread regional cloud morphology across low sheets, elevated dry cumulus, and storm towers (#438).
-        const regimeShift = altRegime ? (altRegime[i] - 0.5) * 0.48 : 0
-        const regionalKind = Math.min(1, Math.max(0, kind + regimeShift - rs * 0.08))
         const kindOut = Math.min(1, Math.max(regionalKind * (1 - 0.45 * weather.cover), weather.tower * 0.95, regionalKind * 0.5 + weather.tower * 0.5) + ww * 0.24)
         data[o + 1] = Math.round(255 * kindOut)
         const moistOut = Math.min(1, Math.max(0, (moist[i] * 0.45 + weather.tower * 0.45 + up * 0.42 + ww * 0.40) * Math.max(0.12, 1 - rs * 0.72)))
@@ -496,7 +516,27 @@ export function* weatherLayerSteps(ground: WeatherGround, seed: number, look: nu
       data[o + 3] = Math.round(255 * up)
     }
   }
-  return { cells: n, size, compose }
+  let made: WeatherFields | null = null
+  function* fieldSteps(all: SynopticSystems): Generator<void, WeatherFields> {
+    if (made) return made
+    const four = () => new Uint8Array(n * n * 4), byte = (v: number) => Math.round(255 * v)
+    const landA = four(), landB = four(), plume = four()
+    // A plume stays on its peak while the rest goes over it.
+    const stays = { ...all, lows: [], highs: [], fronts: [], cells: [] }
+    for (let z = 0, o = 0; z < n; z++) {
+      for (let x = 0; x < n; x++, o += 4) {
+        landAt(x, z)
+        landA[o] = byte(here.cover * all.background); landA[o + 1] = byte(here.field); landA[o + 2] = byte(here.up); landA[o + 3] = byte(here.ww)
+        landB[o] = byte(here.rs); landB[o + 1] = byte(here.regionalKind); landB[o + 2] = byte(moist[z * n + x])
+        if (!all.plume) continue
+        sampleSystems(stays, (x + 0.5) / n, (z + 0.5) / n, weather)
+        plume[o] = byte(weather.cover); plume[o + 1] = byte(weather.tower)
+      }
+      if (z % SLICE_ROWS === SLICE_ROWS - 1) yield
+    }
+    return made = { cells: n, landA, landB, plume, strength: all.plume?.strength ?? 0, systems: { ...all, plume: null } }
+  }
+  return { cells: n, size, compose, fields: systems && (() => fieldSteps(systems)) }
 }
 
 function mapTexture(data: Uint8Array, cells: number, name: string): THREE.DataTexture {
@@ -537,10 +577,12 @@ export function createWeatherMap(
   let buildMs = 0, version = 0, layout = 0, revision = 0, disposed = false, fed = false
   let mist: Float32Array | null = null
   let moving: MovingWeather | null = null, clock = weatherTime(), mistRevision = 0, seenSoak = -1
-  /** This frame carried moving weather on: that is its share, and no build is worked at. */
+  /** The speed this map was last asked to go at, and the pass, there for as long as that is over 0 and drawing once `moving` is. */
+  let speed = systemSpeed(), pass: WeatherPass | null = speed > 0 ? createWeatherPass(cells) : null
+  /** This frame did something for moving weather: that is its share, and no build is worked at. */
   let carried = false
   const soakBytes = new Uint8Array(SOAK_CELLS * SOAK_CELLS * 4), soakTexture = mapTexture(soakBytes, SOAK_CELLS, 'Rain the ground remembers')
-  /** step() put a texture of another size in place, and ensureResolution has not told anyone yet. */
+  /** Another texture is in place than the one the shaders hold, and ensureResolution has not told anyone yet. */
   let swapped = false
   /** `fresh` is what the ground, the seed and the settings give, null of moving weather; `drawn` has the fog's share in it too. */
   interface Built { cells: number; size: number; fresh: Uint8Array | null; drawn: Uint8Array | null; mist: Float32Array | null; moving: MovingWeather | null }
@@ -553,12 +595,12 @@ export function createWeatherMap(
       weatherWindTerrain.value > 0 ? prevailingWindBaseHeading() : undefined)
   }
   /** Where the systems go, or null when they stand still or there are none. */
-  const track = (): WeatherTrack | null => weatherSystemSpeed.value > 0 && weatherSynoptic.value > 0
-    ? { speed: weatherSystemSpeed.value, heading: prevailingWindBaseHeading(), wetting: weatherWetting.value, drying: weatherDrying.value } : null
+  const track = (): WeatherTrack | null => speed > 0 && weatherSynoptic.value > 0
+    ? { speed, heading: prevailingWindBaseHeading(), wetting: weatherWetting.value, drying: weatherDrying.value } : null
   /** `whole` is a build done at once: the bridge gives weather that stands still its share of the fog afterwards, as it always did. */
   function* work(targetCells: number, whole: boolean, known?: WeatherLayers): Generator<void, Built> {
-    const layers = known ?? (yield* begin(targetCells)), way = track(), { size } = layers
-    if (way) return { cells: layers.cells, size, fresh: null, drawn: null, mist: null, moving: yield* movingSteps(layers, way, api?.feeder ?? null, () => clock) }
+    const layers = known ?? (yield* begin(targetCells)), { size, fields } = layers, way = track()
+    if (way && fields) return { cells: layers.cells, size, fresh: null, drawn: null, mist: null, moving: yield* movingSteps(layers, yield* fields(), way, api?.feeder ?? null, () => clock) }
     const fresh = (yield* composeSteps(layers)).data
     if (whole || !api?.feeder) return { cells: layers.cells, size, fresh, drawn: fresh, mist: null, moving: null }
     const drawn = fresh.slice()
@@ -587,9 +629,13 @@ export function createWeatherMap(
     const moved = moving !== null
     moving = next.moving; mist = next.mist; fed = moving !== null || mist !== null
     built = (next.fresh ?? new Uint8Array(0)) as Uint8Array<ArrayBuffer>
-    if (moving) moving.show(data)
-    else if (next.drawn) data.set(next.drawn)
-    if (moving || moved) { seenSoak = -1; showSoak() }
+    if (moving) {
+      moving.copy(data)
+      pass ??= createWeatherPass(cells)
+      pass.load(moving)
+    } else if (next.drawn) data.set(next.drawn)
+    if (moving || moved) { seenSoak = -1; showSoak(); swapped = true }
+    if (!moving && speed === 0) { pass?.dispose(); pass = null }
     map = { data, cells, size: next.size }
     version++; revision++
     if (!resize) layout++
@@ -626,21 +672,28 @@ export function createWeatherMap(
     if (stepped && version > 0) job = { steps: work(targetCells, false), cells: targetCells, ms: 0, resize: resize && (!job || job.resize) }
     else build(targetCells, resize)
   }
-  /** Lay moving weather out again over the same land: at another moment, or with other fog or ground (`same` weather). */
-  const again = (same: boolean) => {
+  /** The same moving weather over the same land, laid out again: with other fog, other ground, or mist of another time. */
+  const again = () => {
     if (!moving || disposed) return
     // A build already waiting has yet to look at the clock and the fog, or starts over to.
     if (job) change(job.cells, job.resize, true)
-    else job = { steps: work(cells, false, moving.layers), cells, ms: 0, resize: same }
+    else job = { steps: work(cells, false, moving.layers), cells, ms: 0, resize: true }
   }
   const move = (now: number, hold = false) => {
     carried = false
     if (disposed || !Number.isFinite(now)) return
     clock = now
+    if (systemSpeed() !== speed) {
+      speed = systemSpeed()
+      // Here before there is weather for it, so that its shader is built while the veil is still up.
+      if (speed > 0) pass ??= createWeatherPass(cells)
+      change(resolveCells(), false, true)
+    }
     if (!moving) return
     const went = moving.advance(now, hold || job ? 0 : MOVE_BUDGET_MS, data)
-    if (went === 'lost') { if (!job) again(false) }
-    else if (went === 'shown') { carried = true; revision++; texture.needsUpdate = true }
+    if (went === 'jumped') layout++
+    if (moving.lost && !job) again()
+    if (went === 'copied') { carried = true; revision++ }
     else carried = showSoak()
   }
   const ensureResolution = (): boolean => {
@@ -657,9 +710,9 @@ export function createWeatherMap(
   // The settings lay the same world's weather out again, in place.
   const unsubscribeSetting = params.onChange(id => {
     if (id === weatherSynoptic.def.id || id === weatherOrographic.def.id) change()
-    else if (id === weatherWindTerrain.def.id || id === weatherSystemSpeed.def.id) change(resolveCells(), false, true)
-    else if (id === WIND_PARAM_IDS.direction && (weatherWindTerrain.value > 0 || weatherSystemSpeed.value > 0)) change(resolveCells(), false, true)
-    else if (id === weatherWetting.def.id || id === weatherDrying.def.id) again(true)
+    else if (id === weatherWindTerrain.def.id) change(resolveCells(), false, true)
+    else if (id === WIND_PARAM_IDS.direction && (weatherWindTerrain.value > 0 || speed > 0)) change(resolveCells(), false, true)
+    else if (id === weatherWetting.def.id || id === weatherDrying.def.id) again()
   })
   const unsubscribe = () => { unsubscribeTerrain(); unsubscribeSetting() }
   const made: WeatherMap = {
@@ -670,12 +723,15 @@ export function createWeatherMap(
     get mistRevision() { return mistRevision },
     soakTexture,
     move,
+    // The settings veil goes by here and not by discover(): while weather is still being laid out, the shader is built.
+    draw(renderer) { if (moving) pass?.draw(renderer); else pass?.discover(renderer) },
+    discover(renderer) { pass?.discover(renderer) },
     refeed(atOnce) {
       if (!moving || disposed) return
-      if (!atOnce || job) { again(true); return }
+      if (!atOnce || job) { again(); return }
       place(runSteps(work(cells, true, moving.layers)), true)
     },
-    get texture() { return texture },
+    get texture() { return moving && pass ? pass.texture : texture },
     get worldSize() { return map.size },
     get map() { return map },
     get buildMs() { return buildMs },
@@ -687,7 +743,7 @@ export function createWeatherMap(
     ensureResolution,
     refresh() { if (disposed) return; revision++; texture.needsUpdate = true },
     get revision() { return revision },
-    dispose() { if (disposed) return; disposed = true; job = null; moving = null; unsubscribe(); deferTextureDispose(texture); deferTextureDispose(soakTexture) },
+    dispose() { if (disposed) return; disposed = true; job = null; moving = null; unsubscribe(); pass?.dispose(); pass = null; deferTextureDispose(texture); deferTextureDispose(soakTexture) },
   }
   api = made
   return made
