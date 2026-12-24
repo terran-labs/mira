@@ -27,18 +27,19 @@ import { CORE_BASE, CORE_SPAN, TIP_FROM } from './glacialSpecies'
  * one dark body, lit by the sky like the ice beside it, and differ only in where its small lights
  * sit: 1 the tips, 2 veins that climb and fork toward the crown, 3 a core hidden in the buds and
  * showing through cracks in a trunk's bark.
- * One uniform switches it, so changing it builds no shader.
+ * One uniform switches it, so changing it builds no shader and shows on the next frame. The label's
+ * numbered words make it four named buttons, at the top of Settings, Graphics (inspector/model.ts).
+ * On at 3 while the owner compares the takes in play; the others go once one is chosen.
  */
 export const glacialLight = defineParam<number>({
-  id: 'flora.glacialLight', label: 'Glacial plant light (0 as shipped, 1 tips, 2 veins, 3 core)', group: 'Graphics', scope: 'client',
-  default: 0, min: 0, max: 3, step: 1,
+  id: 'flora.glacialLight', label: 'Glacial plant light: 0 before, 1 tips, 2 veins, 3 hearts', group: 'Graphics', scope: 'client',
+  default: 3, min: 0, max: 3, step: 1,
 })
 /** How bright the small lights are. The body takes none of it. */
 export const glacialLightGain = defineParam<number>({
   id: 'flora.glacialLightGain', label: 'Glacial plant light brightness', group: 'Graphics', scope: 'client',
   default: 1, min: 0, max: 3, step: 0.05,
 })
-/** How far the body's colour is drawn to the ice's own pale frost at night, while the small lights are on. */
 /**
  * How far a plant takes the colour of the ground it stands in while the small lights are on. The
  * owner, 24 December 2026: "I don't love it when the bark of glowing trees fails to match the
@@ -49,9 +50,13 @@ export const glacialGroundBlend = defineParam<number>({
   id: 'flora.glacialGroundBlend', label: 'Glacial bark takes the colour of its ground', group: 'Graphics', scope: 'client',
   default: 0.85, min: 0, max: 1, step: 0.05,
 })
+/** How far the body's colour is drawn to the ice's own pale frost at night, while the small lights are on. */
 export const glacialBodyTone = defineParam<number>({
   id: 'flora.glacialBodyTone', label: 'Glacial plant body drawn to the ice tone at night', group: 'Graphics', scope: 'client',
-  default: 0.8, min: 0, max: 1, step: 0.05,
+  // Measured on the M5, 24 December 2026, seed 698755, High: at 1 the unlit body is 0.86 of the
+  // ground beside it at a stand and 0.81 in a grove at night; at 0.8 it was 0.77 and 0.72, and
+  // the crowns read as black against the snow.
+  default: 1, min: 0, max: 1, step: 0.05,
 })
 
 /*
@@ -60,7 +65,8 @@ export const glacialBodyTone = defineParam<number>({
  *   2. delete the two entries of `TAKES` he did not choose;
  *   3. delete the `lights` uniform, the `only` argument and the two `mix` lines at the end of
  *      createGlacialFloraMaterial, leaving `colorNode = small.color` and `emissiveNode = small.emissive`;
- *   4. delete `flora.glacialLight` above and its line in applyGlacialLight.
+ *   4. delete `flora.glacialLight` above, its line in applyGlacialLight, its place at the top of
+ *      Settings, Graphics (inspector/model.ts) and `carry` in GlacialFlora.ts, which is then always on;
  *   5. delete whichever of `veinLines`, `sepalVeins` and `cracks` the chosen take does not call.
  * Nothing in `surface`, `smallLook` or the chosen take reads anything the deleted parts make.
  * `createGlacialFloraMaterial(atlas, take)` already builds exactly that shader for one take, and
@@ -319,7 +325,7 @@ export function createGlacialFloraMaterial(atlas: T.Texture, only?: Take) {
   /** x: 1 while the small lights are on. y, z, w: the share of tips, veins and core. */
   const lights = uniform(new T.Vector4(0, 0, 0, 0))
   /** x: the small lights' brightness. y: how far the body is drawn to the ice's tone at night. z: how far it takes its ground's colour. */
-  const tune = uniform(new T.Vector3(1, 0.8, 0.85))
+  const tune = uniform(new T.Vector3(1, 1, 0.85))
   const material = new T.MeshStandardNodeMaterial({ side: T.DoubleSide })
   const s = surface(atlas)
   material.normalNode = s.normal.mul(s.facing.sign())
