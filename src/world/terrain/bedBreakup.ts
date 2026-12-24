@@ -275,10 +275,10 @@ export const packBedsFn = Fn(([level, pos, seed]: [any, any, any]) => {
  */
 export const bedStateFn = Fn(([coord, pos, seed, seam, grain]: [any, any, any, any, any]) => {
   const id = floor(coord).toVar(), line = floor(coord.add(0.5)).toVar()
-  const pack = floor(id.add(0.5).div(B.thin + 1)).toVar()
+  const pack: any = floor(id.add(0.5).div(B.thin + 1)).toVar()
   const m = massiveShareOf(pack, pos, seed).toVar()
-  const massive = select(id.sub(pack.mul(B.thin + 1)).lessThan(0.5), float(1), float(0)).toVar()
-  const open = smoothstep(B.openLo, B.openHi, sin(pos.x.mul(B.openKx).add(line.mul(2.4)))
+  const massive: any = select(id.sub(pack.mul(B.thin + 1)).lessThan(0.5), float(1), float(0)).toVar()
+  const open: any = smoothstep(B.openLo, B.openHi, sin(pos.x.mul(B.openKx).add(line.mul(2.4)))
     .add(sin(pos.z.mul(B.openKz).add(line.mul(4.1)))).add(grain.mul(B.openGrain))).mul(seam)
   const thin: any = float(1).sub(m).mul(B.pack / B.thin).toVar()
   return vec4(pack, massive, thin.add(m.mul(B.pack).sub(thin).mul(massive)), open)
