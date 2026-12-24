@@ -22,6 +22,12 @@
  * a physics step and the camera is a drawn frame behind it, so this is where a shot can be taken for
  * somebody else's; its record counts the shots fired and those known to be from the seat.
  *
+ * Issue 1075 adds the crossings (--scenes cross,crosswalk,crossangle): a linked pair is already standing
+ * when the first frame is taken (cues before 0 run in the lead), and the Buggy drives through it at speed,
+ * at walking pace and at a glancing angle. The way out faces on ahead, 18 m to the right. The trace then
+ * also has the camera's place and the way it looks on every frame. --params '{"portal.crossingLook":1}'
+ * chooses the camera's way through; a phone needs --phoneLevel 4 to draw a portal's far side.
+ *
  * Writes <tag>-<scene>-<cam>-<time>-<size>.mp4, or numbered .png stills at the seconds listed in
  * SCENES, and a .json trace: per frame the vehicle's speed, vertical speed, throttle, wheels on
  * the ground and hub heights in the body's frame (metres: their change is the suspension's travel), and the
@@ -31,6 +37,7 @@
 import { chromium } from 'playwright-core'
 import { WebSocketServer } from 'ws'
 import { spawn } from 'node:child_process'
+import { createHash, randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
@@ -76,6 +83,13 @@ const SCENES = {
     { at: 0.6, hold: true }, { at: 3.0, hold: false }, { at: 4.6, hold: true }, { at: 6.5, hold: false }] },
   portal: { gear: 'portal', speed: 10, lead: 8, back: 77, aside: -0.4, stills: [1.05, 1.3, 2.0, 2.4, 3.2, 4.5, 6.0], cues: [
     { at: 0.8, portal: { slot: 0, ahead: 48 } }, { at: 1.8, portal: { slot: 1, ahead: 48, side: 14 } }] },
+  // A pair already open (issue 1075). `face` turns an opening from facing the driver, radians: half a turn faces on ahead.
+  cross: { gear: 'portal', speed: 10, lead: 8, back: 77, aside: -0.4, stills: [0.5, 1.5, 2.3, 2.7, 2.9, 3.0, 3.1, 3.3, 4.0, 5.5], cues: [
+    { at: -3, portal: { slot: 0, ahead: 60 } }, { at: -1.8, portal: { slot: 1, ahead: 48, side: 18, face: Math.PI } }] },
+  crosswalk: { gear: 'portal', speed: 1.5, lead: 8, back: 12, aside: 0, stills: [0.5, 2.5, 3.2, 3.5, 3.8, 4.5, 6.0], cues: [
+    { at: -3, portal: { slot: 0, ahead: 9.8 } }, { at: -1.8, portal: { slot: 1, ahead: 8, side: 18, face: Math.PI } }] },
+  crossangle: { gear: 'portal', speed: 10, lead: 8, back: 77, aside: -0.4, stills: [0.5, 1.5, 2.3, 2.7, 2.9, 3.0, 3.1, 3.3, 4.0, 5.5], cues: [
+    { at: -3, portal: { slot: 0, ahead: 60, face: 0.9 } }, { at: -1.8, portal: { slot: 1, ahead: 48, side: 18, face: Math.PI - 0.6 } }] },
   // At this speed the meadow runs out under a ramp, so Wings has the nearest open run found.
   wings: { at: { x: -491, z: -371.5, heading: 0 }, gear: 'beam', speed: 28, lead: 6, back: 116.5, aside: 0, stills: [1.3, 2.0, 3.5, 5.0, 6.7], cues: [{ at: 1, wings: true }, { at: 6.4, wings: false }] },
   cockpit: { gear: 'beam', throttle: 0.35, lead: 4, stills: [0.7, 0.8, 0.817, 0.834, 0.85, 0.867, 0.884, 0.95], cues: [{ at: 0.8, shot: { ahead: 60 } }] },
@@ -98,7 +112,11 @@ const port = Number(opt('port', 5825))
 await mkdir(out, { recursive: true })
 setTimeout(() => { console.log('gear-fx-clips: deadline reached'); process.exit(2) }, Number(opt('minutes', 40)) * 60000).unref()
 
-const server = spawn(process.execPath, [join(here, 'serve-stable.mjs'), '--dir', dir, '--port', String(port)], { stdio: ['ignore', 'pipe', 'inherit'] })
+// The portal gun is not open to every player yet. This run's own room and its portal pages share a key
+// made here, held in memory and never written or shown; it opens nothing anywhere else.
+const runKey = randomBytes(32).toString('base64url')
+const server = spawn(process.execPath, [join(here, 'serve-stable.mjs'), '--dir', dir, '--port', String(port)],
+  { stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, CREATOR_KEY_SHA256: createHash('sha256').update(runKey).digest('hex') } })
 console.log(`server pid ${server.pid} on ${port}: ${dir}`)
 process.once('exit', () => server.kill())
 await new Promise((ok, fail) => {
@@ -183,8 +201,9 @@ async function film({ scene, cam, orbit, start, fps, seconds, epoch, hour, sink,
     if (c.zorb !== undefined) g.input.toggleZorb()
     if (c.portal) {
       const w = where(c.portal)
-      // Both faces turned back to the driver, 0.35 m clear of the ground's own lift.
-      const pose = { p: [w.x, w.y + window.__portalLift, w.z], n: [-w.f.x, 0, -w.f.z], up: [0, 1, 0] }
+      // Faces turned back to the driver unless the cue turns one, 0.35 m clear of the ground's own lift.
+      const a = c.portal.face ?? 0, ca = Math.cos(a), sa = Math.sin(a)
+      const pose = { p: [w.x, w.y + window.__portalLift, w.z], n: [-w.f.x * ca + w.f.z * sa, 0, -w.f.x * sa - w.f.z * ca], up: [0, 1, 0] }
       if (!net.portals.placeLocalPose(c.portal.slot, pose)) throw new Error('a portal was refused')
     }
   }
@@ -201,6 +220,8 @@ async function film({ scene, cam, orbit, start, fps, seconds, epoch, hour, sink,
     s.camera.yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * 0.05; s.camera.pitch = orbit.pitch
   }
   for (let i = 0; i < scene.lead * fps; i++) {
+    // A cue before 0 is part of the scene as it stands on the first frame.
+    while (cues.length && cues[0].at < 0 && (scene.lead + cues[0].at) * fps <= i) run(cues.shift())
     hold(); drive(); s.capture.step(dt); if (i % 6 === 0) await waitBuilt() }
   const socket = new WebSocket(sink); socket.binaryType = 'arraybuffer'
   await new Promise((ok, fail) => { socket.onopen = ok; socket.onerror = () => fail(new Error('no sink')) })
@@ -220,6 +241,11 @@ async function film({ scene, cam, orbit, start, fps, seconds, epoch, hour, sink,
       const v = s.player.body.linvel(), row = { i, speed: +Math.hypot(v.x, v.y, v.z).toFixed(3), vy: +v.y.toFixed(3), throttle: +ext.z.toFixed(3),
         grounded: s.player.wheelsGrounded, wheels: s.player.getWaterWheels().map((w) => +w.y.toFixed(4)) }
       if (i === 0) { const p = s.player.body.translation(); row.at = [p.x, p.y, p.z].map((n) => +n.toFixed(2)) }
+      if (scene.gear === 'portal') {
+        // Where the camera is and the way it looks, for reading a crossing frame by frame.
+        const e = g.camera.matrixWorld.elements, p = s.player.body.translation()
+        row.cam = [e[12], e[13], e[14]].map((n) => +n.toFixed(3)); row.look = [-e[8], -e[9], -e[10]].map((n) => +n.toFixed(4)); row.pos = [p.x, p.y, p.z].map((n) => +n.toFixed(3))
+      }
       if (shoot) {
         const f = await s.capture.frame('rgb'), px = f.pixels, w = f.width, h = f.height
         let all = 0, low = 0, glass = 0, green = 0, n = 0, m = 0, k = 0
@@ -287,6 +313,7 @@ try {
       const w = size.width * size.ratio, h = size.height * size.ratio
       // A fresh page each time: Thunder's fireworks would otherwise burst in the next clip's sky.
       const page = await context.newPage(), errors = []
+      if (scene.gear === 'portal') await page.addInitScript((key) => { try { localStorage.setItem('mira.creatorKey', key) } catch { /* no storage: the take fails on its first portal */ } }, runKey)
       page.on('pageerror', (e) => errors.push(e.message))
       page.on('console', (m) => { if (m.type() === 'error' || /validation|device lost/i.test(m.text())) errors.push(m.text().slice(0, 300)) })
       const room = `gear-${Date.now().toString(36)}-${sizeName}`

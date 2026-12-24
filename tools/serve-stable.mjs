@@ -80,7 +80,8 @@ export async function serveStable({ dir, port, channel: namedChannel }) {
       // A caller that names a channel gets it whatever the host (tools/hitch-bench.mjs).
       const channel = namedChannel ?? channelOf((req.headers.host ?? '').replace(/:\d+$/, ''));
       let room = rooms.get(name);
-      if (!room) { room = new Room(name, { channel }); rooms.set(name, room); }
+      // The same variable server/dev.ts reads: unset, no one in these rooms has what is not open to every player yet.
+      if (!room) { room = new Room(name, { channel, creatorKeySha256: process.env.CREATOR_KEY_SHA256 }); rooms.set(name, room); }
       const peer = { send: data => { if (ws.readyState === WebSocket.OPEN) ws.send(data); }, close: (code, reason) => ws.close(code, reason) };
       room.connect(peer, channel);
       ws.on('message', (data, binary) => {
