@@ -50,6 +50,8 @@ export const FISSURES = {
   cleftBowl: 9,
   /** Floor climb into the hill, rise over run: well under the Buggy's tested 0.249. */
   cleftGrade: 0.08,
+  /** The steeper floor tried where the hill rises too fast for the gentle one: still under the Buggy's climb. */
+  cleftSteepGrade: 0.15,
   /** Wall gradient (about 60 degrees). */
   cleftWall: 1.7,
   /** Length from the mouth (m). */
@@ -241,8 +243,9 @@ export function carveGraniteFissures(grid: FissureGrid, options: FissureOptions)
       const ux = -tz / tl * side, uz = tx / tl * side, hs = p[4 * m + 3]
       tries.push({ ox: p[4 * m] + ux * hs, oz: p[4 * m + 1] + uz * hs, ux, uz, floor: p[4 * m + 2] })
     }
-    for (const { ox: cx, oz: cz, ux, uz, floor } of tries) {
-      const floorAt = (a: number) => floor + Math.max(0, a) * F.cleftGrade
+    // Each heading at the gentle grade, then the steeper one where the hill rises fast.
+    for (const { ox: cx, oz: cz, ux, uz, floor, grade } of tries.flatMap(t => [{ ...t, grade: F.cleftGrade }, { ...t, grade: F.cleftSteepGrade }])) {
+      const floorAt = (a: number) => floor + Math.max(0, a) * grade
       const cutAt = (a: number) => ground(cx + ux * a, cz + uz * a) - floorAt(a)
       // Length: as far as the seed asks, ending where the cut reaches cleftMaxCut.
       let length = F.cleftMinLength + unit(hash2(si, 2, cs)) * (F.cleftMaxLength - F.cleftMinLength)
