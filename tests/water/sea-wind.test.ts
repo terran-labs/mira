@@ -263,15 +263,16 @@ describe('sea following the prevailing wind', () => {
     params.set('water.surfBreaks', 0)
     configureLiquidWaves(2048)
     seaWaves.configure(2048, 7)
-    for (const kind of ['sea', 'inland'] as const) for (const depth of [0.2, 2, 40]) {
-      const body: LiquidBody = { kind, liquid: 'water', frozen: false }
-      let highest = 0, crest = 0
-      for (t = 100; t < 130; t += 0.7) for (let x = -300; x < 300; x += 7) {
-        highest = Math.max(highest, liquidWaveOffset(body, x, x * 0.37, depth))
-        crest = liquidWaveCrest(body, depth)
-        expect(liquidWaveOffset(body, x, x * 0.37, depth)).toBeLessThanOrEqual(crest + 1e-9)
+    for (const kind of ['sea', 'inland'] as const) for (const liquid of ['water', 'lava'] as const) {
+      const body: LiquidBody = { kind, liquid, frozen: false }, crest = liquidWaveCrest(body)
+      const highest = (storm: number, depth: number) => {
+        params.set(storminess.def.id, storm); params.set(windSpeed.def.id, params.get(windSpeed.def.id)!.def.max!)
+        let top = 0
+        for (t = 100; t < 130; t += 0.7) for (let x = -300; x < 300; x += 7) top = Math.max(top, liquidWaveOffset(body, x, x * 0.37, depth))
+        return top
       }
-      expect(highest, `${kind}, ${depth} m deep`).toBeGreaterThan(crest * 0.6)
+      for (const [storm, depth] of [[0, 40], [1, 0.2], [1, 2], [1, 40]]) expect(highest(storm, depth), `${kind}, ${liquid}, storm ${storm}, ${depth} m deep`).toBeLessThanOrEqual(crest + 1e-9)
+      expect(highest(1, 40), `${kind}, ${liquid}`).toBeGreaterThan(crest * 0.6)
     }
   })
 })

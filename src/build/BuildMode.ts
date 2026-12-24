@@ -76,7 +76,7 @@ export interface BuildHost {
   /** The liquid at a point, and where it stands without its waves. Absent: no seabed dome is offered. */
   liquidKindAt?(x: number, z: number): 'water' | 'lava' | null
   liquidLevelAt?(x: number, z: number): number
-  /** The highest its waves reach there. Absent: it has none. */
+  /** What none of its waves stands over there, in any weather. Absent: it has none. */
   liquidCrestAt?(x: number, z: number): number
   /** The world's architectural look. */
   look(): number
@@ -339,6 +339,8 @@ export class BuildMode {
   private held: ReadonlySet<number> = new Set()
   /** The waiting pieces the card has spoken of. */
   private toldHeld: ReadonlySet<number> = this.held
+  /** When it was last asked whether they can come in, ms. */
+  private heldAt = 0
   /** A line the card shows in place of the tool's hint for a moment: why something was refused. */
   private notice: { text: string; until: number } | null = null
   /** The redo steps the last remember() discarded, handed back if that step turns out empty. */
@@ -552,7 +554,7 @@ export class BuildMode {
     }
     this.eachStep(step)
     // What this player took away stood with some of these: it comes back at the height they are at now.
-    if (now.size) {
+    if (half === 'p' && now.size) {
       const moved = new Map([...gone].filter(item => now.has(idOf(item))).map(item => [item as BuildPiece, now.get(idOf(item)) as BuildPiece]))
       this.liftSteps(reseatedToo(this.taken(), [...moved.keys()], moved, null, this.underneath))
     }
@@ -1133,7 +1135,9 @@ export class BuildMode {
 
   /** Lets waiting pieces in as their ground clears, and says in the card what they wait for. */
   private watchHeld(): void {
-    if (!this.held.size) return
+    // Ten times a second is soon enough: somebody who parks on a deck may stay there all evening.
+    if (!this.held.size || performance.now() - this.heldAt < 100) return
+    this.heldAt = performance.now()
     const now = this.waiting()
     if ([...this.held].some(id => !now.has(id))) this.apply()
     if (!this.held.size || !this.opened) return
@@ -1143,10 +1147,10 @@ export class BuildMode {
     this.toldHeld = this.held
   }
 
-  /** The piece in hand would stand a step above the floor beside it, because the ground is higher here. */
-  private above = false
+  /** Why the piece in hand would stand a step above the floor beside it. */
+  private above: 'ground' | 'waves' | null = null
   private proposeAt(hit: Hit | null): BuildPiece | null {
-    this.above = false
+    this.above = null
     if (!hit) return null
     const kind = this.kind
     const base = { id: this.nextId, k: kind.id, r: this.yaw, s: kind.fixedSize ? 1 : this.scale, seed: this.seed, ...(this.finish ? { c: this.finish } : {}) }
@@ -1183,8 +1187,8 @@ export class BuildMode {
     for (const other of this.now.p) {
       if (!other.g || pieceKind(other.k)?.form || Math.abs(other.y - set) >= JOIN) continue
       if (Math.hypot(wrapDelta(x, other.x, this.size), wrapDelta(z, other.z, this.size)) >= pieceRadius(other) + radius + 1) continue
-      if (other.y < set - SUNK) { this.above = !this.lift; continue }
-      if (other.y - set < near) { y = other.y; this.above = false; break }
+      if (other.y < set - SUNK) { if (!this.lift) this.above = this.host.liquidKindAt?.(x, z) ? 'waves' : 'ground'; continue }
+      if (other.y - set < near) { y = other.y; this.above = null; break }
     }
     return { ...base, x, z, y, g: 1 }
   }
@@ -1961,7 +1965,8 @@ export class BuildMode {
     } else {
       can = !!this.candidate
       text = this.candidate
-        ? this.above ? 'The ground is higher here, so this will stand above the floor beside it. Level the ground first to join them.'
+        ? this.above ? this.above === 'waves' ? 'Waves reach higher here, so this will stand above the floor beside it. Lower it to join them.'
+          : 'The ground is higher here, so this will stand above the floor beside it. Level the ground first to join them.'
           : touch ? 'Press Place to build it here.' : 'Click to build. Wheel turns it. Right drag looks around.'
         : this.awaitingGuest ? 'Someone is just arriving. One moment.'
         : this.parkedUnder ? 'A vehicle is in the way. Build beside it, or wait until it is clear.'

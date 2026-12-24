@@ -131,11 +131,13 @@ describe('keeping the offer true', () => {
     run(4)
     const taken = way.pocket!
     state.clear = (x, z) => Math.hypot(x - taken.x, z - taken.z) > 8
+    // How soon the next look is done is the computer's own speed, so only where it leads is asked.
+    const away = () => way.pocket ? Math.hypot(way.pocket.x - taken.x, way.pocket.z - taken.z) : Infinity
     run(0.1)
-    expect(way.pocket).toBeNull()
+    expect(away()).toBeGreaterThan(8)
     run(8)
     expect(way.pocket).not.toBeNull()
-    expect(Math.hypot(way.pocket!.x - taken.x, way.pocket!.z - taken.z)).toBeGreaterThan(8)
+    expect(away()).toBeGreaterThan(8)
   })
 
   it('looks at nothing in a world nobody has shaped, or while the player drives', () => {
