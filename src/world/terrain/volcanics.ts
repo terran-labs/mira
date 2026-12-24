@@ -1112,12 +1112,15 @@ export class Volcanics implements System {
       const caves = data.caves ?? []
       for (const c of caves) {
         if (c.poolRadius > 0 && aboveSea(c.surfaceY)) {
-          // Spring cave pools sit inside the carved rock chamber; omitting `lip` keeps the
-          // entire interior surface flat at `c.surfaceY` to match `springCavePoolSurfaceAt` (#629).
-          // Under waterwaysV2 (#569), tuck the disc 0.85 m into the rising interior stone ramp
-          // and mark `calm = true` so sheltered cave pools stay glassy calm.
+          // Omitting `lip` keeps the whole pool flat at `c.surfaceY`, to match
+          // `springCavePoolSurfaceAt` (#629). Under waterwaysV2 (#569), tuck the disc 0.85 m into the
+          // rising shore and mark `calm = true` so a pool under a hill lies still.
           const discR = v2 ? c.poolRadius + 0.85 : c.poolRadius
-          queueStill(c.poolX, c.surfaceY, c.poolZ, discR, false, v2)
+          if (calmLakes) {
+            // Open to the sky since #819, so it mirrors the cliff over it as every other tarn does.
+            add(buildStillSurface(ground, c.poolX, c.surfaceY, c.poolZ, discR, stillSpacing, undefined, false, seaLevel), calmLake(), true)
+            this.hasStillMesh = true
+          } else queueStill(c.poolX, c.surfaceY, c.poolZ, discR, false, v2)
         }
       }
       for (const { source: p } of lava.rivers) {
