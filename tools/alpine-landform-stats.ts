@@ -1,0 +1,153 @@
+/**
+ * Alpine landform report (#1009). Generates a fresh Alpine world in Node and prints, per seed, the
+ * numbers the range is judged by: summit height (whole world, and outside the central horn), the
+ * hypsometric curve (share of ground by height band above the arrival pad), mean and 90th percentile
+ * slope in each band, and how much of each band a Buggy can stand on and reach from the pad.
+ *
+ * The climb limit is the Buggy's tested ramp (tests/vehicles2/buggy-shared-chassis-570: 14 degrees),
+ * the same figure and the same flood the shelves work uses (#820), so the two reports agree.
+ * A report, not a check: nothing here is pinned in a blocking test.
+ *
+ *   npx tsx tools/alpine-landform-stats.ts [seed ...] [--set=terrain.id:value,...] [--tune=key:value,...]
+ *
+ * --tune overrides the glaciated range's tuning (GLACIATED in alpineGeo/geomorph.ts), for finding
+ * which step shapes a number. It changes nothing a player can reach.
+ */
+import { applyPlanet } from '../src/world/planets'
+import { params } from '../shared/params'
+import sharp from 'sharp'
+import { currentTerrainSettings } from '../src/world/terrain/settings'
+import { defaultPasses, generateTerrain, type TerrainData } from '../src/world/terrain/generate'
+import { alpineGeomorph } from '../src/world/terrain/alpineGeo/geomorph'
+import { glaciatedTuning } from '../src/world/terrain/alpineGeo/landformPass'
+
+const CLIMB_DEG = 14
+const CLIMB = Math.tan(CLIMB_DEG * Math.PI / 180)
+/** Height bands above the arrival pad, metres. */
+const BANDS = [-1e9, 0, 15, 40, 70, 100, 140, 180, 230, 1e9]
+
+const args = process.argv.slice(2)
+const seeds = args.filter(a => !a.startsWith('--')).map(Number)
+const tune = Object.fromEntries((args.find(a => a.startsWith('--tune='))?.slice(7) ?? '').split(',').filter(Boolean)
+  .map(kv => { const [k, v] = kv.split(':'); return [k, Number(v)] }))
+/** --map=dir: write reach-seed<seed>.png there. Bright green reached above the meadow line, dark
+ * green reached below it, yellow standable but not reached, then tan, grey and dark by steepness;
+ * the horn's disc is tinted red and the lakes are blue. */
+const mapDir = args.find(a => a.startsWith('--map='))?.slice(6)
+const sets = (args.find(a => a.startsWith('--set='))?.slice(6) ?? '').split(',').filter(Boolean)
+  .map(kv => { const [id, v] = kv.split(':'); return [id, Number(v)] as const })
+
+function world(seed: number): { data: TerrainData; ms: number } {
+  applyPlanet('alpine', seed, { nameSeed: 0, fresh: true })
+  for (const [id, value] of sets) params.set(id, value)
+  const t0 = performance.now()
+  const passes = !Object.keys(tune).length ? undefined : defaultPasses().map(p => p.name !== 'alpineGlaciated' ? p : {
+    name: p.name,
+    run: (d: TerrainData) => {
+      const { volcano } = d.layout
+      alpineGeomorph(d, { seed: d.seed, pads: d.layout.spawns, padClear: 60, keep: [{ x: volcano.x, z: volcano.z, radius: volcano.radius * 1.15 }], timings: d.timings }, { ...glaciatedTuning(d.settings), ...tune })
+    },
+  })
+  const data = generateTerrain(seed, currentTerrainSettings(), passes ? { passes } : {})
+  return { data, ms: performance.now() - t0 }
+}
+
+async function report(seed: number) {
+  const { data: d, ms } = world(seed)
+  const n = d.resolution, m = n - 1, h = d.heights, c = d.cell, half = d.size / 2
+  const wrap = (i: number) => ((i % m) + m) % m
+  const at = (i: number, j: number) => h[wrap(j) * n + wrap(i)]
+  const slope = new Float32Array(m * m)
+  for (let j = 0; j < m; j++) for (let i = 0; i < m; i++)
+    slope[j * m + i] = Math.hypot(at(i + 1, j) - at(i - 1, j), at(i, j + 1) - at(i, j - 1)) / (2 * c)
+
+  const pad = d.layout.spawns[0]
+  const pi = wrap(Math.round((pad.x + half) / c)), pj = wrap(Math.round((pad.z + half) / c))
+  const padY = at(pi, pj)
+
+  // The same flood as the shelves test: step and cell slope both within the climb.
+  const seen = new Uint8Array(m * m), queue = new Int32Array(m * m)
+  let qa = 0, qb = 0
+  seen[pj * m + pi] = 1; queue[qb++] = pj * m + pi
+  while (qa < qb) {
+    const k = queue[qa++], i = k % m, j = (k - i) / m, y = at(i, j)
+    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+      if (!di && !dj) continue
+      const ii = wrap(i + di), jj = wrap(j + dj), r = jj * m + ii
+      if (seen[r] || slope[r] > CLIMB) continue
+      if (Math.abs(at(ii, jj) - y) / (c * Math.hypot(di, dj)) > CLIMB) continue
+      seen[r] = 1; queue[qb++] = r
+    }
+  }
+
+  const v = d.layout.volcano
+  const hornR = v.radius * 1.15
+  let top = -Infinity, topX = 0, topZ = 0, topOut = -Infinity, topOutX = 0, topOutZ = 0
+  const rgb = mapDir ? new Uint8Array(m * m * 3) : null
+  const perBand = BANDS.slice(1).map(() => ({ cells: 0, sum: 0, slopes: [] as number[], stand: 0, reach: 0 }))
+  for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
+    const k = j * m + i, y = at(i, j), x = i * c - half, z = j * c - half
+    if (y > top) { top = y; topX = x; topZ = z }
+    let dx = x - v.x, dz = z - v.z
+    dx -= d.size * Math.round(dx / d.size); dz -= d.size * Math.round(dz / d.size)
+    const inHorn = dx * dx + dz * dz <= hornR * hornR
+    if (!inHorn && y > topOut) { topOut = y; topOutX = x; topOutZ = z }
+    const rel = y - padY
+    if (rgb) {
+      const t = slope[k], o = k * 3
+      let r = 60, g = 56, b = 52
+      if (seen[k]) { if (rel >= 15) { r = 70; g = 230; b = 90 } else { r = 40; g = 120; b = 60 } }
+      else if (t <= CLIMB) { r = 235; g = 215; b = 70 }
+      else if (t <= 0.577) { r = 190; g = 160; b = 120 }
+      else if (t <= 1) { r = 130; g = 130; b = 130 }
+      if (d.lava.pools.some(p => { let px = x - p.x, pz = z - p.z; px -= d.size * Math.round(px / d.size); pz -= d.size * Math.round(pz / d.size); return px * px + pz * pz < p.radius * p.radius && y < p.surface })) { r = 50; g = 110; b = 220 }
+      if (inHorn) r = Math.min(255, r + 50)
+      rgb[o] = r; rgb[o + 1] = g; rgb[o + 2] = b
+    }
+    // The horn is not this mode's ground: its disc is left out of the bands.
+    if (inHorn) continue
+    let b = 0
+    while (rel >= BANDS[b + 1]) b++
+    const band = perBand[b]
+    band.cells++; band.sum += slope[k]; band.slopes.push(slope[k])
+    if (slope[k] <= CLIMB) band.stand++
+    if (seen[k]) band.reach++
+  }
+
+  const deg = (t: number) => Math.atan(t) * 180 / Math.PI
+  if (rgb && mapDir) await sharp(Buffer.from(rgb), { raw: { width: m, height: m, channels: 3 } }).png().toFile(`${mapDir}/reach-seed${seed}.png`)
+  const total = m * m
+  const rows = perBand.map((band, b) => {
+    // Numeric sort of a typed copy: used only for this report's percentile.
+    const sorted = Float32Array.from(band.slopes).sort()
+    const p90 = sorted.length ? sorted[Math.floor(sorted.length * 0.9)] : 0
+    return {
+      band: `${BANDS[b] < -1e8 ? 'below' : BANDS[b]}..${BANDS[b + 1] > 1e8 ? 'top' : BANDS[b + 1]}`,
+      areaPct: +(band.cells / total * 100).toFixed(1),
+      meanDeg: band.cells ? +deg(band.sum / band.cells).toFixed(1) : 0,
+      p90Deg: +deg(p90).toFixed(1),
+      standPct: band.cells ? +(band.stand / band.cells * 100).toFixed(1) : 0,
+      reachPct: band.cells ? +(band.reach / band.cells * 100).toFixed(1) : 0,
+    }
+  })
+  const above = perBand.slice(2)
+  const sum = (f: (b: typeof perBand[number]) => number) => above.reduce((s, b) => s + f(b), 0)
+  const timings = Object.fromEntries(Object.entries(d.timings).map(([k, t]) => [k, k.startsWith('ice.') ? +t.toFixed(1) : Math.round(t)]).filter(([k, t]) => (k as string).startsWith('ice.') || (t as number) >= 20))
+  console.log(JSON.stringify({
+    seed, size: d.size, buildMs: Math.round(ms), climbDeg: CLIMB_DEG,
+    padY: +padY.toFixed(1),
+    summit: { y: +top.toFixed(1), x: Math.round(topX), z: Math.round(topZ) },
+    summitOutsideHorn: { y: +topOut.toFixed(1), x: Math.round(topOutX), z: Math.round(topOutZ) },
+    horn: { x: Math.round(v.x), z: Math.round(v.z), radius: Math.round(hornR) },
+    above15m: {
+      areaPct: +(sum(b => b.cells) / total * 100).toFixed(1),
+      standPct: +(sum(b => b.stand) / sum(b => b.cells) * 100).toFixed(1),
+      reachPct: +(sum(b => b.reach) / sum(b => b.cells) * 100).toFixed(1),
+    },
+    lakes: d.lava.pools.length, roads: d.roads.length,
+    timings,
+  }))
+  console.table(rows)
+}
+
+for (const seed of seeds.length ? seeds : [349433, 894493]) await report(seed)

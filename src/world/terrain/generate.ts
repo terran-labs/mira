@@ -45,6 +45,7 @@ import { alpineLandformPass } from './alpineLandform'
 import { alpineGeomorphPass, graniteShelvesPass } from './alpineGeo/pass'
 import type { GraniteShelf } from './alpineGeo/shelves'
 import type { BenchLink, BenchPatch } from './alpineGeo/benchPatches'
+import { alpineGlaciatedPass, glaciatedRange, hornHeightFor, type AlpineLandforms } from './alpineGeo/landformPass'
 import { type Road, roadsPass } from './roads'
 import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, alpineRevision, hasMarsOceans, isLandlocked, massifArchetype, type TerrainSettings } from './settings'
 import { massifRelief } from './massif'
@@ -360,6 +361,8 @@ export interface TerrainData {
   waterBodies?: WaterBody[]
   /** A landlocked world's lakes and tarns (inlandLakes.ts), also among its pools. */
   inlandLakes?: InlandLake[]
+  /** The glaciated Alpine range's cirques (alpineGeo/landformPass.ts, #1009). Absent on every other world. */
+  alpineLandforms?: AlpineLandforms
   /** Seed-driven natural stone and ice arches placed across terrain and roads. See archLayout.ts. */
   arches?: ArchPlacement[]
   /** Seed-driven secondary monolith architecture and angular ramps. See architectureLayout.ts. */
@@ -388,6 +391,8 @@ export interface GenerateOptions {
   resolution?: number
   /** Replace the pass list (tests, future features). Defaults to defaultPasses(). */
   passes?: TerrainPass[]
+  /** Called as each pass finishes, with its name: the terrain worker reports it is still at work (#840). */
+  onPass?: (name: string) => void
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1162,6 +1167,8 @@ function evalSummit(
 
 /** Mars keeps its dry landforms and inland drainage before the sea fills the low basins. */
 function terrainGenerationSettings(settings: TerrainSettings): TerrainSettings {
+  // The glaciated Alpine range (#1009) brings its central horn into proportion with its summits.
+  if (glaciatedRange(settings)) return { ...settings, volcanoHeight: hornHeightFor(settings) }
   return hasMarsOceans(settings) ? { ...settings, dry: 1 } : settings
 }
 
@@ -1533,7 +1540,7 @@ export const shapePass: TerrainPass = {
  * import this one: resolving at call time keeps the import cycle harmless.
  */
 export function defaultPasses(): TerrainPass[] {
-  return [shapePass, alpineGeomorphPass, roadsPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, graniteShelvesPass, forestPass]
+  return [shapePass, alpineGeomorphPass, alpineGlaciatedPass, roadsPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, graniteShelvesPass, forestPass]
 }
 
 /**
@@ -1584,6 +1591,7 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
     t = now()
     pass.run(data)
     timings[pass.name] = now() - t
+    options.onPass?.(pass.name)
   }
   // The sea renderer, maps and vehicle effects use the world's actual dry setting.
   data.settings.dry = settings.dry

@@ -211,6 +211,15 @@ export const skyShaftSkyFloor = defineParam<number>({
   group: 'Sky', scope: 'client', default: 0.38, min: 0, max: 1, step: 0.01,
 })
 /**
+ * sky.shaftSkyFloorLow: the same share with the sun low, where one mountain's shadow fills the whole dusk
+ * sky (#823). At 0.38 that sky kept about a third of its light; at 0.75 it keeps about two thirds and the
+ * shadow still reads as a soft wedge. The day's value takes over as the sun climbs (atmoNodes.ts shaftSkyFloorAt).
+ */
+export const skyShaftSkyFloorLow = defineParam<number>({
+  id: 'sky.shaftSkyFloorLow', label: 'Sky light kept inside those shadows at a low sun',
+  group: 'Sky', scope: 'client', default: 0.75, min: 0, max: 1, step: 0.01,
+})
+/**
  * sky.shaftCloudShade: the most of the sun a cloud takes from the air in its shadow (#556). Production 0.7
  * is the shafts as shipped; the beta's 0.45, ported with the sky floor, keeps the sky behind cloud from
  * going grey. A client setting: it is a look.
@@ -493,10 +502,33 @@ export const alpineRevisionParam = defineParam<number>({
  * the crag field is taken as uplift and carved by stream-power erosion into dendritic ridges, couloirs
  * and arêtes, glaciated above the snowline into troughs and cirques, with scree aprons at the foot.
  * Fresh Alpine worlds stamp this on. Missing values in old saves retain the original ground.
+ *
+ * 2 is the glaciated range (#1009): the same pass grows lower, broader massifs and runs two ice ages
+ * over them (alpineGeo/glaciate.ts), for U-shaped valleys, hanging valleys, cirques and shoulders,
+ * with the central horn brought into proportion. Worlds and links made with 1 keep 1.
  */
 export const alpineGeomorph = defineParam<number>({
-  id: 'terrain.alpineGeomorph', label: 'Alpine geomorphology (#807)',
-  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
+  id: 'terrain.alpineGeomorph', label: 'Alpine mountains: 0 crags, 1 eroded ranges, 2 glaciated range',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 2, step: 1,
+})
+
+/** The glaciated range's height over its valley floor, metres (#1009; alpineGeomorph 2 only). */
+export const alpineSummit = defineParam<number>({
+  id: 'terrain.alpineSummit', label: 'Glaciated range: summit height over the valley (m)',
+  group: 'Terrain', scope: 'world', deferred: true, default: 170, min: 80, max: 320, step: 5,
+})
+
+/** The central horn's height as a multiple of the range's summits (#1009; alpineGeomorph 2 only). */
+export const alpineHorn = defineParam<number>({
+  id: 'terrain.alpineHorn', label: 'Glaciated range: central horn, as a multiple of the summits',
+  group: 'Terrain', scope: 'world', deferred: true, default: 1.5, min: 0.8, max: 4, step: 0.05,
+})
+
+/** How much of the glaciated range is rock: 0 broad green alps with a few tops, 1 craggy, with rock
+ * low on every massif and cirques cut into most of it (#1009). */
+export const alpineRock = defineParam<number>({
+  id: 'terrain.alpineRock', label: 'Glaciated range: how rocky (0 broad alps, 1 craggy)',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0.5, min: 0, max: 1, step: 0.05,
 })
 
 /**

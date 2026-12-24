@@ -98,11 +98,124 @@ export const GEOMORPH = {
   /** Erosion filter: couloir spacings (metres, each dividing the tile) and depth per metre of spacing. */
   gullySpacings: [64, 32, 16] as readonly number[],
   gullyDepth: 0.3,
+  /** Rock strata: how far (in bands) the beds are folded, and the fold's wavelength as cells per tile. */
+  strataWarp: 0.9,
+  strataCells: 6,
+  /**
+   * The glaciated range (#1009). 0 here: the #807 landscape is unchanged. GLACIATED below turns it on.
+   * summit: the range's height over its valley floor, metres, instead of the crag field's own height.
+   * massive: 0 to 1, how far middling uplift is raised toward the tops, so ranges are broad massifs.
+   */
+  glaciate: 0,
+  summit: 0,
+  massive: 0,
+  /** How far loose rock's angle of repose is eased at the foot of a range (0 none): soil-mantled
+   * footslopes lie gentler than the rock above, so flanks sweep up concave. */
+  footEase: 0,
+  /** Extra angle of repose (tangent) the summit rock holds, and the stream wear low ground takes
+   * as a share of the summit zone's. */
+  peakSteep: 0,
+  lowWear: 1,
+  /** The glaciated range's profile in from the valley floor to the crest. The alp is the outer
+   * alpShare of the way in, rising at alpGrade (tangent) to at most alpMax metres; the peak stands
+   * on it, its height rising as the peakPower of the way up it. Where the alp is stepped, not an
+   * even ramp, a footslope and a bank take these shares of its width and of its height. */
+  alpShare: 0.56,
+  alpGrade: 0.17,
+  alpMax: 48,
+  peakPower: 1.5,
+  /** The share of the crag field's summit height at which a peak's rock begins. */
+  peakFoot: 0.3,
+  /** How far a peak's rock falls away between its ridge lines (0 a dome, 1 to nothing). */
+  arete: 0,
+  footShare: 0.3,
+  footRise: 0.2,
+  wallShare: 0.2,
+  wallRise: 0.65,
+  /** How far the flanks' distance in is varied along the range (spurs and gullies between them). */
+  spur: 0,
+  /** Cirques (0 none to 1): how many of the sites at the head of the shoulder are carved, and how
+   * wide, on a grid of cirqueSpacing metres. */
+  cirque: 0,
+  cirqueSpacing: 200,
+  /** Benches on the strata (0 none to 1): how fully the top of each hard bed is cut back into a
+   * tread, and the share of a bed's thickness the tread takes. The beds are the ones talus() stands
+   * as cliff bands, so a tread lies on top of a cliff and follows the bed's dip. */
+  bench: 0,
+  benchTread: 0.38,
+  /** Valleys narrower than about this (m) are closed into the range, where the blurred crag
+   * cover passes massLevel. */
+  massClose: 32,
+  massLevel: 0.5,
 } as const
+
+/**
+ * The glaciated range's tuning (#1009), over GEOMORPH. The range is drawn, not eroded into being:
+ * a broad alp by distance in from the valley floor, rock peaks on it where the crag world's summits
+ * cluster, cirques and bedded benches cut into the rock. Only the 8 m stream and scree steps then
+ * run, to gully and settle it. The 32 m and 16 m stream stages are off: measured, each one cut the
+ * ground a Buggy can stand on and gave every slope the same angle.
+ */
+export const GLACIATED = {
+  glaciate: 1,
+  summit: 170,
+  massive: 0.55,
+  footEase: 0.5,
+  massClose: 160,
+  massLevel: 0.3,
+  peakSteep: 0.7,
+  lowWear: 0.25,
+  upliftRadius: 96,
+  footprintReach: 56,
+  upliftShare: 0.15,
+  upliftGain: 1,
+  erodibility: 0.008,
+  channelArea: 7000,
+  glacial: 0,
+  steps32: 0,
+  steps16: 0,
+  steps8: 3,
+  spur: 0.22,
+  cirque: 0.6,
+  bench: 1,
+  alpShare: 0.5,
+  peakPower: 1.2,
+  peakFoot: 0.22,
+  arete: 0.4,
+  screeTalus: 0.7,
+  cliffTalus: 1.6,
+  bandHeight: 52,
+  strataWarp: 1.4,
+  strataCells: 3,
+  detail: 0.1,
+  sharpen: 0.5,
+  gullyDepth: 0.06,
+} as const
+
+/**
+ * Where a point stands in the rock's bedding, 0 to 1 up through one bed: the hard band that stands
+ * as a cliff is 0.55 to 0.97, and in the glaciated range (mode 2) a bench's tread lies on top of it,
+ * from 0 to benchTread. The same phase talus() and the bench cut read, for anything that dresses or
+ * builds on the beds (shelves, ledges, goat paths). x and z in world metres, y the ground's height.
+ */
+export function bedPhase(seed: number, size: number, x: number, z: number, y: number, mode: 1 | 2): number {
+  const bandHeight = mode === 2 ? GLACIATED.bandHeight : GEOMORPH.bandHeight
+  const warp = mode === 2 ? GLACIATED.strataWarp : GEOMORPH.strataWarp
+  const cells = mode === 2 ? GLACIATED.strataCells : GEOMORPH.strataCells
+  const band = y / bandHeight + warp * pperlin((x + size / 2) / size * cells, (z + size / 2) / size * cells, subSeed(seed, 8071), cells, cells)
+  return band - Math.floor(band)
+}
 
 type Tuning = { -readonly [K in keyof typeof GEOMORPH]: (typeof GEOMORPH)[K] extends readonly number[] ? readonly number[] : number }
 
 const SQRT2 = Math.SQRT2
+/** A hash of two lattice coordinates and a seed, 0 to 1. */
+const hash01 = (a: number, b: number, seed: number) => {
+  let h = Math.imul(a, 374761393) + Math.imul(b, 668265263) + Math.imul(seed, 1274126177) | 0
+  h = Math.imul(h ^ (h >>> 13), 1274126177)
+  h ^= h >>> 16
+  return (h >>> 0) / 4294967296
+}
 const INV_SQRT2 = 1 / Math.SQRT2
 
 const clamp = (x: number, lo: number, hi: number) => (x < lo ? lo : x > hi ? hi : x)
@@ -545,6 +658,8 @@ function evolveTalus(
 function evolve(
   h: Float64Array, floor: Float64Array, uplift: Float64Array, talusLimit: Float64Array, fixed: Uint8Array,
   n: number, cell: number, steps: number, T: Tuning, snowY: number, seed: number,
+  /** Per-cell multiple of the stream erodibility (the glaciated range, #1009); null leaves it uniform. */
+  wearScale: Float64Array | null = null,
 ) {
   const count = n * n
 
@@ -668,7 +783,9 @@ function evolve(
         glacier = ii * g
       }
       if (c <= 0 && glacier <= 0) { h[k] = y; continue }
-      const rate = (c > 0 ? c * erodibility * Math.sqrt(ak) : 0) + (glacier > 0 ? glacier * glacial * Math.sqrt(sp) : 0)
+      const rate = wearScale
+        ? (c > 0 ? c * erodibility * wearScale[k] * Math.sqrt(ak) : 0)
+        : (c > 0 ? c * erodibility * Math.sqrt(ak) : 0) + (glacier > 0 ? glacier * glacial * Math.sqrt(sp) : 0)
       const f = recDiag[k] ? rate * INV_SQRT2 : rate
       let next = (y + f * h[r]) / (1 + f)
       const fl = floor[k]
@@ -976,36 +1093,293 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     if (broad[k] > topBroad) topBroad = broad[k]
   }
   if (!(topBroad > 1)) return null
-  const gain = 0.82 * topSource / topBroad
+  const gain = T.glaciate ? T.summit / topBroad : 0.82 * topSource / topBroad
   const target = new Float64Array(fineCount)
+  /** Cirques cut into the glaciated range, on the 8 m lattice: centre cell, floor height over the valley floor, radius (m). */
+  const cirques: { i: number; j: number; floor: number; radius: number }[] = []
   // The ranges keep the crag field's footprint, dilated a little for their aprons: the meadows,
   // the lake basins and the pads' approaches stay open.
   const inside = new Float64Array(fineCount)
   for (let k = 0; k < fineCount; k++) inside[k] = excess[k] > 8 ? 1 : 0
   const footprint = blur(inside, fineN, Math.max(1, Math.round(T.footprintReach / fineCell)), 2, fineScratch)
-  for (let k = 0; k < fineCount; k++) target[k] = broad[k] * gain * smoothstep(0.04, 0.5, footprint[k])
+  if (T.glaciate) {
+    // The #807 uplift rises to full height across the crag mask's edge, a few tens of metres, so a
+    // range is born as a wall whatever erodes it afterwards (measured: 31 to 35 degrees at every
+    // height with scree, gullies and ice all switched off). A glaciated range has a profile instead:
+    // a gentle footslope, the trough wall, a shoulder (the alp) where the older, wider valley floor
+    // was, then the summit rock. The uplift is that profile, read by distance in from the valley
+    // floor, so a wide massif carries a high peak and a narrow one is a foothill. Where the shoulder
+    // lies, how wide it is and how fast the distance runs all drift across the world, and rivers
+    // and ice then cut through it, so it is never a ring of terraces round a hill.
+    // The crag field's mountains are threaded by valleys every 200 to 300 m, and a massif 100 m
+    // from edge to crest cannot stand 150 m tall without being a wall. So valleys narrower than
+    // massClose are closed: the range is fewer, wider bodies, and the valleys that remain are the
+    // broad ones.
+    const mass = blur(inside, fineN, Math.max(1, Math.round(T.massClose / fineCell)), 2)
+    for (let k = 0; k < fineCount; k++) if (mass[k] > T.massLevel && footprint[k] < 1) footprint[k] = 1
+    const dist = new Float64Array(fineCount)
+    const FAR = 1e9
+    for (let k = 0; k < fineCount; k++) dist[k] = mass[k] > T.massLevel ? FAR : 0
+    // Ground this pass leaves alone is valley floor to the range: the horn's kept disc and the
+    // arrival pads. A massif rises away from their edge by its footslope. Without this the range
+    // stood at shoulder height right round the horn's disc, a wall that shut the arrival meadow in.
+    const openGround = [
+      ...(options.keep ?? []).map(o => ({ x: o.x, z: o.z, radius: o.radius + 80 })),
+      ...options.pads.map(o => ({ x: o.x, z: o.z, radius: options.padClear + 24 })),
+    ]
+    for (const o of openGround) {
+      const ci = Math.round((o.x + size / 2) / fineCell), cj = Math.round((o.z + size / 2) / fineCell)
+      const reach = Math.ceil(o.radius / fineCell)
+      for (let dj = -reach; dj <= reach; dj++) {
+        const row = wrapIndex(cj + dj, fineN) * fineN
+        for (let di = -reach; di <= reach; di++) {
+          if ((di * di + dj * dj) * fineCell * fineCell <= o.radius * o.radius) dist[row + wrapIndex(ci + di, fineN)] = 0
+        }
+      }
+    }
+    const dD = fineCell * SQRT2
+    const nM1 = fineN - 1
+    // Chamfer distance, forward then back, twice so it settles across the tile's wrap.
+    for (let round = 0; round < 2; round++) {
+      for (let j = 0; j < fineN; j++) {
+        const row = j * fineN, up = (j === 0 ? nM1 : j - 1) * fineN
+        for (let i = 0; i < fineN; i++) {
+          const l = i === 0 ? nM1 : i - 1, r = i === nM1 ? 0 : i + 1
+          let d = dist[row + i]
+          let c = dist[row + l] + fineCell; if (c < d) d = c
+          c = dist[up + i] + fineCell; if (c < d) d = c
+          c = dist[up + l] + dD; if (c < d) d = c
+          c = dist[up + r] + dD; if (c < d) d = c
+          dist[row + i] = d
+        }
+      }
+      for (let j = nM1; j >= 0; j--) {
+        const row = j * fineN, dn = (j === nM1 ? 0 : j + 1) * fineN
+        for (let i = nM1; i >= 0; i--) {
+          const l = i === 0 ? nM1 : i - 1, r = i === nM1 ? 0 : i + 1
+          let d = dist[row + i]
+          let c = dist[row + r] + fineCell; if (c < d) d = c
+          c = dist[dn + i] + fineCell; if (c < d) d = c
+          c = dist[dn + l] + dD; if (c < d) d = c
+          c = dist[dn + r] + dD; if (c < d) d = c
+          dist[row + i] = d
+        }
+      }
+    }
+    // How wide is the massif each cell stands in: the distance at its crest, carried down its
+    // flanks.
+    const crest = Float64Array.from(dist)
+    for (let k = 0; k < fineCount; k++) if (crest[k] >= FAR) crest[k] = 0
+    // Cells are visited from the crests outward, so each one's uphill neighbours are already settled.
+    const order = new Uint32Array(fineCount)
+    let inRange = 0
+    for (let k = 0; k < fineCount; k++) if (crest[k] > 0) order[inRange++] = k
+    const byDistance = order.subarray(0, inRange).sort((p, q) => crest[q] - crest[p])
+    for (let o = 0; o < inRange; o++) {
+      const k = byDistance[o]
+      const d = dist[k]
+      const i = k % fineN, j = (k - i) / fineN
+      const l = i === 0 ? nM1 : i - 1, r = i === nM1 ? 0 : i + 1
+      const up = (j === 0 ? nM1 : j - 1) * fineN, dn = (j === nM1 ? 0 : j + 1) * fineN, row = j * fineN
+      let m = crest[k]
+      let q = row + l; if (dist[q] > d && crest[q] > m) m = crest[q]
+      q = row + r; if (dist[q] > d && crest[q] > m) m = crest[q]
+      q = up + i; if (dist[q] > d && crest[q] > m) m = crest[q]
+      q = dn + i; if (dist[q] > d && crest[q] > m) m = crest[q]
+      q = up + l; if (dist[q] > d && crest[q] > m) m = crest[q]
+      q = up + r; if (dist[q] > d && crest[q] > m) m = crest[q]
+      q = dn + l; if (dist[q] > d && crest[q] > m) m = crest[q]
+      q = dn + r; if (dist[q] > d && crest[q] > m) m = crest[q]
+      crest[k] = m
+    }
+    const width = blur(crest, fineN, 6, 2)
+    const headSite = new Uint8Array(fineCount)
+    /** 1 on open ground, rising to 2 with how far up the rock of a peak a cell stands. */
+    const zoneT = new Float32Array(fineCount)
+    const pSeed = subSeed(options.seed, 1009)
+    // The crag field's height where the range's tallest summit stands, read outside the horn's disc
+    // (the horn is three times any other crag and would leave the range with no peaks at all).
+    let peakRef = 0
+    for (let j = 0; j < fineN; j++) {
+      const z = j * fineCell - size / 2
+      for (let i = 0; i < fineN; i++) {
+        const v = broad[j * fineN + i]
+        if (!(v > peakRef)) continue
+        const x = i * fineCell - size / 2
+        let kept = false
+        for (const o of options.keep ?? []) {
+          let dx = x - o.x, dz = z - o.z
+          dx -= size * Math.round(dx / size); dz -= size * Math.round(dz / size)
+          if (dx * dx + dz * dz < (o.radius + 120) * (o.radius + 120)) { kept = true; break }
+        }
+        if (!kept) peakRef = v
+      }
+    }
+    const invPeakRef = peakRef > 1 ? 1 / peakRef : 0
+    for (let j = 0; j < fineN; j++) {
+      const zN = (j * fineCell) / size
+      for (let i = 0; i < fineN; i++) {
+        const k = j * fineN + i
+        const d = dist[k] >= FAR ? 0 : dist[k]
+        const wHere = width[k] > d ? width[k] : d
+        if (!(d > 0) || !(wHere > 1)) { target[k] = 0; continue }
+        const xN = (i * fineCell) / size
+        const spur = 1 + T.spur * pperlin(xN * 14, zN * 14, pSeed + 5, 14, 14)
+        const wide = pperlin(xN * 5, zN * 5, pSeed + 1, 5, 5)
+        const tall = pperlin(xN * 4, zN * 4, pSeed + 2, 4, 4)
+        let t = d / wHere
+        // Spurs and the gullies between them on the flanks, fading out toward the crest line.
+        t *= 1 + (spur - 1) * (1 - t)
+        if (t > 1) t = 1
+        // The alp. A massif this world has room for is a few hundred metres from edge to crest, and
+        // 12 degrees over 250 m is 53 m: a shoulder higher than its width allows can only be ringed
+        // by a wall. So the alp's height is what its own width lets a Buggy climb.
+        let t3 = T.alpShare * (1 + 0.3 * wide)
+        if (t3 > 0.85) t3 = 0.85
+        let alp = T.alpGrade * t3 * wHere
+        if (alp > T.alpMax) alp = T.alpMax
+        // Up the alp two ways, mixed by where on the range it is: an even ramp, or a footslope, a
+        // steep bank and a shelf above it. Past its inner edge it goes on rising, gently.
+        const along = t < t3 ? t / t3 : 1
+        const t1 = T.footShare, t2 = t1 + T.wallShare
+        const h1 = T.footRise, h2 = h1 + T.wallRise
+        const stepped = along < t1 ? h1 * along / t1 : along < t2 ? h1 + (h2 - h1) * (along - t1) / (t2 - t1) : h2 + (1 - h2) * (along - t2) / (1 - t2)
+        const ramp = smoothstep(-0.25, 0.2, tall)
+        let y = alp * (stepped + (along - stepped) * ramp)
+        if (t > t3) y += 0.35 * alp * (t - t3) / (1 - t3)
+        // The peaks stand where the crag world's own summits cluster: its crag field, blurred, is a
+        // few ridges and tops to each massif, where the distance in from the valley would give one
+        // cone at the middle. Rock begins where that field passes peakFoot of its height and rises
+        // as the peakPower of the rest; it keeps off the outer alp, which stays open ground.
+        const crag = broad[k] * invPeakRef
+        let q = (crag - T.peakFoot) / (1 - T.peakFoot)
+        q = q < 0 ? 0 : q > 1 ? 1 : q
+        q *= smoothstep(0.35 * t3, 0.9 * t3, t)
+        // The blurred crag field alone is a dome. Ridge lines across it make it a peak: the rock
+        // stands full height along them and falls away between, so tops are crests and horns with
+        // faces between them, which the cirques then bite into.
+        if (q > 0 && T.arete > 0) {
+          const fold = pperlin(xN * 18, zN * 18, pSeed + 7, 18, 18) + 0.5 * pperlin(xN * 37, zN * 37, pSeed + 8, 37, 37)
+          const off = fold < 0 ? -fold : fold
+          q *= 1 - T.arete * (off > 0.55 ? 1 : off / 0.55)
+        }
+        if (q > 0) y += (T.summit - alp) * Math.pow(q, T.peakPower)
+        target[k] = y
+        // A cirque can be cut at the foot of the rock.
+        if (q > 0.04 && q < 0.16) headSite[k] = 1
+        zoneT[k] = 1 + q
+      }
+    }
+    const shaped = blur(target, fineN, 1, 2)
+    for (let k = 0; k < fineCount; k++) target[k] = shaped[k]
+    if (T.bench > 0) {
+      // Benches. The rock is bedded, and the beds are folded (talus() below reads the same phase),
+      // so the top of a hard bed is a surface that climbs across a face at the bed's dip. Cutting
+      // the softer rock back off it leaves a tread on top of a cliff band: a ledge that is also a
+      // ramp, from the footslope up to the alp. Cut only, never filled, and only in some of the
+      // rock, so a bench runs for a while and ends.
+      const bSeed = subSeed(options.seed, 8071)
+      const invBand = 1 / T.bandHeight
+      const sc = T.strataCells
+      const tread = T.benchTread
+      for (let j = 0; j < fineN; j++) {
+        const zN = (j * fineCell) / size
+        for (let i = 0; i < fineN; i++) {
+          const k = j * fineN + i
+          const y = target[k]
+          if (!(y > 0)) continue
+          const xN = (i * fineCell) / size
+          const weight = T.bench * smoothstep(1.04, 1.2, zoneT[k]) * smoothstep(-0.45, -0.15, pperlin(xN * 6, zN * 6, bSeed + 9, 6, 6))
+          if (!(weight > 0)) continue
+          const lift = T.strataWarp * pperlin(xN * sc, zN * sc, bSeed, sc, sc)
+          const u = (floor[k] + y) * invBand + lift
+          const base = Math.floor(u)
+          const f = u - base
+          const g = f < tread ? 0 : (f - tread) / (1 - tread)
+          const cutTo = (base + g - lift) * T.bandHeight - floor[k]
+          if (cutTo < y) target[k] = y + weight * ((cutTo > 0 ? cutTo : 0) - y)
+        }
+      }
+    }
+    if (T.cirque > 0) {
+      // Cirques: one site at most per grid square, chosen by hash among the cells at the head of the
+      // shoulder. Each is an armchair: a floor at the shoulder's height that the Buggy can stand on,
+      // and a headwall where the cut fades back into the summit rock. Two cut back to back leave an
+      // arete between them, three leave a horn.
+      const grid = Math.max(8, Math.round(T.cirqueSpacing / fineCell))
+      const squares = Math.ceil(fineN / grid)
+      const before = Float64Array.from(target)
+      for (let gj = 0; gj < squares; gj++) {
+        for (let gi = 0; gi < squares; gi++) {
+          let best = -1, bestHash = -1
+          const j1 = Math.min(fineN, (gj + 1) * grid), i1 = Math.min(fineN, (gi + 1) * grid)
+          for (let j = gj * grid; j < j1; j++) {
+            for (let i = gi * grid; i < i1; i++) {
+              const k = j * fineN + i
+              if (!headSite[k]) continue
+              const hsh = hash01(i, j, pSeed + 11)
+              if (hsh > bestHash) { bestHash = hsh; best = k }
+            }
+          }
+          if (best < 0 || hash01(gi, gj, pSeed + 12) > 0.3 + 0.7 * T.cirque) continue
+          const ci = best % fineN, cj = (best - ci) / fineN
+          const radius = (44 + 50 * hash01(gi, gj, pSeed + 13)) * (0.7 + 0.5 * T.cirque)
+          const floorY = before[best]
+          const reach = Math.ceil(radius / fineCell)
+          for (let dj = -reach; dj <= reach; dj++) {
+            const j = ((cj + dj) % fineN + fineN) % fineN
+            for (let di = -reach; di <= reach; di++) {
+              const r = Math.sqrt(di * di + dj * dj) * fineCell
+              if (r >= radius) continue
+              const k = j * fineN + ((ci + di) % fineN + fineN) % fineN
+              // The floor rises a little toward its walls, so it drains to its lip and can hold a tarn.
+              const cut = before[k] - (floorY + 0.05 * r)
+              if (!(cut > 0)) continue
+              const v = before[k] - cut * (1 - smoothstep(0.5, 1, r / radius))
+              if (v < target[k]) target[k] = v
+            }
+          }
+          cirques.push({ i: ci, j: cj, floor: floorY, radius })
+        }
+      }
+    }
+  } else {
+    for (let k = 0; k < fineCount; k++) target[k] = broad[k] * gain * smoothstep(0.04, 0.5, footprint[k])
+  }
   lap('uplift')
 
   // Rock hardness: banded with height, so hard strata stand as cliff bands between scree ledges,
   // broken along the strike by a periodic noise. Computed only on non-fixed cells.
   const seed = subSeed(options.seed, 8071)
   const talusSpan = T.cliffTalus - T.screeTalus
-  const talus = (n: number, c: number, h: Float64Array, fixed: Uint8Array) => {
+  const talus = (n: number, c: number, h: Float64Array, fixed: Uint8Array, base?: Float64Array) => {
     const out = new Float64Array(n * n)
     const invBand = 1 / T.bandHeight
+    const strataCells = T.strataCells
     for (let j = 0; j < n; j++) {
       const row = j * n
       const zNorm = (j * c) / size
-      const pz6 = zNorm * 6, pz4 = zNorm * 4
+      const pz6 = zNorm * strataCells, pz4 = zNorm * 4
       for (let i = 0; i < n; i++) {
         const k = row + i
         if (fixed[k]) continue
         const xNorm = (i * c) / size
-        const warp = pperlin(xNorm * 6, pz6, seed, 6, 6)
-        const band = h[k] * invBand + 0.9 * warp
+        const warp = pperlin(xNorm * strataCells, pz6, seed, strataCells, strataCells)
+        const band = h[k] * invBand + T.strataWarp * warp
         const f = band - Math.floor(band)
         const massive = 0.5 + 0.5 * pperlin(xNorm * 4, pz4, seed + 3, 4, 4)
         const hard = clamp(smoothstep(0.55, 0.7, f) * (1 - smoothstep(0.88, 0.97, f)) * 0.8 + 0.45 * massive - 0.15, 0, 1)
+        if (base) {
+          // The glaciated range (#1009). Hard beds stand only in some of the rock, so a bench runs
+          // for a while, thins and is gone, instead of ringing every slope like a contour. And the
+          // whole angle eases toward the foot, where soil and scree lie gentler than rock.
+          const beds = smoothstep(0.55, 0.7, f) * (1 - smoothstep(0.88, 0.97, f)) * smoothstep(0.45, 0.7, massive)
+          const ease = 1 - T.footEase * (1 - smoothstep(0, 0.55 * T.summit, h[k] - base[k]))
+          // High rock is frost-shattered and bare: it stands steeper than anything below it.
+          const high = T.peakSteep * smoothstep(0.5 * T.summit, 0.85 * T.summit, h[k] - base[k])
+          out[k] = ((T.screeTalus + talusSpan * beds) * ease + high) * c
+          continue
+        }
         out[k] = (T.screeTalus + talusSpan * hard) * c
       }
     }
@@ -1034,6 +1408,9 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
   let fH: Float64Array = source
   for (let level = 0; T.streamPower && level < levels.length; level++) {
     const { factor, steps } = levels[level]
+    // The glaciated range is shaped by its profile: a level it asks no steps of is not run, so the
+    // profile reaches the 8 m lattice whole instead of through a 32 m copy of itself.
+    if (T.glaciate && steps === 0) continue
     const depth = levels.length - 1 - level
     const n = fineN / factor, c = fineCell * factor
     const lFloor = floors[depth], lTarget = targets[depth]
@@ -1044,7 +1421,8 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
       fixed[k] = isFixed
       if (isFixed) {
         uplift[k] = 0
-        h[k] = factor === 1 ? source[k] : lFloor[k]
+        // The glaciated range keeps a valley floor's own gentle ground but not a stray crag standing on it.
+        h[k] = factor !== 1 ? lFloor[k] : T.glaciate && source[k] > lFloor[k] + 8 ? lFloor[k] + 8 : source[k]
       } else {
         uplift[k] = lTarget[k] * perStep
         if (start) {
@@ -1056,7 +1434,15 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         }
       }
     }
-    evolve(h, lFloor, uplift, talus(n, c, h, fixed), fixed, n, c, steps, T, relSnow(lFloor), seed + level)
+    const repose = talus(n, c, h, fixed, T.glaciate ? lFloor : undefined)
+    let wearScale: Float64Array | null = null
+    if (T.glaciate) {
+      // Streams cut hardest into the high rock, where the gullies and arêtes are, and lightly into
+      // the shoulders and footslopes, which stay whole enough to drive.
+      wearScale = new Float64Array(n * n)
+      for (let k = 0; k < wearScale.length; k++) wearScale[k] = T.lowWear + (1 - T.lowWear) * smoothstep(0.4 * T.summit, 0.8 * T.summit, lTarget[k])
+    }
+    evolve(h, lFloor, uplift, repose, fixed, n, c, steps, T, relSnow(lFloor), seed + level, wearScale)
     relief = new Float64Array(n * n)
     for (let k = 0; k < h.length; k++) relief[k] = h[k] - lFloor[k]
     fH = h
@@ -1069,18 +1455,32 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     const d = fH[k] - floor[k]
     if (d > topNew) topNew = d
   }
-  const restore = topNew > 1 ? Math.min(T.restoreCap, topSource * 0.97 / topNew) : 1
+  const restore = topNew <= 1 ? 1
+    : T.glaciate ? clamp(T.summit / topNew, 0.6, 1.25)
+    : Math.min(T.restoreCap, topSource * 0.97 / topNew)
 
   // 5. Back to the 4 m grid.
   const newRelief = new Float64Array(fineCount)
-  for (let k = 0; k < fineCount; k++) newRelief[k] = (fH[k] - floor[k]) * restore
+  if (T.glaciate && restore > 1) {
+    // Reaching the summit height by scaling the whole range would steepen every slope with it,
+    // footslopes and valley floors included. Stretch only the upper part: steep summit rock over
+    // flanks and floors that stay as gentle as the processes left them.
+    const lo = 0.4 * topNew
+    for (let k = 0; k < fineCount; k++) {
+      const r = fH[k] - floor[k]
+      newRelief[k] = r * (1 + (restore - 1) * smoothstep(lo, topNew, r))
+    }
+  } else {
+    for (let k = 0; k < fineCount; k++) newRelief[k] = (fH[k] - floor[k]) * restore
+  }
   const smoothRelief = blur(newRelief, fineN, Math.max(1, Math.round(T.sharpenRadius / fineCell / 1.7)), 2, fineScratch)
   for (let k = 0; k < fineCount; k++) {
     const r = newRelief[k]
     const v = r + T.sharpen * (r - smoothRelief[k]) * smoothstep(10, 80, r)
     newRelief[k] = v > 0 ? v : 0
   }
-  const apron = apronField(newRelief, fineN, fineCell, seed + 211, T, fineScratch)
+  // The glaciated range's alps are its footslopes: it takes no painted apron.
+  const apron = T.glaciate ? new Float64Array(fineCount) : apronField(newRelief, fineN, fineCell, seed + 211, T, fineScratch)
   for (let k = 0; k < fineCount; k++) if (apron[k] > newRelief[k]) newRelief[k] = apron[k]
   lap('apron')
 
@@ -1236,5 +1636,9 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
   for (let j = 0; j < resolution; j++) heights[j * resolution + span] = heights[j * resolution]
   for (let i = 0; i < resolution; i++) heights[span * resolution + i] = heights[i]
   lap('compose')
-  return { fineN, floor, relief: newRelief }
+  return {
+    fineN, floor, relief: newRelief,
+    /** Cirques cut into the glaciated range: centre (world metres) and radius. Empty in the eroded ranges. */
+    cirques: cirques.map(c => ({ x: c.i * fineCell - size / 2, z: c.j * fineCell - size / 2, radius: c.radius })),
+  }
 }
