@@ -25,7 +25,6 @@ import { liftShare, strataFor } from '../../fx/post/cloudLook'
 import type { Terrain } from '../Terrain'
 import { seaLevel } from '../seaLevel'
 import { weatherSynoptic } from '../../../shared/previewParams'
-import { cloudCoverage } from '../sky/skyParams'
 import { atmosphereValue, sharedWeather, systemSpeed, weatherCapCloud, weatherDrying, weatherOrographic, weatherStormCloud, weatherWetting, weatherWindTerrain } from './params'
 import { type SynopticSystems, placeSystems, sampleSystems } from './synoptic'
 import { WIND_PARAM_IDS, prevailingWindBaseHeading, weatherTime } from './wind'
@@ -563,11 +562,12 @@ export function neutralWeatherTexture(): THREE.DataTexture {
 
 /**
  * What the rain the ground remembers answers to with cap cloud on. It is the deck of worldWeather.ts, taken from the settings
- * themselves: the first soak is laid out before there is a sky to ask.
+ * themselves: the first soak is laid out before there is a sky to ask. The sky's settings are looked up by name, as the
+ * look is, so that whoever loads this file does not load the sky and the land with it.
  */
 export function rainRule(): RainRule | null {
   if (!(weatherCapCloud.value > 0)) return null
-  const air = atmosphereValue(), planet = air > 0 ? cloudCoverage.value : 0
+  const air = atmosphereValue(), planet = air > 0 ? Number(params.get('weather.cloudCoverage')?.value ?? 0) : 0
   const cover = Math.min(1, planet * strataFor(Math.round(Number(params.get('terrain.look')?.value ?? 2)), air).cumulus)
   return { cover, liftShare: liftShare(planet, cover), local: 1 }
 }
@@ -733,7 +733,7 @@ export function createWeatherMap(
     else if (id === weatherCapCloud.def.id) again(weatherStormCloud.value > 0)
     else if (id === weatherStormCloud.def.id && weatherCapCloud.value > 0) again(true)
     // The planet's cover and air are only in the ground's memory where its rain answers to the cover over the place.
-    else if (weatherCapCloud.value > 0 && (id === cloudCoverage.def.id || id === 'world.atmosphere')) again()
+    else if (weatherCapCloud.value > 0 && (id === 'weather.cloudCoverage' || id === 'world.atmosphere')) again()
   })
   const unsubscribe = () => { unsubscribeTerrain(); unsubscribeSetting() }
   const made: WeatherMap = {
