@@ -473,7 +473,9 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       if (!reach[gk[l]] && (face[l] > T.routeFace || Math.abs(heights[gk[l]] - hs[l]) > T.routeDepth)) bar[l] = 1
     }
     // Least cost from every reached cell that borders unreached ground.
-    const dist = new Float32Array(N).fill(Infinity), prev = new Int32Array(N).fill(-1)
+    // Doubles: with float32 costs a popped key rounded above its stored cost read as stale, and about half the
+    // cells were never expanded (the test massif's search never got past the face's first cell).
+    const dist = new Float64Array(N).fill(Infinity), prev = new Int32Array(N).fill(-1)
     const hk: number[] = [], hv: number[] = []
     const push = (c: number, l: number) => {
       let a = hk.length
@@ -513,7 +515,7 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
     }
     let end = -1, nearL = -1, nearD = Infinity
     // The search's own length, not its cost, bounds it: on a 0.8 face a 480 m climb costs past any cost cap.
-    const gone = new Float32Array(N), longest = T.maxLength * 1.3
+    const gone = new Float64Array(N), longest = T.maxLength * 1.3
     while (hk.length) {
       const c = hk[0], l = pop()
       if (c > dist[l]) continue
