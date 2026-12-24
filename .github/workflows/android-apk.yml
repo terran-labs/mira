@@ -68,3 +68,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$VERSION" tools/android-webview/build/apks/*.apk --clobber
+
+  # Say on the release's own page that its app build failed, and take the line away once a rerun
+  # succeeds: six failures in a row went by unseen (#1111). A job of its own, so a build that never
+  # starts is reported too. The release is already public by now, so nothing here can fail it.
+  report:
+    needs: build
+    if: always() && github.event_name == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: repos/${{ github.repository }}/releases/${{ github.event.release.id }}
+          RESULT: ${{ needs.build.result }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          cd "$RUNNER_TEMP"
+          gh api "$RELEASE" --jq '.body // ""' > before.md
+          sed '/<!-- android build -->/d' before.md > after.md
+          if [ "$RESULT" != success ]; then
+            printf '\n%s\n' "The Android app build for this release failed ([build log]($RUN)). <!-- android build -->" >> after.md
+          fi
+          cmp -s before.md after.md || gh api --method PATCH "$RELEASE" -F body=@after.md --silent

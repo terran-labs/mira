@@ -1,6 +1,6 @@
 #!/bin/bash
 # Give GitHub Actions the Android signing key that make-signing-key.sh made (#1111).
-#   tools/android-webview/set-signing-secrets.sh <the folder it wrote>
+#   tools/android-webview/set-signing-secrets.sh ~/mira-android-key
 #
 # gh reads each value from its file on standard input and encrypts it before sending. This prints the
 # certificate's fingerprint and the secrets' names only.
@@ -38,7 +38,7 @@ if grep -qx ANDROID_KEYSTORE_BASE64 <<< "$existing"; then
     refuse "$repo already has a signing key"
 fi
 
-echo "$fingerprint"
+echo "Certificate SHA-256 fingerprint: ${fingerprint#*=}"
 for name in $secrets; do
     gh secret set "$name" --repo "$repo" < "$name"
 done

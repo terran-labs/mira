@@ -1,6 +1,7 @@
 #!/bin/bash
 # Make the one key that signs both Android apps, cc.mira.app and cc.mira.beta (#1111).
-#   tools/android-webview/make-signing-key.sh <new or empty folder outside every git checkout>
+#   tools/android-webview/make-signing-key.sh ~/mira-android-key
+# The folder must be new or empty, and outside every git checkout.
 #
 # Run it once, ever. Android accepts an update only from the key that signed the installed app, so a
 # second key means every player uninstalls first, and a lost key cannot be made again.
@@ -15,17 +16,17 @@ unset CDPATH OPENSSL_CONF GIT_DIR GIT_WORK_TREE GIT_CEILING_DIRECTORIES
 
 # Permanent once an app signed with them is installed. The name is public inside every APK.
 bits=4096
-days=10000
-key_alias=mira # Java lowercases aliases in a PKCS12 store
+days=10958 # 30 years
 organisation='Terran Labs'
 common_name=Mira
+key_alias=mira # Only a label in the store, in lower case because Java lowercases it.
 
 refuse() {
     echo "make-signing-key: $1" >&2
     exit 1
 }
 
-[ $# -eq 1 ] && [ -n "$1" ] || refuse 'give one folder, new or empty, outside every git checkout'
+[ $# -eq 1 ] && [ -n "$1" ] || refuse 'give one folder for the key, for example ~/mira-android-key'
 
 # Settle where the files would go before creating anything there.
 if [ -d "$1" ]; then
@@ -110,7 +111,7 @@ certified=$(openssl x509 -in certificate.pem -noout -pubkey 2>>working.log)
 fingerprint=$(openssl x509 -in certificate.pem -noout -fingerprint -sha256 2>>working.log)
 
 finished=1
-echo "$fingerprint"
-echo "$dir"
+echo "Certificate SHA-256 fingerprint: ${fingerprint#*=}"
+echo "Files in $dir:"
 printf '  %s\n' mira-release.p12 certificate.pem ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD \
     ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD

@@ -34,27 +34,27 @@ This installs `cc.mira.beta.dev` ("Mira Beta (Dev)"), enables `WebView.setWebCon
 
 ## Release signing
 
-One key signs both apps. Make it once, on a trusted machine, in a new folder outside every git checkout:
+One key signs both apps. Make it once, on a trusted machine. In a terminal, from the repository root:
 
-    tools/android-webview/make-signing-key.sh <folder>
+    tools/android-webview/make-signing-key.sh ~/mira-android-key
 
-It needs only openssl. The folder then holds the key (`mira-release.p12`, a PKCS12 store), its public certificate and one file for each of the four values the workflow reads. The passwords are generated and never shown. It prints the certificate's SHA-256 fingerprint: record it, because every later release must verify with the same one.
+The folder must be new or empty, and outside every git checkout. The script asks nothing and needs only openssl. The folder then holds the key (`mira-release.p12`, a PKCS12 store), its public certificate and one file for each of the four values the workflow reads. The passwords are generated and never shown. The script prints the certificate's SHA-256 fingerprint and the file names. Record the fingerprint, because every later release must verify with the same one.
 
 These cannot change once somebody has installed an app signed with the key:
 
 - RSA, 4096 bits. Google Play accepts RSA of 2048 bits or more for an app signing key.
-- Valid for 10,000 days, about 27 years. Android recommends 25 or more, and an expired key ends seamless updates.
-- Alias `mira`, and the name `O=Terran Labs, CN=Mira`, which anyone can read inside every APK.
+- Valid for 30 years (10,958 days). Android recommends 25 or more, and an expired key ends seamless updates.
+- The certificate name `O=Terran Labs, CN=Mira`, which anyone can read inside every APK. The alias `mira` is only a label inside the store.
 
 Back up the whole folder in two places before the first signed release. Android accepts an update only from the key that signed the installed app, so losing it means every player uninstalls to get the next version. To keep sideloaded installs upgradeable when enrolling in Play App Signing, give Play this same key. A Play upload key serves a different purpose.
 
 Then give GitHub Actions the four values:
 
-    tools/android-webview/set-signing-secrets.sh <folder>
+    tools/android-webview/set-signing-secrets.sh ~/mira-android-key
 
 It checks that the store opens with its password and sets `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` and `ANDROID_KEYSTORE_BASE64`, each read from its file. It refuses if the repository already has a key.
 
-Publishing a GitHub Release with a Mira version tag builds both flavors, verifies their signatures and uploads both APKs to that release. Manual runs take a version and channel and store the signed APKs as workflow artifacts. CI requires the distribution key.
+Publishing a GitHub Release with a Mira version tag builds both flavors, verifies their signatures and uploads both APKs to that release. Manual runs take a version and channel and store the signed APKs as workflow artifacts. CI requires the distribution key. If a release's app build fails, the workflow adds a line with the build log to that release's page, and removes it when a rerun succeeds. The release itself is already public and is not affected.
 
 ## Validation
 
