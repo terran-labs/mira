@@ -37,7 +37,7 @@ beforeEach(() => { made.length = 0; nextEnable = 'live'; now = 1_000; vi.spyOn(p
 afterEach(() => { params.set(voiceOn.def.id, true); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 async function control() {
-  const makeEl = (): Record<string, unknown> => Object.assign(new EventTarget(), {
+  const makeEl = (): unknown => Object.assign(new EventTarget(), {
     className: '', textContent: '', type: '', hidden: false, open: false, disabled: false, title: '',
     classList: { toggle: vi.fn(), add: vi.fn(), remove: vi.fn() }, dataset: {} as Record<string, string>,
     add: vi.fn(), setAttribute: vi.fn(), getAttribute: () => null, append: vi.fn(), remove: vi.fn(), replaceChildren: vi.fn(),
