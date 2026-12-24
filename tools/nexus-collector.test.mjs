@@ -17,6 +17,8 @@ test('a job that ends 0 with failed tests is failed, and its line says why', () 
   assert.equal(stateOf(job('a'), lines), 'failed')
   assert.match(resultLine(job('a'), lines), /^rc=0, but tests failed; Tests 2 failed \| 59 passed \(61\)/)
   assert.equal(stateOf(job('a'), ['ℹ fail 3']), 'failed')
+  // Bug: the line quoted the last of several test runs, which had passed, beside the word failed.
+  assert.match(resultLine(job('a'), ['  Tests  1 failed | 17 passed (18)', '  Tests  29 passed (29)']), /Tests 1 failed/)
   assert.equal(stateOf(job('a'), ['      Tests  61 passed (61)', 'ℹ fail 0']), 'passed')
 })
 

@@ -108,11 +108,20 @@ function setUp(name) {
   const record = join(at, 'record.json')
   const tool = (...args) => {
     const r = spawnSync(process.execPath, [TOOL, '--out', record, ...args], { cwd: repo, env, encoding: 'utf8' })
+    assert.ok(existsSync(record), `the tool wrote no record: ${r.stderr}`)
     return { ...r, record: JSON.parse(readFileSync(record, 'utf8')) }
   }
   const remote = () => Object.fromEntries(git('ls-remote', 'origin', 'refs/heads/*').split('\n').map((l) => l.split('\t').reverse()).map(([ref, sha]) => [ref.replace('refs/heads/', ''), sha]))
   return { at, repo, nexus, bin, git, write, commit, tool, remote }
 }
+
+// Bug: a scheduled job that already runs at low priority stopped before it read anything (Nexus, 24 December 2026).
+test('it runs when it is started at a lower priority than its own', () => {
+  const { repo, at } = setUp('nice')
+  const r = spawnSync('nice', ['-n', '15', process.execPath, TOOL, '--out', join(at, 'nice.json')], { cwd: repo, encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(JSON.parse(readFileSync(join(at, 'nice.json'), 'utf8')).ok, true)
+})
 
 test('push sends the ready branches and nothing else; a plain run sends nothing', () => {
   const { git, commit, tool, remote, write, repo } = setUp('push')
