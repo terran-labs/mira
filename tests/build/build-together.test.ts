@@ -48,14 +48,17 @@ let room: Room
 let page: { store: Map<string, string>; frames: (() => void)[] }
 const [PAD, GATE, TERRACE] = ['pad', 'gate', 'terrace'].map(id => PIECE_KINDS.find(k => k.id === id)!)
 
+/** How high a vehicle's middle is over what its wheels stand on, m. */
+const REST = 0.9
+
 interface Fold { grid: El }
 interface Dock { toolButtons: Record<string, El>; hint: El; summary: string; shelves: Map<string, Fold>; everyone: { element: El; checked: boolean }; tool: string; kind: unknown; brushRadius: number; choose(k: unknown): void; chooseBrush(b: unknown): void; pick: () => unknown; stroke: unknown }
 
-function player(name: string, token: string, store = new Map<string, string>(), online = true, ground = 30, sea = -Infinity) {
+function player(name: string, token: string, store = new Map<string, string>(), online = true, ground = 30, sea = -Infinity, vehicle = { x: 900, y: 31, z: 900 }) {
   const mine = { store, frames: [] as (() => void)[] }
   const on = <T>(run: () => T): T => { const was = page; page = mine; try { return run() } finally { page = was } }
   const copy = new RoomBuild()
-  const me = { key: KEY, vehicle: { x: 900, y: 31, z: 900 }, bots: [] as { x: number; y: number; z: number }[], reshaped: 0,
+  const me = { key: KEY, vehicle, bots: [] as { x: number; y: number; z: number }[], reshaped: 0,
     /** How high each thing in this player's world stands. */
     standing: [] as number[],
     /** The Build card in the side panel, whether it is open, and whether its camera flies. */
@@ -76,6 +79,9 @@ function player(name: string, token: string, store = new Map<string, string>(), 
     card: body => { me.card = body !== null; if (!body) me.open = false }, cardOpen: () => me.open,
     buildCamera: reach => { me.flying = reach !== null }, buildCameraHolds: () => me.holds, moveCamera: () => {}, aimCamera: () => {},
     solo: () => !net, reshape: () => { me.reshaped++ }, vehicle: () => me.vehicle, others: () => me.bots, bots: () => me.bots, worldSize: () => 4096,
+    // A foundation: the ground it buried is shut in under its floor (built-solid.test.ts asks real ones).
+    vehicleRest: () => REST, solidAt: (x, y, z) => Math.hypot(x, z) < 8 && y - REST < (me.standing[0] ?? -Infinity),
+    arriveAt: (x, y, z) => { me.vehicle = { x, y: y + REST, z } },
   }
   const mode = on(() => new BuildMode(host)), dock = mode as unknown as Dock
   const join = () => { net = joinRoom(room, name, true, token, copy, token.slice(0, 1).repeat(32)) }
@@ -441,6 +447,23 @@ describe('ground that has moved since it was built on', () => {
     expect(me.me.standing).toEqual([40, 30])
     me.me.vehicle = { x: 600, y: 41, z: 0 }; play(200, me)
     expect(me.me.standing).toEqual([40, 40])
+  })
+
+  it('is not over the head of whoever comes back to it, whichever of the two is put back first', () => {
+    const me = player('Me', HOST, undefined, false)
+    play(100, me); me.build(0); play(4000, me)
+    // The ground is six metres higher now, and where they had parked on the pad is under it. A reload
+    // sets them on that ground (core/resume.ts), which is inside the pad's foundation.
+    const parked = { x: 2, y: 35.5 + REST, z: 2 }
+    const early = player('Me', HOST, new Map(me.store), false, 36, -Infinity, parked)
+    const late = player('Me', HOST, new Map(me.store), false, 36)
+    play(200, early, late)
+    late.me.vehicle = parked
+    late.on(() => late.mode.arriveClear())
+    for (const who of [early, late]) {
+      expect(ys(who)).toEqual([36])
+      expect(who.me.vehicle).toEqual({ x: 2, y: pieceTops(who.mode.pieces[0])[0].y + REST, z: 2 })
+    }
   })
 
   it('does not take a high deck away from a friend who is on it', () => {

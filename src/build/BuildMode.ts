@@ -1091,20 +1091,22 @@ export class BuildMode {
   private get widest(): number { return this.guest ? Math.max(MIN_BRUSH, buildGuestBrush.value) : MAX_BRUSH }
 
   /**
-   * Arriving in a room where somebody has built where this player's saved pose is. The world they
-   * come into is not the one they left: a wall may stand where they parked. That is an arrival
+   * Arriving in a room where somebody has built where this player's saved pose is, or coming back to
+   * a base that has been brought up with its ground (followGround). The world they come into is not the one they left: a wall may stand where they parked. That is an arrival
    * into a different world, as entering another planet is, and not the game moving a player for
    * where they drove (AGENTS.md, "nothing but physics moves a player for where they drove": "Only
    * entering a different world starts at a spawn pad"). So at the moment of joining, and only
    * then, a vehicle found in the solid parts of what is built arrives on the deck above it or on
    * the nearest clear ground. A vehicle inside a hangar or a dome, under a terrace or on a deck is
    * somewhere a vehicle can be, and stays. Never on a reconnect, and never for anything built
-   * after they arrived: that waits for them to be clear of it (apply).
+   * after they arrived: that waits for them to be clear of it (apply). Asked twice, because either
+   * can be first: when the pieces go up (takeUp), and when a reload has set the vehicle down
+   * (core/resume.ts onRestored).
    */
-  private arriveClear(): void {
+  arriveClear(): void {
     const v = this.host.vehicle?.()
     const solidAt = this.host.solidAt
-    if (!v || !solidAt || !this.host.arriveAt) return
+    if (!this.shown || !v || !solidAt || !this.host.arriveAt) return
     const to = clearArrival(v, this.host.vehicleRest?.() ?? 0, this.now.p, this.size,
       (x, z) => this.host.heightAt(x, z), (x, y, z) => solidAt(x, y, z))
     if (to) this.host.arriveAt(to.x, to.y, to.z)

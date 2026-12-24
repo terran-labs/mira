@@ -135,6 +135,7 @@ async function main(): Promise<void> {
   let ufoVisitHold = false
   /** True while the player is in build mode (#542). Their vehicle is parked: idle cruising must not drive it off. */
   let isBuilding = () => false
+  let clearOfBuilt = () => {}
   // A link's world, else this tab's resumed session, else a fresh random planet. Automated
   // browsers (navigator.webdriver: the smoke tests, frame profiles and shot tools) keep the
   // old fixed seed 1, so their measurements compare from run to run.
@@ -931,6 +932,7 @@ async function main(): Promise<void> {
       saved: sessionSnapshot, network: connection,
       canSave: () => shell.playing && !shell.transitioning,
       cameraMode: () => cameraBeforeBuild,
+      onRestored: () => clearOfBuilt(),
       entrySearch: lobbyAddress.playURL().search,
     }), 'Session resume')
   }
@@ -1261,6 +1263,7 @@ async function main(): Promise<void> {
   })
   shell.worldInUse = () => build.isActive
   isBuilding = () => build.isActive
+  clearOfBuilt = () => build.arriveClear()
   // Lift me out (#542): offered while the ground a player shaped leaves no way to drive out (build/wayOut.ts).
   let groundChanges = 0
   let passage: ReturnType<NonNullable<typeof terrain.builtPassage>> = null
