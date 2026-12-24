@@ -92,7 +92,7 @@ import { botManagement, canModerate, type ModerationReason, type RoomKind } from
 import type { ReportReasonId, ReportResult, ReportStatus } from '../../shared/report'
 import { deviceLabelSync, deviceModel } from '../core/device'
 import { localStore } from '../core/safeStorage'
-import { CLOSE_EJECTED, cleanHornHz, type BanishChoice, type BotTraits, type BotTraitsPatch } from '../../shared/protocol'
+import { CLOSE_EJECTED, cleanHornHz, cleanHornMs, type BanishChoice, type BotTraits, type BotTraitsPatch } from '../../shared/protocol'
 import type { BotGearOption } from '../bots/gear'
 import { seededRandom } from '../bots/random'
 import { playWithMe } from '../bots/play/PlayDirector'
@@ -133,12 +133,16 @@ import { grappleGroundHeight } from '../gear/bungee/drape'
 
 /** The slice of GameAudio (src/audio) networking uses. */
 export interface NetAudio {
-  /** Set by networking: called when the local horn sounds, with its pitch (#847). */
-  onHornSounded?: (hz: number) => void
-  /** Another player's horn, heard from their vehicle (#847). Optional, like `cue`. */
+  /** Set by networking: called as the local horn starts, with its pitch, and as it is let go, with how long it was held in ms (#847, #1039). */
+  onHornDown?: (hz: number) => void
+  onHornUp?: (ms: number) => void
+  /** Another player's horn, heard from their vehicle (#847): one toot, from a game that cannot hold it. Optional, like `cue`. */
   remoteHorn?(position: { x: number; y: number; z: number }, hz: number, voice?: number): void
   /** Bots play a tune on their horns (#1023), each heard from where `players` says it is, `wait` seconds from now. */
   hornTune?(tune: number, players: readonly (() => { x: number; y: number; z: number } | undefined)[], wait: number): void
+  /** Player `from` holds their horn, wherever `at` says they are, until they let go (#1039). */
+  remoteHornDown?(from: number, at: () => { x: number; y: number; z: number } | undefined, hz: number, voice?: number): void
+  remoteHornUp?(from: number, ms: number): void
   /** The local player's place among the people in the room, which picks their horn's part in a musical convoy (#869). */
   hornVoice?: () => number
   voiceContext?: AudioContext
@@ -572,7 +576,8 @@ export class NetClient implements System {
     const { game, player } = ctx
     // Our horn, told to a room that relays horns (#847). The audio paces it; we only pass it on.
     if (ctx.audio) {
-      ctx.audio.onHornSounded = hz => { if (this.connected && this.roomHorn) this.send({ type: 'horn', hz }) }
+      ctx.audio.onHornDown = hz => { if (this.connected && this.roomHorn) this.send({ type: 'horn', hz, hold: true }) }
+      ctx.audio.onHornUp = ms => { if (this.connected && this.roomHorn) this.send({ type: 'horn', end: ms }) }
       // With the room gone the list of people lingers, and a horn on its own is the plain one.
       ctx.audio.hornVoice = () => this.connected ? this.hornPlace(this.id) : 0
     }
@@ -1746,7 +1751,7 @@ export class NetClient implements System {
 
   dispose(): void {
     this.pendingPadStack = null
-    if (this.ctx.audio) { this.ctx.audio.onHornSounded = undefined; this.ctx.audio.hornVoice = undefined }
+    if (this.ctx.audio) { this.ctx.audio.onHornDown = undefined; this.ctx.audio.onHornUp = undefined; this.ctx.audio.hornVoice = undefined }
     this.listenerAbort.abort()
     for (const off of this.offHooks.splice(0)) off()
     this.chat.dispose()
@@ -2939,6 +2944,11 @@ export class NetClient implements System {
     }
   }
 
+  /** Where another player's horn is now, or nothing once it can no longer be heard: they left, we lost the room, or they were muted here. */
+  private hornAt(id: number): { x: number; y: number; z: number } | undefined {
+    return this.connected && !this.chat.muted.has(id) ? this.remotes.get(id)?.vehicle.object.position : undefined
+  }
+
   /**
    * A player's place among the people here, by who arrived first (#869). Everyone holds the same
    * list, so everyone hears the same player on the same part of the chord. The first three
@@ -3141,9 +3151,15 @@ export class NetClient implements System {
       case 'horn': {
         // Heard from where their vehicle is drawn here. One we cannot see is one we cannot hear,
         // and a player we muted is muted here too.
-        const at = msg.from !== this.id && !this.chat.muted.has(msg.from) ? this.remotes.get(msg.from)?.vehicle.object.position : undefined
-        const hz = cleanHornHz(msg.hz)
-        if (at && hz !== null) { try { this.ctx.audio?.remoteHorn?.(at, hz, this.hornPlace(msg.from)) } catch { /* audio without a horn */ } }
+        const { from } = msg, audio = this.ctx.audio
+        if (from === this.id) break
+        try {
+          if ('end' in msg) { audio?.remoteHornUp?.(from, cleanHornMs(msg.end) ?? 0); break }
+          const hz = cleanHornHz(msg.hz), at = this.hornAt(from)
+          if (!at || hz === null) break
+          if (msg.hold) audio?.remoteHornDown?.(from, () => this.hornAt(from), hz, this.hornPlace(from))
+          else audio?.remoteHorn?.(at, hz, this.hornPlace(from))
+        } catch { /* audio without a horn */ }
         break
       }
       case 'cord':
