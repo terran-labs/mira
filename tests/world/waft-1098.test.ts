@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { PerspectiveCamera, Raycaster, Scene, SkinnedMesh, Vector3 } from 'three/webgpu'
+import { GLSLNodeBuilder, PerspectiveCamera, Raycaster, Scene, SkinnedMesh, Vector3, WGSLNodeBuilder } from 'three/webgpu'
+import { HeadlightSpot } from '../../src/vehicles/effects/headlightSpot'
+import { LAMP_DARK_GAIN_MAX } from '../../src/vehicles/effects/lampDarkGround'
+import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
 import { createWaftStudy } from '../../src/world/creatures/waft'
 import { createBody } from '../../src/world/creatures/waft/body'
@@ -99,6 +102,20 @@ it('holds the pose and light through a pause, then removes the gardener with the
   expect(lights).toEqual(saved)
   resident.dispose()
   expect(scene.children).toHaveLength(0)
+})
+
+it('draws the eyes and translucent petals in headlights without turning the pupils grey', () => {
+  const body = createBody(51, ['near'])
+  try {
+    const groundBoost = new RegExp('1\\.0, ' + LAMP_DARK_GAIN_MAX + '\\.0 \\)')
+    for (const [name, Builder] of [['wgsl', WGSLNodeBuilder], ['glsl', GLSLNodeBuilder]] as const) {
+      for (const mesh of [body.inner, body.mantle]) {
+        const { vertex, fragment } = buildStages(mesh, Builder, [new HeadlightSpot(0xffffff, 1, 50)])
+        expect(shaderScopeErrors(vertex, fragment, name), mesh.name).toEqual([])
+        if (name === 'wgsl') expect(fragment).not.toMatch(groundBoost)
+      }
+    }
+  } finally { body.dispose() }
 })
 
 describe('the Waft on the stand', () => {

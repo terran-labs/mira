@@ -1,5 +1,6 @@
 import { MeshStandardNodeMaterial, SkinnedMesh, Vector3 } from 'three/webgpu'
 import { atan, attribute, dot, float, normalView, positionGeometry, positionViewDirection, sin, smoothstep, uniform, uv, vec3 } from 'three/tsl'
+import { lampsAsPainted } from '../../../vehicles/effects/lampDarkGround'
 import { applyCurve } from '../../curve'
 import { nightVisNode } from '../../terrain/bioGlow'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
@@ -22,6 +23,10 @@ export function createBody(seed: number, levels: readonly Detail[], stand = fals
   const tissue = new MeshStandardNodeMaterial({ transparent: true, depthWrite: false, roughness: .62 })
   flesh.name = 'Waft eyes and hands'
   tissue.name = 'Waft folded mantle'
+  // Keep the pupils and the dark folds between petals out of the
+  // headlight boost for roads. The wet glint and the inner light remain.
+  lampsAsPainted(flesh)
+  lampsAsPainted(tissue)
   // The glint stays small. Thin tissue transmits more near the middle of
   // the bell and less where we look through it along the edge.
   flesh.emissiveNode = light.mul(uv().x)
