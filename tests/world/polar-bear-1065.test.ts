@@ -75,6 +75,55 @@ describe('Glacial polar bears', () => {
       }
     })
 
+  it('closes the seated haunch at every distance and keeps the top of the knee facing up', () => {
+    for (const mobile of [false, true]) {
+      const { run, bear, meshes, dispose } = build(BEAR_FAMILIES[1][0], mobile)
+      run({ sit: 1 }, 0)
+      const into = bear.rig.root.matrixWorld.clone().invert()
+      for (const mesh of meshes.filter(m => m.name.endsWith('coat'))) {
+        const { position, normal, skinWeight, skinIndex } = mesh.geometry.attributes
+        const index = mesh.geometry.index!.array
+        const place = skinPlacer(mesh, into)
+        const points = Array.from({ length: position.count }, (_, i) => place(i, new THREE.Vector3()))
+        // Weld the two copies of a seam by their posed position. Single triangles are hairs.
+        const ids = new Map<string, number>(), edges = new Map<number, number>()
+        const visits = new Uint16Array(points.length)
+        for (const i of index) visits[i]++
+        const vertex = points.map(p => {
+          const key = p.toArray().map(x => Math.round(x * 1e5)).join(' ')
+          if (!ids.has(key)) ids.set(key, ids.size)
+          return ids.get(key)!
+        })
+        const transforms = mesh.skeleton.bones.map((bone, i) =>
+          into.clone().multiply(bone.matrixWorld).multiply(mesh.skeleton.boneInverses[i]))
+        const face = new THREE.Vector3(), light = new THREE.Vector3(), tmp = new THREE.Vector3()
+        for (let j = 0; j < index.length; j += 3) {
+          const a = index[j], b = index[j + 1], c = index[j + 2]
+          if (visits[a] === 1 && visits[b] === 1 && visits[c] === 1) continue
+          for (let k = 0; k < 3; k++) {
+            const u = vertex[index[j + k]], v = vertex[index[j + (k + 1) % 3]]
+            if (u === v) continue
+            const key = Math.min(u, v) * points.length + Math.max(u, v)
+            edges.set(key, (edges.get(key) ?? 0) + (u < v ? 1 : -1))
+          }
+          // The dark cup in the lab had no open edges. Its upward faces were lit from underneath.
+          const p = points[a]
+          if (position.getX(a) >= 0 || Math.abs(p.z) < .29 || p.y < .5) continue
+          face.subVectors(points[b], p).cross(tmp.subVectors(points[c], p)).normalize()
+          if (face.y <= .5) continue
+          light.setScalar(0)
+          for (const i of [a, b, c]) for (let k = 0; k < 4; k++) {
+            tmp.fromBufferAttribute(normal as THREE.BufferAttribute, i).transformDirection(transforms[skinIndex.getComponent(i, k)])
+            light.addScaledVector(tmp, skinWeight.getComponent(i, k))
+          }
+          if (light.normalize().y < -.35) throw new Error('Inverted knee on ' + mesh.name)
+        }
+        expect([...edges.values()].every(x => x === 0), mesh.name).toBe(true)
+      }
+      dispose()
+    }
+  })
+
   it('keeps weight over fixed supports while reaching, sniffing and sitting across a slope', () => {
     const slope = (x: number, z: number) => .12 * x + .17 * z
     for (const info of BEAR_FAMILIES[0]) {

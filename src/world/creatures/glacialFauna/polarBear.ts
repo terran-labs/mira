@@ -172,11 +172,22 @@ function growLeg(body: Sculpt, root: THREE.Group, b: Build, back: Hold, limb: Be
     [x + dx * offset, y, z * outside, a * thick, w * thick]
   const pad = (y: number, heel: number, front: number, width: number) =>
     [x + .5 * (front - heel), y, z, .5 * (front + heel), wide * width]
-  body.over(leg).limb(socket, [
+  // At the haunch the first ring leaves the socket below the rim. Starting
+  // it up inside the rump turns its top inward as the knee swings forward.
+  const socketRings = fore ? [
     row(.43, elbow.y + reach * .35, .219, .146, .83),
     row(.53, elbow.y + reach * .22, .213, .145, .92),
     row(.60, elbow.y + reach * .10, .198, .14, .975),
     row(.65, elbow.y, .178, .134), row(.64, elbow.y - .13 * low, .155, .127),
+  ] : [
+    row(.47, elbow.y + reach * .13, .177, .139, 1.02),
+    row(.54, elbow.y + reach * .06, .174, .138, 1.03),
+    row(.6, elbow.y, .17, .135, 1.03),
+    row(.62, elbow.y - .085 * low, .16, .13, 1.025),
+    row(.61, elbow.y - .17 * low, .15, .124, 1.015),
+  ]
+  body.over(leg).limb(socket, [
+    ...socketRings,
     row(.55, elbow.y - .28 * low, .137, .117), row(.41, elbow.y - .46 * low, .124, .111),
     row(.27, elbow.y - .65 * low, .111, .104), row(.13, elbow.y - .82 * low, .102, .098),
     row(.05, wrist.y + .031, .096, .095), row(.01, wrist.y, .092, .092),
@@ -487,14 +498,17 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
         const phase = smooth(weight, .03 + .085 * (i % 2), .85 + .085 * (i % 2))
         const probe = i === 0 ? dip * w.fish : 0
         const reach = cub ? .43 : .52
-        const forward = (fore ? reach : .43) * lying + .42 * sit + (fore ? -.42 : -.65) * w.slide + .20 * study
-        const wide = (fore ? .035 : .21) * lying + .16 * sit + (fore ? .21 : .086) * w.slide
+        // Step the heels out before folding. With heels tucked under its hips the
+        // knees rose above the pelvis and the top of each thigh folded inward.
+        const heels = cub ? .53 : .675
+        const forward = (fore ? reach : heels) * lying + heels * sit + (fore ? -.42 : -.65) * w.slide + .20 * study
+        const wide = (fore ? .035 : .16) * lying + .16 * sit + (fore ? .21 : .086) * w.slide
         const x = hipX + forward / weight, z = footZ + side * wide / weight
         target.set(x, height(x, z) + .44 * study, z)
         normal.set(height(x - .05, z) - height(x + .05, z), .1, height(x, z - .05) - height(x, z + .05))
         padTurn(normal, ahead.set(1, 0, side * (.61 * sit + (fore ? .02 : .38) * lying)), groundTurn)
         if (study) groundTurn.multiply(lean.setFromAxisAngle(ahead.set(0, 0, 1), -.57 * study))
-        pole.z = side * (.65 * sit + .54 * lying + .44 * w.slide)
+        pole.z = side * (.14 * sit + (fore ? .54 : .14) * lying + .44 * w.slide)
         if (probe) {
           toe.set(.225 * b.paw, .014, 0).applyQuaternion(groundTurn)
           target.lerp(point.set(reachX, height(reachX, reachZ) + .026, reachZ).sub(toe), probe)
