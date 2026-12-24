@@ -81,7 +81,7 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
   const far = asideTarget(group, 0, seat, a.x - hz, a.z + hx)!
   const arc = Math.min(1.72, .56 * hypot(far[0] - a.x, far[1] - a.z))
   const position = new Vector3(), cap = new Vector3()
-  const result = { position, cap, dome: domes[0].grid, yaw: 0, tending: 0, look: 0, turn: 0 }
+  const result = { position, cap, dome: domes[0].grid, yaw: 0, tending: 0, look: 0, turn: 0, descent: 0 }
   const kind = grottoSpeciesFor(site.species, look)
   const neighbours = site.plants.filter(p => !plants.includes(p)).map(p => ({
     p, top: p.y + p.scale * kind.tall * GROTTO_HEIGHT,
@@ -135,6 +135,7 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
     result.dome = domes[stop].grid
     result.yaw = yaw
     result.tending = tending
+    result.descent = elapsed
     result.turn = Math.min(1.4, Math.max(0, elapsed - linger + 4))
     result.look = (stop ? -1 : 1) * .45 * (1 - smoothstep(u, .3, 1))
     return result

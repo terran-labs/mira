@@ -13,8 +13,8 @@ export const REST_HEIGHT = 1.45, WORK_HEIGHT = .73
  * The hand has its own joint inside the cuff. */
 export function sleeve(side: number) {
   return [
-    [.3, .21], [.425, .05], [.505, -.134], [.53, -.34], [.54, -.56],
-    [.53, -.795], [.50, -1.025], [.485, -1.19], [.48, -1.35],
+    [.3, .21], [.425, .05], [.51, -.134], [.565, -.34], [.577, -.56],
+    [.538, -.795], [.50, -1.025], [.485, -1.19], [.48, -1.35],
   ].map(([x, y]) => new V(x * side, y * SLEEVE_SCALE, 0))
 }
 
@@ -26,6 +26,9 @@ export interface Task {
   tending: number
   look: number
   turn: number
+  /** Local time since the last descent began, and its duration in seconds. */
+  descent?: number
+  duration?: number
 }
 
 export function createRig(seed: number) {
@@ -43,6 +46,13 @@ export function createRig(seed: number) {
   const pod = bone(face, 'Bell', new V(0, .46, 0))
   const crown = bone(pod, 'Crown', new V(0, .59, 0))
   const eyes = SIDES.map(s => bone(face, s > 0 ? 'Eye' : 'Far eye', new V(.226 * s, .07, .345)))
+  // Pivot each lobe at the fold above it. The roll of the rim is shared
+  // between adjacent lobes, including at the back seam.
+  const petals = Array.from({ length: 4 }, (_, i) => {
+    const angle = (PI - .26) / 4 + i * PI / 2
+    const joint = bone(hem, 'Petal ' + i, new V(.33 * sin(angle), .25, .33 * cos(angle)))
+    return { joint, tangent: new V(-cos(angle), 0, sin(angle)) }
+  })
   const arms = SIDES.map(side => {
     const points = sleeve(side)
     let parent = hem
@@ -55,7 +65,10 @@ export function createRig(seed: number) {
     tip.position.subVectors(points[8], points[7])
     parent.add(tip)
     const chain = new Chain(run, tip, [.61, .78, .82, .86, .86, .9, .92, .52], [.16, .18, .18, .15, .13, .1, .07, .03])
-    return { run, side, chain, tip }
+    // The middle pad stays on the solver target. The other two open
+    // from the palm independently, just before the hand arrives.
+    const fingers = SIDES.map(f => bone(parent, parent.name + ' finger ' + f, new V(f * .037, -.015, .006)))
+    return { run, side, chain, tip, fingers }
   })
   root.updateMatrixWorld(true)
   const skeleton = new Skeleton(bones)
@@ -77,13 +90,25 @@ export function createRig(seed: number) {
     pod.scale.set(1 + breathe * .032, 1 - breathe * .018, 1 + breathe * .032)
     crown.rotation.set(.47 * bow + .074 * sin(time - 1.2), gaze.chest * .15, .06 * cos(time - 1.4))
     crown.scale.set(1 + .13 * sin(time - .85), 1 + .04 * breathe, 1 + .13 * sin(time - .85))
+    const descent = task.descent ?? -1
+    const duration = task.duration ?? 4
+    petals.forEach(({ joint, tangent }, i) => {
+      // Sample the descent a little late on each side. This keeps the
+      // lag on a room clock even after pausing or seeking backwards.
+      const lag = .28 + .11 * i
+      const u = MathUtils.clamp((descent - lag) / duration, 0, 1)
+      const lift = 4 * u * (1 - u)
+      const drift = .044 * sin(time - lag * 2) + .023 * sin(1.37 * time - i)
+      const bank = gaze.head * tangent.z * .14
+      joint.quaternion.setFromAxisAngle(tangent, drift + .155 * lift + bank)
+    })
     const blink = MathUtils.smoothstep(cos(t * .79 + phase), .994, 1)
     eyes.forEach((eye, i) => {
       // Turn around the face first so looking down never scissors the lids.
       eye.rotation.set(.045 + .105 * tending, SIDES[i] * .40 + gaze.eyes * .36, -SIDES[i] * .125, 'YXZ')
       eye.scale.y = 1 - .94 * blink
     })
-    for (const { chain, side, run } of arms) {
+    for (const { chain, side, run, fingers } of arms) {
       // The last joint slides out of the sleeve only as the fingers unfold.
       run[7].position.y = (-.165 + .10 * (1 - tending)) * SLEEVE_SCALE
       chain.trail(time + side, .26, (a, e) => {
@@ -107,11 +132,15 @@ export function createRig(seed: number) {
         reach.lerp(rest.set(restX, restY, restZ), 1 - tending)
       } else reach.set(restX, restY, restZ)
       chain.reach(reach)
+      const open = MathUtils.smoothstep(tending, .24, .89)
+      const spread = -.045 + .245 * open + (side > 0 ? .037 * open * cos(time * 1.64) : 0)
+      fingers[0].rotation.z = -spread
+      fingers[1].rotation.z = spread
     }
     const swell = (.5 + .5 * breathe) * (.5 + .5 * sin(.47 * time + phase))
     return .46 + .28 * swell * swell + .24 * tending
   }
-  return { root, skeleton, hem, face, pod, crown, eyes, arms, pose }
+  return { root, skeleton, hem, face, pod, crown, eyes, petals, arms, pose }
 }
 
 export type WaftRig = ReturnType<typeof createRig>
