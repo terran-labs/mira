@@ -581,6 +581,15 @@ describe('covered post graphs', () => {
     const saved = settings.map(([p]) => p.value)
     const seed = params.get('world.seed')!.value
     const draw = () => chain.render(renderer, scene, camera)
+    /** Draw frames a sixtieth of a second apart until the cloud handover has run to its end (#954). */
+    const finishHandover = () => {
+      let now = performance.now()
+      const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+      try {
+        for (let i = 0; i < 600 && chain.cloudHandover.fading; i++) { now += 1000 / 60; draw() }
+      } finally { clock.mockRestore() }
+      expect(chain.cloudHandover.fading).toBe(false)
+    }
     const render = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
     try {
       settings.forEach(([p, v]) => { p.value = v })
@@ -634,7 +643,10 @@ describe('covered post graphs', () => {
         Object.assign(clouds, { coverage, density })
         draw()
         expect(graph.clouds).toBe(coverage > 0 && density > 0)
-        expect(resetAA).toHaveBeenCalledOnce()
+        // Cloud that leaves the world takes every history with it. Cloud that returns is drawn unseen first
+        // and fades in over the dome's (#954): only its own history starts again, and the picture never blinks.
+        if (coverage > 0 && density > 0) expect(resetAA).not.toHaveBeenCalled()
+        else expect(resetAA).toHaveBeenCalledOnce()
         if (resetCloud) expect(resetCloud).toHaveBeenCalledOnce()
       }
       // Leave the sunny valley with the same graph and a fresh volume history.
@@ -643,6 +655,8 @@ describe('covered post graphs', () => {
         clouds.fairDomeShare = domeShare
         expect(chain.needsLiveBuild()).toBe(false)
         draw()
+        // A dome share of 1 fades the march out and anything less fades it back: the passes sleep once the fade ends.
+        finishHandover()
         expect(chain['built']).toBe(graph)
         expect(chain['u'].cloudActive.value).toBe(1 - domeShare)
         expect(graph.clouds).toBe(domeShare < 1)
