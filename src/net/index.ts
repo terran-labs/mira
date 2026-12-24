@@ -243,6 +243,11 @@ export interface NetContext {
   onWelcome?(): void
   /** Restore a valid in-play reload pose before publishing the first position. */
   restoreArrivalPose?(offline?: boolean): boolean
+  /**
+   * A start that takes the pad's place for this arrival, when the visit asked for one (`?meet=`).
+   * The same safe start search runs round it. Undefined, as it nearly always is, means the pad.
+   */
+  arrivalStart?(): { position: THREE.Vector3; heading: number } | undefined
   /** Snap camera and invalidate temporal history after a local Portal Gun transit (#37). */
   onPortalTransit?(exitRotation: THREE.Quaternion, exitPosition: THREE.Vector3): void
   /** Reset transient vehicle modes (Zorb, wings, flight, heat) before a fresh spawn arrival. */
@@ -1049,7 +1054,9 @@ export class NetClient implements System {
         this.arrivalSpawnNeeded = false
         if (!this.ctx.restoreArrivalPose?.(true)) {
           this.ctx.onFreshArrival?.()
-          seatAfterRebuild(this.ctx.player, this.ctx.terrain, true, this.slot)
+          const start = this.ctx.arrivalStart?.()
+          if (start) this.placePlayerAtMaterialization(start, [])
+          else seatAfterRebuild(this.ctx.player, this.ctx.terrain, true, this.slot)
         }
       }
     }
@@ -2878,7 +2885,7 @@ export class NetClient implements System {
     this.arrivalSpawnNeeded = false
     if (this.ctx.restoreArrivalPose?.(false)) return
     this.ctx.onFreshArrival?.()
-    const pad = this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0)
+    const pad = this.ctx.arrivalStart?.() ?? this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0)
     const occupants: MaterializationOccupant[] = []
     for (const [id, r] of this.remotes) {
       if (!this.shown(id)) continue

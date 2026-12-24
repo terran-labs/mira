@@ -54,6 +54,7 @@ import {
 } from './lakeHabitat'
 import { divingLoon, pondTurtle, riverOtter, type FreshwaterLook } from './freshwater'
 import { GLACIAL_RESIDENTS_RECIPE } from '../glacialFauna'
+import { planWhereabouts, type Whereabouts } from '../meet'
 
 export {
   resolveFreshwaterHabitat,
@@ -269,6 +270,8 @@ export interface WorldFaunaHandle {
   smallCreatures: CreaturePlan
   /** The mountain goats' bands (#820), planned afresh when a goat setting changes. */
   goats(): GoatBands | undefined
+  /** Where one of its animals is at room time `t`, for a visit that starts beside it (`meet.ts`). */
+  whereabouts?(animal: string, t: number): Whereabouts | undefined
   /** Resolved freshwater lake habitat anchors (lodge, sunken logs, otter/turtle/loon zones). */
   freshwater?: ResolvedFreshwaterHabitat
 }
@@ -1578,7 +1581,9 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   }
   shown = Number.NaN
   update(0)
-  return { update, dispose, creatures: plan, smallCreatures: smallPlan, goats: () => bands, freshwater }
+  // The lead goat of the first band: every band is planned the same way, and the first is as good as any.
+  const whereabouts = (animal: string, t: number) => animal === 'goat' ? planWhereabouts(bands?.plan, 0, 0, t, land) : undefined
+  return { update, dispose, creatures: plan, smallCreatures: smallPlan, goats: () => bands, whereabouts, freshwater }
 }
 
 /** Alpine valley deer herd & lakeside residents recipe for `createWorldFauna`. */

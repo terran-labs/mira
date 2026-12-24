@@ -26,10 +26,17 @@ import { DRYLANDS_CAST } from './drylandFauna'
 import { MIRE_CAST } from './mireFauna'
 import { ALPINE_BIG_CAST } from './alpineBig'
 import { ARES_CAST } from './aresFauna'
+import type { Whereabouts } from './meet'
 
 export interface CastMember {
   update(seconds: number): void
   dispose(): void
+  /**
+   * Where one of this family's animals of that name is at room time `t`, from the plan the family
+   * already follows (`meet.ts`). Undefined for a name the family does not hold, or when this
+   * world has none of them.
+   */
+  whereabouts?(animal: string, t: number): Whereabouts | undefined
 }
 
 export interface CastFamily {
@@ -53,6 +60,8 @@ export interface CastHandle extends CastMember {
   readonly glacial?: GlacialResidentsHandle
   /** The mountain goats' bands (#820), where a world has them. */
   goats(): GoatBands | undefined
+  /** Where one animal of that name is at room time `t`: the first mounted family that knows answers. */
+  whereabouts(animal: string, t: number): Whereabouts | undefined
 }
 
 /** True when any family suits this world. */
@@ -86,6 +95,13 @@ export function createCast(ctx: WorldFaunaContext, cast: readonly CastFamily[] =
   return {
     ids, alpine, glacial,
     goats: () => alpine?.goats(),
+    whereabouts(animal, t) {
+      for (let i = 0; i < members.length; i++) {
+        const at = members[i].whereabouts?.(animal, t)
+        if (at) return at
+      }
+      return undefined
+    },
     update(seconds) { for (let i = 0; i < members.length; i++) members[i].update(seconds) },
     dispose() { for (let i = 0; i < members.length; i++) members[i].dispose() },
   }
