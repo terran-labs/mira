@@ -742,11 +742,13 @@ export class Cyber extends Vehicle {
   }
 
   override fixedUpdate(dt: number): void {
-    // Space is held (not toggled) for cold-gas thrusters on real keyboard input.
+    // Space and gamepad Y are held (not toggled) for cold-gas thrusters: letting go ends the burn (#970).
+    // In the Zorb the toggle belongs to the ball, which reads every change of it as a hop, so the
+    // release must not write it there.
     if (this.isLocal && this.hasThrusters) {
-      const controls = this.game.input as { held?: (code: string) => boolean; state: { special: boolean } } | undefined
-      const held = controls?.held?.('Space') ?? false
-      if (this.spaceWasHeld && !held && controls) controls.state.special = false
+      const controls = this.game.input as { specialHeld?: () => boolean; state: { special: boolean; zorb: boolean } } | undefined
+      const held = controls?.specialHeld?.() ?? false
+      if (this.spaceWasHeld && !held && controls && !controls.state.zorb) controls.state.special = false
       this.spaceWasHeld = held
     }
     super.fixedUpdate(dt)

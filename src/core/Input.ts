@@ -357,6 +357,14 @@ export class Input {
    */
   held(code: string): boolean { return !this.suspended && !this.typing && this.keys.has(code) }
 
+  /**
+   * Whether the vehicle ability control is physically down right now: Space on the keyboard or
+   * Y on a gamepad. `state.special` is a toggle, so a vehicle that treats the control as a hold
+   * (Cyber Standard's thrusters, #970) reads the release here and clears the toggle itself.
+   * Touch is not included: its button presses and releases the toggle on its own.
+   */
+  specialHeld(): boolean { return this.held('Space') || this.padSpecialWasDown }
+
   /** Call once per rendered frame, before the fixed steps. */
   poll(): InputState {
     const s = this.state

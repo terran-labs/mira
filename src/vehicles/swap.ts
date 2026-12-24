@@ -325,9 +325,9 @@ export function createVehicleSwapper(
         next.setColors(previous.colors.body, previous.colors.accent, previous.colors.trim)
         next.wind.copy(previous.wind)
         Object.assign(next.input, previous.input)
-        if (baseKind !== prevBaseKind || (baseKind === 'cyber' && cfg !== 0)) {
+        if (baseKind !== prevBaseKind || baseKind === 'cyber') {
           // Vehicle-specific Space abilities (Hovercraft Sub, Buggy Wings, Jet Flight, Omega Roof,
-          // Cyber thrusters) must not bleed across different vehicle kinds on swap.
+          // Cyber thrusters) must not bleed across vehicle kinds, or between Cyber builds (#970), on swap.
           game.input.state.special = false
           next.input.special = false
           KEEP_SPECIAL_ON_EXIT.delete(game.input.state)
