@@ -1,5 +1,5 @@
-import { Color, DataTexture, DataUtils, HalfFloatType, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping, SRGBColorSpace, Vector3, Vector4, type Scene } from 'three/webgpu'
-import { Fn, If, cos, float, floor, fract, max, mix, renderGroup, select, sin, smoothstep, step, texture, uniform, uniformArray, vec2, vec3, vec4 } from 'three/tsl'
+import { Color, DataTexture, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping, SRGBColorSpace, Vector3, Vector4, type Scene } from 'three/webgpu'
+import { Fn, If, cos, float, floor, fract, max, mix, positionWorld, renderGroup, select, sin, smoothstep, step, texture, uniform, uniformArray, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { fastNoise3 } from '../../core/shaderF16'
 import { riverSpeed } from '../terrain/lava'
@@ -30,8 +30,6 @@ const ALPINE_LOOK = 2
 
 export class RiverBed {
   readonly rows = Array.from({ length: N * N + 1 }, () => new Vector4())
-  /** Counts the moves of the posts. */
-  moves = 0
   private readonly nearest = new Float32Array(N * N)
   private cx = NaN
   private cz = NaN
@@ -58,7 +56,6 @@ export class RiverBed {
     if (cx === this.cx && cz === this.cz) return
     this.cx = cx
     this.cz = cz
-    this.moves++
     const ox = (cx - MID) * CELL, oz = (cz - MID) * CELL
     this.rows[0].set(ox, oz, 0, this.soft)
     this.nearest.fill(Infinity)
@@ -117,42 +114,6 @@ const field = (uniformArray(rows, 'vec4') as Node).setGroup(renderGroup).onRende
     const bed = fields.get(scene)
     bed?.update(camera.position.x, camera.position.z)
     field.array = bed?.rows ?? rows
-  })
-
-/**
- * The same posts as a small texture, for phones up to High: the sampler blends four of them in one read.
- * Half floats are coarse far from zero, so levels are kept from `leanOrigin.z`, a height on the river.
- * A negative `leanOrigin.w` says there is no river near.
- */
-const posts = new DataTexture(new Uint16Array(N * N * 4), N, N, undefined, HalfFloatType)
-posts.name = 'River bed posts'
-posts.minFilter = posts.magFilter = LinearFilter
-posts.needsUpdate = true
-let written: RiverBed | null = null, writtenMoves = -1
-export function writePosts(bed: RiverBed, out: Uint16Array, origin: Vector4): void {
-  const [head, ...rest] = bed.rows
-  let widest = -12, base = 0
-  for (const post of rest) if (post.x > widest) { widest = post.x; base = post.y }
-  origin.set(head.x, head.y, base, head.z > 0 ? head.w : -1)
-  rest.forEach((post, i) => {
-    out[i * 4] = DataUtils.toHalfFloat(post.x)
-    out[i * 4 + 1] = DataUtils.toHalfFloat(post.x > -12 ? post.y - base : 0)
-    out[i * 4 + 2] = DataUtils.toHalfFloat(post.z)
-    out[i * 4 + 3] = DataUtils.toHalfFloat(post.w)
-  })
-}
-const NO_RIVER = new Vector4(0, 0, 0, -1), here = new Vector4()
-const leanOrigin = (uniform(new Vector4(0, 0, 0, -1)) as Node).setGroup(renderGroup).onRenderUpdate(
-  ({ scene, camera }: { scene: Scene; camera: { position: Point } }) => {
-    const bed = fields.get(scene)
-    leanOrigin.value = bed ? here : NO_RIVER
-    if (!bed) return
-    bed.update(camera.position.x, camera.position.z)
-    if (bed === written && bed.moves === writtenMoves) return
-    written = bed
-    writtenMoves = bed.moves
-    writePosts(bed, posts.image.data as Uint16Array, here)
-    posts.needsUpdate = true
   })
 
 const PLAIN_ROCK = new Vector3(1, 1, 1)
@@ -339,6 +300,21 @@ function shadeLeanBed(p: Node, out: Node, view: BedView, origin: Node, bed: Node
   })
 }
 
+/** The four posts round `xz`, blended: metres in from the water's edge, its level, its flow, its half width. */
+function postsAt(xz: Node): Node {
+  const grid = xz.sub(field.element(0).xy).div(CELL).clamp(0, N - 1.001).toVar()
+  const offset: Node = floor(grid).toVar()
+  const id = offset.x.add(offset.y.mul(N)).add(1).toInt().toVar()
+  const frac: Node = fract(grid)
+  return mix(mix(field.element(id), field.element(id.add(1)), frac.x),
+    mix(field.element(id.add(N)), field.element(id.add(N + 1)), frac.x), frac.y)
+}
+/**
+ * The posts, looked up at the ground's vertices for phones up to High. Those stand no further apart than the
+ * posts do near the camera, so the bed is the same and no pixel of dry ground pays for four reads.
+ */
+const postsAtVertex = (): Node => (Fn(() => postsAt(positionWorld.xz))() as Node).toVarying('vRiverBed')
+
 /** What the ground material lends the bed. */
 export interface BedView {
   /** Metres from the camera. */
@@ -361,23 +337,13 @@ export interface BedView {
  * and cobbles where it runs, wet stone at the margin and dry gravel above it. The stones are lit
  * as rounded, with the sun bent toward the vertical as water bends it. Call inside buildColour,
  * after the cover tint. Reads one uniform block and no texture, except on phones up to High,
- * which read two small ones (`gravelPixels`, `posts`).
+ * which read one (`gravelPixels`).
  */
 export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
-  const origin = view.lean ? leanOrigin : field.element(0)
+  const origin = field.element(0)
   const reach = (MID - 1) * CELL
-  If((view.lean ? origin.w.greaterThanEqual(0) : origin.z.greaterThan(0)).and(view.distance.lessThan(reach)), () => {
-    const grid = p.xz.sub(origin.xy).div(CELL).clamp(0, N - 1.001).toVar()
-    let bed: Node
-    if (view.lean) {
-      bed = (texture(posts, grid.add(0.5).div(N)) as Node).level(0).add(vec4(0, origin.z, 0, 0)).toVar()
-    } else {
-      const offset: Node = floor(grid).toVar()
-      const id = offset.x.add(offset.y.mul(N)).add(1).toInt().toVar()
-      const frac: Node = fract(grid)
-      bed = mix(mix(field.element(id), field.element(id.add(1)), frac.x),
-        mix(field.element(id.add(N)), field.element(id.add(N + 1)), frac.x), frac.y).toVar()
-    }
+  If(origin.z.greaterThan(0).and(view.distance.lessThan(reach)), () => {
+    const bed: Node = view.lean ? postsAtVertex().toVar() : postsAt(p.xz).toVar()
     If(bed.x.greaterThan(-RIVER_MARGIN - 0.5), () => {
       // The sheet is not flat to its edge: it rolls down over the outer half of the channel and dives
       // into the bank beyond it (surface.ts buildRiverSurface). Shade the stones by the water drawn.
