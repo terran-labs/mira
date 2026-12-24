@@ -141,7 +141,8 @@ const helpers = () => {
 const report = []
 // A small viewport is not a phone page: src/core/device.ts calls a page a phone by its user agent, so
 // isMobile and hasTouch alone still run the desktop profile, and the frame is the desktop game in a
-// narrow window (#1032). A phone take sends a phone's user agent and proves the profile it ran.
+// narrow window (#1032). A phone take sends a phone's user agent and proves the profile it ran. Only the
+// Android and Mobile words are read, so the Chrome version need not match the installed one.
 const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 try {
@@ -163,6 +164,7 @@ try {
       const profile = await page.evaluate(() => { const { mobile } = window.mira.game.quality.governor; return mobile === undefined ? 'unknown' : mobile ? 'mobile' : 'desktop' })
       const wanted = size === 'phone' ? 'mobile' : 'desktop'
       console.log(`cloud-shots profile ${profile} on a ${size} page`)
+      if (profile === 'unknown') throw new Error('cannot read the profile: governor.mobile is gone (src/core/quality.ts)')
       if (profile !== wanted) throw new Error(`the game runs its ${profile} profile on a ${size} page: this take would be mislabelled`)
       await page.evaluate(helpers)
       await page.evaluate(level => {

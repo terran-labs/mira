@@ -16,7 +16,8 @@ const dir = process.argv[2] ?? '.'
 const host = process.argv[3] === "beta" ? "beta.localhost" : "127.0.0.1"
 if (process.argv[4] && !['desktop', 'phone'].includes(process.argv[4])) throw new Error(`the page is desktop or phone, not ${process.argv[4]}`)
 const phone = process.argv[4] === 'phone'
-// A small window is not a phone page: src/core/device.ts goes by the user agent (#1032).
+// A small window is not a phone page: src/core/device.ts goes by the user agent (#1032). It reads the
+// Android and Mobile words only, so the Chrome version below need not match the installed one.
 const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
 const level = process.env.MIRA_PROBE_GFX || (process.argv[4] ? (phone ? 2 : 4) : '')
 const graphics = level === '' ? '' : `&gfx=${level}`
@@ -111,6 +112,7 @@ if (actualBackend !== backend) throw new Error(`Expected ${backend}, got ${actua
 // A built page has no module to ask, so read the profile the quality governor runs.
 const mobile = await page.evaluate(() => window.mira.game.quality.governor.mobile)
 console.log(`${label}: profile ${mobile === undefined ? 'unknown' : mobile ? 'mobile' : 'desktop'}`)
+if (mobile === undefined) throw new Error('the probe cannot read the profile: governor.mobile is gone (src/core/quality.ts)')
 if (mobile !== phone) throw new Error(`the game does not run its ${phone ? 'mobile' : 'desktop'} profile on a ${phone ? 'phone' : 'desktop'} page`)
 await page.evaluate(() => { window.__phase = 'entry dwell' })
 await page.waitForTimeout(26000)
