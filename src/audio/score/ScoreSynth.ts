@@ -67,7 +67,17 @@ const overtoneCurve = (() => {
 /** The band a phone speaker can move and the ear reads as the pitch of a note below it, Hz. */
 export const SMALL_SPEAKER_BAND = [350, 1400] as const
 /** Level of each shaped copy at amount 1, beside its instrument. Starting values; the owner has not judged them yet. */
-const SMALL_SPEAKER_KICK = 0.5, SMALL_SPEAKER_BASS = 0.6
+const SMALL_SPEAKER_KICK = 0.5, SMALL_SPEAKER_BASS = 0.6, SMALL_SPEAKER_THUMP = 0.3
+/** The kick's thump on a small speaker sits in this octave (Hz), on the chord's root. */
+const THUMP_OCTAVE = [350, 700] as const
+/** The chord root `hz`, moved by octaves into the thump's octave. */
+export function thumpHz(hz: number): number {
+  if (!(hz > 0) || !Number.isFinite(hz)) return 440
+  let f = hz
+  while (f < THUMP_OCTAVE[0]) f *= 2
+  while (f >= THUMP_OCTAVE[1]) f /= 2
+  return f
+}
 
 const tanhCurve = (() => {
   const curve = new Float32Array(1025)
@@ -217,7 +227,8 @@ export class ScoreSynth {
   private readonly drumBus: GainNode
   private readonly kick: OscillatorNode
   /** Small-speaker harmonics: each shaped copy and where it plugs in, connected only while the amount is above zero. */
-  private readonly smallTaps: (readonly [GainNode, AudioNode])[] = []
+  private readonly smallTaps: (readonly [GainNode, AudioNode, number])[] = []
+  private readonly smallThump: OscillatorNode
   private smallAmount = 0
   private readonly kickVca: GainNode
   private readonly hatVca: GainNode
@@ -445,14 +456,22 @@ export class ScoreSynth {
     // of each, kept to the band such a speaker does play, lets the ear supply the missing pitch.
     // Each copy joins its instrument's own bus, so it sleeps and ducks with it, and is left
     // unplugged at amount 0: the score is then exactly what it was.
-    const overtones = (from: AudioNode, to: AudioNode, drive: number) => {
+    const overtones = (from: AudioNode, to: AudioNode, drive: number, amount: number) => {
       const shaper = own(c.createWaveShaper()); shaper.curve = overtoneCurve; shaper.oversample = '2x'
       const low = filter('highpass', SMALL_SPEAKER_BAND[0]), high = filter('lowpass', SMALL_SPEAKER_BAND[1]), level = gain(0)
       from.connect(gain(drive, shaper)); shaper.connect(low).connect(high).connect(level)
-      this.smallTaps.push([level, to])
+      this.smallTaps.push([level, to, amount])
     }
-    overtones(this.kickVca, this.drumBus, 2.2)
-    overtones(this.bassVca, this.bassBus, 3)
+    overtones(this.kickVca, this.drumBus, 2.2, SMALL_SPEAKER_KICK)
+    overtones(this.bassVca, this.bassBus, 3, SMALL_SPEAKER_BASS)
+    // The kick falls to 38 Hz within a few milliseconds and its overtones fall out of the band
+    // with it (measured: still 17 dB under the mix). So it also gets a thump: the kick's own
+    // signal multiplied onto a tone on the chord's root, a few octaves up. The product sits at
+    // that tone plus and minus the kick's pitch, follows the kick's envelope exactly, and is in key.
+    this.smallThump = osc('sine', 440)
+    const ring = gain(0), thump = gain(0)
+    this.kickVca.connect(ring.gain); this.smallThump.connect(ring).connect(thump)
+    this.smallTaps.push([thump, this.drumBus, SMALL_SPEAKER_THUMP])
 
     // Wind in the void: a band of noise that wanders, almost all of it in the hall.
     this.airBus = gain(0)
@@ -832,6 +851,7 @@ export class ScoreSynth {
       this.voice(ch.pad, t, 0.18)
       const rootHz = this.rootHz = clampAudioHz(this.context, midiHz(ch.root), 1)
       this.drone[0].frequency.setTargetAtTime(rootHz, t, 0.4)
+      if (this.smallAmount > 0) this.smallThump.frequency.setTargetAtTime(thumpHz(rootHz), t, 0.05)
       this.drone[1].frequency.setTargetAtTime(rootHz, t, 0.4)
       this.drone[2].frequency.setTargetAtTime(clampAudioHz(this.context, midiHz(ch.root + 19), 1), t, 0.4)
       this.choirOscs[0].frequency.setTargetAtTime(clampAudioHz(this.context, this.chordHz[2], 1), t, 0.3)
@@ -1185,10 +1205,11 @@ export class ScoreSynth {
     const next = Number.isFinite(amount) ? Math.max(0, Math.min(1, amount)) : 0
     if (next === this.smallAmount || this.disposed) return
     const was = this.smallAmount; this.smallAmount = next
+    if (was === 0) this.smallThump.frequency.setTargetAtTime(thumpHz(this.rootHz), now, 0.05)
     for (let i = 0; i < this.smallTaps.length; i++) {
-      const [level, to] = this.smallTaps[i]
+      const [level, to, full] = this.smallTaps[i]
       if (was === 0) level.connect(to)
-      level.gain.setTargetAtTime(next * (i === 0 ? SMALL_SPEAKER_KICK : SMALL_SPEAKER_BASS), now, 0.05)
+      level.gain.setTargetAtTime(next * full, now, 0.05)
       if (next === 0) { level.gain.cancelScheduledValues(now); level.gain.value = 0; try { level.disconnect(to) } catch { /* already unplugged */ } }
     }
   }

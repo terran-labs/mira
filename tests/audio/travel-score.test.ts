@@ -10,6 +10,7 @@ vi.mock('../../src/audio/score/ScoreSynth', () => ({
     play = vi.fn()
     setLevel = vi.fn()
     setLevels = vi.fn()
+    setSmallSpeaker = vi.fn()
     whistler = vi.fn()
     chorus = vi.fn()
     beginDescent = vi.fn()

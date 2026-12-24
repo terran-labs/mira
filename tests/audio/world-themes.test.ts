@@ -10,6 +10,7 @@ vi.mock('../../src/audio/score/ScoreSynth', () => ({
     play = vi.fn()
     setLevel = vi.fn()
     setLevels = vi.fn()
+    setSmallSpeaker = vi.fn()
     constructor(_context: unknown, _output: unknown, readonly lite: boolean, readonly network: boolean) {}
   },
 }))
