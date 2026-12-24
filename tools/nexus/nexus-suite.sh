@@ -21,6 +21,9 @@ step() { # <name> <seconds> <command...>
   say "$name rc=$rc in $((SECONDS - at)) s"; return $rc
 }
 step typecheck 600 npm run typecheck; T=$?
+# A clean tsc prints nothing and TypeScript 7 takes about 5 s here, which reads like a step that did not run
+# (asked on 24 December 2026, with two trains already out on it; it was real). So say how much it read.
+echo "typecheck: $(limit 120 npx tsc --noEmit --listFilesOnly 2>/dev/null | grep -vc node_modules) files of ours in the program, typescript $(node -p 'require("./node_modules/typescript/package.json").version' 2>/dev/null)" | tee -a "$LOG-typecheck.log"
 [ $T = 0 ] || tail -30 "$LOG-typecheck.log"
 step vitest 2400 npx vitest run; V=$?
 grep -E '^ *(Test Files|Tests|Duration) ' "$LOG-vitest.log"

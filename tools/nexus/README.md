@@ -27,7 +27,15 @@ AGENTS.md and ops/PROTOCOL.md section 4.
 | `work [--hours H] [--memory GiB]` | Runs jobs for H hours, then finishes what is running |
 | `drain` | The worker starts nothing more and ends with its last job |
 
-A commit must be on Nexus before a job names it: `~/mira-runner/nexus-fetch.sh <bundle>`.
+A commit must be on Nexus before a job names it: `~/mira-runner/nexus-fetch.sh <bundle>`. It tries a failed fetch once
+more, prints each ref with the hash the repository now has, and exits 1 if one did not arrive: read that
+line before you add a job.
+
+`nexus-queue.py stale [tips file]` lists waiting jobs that probably need not run: on a commit that is no
+longer its branch's tip, or the same command twice on one commit. It only lists; each lane withdraws its own
+with `drop`. Send it the host's `git ls-remote origin 'refs/heads/*'` output to check against the remote
+itself, since Nexus only knows the branches the bundles brought.
+
 A job's result is `~/mira-queue/results/<id>.txt`, and `<id>.tgz` holds everything it kept.
 Queue your own job and let `wait <id>` tell you when it ends. Nobody names a slot for you.
 
@@ -118,6 +126,7 @@ home folder with stand-in scripts and touch nothing real. On Nexus, from a check
     bash tools/nexus/tests/aside.sh "$PWD/tools/nexus/nexus-queue.py"   # ends ASIDE TEST PASS 7/7
     bash tools/nexus/tests/direct.sh "$PWD/tools/nexus/nexus-queue.py"  # ends DIRECT TEST PASS 14/14
     bash tools/nexus/tests/gate.sh "$PWD/tools/nexus/nexus-queue.py"    # ends GATE TEST PASS 12/12
+    bash tools/nexus/tests/fetch.sh "$PWD/tools/nexus/nexus-queue.py"   # ends FETCH TEST PASS 3/3
     bash tools/nexus/tests/strays.sh "$PWD/tools/nexus/nexus-queue.py"  # ends STRAYS TEST PASS
     bash tools/nexus/tests/result.sh "$PWD/tools/nexus/nexus-queue.py"  # ends RESULT TEST PASS
     bash tools/nexus/tests/all.sh   "$PWD/tools/nexus/nexus-queue.py"   # prints no Error or Traceback line

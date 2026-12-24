@@ -10,6 +10,9 @@
         prints the job id. The commit must already be on Nexus (nexus-fetch.sh). A suite, capture,
         film or run replaces an older waiting one of the same branch and name.
   list                  every job in the order it will start, its state and its last line
+  stale [tips file]     waiting jobs that probably need not run: on a commit that is no longer a branch's tip,
+                        or the same command twice on one commit. It only lists. With the output of
+                        `git ls-remote origin 'refs/heads/*'` from the host it checks against the remote itself
   wait <id>             return when that job is done, with its last lines
   drop <id>             withdraw a job that has not started
   first <id>            put a waiting job ahead of everything, with the release
@@ -215,6 +218,74 @@ def show():
             print(f"held since {time.strftime('%H:%M', time.localtime(gate['since']))}: {gate['why']}. No new job starts until that clears; what is running finishes")
     except (OSError, ValueError, KeyError):
         pass
+
+
+def stale(tips_file):
+    """Waiting jobs that probably need not run: on a commit that is no longer the tip of a branch, or the same
+    command queued again on one commit. It only lists; each job's owner withdraws their own with `drop`."""
+    if tips_file:  # the remote's own word: `git ls-remote origin 'refs/heads/*'` on the host, sent over
+        pairs = [line.split() for line in Path(tips_file).read_text().splitlines() if line.strip()]
+        source = f'the remote, as {tips_file} has it'
+    else:  # what the bundles brought, so only as fresh as the last one fetched
+        pairs = [line.split() for line in git('for-each-ref', '--format=%(objectname) %(refname)', 'refs/remotes').splitlines()]
+        source = 'the branches Nexus has, which are as fresh as the last bundle'
+    tip_of = {re.sub(r'^refs/(heads|remotes/origin)/', '', ref): sha for sha, ref in pairs}
+    tips = set(tip_of.values())
+    waiting, later = jobs(WAITING), jobs(WAITING) + jobs(RUNNING) + jobs(DONE)[-400:]
+
+    def lane(j):
+        return '#' + j['issues'][0] if j.get('issues') else j.get('branch') or '(no issue or branch)'
+
+    def behind(a, b):  # a is an older commit on the way to b
+        return a != b and subprocess.run(['git', '-C', str(HOME / 'mira'), 'merge-base', '--is-ancestor', a, b], capture_output=True).returncode == 0
+
+    rows = []
+    for j in waiting:
+        c = j['args'][0]
+        if j['type'] == 'cost' or c in tips:
+            continue  # a cost run names two commits and one of them is a base by design
+        tip = tip_of.get(j.get('branch'))
+        newer = [o for o in later if o['added'] > j['added'] + 60 and o['type'] == j['type'] and lane(o) == lane(j) and behind(c, o['args'][0])]
+        if tip and not git('rev-parse', '-q', '--verify', tip + '^{commit}'):
+            rows.append(('stale?', j, f"{j['branch']} has moved to {tip[:9]}, which is not on Nexus"))
+        elif tip and behind(c, tip):
+            rows.append(('stale', j, f"{git('rev-list', '--count', c + '..' + tip)} commits behind {j['branch']}"))
+        elif tip and behind(tip, c):
+            rows.append(('ahead', j, f"ahead of {j['branch']}: not pushed yet"))
+        elif newer:
+            rows.append(('stale', j, f"the newer {newer[-1]['id']} of its lane builds on it"))
+        else:
+            inside = git('for-each-ref', '--contains', c, '--count=1', '--format=%(refname:short)', 'refs/remotes').removeprefix('origin/')
+            rows.append(('base?', j, f'an older commit of {inside}: the base of a comparison?') if inside else ('unpushed', j, 'on no branch: work that is not pushed'))
+    groups = {}
+    for j in waiting:
+        groups.setdefault((j['args'][0], j['type']), []).append(j)
+    twice = []
+    for (c, kind), js in groups.items():
+        seen = {}
+        for j in js:
+            command = json.dumps(j['args'][2:] if kind in ('capture', 'film', 'run') else j['args'][1:])
+            if command in seen:
+                twice.append((j, seen[command]))
+            seen.setdefault(command, j)
+    print(f"{len(waiting)} waiting, checked against {source}")
+    order = {'stale': 0, 'stale?': 1, 'base?': 2, 'unpushed': 3, 'ahead': 4}
+    for word, j, why in sorted(rows, key=lambda r: (order[r[0]], r[1]['added'])):
+        print(f"{word:9} {j['id']:34} {lane(j):8} {(time.time() - j['added']) / 60:4.0f} min  {j.get('name', '')[:32]:32}  {why}")
+    for j, first in twice:
+        print(f"twice     {j['id']:34} {lane(j):8} {(time.time() - j['added']) / 60:4.0f} min  {j.get('name', '')[:32]:32}  the same command on the same commit as {first['id']}")
+    print()
+    for (c, kind), js in sorted(groups.items(), key=lambda g: -len(g[1])):
+        if len(js) > 1:
+            print(f"{len(js)} {kind} jobs wait on {c[:9]} ({lane(js[0])}): {', '.join(j.get('name', '') or j['id'] for j in js)[:150]}")
+    sure = [(j, w) for w, j, _ in rows if w in ('stale', 'stale?')] + [(j, 'twice') for j, _ in twice]
+    per = {}
+    for j, _ in sure:
+        n, m = per.get(lane(j), (0, 0))
+        per[lane(j)] = n + 1, m + MINUTES[j['type']]
+    print(f"\nstale or twice: {len(sure)} jobs, about {sum(MINUTES[j['type']] for j, _ in sure):.0f} minutes one after another" + (': ' + ', '.join(f'{k} {n} jobs {m:.0f} min' for k, (n, m) in sorted(per.items(), key=lambda kv: -kv[1][1])) if per else ''))
+    print(f"not counted: {sum(w == 'unpushed' for w, _, _ in rows)} on work that is not pushed, {sum(w == 'base?' for w, _, _ in rows)} on a base, {sum(w == 'ahead' for w, _, _ in rows)} ahead of the remote")
+    print('Withdraw your own with: python3 ~/mira-runner/nexus-queue.py drop <id>. Nobody withdraws for another lane.')
 
 
 def load_now():
@@ -542,6 +613,8 @@ if what == 'add' and rest:
     add(rest[0], rest[1:])
 elif what == 'list':
     show()
+elif what == 'stale':
+    stale(rest[0] if rest else None)
 elif what == 'wait' and rest:
     while not (DONE / f'{rest[0]}.json').exists():
         if not any((d / f'{rest[0]}.json').exists() for d in (WAITING, RUNNING, DONE)):

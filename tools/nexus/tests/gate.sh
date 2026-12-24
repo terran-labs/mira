@@ -7,21 +7,22 @@ NEW="$1"; H="$(mktemp -d)"; REAL_HOME="$HOME"
 export HOME="$H" PATH="$H/bin:$PATH"; mkdir -p "$H/bin" "$H/mira-runner" "$H/mira-queue/waiting"
 unset NEXUS_BUSY_LIMIT NEXUS_LOAD_LIMIT
 printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 %%s 1 1 1\\n" "$(cat "%s/idle")"\n' "$H" > "$H/bin/iostat"; chmod +x "$H/bin/iostat"
-for s in suite capture run rest; do printf '#!/bin/bash\nsleep 4; echo "NEXUS CAPTURE DONE x rc=0 wall=4s"\n' > "$H/mira-runner/nexus-$s.sh"; done
+for s in suite capture run rest; do printf '#!/bin/bash\nsleep "$2"; echo "NEXUS CAPTURE DONE x rc=0 wall=$2s"\n' > "$H/mira-runner/nexus-$s.sh"; done
 N=$(date +%s)
-J() { echo "{\"id\":\"$1\",\"kind\":\"v2\",\"type\":\"$2\",\"branch\":\"$4\",\"issues\":[],\"name\":\"$1\",\"args\":[\"x\",\"y\"],\"added\":$((N - $3 * 60))}" > "$H/mira-queue/waiting/$1.json"; }
+J() { echo "{\"id\":\"$1\",\"kind\":\"v2\",\"type\":\"$2\",\"branch\":\"$4\",\"issues\":[],\"name\":\"$1\",\"args\":[\"x\",\"$5\"],\"added\":$((N - $3 * 60))}" > "$H/mira-queue/waiting/$1.json"; }
 Q() { python3 -I "$NEW" "$@" 2>&1 | grep -v -i 'safe-chain\|npm install'; }
-# 90% of the cores are busy and the load is low: nothing starts. The cores clear at 7 s and both runs start.
-# At 13 s, while they run, the load goes far above the limit and a release's suite and a later run arrive:
-# the two finish, nothing starts. The load falls at 22 s and the suite goes first.
+# 90% of the cores are busy and the load is low: nothing starts. Once `list` has said so the cores clear and
+# both runs start. Two seconds into their eight the load goes far above the limit and a release's suite and a
+# later run arrive: the two finish, nothing starts. The load falls after they have ended and the suite goes
+# first. Each step waits for the one before it and not for a clock, since the box this runs on may be slow.
 echo 10 > "$H/idle"; echo 5 > "$H/load"; export NEXUS_LOAD_FOR_TEST="$H/load"
-J run-a run 30 b; J run-b run 20 b
-( sleep 5; Q list > "$H/list1.txt" ) &
-( sleep 7; echo 85 > "$H/idle" ) &
-( sleep 13; echo 9999 > "$H/load"; J run-c run 5 b; J rel-suite suite 0 release/beta-1 ) &
-( sleep 19; Q list > "$H/list2.txt" ) &
-( sleep 22; echo 5 > "$H/load" ) &
-Q work --hours 0.011 --memory 40 | tee "$H/work.log" | cut -c1-170
+J run-a run 30 b 8; J run-b run 20 b 8
+seen() { local n=0; until [ -e "$1" ] || [ $n -gt 120 ]; do sleep 0.5; n=$((n + 1)); done; }
+( seen "$H/mira-queue/gate"; Q list > "$H/list1.txt"; echo 85 > "$H/idle"
+  seen "$H/mira-queue/running/run-a.json"; sleep 2; echo 9999 > "$H/load"; J run-c run 5 b 3; J rel-suite suite 0 release/beta-1 3
+  seen "$H/mira-queue/gate"; Q list > "$H/list2.txt"
+  seen "$H/mira-queue/done/run-a.json"; seen "$H/mira-queue/done/run-b.json"; sleep 3; echo 5 > "$H/load" ) &
+Q work --hours 0.02 --memory 40 | tee "$H/work.log" | cut -c1-170
 wait
 echo "== list while the cores were busy"; tail -1 "$H/list1.txt"
 echo "== list while the load was high"; tail -1 "$H/list2.txt"

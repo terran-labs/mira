@@ -59,6 +59,7 @@ test('resolveTierTimeout enforces defaults and rejects short production limits',
 
 test('parseTypecheck accepts exit 0 and rejects non-zero', () => {
   assert.deepEqual(parseTypecheck('', 0), { ok: true, counted: '0 errors' })
+  assert.deepEqual(parseTypecheck('> tsc --noEmit\n\ntypecheck: 2778 files of ours in the program, typescript 7.0.2\n', 0), { ok: true, counted: '0 errors in 2778 files' })
   assert.equal(parseTypecheck('error TS2304', 2).ok, false)
 })
 

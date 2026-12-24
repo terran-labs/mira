@@ -122,7 +122,9 @@ export function parseTypecheck(output, exitCode) {
   if (exitCode !== 0) {
     return { ok: false, counted: 'failed', reason: `tsc exited ${exitCode}` }
   }
-  return { ok: true, counted: '0 errors' }
+  // The Nexus suite appends how many of our files tsc read, since a clean tsc prints nothing at all.
+  const files = String(output).match(/^typecheck: (\d+) files of ours in the program/m)
+  return { ok: true, counted: files ? `0 errors in ${files[1]} files` : '0 errors' }
 }
 
 function parseVitestCounts(rest) {
