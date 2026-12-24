@@ -102,6 +102,43 @@ describe('#808 Phase 1: stylized shadowless night key, zero night CSM, and airle
     }
   })
 
+  it('draws the shadow maps for a covered preparation in the dark, and stops them in play (#1046)', () => {
+    const saved = params.snapshot('all')
+    applyPlanet('alpine', 894493, { timeOfDay: 1.5 })
+    params.set('sun.dayLength', 0)
+    params.set('gfx.shadowQuality', 2)
+    const scene = new Scene()
+    const game = { scene, camera: new PerspectiveCamera(), renderer: { toneMappingExposure: 1 }, worldDrawDue: () => false, preparingDraws: false }
+    const env = createEnvironment(game as unknown as Game, { size: 2048, heightAt: () => 0 } as unknown as Terrain)
+    const orbitSpy = vi.spyOn(orbit, 'surfaceSky')
+    orbitSpy.mockImplementation((_id, _t, _h, _lat, _az, sun) => { sun.splice(0, 3, 0, -0.5, 0); return [] })
+    const light = scene.children.find((o): o is DirectionalLight => o instanceof DirectionalLight)!
+    const csm = (light.shadow as unknown as { shadowNode?: { enabled: { value: boolean } } }).shadowNode!
+    try {
+      env.update!(1, 0)
+      expect(csm.enabled.value).toBe(false)
+      // Under the cover every caster meets its shadow shader; the dark still shows no shadow.
+      game.preparingDraws = true
+      env.update!(1, 0)
+      expect(csm.enabled.value).toBe(true)
+      expect(light.shadow.autoUpdate).toBe(true)
+      expect(light.shadow.intensity).toBe(0)
+      game.preparingDraws = false
+      env.update!(1, 0)
+      expect(csm.enabled.value).toBe(false)
+      expect(light.shadow.autoUpdate).toBe(false)
+      // Shadows switched off by the player stay off under the cover too.
+      params.set('gfx.shadowQuality', 0)
+      game.preparingDraws = true
+      env.update!(1, 0)
+      expect(csm.enabled.value).toBe(false)
+    } finally {
+      orbitSpy.mockRestore()
+      env.dispose?.()
+      params.applySnapshot(saved)
+    }
+  })
+
   it('eliminates meteors and auroras on airless Moon even under forced storms and slider overrides', () => {
     const moon = planetById('moon')!
     expect(moon.values['world.atmosphere']).toBe(0)
