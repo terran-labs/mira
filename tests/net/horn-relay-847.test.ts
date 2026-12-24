@@ -178,8 +178,8 @@ describe('a horn held in a shared world', () => {
   // Bug caught: a listener left with a horn from somebody who is gone, or whom they just muted.
   it('is heard from the vehicle only while there is one to hear', () => {
     const down = vi.fn(), up = vi.fn(), muted = new Set<number>()
-    const client = Object.assign(Object.create(NetClient.prototype), {
-      id: 1, players: new Map(), chat: { muted }, connected: true, ctx: { audio: { remoteHornDown: down, remoteHornUp: up } },
+    const client = Object.assign(Object.create(NetClient.prototype, { connected: { value: true, writable: true } }), {
+      id: 1, players: new Map(), chat: { muted }, ctx: { audio: { remoteHornDown: down, remoteHornUp: up } },
       remotes: new Map([[2, { vehicle: { object: { position: { x: 5, y: 0, z: 0 } } } }]]),
     })
     client.onMessage({ type: 'horn', from: 2, hz: 392, hold: true })
@@ -212,8 +212,8 @@ describe('a muted player\'s horn', () => {
 
   it('is not played to a player who muted them, and is to one who did not', () => {
     const remoteHorn = vi.fn(), muted = new Set<number>()
-    const client = Object.assign(Object.create(NetClient.prototype), {
-      id: 1, players: new Map(), chat: { muted }, connected: true, ctx: { audio: { remoteHorn } },
+    const client = Object.assign(Object.create(NetClient.prototype, { connected: { value: true, writable: true } }), {
+      id: 1, players: new Map(), chat: { muted }, ctx: { audio: { remoteHorn } },
       remotes: new Map([[2, { vehicle: { object: { position: { x: 5, y: 0, z: 0 } } } }]]),
     }) as { onMessage(msg: unknown): void }
     client.onMessage({ type: 'horn', from: 2, hz: 392 })
