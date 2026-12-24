@@ -4,8 +4,9 @@
  * What must stay true for a player: with the setting's numbers at zero the ground is untouched;
  * the height offset never steps (a step would shimmer as the camera moves); no fault block is so
  * narrow or so wide that the faults read as a ruled grid; and a joint's darkness is a finite
- * share. Beds count upwards without a gap, and no parting runs open from end to end. How strong
- * any of it looks is tuned on the registry and is not pinned here.
+ * share. Beds count upwards without a gap, and no parting runs open from end to end. No wide band
+ * runs from one end of a cliff to the other either, and the Moon's cracks are not level. How
+ * strong any of it looks is tuned on the registry and is not pinned here.
  *
  * And the switch has to reach the ground: three.js files a compiled program under the material's
  * key string, not its node graph. The first build of this left the switch out of that string, so
@@ -15,7 +16,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { params } from '../../shared/params'
 import { terrainBedBreakup } from '../../shared/previewParams'
-import { BED_BREAK, bedJoint, bedShift, bedState, blockAt, cellHash, dipSlope, packBeds, partingOpen, type BedBreakStyle } from '../../src/world/terrain/bedBreakup'
+import { BED_BREAK, bedJoint, bedShift, bedState, bedWide, blockAt, cellHash, dipSlope, packBeds, partingOpen, rockBlocks, type BedBreakStyle } from '../../src/world/terrain/bedBreakup'
 import { GEOLOGY_STYLES } from '../../src/world/terrain/cliffGeology'
 import { LOOK_MARS } from '../../src/world/terrain/marsRegolith'
 import { createTerrainMaterial, terrainCliffGeologyDetail } from '../../src/world/terrain/material'
@@ -126,6 +127,50 @@ describe('bed breakup (#898)', () => {
       expect(healed).toBeGreaterThan(0)
     }
   })
+
+  // The far view once drew its bands from even waves of height: the same bands, evenly spaced, right round a headland.
+  it('ends every wide band along the face, and spaces the bands unevenly', () => {
+    const seed = 9.01, strong = (b: number, d: number): boolean => Math.abs(bedWide(b, d * 0.8, d * 0.6, seed, 1.8).tone - 0.5) > 0.2
+    const starts: number[] = []
+    let bands = 0
+    for (let b = -200; b < 200; b += 0.5) {
+      let shown = 0
+      for (let d = 0; d < 1200; d += 6) if (strong(b, d)) shown++
+      expect(shown).toBeLessThan(200 * 0.75)
+      if (shown) bands++
+      if (strong(b, 300) && !strong(b - 0.5, 300)) starts.push(b)
+    }
+    expect(bands).toBeGreaterThan(100)
+    const gaps = starts.slice(1).map((b, i) => b - starts[i])
+    expect(gaps.length).toBeGreaterThan(5)
+    expect(Math.max(...gaps)).toBeGreaterThan(Math.min(...gaps) * 2)
+  })
+
+  it('never steps in the wide ledges or the broken blocks, and keeps both finite', () => {
+    const step = 0.02
+    let lastNose = 0, lastBlock = 0
+    for (let i = 0; i < 40000; i++) {
+      const d = i * step - 400, x = d * 0.6, y = d * 0.5, z = d * 0.62
+      const ledge = bedWide(y / 1.8, x, z, 9.01, 1.8), block = rockBlocks(x, y, z, 52.87, 14)
+      for (const v of [ledge.tone, ledge.nose, block.tone, block.crack, block.nose]) expect(Number.isFinite(v)).toBe(true)
+      expect(block.crack).toBeGreaterThanOrEqual(0)
+      expect(block.crack).toBeLessThanOrEqual(1)
+      if (i) {
+        // One metre up per metre along is three times the steepest ledge or block drawn; a step would be far past it.
+        expect(Math.abs(ledge.nose - lastNose)).toBeLessThan(step)
+        expect(Math.abs(block.nose - lastBlock)).toBeLessThan(step)
+      }
+      lastNose = ledge.nose; lastBlock = block.nose
+    }
+  })
+
+  it('draws no level line on the Moon: no height is cracked all the way along', () => {
+    for (let y = 0; y < 60; y += 0.1) {
+      let cracked = 0
+      for (let d = 0; d < 150; d += 0.5) if (rockBlocks(d * 0.8, y, d * 0.6, 52.87, 14).crack > 0.3) cracked++
+      expect(cracked).toBeLessThan(300 * 0.4)
+    }
+  })
 })
 
 describe('the bed breakup switch reaches the drawn ground (#898)', () => {
@@ -137,7 +182,7 @@ describe('the bed breakup switch reaches the drawn ground (#898)', () => {
   const turn = (on: number): void => { params.set(terrainBedBreakup.def.id, on) }
 
   // Fire; then an Alpine ascent world, whose surface once shared the switch's bit and so came back unchanged.
-  for (const [name, look, ascent, relief] of [['Fire', 0, false, 0], ['an Alpine ascent', 2, true, 1]] as const) {
+  for (const [name, look, ascent, relief] of [['Fire', 0, false, 0], ['an Alpine ascent', 2, true, 1], ['the Moon', 7, false, 0]] as const) {
     it(`files the ground of ${name} under another program key, with other nodes, when switched on`, () => {
       turn(0)
       const ground = createTerrainMaterial()
@@ -170,13 +215,14 @@ describe('the bed breakup switch reaches the drawn ground (#898)', () => {
     } finally { ground.dispose() }
   })
 
-  it('compiles to a different, valid shader at the beds-only and the full geology tier', () => {
-    for (const tier of [1, 2]) {
+  // Tier 0 is a phone: it draws no near beds, only the wide ones and Fire's violet veins.
+  for (const [name, look] of [['Fire', 0], ['the Moon', 7]] as const) for (const tier of [0, 1, 2]) {
+    it(`compiles the ground of ${name} to a different, valid shader at geology tier ${tier}`, () => {
       turn(0)
       params.set(terrainCliffGeologyDetail.def.id, tier)
       const ground = createTerrainMaterial(), geo = new T.PlaneGeometry(4, 4, 2, 2)
       try {
-        ground.setLook(0, true, false, 1e6)
+        ground.setLook(look, look === 0, false, 1e6)
         ground.setRoads([], 2048, [{ x: 0, z: 0 }])
         const n = geo.getAttribute('position').count
         geo.setAttribute('volcanic', new T.BufferAttribute(new Float32Array(n), 1))
@@ -188,6 +234,6 @@ describe('the bed breakup switch reaches the drawn ground (#898)', () => {
         expect(on.fragment).not.toBe(off.fragment)
         expect(shaderScopeErrors(on.vertex, on.fragment, 'wgsl')).toEqual([])
       } finally { geo.dispose(); ground.dispose() }
-    }
-  })
+    })
+  }
 })

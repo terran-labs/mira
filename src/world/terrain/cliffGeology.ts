@@ -64,7 +64,7 @@ export interface GeologyStyle {
   dip: number
   throw: number
   joints: number
-  /** The share of a parting's length that may open, 1 for bedded rock, near 0 for rock without sediment; and a fault block's size in metres. */
+  /** The share of a parting's length that may open, or 0 for rock without sediment, which breaks into blocks and has no beds; and a fault or rock block's size in metres. */
   seam: number
   block: number
 }
@@ -78,7 +78,7 @@ export const GEOLOGY_STYLES: readonly GeologyStyle[] = [
   { bed: 3.2, tone: 0.22, parting: 0.75, cast: -0.04, silt: 0.10, ribs: 0.5, dip: 3, throw: 6, joints: 0.8, seam: 1, block: 40 }, // ice: bright glacial fractures
   { bed: 2.0, tone: 0.20, parting: 0.60, cast: 0.01, silt: 0.05, ribs: 0.5, dip: 4, throw: 4, joints: 0.7, seam: 1, block: 40 }, // obsidian: dark glassy ledges
   { bed: 3.0, tone: 0.50, parting: 0.45, cast: 0.10, silt: 0.45, ribs: 0.9, dip: 1, throw: 3, joints: 0.4, seam: 1, block: 40 }, // badlands: banded canyon walls
-  { bed: 4.0, tone: 0.18, parting: 0.30, cast: 0.00, silt: 0.60, ribs: 0.4, dip: 3, throw: 2, joints: 0.8, seam: 0.05, block: 14 }, // moon: dusty regolith over basalt
+  { bed: 4.0, tone: 0.18, parting: 0.30, cast: 0.00, silt: 0.60, ribs: 0.4, dip: 3, throw: 2, joints: 0.8, seam: 0, block: 14 }, // moon: dusty regolith over basalt
   { bed: 2.0, tone: 0.30, parting: 0.40, cast: 0.05, silt: 0.30, ribs: 0.5, dip: 6, throw: 4, joints: 0.5, seam: 1, block: 40 }, // swamp: mossy cliff rock
   { bed: 2.3, tone: 0.48, parting: 0.64, cast: 0.10, silt: 0.45, ribs: 0.88, dip: 2, throw: 3, joints: 0.5, seam: 1, block: 40 }, // ares (Mars): Gale/Jezero layered sedimentary & fractured basalt
 ]
