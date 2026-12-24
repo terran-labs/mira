@@ -58,7 +58,7 @@ function everyone(plan: IcePlan, world: IceWorld, t: number): [IceBody, object][
     const b = newBody(), p = newPenguinPose(); penguinAt(file, m, world, t, b, p); out.push([b, p])
   }
   plan.seals.forEach((s, i) => { const b = newBody(), p = newSealPose(); sealAt(s, i, world, t, b, p); out.push([b, p]) })
-  for (const r of plan.foxes) for (const w of [0, 1] as const) { const b = newBody(), p = newFoxPose(); foxAt(r, w, world, t, b, p); out.push([b, p]) }
+  for (const r of plan.foxes) for (const w of [0, 1] as const) { const b = newBody(), p = newFoxPose(); foxAt(r, plan.files[r.file], w, world, t, b, p); out.push([b, p]) }
   return out
 }
 
@@ -73,7 +73,7 @@ describe('the Glacial cast belongs on Glacial', () => {
   it.each(SEEDS)('seed %i has penguins, and every animal it plans is finite and on the ground through a whole cycle', seed => {
     const { plan, world } = iceOf(seed)
     expect(plan.files.length).toBeGreaterThan(0)
-    const longest = Math.max(...plan.files.map(f => f.period), ...plan.seals.map(s => s.period * 2), ...plan.foxes.map(r => r.period))
+    const longest = Math.max(...plan.files.map(f => f.period), ...plan.seals.map(s => s.period * 2), ...plan.foxes.map(r => plan.files[r.file].period))
     for (let t = 0; t < longest; t += 1.3) {
       for (const [b, p] of everyone(plan, world, 1_800_000_000 + t)) {
         expect(finite(b, p)).toBe(true)
@@ -82,6 +82,25 @@ describe('the Glacial cast belongs on Glacial', () => {
         expect(b.y).toBeGreaterThanOrEqual(ground - 1e-6)
         expect(b.y - ground).toBeLessThan(b.act === 'leap' ? 1.5 : 0.1)
       }
+    }
+  })
+})
+
+describe('nobody jumps', () => {
+  // A hand-over between phases that starts somewhere else is a visible teleport. Nothing here moves
+  // faster than a fox at play, so ten metres a second is a teleport.
+  it.each(SEEDS)('seed %i: every animal moves continuously through a whole cycle', seed => {
+    const { plan, world } = iceOf(seed)
+    const longest = Math.max(...plan.files.map(f => f.period), ...plan.seals.map(s => s.period * 2))
+    const step = 0.05
+    let prev = everyone(plan, world, 1_800_000_000)
+    for (let t = step; t < longest; t += step) {
+      const now = everyone(plan, world, 1_800_000_000 + t)
+      for (let i = 0; i < now.length; i++) {
+        const [a] = prev[i], [b] = now[i]
+        expect(Math.hypot(b.x - a.x, b.z - a.z), `animal ${i} at ${t.toFixed(2)} s (${a.act} to ${b.act})`).toBeLessThan(10 * step)
+      }
+      prev = now
     }
   })
 })

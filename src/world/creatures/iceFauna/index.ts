@@ -29,6 +29,7 @@ import { dayNow } from '../../sky/dayCycle'
 import { LOOK_GLACIAL } from '../../terrain/glacialFields'
 import type { TerrainData } from '../../terrain/generate'
 import type { HeightSampler } from '../../terrain/sampler'
+import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { createCreatureShieldState, createShieldBounce, stepCreatureShield, type CreatureShieldState, type ShieldActor } from '../shield'
 import { CreatureShieldVisual } from '../shieldVisual'
@@ -296,9 +297,9 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     for (let i = 0; i < foxes.length; i++) {
       const a = foxes[i], round = p.foxes[i >> 1]
       if (!round) { hide(a); continue }
-      foxAt(round, (i & 1) as 0 | 1, world, shown, a.body, a.pose)
+      foxAt(round, p.files[round.file], (i & 1) as 0 | 1, world, shown, a.body, a.pose)
       if (!place(a, FOX_LEVELS, reach, size)) continue
-      const calm = a.body.act === 'rest' || a.body.act === 'shake' || a.body.act === 'listen'
+      const calm = a.body.act === 'rest' || a.body.act === 'shake' || a.body.act === 'listen' || a.body.act === 'trail'
       const who = calm ? slowVisitor(people, a.x, a.z) : undefined
       a.interest += ((who ? 1 : 0) - a.interest) * ease
       if (who) {
@@ -319,7 +320,19 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     for (const a of seals) if (a.root.visible) visit(a.x, a.body.y, a.z, 1.4, 4, 'weddell-seals', 'a Weddell seal', true)
     for (const a of foxes) if (a.root.visible) visit(a.x, a.body.y, a.z, 0.45, 3, 'arctic-foxes', 'an arctic fox', true)
   })
-  // Minimap marks for the seals wait on a 'seal' mark kind and icon (wildlifeMarks.ts is outside this family).
+  // The seals on the minimap, where they were last drawn or, out of range, where the plan has them.
+  const mark: WildlifeMark = { x: 0, z: 0, heading: 0, kind: 'seal', groupId: 0x1ce }
+  const markBody = newBody(), markPose = newSealPose()
+  const unregisterMarks = registerWildlifeMarkSource(emit => {
+    if (!(faunaRange.value > 0)) return
+    const p = current(), t = Number.isFinite(shown) ? shown : dayNow()
+    for (let i = 0; i < seals.length && i < p.seals.length; i++) {
+      const a = seals[i]
+      if (a.root.visible) { mark.x = a.x; mark.z = a.z; mark.heading = a.body.yaw }
+      else { sealAt(p.seals[i], i, world, t, markBody, markPose); mark.x = markBody.x; mark.z = markBody.z; mark.heading = markBody.yaw }
+      emit(mark)
+    }
+  })
 
   const handle: IceFaunaHandle = {
     update,
@@ -329,6 +342,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
       if (active === handle) active = null
       disposed = true
       unregisterWildlife()
+      unregisterMarks()
       for (const file of penguins) for (const a of file) { a.field?.dispose(); a.field = undefined }
       for (const a of [...seals, ...foxes]) { a.field?.dispose(); a.field = undefined }
       for (const field of fieldPool) field.dispose()

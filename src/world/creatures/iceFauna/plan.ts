@@ -102,17 +102,23 @@ export interface SealMember {
 }
 
 export interface FoxRound {
-  /** Waypoints of the round, closed. */
+  /** The penguin file the pair follows home at a polite distance, by index into `files`. */
+  file: number
+  /**
+   * The round off the file's back route: from where the trail ends near the penguins' home, round a
+   * ring of stops, to the end of the slide, where the next trail starts. Not closed: the trail is
+   * the rest of the loop.
+   */
   route: IceRoute
-  /** Where each waypoint falls along the route, metres. */
+  /** Where each stop falls along the route, metres (the first is the start). */
   stops: number[]
   scales: [number, number]
-  /** Seconds for one round and the clock offset. */
-  period: number
-  offset: number
-  /** Seconds each trot leg and each stop take (same for every stop; the stop's act varies by index). */
+  /** The round's cycle is the file's: seconds for the ring part, and for each trot leg and stay. */
+  ring: number
   trot: number
   stay: number
+  /** Metres the pair keeps behind the last penguin while trailing. */
+  keep: number
   /** Metres the second fox runs behind the first. */
   lag: number
 }
@@ -289,49 +295,65 @@ function planSeals(world: IceWorld, near: [number, number] | undefined): SealMem
   return seals
 }
 
-/** A fox pair's round: a ring of stops on walkable ground near the shore. */
-function planFoxes(world: IceWorld, near: [number, number] | undefined, index: number): FoxRound | undefined {
+/**
+ * A fox pair's round, in step with a penguin file: while the file waddles home from its slide the
+ * two trail it at a polite distance, curious; the rest of the file's cycle they spend on a ring of
+ * stops near the penguins' home, listening, diving into the snow and playing.
+ */
+function planFoxes(world: IceWorld, files: readonly PenguinFile[], index: number): FoxRound | undefined {
   const seed = subSeed(world.seed, 0xf0c5 + index)
-  if (!near) return undefined
+  const f = index % Math.max(1, files.length)
+  const file = files[f]
+  if (!file) return undefined
+  const keep = 9
+  const lastGap = file.members[file.members.length - 1].gap
+  // Where trailing starts (behind the file at the runout) and ends (short of home).
+  const start: [number, number] = [file.back.pts[0], file.back.pts[2]]
+  const endAt = { x: 0, y: 0, z: 0, hx: 1, hz: 0 }
+  routeAt(file.back, Math.max(0, file.back.length - keep), endAt)
+  const end: [number, number] = [endAt.x, endAt.z]
   const dir: [number, number] = [0, 0]
   for (let attempt = 0; attempt < 24; attempt++) {
     direction(seed, attempt, dir)
-    const cx = near[0] + dir[0] * 45, cz = near[1] + dir[1] * 45
-    const stops: [number, number][] = []
-    const ring = 7
-    // A ring without trigonometry: the corners of a regular octagon-ish loop from two rotated squares.
-    const r = 18 + 14 * unit(hash2(attempt, 1, seed))
-    const k = 0.7071
-    const corners: [number, number][] = [[1, 0], [k, k], [0, 1], [-k, k], [-1, 0], [-k, -k], [0, -1]]
+    const cx = file.home[0] + dir[0] * 30, cz = file.home[1] + dir[1] * 30
+    const r = 12 + 10 * unit(hash2(attempt, 1, seed))
+    // A ring without trigonometry: corners of a hexagon from fixed ratios, a little wobbled.
+    const k = 0.866
+    const corners: [number, number][] = [[1, 0], [0.5, k], [-0.5, k], [-1, 0], [-0.5, -k]]
+    const stops: [number, number][] = [end]
     let ok = true
-    for (let i = 0; i < ring && ok; i++) {
-      const wob = 0.75 + 0.5 * unit(hash2(attempt, 10 + i, seed))
+    for (let i = 0; i < corners.length && ok; i++) {
+      const wob = 0.8 + 0.4 * unit(hash2(attempt, 10 + i, seed))
       const x = cx + corners[i][0] * r * wob, z = cz + corners[i][1] * r * wob
       if (world.clear && !world.clear(x, z, 1)) ok = false
       stops.push([x, z])
     }
     if (!ok) continue
-    // Gentle enough to trot: no leg rises more than 0.5 per metre.
-    for (let i = 0; i < ring && ok; i++) {
-      const [ax, az] = stops[i], [bx, bz] = stops[(i + 1) % ring]
+    stops.push(start)
+    for (let i = 0; i < stops.length - 1 && ok; i++) {
+      const [ax, az] = stops[i], [bx, bz] = stops[i + 1]
       const d = Math.sqrt((bx - ax) ** 2 + (bz - az) ** 2)
-      if (Math.abs(world.ground(bx, bz) - world.ground(ax, az)) / d > 0.5) ok = false
+      if (d > 0 && Math.abs(world.ground(bx, bz) - world.ground(ax, az)) / d > 0.5) ok = false
     }
     if (!ok) continue
-    const route = straightRoute(world, [...stops, stops[0]])
+    const route = straightRoute(world, stops)
     const at: number[] = []
     let s = 0
-    for (let i = 0; i < ring; i++) {
+    for (let i = 0; i < stops.length - 1; i++) {
       at.push(s)
-      const [ax, az] = stops[i], [bx, bz] = stops[(i + 1) % ring]
+      const [ax, az] = stops[i], [bx, bz] = stops[i + 1]
       s += Math.sqrt((bx - ax) ** 2 + (bz - az) ** 2)
     }
-    const trot = route.length / ring / FOX_TROT
-    const stay = 9
-    const period = ring * (trot + stay)
+    const trail = file.walkBack
+    const ring = file.period - trail
+    const legs = stops.length - 1
+    const trot = route.length / legs / FOX_TROT
+    const stay = (ring - legs * trot) / legs
+    // Long enough for a listen, a leap and the walk back to its spot, or a game.
+    if (!(stay >= 9)) continue
     return {
-      route, stops: at, scales: [0.95 + 0.1 * unit(hash2(attempt, 2, seed)), 0.9 + 0.1 * unit(hash2(attempt, 3, seed))],
-      period, offset: period * unit(hash2(attempt, 4, seed)), trot, stay, lag: 3.5,
+      file: f, route, stops: at, scales: [0.95 + 0.1 * unit(hash2(attempt, 2, seed)), 0.9 + 0.1 * unit(hash2(attempt, 3, seed))],
+      ring, trot, stay, keep, lag: 3.5,
     }
   }
   return undefined
@@ -348,7 +370,7 @@ export function planIce(world: IceWorld): IcePlan {
   const near = files[0]?.home
   const foxes: FoxRound[] = []
   for (let i = 0; i < FOXES; i++) {
-    const r = planFoxes(world, files[0] ? files[0].foot : undefined, i)
+    const r = planFoxes(world, files, i)
     if (r) foxes.push(r)
   }
   return { files, seals: planSeals(world, near), foxes }
