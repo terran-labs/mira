@@ -33,7 +33,7 @@ import type { HeightSampler } from './sampler'
 import { composeBands } from './alpineCliffs/bands'
 import { ShoreBoulders, type GraniteInstance } from './ShoreBoulders'
 import { graniteSurface, graniteCollider } from './graniteBoulders/collision'
-import { plantTalus } from './graniteBoulders/talus'
+import { outsideCliffs, plantTalus } from './graniteBoulders/talus'
 import { CliffView } from './alpineCliffs/lod'
 
 export type OutcropArchetype = 0 | 1 | 2 | 3
@@ -157,6 +157,8 @@ export class TerrainOutcroppings implements System {
   private batches: ArchetypeBatch[] = []
   private readonly candidates: MobilePick[] = []
   private talus?: ShoreBoulders
+  /** The talus as drawn, collided and listed for bots: one array feeds all three (#821). */
+  talusStones: readonly GraniteInstance[] = []
   private cliffView: CliffView | null = null
   private solidSpecs: SolidOutcropSpec[] = []
   private solidObstaclesList: TerrainStaticObstacle[] = []
@@ -293,9 +295,11 @@ export class TerrainOutcroppings implements System {
     }
 
     if (procedural) {
-      const debris = plantTalus(data, this.sampler, items)
+      // Planted, then cleared of stones buried in any cliff (#821); survivors keep their poses.
+      const debris = outsideCliffs(plantTalus(data, this.sampler, items), items, geometries[0], data.size)
+      this.talusStones = debris
       if (debris.length) {
-        this.talus ??= new ShoreBoulders(this.scene)
+        this.talus ??= new ShoreBoulders(this.scene, true)
         this.talus.group.name = 'granite-talus'
         this.talus.rebuild(debris, data.size, this.sampler)
         for (const stone of debris) {
@@ -780,6 +784,7 @@ export class TerrainOutcroppings implements System {
 
   private clear(): void {
     this.talus?.clear()
+    this.talusStones = []
     this.cliffView = null
     for (let i = 0; i < this.solidSpecs.length; i++) {
       const c = this.solidSpecs[i].collider

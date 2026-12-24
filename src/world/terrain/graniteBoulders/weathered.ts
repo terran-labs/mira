@@ -70,8 +70,14 @@ export interface GraniteShape {
 
 const range = (r: () => number, [a, b]: [number, number]) => a + (b - a) * r()
 
-/** A form's seeded shape. `debris` stones are small chips: rounder and plainer. */
-export function graniteShape(form: GraniteForm, debris = false): GraniteShape {
+/**
+ * Small stones: `true` is a rounded river or shore cobble; `'chip'` is a talus chip, the same
+ * small stone broken from a block along joint planes (#821).
+ */
+export type Debris = boolean | 'chip'
+
+/** A form's seeded shape. `debris` stones are small: rounder and plainer, or broken chips. */
+export function graniteShape(form: GraniteForm, debris: Debris = false): GraniteShape {
   const f = FORMS[form]
   const seed = 821 + form * 37 + (debris ? 1000 : 0)
   const r = rng(seed)
@@ -104,7 +110,10 @@ export function graniteShape(form: GraniteForm, debris = false): GraniteShape {
     seed,
     dip: (r() - 0.5) * 0.6, tilt: (r() - 0.5) * 0.4, lean: (r() - 0.5) * 0.5,
   }
-  if (f.block && !debris) {
+  // A chip takes the cobble's seeded proportions (same draws, so cobbles stay unchanged) and then
+  // the slab's joint planes, from the separate stream below.
+  const chip = debris === 'chip'
+  if (f.block && (!debris || chip)) {
     // Joint planes, from their own stream so the rounded forms keep their shapes: a box out of
     // square (joints are never quite orthogonal), then oblique joints that knock off corners.
     // A slab is wide and thin; a wedge's crown falls away along its length.
@@ -264,7 +273,9 @@ function geodesic(f: number): { dirs: Vector3[]; tris: number[] } {
 const frames = new Map<number, { reach: number; low: number; high: number }>()
 /** One transform for every level of a shape, from a dense reference, so the levels agree. */
 function frameFor(shape: GraniteShape, noise: ReturnType<typeof gradientNoise>) {
-  let f = frames.get(shape.seed)
+  // A talus chip shares its cobble's seed but not its shape, so the key carries the joint planes.
+  const key = shape.seed * 2 + (shape.cuts.length ? 1 : 0)
+  let f = frames.get(key)
   if (f) return f
   const { dirs } = geodesic(12), p = new Vector3()
   let reach = 0, low = Infinity, high = -Infinity
@@ -273,7 +284,7 @@ function frameFor(shape: GraniteShape, noise: ReturnType<typeof gradientNoise>) 
     reach = Math.max(reach, Math.hypot(p.x, p.z)); low = Math.min(low, p.y); high = Math.max(high, p.y)
   }
   f = { reach, low, high }
-  frames.set(shape.seed, f)
+  frames.set(key, f)
   return f
 }
 
@@ -286,7 +297,7 @@ const BASE = -0.85
  * One level of a weathered granite form. Indexed, closed and two-manifold, with smooth normals,
  * `aStoneAo` (contact shade) and `aStoneJoint` (joint frame, rim wear, shelter) for surface.ts.
  */
-export function weatheredGranite(form: GraniteForm, detail: number, debris = false): BufferGeometry {
+export function weatheredGranite(form: GraniteForm, detail: number, debris: Debris = false): BufferGeometry {
   const shape = graniteShape(form, debris)
   const noise = gradientNoise(shape.seed)
   const frame = frameFor(shape, noise)
