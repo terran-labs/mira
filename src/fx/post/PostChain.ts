@@ -1109,6 +1109,9 @@ export class PostChain {
     // leaving the prepared graph and the tier's cloud preference untouched.
     const volumeShare = this.covered || P.postCloudLook.value <= 0 ? 1 : 1 - (this.sun.clouds?.fairDomeShare ?? 0)
     const cloudsWanted = (effects || shedOfEffects) && P.postClouds.value > 0 && volumeShare > 0
+    // Clears cloud, fog and anti-aliasing history together (#824), so cloudsWanted must not flicker.
+    // volumeShare is safe today only because Environment always reports a fair dome share of 0: a share
+    // hovering near 1 would cross zero here and blink the whole picture each time. Fade it, never gate on it.
     if (this.updateCloudPasses(b, cloudsWanted)) this.hasPrev = false
     this.updateCamera(camera as THREE.PerspectiveCamera, effects ? P.postMotionBlur.value * fade : 0)
     // Read camera liquid medium before AO/GI/heat updates so submerged lava suppresses raw AO and air shimmer (#667).
