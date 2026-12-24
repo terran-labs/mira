@@ -120,17 +120,17 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
   },
   mire: {
     id: 'mire',
-    layers: ['mossy-rock', 'river-stone', 'wet-mud', 'creeper-mud'],
+    layers: ['mossy-rock', 'cracked-crust', 'wet-mud', 'mossy-turf'],
     world: { look: 8 },
     ground: {
       kind: 'layered',
       look: {
-        // Lichened rock, river stone, dark wet mud and creeper over mud.
-        mean: [[0.166, 0.159, 0.101], [0.2, 0.157, 0.109], [0.115, 0.095, 0.072], [0.139, 0.099, 0.033]],
-        colour: [[0.17, 0.15, 0.07], [0.14, 0.125, 0.075], [0.085, 0.07, 0.04], [0.11, 0.115, 0.04]],
-        share: [0.55, 0.6, 0.5, 0.45],
-        relief: [1.4, 1.3, 1.3, 1.2],
-        tile: [[9, 3], [8.7, 2.9], [5.2, 1.6], [5.2, 1.6]],
+        // Lichened rock, a drying crust, dark glossy mud at the water and mossy turf.
+        mean: [[0.166, 0.159, 0.101], [0.245, 0.204, 0.149], [0.092, 0.071, 0.045], [0.299, 0.254, 0.121]],
+        colour: [[0.17, 0.15, 0.07], [0.2, 0.17, 0.105], [0.05, 0.04, 0.024], [0.11, 0.13, 0.035]],
+        share: [0.55, 0.7, 0.7, 0.5],
+        relief: [1.4, 1.5, 1.4, 1.2],
+        tile: [[9, 3], [12, 4], [4.5, 1.5], [7, 2]],
         shoreTop: [0.6, 2.2],
         wallSlope: [0.2, 0.34],
         looseSlope: [0.1, 0.2],
