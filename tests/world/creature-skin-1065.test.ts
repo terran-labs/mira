@@ -33,7 +33,7 @@ function animal(ctx: Coat, scene: THREE.Object3D, name = 'Made up animal', chain
   const back = strand(root, pelvis, [link(chest, V(0, .7), V(1, 0), .2), ...neck.map((bone, i) => link(bone, NECK[i], V(1, 1))), link(head, NECK[3], V(1, 1), .05)])
   const body = new Sculpt(ctx, root, 'Body', false, back)
   body.loft([[-.5, .7, 0, .02], [-.4, .7, 0, .2], [-.1, .7, 0, .22], [.2, .72, 0, .22], [.4, .8, 0, .18], [.55, .95, 0, .12],
-    [.7, 1.1, 0, .1], [.8, 1.15, 0, .08], [.9, 1.12, 0, .02]], 0x998877, { rings: 14, steps: 4, coat: .03, shag: .05, shagDensity: 120 })
+    [.7, 1.1, 0, .1], [.8, 1.15, 0, .08], [.9, 1.12, 0, .02]], 0x998877, { rings: 14, steps: 4, shag: .05, shagDensity: 120 })
   body.over(fixed(root, head)).loft([[.7, 1.15, 0, .02], [.68, 1.4, 0, .004]], 0x332211, { rings: 6, steps: 1 })
   body.finish()
   const legs = LEGS.map((spec): LegJoints => {
@@ -45,7 +45,7 @@ function animal(ctx: Coat, scene: THREE.Object3D, name = 'Made up animal', chain
       link(cannon, cannon.position.clone(), down, .04), link(foot, V(0, spec.ankle), down, .02)])
     const limb = new Sculpt(ctx, root, 'Leg', false, hold)
     limb.loft([[spec.hipX, .75, spec.hipZ, .06], [spec.hipX, .5, spec.hipZ, .06], [spec.hipX, .25, spec.hipZ, .04], [spec.hipX, 0, spec.hipZ, .04]],
-      0x887766, { rings: 8, steps: 6 })
+      0x887766, { rings: 8, steps: 6, coat: .03 })
     limb.finish()
     if (chained) { root.updateWorldMatrix(false, true); girdle.attach(upper); upper.attach(lower); lower.attach(cannon); cannon.attach(foot) }
     return bones
@@ -100,6 +100,20 @@ describe('one skin over several bones', () => {
       }
       expect(shared / position.count).toBeGreaterThan(.2)
     }
+  })
+
+  it('is placed off the screen exactly as the shader places it', () => {
+    one.run.spread(.4, -1)
+    scene.updateMatrixWorld(true)
+    const p = new THREE.Vector3(), q = new THREE.Vector3()
+    for (const mesh of meshesOf('Made up animal')) {
+      const placed = skinPlacer(mesh, new THREE.Matrix4()), { position } = mesh.geometry.attributes
+      for (let i = 0; i < position.count; i += 11) {
+        mesh.applyBoneTransform(i, q.fromBufferAttribute(position as THREE.BufferAttribute, i))
+        expect(placed(i, p).distanceTo(q)).toBeLessThan(1e-6)
+      }
+    }
+    rest()
   })
 
   it('leaves the skin where it was sculpted while the joints rest', () => {
@@ -187,7 +201,7 @@ describe('a run of joints', () => {
 
   it('puts the mouth where it is asked while the head faces its own way, and no joint passes its limit', () => {
     const mouth = V(.2, -.05), at = new THREE.Vector3(), turn = new THREE.Quaternion(), unturned = new THREE.Quaternion()
-    for (const [goal, yaw, pitch] of [[V(.65, .2), 0, -.7], [V(.6, .35, .25), .8, 0], [V(.6, .35, -.25), -.8, .2]] as [THREE.Vector3, number, number][]) {
+    for (const [goal, yaw, pitch] of [[V(.6, .2), 0, -.7], [V(.5, .35, -.2), .8, 0], [V(.5, .35, .2), -.8, .2]] as [THREE.Vector3, number, number][]) {
       const wanted = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, pitch, 'YZX'))
       one.run.spread(yaw * .6, pitch)
       expect(carryHead(one.run, one.head, mouth, wanted, 2, goal)).toBeLessThan(.002)

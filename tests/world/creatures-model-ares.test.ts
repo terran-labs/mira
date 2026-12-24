@@ -5,6 +5,7 @@ import { materials, randomStream, type Coat } from '../../src/world/creatures/wo
 import { dustSkimmer } from '../../src/world/creatures/aresFauna/models/dustSkimmer'
 import { rustTumbler } from '../../src/world/creatures/aresFauna/models/rustTumbler'
 import type { SkimmerPose, TumblerPose } from '../../src/world/creatures/aresFauna/models/types'
+import { slotsOf } from './skinSlots'
 
 const seeds = [373048, 1, 4242, 90210]
 type Bounds = (tier: number) => T.Box3
@@ -27,14 +28,13 @@ function examine<Model>(name: string, make: (ctx: Coat, root: T.Group) => Model,
         'vertices by draw', meshes.map(m => m.geometry.attributes.position.count), 'bones', bones.length)
       expect(bones.length).toBeLessThanOrEqual(16)
       for (const mesh of meshes) {
-        const { position, normal, color, skinIndex, skinWeight, uv } = mesh.geometry.attributes
+        const { position, normal, color, uv } = mesh.geometry.attributes
         for (const attr of [position, normal, color, uv]) expect(attr.array.every(Number.isFinite)).toBe(true)
         expect(mesh.geometry.index!.count).toBeGreaterThan(position.count)
         const n = new T.Vector3()
         for (let i = 0; i < position.count; i++) {
-          if (!bones[skinIndex.getX(i)] || skinWeight.getX(i) !== 1) throw Error('Unbound vertex')
           if (n.fromBufferAttribute(normal, i).lengthSq() < .98) throw Error('Missing smooth normal')
-          bound.add(skinIndex.getX(i))
+          for (const k of slotsOf(mesh, i)) bound.add(k)
         }
       }
       expect(bound.size).toBe(bones.length)

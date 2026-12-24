@@ -1,12 +1,13 @@
 import { expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
-import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
+import { FaunaBatch, type Bend } from '../../src/world/creatures/worldFauna/batch'
 import {
   buildFox, buildPenguin, buildSeal, buildBeluga, buildNarwhal, type IceBuilder, type IceHeadPose,
 } from '../../src/world/creatures/iceFauna/models'
 import { newBody, newSealPose, sealAt } from '../../src/world/creatures/iceFauna/pose'
 import type { IceWorld, SealMember } from '../../src/world/creatures/iceFauna/plan'
+import { slotsOf } from './skinSlots'
 
 function checkSurface(mesh: THREE.BufferGeometry, fur: boolean) {
   const { position, normal, color, uv } = mesh.attributes
@@ -33,17 +34,20 @@ class Sample extends FaunaBatch {
   anchors: THREE.Object3D[] = []
   bounds = new Map<THREE.Object3D, THREE.Box3>()
   constructor(readonly fur: boolean) { super() }
-  override add(anchor: THREE.Object3D, glossy: boolean, levels: (THREE.BufferGeometry | undefined)[]) {
-    this.anchors.push(anchor)
+  override add(anchor: THREE.Object3D, glossy: boolean, levels: (THREE.BufferGeometry | undefined)[], bend?: Bend) {
+    for (const bone of bend?.bones ?? [anchor]) if (!this.anchors.includes(bone)) this.anchors.push(bone)
     levels.forEach((mesh,i) => {
       if (mesh) checkSurface(mesh, this.fur && i === 0)
     })
     if (!glossy) {
       expect(levels.every(Boolean)).toBe(true)
-      levels[0]!.computeBoundingBox()
-      this.bounds.set(anchor.parent!, levels[0]!.boundingBox!.clone())
+      // One skin over several bones cannot come apart. Only stiff parts are asked below whether they still meet.
+      if (!bend) {
+        levels[0]!.computeBoundingBox()
+        this.bounds.set(anchor.parent!, levels[0]!.boundingBox!.clone())
+      }
     }
-    super.add(anchor,glossy,levels)
+    super.add(anchor,glossy,levels,bend)
   }
 }
 
@@ -73,10 +77,8 @@ function animal<P extends IceHeadPose>(name: string, build: IceBuilder<P>, neutr
       expect(batch.triangles[level]).toBeLessThanOrEqual(limits[level])
       const bound = new Set<THREE.Object3D>()
       for (const mesh of visible) {
-        const { skinIndex, skinWeight } = mesh.geometry.attributes
-        for (let i = 0; i < skinIndex.count; i++) {
-          if (skinWeight.getX(i) !== 1) throw Error('Unbound rigid vertex')
-          bound.add(mesh.skeleton.bones[skinIndex.getX(i)])
+        for (let i = 0; i < mesh.geometry.attributes.position.count; i++) {
+          for (const slot of slotsOf(mesh, i)) bound.add(mesh.skeleton.bones[slot])
         }
       }
       if (!level) for (const anchor of batch.anchors) expect(bound.has(anchor)).toBe(true)
