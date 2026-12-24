@@ -2,6 +2,7 @@ import * as T from 'three/webgpu'
 import { attribute, float, normalView, positionViewDirection, texture, uniform, uv, vec3 } from 'three/tsl'
 import { applyCurve } from '../../curve'
 import { stationaryHistory } from '../chainSlots'
+import { plantShadowMask } from '../plantShadows'
 import { usePlantIrradiance } from '../vegBlend'
 
 export function desertSurface(atlas: T.Texture, mobile: boolean) {
@@ -22,6 +23,7 @@ export function desertSurface(atlas: T.Texture, mobile: boolean) {
   if (mobile) mat.userData.leanFog = 'fx'
   usePlantIrradiance(mat)
   Object.assign(mat, { stationaryPositionHistory: stationaryHistory() })
+  mat.maskShadowNode = plantShadowMask()
   applyCurve(mat, 'instance')
   return { mat, daylight }
 }

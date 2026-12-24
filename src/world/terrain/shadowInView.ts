@@ -30,12 +30,3 @@ export function slidSphereInView(frustum: THREE.Frustum, sphere: THREE.Sphere, s
   }
   return true
 }
-
-/** The same for a box. */
-export function slidBoxInView(frustum: THREE.Frustum, box: THREE.Box3, slide: THREE.Vector3): boolean {
-  for (const { normal: n, constant } of frustum.planes) {
-    const x = n.x > 0 ? box.max.x : box.min.x, y = n.y > 0 ? box.max.y : box.min.y, z = n.z > 0 ? box.max.z : box.min.z
-    if (n.x * x + n.y * y + n.z * z + constant + Math.max(0, n.dot(slide)) < 0) return false
-  }
-  return true
-}

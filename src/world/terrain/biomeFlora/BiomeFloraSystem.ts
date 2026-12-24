@@ -5,7 +5,6 @@ import { deferTextureDispose } from '../../../core/textureLifecycle'
 import type { RAPIER } from '../../../core/physics'
 import { qualityLevel, resolvedQualityProfile } from '../../../core/quality'
 import { viewState } from '../../../core/renderOptions'
-import { shadowQuality } from '../../sky/skyParams'
 import { terminatorLive } from '../../sky/terminator'
 import {
   AstraFloraPhysics,
@@ -68,7 +67,6 @@ export class BiomeFloraSystem implements System {
   private readonly warmMatrix = new T.Matrix4()
   private readonly warmColor = new T.Color(1, 1, 1)
   private dirty = true
-  private shadows = false
 
   constructor(
     scene: T.Scene,
@@ -274,19 +272,16 @@ export class BiomeFloraSystem implements System {
     if (!mat || !this.canActivate()) return
     if (!this.warmMeshes.length) {
       this.warmGeometry = makeWarmGeometry()
-      for (const castShadow of [true, false]) {
-        const mesh = new T.InstancedMesh(this.warmGeometry, mat, 1)
-        mesh.name = 'Desert flora warm-up'
-        mesh.visible = false
-        mesh.frustumCulled = false
-        mesh.castShadow = castShadow
-        mesh.receiveShadow = true
-        mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
-        mesh.setColorAt(0, this.warmColor)
-        mesh.instanceColor!.setUsage(T.StreamDrawUsage)
-        this.warmGroup.add(mesh)
-        this.warmMeshes.push(mesh)
-      }
+      const mesh = new T.InstancedMesh(this.warmGeometry, mat, 1)
+      mesh.name = 'Desert flora warm-up'
+      mesh.visible = false
+      mesh.frustumCulled = false
+      mesh.castShadow = mesh.receiveShadow = true
+      mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
+      mesh.setColorAt(0, this.warmColor)
+      mesh.instanceColor!.setUsage(T.StreamDrawUsage)
+      this.warmGroup.add(mesh)
+      this.warmMeshes.push(mesh)
     }
     this.camera.getWorldDirection(this.warmPos).multiplyScalar(4).add(this.camera.position)
     this.warmMatrix.compose(this.warmPos, this.warmQuat.identity(), this.warmScale)
@@ -295,6 +290,7 @@ export class BiomeFloraSystem implements System {
       mesh.instanceMatrix.needsUpdate = true
       yield mesh
     }
+    if (this.resources) yield* this.resources.forest.shadows.warm(this.camera)
   }
 
   precompileQualityMeshes(): Iterable<T.Mesh> {
@@ -346,15 +342,14 @@ export class BiomeFloraSystem implements System {
     const { surface, forest } = this.resources
     if (dt > 0) surface.daylight.value = T.MathUtils.smoothstep(terminatorLive.sun[1], -.055, .24)
 
-    const shadows = shadowQuality.value > 0
+    forest.shadows.update(this.camera, true, this.dirty)
     this.camera.updateMatrixWorld()
     this.projection.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
-    if (!this.dirty && shadows === this.shadows && this.projection.equals(this.previous)) return
+    if (!this.dirty && this.projection.equals(this.previous)) return
     this.previous.copy(this.projection)
-    this.shadows = shadows
     this.dirty = false
     this.frustum.setFromProjectionMatrix(this.projection, this.camera.coordinateSystem)
-    forest.update(this.camera.position, this.frustum, this.drawDistance, mobile, shadows)
+    forest.update(this.camera.position, this.frustum, this.drawDistance, mobile)
   }
 
   private release() {

@@ -30,6 +30,7 @@ import type { Node } from 'three/webgpu'
 import { applyCurve } from '../../curve'
 import { stationaryHistory } from '../chainSlots'
 import { ditherThreshold } from '../conifers/coniferImpostor'
+import { plantShadowMask } from '../plantShadows'
 import { SubsurfaceLighting, subsurfaceU } from '../surfaceLook'
 import { usePlantIrradiance } from '../vegBlend'
 import {
@@ -74,10 +75,6 @@ export const TROPIC_UNIFORMS = {
   /** Outer edge of the canopy draw range. */
   near: makeFloatUniform(1e9),
   band: makeFloatUniform(20),
-  /** Camera position + shadow dissolve reach so shadows thin out smoothly. */
-  eye: uniform(new THREE.Vector3()),
-  shadowFar: makeFloatUniform(1e9),
-  shadowBand: makeFloatUniform(14),
   /** Distance where floating lagoon flora dissolves cleanly out. */
   lagoonFar: makeFloatUniform(240),
   lagoonBand: makeFloatUniform(28),
@@ -185,12 +182,7 @@ export function createTropicLandMaterial(atlas: THREE.Texture, mobile: boolean):
   const fade = dist.sub(TROPIC_UNIFORMS.near).div(TROPIC_UNIFORMS.band).clamp()
   material.opacityNode = fade.greaterThan(ditherThreshold()).select(float(0), coverage)
 
-  const fromEye = length(positionWorld.sub(TROPIC_UNIFORMS.eye))
-  const shadowOut = fromEye
-    .sub(TROPIC_UNIFORMS.shadowFar.sub(TROPIC_UNIFORMS.shadowBand))
-    .div(TROPIC_UNIFORMS.shadowBand)
-    .clamp()
-  material.maskShadowNode = shadowOut.lessThanEqual(ditherThreshold())
+  material.maskShadowNode = plantShadowMask()
 
   material.setupLightingModel = () => new TropicBotanicalLighting(leaf, 0.09)
   ;(material as unknown as { __miraSubsurface?: { grazing: boolean; active: unknown } }).__miraSubsurface = {

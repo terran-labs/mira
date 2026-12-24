@@ -26,6 +26,7 @@ import { params, sunNightSkyFill } from '../../shared/params'
 import type { Game, System } from '../core/Game'
 import type { Terrain } from './Terrain'
 import type { TerrainData } from './terrain/generate'
+import { PLANT_SHADOW_LAYER } from './terrain/plantShadows'
 import { usesGlacialDaylight } from './terrain/worldTraits'
 import { IBL_GROUND_BOUNCE_GAIN, SkyEnvironmentMap } from './sky/SkyEnvironmentMap'
 import { AlienSkyMesh } from './sky/AlienSkyMesh'
@@ -599,6 +600,8 @@ export function createEnvironment(
     cascadeCount = cascades
     const activeShadowFar = effectiveShadowFar(SHADOW_FAR)
     light.castShadow = true
+    // Plants' own casters (terrain/plantShadows.ts). Before the cascades are made: each copies this camera.
+    light.shadow.camera.layers.enable(PLANT_SHADOW_LAYER)
     light.shadow.camera.near = 1
     light.shadow.camera.far = Math.max(3000, activeShadowFar + 1200)
     // Bias is in normalised depth over the 3 km shadow range, so this is about 6 cm.

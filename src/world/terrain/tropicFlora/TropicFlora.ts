@@ -8,7 +8,6 @@ import { qualityBudget, resolvedQualityProfile } from '../../../core/quality'
 import { viewState } from '../../../core/renderOptions'
 import { seaLevel } from '../../seaLevel'
 import { AlienSkyMesh } from '../../sky/AlienSkyMesh'
-import { shadowQuality } from '../../sky/skyParams'
 import { waterSeaFrozen } from '../../water/params'
 import {
   AstraFloraPhysics,
@@ -17,6 +16,7 @@ import {
   type SolidTrunkSite,
   type SpringPlantSite,
 } from '../astraFloraPhysics'
+import { PlantShadows } from '../plantShadows'
 import type { HeightSampler } from '../sampler'
 import { worldSeaKind } from '../settings'
 import { buildTropicFloraLayout, hasLagoonDepth, type TropicFloraLayout } from './tropicLayout'
@@ -49,6 +49,8 @@ const counts = () => ({
 export class TropicFlora implements System {
   readonly group = new THREE.Group()
   private readonly warmGroup = new THREE.Group()
+  /** The canopy's shadows. The lagoon plants float too low to throw one. */
+  private readonly shadows = new PlantShadows(this.group)
   private readonly physics: AstraFloraPhysics
   private atlas?: ReturnType<typeof createTropicAtlasTexture>
   private materials: THREE.Material[] = []
@@ -175,6 +177,7 @@ export class TropicFlora implements System {
     deferTextureDispose(this.atlas?.texture)
     this.atlas = undefined
     this.sky = undefined
+    this.shadows.clear()
     this.group.clear()
     this.materials = []
     this.batches = []
@@ -236,6 +239,9 @@ export class TropicFlora implements System {
       bucket.push(item)
       return item
     })
+    // One mid shape for each canopy tree at every distance. Phones never cast these.
+    this.shadows.clear()
+    if (!this.mobile) for (const kind of [0, 1]) this.shadows.kind(species[kind], this.batches[kind][1].mesh.geometry, this.materials[0])
     const trunks: SolidTrunkSite[] = []
     const springs: SpringPlantSite[] = []
     const sunscrollShape = this.batches[0]?.[1]
@@ -250,6 +256,7 @@ export class TropicFlora implements System {
     for (const item of this.candidates) {
       const site = item.site
       if ('y' in site) {
+        if (!this.mobile) this.shadows.plant(site.variant, site.x, site.y, site.z, site.yaw, site.scale, site.scale, item.tilt)
         if (site.kind === 'cathedral-fig') {
           trunks.push({
             x: site.x,
@@ -291,6 +298,7 @@ export class TropicFlora implements System {
         }
       }
     }
+    this.shadows.ready(size)
     this.physics.setSites(size, trunks, springs)
     this.dirty = true
   }
@@ -383,18 +391,13 @@ export class TropicFlora implements System {
     // every WebGPU/Vulkan/WebGL2 driver compiles both pipelines behind cover even
     // when no cove or hero tree sits in the arrival frustum.
     if (!this.warmMeshes.length) {
-      const specs: [number, boolean][] = [
-        [0, false],
-        [2, false],
-      ]
-      if (!this.mobile) specs.push([0, true])
-      for (const [kind, castShadow] of specs) {
+      for (const kind of [0, 2]) {
         const geo = this.batches[kind][2].mesh.geometry
         const mesh = new THREE.InstancedMesh(geo, this.materials[kind >> 1], 1)
         mesh.name = kind < 2 ? 'Tropic canopy warm-up' : 'Tropic lagoon warm-up'
+        mesh.castShadow = kind < 2 && !this.mobile
         mesh.visible = false
         mesh.frustumCulled = false
-        mesh.castShadow = castShadow
         mesh.receiveShadow = true
         mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
         mesh.setColorAt(0, this.color.setScalar(1))
@@ -410,6 +413,7 @@ export class TropicFlora implements System {
       mesh.instanceMatrix.needsUpdate = true
       yield mesh
     }
+    yield* this.shadows.warm(this.camera)
   }
   precompileQualityMeshes() {
     return this.precompileMeshes()
@@ -446,6 +450,7 @@ export class TropicFlora implements System {
     const detail = qualityBudget(mobile ? 'mobile' : 'desktop').detail
     const water = seaLevel()
     camera.updateMatrixWorld()
+    this.shadows.update(camera, true, this.dirty)
     this.projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     if (!this.dirty && this.drawnSea === water && this.detail === detail && this.lastCamera.equals(this.projection))
       return
@@ -457,10 +462,8 @@ export class TropicFlora implements System {
     const treeFar = Math.min(this.drawDistance, (mobile ? 340 : 720) * detail)
     const waterFar = Math.min(this.drawDistance, (mobile ? 135 : 230) * detail)
     const u = TROPIC_UNIFORMS
-    u.eye.value.copy(camera.position)
     u.near.value = treeFar * 0.85
     u.band.value = treeFar * 0.15
-    u.shadowFar.value = 90 * detail
     u.lagoonFar.value = waterFar
     u.lagoonBand.value = waterFar * 0.16
     const size = this.ground.data.size,
@@ -546,10 +549,9 @@ export class TropicFlora implements System {
       total += cost
     }
     let draws = 0
-    for (const [kind, tiers] of this.batches.entries())
-      for (const [lod, { mesh }] of tiers.entries()) {
+    for (const tiers of this.batches)
+      for (const { mesh } of tiers) {
         mesh.visible = mesh.count > 0
-        mesh.castShadow = !mobile && shadowQuality.value > 0 && kind < 2 && lod < 2
         if (!mesh.visible) continue
         draws++
         for (const attr of [mesh.instanceMatrix, mesh.instanceColor!]) {

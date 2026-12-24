@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import { nearestImage } from '../../../../shared/wrap'
 import { composeTiltedMatrix } from '../astraFloraPhysics'
+import { PlantShadows } from '../plantShadows'
 import type { DesertFloraSite } from './desertLayout'
 import { grow, species, type Tier } from './desertSpecies'
 
@@ -60,6 +61,8 @@ export function emptyStats() {
 export class BiomeFloraForest {
   readonly stats = emptyStats()
   readonly tilts: T.Quaternion[] = []
+  /** One mid shape for each plant at every distance. */
+  readonly shadows: PlantShadows
   private readonly batches: Batch[][] = []
   private readonly plants: Plant[] = []
   private readonly visible: Plant[] = []
@@ -78,18 +81,22 @@ export class BiomeFloraForest {
       for (const b of set) group.add(b.mesh)
       this.batches.push(set)
     }
+    this.shadows = new PlantShadows(group)
+    const casts = variants.map(v => this.shadows.kind(v.species, v.mid, material))
     for (const s of sites) {
       const batches = this.batches[species.indexOf(s.species)]
       const bounds = batches[0].mesh.geometry.boundingSphere!
       const matrix = new T.Matrix4().makeRotationY(s.yaw).scale(new T.Vector3(s.girth, s.height, s.girth))
       const tilt = new T.Quaternion()
       this.tilts.push(tilt)
+      this.shadows.plant(casts[species.indexOf(s.species)], s.x, s.y, s.z, s.yaw, s.girth, s.height, tilt)
       this.plants.push({
         batches, matrix, color: new T.Color(.85 + .24 * s.tint, .97, 1.1 - .32 * s.tint),
         center: bounds.center.clone().applyMatrix4(matrix),
         radius: bounds.radius * Math.max(s.height, s.girth), distance: 0, tier: 2, tilt,
       })
     }
+    this.shadows.ready(size)
   }
 
   /** Access the mid-tier geometry for a species (index aligned to `species`). */
@@ -97,7 +104,7 @@ export class BiomeFloraForest {
     return this.batches[index]?.[1]?.mesh.geometry
   }
 
-  update(eye: T.Vector3, frustum: T.Frustum, range: number, mobile: boolean, shadows: boolean) {
+  update(eye: T.Vector3, frustum: T.Frustum, range: number, mobile: boolean) {
     const { visible, sphere, stats } = this
     visible.length = 0
     const reach = Math.min(range, mobile ? 320 : 760)
@@ -153,11 +160,9 @@ export class BiomeFloraForest {
       mesh.setColorAt(mesh.count++, p.color)
       stats[tiers[p.tier]]++
     }
-    for (const set of this.batches) for (let i = 0; i < set.length; i++) {
-      const { mesh } = set[i]
+    for (const set of this.batches) for (const { mesh } of set) {
       mesh.visible = mesh.count > 0
       if (!mesh.visible) continue
-      mesh.castShadow = shadows && (i === 0 || (!mobile && i === 1))
       stats.drawCalls++
       for (const attr of [mesh.instanceMatrix, mesh.instanceColor!]) {
         attr.clearUpdateRanges()
@@ -168,6 +173,7 @@ export class BiomeFloraForest {
   }
 
   dispose() {
+    this.shadows.clear()
     for (const set of this.batches) for (const { mesh } of set) {
       mesh.removeFromParent()
       mesh.dispose()
