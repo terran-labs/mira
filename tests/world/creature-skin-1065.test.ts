@@ -4,7 +4,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { Chain, carryHead, limitTurn, mouthToGround, placeOf } from '../../src/world/creatures/chain'
+import { Chain, LEDGE, carryHead, limitTurn, mouthToGround, placeOf, standsOn } from '../../src/world/creatures/chain'
 import { followGaze } from '../../src/world/creatures/gaze'
 import type { CreatureMember, LegSpec, SpeciesSpec } from '../../src/world/creatures/plan'
 import { newCreaturePose, type CreaturePose } from '../../src/world/creatures/pose'
@@ -259,6 +259,23 @@ describe('limbs that grow out of the body', () => {
     one.herd.dispose()
   })
 
+  it('lays the hair of a limb across its join, with no streak round the shoulder', () => {
+    const one = bare(false, true), a = new THREE.Vector3(), b = new THREE.Vector3()
+    for (const mesh of one.meshes) {
+      const { position, uv } = mesh.geometry.attributes, index = mesh.geometry.index!.array
+      const gaps = new Map<number, number>()
+      // Only the rims run back from the start of a limb's hair. Three to the metre, as a loft lays it.
+      for (let i = 0; i < index.length; i++) for (const to of [index[i % 3 === 2 ? i - 2 : i + 1], index[i % 3 ? i - 1 : i + 2]]) {
+        const from = index[i]
+        if (!(uv.getX(from) < 0) || uv.getX(to) !== 0) continue
+        gaps.set(from, Math.min(gaps.get(from) ?? Infinity, a.fromBufferAttribute(position as THREE.BufferAttribute, from).distanceTo(b.fromBufferAttribute(position as THREE.BufferAttribute, to))))
+      }
+      expect(gaps.size, mesh.name).toBeGreaterThan(8)
+      for (const [from, gap] of gaps) { expect(-uv.getX(from) / 3).toBeGreaterThan(.5 * gap); expect(-uv.getX(from) / 3).toBeLessThan(1.5 * gap) }
+    }
+    one.herd.dispose()
+  })
+
   it('closes a socket no limb was given', () => {
     const one = bare(false, false)
     for (const mesh of one.meshes) expect(open(mesh), mesh.name).toBe(0)
@@ -394,6 +411,35 @@ describe('a limb that is not walking', () => {
     const stood = one.legs[0].lower.getWorldPosition(new THREE.Vector3()), start = place.clone()
     expect(solveLimb(one.legs[0], one.root, spec, { at: start, turn: turn.clone(), pole: V(-1, 0, 0) })).toBeLessThan(1e-6)
     expect(one.legs[0].lower.getWorldPosition(new THREE.Vector3()).distanceTo(stood)).toBeLessThan(1e-6)
+    let reached = 0
+    // On any slope a foot lies flat on, and with the body stood up until its legs are nearly straight.
+    for (const [x, z] of [[.17, 0], [-.36, 0], [.42, .1], [0, -.4]]) for (const taller of [-.1, 0, .05]) {
+      const ground = (a: number, b: number) => x * a + z * b
+      LEGS.forEach((each, i) => { at.feet[i].y = ground(each.footX, each.footZ) })
+      at.y = taller; one.rig.tread = ground
+      applyCreaturePose(one.rig, member, at); applyCreatureLegs(one.rig, member, at)
+      one.legs.forEach((leg, i) => {
+        const bones = [leg.upper, leg.lower, leg.cannon, leg.foot], places = bones.map(bone => { placeOf(bone, one.root, place, turn); return [place.clone(), turn.clone()] as const })
+        // The pose never stands an animal so tall that a leg cannot reach its foot.
+        if (places[0][0].distanceTo(places[3][0]) > .77) return
+        reached++
+        solveLimb(leg, one.root, LEGS[i], { at: places[3][0], turn: places[3][1], pole: V(LEGS[i].fore ? -1 : 1, 0, 0) })
+        bones.forEach((bone, k) => {
+          placeOf(bone, one.root, place, turn)
+          // A knee that is all but straight magnifies the last digit. It stays within half a millimetre.
+          expect(place.distanceTo(places[k][0])).toBeLessThan(5e-4)
+          if (k < 3) expect(V(0, -1).applyQuaternion(turn).distanceTo(V(0, -1).applyQuaternion(places[k][1]))).toBeLessThan(2e-3)
+        })
+      })
+    }
+    expect(reached).toBeGreaterThan(30)
+    LEGS.forEach((_, i) => { at.feet[i].y = 0 })
+    at.y = 0; one.rig.tread = undefined
+    applyCreaturePose(one.rig, member, at); applyCreatureLegs(one.rig, member, at)
+    placeOf(foot, one.root, place)
+    expect(solveLimb(one.legs[0], one.root, spec, { at: V(NaN, 0), turn: turn.clone(), pole: V(-1, 0, 0) })).toBe(Infinity)
+    placeOf(foot, one.root, start)
+    expect(start).toEqual(place)
     // On its toe, then in the air: the toe stays where it is asked and the heel is free.
     const toe = V(.06, 0, 0), up = start.clone().add(V(.1, .15))
     expect(solveLimb(one.legs[0], one.root, spec, { at: up, turn: padTurn(V(.5, 1), V(1, 0), new THREE.Quaternion()), pad: toe, pole: V(-1, 0, 0) })).toBeLessThan(1e-6)
@@ -426,6 +472,41 @@ describe('nothing twitches', () => {
     for (const yaw of [0, .5, 1.4]) for (const land of [.02, .25, .5]) {
       expect(jump(nodes, 1500, f => { one.run.spread(yaw * f, -1.6 * f); mouthToGround(one.run, one.head, lips, level, 1, () => land, f, 0, chest) })).toBeLessThan(.06)
     }
+    one.chest.position.copy(chest.rest)
+    rest()
+  })
+
+  it('in a head that sways over the edge of a ledge, and the lips stay up there with the feet', () => {
+    const level = new THREE.Quaternion(), lips = V(.1, -.05), nodes = [...one.neck, one.head], at = new THREE.Vector3(), turn = new THREE.Quaternion()
+    const chest = { joint: one.chest, rest: one.chest.position.clone(), most: .5 }
+    const footing = (y: (x: number) => number) => ({ x: 0, z: 0, hx: 1, hz: 0, feet: LEGS.map(leg => ({ x: leg.footX, y: y(leg.footX), z: leg.footZ })) })
+    const lipsAt = () => { placeOf(one.head, one.root, at, turn); return at.add(turned.copy(lips).applyQuaternion(turn)) }, turned = new THREE.Vector3()
+    // As sheer as the ground's triangles get, and metres deep, a hand's breadth beside where the mouth comes down.
+    const down = (x: number, z: number) => .35 - 4 * Math.max(0, Math.min(1, (z - .05) / .5)), up = (x: number, z: number) => .7 - down(x, z)
+    for (const edge of [down, up]) {
+      standsOn(one.root, footing(() => .35))
+      let low = Infinity, high = -Infinity
+      expect(jump([...nodes], 1500, f => {
+        one.run.spread(.35 * Math.sin(12 * f), -1.4)
+        mouthToGround(one.run, one.head, lips, level, 1, edge, 1, 0, chest)
+        low = Math.min(low, lipsAt().y); high = Math.max(high, at.y)
+      })).toBeLessThan(.06)
+      expect(low).toBeGreaterThan(.35 - LEDGE - 1e-3)
+      expect(high).toBeLessThan(.35 + LEDGE + 1e-3)
+    }
+    // The slope its feet are on is no ledge, up or down: there the lips are on the grass wherever they end up.
+    for (const slope of [-.45, -.2, .2, .45]) {
+      const grass = (x: number) => .35 + slope * x
+      standsOn(one.root, footing(grass))
+      one.run.spread(0, -1.2)
+      expect(mouthToGround(one.run, one.head, lips, level, 1, grass, 1, 0, chest)).toBeLessThan(.002)
+      expect(lipsAt().y).toBeCloseTo(grass(at.x), 2)
+    }
+    // Nowhere is no place to go, and it says so.
+    one.run.spread(0, -1)
+    expect(carryHead(one.run, one.head, lips, level, 1, V(NaN, 0))).toBe(Infinity)
+    for (const node of nodes) expect(Number.isFinite(node.quaternion.w)).toBe(true)
+    standsOn(one.root, { x: 0, z: 0, hx: 1, hz: 0, feet: LEGS.map(leg => ({ x: leg.footX, y: 0, z: leg.footZ })) })
     one.chest.position.copy(chest.rest)
     rest()
   })
