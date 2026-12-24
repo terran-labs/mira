@@ -1,7 +1,7 @@
 /**
  * World arch (#993): the shared contract between its parts.
  *
- * One monolith arch stands on each world. Through its opening the player sees another world as
+ * One great ring stands on each world. Through its opening the player sees another world as
  * it really is, and driving through carries the vehicle there with its speed. This file holds
  * only types and constants so the parts (placement, the monolith, the far view, the crossing)
  * can be built apart and joined in `WorldArch.ts`. No three.js imports: it also runs in tests,
@@ -20,11 +20,23 @@ import type { PortalPose, Vec3Tuple } from '../../gear/portal/portalMath'
 
 export type { PortalPose, Vec3Tuple }
 
-/** Clear opening of the arch, metres: 14 wide to a springing at 6, then a half circle to a 13 m crown.
- * Every vehicle passes, and so does the default Zorb ball round a jet (radius about 5.95 m) with a metre
- * of air. A ball enlarged past radius 6.5 m does not fit and meets the stone. */
-export const ARCH_OPENING_WIDTH = 14
-export const ARCH_OPENING_HEIGHT = 13
+/**
+ * Clear opening of the arch, metres: a circle of radius 14 whose centre stands 11 above the deck, cut
+ * off level by the deck. So 28 across at its widest, 25 from deck to crown and 17.3 across at the deck.
+ * The owner chose the shape on 24 December 2026: Alpine's ring landmark (the Oculus in
+ * terrain/monumentShapes.ts, clear radius about 9 to 14), a little larger.
+ * Every vehicle passes, and so does the default Zorb ball round a jet (radius about 5.95 m).
+ */
+export const ARCH_RING_RADIUS = 14
+/** Height of the ring's centre above the deck, metres. */
+export const ARCH_RING_CENTRE = 11
+/** The opening's bounds. A pose's `p` is the middle of them, so the deck is always `p` less half the height. */
+export const ARCH_OPENING_WIDTH = ARCH_RING_RADIUS * 2
+export const ARCH_OPENING_HEIGHT = ARCH_RING_CENTRE + ARCH_RING_RADIUS
+/** The ring's centre above the pose's `p`, metres: 1.5 below it. */
+export const ARCH_RING_CENTRE_Y = ARCH_RING_CENTRE - ARCH_OPENING_HEIGHT / 2
+/** Half the opening's width where the deck cuts the circle, metres (8.66): what traffic has to drive through. */
+export const ARCH_SILL_HALF_WIDTH = Math.sqrt(ARCH_RING_RADIUS * ARCH_RING_RADIUS - ARCH_RING_CENTRE * ARCH_RING_CENTRE)
 
 /**
  * The footing every look stands on, metres. The one copy: the stone (archShapes.ts) builds it and
@@ -52,15 +64,24 @@ export function archTerraceLifts(fall: number, wet: boolean): number {
 }
 
 /**
- * Height of the opening's top edge above its centre at `x` metres from the centre line. The one
- * outline: the stone (archShapes.ts), the far view's sheet (farMesh.ts) and the crossing test
- * (archCrossing.ts) all read this, so the hole you see, the picture in it and the hole you fit
- * through cannot drift apart.
+ * The opening's outline at `x` metres from the centre line, as heights above the pose's `p`: the
+ * circle's upper arc, and its lower arc where that is above the deck. The one outline: the stone
+ * (archShapes.ts), the far view's sheet (farMesh.ts) and the crossing test (archCrossing.ts) all
+ * read these, so the hole you see, the picture in it and the hole you fit through cannot drift apart.
  */
 export function archOpeningOutlineTop(x: number): number {
-  const half = ARCH_OPENING_WIDTH / 2
-  const u = Math.min(1, Math.abs(x) / half)
-  return ARCH_OPENING_HEIGHT / 2 - half + half * Math.sqrt(1 - u * u)
+  return ARCH_RING_CENTRE_Y + ringRise(x)
+}
+export function archOpeningOutlineBottom(x: number): number {
+  return Math.max(-ARCH_OPENING_HEIGHT / 2, ARCH_RING_CENTRE_Y - ringRise(x))
+}
+function ringRise(x: number): number {
+  return Math.sqrt(Math.max(0, ARCH_RING_RADIUS * ARCH_RING_RADIUS - x * x))
+}
+
+/** Metres of clear air between a point of the opening's plane (right, up from `p`) and the ring round it; negative in the ring. */
+export function archRingGap(x: number, y: number): number {
+  return ARCH_RING_RADIUS - Math.sqrt(x * x + (y - ARCH_RING_CENTRE_Y) * (y - ARCH_RING_CENTRE_Y))
 }
 
 /** Which of the three planned looks to build (owner card pending, docs/ART-STYLE.md). */

@@ -96,8 +96,8 @@ const TURNS: readonly (readonly [number, number])[] = [[1, 0], [0.96, 0.28], [0.
  * behind a new arrival costs, half of it at a right angle.
  */
 const UNSEEN_COST = 30, BEHIND_COST = 12
-/** How much of the monolith is counted on to show over the ground, metres of the two tall looks' 35 and 40, and how much of that is plain sight. */
-const CROWN = 30, CROWN_PLAIN = 15
+/** How much of the ring is counted on to show over the ground, metres of about 28 from deck to crown, and how much of that is plain sight. */
+const CROWN = 28, CROWN_PLAIN = 15
 /** What a turn costs a site, in points for each unit of its sine: square on unless the view gains. */
 const TURN_COST = 12
 /**
