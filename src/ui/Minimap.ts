@@ -11,6 +11,7 @@ import {
 } from './minimapLayers'
 import { WhaleSharkMarks } from './whaleSharkMarks'
 import { WildlifeMarks } from './wildlifeMarks'
+import { BASE_STAR, MapBases } from './mapBases'
 import { MapCutaways } from './mapCutaways'
 
 export { LANDMARK_DEFAULT_COLORS, landmarkTier, type LandmarkKind, type LandmarkTier }
@@ -454,6 +455,7 @@ export class Minimap {
   private readonly sharkMarks = new WhaleSharkMarks()
   private readonly wildlifeMarks = new WildlifeMarks()
   private readonly cutaways = new MapCutaways()
+  private readonly bases = new MapBases()
   private readonly sharkPlace: MarkPlace = { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }
   private readonly wildlifePlace: MarkPlace = { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }
   // Build wildlife silhouettes once with the map, before play.
@@ -566,7 +568,7 @@ export class Minimap {
       const label = north.getBoundingClientRect(), k = UNITS / width
       north.style.translate = translated
       this.width = width
-      if (!this.terrainDirty) this.cutaways.prepare(this.terrain, width)
+      if (!this.terrainDirty) { this.cutaways.prepare(this.terrain, width); this.prepareBases() }
       this.labelY = label.top + label.height / 2 - box.top - box.height / 2
       this.labelX = label.left + label.width / 2 - box.left - width / 2
       this.labelRadius = Math.hypot(this.labelX, this.labelY)
@@ -613,12 +615,16 @@ export class Minimap {
     if (!this.terrainDirty) return
     this.bakeTerrain()
   }
+  private prepareBases(): void {
+    this.bases.prepare(this.terrain, this.width, BASE_STAR * this.markScale * this.width / UNITS)
+  }
   private bakeTerrain(): void {
     this.terrainDirty = false
     this.bakedKey = this.colourKey(); this.baked = performance.now()
     // The lobby globe projects this same generated summit centre onto its north pole.
     this.pole = this.terrain.summit?.() ?? null
     this.cutaways.prepare(this.terrain, this.width)
+    this.prepareBases()
     this.lastRx = NaN; this.lastRz = NaN
     const ctx = this.base.getContext('2d')!, data = ctx.createImageData(this.pixels, this.pixels)
     data.data.set(heightPixels(this.terrain, this.pixels, surfaceSelection()))
@@ -839,6 +845,7 @@ export class Minimap {
     ctx.setTransform(k, 0, 0, k, UNITS * 0.5 * k, UNITS * 0.5 * k)
     if (!this.marksStyled) { ctx.lineJoin = 'miter'; ctx.lineCap = 'butt'; this.marksStyled = true }
     this.cutaways.draw(ctx, cx, cz, size, this.turn, UNITS, RIM)
+    this.bases.draw(ctx, cx, cz, size, this.turn, UNITS, RIM)
     const unitsPerMetre = UNITS / size, rimDistance = RIM_UNITS * (size * (1 / UNITS)), farthest = size * Math.SQRT1_2
     const halfSize = size * 0.5
     // Lay out, then order by priority (people, the hill, bots; nearer first) without allocating.
@@ -1160,7 +1167,7 @@ export class Minimap {
     const kind = s.landmark
     if (kind === 'base' || kind === 'sanctuary') {
       // Tier 1: ~1.35x bright architectural 8-point citadel / diamond-star beacon with dark outline.
-      const R = (kind === 'sanctuary' ? 9.6 : 9.4) * m
+      const R = (kind === 'sanctuary' ? BASE_STAR : 9.4) * m
       const D = (kind === 'sanctuary' ? 7.2 : 6.9) * m * Math.SQRT1_2
       const v = (kind === 'sanctuary' ? 4.4 : 4.2) * m
       // cos(22.5 deg) and sin(22.5 deg) constants for the 8 inner star valleys (zero trig per frame).

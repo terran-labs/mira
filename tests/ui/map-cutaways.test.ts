@@ -6,6 +6,11 @@ import type { CavernPlacement } from '../../src/world/terrain/caves/cavernShape'
 import type { SpringCavePlacement } from '../../src/world/terrain/springCaveLayout'
 import { MapCutaways, planCutaway } from '../../src/ui/mapCutaways'
 import { mapCutaway, mapLandmarks, mapSanctums } from '../../src/ui/minimapLayers'
+import { planEntries } from '../../src/ui/mapBases'
+import { BASE_ARCHETYPE_IDS } from '../../src/world/architecture/grammar'
+import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
+import { baseMap } from '../../src/world/architecture/baseMap'
+import { withSpaceBaseDistrict } from '../../src/world/architecture/districtLayout'
 
 const bore = {
   x: 470, z: 0, dirX: 1, dirZ: 0, length: 120, bend: 12, through: true,
@@ -43,6 +48,29 @@ describe('Map passage plans', () => {
     const { chambers } = planCutaway(spring, 1000, 96)
     expect(chambers[0].x).toBeGreaterThan(0)
     expect(chambers[0].x).toBeLessThan(96 / 2)
+  })
+})
+
+describe('Map base plans', () => {
+  it.each(BASE_ARCHETYPE_IDS)('marks every way into a %s outside its star, pointing up the ramp', id => {
+    const plan = withSpaceBaseDistrict(generateWorldSpaceBase(id, 1, 42)), yaw = 0.7
+    const map = baseMap(plan, yaw)
+    const c = Math.cos(yaw), s = Math.sin(yaw)
+    // Every ramp that starts on the ground has an arrow at its foot or beside it, on the turned base.
+    for (const p of plan.primitives) {
+      if (p.kind !== 'ramp' || p.openTip || !p.groundEntry && p.points[0][1] > 1.5) continue
+      const [toe, up] = p.points.map(([x, , z]) => ({ x: x * c + z * s, z: z * c - x * s }))
+      const entry = map.entries.find(e => Math.hypot(e.x - toe.x, e.z - toe.z) < 15)
+      expect(entry, 'a ramp the map leaves out').toBeDefined()
+      if (Math.hypot(entry!.x - toe.x, entry!.z - toe.z) < 0.01) {
+        expect((up.x - toe.x) * entry!.dx + (up.z - toe.z) * entry!.dz).toBeGreaterThan(0)
+      }
+    }
+    for (const [width, star] of [[96, 5], [210, 6.4]]) {
+      const marks = planEntries(map, width / 2048, star)
+      expect(marks.length).toBeGreaterThan(0)
+      for (const m of marks) expect(Math.hypot(m.x, m.z)).toBeGreaterThan(star)
+    }
   })
 })
 
