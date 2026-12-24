@@ -3,10 +3,11 @@
  * a heavy deck is never made heavier, and with the settings at 0 the deck keeps its own density.
  */
 import { describe, expect, it } from 'vitest'
+import { bakeCloudShape } from '../../src/fx/post/cloudAtlas'
 import { kindTop } from '../../src/fx/post/cloudLook'
 import { BODY_DENSITY, CLOUD_EXTINCTION, DENSITY_FOOT, DENSITY_RISE, cloudBody, cloudBodyDensity, cloudSolidity } from '../../src/fx/post/cloudMedium'
 import { cloudCarve, cloudShapeStep, sunTaps } from '../../src/fx/post/cloudRelief'
-import { EXTINCTION } from '../../src/fx/post/cloudStrata'
+import { CREASE_CUT, EXTINCTION } from '../../src/fx/post/cloudStrata'
 
 describe('cloud relief (#954)', () => {
   it('builds the deck as it was unless a whole shape is asked for, and never in the look that has none', () => {
@@ -61,15 +62,22 @@ describe('cloud relief (#954)', () => {
     }
   })
 
-  it('only ever carves, so no cloud stands where the deck without domes and lumps is clear', () => {
-    const levels = [0, 0.25, 0.48, 0.6, 1]
-    for (const within of [0, 0.3, 1]) for (const g of levels) for (const b of levels) for (const a of levels) {
-      expect(cloudCarve(within, [g, b, a], 0, 0)).toBe(0)
-      for (const [domes, lumps] of [[1, 0], [0, 1], [1, 1]]) {
-        const more = cloudCarve(within, [g, b, a], domes, lumps)
-        expect(Number.isFinite(more)).toBe(true)
-        expect(more).toBeGreaterThanOrEqual(0)
+  it('only ever carves, and leaves nine tenths of the cloud a painted deck draws from the same map', () => {
+    const shape = bakeCloudShape()
+    for (const needed of [0.4, 0.55, 0.7, 0.85, 0.95]) for (const within of [0.05, 0.35, 0.7]) for (const lumps of [0, 1]) {
+      let today = 0, left = 0, least = 0
+      // One voxel in seven: the noise is 64 to a side, so this visits every row.
+      for (let i = 0; i < shape.length; i += 28) {
+        const r = shape[i] / 255, g = shape[i + 1] / 255, b = shape[i + 2] / 255, a = shape[i + 3] / 255
+        const carved = cloudCarve(needed, within, [g, b, a], 1, lumps)
+        least = Math.min(least, carved)
+        // What the march holds against `needed`: the shape, creased by its own cells.
+        const clears = r - (1 - (g * 0.625 + b * 0.25 + a * 0.125)) * CREASE_CUT + CREASE_CUT * 0.5
+        if (clears > needed) today++
+        if (clears > needed + carved) left++
       }
+      expect(least).toBe(0)
+      expect(left / today, `needed ${needed}, height ${within}, lumps ${lumps}`).toBeGreaterThanOrEqual(0.9)
     }
   })
 

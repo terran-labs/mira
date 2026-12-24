@@ -48,13 +48,17 @@ export function solidShare(density: number): number {
 // Shape ---------------------------------------------------------------------------------------
 
 /**
- * Domes and lumps are carved out of the cloud there is: cells under these values are cut away, and nothing is
- * ever added. So no cloud stands where the deck without them is clear, and whatever takes its cover from the
- * weather map alone (a painted deck, a light map) never misses one. The shape rises about 0.1 in 7 m and nearly
- * all of each cell channel lies between 0.33 and 0.65, so the folds are 10 to 20 m deep.
+ * Domes and lumps are carved out of the cloud there is and nothing is ever added, so no cloud stands where the deck
+ * without them is clear, and whatever takes its cover from the weather map alone (a painted deck, a light map)
+ * never misses one. Nor may they thin the sky: at least nine tenths of the cloud stays wherever it is thick or thin.
+ *
+ * So the cuts are narrow and deep. Only the borders between cells are cut, where a cell channel is under these values
+ * (about the lowest quarter of it), and by a share of the room the column has: from what it must clear up to ROOM,
+ * where the noise all but runs out. A column that is nearly clear is hardly cut, and past ROOM not at all. The shape
+ * rises about 0.1 in 7 m, so by arithmetic the deepest creases go 10 to 30 m into a thick cloud and 3 to 10 at its top.
  */
-export const DOME_CUT = 1.3, DOME_TOP = 0.56, LUMP_CUT = 1.6, LUMP_TOP = 0.54
-/** What a cell channel is flattened to as a march step outgrows it: its middle value, so the cover stays the same. */
+export const DOME_CUT = 3, DOME_TOP = 0.42, LUMP_CUT = 3.5, LUMP_TOP = 0.41, ROOM = 1.03
+/** What a cell channel is flattened to as a march step outgrows it: its middle value, which is not cut. */
 export const CELL_MIDDLE = 0.48
 /** The two finer cell sizes (60 m and 30 m) in a lump. */
 export const LUMP_WEIGHTS = [0.6, 0.4] as const
@@ -67,13 +71,15 @@ export const LUMP_WEIGHTS = [0.6, 0.4] as const
 export const CELL_FADE = [5, 15, 30] as const
 
 /**
- * How much more of the shape noise a sample must clear with domes and lumps, never less than 0: `within` is its
- * height in its own cloud (0 base, 1 top), so a base stays one flat floor and the heads part toward the top;
- * `cells` are the shape's three cell channels. The shader's copy is in cloudStrata.ts sampleAfterColumn.
+ * How much more of the shape noise a sample must clear with domes and lumps than the `needed` it must without,
+ * never less than 0. `within` is its height in its own cloud (0 base, 1 top), so a base stays one flat floor and the
+ * heads part toward the top; `cells` are the shape's three cell channels. The shader's copy is in cloudStrata.ts
+ * sampleAfterColumn.
  */
-export function cloudCarve(within: number, cells: readonly [number, number, number], domes: number, lumps: number): number {
+export function cloudCarve(needed: number, within: number, cells: readonly [number, number, number], domes: number, lumps: number): number {
   const lump = cells[1] * LUMP_WEIGHTS[0] + cells[2] * LUMP_WEIGHTS[1]
-  return Math.max(0, DOME_TOP - cells[0]) * DOME_CUT * within * domes + Math.max(0, LUMP_TOP - lump) * LUMP_CUT * lumps
+  return Math.max(0, ROOM - needed)
+    * (Math.max(0, DOME_TOP - cells[0]) * DOME_CUT * within * domes + Math.max(0, LUMP_TOP - lump) * LUMP_CUT * lumps)
 }
 
 // Light ---------------------------------------------------------------------------------------

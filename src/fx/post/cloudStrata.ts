@@ -57,7 +57,7 @@ import {
 } from './params'
 import {
   BASE_DARK, BLEED_LESS, CELL_FADE, CELL_MIDDLE, DOME_CUT, DOME_TOP, FILL_LESS, FOLD_FROM, FOLD_SKY, FOLD_SUN, FOLD_TO, FOLD_WEIGHTS, HEAD_GAIN,
-  LOW_KEEPS, LOW_SUN_FROM, LOW_SUN_TO, LUMP_CUT, LUMP_TOP, LUMP_WEIGHTS, NEAR_LEAST, NEAR_MOST, NEAR_TAP, OVER_LESS, RIM_CAP, RIM_GAIN, RIM_PHASE, SHADE_SOFT, SOLID_FROM, SOLID_TO, SUN_TAPS,
+  LOW_KEEPS, LOW_SUN_FROM, LOW_SUN_TO, LUMP_CUT, LUMP_TOP, LUMP_WEIGHTS, NEAR_LEAST, NEAR_MOST, NEAR_TAP, OVER_LESS, RIM_CAP, RIM_GAIN, RIM_PHASE, ROOM, SHADE_SOFT, SOLID_FROM, SOLID_TO, SUN_TAPS,
   cloudShapeStep, solidShare,
 } from './cloudRelief'
 import { DENSITY_FOOT, DENSITY_RISE, cloudBodyDensity } from './cloudMedium'
@@ -853,11 +853,12 @@ export function cloudVolumeStrata(
         const steady: N = lumpy || fold ? mix(vec3(CELL_MIDDLE), shape.gba, vec3(1).sub(clamp(blur.mul(vec3(...CELL_FADE)), 0, 1))).toVar() : null
         if (domed) {
           // Domed heads over a flat base, and lumps on them, from the cell sizes this read already holds
-          // (cloudRelief.ts cloudCarve). Only ever carved away, so a clear sky stays clear. The sun taps take
-          // both, so heads and lumps shade each other.
-          need = need.add(max(0, float(DOME_TOP).sub(shape.g)).mul(w).mul(DOME_CUT).mul(billowDomes))
-          if (lumpy) need = need.add(max(0, float(LUMP_TOP).sub(dot(steady.yz, vec2(...LUMP_WEIGHTS)))).mul(LUMP_CUT).mul(billowLumps))
-          need = need.toVar()
+          // (cloudRelief.ts cloudCarve). Only ever carved away, so a clear sky stays clear, and by a share of the
+          // room this column has, so thin cloud is not carved to nothing. The sun taps take both, so heads and
+          // lumps shade each other.
+          let cut: N = max(0, float(DOME_TOP).sub(shape.g)).mul(w).mul(DOME_CUT).mul(billowDomes)
+          if (lumpy) cut = cut.add(max(0, float(LUMP_TOP).sub(dot(steady.yz, vec2(...LUMP_WEIGHTS)))).mul(LUMP_CUT).mul(billowLumps))
+          need = needed.add(cut.mul(max(0, float(ROOM).sub(needed)))).toVar()
         }
         if (fold) fold.assign(smoothstep(FOLD_FROM, FOLD_TO, dot(steady, vec3(...FOLD_WEIGHTS))).oneMinus())
         const tapSoft: N = relief && coarse ? softness.y : null
