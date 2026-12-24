@@ -34,7 +34,7 @@
  */
 import { defineParam, params, type LobbySettingsGroup, type Param, type ParamValue } from '../../../shared/params'
 import type { RecipeId } from '../../../shared/recipes'
-import { Composer, levels, seeded, unit, type Mood, type Role, type WorldPhrase } from './Composer'
+import { Composer, levels, midiHz, seeded, unit, type Mood, type Role, type WorldPhrase } from './Composer'
 import { ScoreSynth, type Arc, type LobbyMix } from './ScoreSynth'
 import { deviceClassSync } from '../../core/device'
 import { OPENS, Travel, intensityCeiling, leadPresence, roleOpen, worldHour } from './arc'
@@ -289,6 +289,10 @@ export class Score {
     while (hz >= 523.3) hz /= 2
     return hz
   }
+  /** A scale degree of the key and mode now playing, in Hz, with the tonic in the octave from middle C (issue 1023), or null with no music. */
+  degreeHz(degree: number): number | null { return this.active ? midiHz(this.composer.degree60(degree)) : null }
+  /** Called with each sixteenth as it is scheduled: when it sounds, how long it is, and its place in the bar. For horns that keep the music's time. */
+  onStep?: (time: number, seconds: number, position: number) => void
   /** Whether the current chord is minor: the horn's upper note follows it. */
   get hornMinor(): boolean { return this.active && this.synth.minor }
   /** The Lab's last phrase boundary reached on the audio clock, excluding lookahead. */
@@ -598,6 +602,7 @@ export class Score {
     const duration = 15 / Math.max(20, Number.isFinite(this.bpm) ? this.bpm : 88)
     while (this.nextTime < now + LOOKAHEAD) {
       const step = this.composer.step(m)
+      this.onStep?.(this.nextTime, duration, this.composer.stepInBar)
       // One tag beam per sixteenth, each a chord tone higher than the last: rapid beams become a rising run.
       let tag: number | undefined
       if (this.tagHead < this.tags.length) {

@@ -38,8 +38,8 @@ export const STOREY = 9
 /** The steepest ramp a player may lay, a little inside what every vehicle climbs. */
 export const BUILD_RAMP_TAN = Math.min(MAX_DRIVABLE_RAMP_TAN, Math.tan((20 * Math.PI) / 180))
 export const MAX_PIECES = 240
-/** What pieces count against MAX_PIECES: one each, and a whole base as many as it is made of (buildWeight). */
-export const piecesCount = (pieces: readonly { readonly k: string }[]): number => pieces.reduce((n, p) => n + buildWeight('p', p), 0)
+/** What pieces count against MAX_PIECES: most of them one each, and the heavier ones more (shared/buildState.ts pieceWeight). */
+export const piecesCount = (pieces: readonly BuildPiece[]): number => pieces.reduce((n, p) => n + buildWeight('p', p), 0)
 export const MIN_SCALE = 0.6
 export const MAX_SCALE = 1.8
 
@@ -536,8 +536,9 @@ export function parseSave(raw: unknown, size = buildTileSize()): BuildSave {
     if (!kind || !num(p.id) || seen.has(p.id) || !sane(p.x) || !sane(p.y) || !sane(p.z)) continue
     const span = kind.form === 'span'
     if (span && !(sane(p.x2) && sane(p.y2) && sane(p.z2) && spanAllowed(p.x, p.y, p.z, p.x2, p.y2, p.z2))) continue
-    if (count + buildWeight('p', { k: kind.id }) > MAX_PIECES) continue
-    count += buildWeight('p', { k: kind.id })
+    const adds = buildWeight('p', p)
+    if (count + adds > MAX_PIECES) continue
+    count += adds
     seen.add(p.id)
     const x = intoTile(p.x, size), z = intoTile(p.z, size)
     pieces.push({

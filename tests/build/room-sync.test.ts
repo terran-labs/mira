@@ -345,7 +345,7 @@ describe('a room carries its host\'s build', () => {
   it('fits every part of a full world under the room\'s message limit', () => {
     const full = Array.from({ length: MAX_BUILD_PIECES }, (_, i) => ({
       id: 1e9 - i, k: 'span', x: -8191.99, y: -5999.99, z: -8191.99, r: -999.9999, s: 1.799, g: 0,
-      x2: -8100.01, y2: -5999.99, z2: -8100.01, g2: 0, seed: 0xffffffff, c: 'volcanic',
+      x2: -8170.01, y2: -5999.99, z2: -8170.01, g2: 0, seed: 0xffffffff, c: 'volcanic',
     }))
     const wide = Array.from({ length: MAX_BUILD_STAMPS }, () => [3, -8191.9, -8191.9, 159.9, -1999.9])
     const thick = Array.from({ length: MAX_BUILD_SCATTER }, () => [0, -8191.9, -8191.9, 159.9, 0.5, 2147483646, -8191.9, -8191.9, -8191.9, -8191.9])

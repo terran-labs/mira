@@ -1365,6 +1365,7 @@ export class PostChain {
     const vPostAAMode = preset ? postValue(P.postAAMode, preset) : P.postAAMode.value
     const vPostTemporal = preset ? postValue(P.postTemporal, preset) : P.postTemporal.value
     const vPostTaauPreset = preset ? postValue(P.postTaauPreset, preset) : P.postTaauPreset.value
+    const vUpscaleAlone = preset ? postValue(P.postUpscaleAlone, preset) : P.postUpscaleAlone.value
     const vPostTaauScale = preset ? postValue(P.postTaauScale, preset) : P.postTaauScale.value
     const vPostSharpen = preset ? postValue(P.postSharpen, preset) : P.postSharpen.value
     const vPostMotionBlur = preset ? postValue(P.postMotionBlur, preset) : P.postMotionBlur.value
@@ -1430,7 +1431,7 @@ export class PostChain {
     // The upscaler is kept through a shed of the effects too (issue 445, gate.ts antialiasFor): it is the
     // level's anti-aliasing and its render scale. The same answer for the live frame and the shed graph
     // prepared under cover, as for the clouds above.
-    const aa = antialiasFor({ effects, shedOfEffects, debug, aaMode: Number(vPostAAMode), temporal: Boolean(vPostTemporal), taauPreset: Boolean(vPostTaauPreset), taauScale: Number(vPostTaauScale) })
+    const aa = antialiasFor({ effects, shedOfEffects, debug, aaMode: Number(vPostAAMode), temporal: Boolean(vPostTemporal), taauPreset: Boolean(vPostTaauPreset), taauScale: Number(vPostTaauScale), upscaleAlone: vPostOn && tier === 'base' && Boolean(vUpscaleAlone) })
     const rawAAMode = aa.aaMode === 3 ? 0 : aa.aaMode
     const aaMode = aa.aaMode, taauScale = aa.taauScale
     const sharpenOn = effects && debug === 0 && !(vPostTemporal && rawAAMode === 0) && Number(vPostSharpen) > 0
@@ -1494,7 +1495,8 @@ export class PostChain {
     if (!latched || this.latchedDropLevel < 0) return false
     if (resolvedQualityProfile() !== this.latchedDropProfile) return false
     if (this.built?.key !== latched.key && !this.standby.has(latched.key)) return false
-    if (activeLevel < 1 || activeLevel >= this.latchedDropLevel) return false
+    // A level without a post chain (desktop Minimal) never asks: it draws straight to the canvas.
+    if (activeLevel >= this.latchedDropLevel) return false
     if (raw.glassOnly !== latched.glassOnly || raw.debug !== latched.debug || raw.toneMap !== latched.toneMap) return false
     if (colorSpace !== this.latchedDropColorSpace) return false
     if (flatGlass && !this.latchedDropFlatGlass) return false

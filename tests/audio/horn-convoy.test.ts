@@ -8,9 +8,17 @@ import { NetClient } from '../../src/net/index'
 function fixture(hornMinor = false) {
   const audio = Object.assign(Object.create(GameAudio.prototype), {
     context: { state: 'running', currentTime: 10 }, paused: false, enabled: true, score: { hornHz: 300, hornMinor },
-    cue: vi.fn(), hornAt: -Infinity, hornOptions: { hz: HORN_HZ }, remoteHornOptions: { hz: HORN_HZ },
+    cue: vi.fn(), remoteHornOptions: { hz: HORN_HZ },
   }) as any
   return audio
+}
+/** The same with real held horns, on oscillators that make no sound. */
+function held() {
+  const param = () => new Proxy({ value: 0 }, { get: (own, name) => name === 'value' ? own.value : () => {} })
+  const node = () => ({ connect: (to: unknown) => to, disconnect() {}, start() {}, stop() {}, gain: param(), frequency: param(), Q: param(), detune: param(), positionX: param(), positionY: param(), positionZ: param() })
+  const audio = fixture()
+  Object.assign(audio.context, { sampleRate: 48000, createGain: node, createBiquadFilter: node, createOscillator: node, createPanner: node })
+  return Object.assign(audio, { heldHorns: new Map(), cueStops: new Set(), cueBus: node(), position: { x: 0, y: 0, z: 0 } })
 }
 /** Whether `hz` is a note of the chord on `root`, in any octave. */
 function inChord(hz: number, root: number, minor: boolean): boolean {
@@ -38,19 +46,21 @@ describe('musical convoy', () => {
   // Bug caught: the setting not turning it off, for you or for the horns you hear.
   it('turned off, every horn is the plain one', () => {
     hornConvoy.value = false
-    const audio = fixture(); audio.hornVoice = () => 2
-    audio.horn(); audio.remoteHorn({ x: 0, y: 0, z: 0 }, 440, 1)
-    for (const call of audio.cue.mock.calls) { expect(call[2].hz).toBe(300); expect(call[2].ratio).toBe(1.25) }
+    const audio = held(); audio.hornVoice = () => 2
+    audio.hornDown(); audio.remoteHornDown(4, () => ({ x: 0, y: 0, z: 0 }), 440, 1)
+    expect([...audio.heldHorns.values()].map((h: any) => h.part)).toEqual([0, 0])
+    audio.remoteHorn({ x: 0, y: 0, z: 0 }, 440, 1)
+    expect(audio.cue.mock.calls[0][2]).toMatchObject({ hz: 300, ratio: 1.25 })
   })
   it('when on, pitches my horn by my place and theirs by theirs, and still reports the root', () => {
     hornConvoy.value = true
-    const audio = fixture(); audio.hornVoice = () => 1
-    const sent: number[] = []; audio.onHornSounded = (hz: number) => sent.push(hz)
-    audio.horn()
-    expect(audio.cue.mock.calls[0][2].hz).toBeCloseTo(375, 6)
+    const audio = held(); audio.hornVoice = () => 1
+    const sent: number[] = []; audio.onHornDown = (hz: number) => sent.push(hz)
+    audio.hornDown(); audio.remoteHornDown(4, () => ({ x: 0, y: 0, z: 0 }), 440, 2)
+    expect([...audio.heldHorns.values()].map((h: any) => h.part)).toEqual([1, 2])
     expect(sent).toEqual([300])
     audio.remoteHorn({ x: 0, y: 0, z: 0 }, 440, 2)
-    expect(audio.cue.mock.calls[1][2].hz).toBeCloseTo(225, 6)
+    expect(audio.cue.mock.calls[0][2].hz).toBeCloseTo(225, 6)
   })
   // Bug caught: two friends left in an old room, numbers 1 and 4, honking the same notes; or
   // someone alone in a room, or with only bots, never getting the plain horn.

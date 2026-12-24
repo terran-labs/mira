@@ -47,7 +47,7 @@ import { CourseRun, courseTime, gatesOf, type Gate } from './course'
 import { pathsFor, savePaths } from './pathStore'
 import { itemText, pathItems, wireOf, type BuildItem, type Refused, type RoomBuild } from './roomBuild'
 import { buildShareLinks } from '../../shared/previewParams'
-import { BUILD_BASE_WEIGHT, BUILD_HALVES, buildClearance, buildEveryone, buildGuestBrush, buildTypes, buildWeight, guestRefusal, type BuildHalf, type BuildRefusal, type BuildType } from '../../shared/buildState'
+import { BUILD_HALVES, BUILD_SPAN_PER_PIECE, buildClearance, buildEveryone, buildGuestBrush, buildTypes, buildWeight, guestRefusal, pieceWeight, type BuildHalf, type BuildRefusal, type BuildType } from '../../shared/buildState'
 import { nearestImage, wrapCoord, wrapDelta } from '../../shared/wrap'
 import { groundUnder, levelUnder, type Spot } from './cursorRay'
 import { copyCurveState } from '../world/curve'
@@ -1043,12 +1043,15 @@ export class BuildMode {
     this.awaitingGuest = !!piece && this.host.arriving?.() === true
     this.parkedUnder = !!piece && !this.awaitingGuest && this.blockedByVehicle(piece)
     if (this.parkedUnder || this.awaitingGuest) return null
-    this.rule = piece && this.guestRule('p', piece)
+    this.rule = piece && (this.roomRule(piece) ?? this.guestRule('p', piece))
     return this.rule ? null : piece
   }
 
-  /** True while the world has room for the piece in hand. */
-  private get fits(): boolean { return piecesCount(this.now.p) + buildWeight('p', { k: this.kind.id }) <= MAX_PIECES }
+  /** Why this world has no room for a piece, in the card's words, or null. Without one, for the piece in hand wherever it goes. */
+  private roomRule(piece: Parameters<typeof pieceWeight>[0] = { k: this.kind.id }): string | null {
+    const counts = pieceWeight(piece), left = MAX_PIECES - piecesCount(this.now.p)
+    return counts <= left ? null : left > 0 ? `This counts as ${counts} pieces, and this world has room for ${left} more.` : 'This world is full. Remove a piece to build another.'
+  }
 
   /** True for a player building in a world somebody else started. */
   private get guest(): boolean { return this.live && !this.host.room!.isBuilder }
@@ -1064,7 +1067,7 @@ export class BuildMode {
     if (wire === undefined) return null
     for (const type of more ? buildTypes(half, wire) : []) {
       const { used, most } = room.allowance(type), weight = buildWeight(half, wire)
-      if (used < most && used + weight > most) return `A whole base counts as ${weight} pieces, and you may build ${most - used} more here.`
+      if (used < most && used + weight > most) return `This counts as ${weight} pieces, and you may build ${most - used} more here.`
       if (used >= most) return used ? `You have built all the ${TYPE_NAMES[type]} a guest may have here. Undo or remove some.` : `This world has all the ${TYPE_NAMES[type]} guests may build.`
     }
     const why = guestRefusal(half, wire, {
@@ -1264,7 +1267,7 @@ export class BuildMode {
       this.showPreview(null)
     } else {
       this.target = null
-      this.candidate = this.fits ? this.propose(hit) : null
+      this.candidate = this.roomRule() ? null : this.propose(hit)
       this.showPreview(this.candidate)
     }
     this.renderHint(hit)
@@ -1357,7 +1360,7 @@ export class BuildMode {
       if (hit) this.spanStart = this.spanEnd(hit)
       return
     }
-    const piece = this.fits ? this.propose(hit) : null
+    const piece = this.roomRule() ? null : this.propose(hit)
     if (!piece) return
     this.spanStart = null
     this.shownShape = ''
@@ -1682,7 +1685,8 @@ export class BuildMode {
     b.innerHTML = icon(item.icon)
     b.append(el('span', '', item.name))
     // Read when shown: the seabed dome's line names the vehicles that can visit it, known only later.
-    const about = { name: item.name, get blurb() { return 'form' in item && item.form === 'base' ? `${item.blurb} Counts as ${BUILD_BASE_WEIGHT} pieces.` : item.blurb } }
+    const counts = !('group' in item) ? '' : item.form === 'span' ? ` Counts as one piece for every ${BUILD_SPAN_PER_PIECE} m.` : pieceWeight({ k: item.id }) > 1 ? ` Counts as ${pieceWeight({ k: item.id })} pieces.` : ''
+    const about = { name: item.name, get blurb() { return item.blurb + counts } }
     b.setAttribute('aria-description', about.blurb)
     b.setAttribute('aria-pressed', 'false')
     b.dataset.search = `${item.name} ${item.blurb} build`
@@ -1951,9 +1955,8 @@ export class BuildMode {
       can = !!this.target
       const maker = this.target && this.makers.get(this.target)
       text = this.target ? `${touch ? 'Press Remove' : 'Click'} to remove the ${pieceKind(this.target.k)?.name.toLowerCase()}${maker ? ` ${maker} built` : ''}.` : `${touch ? 'Tap' : 'Point at'} a piece to remove it.`
-    } else if (!this.fits) {
-      const left = MAX_PIECES - piecesCount(this.now.p)
-      text = left > 0 ? `A whole base counts as ${BUILD_BASE_WEIGHT} pieces, and this world has room for ${left} more.` : 'This world is full. Remove a piece to build another.'
+    } else if (this.roomRule()) {
+      text = this.roomRule()!
     } else if (this.kind.form === 'span' && !this.spanStart) {
       action = 'Set start'
       can = !!hit

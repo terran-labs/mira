@@ -47,11 +47,15 @@ export const BUILD_KINDS: Readonly<Record<string, 'piece' | 'span' | 'base'>> = 
   'base-citadel': 'base', 'base-colonnade': 'base', 'base-star': 'base',
 }
 /**
- * A whole base is made of 15 to 24 of the parts a piece has one to three of, and is 18,000 to 45,000
- * triangles near by where a piece is 130 to 5,000. So it counts as this many pieces, or a world of
- * whole bases would be too much for the devices of everybody in it.
+ * What a piece counts as against MAX_BUILD_PIECES: one for about every 0.6 MB a device in the world
+ * keeps for it, so that a full world is about 140 MB whatever it is full of. Measured on 24 December
+ * 2026 with all three levels of detail, at the largest size: whole bases 5.5 to 11.7 MB, the garden
+ * 1.6, the minaret, onion dome, halo deck and spiral 0.9 to 1, everything else 0.6 or less, and a
+ * bridge on piers 0.6 for every 50 m. Held by tests/build/piece-weight.test.ts.
  */
 export const BUILD_BASE_WEIGHT = 20
+export const BUILD_SPAN_PER_PIECE = 50
+const BUILD_HEAVY: Readonly<Record<string, number>> = { garden: 3, minaret: 2, onion: 2, ring: 2, spiral: 2 }
 export const BUILD_FINISHES: readonly string[] = ['mire', 'utopian', 'alpine', 'desert', 'volcanic']
 
 export type BuildHalf = 'p' | 's' | 'c' | 'r'
@@ -80,6 +84,16 @@ export function cleanBuildKey(raw: unknown): string | null {
   return typeof raw === 'string' && raw.length > 0 && raw.length <= MAX_KEY && /^[\w:.\-]+$/.test(raw) ? raw : null
 }
 
+/** What a piece of a known kind counts as. A bridge with no ends yet counts as the shortest. */
+export function pieceWeight(p: Pick<WirePiece, 'k'> & Partial<WirePiece>): number {
+  const form = BUILD_KINDS[p.k]
+  if (form === 'base') return BUILD_BASE_WEIGHT
+  if (form !== 'span') return BUILD_HEAVY[p.k] ?? 1
+  if (p.x === undefined || p.z === undefined || p.x2 === undefined || p.z2 === undefined) return 1
+  // Between the ends as they are sent, to the centimetre, so a page and the room count it the same.
+  return Math.max(1, Math.ceil(Math.hypot(round(p.x2, 2) - round(p.x, 2), round(p.z2, 2) - round(p.z, 2)) / BUILD_SPAN_PER_PIECE))
+}
+
 /** Pieces from untrusted JSON: unknown kinds, repeated ids and broken numbers are dropped. */
 export function cleanBuildPieces(raw: unknown): WirePiece[] {
   if (!Array.isArray(raw)) return []
@@ -100,7 +114,7 @@ export function cleanBuildPieces(raw: unknown): WirePiece[] {
       const run = Math.hypot(p.x2 - p.x, p.z2 - p.z)
       if (run < BUILD_SPAN_LEAST - 0.02 || run > BUILD_SPAN_MOST + 0.02 || Math.abs(p.y2 - p.y) > run * SPAN_STEEPEST) continue
     }
-    const adds = form === 'base' ? BUILD_BASE_WEIGHT : 1
+    const adds = pieceWeight(p as unknown as WirePiece)
     if (weight + adds > MAX_BUILD_PIECES) continue
     weight += adds
     seen.add(p.id)
@@ -254,9 +268,9 @@ export function buildTypes(half: BuildHalf, item: unknown): readonly BuildType[]
   return (item as WireStamp)[0] === 4 ? ['stroke', 'pond'] : ['stroke']
 }
 
-/** How much an item takes of each limit it counts against: one, but for a whole base. */
+/** How much an item takes of each limit it counts against: one, but for the heavier pieces. */
 export function buildWeight(half: BuildHalf, item: unknown): number {
-  return half === 'p' && BUILD_KINDS[(item as { k: string }).k] === 'base' ? BUILD_BASE_WEIGHT : 1
+  return half === 'p' ? pieceWeight(item as WirePiece) : 1
 }
 
 /** One checked item from untrusted JSON, or undefined. A piece's own id means nothing here: the room's number names it. */

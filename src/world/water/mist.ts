@@ -140,6 +140,8 @@ function createMistLighting(): { sunDir: N; sunRad: N; skyRad: N; groundRad: N }
 
 export class WaterfallMist {
   private mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicNodeMaterial> | null = null
+  /** The one mesh ever made: every world and level gives it new geometry and keeps its shader (#943). */
+  private made: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicNodeMaterial> | null = null
   private falls: readonly Fall[] = []
   /** No falls yet: the mesh is only there for the covered entry to build its shaders with. */
   private idle = false
@@ -179,7 +181,7 @@ export class WaterfallMist {
   set(falls: readonly Fall[], tileSize: number, level = 3, gravity = 9.81): void {
     this.tile.value = tileSize
     this.invTile.value = tileSize > 0 ? 1 / tileSize : 0
-    if (this.mesh && this.level === level && this.gravity === gravity && falls.length === this.falls.length && falls.every((fall, i) => {
+    if (this.level === level && this.gravity === gravity && falls.length === this.falls.length && falls.every((fall, i) => {
       const old = this.falls[i]
       return fall.x === old.x
         && fall.y === old.y
@@ -190,7 +192,6 @@ export class WaterfallMist {
         && fall.dirZ === old.dirZ
         && fall.run === old.run && fall.chute === old.chute && fall.impact === old.impact
     })) return
-    this.clear()
     this.level = level
     this.gravity = gravity
     const tier = Math.min(5, Math.max(0, Math.round(level)))
@@ -212,7 +213,9 @@ export class WaterfallMist {
     const planned = batches.reduce((sum, b) => sum + b.count, 0)
     this.idle = !planned
     const totalCount = planned || 1
-    const motion = detailed ? new Float32Array(totalCount * 3) : null
+    // Droplets and veils move by this; plain puffs leave it at zero. Every level carries it, so
+    // every level draws with the same shader.
+    const motion = new Float32Array(totalCount * 3)
     const origins = new Float32Array(totalCount * 3)
     const offsets = new Float32Array(totalCount * 3)
     const settings = new Float32Array(totalCount * 3)
@@ -248,7 +251,7 @@ export class WaterfallMist {
         const fwd = (0.1 + 0.65 * r1) * fwdSpan
         offsets[o] = sx * lat + dx * fwd; offsets[o + 1] = r2 * 0.45; offsets[o + 2] = sz * lat + dz * fwd
         settings[o] = plumeRadius; settings[o + 1] = riseHeight; settings[o + 2] = puffOpacity
-        if (motion && i >= puffs + veil) {
+        if (i >= puffs + veil) {
           // Ballistic travel. The horizontal drift separates fine droplets
           // from the main curtain. Vertical travel is 0.5 * gravity * t².
           const run = f.run ?? 0
@@ -263,7 +266,7 @@ export class WaterfallMist {
           settings[o] = 0.022 + r2 * 0.045
           settings[o + 1] = f.height
           settings[o + 2] = 0.48 + r2 * 0.48
-        } else if (motion && i >= puffs) {
+        } else if (i >= puffs) {
           // Slow diffuse veil above the impact foam.
           motion[o + 2] = -0.1
           settings[o] *= 1.4
@@ -281,9 +284,19 @@ export class WaterfallMist {
     geometry.setAttribute('mistOffset', new THREE.InstancedBufferAttribute(offsets, 3))
     geometry.setAttribute('mistSettings', new THREE.InstancedBufferAttribute(settings, 3))
     geometry.setAttribute('mistSeed', new THREE.InstancedBufferAttribute(seeds, 3))
+    geometry.setAttribute('mistMotion', new THREE.InstancedBufferAttribute(motion, 3))
+    const mesh = this.made ??= this.make(geometry)
+    if (mesh.geometry !== geometry) { mesh.geometry.dispose(); mesh.geometry = geometry }
+    mesh.visible = !this.idle && waterfallMist.value > 0
+    if (this.mesh) return
+    this.mesh = mesh
+    registerAcrossWater(mesh, 'above')
+    this.parent.add(mesh)
+  }
 
-    if (motion) geometry.setAttribute('mistMotion', new THREE.InstancedBufferAttribute(motion, 3))
-    const trajectory = motion ? attribute('mistMotion', 'vec3') : null
+  /** The mesh and its material. Everything a level or a world changes is in the geometry and the uniforms. */
+  private make(geometry: THREE.BufferGeometry): THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicNodeMaterial> {
+    const trajectory = attribute('mistMotion', 'vec3')
     const origin = attribute('mistOrigin', 'vec3')
     const offset = attribute('mistOffset', 'vec3')
     const config = attribute('mistSettings', 'vec3')
@@ -291,7 +304,7 @@ export class WaterfallMist {
 
     // The image of the fall nearest the camera.
     const shift = this.camera.sub(origin.xz).mul(this.invTile).round().mul(this.tile).toVar()
-    const rate = trajectory ? select(trajectory.z.equal(0), float(1 / LIFETIME), trajectory.z.abs()) : float(1 / LIFETIME)
+    const rate = select(trajectory.z.equal(0), float(1 / LIFETIME), trajectory.z.abs())
     const age = fract(this.clock.mul(rate).add(random.x)).toVar()
     const angle = random.y
     const spread = config.x.mul(age.sqrt()).mul(random.z.mul(0.55).add(0.45)).toVar()
@@ -304,10 +317,10 @@ export class WaterfallMist {
       origin.z.add(shift.y).add(offset.z).add(angle.sin().mul(spread)).add(drift.y),
     ).toVar()
 
-    const droplet = trajectory?.z.greaterThan(0)
-    const centre = trajectory && droplet ? select(droplet, origin.add(offset).add(vec3(
+    const droplet = trajectory.z.greaterThan(0)
+    const centre = select(droplet, origin.add(offset).add(vec3(
       shift.x.add(trajectory.x.mul(age)), config.y.mul(age).mul(age).negate(), shift.y.add(trajectory.y.mul(age)),
-    )), cloud).toVar() : cloud
+    )), cloud).toVar()
     const toCamera = cameraPosition.sub(centre).toVar()
     const distSq = max(toCamera.dot(toCamera), 1e-8).toVar()
     // Collapse both close-up (<= 2 m) and distant (>= 240 m) mist quads to zero area so they rasterize zero pixels.
@@ -365,15 +378,11 @@ export class WaterfallMist {
       transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
     })
     const quad = right.mul(q.x).add(up.mul(q.y)).mul(halfSize)
-    if (droplet && trajectory) {
-      // Stretch in the projected direction of travel, including the sideways
-      // component when a sheet is seen from above.
-      const velocity = vec3(trajectory.x, config.y.mul(age).mul(-2), trajectory.y).mul(trajectory.z)
-      const streak = velocity.sub(view.mul(velocity.dot(view))).mul(q.y.mul(0.008)).mul(activeQuad)
-      material.positionNode = centre.add(quad).sub(select(droplet, streak, vec3(0)))
-    } else {
-      material.positionNode = centre.add(quad)
-    }
+    // Stretch in the projected direction of travel, including the sideways
+    // component when a sheet is seen from above.
+    const velocity = vec3(trajectory.x, config.y.mul(age).mul(-2), trajectory.y).mul(trajectory.z)
+    const streak = velocity.sub(view.mul(velocity.dot(view))).mul(q.y.mul(0.008)).mul(activeQuad)
+    material.positionNode = centre.add(quad).sub(select(droplet, streak, vec3(0)))
 
     // Mist inside a cave is lit only by the sky light that reaches it (#715).
     const lit = createMistLighting(), access = caveSkyAccess(positionWorld)
@@ -473,12 +482,10 @@ export class WaterfallMist {
             maxRange: 4.0,
           })
           const illumination = ambient.add(direct).mul(densityShade).toVar()
-          if (trajectory) {
-            If(trajectory.z.greaterThan(0), () => {
-              const glint = smoothstep(0.68, 0.98, ndotl).mul(2.4)
-              illumination.addAssign(light.sunRad.mul(glint).add(light.skyRad.mul(0.55)))
-            })
-          }
+          If(trajectory.z.greaterThan(0), () => {
+            const glint = smoothstep(0.68, 0.98, ndotl).mul(2.4)
+            illumination.addAssign(light.sunRad.mul(glint).add(light.skyRad.mul(0.55)))
+          })
           out.xyz.assign(mistTint.mul(illumination))
           out.w.assign(sd.mul(mix(0.35, 1, wispMask)).mul(vMistFadeFwd.x).mul(soft))
         })
@@ -489,13 +496,11 @@ export class WaterfallMist {
     material.opacityNode = mistShade.w
 
     applyCurve(material)
-    this.mesh = new THREE.Mesh(geometry, material)
-    this.mesh.frustumCulled = false
-    this.mesh.renderOrder = 2
-    this.mesh.name = 'waterfall-mist'
-    this.mesh.visible = !this.idle && waterfallMist.value > 0
-    registerAcrossWater(this.mesh, 'above')
-    this.parent.add(this.mesh)
+    const mesh = new THREE.Mesh(geometry, material)
+    mesh.frustumCulled = false
+    mesh.renderOrder = 2
+    mesh.name = 'waterfall-mist'
+    return mesh
   }
 
   private readonly drift = { x: 0, y: 0, z: 0 }
@@ -529,15 +534,26 @@ export class WaterfallMist {
     this.camera.value.set(cameraX, cameraZ)
   }
 
-  clear(): void {
-    this.falls = []
+  private hide(): void {
     if (!this.mesh) return
     unregisterAcrossWater(this.mesh)
     this.parent.remove(this.mesh)
-    this.mesh.geometry.dispose()
-    ;(this.mesh.material as THREE.Material).dispose()
-    retire(this.mesh)
     this.mesh = null
+  }
+
+  /** No falls here. The mesh is kept, out of the scene, for the next world that has some. */
+  clear(): void {
+    this.falls = []
+    this.hide()
+  }
+
+  dispose(): void {
+    this.clear()
+    if (!this.made) return
+    this.made.geometry.dispose()
+    this.made.material.dispose()
+    retire(this.made)
+    this.made = null
   }
 }
 
