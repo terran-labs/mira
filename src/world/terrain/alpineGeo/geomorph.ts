@@ -1110,6 +1110,11 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     floors.push(downsample(floors[l - 1], fineN >> (l - 1)))
     targets.push(downsample(targets[l - 1], fineN >> (l - 1)))
   }
+  const topNewAt = (h: Float64Array, f: Float64Array) => {
+    let top = 0
+    for (let k = 0; k < h.length; k++) if (h[k] - f[k] > top) top = h[k] - f[k]
+    return top
+  }
   let relief: Float64Array | null = null
   let fH: Float64Array = source
   let iceCover: Float64Array | null = null, iceN = 0
@@ -1153,6 +1158,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
       let lo = Infinity
       for (let k = 0; k < lFloor.length; k++) if (lFloor[k] < lo) lo = lFloor[k]
       const line = lo + T.iceLine * topTarget
+      const before = timings ? Float64Array.from(h) : null
       const ice = glaciate(h, lFloor, fixed, hard, n, c, {
         stages: [
           { ela: line - 0.12 * topTarget, thickness: 1.6 * T.iceThickness, wear: T.iceWear, iterations: T.iceSteps },
@@ -1164,6 +1170,24 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
       })
       iceCover = ice.cover
       iceN = n
+      if (timings && before) {
+        // Reported beside the timings (tools/alpine-landform-stats.ts): how much ground the ice
+        // covered and how far it wore it. Numbers for tuning, not times.
+        let active = 0, iced = 0, worn = 0, deepest = 0
+        for (let k = 0; k < h.length; k++) {
+          if (fixed[k]) continue
+          active++
+          if (ice.cover[k] > 2) iced++
+          const d = before[k] - h[k]
+          if (d > 0) worn += d
+          if (d > deepest) deepest = d
+        }
+        timings['ice.coverPct'] = 100 * iced / (active || 1)
+        timings['ice.meanWearM'] = worn / (active || 1)
+        timings['ice.deepestWearM'] = deepest
+        timings['ice.lineM'] = line
+        timings['ice.reliefBeforeM'] = topNewAt(h, lFloor)
+      }
     }
     relief = new Float64Array(n * n)
     for (let k = 0; k < h.length; k++) relief[k] = h[k] - lFloor[k]
@@ -1178,12 +1202,23 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     if (d > topNew) topNew = d
   }
   const restore = topNew <= 1 ? 1
-    : T.glaciate ? clamp(T.summit / topNew, 0.6, T.restoreCap)
+    : T.glaciate ? clamp(T.summit / topNew, 0.6, 1.8)
     : Math.min(T.restoreCap, topSource * 0.97 / topNew)
 
   // 5. Back to the 4 m grid.
   const newRelief = new Float64Array(fineCount)
-  for (let k = 0; k < fineCount; k++) newRelief[k] = (fH[k] - floor[k]) * restore
+  if (T.glaciate && restore > 1) {
+    // Reaching the summit height by scaling the whole range would steepen every slope with it,
+    // footslopes and valley floors included. Stretch only the upper part: steep summit rock over
+    // flanks and floors that stay as gentle as the processes left them.
+    const lo = 0.4 * topNew
+    for (let k = 0; k < fineCount; k++) {
+      const r = fH[k] - floor[k]
+      newRelief[k] = r * (1 + (restore - 1) * smoothstep(lo, topNew, r))
+    }
+  } else {
+    for (let k = 0; k < fineCount; k++) newRelief[k] = (fH[k] - floor[k]) * restore
+  }
   const smoothRelief = blur(newRelief, fineN, Math.max(1, Math.round(T.sharpenRadius / fineCell / 1.7)), 2, fineScratch)
   for (let k = 0; k < fineCount; k++) {
     const r = newRelief[k]

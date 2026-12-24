@@ -52,7 +52,9 @@ export function glaciatedTuning(s: RangeSettings) {
     // its own valley and leaves the ridges between standing.
     iceLine: 0.62 - 0.3 * ice,
     iceThickness: summitOf(s) * (0.1 + 0.12 * ice),
-    iceCatchment: 60000,
+    iceCatchment: 24000,
+    // Low melt: at this world's size a glacier must outlive a short run below the line to reach its valley.
+    iceMelt: 0.35,
     iceWear: 8 * ice,
     iceSteps: ice > 0 ? 10 : 0,
     iceReach: 4 + Math.round(4 * ice),

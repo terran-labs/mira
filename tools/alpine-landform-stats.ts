@@ -97,7 +97,7 @@ function report(seed: number) {
   })
   const above = perBand.slice(2)
   const sum = (f: (b: typeof perBand[number]) => number) => above.reduce((s, b) => s + f(b), 0)
-  const timings = Object.fromEntries(Object.entries(d.timings).map(([k, t]) => [k, Math.round(t)]).filter(([, t]) => (t as number) >= 20))
+  const timings = Object.fromEntries(Object.entries(d.timings).map(([k, t]) => [k, k.startsWith('ice.') ? +t.toFixed(1) : Math.round(t)]).filter(([k, t]) => (k as string).startsWith('ice.') || (t as number) >= 20))
   console.log(JSON.stringify({
     seed, size: d.size, buildMs: Math.round(ms), climbDeg: CLIMB_DEG,
     padY: +padY.toFixed(1),
