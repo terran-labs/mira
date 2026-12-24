@@ -7,10 +7,13 @@ import { LAMP_DARK_GAIN_MAX, headlightDarkGround } from './lampDarkGround'
 import { cameraInWaterNode } from '../../world/water/daylight'
 import { waterSight } from '../../world/water/sight'
 import { RIDE_HULL_LAYER } from './rideOverlayState'
+import { RIDE_LAMP_OFF } from './rideLamp'
 
 /** Forward optics on the player's existing spots. No extra light, shadow map or render pass. */
 export class HeadlightSpot extends T.SpotLight {
   readonly waterRange = new T.Vector3(1, 0, 1) // range multiplier, source water level, wet source gain
+  /** Metres from the lamp where its light starts and where it is full (rideLamp.ts). Negative: no fade. */
+  readonly rideNear = new T.Vector2(RIDE_LAMP_OFF.near0, RIDE_LAMP_OFF.near1)
   constructor(
     color?: T.ColorRepresentation,
     intensity?: number,
@@ -38,9 +41,10 @@ export function grazingGain(distance: T.Node<'float'>, scale: T.Node<'float'>) {
 
 // Pure typed helper shared by both headlights in every lit shader (one compiled WGSL/GLSL
 // function instead of two inlined copies). Returns vec4(lightColor.rgb, invDist).
-const evalHeadlightSpotFn = Fn(([c, lv, d2, cutoff, decay, coneCos, penumbraCos, spotDir, range, worldY, camWater, ext]: [
+const evalHeadlightSpotFn = Fn(([c, lv, d2, cutoff, decay, coneCos, penumbraCos, spotDir, range, worldY, camWater, ext, near]: [
   T.Node<'vec3'>, T.Node<'vec3'>, T.Node<'float'>, T.Node<'float'>, T.Node<'float'>, T.Node<'float'>,
   T.Node<'float'>, T.Node<'vec3'>, T.Node<'vec3'>, T.Node<'float'>, T.Node<'float'>, T.Node<'float'>,
+  T.Node<'vec2'>,
 ]) => {
   const out = vec4(0, 0, 0, 0).toVar()
   const invD = inverseSqrt(max(d2, 1e-12)).toVar()
@@ -52,7 +56,9 @@ const evalHeadlightSpotFn = Fn(([c, lv, d2, cutoff, decay, coneCos, penumbraCos,
       cutoffDistance: cutoff,
       decayExponent: decay,
     })
-    const lc = c.mul(spotAtten).mul(distAtten).toVar()
+    // From the Ride camera the driver's own lamp eases in over its first metres (#858, rideLamp.ts):
+    // both edges are negative everywhere else, which is 1 at every distance.
+    const lc = c.mul(spotAtten).mul(distAtten).mul(smoothstep(near.x, near.y, lightDist)).toVar()
     If(range.x.greaterThan(1).and(lc.x.add(lc.y).add(lc.z).greaterThan(1e-6)), () => {
       const far = smoothstep(3, 12, lightDist).toVar()
       // Re-aiming wet spots picks up the underwater source gain. Reserve that gain
@@ -76,6 +82,7 @@ const evalHeadlightSpotFn = Fn(([c, lv, d2, cutoff, decay, coneCos, penumbraCos,
 }, {
   c: 'vec3', lv: 'vec3', d2: 'float', cutoff: 'float', decay: 'float', coneCos: 'float',
   penumbraCos: 'float', spotDir: 'vec3', range: 'vec3', worldY: 'float', camWater: 'float', ext: 'float',
+  near: 'vec2',
   return: 'vec4',
 })
 
@@ -91,6 +98,7 @@ class HeadlightSpotNode extends T.SpotLightNode {
       getLightVector(b: T.NodeBuilder): T.Node<'vec3'>
     }
     const range = uniform(spot.waterRange).setGroup(renderGroup)
+    const near = uniform(spot.rideNear).setGroup(renderGroup)
     if ((spot as unknown as { colorNode?: unknown }).colorNode || spot.map) {
       return super.setupDirect(builder)!
     }
@@ -109,7 +117,7 @@ class HeadlightSpotNode extends T.SpotLightNode {
         If(cutoff.lessThanEqual(0).or(d2.lessThan(cutoff.mul(cutoff))), () => {
           out.assign(evalHeadlightSpotFn(
             c, lv, d2, cutoff, decayExponentNode, coneCosNode, penumbraCosNode,
-            lightTargetDirection(spot), range, positionWorld.y, cameraInWaterNode, extinction,
+            lightTargetDirection(spot), range, positionWorld.y, cameraInWaterNode, extinction, near,
           ))
         })
       })
