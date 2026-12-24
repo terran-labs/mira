@@ -3314,6 +3314,11 @@ export class Room {
       return
     }
     if (this.vacant || this.createdWorld) return
+    // A place is still held for someone whose connection dropped. A hello that takes a held
+    // place back never brings a world (onHello returns before that), so resetting now would
+    // seat them in a default world they did not leave: the 15 s left reset used to run out
+    // inside the 30 s hold (#995). Wait for the holds; the reset follows once they are gone.
+    if (this.heldCount > 0) return
     const limit = this.activeLeft ? LEFT_RESET_MS : IDLE_RESET_MS
     if (now - this.activeAt >= limit) this.resetWorld('idle', 0)
   }
