@@ -133,6 +133,8 @@ export interface LavaRiver {
   seaMouth?: boolean
   /** True when this river joins a primary river as a tributary confluence (#569). */
   tributary?: boolean
+  /** Laid by the player's river brush (#542): laid again at every edit, so nothing keeps its ground for it. */
+  player?: true
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number }
 }
 

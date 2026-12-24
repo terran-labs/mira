@@ -178,6 +178,7 @@ describe('resume validation', () => {
       player: { kind: 'buggy', spawnSlot: 0, colors: s.colors, wingsOpen: false, getState: () => s }, cameraMode: () => borrowed,
     } as any)
     try {
+      session.restoreOnEntry(true) // Nothing is saved until the entry has settled.
       params.set(camMode.def.id, 4)
       session.save()
       expect(JSON.parse(setItem.mock.calls.at(-1)![1]).cameraMode).toBe(1)

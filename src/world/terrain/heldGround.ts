@@ -87,16 +87,17 @@ export function structureHold(data: TerrainData): Hold {
 
 /**
  * How firmly each sample is held by the planet's own rivers, whose water keeps its height: shaping
- * leaves the bed and the banks, so no river hangs in the air or runs under a hill. Read before the
- * player's rivers are laid.
+ * leaves the bed and the banks, so no river hangs in the air or runs under a hill. The player's own
+ * rivers hold nothing: they are laid again after every edit.
  */
 export function riverHold(data: TerrainData): Hold {
   const known = rivers.get(data)
   if (known !== undefined) return known
   let hold: Hold = null
-  if (data.lava.rivers.length) {
+  const own = data.lava.rivers.filter(river => !river.player)
+  if (own.length) {
     hold = new Float32Array(data.resolution * data.resolution)
-    for (const river of data.lava.rivers) {
+    for (const river of own) {
       const r = river.width * 0.5 + RIVER_BANK
       const pts = river.points
       for (let i = 0; i < pts.length; i++) {
@@ -105,7 +106,7 @@ export function riverHold(data: TerrainData): Hold {
         for (let k = 0; k < steps; k++) stamp(data, hold, a.x + (b.x - a.x) * k / steps, a.z + (b.z - a.z) * k / steps, r, RIVER_FADE)
       }
     }
-    for (const river of data.lava.rivers) {
+    for (const river of own) {
       // The basin a river rises in and the one it fills. A lake it ends in is kept by its shore instead (sculpt.ts).
       for (const basin of [river.source, river.seaMouth ? undefined : river.pool]) {
         if (basin && basin.radius < 40 && !data.lava.pools.includes(basin)) stamp(data, hold, basin.x, basin.z, basin.radius + RIVER_BANK, RIVER_FADE)

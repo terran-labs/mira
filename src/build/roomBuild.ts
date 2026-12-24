@@ -119,6 +119,19 @@ export class RoomBuild {
     this.version++
   }
 
+  /**
+   * The room's world was reset, and its build dropped with it (server/room.ts resetWorld), often with
+   * the world's key unchanged. The copy here goes too: a guest would otherwise stand on a base no
+   * later joiner sees. Whoever builds here still has theirs, and offers it to the room as on a join.
+   */
+  onReset(): void {
+    const link = this.link
+    if (!link) return
+    this.clear()
+    this.link = link
+    this.version++
+  }
+
   private clear(): void {
     this.link = null
     this.world = null

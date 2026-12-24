@@ -46,6 +46,8 @@ const RIM_COARSE_STEP = 4
 const BOWL_SHARE = 0.8
 /** Of the bowl's radius, where its bed meets the surface; beyond, its bank rises to the rim. */
 const SHORE_AT = 0.86
+/** How far over the surface the bowl's own bank stands at its outline, metres. */
+const BANK_FOOT = 2
 /**
  * Ground this far over the surface, metres, is left as it stands; below it the carve fades in. A carve
  * that cut every bank down to two metres over the water left sheer walls, striped by the ground's
@@ -64,6 +66,12 @@ export interface InlandLake {
   primary: boolean
   /** Ground this far over the surface is left standing (KEEP_ABOVE unless set; wider for a valley lake). */
   keepAbove?: number
+  /**
+   * Ground over the bowl's edge is cut back at this grade (rise per metre) until it meets the hillside,
+   * out to `reach` metres from the centre: a pond dug into a slope (sculpt.ts). Unset, ground past the
+   * bowl is left as it stands.
+   */
+  bank?: { grade: number; reach: number }
 }
 
 /** Depth of a lake's bed below its surface, metres, by its radius: 6 for a tarn, 22 for the largest. */
@@ -84,15 +92,15 @@ function phases(x: number, z: number, seed: number): [number, number] {
  * edge), faded out as the natural ground rises toward KEEP_ABOVE over the surface. Never higher than
  * `h`, and equal to it beyond the bowl and wherever the ground stands high.
  */
-function carvedHeight(lake: { radius: number; surface: number; depth: number; keepAbove?: number }, d: number, angle: number, ph: [number, number], h: number): number {
+function carvedHeight(lake: Pick<InlandLake, 'radius' | 'surface' | 'depth' | 'keepAbove' | 'bank'>, d: number, angle: number, ph: [number, number], h: number): number {
   const outline = lake.radius * BOWL_SHARE * (1 + 0.16 * Math.sin(3 * angle + ph[0]) + 0.09 * Math.sin(5 * angle + ph[1]))
   const q = d / outline
-  if (q >= 1) return h
+  if (q >= 1) return lake.bank ? Math.min(h, lake.surface + BANK_FOOT + (d - outline) * lake.bank.grade) : h
   let bowl: number
   if (q < SHORE_AT) {
     const t = q / SHORE_AT
     bowl = lake.surface - lake.depth * (1 - t * t) ** 1.4
-  } else bowl = lake.surface + (q - SHORE_AT) / (1 - SHORE_AT) * 2
+  } else bowl = lake.surface + (q - SHORE_AT) / (1 - SHORE_AT) * BANK_FOOT
   if (bowl >= h) return h
   const u = Math.min(1, Math.max(0, (h - lake.surface) / (lake.keepAbove ?? KEEP_ABOVE)))
   const keep = u * u * (3 - 2 * u)
@@ -448,29 +456,42 @@ function valleyLake(
   return best2 ?? best
 }
 
-/** Lower the ground under one lake: a warped bowl to its depth, its bank graded back up to the ground. */
-export function carveLake(data: TerrainData, lake: InlandLake, seed: number): void {
-  const n = data.resolution, cell = data.cell, half = data.size / 2, size = data.size
+/**
+ * The ground one lake touches as its carving would leave it: `visit` gets each cell, its new height
+ * and its distance from the centre. Ground that `hold` keeps (0 to 1, heldGround.ts) stays up, so the
+ * water laps round it.
+ */
+export function lakeGround(data: TerrainData, lake: InlandLake, seed: number, visit: (cell: number, height: number, d: number) => boolean | void, hold: Float32Array | null = null): void {
+  const n = data.resolution, cell = data.cell, half = data.size / 2
+  const out = lake.bank ? lake.bank.reach : lake.radius
   const ph = phases(lake.x, lake.z, seed)
-  const reach = Math.ceil(lake.radius / cell) + 1
+  const reach = Math.ceil(out / cell) + 1
   const ci = Math.round((lake.x + half) / cell), cj = Math.round((lake.z + half) / cell)
   const period = n - 1
   for (let dj = -reach; dj <= reach; dj++) {
     for (let di = -reach; di <= reach; di++) {
       const dx = di * cell + (ci * cell - half - lake.x), dz = dj * cell + (cj * cell - half - lake.z)
       const d = Math.hypot(dx, dz)
-      if (d >= lake.radius) continue
+      if (d >= out) continue
       const i = (((cj + dj) % period) + period) % period, j = (((ci + di) % period) + period) % period
       const k = i * n + j
-      data.heights[k] = carvedHeight(lake, d, Math.atan2(dz, dx), ph, data.heights[k])
+      // Past the bowl only ground over the foot of the bank can change: most of a bank's reach is this quick.
+      if (d >= lake.radius && data.heights[k] <= lake.surface + BANK_FOOT) continue
+      const was = data.heights[k], dug = carvedHeight(lake, d, Math.atan2(dz, dx), ph, was)
+      if (visit(k, hold ? was + (dug - was) * (1 - hold[k]) : dug, d) === false) return // The caller has its answer.
     }
   }
+}
+
+/** Lower the ground under one lake: a warped bowl to its depth, its bank graded back up to the ground. */
+export function carveLake(data: TerrainData, lake: InlandLake, seed: number, hold: Float32Array | null = null): void {
+  const n = data.resolution
+  lakeGround(data, lake, seed, (cell, height) => { data.heights[cell] = height }, hold)
   // Keep the tile's repeated last row and column in step with the first.
   for (let i = 0; i < n; i++) {
     data.heights[i * n + (n - 1)] = data.heights[i * n]
     data.heights[(n - 1) * n + i] = data.heights[i]
   }
-  void size
 }
 
 /** The inland lakes pass: landlocked worlds only. */

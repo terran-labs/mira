@@ -31,6 +31,8 @@ const settings = () => {
   return s
 }
 const OPTS = { resolution: 257 }
+/** The brush the pond is poured with, m. */
+const POND = 30
 const plain = generateTerrain(SEED, settings(), OPTS)
 const far = (d: TerrainData, ax: number, az: number, bx: number, bz: number) => Math.hypot(wrapDelta(ax, bx, d.size), wrapDelta(az, bz, d.size))
 const treesOf = (d: TerrainData) => {
@@ -38,7 +40,7 @@ const treesOf = (d: TerrainData) => {
   for (let i = 0; i < d.trees.length; i += TREE_STRIDE) out.set(`${d.trees[i].toFixed(2)},${d.trees[i + 2].toFixed(2)}`, d.trees[i + 4])
   return out
 }
-/** Dry ground with trees about it, clear of roads (roadDist stops counting at 64 m), water and whatever stands. */
+/** Dry ground with trees about it that takes a pond, clear of roads (roadDist stops counting at 64 m), water and whatever stands. */
 function site(d: TerrainData): { x: number; z: number } {
   const half = d.size / 2
   for (let i = 0; i < d.trees.length; i += TREE_STRIDE * 3) {
@@ -46,6 +48,7 @@ function site(d: TerrainData): { x: number; z: number } {
     const gi = Math.round((z + half) / d.cell) * d.resolution + Math.round((x + half) / d.cell)
     if (d.roadDist[gi] < 60 || d.trees[i + 1] < 10 || groundIsHeld(d, x, z)) continue
     if (d.lava.pools.some(p => far(d, x, z, p.x, p.z) < p.radius + 120)) continue
+    if (pondRefusal(d, x, z, POND)) continue
     return { x, z }
   }
   throw new Error('no wooded dry site on the test world')
@@ -56,12 +59,19 @@ describe('the world\'s own trees under build mode', () => {
     expect(plain.trees.length).toBeGreaterThan(0)
     const at = site(plain)
     const ponded = generateTerrain(SEED, settings(), {
-      ...OPTS, sculpt: [{ t: SCULPT.carve, x: at.x, z: at.z, r: 40, a: 12 }, { t: SCULPT.pond, x: at.x, z: at.z, r: 30, a: 0 }],
+      ...OPTS, sculpt: [{ t: SCULPT.pond, x: at.x, z: at.z, r: POND, a: 0 }],
     })
     expect(ponded.lava.pools.length, 'the pond poured').toBe(plain.lava.pools.length + 1)
     const before = treesOf(plain), after = treesOf(ponded)
-    // Reach of the reshape: the carve's 40 m radius and a tree's crown and footing beyond it.
-    const reach = 40 + 12
+    // Reach of the reshape: the farthest ground the pond moved, and a tree's crown and footing beyond it.
+    let moved = POND
+    for (let i = 0; i < plain.heights.length; i++) {
+      if (Math.abs(ponded.heights[i] - plain.heights[i]) < 0.05) continue
+      const n = plain.resolution, half = plain.size / 2
+      moved = Math.max(moved, far(plain, (i % n) * plain.cell - half, Math.floor(i / n) * plain.cell - half, at.x, at.z))
+    }
+    expect(moved, 'a small pond stays a small change').toBeLessThan(POND * 2.5 + 12)
+    const reach = moved + 12
     for (const [key, species] of before) {
       const [x, z] = key.split(',').map(Number)
       if (far(plain, x, z, at.x, at.z) < reach) continue

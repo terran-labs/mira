@@ -30,7 +30,7 @@ import {
   playersTodayDigest, readPlayerId, readPlayersTodayDigest,
 } from './playersToday'
 export { PlayersTodayDO } from './playersToday'
-import { ATTACHMENT_PAUSE_MS, CLOCK_MS, type Peer, Room, snapshotHoldDeadline, type RoomSnapshot } from './room'
+import { ATTACHMENT_PAUSE_MS, BUILD_STORE_KEYS, CLOCK_MS, type Peer, Room, snapshotHoldDeadline, type RoomSnapshot } from './room'
 import { REJOIN_GRACE } from '../src/modes/params'
 import type { VoiceChannel } from '../shared/voice'
 import { CloudflareRealtime, voiceConfig } from './voiceProvider'
@@ -1064,12 +1064,17 @@ export class RoomDO {
   private reportErrorAt = -Infinity
   /** This world's banishes as stored (server/banish.ts), read before the room is made. */
   private banishes: unknown
+  /** The room's build as stored (#542, Room BUILD_STORE_KEYS), read before the room is made. */
+  private storedBuild: Record<string, unknown> = {}
 
   constructor(private readonly state: DurableObjectState, private readonly env: Env) {
     state.blockConcurrencyWhile(async () => {
       this.snapshot = await state.storage.get<RoomSnapshot>('room')
       // Banishes are kept apart from the snapshot (server/banish.ts): a world's reset never clears them.
       this.banishes = await state.storage.get('banishes')
+      // The build is kept apart from the snapshot too (#542): a key for each half, written only when
+      // that half changes. It means something only beside a snapshot that says who started the world.
+      if (this.snapshot) for (const key of BUILD_STORE_KEYS) this.storedBuild[key] = await state.storage.get(key)
       // Which release this object seats, when it is not the deployment's own (#836). Stored, not
       // read from the sockets: the last report of an emptied room has no socket left to ask, and
       // made under the plain name it would erase the current release's room from the counts.
@@ -1637,6 +1642,7 @@ export class RoomDO {
       if (this.state.storage.delete) this.state.waitUntil(this.state.storage.delete('room'))
       else this.state.storage.deleteAll()
       this.snapshot = undefined
+      this.forgetBuild()
     } else if (room.heldCount === room.connectionCount) {
       // Nobody is connected, but places are held for players who may rejoin (game.rejoin).
       // Keep the storage for them, and come back when the holds have run out to tidy up:
@@ -1747,6 +1753,7 @@ export class RoomDO {
     if (this.state.storage.delete) await this.state.storage.delete('room')
     else await this.state.storage.deleteAll()
     this.snapshot = undefined
+    this.forgetBuild()
   }
 
   private endRosterSessions(): void {
@@ -1775,6 +1782,27 @@ export class RoomDO {
     return att ? this.ensureRoom(att.room, attachmentChannel(att), att.createdWorld) : null
   }
 
+  /** Write or forget one part of the room's build (#542). Our copy follows, for a room made again in this object. */
+  private storeBuild(key: string, value: unknown | null): void {
+    if (value === null) {
+      if (this.storedBuild[key] === undefined) return
+      delete this.storedBuild[key]
+      if (this.state.storage.delete) this.state.waitUntil(this.state.storage.delete(key))
+      return
+    }
+    this.storedBuild[key] = value
+    this.state.waitUntil(this.state.storage.put(key, value))
+  }
+
+  /**
+   * The room's world is being forgotten, so its build goes with it: a stranger must never find a
+   * base in storage. The room does this itself when its last player leaves; this covers the
+   * cleanups made with no room in memory (a cold object woken after every hold ran out).
+   */
+  private forgetBuild(): void {
+    for (const key of BUILD_STORE_KEYS) this.storeBuild(key, null)
+  }
+
   private ensureRoom(name: string, channel?: Channel, createdWorld = this.snapshot?.createdWorld): Room {
     if (this.room) return this.room
     const room = new Room(name, {
@@ -1783,6 +1811,7 @@ export class RoomDO {
       onPersist: (s) => { this.snapshot = s; void this.state.storage.put('room', s) },
       banishes: this.banishes,
       onBanishes: (list) => void this.state.storage.put('banishes', list),
+      onBuildStore: (key, value) => this.storeBuild(key, value),
       // No binding, no analytics work at all: no sessions, copies or extra roster saves.
       analytics: this.env.ANALYTICS ? (event, common, extra) => { this.rows.write(event, common, extra) } : undefined,
       creatorKeySha256: this.env.CREATOR_KEY_SHA256, reservedNames: this.env.CREATOR_RESERVED_NAMES,
@@ -1790,7 +1819,7 @@ export class RoomDO {
       reportPlayer: this.env.PLAYER_REPORT_EMAIL ? createReportSender(this.env.PLAYER_REPORT_EMAIL) : null,
       track: p => this.state.waitUntil(p),
     })
-    if (this.snapshot) room.restore(this.snapshot)
+    if (this.snapshot) room.restore(this.snapshot, this.storedBuild)
     for (const ws of this.state.getWebSockets()) {
       const att = ws.deserializeAttachment() as Attachment | null
       const socketChannel = attachmentChannel(att)

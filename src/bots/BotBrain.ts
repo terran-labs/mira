@@ -977,7 +977,7 @@ export class BotBrain implements System {
       }
       const dest = this.raceGoal.destination
       if (!this.racing || this.raceDestX !== dest.x || this.raceDestZ !== dest.z) {
-        this.mind.hold(dest, Math.max(1, dest.radius / 2), 125)
+        this.mind.hold(dest, Math.max(1, dest.radius / 2), 125, true)
         this.racing = true
         this.raceDestX = dest.x
         this.raceDestZ = dest.z
@@ -1008,7 +1008,7 @@ export class BotBrain implements System {
           // Someone is in the zone: drive at them to ram them off it (the grapple is gear).
           this.mood = 'chase'; this.moodTime = Math.max(this.moodTime, 1)
         } else if (this.mayContest && this.hillSpell(dt)) {
-          if (this.mind.activity.kind !== 'hold') this.mind.hold(match.zone, match.zone.radius, 120)
+          if (this.mind.activity.kind !== 'hold') this.mind.hold(match.zone, match.zone.radius, 120, true)
           this.mood = 'roam'; this.roam(dt, input, here); return
         }
       } else if (match?.mode === 'tag' && match.it?.body.isValid()) {
