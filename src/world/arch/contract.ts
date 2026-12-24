@@ -1,0 +1,66 @@
+/**
+ * World arch (#993): the shared contract between its parts.
+ *
+ * One monolith arch stands on each world. Through its opening the player sees another world as
+ * it really is, and driving through carries the vehicle there with its speed. This file holds
+ * only types and constants so the parts (placement, the monolith, the far view, the crossing)
+ * can be built apart and joined in `WorldArch.ts`. No three.js imports: it also runs in tests,
+ * workers and the room server.
+ *
+ * Frame convention, the same as the gateway gun's (`src/gear/portal/portalMath.ts`): `p` is the
+ * centre of the opening, `n` is the unit normal pointing OUT of the front face (the side a
+ * driver approaches from and the side an arriving vehicle leaves by), `up` is the opening's up.
+ */
+import type { PortalPose, Vec3Tuple } from '../../gear/portal/portalMath'
+
+export type { PortalPose, Vec3Tuple }
+
+/** Clear opening of the arch, metres. Wide and tall enough for every vehicle, the jet included. */
+export const ARCH_OPENING_WIDTH = 14
+export const ARCH_OPENING_HEIGHT = 11
+
+/** Which of the three planned looks to build (owner card pending, docs/ART-STYLE.md). */
+export type ArchLook = 0 | 1 | 2
+
+/** A world an arch can show and lead to: a recipe (`shared/recipes.ts`) and its seed. */
+export interface ArchDestination {
+  readonly recipe: string
+  readonly seed: number
+}
+
+/**
+ * Where a world's arch stands. Pure function of the world: the same recipe and seed give the
+ * same pose on every client and the server, with no message needed to agree on it.
+ */
+export interface ArchSite {
+  /** Centre of the opening, world metres, canonical (inside the wrap tile). */
+  readonly pose: PortalPose
+  /** Ground height under the sill, metres. The plinth fills from here up to the opening's foot. */
+  readonly groundY: number
+  /** True when the footing stands in liquid and the monolith needs its causeway. */
+  readonly wet: boolean
+}
+
+/** The two floor plates that step the destination, in the arch's own frame (right, up, n), metres. */
+export interface ArchStepPlate {
+  readonly dir: -1 | 1
+  readonly centre: Vec3Tuple
+  readonly radius: number
+}
+
+/** How the far view is produced, set per quality level by the `arch.farView` preset row. */
+export const FAR_VIEW_PAINTED = 0
+export const FAR_VIEW_LOW_RATE = 1
+export const FAR_VIEW_LIVE = 2
+export type FarViewTier = typeof FAR_VIEW_PAINTED | typeof FAR_VIEW_LOW_RATE | typeof FAR_VIEW_LIVE
+
+/** A vehicle's motion expressed in an arch's frame, carried across a change of world. */
+export interface ArchCarry {
+  /** Offset from the opening's centre in (right, up, n), metres. */
+  readonly offset: Vec3Tuple
+  /** Linear and angular velocity in (right, up, n). */
+  readonly linvel: Vec3Tuple
+  readonly angvel: Vec3Tuple
+  /** Orientation relative to the arch's frame. */
+  readonly rot: { x: number; y: number; z: number; w: number }
+}
