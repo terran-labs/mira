@@ -112,7 +112,18 @@ export interface TerrainRenderQuality {
   detail: number
 }
 
+/** The top line of a guard rail in world space: x, y, z per point. A closed rail repeats no point. */
+export interface RailLine {
+  readonly points: Float32Array
+  readonly closed: boolean
+}
+
 export interface Terrain {
+  /**
+   * Guard rails with any part within `radius` of (x, z), read-only (#880). The same objects are
+   * returned while a base stays where it is, so a caller may remember which one it is on.
+   */
+  railsNear?(x: number, z: number, radius: number): readonly RailLine[]
   /** Side length in metres. The terrain is centred on the origin. */
   readonly size: number
   /**
