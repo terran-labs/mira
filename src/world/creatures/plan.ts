@@ -200,15 +200,11 @@ export interface CreatureGroup {
   phase: number
   /** The walkable ground the round was planned on, kept for short walks off the timetable. */
   grid?: CreatureGrid
-  /** How it makes way for a vehicle, for a group that walks off its line (`visit.ts`, `sidesteps`). */
-  aside?: AsideSpec
-}
-
-export interface AsideSpec {
-  /** Walking pace, m/s for an animal at unit scale. A smaller one is slower by the root of its size. */
-  pace: number
-  /** The longest it stands clear before it comes back, seconds. */
-  rest: number
+  /**
+   * For a group that walks off a vehicle's line (`makeWay.ts`), its pace in m/s for an animal at unit
+   * scale. A smaller one is slower by the root of its size.
+   */
+  aside?: { pace: number }
 }
 
 export interface CreaturePlan { groups: CreatureGroup[] }
@@ -318,9 +314,9 @@ const NW = [1, 1, 1, 1, SQRT2, SQRT2, SQRT2, SQRT2]
 /**
  * Cheapest walk from `from` to every cell that keeps `need` metres of clearance. Cost prefers
  * open ground, so paths keep off the edge of a thicket when there is room. Ties break on the
- * cell index, so every engine expands in the same order.
+ * cell index, so every engine expands in the same order. A way that costs over `most` is not looked for.
  */
-function search(g: Grid, from: number, need: number, to = -1): { cost: Float64Array; prev: Int32Array } {
+function search(g: Grid, from: number, need: number, to = -1, most = Infinity): { cost: Float64Array; prev: Int32Array } {
   const size = g.n * g.n
   const cost = new Float64Array(size).fill(Infinity), prev = new Int32Array(size).fill(-1)
   const heap: number[] = [from]
@@ -354,7 +350,7 @@ function search(g: Grid, from: number, need: number, to = -1): { cost: Float64Ar
       const crowd = Math.max(0, comfort - g.clearance[k]) / comfort
       let next = baseCost + NW[ni] * g.cell * (1 + 2.5 * crowd)
       if (g.height && g.contour) next += g.contour * Math.abs(g.height[k] - g.height[top])
-      if (next < cost[k]) {
+      if (next < cost[k] && next <= most) {
         cost[k] = next; prev[k] = top
         let i = heap.push(k) - 1
         while (i > 0) {
@@ -394,8 +390,7 @@ function climb(g: Grid, height: Float32Array, a: number, b: number): number {
  * The searched cells, pulled taut wherever a straight line keeps its clearance and, for a group
  * that follows the contour, climbs no more than the way round it found.
  */
-function route(g: Grid, from: number, to: number, need: number, taut: boolean): number[] | undefined {
-  const { prev, cost } = search(g, from, need, to)
+function route(g: Grid, from: number, to: number, need: number, taut: boolean, { prev, cost } = search(g, from, need, to)): number[] | undefined {
   if (!(cost[to] < Infinity)) return
   const cells: number[] = []
   for (let k = to; k >= 0; k = prev[k]) cells.push(k)
@@ -601,10 +596,10 @@ export function legOn(path: CreaturePath, gait: GaitSpec, scale: number, speed: 
 /**
  * A short walk off the timetable: from where a member stands, on the heading it has, to a
  * point nearby, over the same walkable ground its round was planned on. Undefined when the
- * point cannot be reached with the member's clearance.
+ * point cannot be reached with the member's clearance, or not by a way that costs `most` or less.
  */
 export function sideTrip(group: CreatureGroup, index: number, x: number, z: number, hx: number, hz: number,
-  toX: number, toZ: number): CreaturePath | undefined {
+  toX: number, toZ: number, most = Infinity): CreaturePath | undefined {
   const g = group.grid, member = group.members[index]
   if (!g) return
   const species = member.spec.species, scale = member.spec.scale
@@ -612,9 +607,10 @@ export function sideTrip(group: CreatureGroup, index: number, x: number, z: numb
   const from = cellAt(g, x, z), goal = cellAt(g, toX, toZ)
   if (from < 0 || goal < 0 || g.clearance[goal] < need) return
   const ds = Math.max(.03, .1 * scale * species.radius / .7), turn = species.turnRadius * scale
+  const found = search(g, from, need, goal, most)
   // Straight there, or on a hillside by the way its round would go when straight is too steep.
   for (const taut of g.even ? [true, false] : [true]) for (const tight of [1, .5, .28]) {
-    const points = route(g, from, goal, need, taut)
+    const points = route(g, from, goal, need, taut, found)
     if (!points) return
     points[0] = x; points[1] = z
     if (points.length < 4) points.push(toX, toZ)

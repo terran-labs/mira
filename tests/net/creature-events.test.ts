@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { type Peer, Room } from '../../server/room'
 import {
   CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_EVENT_WINDOW, VISIT_FAR, VISIT_STILL_SPEED, toQuarters, CREATURE_LIVE_PER_PERSON, CREATURE_PLAN_SHAPES, CREATURE_PLANS, CREATURE_REVISIT_COOLDOWN, CREATURE_TRIP_LIMITS, CREATURE_TRIP_MAX,
-  CREATURE_VISIT, GOAT_ASIDE_FAR, creatureTripReach, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
+  CREATURE_CHAIN_MOST, CREATURE_CHAIN_SECONDS, CREATURE_VISIT, GOAT_ASIDE_FAR, GOAT_ASIDE_WALK, GOAT_TRIP_MAX, creatureCooldown, creatureTripReach, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
 } from '../../shared/creatureEvents'
 import { goatAhead, goatAside } from '../../shared/faunaParams'
 import { BOT_ID_BASE, MAX_JSON_BYTES, PROTOCOL_VERSION, type ServerMessage, encodeState } from '../../shared/protocol'
@@ -20,6 +20,7 @@ describe('creature record on the wire', () => {
       { plan: 1, group: 0, member: 1, kind: CREATURE_VISIT, start: 1_800_000_000.5, end: 1_800_000_013.123456789, x: -412, z: 880, who: 3 },
       { plan: 1, group: 0, member: 2, kind: 255, start: 0.25, end: 0.25 + CREATURE_TRIP_MAX, x: 8000, z: -8000, who: 0xffff },
       { plan: 1, group: 0, member: 0, kind: CREATURE_ASIDE, start: 2 ** 31 + 0.5, end: 2 ** 31 + 0.75, x: 0, z: 0, who: BOT_ID_BASE + 63 },
+      { plan: 2, group: 5, member: 3, kind: CREATURE_ASIDE, start: 1_800_000_000.5, end: 1_800_000_090.484375, x: -8000, z: 12, who: 9, from: [-8000 + 4 * GOAT_ASIDE_WALK, 12], after: 1_799_999_990.5 },
     ]
     for (const e of cases) {
       const text = JSON.stringify({ type: 'creature', e: encodeCreatureEvent(e) })
@@ -35,6 +36,13 @@ describe('creature record on the wire', () => {
     for (const [i, value] of [[0, 256], [0, 0], [0, 9], [1, shape.length], [2, shape[0]], [2, 255], [1, -1], [2, 1.5], [3, 0], [4, Number.NaN], [5, 100], [5, 100 + CREATURE_TRIP_MAX + 1],
       [6, 8001], [7, 0.25], [8, 0], [8, 0x10000], [3, '1']] as const) {
       const copy: unknown[] = [...good]; copy[i] = value; bad.push(copy)
+    }
+    // A goat's step aside says where from: no further than a goat walks, and after a trip that came before it.
+    const goat = encodeCreatureEvent({ plan: 2, group: 0, member: 1, kind: CREATURE_ASIDE, start: 100, end: 130, x: 4, z: 8, who: 2, from: [4, 0], after: 90 })
+    expect(decodeCreatureEvent(goat)).not.toBeNull()
+    bad.push(goat.slice(0, 9), goat.slice(0, 11), [...goat, 1], [...good, 4, 0, 0])
+    for (const [i, value] of [[6, 4 + 4 * GOAT_ASIDE_WALK], [7, 1 + 4 * GOAT_ASIDE_WALK], [9, 0.5], [9, null], [9, 1e9], [10, Number.NaN], [11, 100], [11, -1], [11, '90'], [5, 100 + GOAT_TRIP_MAX + 1]] as const) {
+      const copy: unknown[] = [...goat]; copy[i] = value; bad.push(copy)
     }
     for (const raw of bad) expect(decodeCreatureEvent(raw), JSON.stringify(raw)).toBeNull()
   })
@@ -62,6 +70,11 @@ const send = (peer: Peer, msg: object) => room.receive(peer, JSON.stringify(msg)
 const now = () => clock / 1000
 const trip = (who: number, over: Partial<CreatureEvent> = {}): CreatureEvent =>
   ({ plan: 1, group: 0, member: 1, kind: CREATURE_VISIT, start: now() + 0.5, end: now() + 12, x: -40, z: 22, who, ...over })
+/** A goat's step aside, setting off from two metres short of where it goes. */
+const goatSteps = (who: number, over: Partial<CreatureEvent> = {}): CreatureEvent => {
+  const e = trip(who, { plan: CREATURE_PLANS.alpineGoats, kind: CREATURE_ASIDE, after: 0, ...over })
+  return { from: [e.x, e.z - 8], ...e }
+}
 const offer = (peer: Peer, e: CreatureEvent) => send(peer, { type: 'creature', e: encodeCreatureEvent(e) })
 // Where each player stands and how fast it moves. The default trip's target, (-10, 5.5), is
 // 4.5 m from HERE: a patient visitor's distance.
@@ -156,7 +169,7 @@ describe('creature records in the room', () => {
     const goats = CREATURE_PLAN_SHAPES[CREATURE_PLANS.alpineGoats]
     expect(CREATURE_LIVE_PER_PERSON).toBe(Math.max(...Object.values(CREATURE_PLAN_SHAPES).flat()))
     for (let n = 0; n <= CREATURE_LIVE_PER_PERSON; n++) {
-      propose(a.peer, trip(a.id, { plan: CREATURE_PLANS.alpineGoats, kind: CREATURE_ASIDE, group: Math.floor(n / goats[0]), member: n % goats[0] }))
+      propose(a.peer, goatSteps(a.id, { group: Math.floor(n / goats[0]), member: n % goats[0] }))
     }
     expect(heard(b.peer).map(e => e!.member)).toEqual([...Array(CREATURE_LIVE_PER_PERSON).keys()])
     clock += 13_000
@@ -310,10 +323,64 @@ describe('creature records in the room', () => {
     // A goat notices a vehicle from further off, and the room allows it exactly that much more.
     const goat = { plan: CREATURE_PLANS.alpineGoats, kind: CREATURE_ASIDE }, ledge = creatureTripReach(goat, speed)
     expect(ledge).toBeGreaterThan(Math.min(GOAT_ASIDE_FAR, goatAside.def.default + goatAhead.def.default * speed))
-    propose(a.peer, trip(a.id, { ...north(ledge + 0.5), ...goat, member: 2 }))
-    propose(a.peer, trip(a.id, { ...north(ledge - 0.5), ...goat, member: 3 }))
+    propose(a.peer, goatSteps(a.id, { ...north(ledge + 0.5), member: 2 }))
+    propose(a.peer, goatSteps(a.id, { ...north(ledge - 0.5), member: 3 }))
     expect(heard(a.peer).at(-1)).toMatchObject({ plan: goat.plan, member: 3 })
     expect(heard(a.peer)).toHaveLength(3)
+  })
+
+  // A deer walks its paces and comes back. A goat walks both ways, to a ledge its band has moved on to.
+  it('holds a deer no longer than a deer needs, and a goat no longer than a goat does', () => {
+    const a = join('A')
+    propose(a.peer, trip(a.id, { kind: CREATURE_ASIDE, end: now() + 0.5 + CREATURE_TRIP_LIMITS[CREATURE_ASIDE].most + 1 }))
+    propose(a.peer, goatSteps(a.id, { member: 2, end: now() + 0.5 + GOAT_TRIP_MAX + 1 }))
+    expect(heard(a.peer)).toHaveLength(0)
+    const e = goatSteps(a.id, { member: 2, end: now() + 0.5 + GOAT_TRIP_MAX })
+    propose(a.peer, e)
+    expect(heard(a.peer)).toEqual([e])
+  })
+
+  // Two drivers meet the same goat. Each client knows where it is only from the trip it was on.
+  it('lets a goat break off the trip it is on for another vehicle, but only the trip it is really on', () => {
+    const a = join('A'), b = join('B'), c = join('C')
+    const first = goatSteps(a.id, { end: now() + 30 })
+    propose(a.peer, first)
+    clock += 5000
+    // C has not heard of the first; and a deer's trip is never broken off.
+    propose(c.peer, goatSteps(c.id, { end: now() + 20 }))
+    propose(c.peer, goatSteps(c.id, { end: now() + 20, after: first.start - 0.5 }))
+    const second = goatSteps(b.id, { end: now() + 30, after: first.start })
+    propose(b.peer, second)
+    // C answered the first at the same moment: B was heard first.
+    propose(c.peer, goatSteps(c.id, { end: now() + 20, after: first.start }))
+    expect(heard(c.peer)).toEqual([first, second])
+    // Whoever joins now needs both, to know where the goat walked from.
+    expect(join('D').peer.all('welcome')[0]!.creatures!.map(decodeCreatureEvent)).toEqual([first, second])
+    clock = second.end * 1000 + 1
+    expect(join('E').peer.all('welcome')[0]!.creatures).toEqual([])
+  })
+
+  it('lets nobody keep one goat for ever by breaking off trip after trip', () => {
+    const a = join('A'), b = join('B')
+    let last = goatSteps(a.id, { end: now() + 20 }), taken = 0
+    const from = last.start
+    propose(a.peer, last)
+    for (let i = 0; i < 15; i++) {
+      clock += 4000
+      const next = goatSteps(a.id, { end: now() + 60, after: last.start })
+      propose(a.peer, next)
+      if (heard(b.peer).at(-1)!.start === next.start) { last = next; taken++ }
+    }
+    expect(taken).toBe(CREATURE_CHAIN_MOST - 1)
+    expect(last.end - from).toBeLessThanOrEqual(CREATURE_CHAIN_SECONDS)
+    clock = (last.end + 0.1) * 1000
+    // Then it is anybody's; the same person waits, though not as long as for a deer.
+    propose(a.peer, goatSteps(a.id))
+    expect(heard(b.peer).at(-1)).toEqual(last)
+    const other = goatSteps(b.id, { end: now() + 5 })
+    propose(b.peer, other)
+    expect(heard(b.peer).at(-1)).toEqual(other)
+    expect(creatureCooldown(other)).toBeLessThan(CREATURE_TRIP_LIMITS[CREATURE_ASIDE].cooldown)
   })
 
   it('gives colluders across the map nothing, and an honest player by the fawn its visit within one trip', () => {

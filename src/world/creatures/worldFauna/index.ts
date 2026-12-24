@@ -8,10 +8,11 @@ import { freezeMatrix } from '../../staticMatrix'
 import { dayNow } from '../../sky/dayCycle'
 import { planCreatures, type CreatureMember, type CreaturePlan } from '../plan'
 import { creaturePose, creatureStanding, newCreaturePose, type CreaturePose } from '../pose'
-import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, sidesteps, visitPlay, visitPose, type CreatureVisit } from '../visit'
+import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitPlay, visitPose, type CreatureVisit } from '../visit'
+import { heedVehicle } from '../makeWay'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { creatureRoom, followCreatureTrip, planMakeWay, proposeCreatureTrip, type CreatureTripState } from '../events'
-import { ASIDE_NEAR, ASIDE_SPEED, CREATURE_ASIDE, CREATURE_PLANS, CREATURE_VISIT, GOATS_PER_BAND, GOAT_ASIDE_FAR } from '../../../../shared/creatureEvents'
+import { ASIDE_NEAR, ASIDE_SPEED, CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_VISIT, GOATS_PER_BAND, GOAT_ASIDE_FAR } from '../../../../shared/creatureEvents'
 import { applyCreaturePose, trunkHeight, type CreatureRig } from '../rig'
 import {
   SHIELD_DEFAULT_VEHICLE_RADIUS, absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState, createShieldBounce, stepCreatureShield,
@@ -111,8 +112,11 @@ interface Shielded {
   shieldRz: number
   shieldOffsetX: number
   shieldOffsetY: number
-  /** Its field takes shots but never moves a vehicle that touches it. */
-  yields?: boolean
+  /**
+   * For one whose field takes shots but never moves a vehicle: the vehicles touching it now, each of
+   * which lit the field once, when it arrived.
+   */
+  touching?: Set<number>
 }
 /** Which plan an animal follows, and how its kind takes to people and vehicles. */
 interface Herd {
@@ -151,6 +155,8 @@ interface Deer extends Watcher, Shielded, CreatureTripState {
   settled?: number
   /** The time before which it will not consider stepping aside again. */
   aside?: number
+  /** How far down its head is, eased, for one that may be asked to move in the middle of a mouthful. */
+  feed?: number
 }
 // In family order: the doe leads, her fawn follows, the buck brings up the rear.
 const DEER = [['Mule deer doe','doe',0x5eb82], ['Spotted fawn','fawn',0x31de4], ['Mule deer buck','buck',0xd5089]] as const
@@ -632,7 +638,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       flock.push(grazer(goatTop,member,name,'Goat shade',(i*9.7+(seed>>>0)%36)%36,
         root => mountainGoat({...ctx,batch:goatBatch,random:randomStream(seed ^ salt)},root,kind,spec.species.legs,trunkHeight(member),land),
         // Fitted to the sculpt below, like the deer's.
-        { shieldRadius: .8*spec.scale, shieldRx: .9*spec.scale, shieldRy: .7*spec.scale, shieldRz: .5*spec.scale, shieldOffsetY: .6*spec.scale, yields: true }))
+        { shieldRadius: .8*spec.scale, shieldRx: .9*spec.scale, shieldRy: .7*spec.scale, shieldRz: .5*spec.scale, shieldOffsetY: .6*spec.scale, touching: new Set() }))
     }
     goatBatch.build(goatTop,palette.fur,palette.polished,!mobile,batch.bones)
   }
@@ -730,8 +736,18 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   ) => {
     if (!(faunaShield.value > 0)) { hideShield(target); return }
     placeShieldActor(target, x, y, z, yaw, naturalEscape)
-    if (stepCreatureShield(target.shieldState, shieldActor, vehicles, seconds, faunaShieldBounce.value, bounceOut, fallbackSpeed, shieldVehicleCooldowns, wrapSize)) {
-      if (!target.yields) deflectVehicle(bounceOut.vehicleId, bounceOut.vx, bounceOut.vy, bounceOut.vz, bounceOut.wx, bounceOut.wy, bounceOut.wz)
+    if (target.touching) {
+      // Nothing parts a vehicle from an animal that does not push, so it is one flash as they meet and
+      // then quiet for as long as they are together.
+      for (const vehicle of vehicles) {
+        const reach = shieldActor.radius+(vehicle.radius ?? SHIELD_DEFAULT_VEHICLE_RADIUS)
+        const met = Math.abs(vehicle.y-shieldActor.y) < shieldActor.radius+2.2 && distW(vehicle.x,vehicle.z,shieldActor.x,shieldActor.z) < reach+(target.touching.has(vehicle.id) ? .5 : 0)
+        if (!met) target.touching.delete(vehicle.id)
+        else if (!target.touching.has(vehicle.id)
+          && stepCreatureShield(target.shieldState, shieldActor, [vehicle], seconds, faunaShieldBounce.value, bounceOut, fallbackSpeed, undefined, wrapSize)) target.touching.add(vehicle.id)
+      }
+    } else if (stepCreatureShield(target.shieldState, shieldActor, vehicles, seconds, faunaShieldBounce.value, bounceOut, fallbackSpeed, shieldVehicleCooldowns, wrapSize)) {
+      deflectVehicle(bounceOut.vehicleId, bounceOut.vx, bounceOut.vy, bounceOut.vz, bounceOut.wx, bounceOut.wy, bounceOut.wz)
     }
     const newPulse = target.shieldState.pulseSeq > (target.lastShieldPulseSeq ?? 0)
     if (newPulse || target.shieldVisual) {
@@ -789,6 +805,8 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   const release = (goat: Deer) => {
     goat.trip = goat.pending = undefined
     goat.visitor = goat.settled = goat.aside = goat.tripEnd = goat.quietSince = goat.visit = undefined
+    goat.feed = undefined
+    goat.touching?.clear()
     goat.shieldState = createCreatureShieldState()
     goat.lastShieldPulseSeq = undefined
     hideShield(goat)
@@ -811,10 +829,11 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     }
     let nearest = -1, best = Infinity
     for (let g = 0; g < bands.homes.length; g++) {
-      const home = bands.homes[g], d = dist2W(eye.x,eye.z,home.x,home.z), most = Math.min(bands.sight[g],goatHerd.range*reach)+home.radius
+      const home = bands.homes[g], d = dist2W(eye.x,eye.z,home.x,home.z), most = Math.max(GOAT_ASIDE_FAR,Math.min(bands.sight[g],goatHerd.range*reach))+home.radius
       if (d < best && d < most*most) { best = d; nearest = g }
     }
-    if (nearest < 0 || !(goatsDrawn.value > 0)) { hideGoats(); return false }
+    // Within that they make way whether this screen draws them or not: another player's may.
+    if (nearest < 0) { hideGoats(); return false }
     if (nearest !== goatHerd.group) {
       goatHerd.group = nearest
       for (const [i,goat] of flock.entries()) { release(goat); goat.member = goatHerd.plan.groups[nearest].members[i] }
@@ -930,16 +949,10 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       shotDt = dt; shotNow = simTime
       forEachActiveShot(scanActiveShot)
     }
+    let planning = false
     const stepHerd = (of: Herd) => { for (const [index,deer] of of.animals.entries()) {
       const { member, root, pose, phase } = deer
       const { plan, key, group } = of
-      // A goat this screen leaves out is out altogether: no trips, no shield, nothing to draw.
-      if (of === goatHerd && index >= goatsDrawn.value) {
-        root.visible = false
-        for (const patch of deer.hooves) patch.visible = false
-        hideShield(deer)
-        continue
-      }
       creaturePose(plan,group,index,shown,land,pose)
       if (!frozen) followCreatureTrip(plan,key,group,index,shown,deer)
       // The fawn is the curious one: it walks over to a person who has waited quietly nearby,
@@ -948,7 +961,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       if (deer.trip) {
         visiting = visitPose(plan.groups[group],deer.trip,shown,land,pose)
         if (!frozen && shown >= deer.trip.end) { deer.tripEnd = deer.trip.end; deer.trip = undefined }
-      } else if (!frozen && index === of.curious && !pose.moving && pose.since > 2 && shown > (deer.settled ?? 0)) {
+      } else if (!frozen && !deer.pending && index === of.curious && !pose.moving && pose.since > 2 && shown > (deer.settled ?? 0)) {
         const spare = creatureStanding(plan,group,index,shown,standing)-3
         let guest: WorldPerson | undefined, best = VISIT_FAR
         if (spare > 9) for (const person of people) {
@@ -972,33 +985,40 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
           deer.settled = planned ? shown+spare : shown+4
         }
       }
-      // Any deer makes room for a vehicle passing close and fast, at a walk, and takes no
-      // further notice of it. A goat in the way of one walks off its line, however slow it is.
-      if (!frozen && !deer.trip && !deer.pending && !pose.moving && shown > (deer.aside ?? 0)) for (const person of vehicles) {
-        if (!Number.isFinite(person.x + person.z)) continue
-        // What the vehicle's body says it is doing, where there is one to ask.
-        const going = calm.get(person.id), vx = person.vx ?? going?.vx ?? 0, vz = person.vz ?? going?.vz ?? 0
-        const near = of.heeds(of.sidesteps ? Math.hypot(vx,vz) : going?.speed ?? 0)
-        if (!(near > 0) || distW(pose.x,pose.z,person.x,person.z) > near) continue
-        if (agreeing && !agreeing.speaksFor(person.id)) continue
-        if (of.sidesteps) {
+      // A goat on a vehicle's line walks off it and stays off until the vehicle is gone, whatever it was
+      // doing (makeWay.ts). It thinks about it a few times a second, not every frame.
+      if (of.sidesteps && !frozen && !planning && !deer.pending && !(deer.trip && shown < deer.trip.start) && shown > (deer.aside ?? 0)) {
+        deer.aside = shown+.2
+        for (const person of vehicles) {
+          if (!Number.isFinite(person.x + person.y + person.z) || (agreeing && !agreeing.speaksFor(person.id))) continue
           // One on the road below, or in the air, is not coming this way.
-          const dx = dxW(person.x,pose.x), dz = dxW(person.z,pose.z)
-          if (Math.abs(person.y-pose.y) > 2.5+.6*Math.sqrt(dx*dx+dz*dz)) continue
-          const { species, scale } = member.spec
-          passing.x = pose.x-dx; passing.z = pose.z-dz; passing.vx = vx; passing.vz = vz
-          passing.clear = species.radius*scale+(person.radius ?? SHIELD_DEFAULT_VEHICLE_RADIUS)+.5
+          const dx = dxW(person.x,pose.x), dz = dxW(person.z,pose.z), away = Math.hypot(dx,dz)
+          if (away > GOAT_ASIDE_FAR || Math.abs(person.y-pose.y) > 2.5+.6*away) continue
+          // What the vehicle's body says it is doing, where there is one to ask.
+          const going = calm.get(person.id), { species, scale } = member.spec
+          passing.x = pose.x-dx; passing.z = pose.z-dz
+          passing.vx = person.vx ?? going?.vx ?? 0; passing.vz = person.vz ?? going?.vz ?? 0
+          passing.clear = species.radius*scale+(person.hull || (person.radius ?? SHIELD_DEFAULT_VEHICLE_RADIUS))+.5
           passing.herd = of; passing.index = index
-          if (!sidesteps(pose,passing).length) continue
-          const trip = agreeing ? proposeCreatureTrip(plan,key,group,index,CREATURE_ASIDE,shown,passing.x,passing.z,person.id,passing)
-            : planMakeWay(plan,group,index,Math.ceil(shown*2)/2,passing)
-          if (agreeing) deer.pending = trip
-          else deer.trip = trip
-          // Planning searches the ground, so one with nowhere to go does not ask again every frame.
-          deer.aside = trip ? trip.end : shown+1.5
-          deer.visitor = undefined
+          const band = plan.groups[group]
+          const heed = heedVehicle(band,index,deer.trip,shown,passing,of.heeds(Math.hypot(passing.vx,passing.vz)))
+          if (!heed) continue
+          const start = Math.ceil(shown*2)/2+(agreeing ? CREATURE_EVENT_LEAD : 0)
+          planning = true
+          const trip = planMakeWay(plan,key,group,index,start,heed,passing,person.id,deer.trip,agreeing && (e => agreeing.send(e)))
+          // Played here even if the room refuses it, so the goat still makes room for this vehicle.
+          deer.pending = trip
+          // Planning searches the ground: one goat a frame, and one with nowhere to go does not ask again at once.
+          if (!trip) deer.aside = shown+1
           break
         }
+      }
+      // Any deer makes room for a vehicle passing close and fast, at a walk, and takes no
+      // further notice of it.
+      if (!of.sidesteps && !frozen && !deer.trip && !pose.moving && shown > (deer.aside ?? 0)) for (const person of vehicles) {
+        if (!Number.isFinite(person.x + person.z)) continue
+        if (!(distW(pose.x,pose.z,person.x,person.z) <= of.heeds(calm.get(person.id)?.speed ?? 0))) continue
+        if (agreeing && !agreeing.speaksFor(person.id)) continue
         deer.aside = shown+6
         const spare = creatureStanding(plan,group,index,shown,standing)-3
         if (spare > 5) {
@@ -1011,7 +1031,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         break
       }
       const distance = dist2W(eye.x, eye.z, pose.x, pose.z) + (eye.y - pose.y) ** 2
-      root.visible = distance < Math.min(of.most,of.range*reach)**2
+      root.visible = distance < Math.min(of.most,of.range*reach)**2 && !(of === goatHerd && index >= goatsDrawn.value)
       // Far enough off, the plain version of the animal is indistinguishable and far cheaper.
       root.userData.level = distance > (of.mid*reach)**2 ? 2 : distance > (of.near*reach)**2 ? 1 : 0
       if (!root.visible) {
@@ -1070,8 +1090,10 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       const toward = THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64)
       const scan = .55*Math.sin(shown*.37+phase)
       const cruise = member.spec.species.walk.speed*member.spec.scale
+      let feed = Math.max(pose.graze,pose.drink)
+      if (of.sidesteps) feed = deer.feed = deer.feed === undefined ? feed : deer.feed+(feed-deer.feed)*Math.min(1,dt*2.5)
       deer.animate(shown%3600+phase,{
-        feed: Math.max(pose.graze,pose.drink), alert: Math.max(.75*pose.look,curiosity),
+        feed, alert: Math.max(.75*pose.look,curiosity),
         turn: curiosity > .02 ? toward : scan, rest: pose.rest,
         pace: Math.min(1,pose.speed/cruise), stride: pose.stride, play,
       })

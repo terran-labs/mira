@@ -130,6 +130,9 @@ function footfall(member: CreatureMember, leg: CreatureLeg, foot: number, k: num
 export type CreatureGround = (x: number, z: number) => number
 export interface CreatureSeat { x: number; z: number; hx: number; hz: number }
 
+/** The seat `s` metres along a path. */
+export function seatOnPath(path: CreaturePath, s: number, out: CreatureSeat): void { pathAt(path, s, out) }
+
 /** The seat at the start or the end of a path. */
 export function pathSeat(path: CreaturePath, end: boolean, out: CreatureSeat): CreatureSeat {
   pathAt(path, end ? path.length : 0, out)
@@ -386,26 +389,53 @@ export function creatureStanding(plan: CreaturePlan, group: number, index: numbe
   return until
 }
 
-/**
- * The stop after the one a member is standing at when room time is `t`: fills `out` with the seat it
- * will have there and returns the leg that takes it there, and how many seconds after `t` it arrives
- * and next leaves. Undefined when it is not standing, or has nowhere to go on to.
- */
-export function creatureOnward(herd: CreatureGroup, index: number, t: number, out: CreatureSeat): { leg: CreatureLeg; arrive: number; leave: number } | undefined {
-  const { legs } = herd.members[index]
-  if (legs.length < 2 || !Number.isFinite(t)) return
+const legSpan = (leg: CreatureLeg) => leg.pre + leg.move + leg.post
+
+/** What an animal is in the middle of: a leg, `into` seconds after it began, and the seat it set off from. */
+export interface CreatureStep { leg: CreatureLeg; into: number; from: CreatureSeat }
+
+/** The step of its round a member is taking at room time `t`, or nothing while it stands, with its seat in `out`. */
+export function roundStep(herd: CreatureGroup, index: number, t: number, out: CreatureSeat): CreatureStep | undefined {
+  const member = herd.members[index], { legs } = member
+  if (!legs.length) { out.x = member.x; out.z = member.z; out.hx = member.hx; out.hz = member.hz; return }
   const clock = mod(t + herd.phase, herd.cycle)
-  let next = 0, until = Infinity
+  let arrived = 0, since = Infinity
   for (let i = 0; i < legs.length; i++) {
-    const leg = legs[i]
-    if (mod(clock - leg.start, herd.cycle) < leg.pre + leg.move + leg.post) return
-    const ahead = mod(leg.start - clock, herd.cycle)
-    if (ahead < until) { until = ahead; next = i }
+    const leg = legs[i], into = mod(clock - leg.start, herd.cycle), before = legs[(i + legs.length - 1) % legs.length]
+    if (into < legSpan(leg)) return { leg, into, from: pathSeat(leg.turn ? leg.path : before.path, !leg.turn, { x: 0, z: 0, hx: 1, hz: 0 }) }
+    const turn = leg.turn, turning = turn ? mod(clock - turn.start, herd.cycle) : Infinity
+    if (turn && turning < legSpan(turn)) return { leg: turn, into: turning, from: pathSeat(before.path, true, { x: 0, z: 0, hx: 1, hz: 0 }) }
+    if (into - legSpan(leg) < since) { since = into - legSpan(leg); arrived = i }
   }
-  const leg = legs[next], after = legs[(next + 1) % legs.length], whole = leg.pre + leg.move + leg.post
-  const arrive = until + whole
-  pathSeat(leg.path, true, out)
-  return { leg, arrive, leave: arrive + mod((after.turn ?? after).start - leg.start - whole, herd.cycle) }
+  // Turned and about to leave, it already faces the way it goes.
+  const next = legs[(arrived + 1) % legs.length]
+  const turned = next.turn && mod(next.start - clock, herd.cycle) < mod(next.turn.start - clock, herd.cycle)
+  pathSeat(turned ? next.path : legs[arrived].path, !turned, out)
+}
+
+/** A seat of the round and when, in seconds after the time asked about, the member is standing on it. */
+export interface CreatureRest { seat: CreatureSeat; arrive: number; leave: number }
+
+/** The next `count` seats a member stands on from room time `t`, the one it is on or walking to first. */
+export function roundRests(herd: CreatureGroup, index: number, t: number, count: number): CreatureRest[] {
+  const { legs } = herd.members[index], rests: CreatureRest[] = []
+  if (!legs.length || !Number.isFinite(t)) return rests
+  const clock = mod(t + herd.phase, herd.cycle)
+  // The leg it last set off on: the one whose start is the shortest while ago.
+  let last = 0, ago = Infinity
+  for (let i = 0; i < legs.length; i++) {
+    const since = mod(clock - (legs[i].turn ?? legs[i]).start, herd.cycle)
+    if (since < ago) { ago = since; last = i }
+  }
+  let begun = -ago
+  for (let k = 0; k < Math.min(count, legs.length); k++) {
+    const leg = legs[(last + k) % legs.length], next = legs[(last + k + 1) % legs.length]
+    const first = (leg.turn ?? leg).start, over = begun + mod((next.turn ?? next).start - first, herd.cycle)
+    const arrive = begun + mod(leg.start - first, herd.cycle) + legSpan(leg)
+    rests.push({ seat: pathSeat(leg.path, true, { x: 0, z: 0, hx: 1, hz: 0 }), arrive: Math.max(0, arrive), leave: over })
+    begun = over
+  }
+  return rests
 }
 
 /** The furthest a leg is asked to straighten, as a share of its bones. */

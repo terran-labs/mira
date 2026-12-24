@@ -11,13 +11,17 @@
  * nothing anywhere. A refused step aside, or one the room has not answered by its start, still
  * plays on the sender's own screen (`followCreatureTrip`), as it would with no room at all: the
  * animal never stands in the path of the vehicle that is passing it.
+ *
+ * A goat's trip may break off the one it is on (`makeWay.ts`). Its record then names the one it
+ * follows, and the room keeps the whole chain, since where a goat is now depends on all of it.
  */
 import {
   CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_VISIT, creatureKey, creatureTripFits, toQuarters, type CreatureEvent,
 } from '../../../shared/creatureEvents'
 import type { CreaturePlan } from './plan'
 import { creatureStanding, type CreatureSeat } from './pose'
-import { ASIDE_TRIP, STOP_MARGIN, VISIT_SHARES, VISIT_TRIP, asideTarget, planTrip, sidesteps, visitTarget, type CreatureVisit, type Passing } from './visit'
+import { creatureOrigin, planAside, sidesteps, type Heed, type Passing, asideUntil } from './makeWay'
+import { ASIDE_TRIP, VISIT_SHARES, VISIT_TRIP, asideTarget, planTrip, visitTarget, type CreatureVisit } from './visit'
 
 /** What networking tells the animals about the room. Set from src/main.ts. */
 export interface CreatureRoom {
@@ -29,16 +33,20 @@ export interface CreatureRoom {
 }
 
 let room: CreatureRoom | undefined
-/** Records by animal, newest kept; `taken` once a fauna has tried to build it. */
-const live = new Map<number, { e: CreatureEvent; taken: boolean }>()
+/** Records by animal, each following the one before it; `taken` once a fauna has tried to build it. */
+const live = new Map<number, { e: CreatureEvent; taken: boolean }[]>()
 
 export function setCreatureRoom(next: CreatureRoom | undefined): void { room = next }
 
 /** The room, when one is listening for creature records; otherwise trips stay local. */
 export function creatureRoom(): CreatureRoom | undefined { return room?.active() ? room : undefined }
 
-/** A record the room relayed: the room checked it already, so it replaces any older one. */
-export function receiveCreatureEvent(e: CreatureEvent): void { live.set(creatureKey(e), { e, taken: false }) }
+/** A record the room relayed: the room checked it already, so it replaces any older one it does not follow. */
+export function receiveCreatureEvent(e: CreatureEvent): void {
+  const key = creatureKey(e), chain = live.get(key), next = { e, taken: false }
+  if (e.after && chain?.[chain.length - 1].e.start === e.after) chain.push(next)
+  else live.set(key, [next])
+}
 
 /** A fresh welcome or a new world: the room's list is the whole truth. */
 export function resetCreatureEvents(list: readonly CreatureEvent[] = []): void {
@@ -52,15 +60,20 @@ export function resetCreatureEvents(list: readonly CreatureEvent[] = []): void {
  */
 export function takeCreatureEvent(plan: number, group: number, member: number, now: number): CreatureEvent | undefined {
   if (!Number.isFinite(now)) return
-  const key = creatureKey({ plan, group, member })
-  const entry = live.get(key)
-  if (!entry) return
-  if (entry.e.end <= now) { live.delete(key); return }
-  if (entry.taken) return
-  entry.taken = true
-  return entry.e
+  const entry = nextCreatureEvent(plan, group, member, now)
+  if (entry) entry.taken = true
+  return entry?.e
 }
 
+function nextCreatureEvent(plan: number, group: number, member: number, now: number) {
+  const key = creatureKey({ plan, group, member }), chain = live.get(key)
+  if (!chain) return
+  if (chain[chain.length - 1].e.end <= now) { live.delete(key); return }
+  return chain.find(entry => !entry.taken)
+}
+
+/** Seconds of its stop an animal keeps clear of a trip, so it is home before the group moves on. */
+const STOP_MARGIN = 3
 /** A rebuilt trip may end this far from the sender's end and still be the same trip, seconds. */
 const END_TOLERANCE = .25
 const seat: CreatureSeat = { x: 0, z: 0, hx: 1, hz: 0 }
@@ -69,11 +82,22 @@ const seat: CreatureSeat = { x: 0, z: 0, hx: 1, hz: 0 }
  * Build the trip a record describes, from the shared plan alone: where the animal stands at the
  * record's start, and the time it has there. Every client given the same record and world builds
  * the same trip. Nothing when this client cannot build it, or builds one that ends elsewhere in
- * time than the sender's (a different world, or ground that differs).
+ * time than the sender's (a different world, or ground that differs). `prior` is the trip a record
+ * that names one breaks off.
  */
-export function creatureTrip(plan: CreaturePlan, e: CreatureEvent): CreatureVisit | undefined {
-  const trip = buildTrip(plan, e)
+export function creatureTrip(plan: CreaturePlan, e: CreatureEvent, prior?: CreatureVisit): CreatureVisit | undefined {
+  if ((e.after ?? 0) !== (prior?.start ?? 0)) return
+  const trip = e.from ? buildAside(plan, e, prior) : buildTrip(plan, e)
   return trip && Math.abs(trip.end - e.end) <= END_TOLERANCE ? trip : undefined
+}
+
+/** A goat's step aside. It must set off from where the goat really is, whatever the record says. */
+function buildAside(plan: CreaturePlan, e: CreatureEvent, prior: CreatureVisit | undefined): CreatureVisit | undefined {
+  const herd = plan.groups[e.group]
+  if (!herd?.members[e.member] || !e.from) return
+  const origin = creatureOrigin(herd, e.member, prior, e.start)
+  if (Math.abs(origin.seat.x - e.from[0] / 4) > .2 || Math.abs(origin.seat.z - e.from[1] / 4) > .2) return
+  return planAside(herd, e.member, origin, e.start, e.x / 4, e.z / 4, { end: e.end })
 }
 
 function buildTrip(plan: CreaturePlan, e: Omit<CreatureEvent, 'end'>): CreatureVisit | undefined {
@@ -82,8 +106,7 @@ function buildTrip(plan: CreaturePlan, e: Omit<CreatureEvent, 'end'>): CreatureV
   const kind = e.kind === CREATURE_VISIT ? VISIT_TRIP : e.kind === CREATURE_ASIDE ? ASIDE_TRIP : undefined
   if (!kind) return
   const spare = creatureStanding(plan, e.group, e.member, e.start, seat) - STOP_MARGIN
-  // One that can rejoin its group further on needs only to be standing when it sets off.
-  if (!(spare > (herd.aside && kind === ASIDE_TRIP ? -STOP_MARGIN : 0))) return
+  if (!(spare > 0)) return
   return planTrip(herd, e.member, seat, e.start, e.x / 4, e.z / 4, kind.rest, kind.least, spare, kind.gaze)
 }
 
@@ -91,39 +114,66 @@ function buildTrip(plan: CreaturePlan, e: Omit<CreatureEvent, 'end'>): CreatureV
  * Propose a trip for one animal: a visit toward a person at (x, z), or a step aside from a vehicle
  * at (x, z). It starts on the next half second after `now` plus the lead, so the room's echo
  * reaches every client before it begins. Returns the trip it planned, which it sends to the room
- * when the trip is one the room accepts; nothing when it cannot plan one. A step aside given the
- * vehicle's `passing` walks off its line instead of straight away from it.
+ * when the trip is one the room accepts; nothing when it cannot plan one.
  */
 export function proposeCreatureTrip(plan: CreaturePlan, planKey: number, group: number, member: number,
-  kind: typeof CREATURE_VISIT | typeof CREATURE_ASIDE, now: number, x: number, z: number, who: number, passing?: Passing): CreatureVisit | undefined {
+  kind: typeof CREATURE_VISIT | typeof CREATURE_ASIDE, now: number, x: number, z: number, who: number): CreatureVisit | undefined {
   if (!Number.isFinite(now + x + z)) return
   const target = room?.active() && room.speaksFor(who) ? room : undefined
   if (!target) return
   const herd = plan.groups[group]
   if (!herd || !herd.members[member]) return
   const start = Math.ceil(now * 2) / 2 + CREATURE_EVENT_LEAD
-  if (creatureStanding(plan, group, member, start, seat) < 0) return
+  if (creatureStanding(plan, group, member, start, seat) - STOP_MARGIN <= 0) return
   // A visit tries shorter approaches where the ground will not allow the whole one, as planVisit
   // does; the record carries the target that planned, so every client builds exactly that trip.
-  const points = passing ? sidesteps(seat, passing)
-    : kind === CREATURE_VISIT ? VISIT_SHARES.map(share => visitTarget(herd, member, seat, x, z, share)) : [asideTarget(herd, member, seat, x, z)]
-  for (const point of points) {
+  for (const share of kind === CREATURE_VISIT ? VISIT_SHARES : [1]) {
+    const point = kind === CREATURE_VISIT ? visitTarget(herd, member, seat, x, z, share) : asideTarget(herd, member, seat, x, z)
     if (!point) return
     const e = { plan: planKey, group, member, kind, start, x: toQuarters(point[0]), z: toQuarters(point[1]), who }
     const trip = buildTrip(plan, e)
     if (!trip) continue
-    if (creatureTripFits({ plan: planKey, kind, start, end: trip.end })) target.send({ ...e, end: trip.end })
+    if (creatureTripFits({ kind, start, end: trip.end })) target.send({ ...e, end: trip.end })
     return trip
   }
 }
 
-/** The walk off a vehicle's line that `proposeCreatureTrip` would plan, for a client with no room to ask. */
-export function planMakeWay(plan: CreaturePlan, group: number, member: number, start: number, passing: Passing): CreatureVisit | undefined {
-  if (creatureStanding(plan, group, member, start, seat) < 0) return
-  for (const [x, z] of sidesteps(seat, passing)) {
-    const trip = buildTrip(plan, { plan: 0, group, member, kind: CREATURE_ASIDE, start, x: toQuarters(x), z: toQuarters(z), who: 0 })
-    if (trip) return trip
+/**
+ * Have a goat make way for a vehicle from room time `start`, breaking off `prior` if it is on a trip:
+ * the walk off its line, or a stand where it is when that is already clear. `send` proposes it to the
+ * room. The record is made first and the trip built from it, exactly as every other client will.
+ */
+export function planMakeWay(plan: CreaturePlan, planKey: number, group: number, member: number, start: number,
+  heed: Heed, passing: Passing, who: number, prior?: CreatureVisit, send?: (e: CreatureEvent) => void): CreatureVisit | undefined {
+  const herd = plan.groups[group]
+  if (!herd?.members[member] || !Number.isFinite(start)) return
+  const origin = creatureOrigin(herd, member, prior, start), { seat } = origin, spots = sidesteps(seat, passing)
+  // The first spot where it can stand until the vehicle is gone, or else the one where it can stand longest.
+  let best: CreatureVisit | undefined, tried = 0
+  for (const [x, z] of spots) {
+    const trip = planAside(herd, member, origin, start, x, z, { until: heed.gone })
+    if (!trip) continue
+    if (!best || asideUntil(trip) > asideUntil(best)) best = trip
+    // Spots a pace apart have the same way back, so a few that fall short speak for the rest.
+    if (asideUntil(best) >= heed.gone - .1 || ++tried === 3) break
   }
+  // It would set off back before the vehicle had passed.
+  const early = (trip?: CreatureVisit) => !trip || asideUntil(trip) < Math.min(heed.passed, start + 8)
+  // Nowhere to go: it stands where it is rather than bound off with the vehicle there.
+  if (early(best)) best = planAside(herd, member, origin, start, toQuarters(seat.x) / 4, toQuarters(seat.z) / 4, { until: heed.gone })
+  if (!best || early(best)) return
+  // Not worth breaking off for: it is standing there already, for as long.
+  if (prior && start >= prior.start && !prior.gaze && start < asideUntil(prior) + 1 && best.far.x === prior.far.x && best.far.z === prior.far.z
+    && asideUntil(best) < asideUntil(prior) + 2) return
+  // What goes over the network is what is played: the trip rebuilt from its own record.
+  const x = toQuarters(best.far.x), z = toQuarters(best.far.z)
+  const e: CreatureEvent = {
+    plan: planKey, group, member, kind: CREATURE_ASIDE, start, end: best.end, x, z, who,
+    from: [toQuarters(seat.x), toQuarters(seat.z)], after: origin.prior?.start ?? 0,
+  }
+  const built = buildAside(plan, e, origin.prior)
+  if (built && send && creatureTripFits(e)) send(e)
+  return built
 }
 
 /** One animal's trips on this client, kept by the fauna that draws it. */
@@ -146,16 +196,32 @@ export interface CreatureTripState {
  */
 export function followCreatureTrip(plan: CreaturePlan, planKey: number, group: number, member: number, now: number,
   state: CreatureTripState): void {
-  if (!Number.isFinite(now) || state.trip) return
-  const agreed = takeCreatureEvent(planKey, group, member, now)
-  if (agreed && agreed.start >= (state.tripEnd ?? -Infinity)) {
+  if (!Number.isFinite(now)) return
+  for (let entry = nextCreatureEvent(planKey, group, member, now); entry; entry = nextCreatureEvent(planKey, group, member, now)) {
+    const agreed = entry.e, { trip } = state
+    // One this client has begun on its own already, before the room answered.
+    if (trip && agreed.from && trip.start === agreed.start) { entry.taken = true; continue }
+    if (agreed.after) {
+      entry.taken = true
+      const next = trip?.start === agreed.after ? creatureTrip(plan, agreed, trip) : undefined
+      if (next) { state.trip = next; state.visitor = state.pending = undefined }
+      continue
+    }
+    if (trip) break
+    entry.taken = true
+    if (agreed.start < (state.tripEnd ?? -Infinity)) continue
     state.trip = creatureTrip(plan, agreed)
     state.visitor = agreed.kind === CREATURE_VISIT ? agreed.who : undefined
-    if (state.trip) { state.pending = undefined; return }
+    if (state.trip) state.pending = undefined
   }
+  // What a trip broke off matters only until it begins.
+  if (state.trip?.prior && now >= state.trip.start) state.trip.prior = undefined
   const pending = state.pending
   if (pending && now >= pending.start) {
     state.pending = undefined
-    if (now < pending.end && pending.start >= (state.tripEnd ?? -Infinity)) { state.trip = pending; state.visitor = undefined }
+    // It follows on from what the animal is doing now, or it is not the trip that was planned.
+    if (now < pending.end && pending.prior === state.trip && (pending.prior || pending.start >= (state.tripEnd ?? -Infinity))) {
+      state.trip = pending; state.visitor = undefined
+    }
   }
 }
