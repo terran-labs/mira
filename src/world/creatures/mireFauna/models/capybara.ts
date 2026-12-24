@@ -57,8 +57,9 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
     const hip = joint(body,id,front ? .236 : -.312,-.091,s*.141)
     const ankle = joint(hip,id+'Foot',front ? -.021 : .039,-.157)
     const leg = new Sculpt(ctx,hip,'Haunch')
-    leg.loft([[0,.107,0,.069],[0,.023,0,front ? .088 : .124,.091],
-      [.006,-.083,0,.074,.068],[ankle.position.x,-.185,0,.036]],
+    leg.loft([[0,.107,front ? -s*.034 : 0,front ? .038 : .069],
+      [0,.023,0,front ? .088 : .124,front ? .078 : .091],
+      [.006,-.083,0,front ? .066 : .074,.068],[ankle.position.x,-.185,0,.036]],
     honey,{...coat,coat:.006,rings:10,steps:3})
     leg.finish()
     const paw = new Sculpt(ctx,ankle,'Webbed foot')
