@@ -43,7 +43,8 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import type { HeightSampler } from './sampler'
 import { KIND_VOLCANIC, isLandlocked, worldSeaKind } from './settings'
 import { type RiverDrop, lavaSurfaceAt, riverGrown, riverHalfAt, riverSpeed } from './lava'
-import { isSpringOutlet } from './caves/cavernShape'
+import { type CavernPlacement, isSpringOutlet } from './caves/cavernShape'
+import { springPoolBed } from './caves/springCaves'
 import { nearCavern } from './caves/cavernLayout'
 import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
 import { hasMountainLakeWater } from './worldTraits'
@@ -52,7 +53,7 @@ import { Clipmap, clipmapLayoutFor, clipmapReach } from '../water/clipmap'
 import { qualityLevel } from '../../core/quality'
 import { liquidWaves, type LiquidBody } from '../water/liquidWaves'
 import { surfMaxAmplitude } from '../../../shared/water/surfBreaks'
-import { VISUAL_DETAIL_MAX, buildBedTexture, buildRiverSurface, buildStillSurface, createWaterSurface, shoal, type WaterBed } from '../water/surface'
+import { VISUAL_DETAIL_MAX, buildBedTexture, buildPoolSheet, buildRiverSurface, buildStillSurface, createWaterSurface, shoal, type WaterBed } from '../water/surface'
 import { LENS_BAND, updateDrawnSea } from '../water/drawnSurface'
 import { setSeaShield } from '../water/seaShield'
 import { WaterfallMist, cascadeSpraySources, fallsFromRivers } from '../water/mist'
@@ -163,6 +164,12 @@ function geyserHash(i: number): number {
   let n = Math.imul(i + 1, 0x45d9f3b)
   n = Math.imul(n ^ (n >>> 16), 0x45d9f3b)
   return ((n ^ (n >>> 16)) >>> 0) / 4294967296
+}
+
+/** The pool of a solved spring cave (#819), to its own outline in the rock. */
+function springPoolSheet(cavern: CavernPlacement): THREE.BufferGeometry | null {
+  const c = cavern.solved!
+  return buildPoolSheet(c.x, c.z, c.nx, c.nz, c.water, (x, z) => springPoolBed(cavern, x, z))
 }
 
 /** GPU-animated magma & ash geyser plume drawn with two reusable instanced sprite batches. */
@@ -1141,6 +1148,12 @@ export class Volcanics implements System {
           } else queueStill(c.poolX, c.surfaceY, c.poolZ, discR, false, v2)
         }
       }
+      for (const c of data.caverns ?? []) {
+        const sheet = c.solved && aboveSea(c.solved.water) ? springPoolSheet(c) : null
+        if (!sheet) continue
+        add(sheet, calmLakes ? calmLake() : still, true)
+        this.hasStillMesh = true
+      }
       for (const { source: p } of lava.rivers) {
         if (!p || !aboveSea(p.surface)) continue
         if (caves.some(c => c.poolRadius > 0 && c.poolX === p.x && c.poolZ === p.z)) continue
@@ -1271,6 +1284,11 @@ export class Volcanics implements System {
       }
     }
     for (const c of data.caverns ?? []) {
+      const sheet = c.solved && aboveHotSea(c.solved.water) ? springPoolSheet(c) : null
+      if (sheet) {
+        add(sheet, still, true)
+        this.hasStillMesh = true
+      }
       const mp = c.magmaPool
       if (mp && aboveHotSea(mp.surface)) {
         // Extend disc 1.6 m past nominal radius so molten edge tucks seamlessly under the rising basalt dish lip (#705 Phase 3).

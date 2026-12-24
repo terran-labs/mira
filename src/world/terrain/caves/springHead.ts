@@ -27,6 +27,8 @@ export interface SpringHead<T extends SpringSite> {
   heights: Float32Array
   /** The shaped ground, on the triangles the collider uses. */
   heightAt: (x: number, z: number) => number
+  /** The stream's way from the new spring to the old one, both left out. */
+  course: { x: number; z: number }[]
 }
 
 /** The world's height grid: metres between samples, and half its side. */
@@ -37,10 +39,12 @@ const hump = (u: number): number => u * u < 1 ? (1 - u * u) * (1 - u * u) : 0
 
 /**
  * Shape the ground round `from`. `keep` is how far the ground at a place must stay as it is, 1 on a
- * road, a pad or another river and 0 in open country.
+ * road, a pad or another river and 0 in open country. Ground is never raised along `below`, the
+ * stream's own way downhill.
  */
 export function shapeHead<T extends SpringSite>(
   from: T, heightAt: (x: number, z: number) => number, grid: HeightGrid, keep: (x: number, z: number) => number = () => 0,
+  below: readonly { x: number; z: number }[] = [],
 ): SpringHead<T> {
   const { inX, inZ, seed, y } = from
   const one = (stream: number): number => hash2(seed, stream, 0x81a) / 4294967296
@@ -96,6 +100,11 @@ export function shapeHead<T extends SpringSite>(
       const bank = Math.max(0, Math.abs(side) - 2.5), floor = y + 0.05 * Math.max(0, along) + 0.022 * bank * bank + 0.5 * Math.max(0, along - deep)
       if (floor < g) g += (floor - g) * free * smoothstep(-14, 0, along)
     }
+    if (g > h && below.length) {
+      let near = 26 * 26
+      for (const p of below) near = Math.min(near, (p.x - x) * (p.x - x) + (p.z - z) * (p.z - z))
+      g = h + (g - h) * smoothstep(9, 26, Math.sqrt(near))
+    }
     return g
   }
   const { cell, half: edge } = grid
@@ -110,6 +119,8 @@ export function shapeHead<T extends SpringSite>(
     if (fx + fz <= 1) return heights[i] + (heights[i + 1] - heights[i]) * fx + (heights[i + wide] - heights[i]) * fz
     return heights[i + wide + 1] + (heights[i + wide] - heights[i + wide + 1]) * (1 - fx) + (heights[i + 1] - heights[i + wide + 1]) * (1 - fz)
   }
-  const m = middle(deep), x = from.x + inX * deep - inZ * m, z = from.z + inZ * deep + inX * m
-  return { site: { ...from, x, z, y: at(x, z) }, ix, iz, wide, heights, heightAt: at }
+  const on = (along: number) => { const m = middle(along); return { x: from.x + inX * along - inZ * m, z: from.z + inZ * along + inX * m } }
+  const { x, z } = on(deep), course: { x: number; z: number }[] = []
+  for (let along = deep - 6; along > 3; along -= 6) course.push(on(along))
+  return { site: { ...from, x, z, y: at(x, z) }, ix, iz, wide, heights, heightAt: at, course }
 }

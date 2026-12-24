@@ -46,6 +46,7 @@ import { SunkenStructures } from './SunkenStructureSystem'
 import { sunkenGateForceAt } from './sunkenStructures'
 import { springCavePoolSurfaceAt } from './springCaveLayout'
 import { cavernMagmaPoolSurfaceAt } from './caves/cavernShape'
+import { springPoolAt } from './caves/springCaves'
 import { Caverns } from './caves/Caverns'
 import { RtinTerrain } from './rtin/RtinTerrain'
 import { levelsDownTo } from './rtin/rtinMesh'
@@ -1762,7 +1763,7 @@ export class ProceduralTerrain implements Terrain {
     const size = this.data.size, half = size * 0.5
     const wx = x >= -half && x < half ? x : wrapCoord(x, size)
     const wz = z >= -half && z < half ? z : wrapCoord(z, size)
-    const ground = this.sampleHeightWrapped(wx, wz)
+    let ground = this.sampleHeightWrapped(wx, wz)
     // Seated rivers (previewParams.ts riverSeating) stand no deeper than a river over the ground.
     let surface = this.hasInland && wx >= this.inlandMinX && wx <= this.inlandMaxX && wz >= this.inlandMinZ && wz <= this.inlandMaxZ
       ? lavaSurfaceAt(this.data.lava, wx, wz, sea, this.waterRivers(sea), seated ? ground : undefined)
@@ -1772,6 +1773,11 @@ export class ProceduralTerrain implements Terrain {
     }
     if (this.hasInland && this.data.caverns?.length) {
       surface = cavernMagmaPoolSurfaceAt(this.data.caverns, wx, wz, surface)
+    }
+    if (surface <= ground && this.hasInland && this.data.caverns?.length) {
+      // Under a hill, a spring cave's pool lies on the cave's own floor (#819). Anyone on the hill above is far over it.
+      const pool = springPoolAt(this.data.caverns, wx, wz)
+      if (pool && pool.surface > sea) { surface = pool.surface; ground = pool.floor }
     }
     this.restSurface = surface
     this.restGround = ground

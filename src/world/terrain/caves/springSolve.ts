@@ -14,6 +14,7 @@
  */
 import { hash2, perlin, smoothstep, subSeed } from '../noise'
 import { noise3, smoothMin } from './field'
+import type { SpringHead } from './springHead'
 
 /** Samples across the solved block, and up it. One metre apart, on whole world metres. */
 export const SOLVE_WIDE = 76
@@ -888,13 +889,16 @@ export function springSites(
   return kept
 }
 
-/** The first of `sites` whose hill gives its cave a mouth of its own, or the least plain of them. */
-export function openSpring<T extends SpringSite>(sites: readonly T[], heightAt: (x: number, z: number) => number): { site: T; cave: SolvedCave; tried: number } | undefined {
-  let best: { site: T; cave: SolvedCave; tried: number } | undefined
-  for (const [k, site] of sites.entries()) {
-    const cave = solveSpring(site, heightAt)
+/**
+ * Shape the hill at each of `sites` and solve its cave, until one has a mouth of its own; failing
+ * that, the least plain of them. `shape` is `shapeHead` with the world's grid and what to keep.
+ */
+export function openSpring<T extends SpringSite>(sites: readonly T[], shape: (site: T) => SpringHead<T>): { head: SpringHead<T>; cave: SolvedCave } | undefined {
+  let best: { head: SpringHead<T>; cave: SolvedCave } | undefined
+  for (const site of sites) {
+    const head = shape(site), cave = solveSpring(head.site, head.heightAt)
     if (!cave) continue
-    if (!best || cave.mouth.character > best.cave.mouth.character) best = { site, cave, tried: k + 1 }
+    if (!best || cave.mouth.character > best.cave.mouth.character) best = { head, cave }
     if (best.cave.mouth.character >= PLAIN) break
   }
   return best

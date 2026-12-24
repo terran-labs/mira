@@ -232,7 +232,14 @@ export function cavernGroundPlan(data: TerrainData, c: CavernPlacement): CavernG
     if (ch.t + padT > t1) t1 = ch.t + padT
     if (ch.height > maxCavityH) maxCavityH = ch.height
   }
-  const minFloorY = c.through && c.exitY !== undefined ? Math.min(c.y, c.exitY) : floorAt(c, c.length)
+  // A solved cave says how far it reaches itself.
+  if (c.solved) {
+    const box = [0, 1, 2, 3].map(k => toLocal(c, c.solved!.x + (k & 1 ? c.solved!.nx - 1 : 0), c.solved!.z + (k & 2 ? c.solved!.nz - 1 : 0), { s: 0, t: 0 }))
+    s0 = Math.min(...box.map(p => p.s)); s1 = Math.max(...box.map(p => p.s))
+    t0 = Math.min(...box.map(p => p.t)); t1 = Math.max(...box.map(p => p.t))
+    maxCavityH = c.solved.top - c.y
+  }
+  const minFloorY = c.solved ? c.solved.y + 2.5 : c.through && c.exitY !== undefined ? Math.min(c.y, c.exitY) : floorAt(c, c.length)
   const maxFloorY = c.through && c.exitY !== undefined ? Math.max(c.y, c.exitY) : c.y
   const y0 = minFloorY - 2.5
   // Extra vertical headroom on through-tunnels ensures steep mountain cliff cells straddling

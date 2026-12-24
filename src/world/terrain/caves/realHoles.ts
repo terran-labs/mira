@@ -29,6 +29,7 @@ import type { TerrainData } from '../generate'
 import { wrapDelta } from '../../../../shared/wrap'
 import { CAVERN_REACH, FLOOR_LIFT, type CavernPlacement, type RockSample, floorAt, isSpringOutlet, planDistance, rockField, toLocal } from './cavernShape'
 import { isSeaCavern } from './seaCaveLayout'
+import { solvedFloorAt, solvedRockAt } from './springSolve'
 import type { InsetCells } from './cavernVolume'
 
 /** Which caverns a test override opens, by index in `data.caverns`, and whether it adds the stacked crossing. */
@@ -49,7 +50,7 @@ export function realHoleTrial(): RealHoleTrial | null {
  * containing interior magma pools.
  */
 export function isRealHoleEligible(c: CavernPlacement): boolean {
-  if (isSpringOutlet(c)) return false
+  if (isSpringOutlet(c)) return c.solved !== undefined
   if (isSeaCavern(c)) return false
   if (c.magmaPool) return false
   return true
@@ -160,7 +161,8 @@ export function surfaceField(data: TerrainData, c: CavernPlacement, x: number, z
   // Ground at or below the tunnel's floor is ground, not an opening: in front of a mouth the hill falls
   // away under the floor's height, the tunnel's profile is air over it, and cutting it would leave
   // nothing under a wheel (measured: Mire 944053 cavern 2, 2 to 6 m before its east mouth).
-  if (dy <= 0 && h + dy <= floorAt(c, fieldLocal.s) + FLOOR_LIFT) return v > 0.01 ? v : 0.01
+  // A solved cave's rock holds its own ground, the bed of its stream included.
+  if (!c.solved && dy <= 0 && h + dy <= floorAt(c, fieldLocal.s) + FLOOR_LIFT) return v > 0.01 ? v : 0.01
   return v
 }
 
@@ -217,6 +219,7 @@ function cellChanged(
 }
 
 function cavernYBounds(c: CavernPlacement): [number, number] {
+  if (c.solved) return [c.solved.y - 1, c.solved.top + 2]
   const yLo = Math.min(c.y, c.exitY ?? c.y) - 10
   const yHi = Math.max(c.y, c.exitY ?? c.y) + Math.max(c.tunnelHeight, c.chamberHeight) + 14
   return [yLo, yHi]
@@ -674,6 +677,21 @@ export function supportBelowAt(data: TerrainData, x: number, y: number, z: numbe
     toLocal(c, wx, wz, supportLocal)
     const pd = planDistance(c, supportLocal.s, supportLocal.t)
     if (pd > c.clearRadius) continue
+    if (c.solved) {
+      if (pd > CAVITY_WALL_REACH) continue
+      // The highest floor at or under `y`; a point just inside the rock is lifted to the floor over it.
+      const under = Math.min(y + tol, h - 0.05)
+      for (let lift = 0; lift <= 3; lift += 0.5) {
+        if (under + lift > h - 0.05 || !(solvedRockAt(c.solved, wx, under + lift, wz) < 0)) continue
+        const floor = solvedFloorAt(c.solved, wx, wz, under + lift)
+        if (floor === undefined) break
+        if (lift === 0) { if (floor > best) { best = floor; kind = 'cave' } }
+        else if (floor < nearestCaveFloor) nearestCaveFloor = floor
+        break
+      }
+      if (surfaceField(data, c, wx, wz) < 0) opened = true
+      continue
+    }
     const floor = floorAt(c, supportLocal.s) + FLOOR_LIFT
     let inCavity = pd <= 0
     if (!inCavity && pd <= CAVITY_WALL_REACH && floor <= h + 0.15) {

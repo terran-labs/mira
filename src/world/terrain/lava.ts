@@ -38,6 +38,7 @@ import { KIND_ALPINE, KIND_VOLCANIC, LOOK_ALPINE } from './settings'
 import { ALPINE_VALLEY_SEED } from './alpineValley'
 import { canyonOffset } from './massifCanyon'
 import { leadHeadwaters } from './headwater'
+import { openSprings } from './caves/springCaves'
 import { TURN_GENTLE, distanceToPolylineCapped, normalize2, sq, steer, visitNearPolyline, withinPolyline } from './raster'
 import { type Road, type RoadFord, rimRoadRadius } from './roads'
 import { FORD_DEPTH, MAX_GRADE, ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
@@ -118,6 +119,8 @@ export interface LavaRiver {
   source?: LavaPool
   /** Metres from its first point over which a river grows from a trickle (headwater.ts, #819). */
   headwater?: number
+  /** How much of itself it already is at its first point: a trickle is 0, a stream leaving a cave's pool more. */
+  headGrown?: number
   pool: LavaPool
   /** Steep runs of the river: places for a waterfall. `start` and `end` are indices into
    * `points` and `height` is how far the bed falls between them, in metres. A run is steep
@@ -139,14 +142,16 @@ const HEAD_HALF = 0.45
 const HEAD_DEPTH = 0.15
 
 /** How much of itself a river is at (x, z): 1, except over a headwater, where it grows from 0. */
-export function riverGrown(r: { headwater?: number; points: readonly { x: number; z: number }[] }, x: number, z: number): number {
+export function riverGrown(r: { headwater?: number; headGrown?: number; points: readonly { x: number; z: number }[] }, x: number, z: number): number {
   if (!r.headwater) return 1
   const d = Math.sqrt(sq(x - r.points[0].x) + sq(z - r.points[0].z)) / r.headwater
-  return d >= 1 ? 1 : d ** 0.8
+  // d to the three quarters, by square roots, which every device rounds alike.
+  const head = r.headGrown ?? 0
+  return d >= 1 ? 1 : head + (1 - head) * Math.sqrt(d) * Math.sqrt(Math.sqrt(d))
 }
 
 /** Half the width of a river's liquid at (x, z). Drawing (volcanics.ts) and floating (below) both read it. */
-export function riverHalfAt(r: Pick<LavaRiver, 'headwater' | 'points' | 'width'>, x: number, z: number): number {
+export function riverHalfAt(r: Pick<LavaRiver, 'headwater' | 'headGrown' | 'points' | 'width'>, x: number, z: number): number {
   const full = r.width * 0.5
   return r.headwater ? HEAD_HALF + (full - HEAD_HALF) * riverGrown(r, x, z) : full
 }
@@ -208,8 +213,11 @@ interface Planned {
   tributary?: boolean
   endSurface?: number
   lakeRadius?: number
-  /** LavaRiver.headwater. */
+  /** LavaRiver.headwater and headGrown. */
   headwater?: number
+  headGrown?: number
+  /** The level its first point runs in at, where a cave's pool feeds it. */
+  headSurface?: number
 }
 
 /** Follow the breached flank, choosing a coastal outlet beyond the foot when
@@ -619,7 +627,7 @@ function carveCalderaOutflow(data: TerrainData, river: LavaRiver, scratch: Carve
  * ocean (<= -1.2 m), merges as an acute-angle tributary into a primary river, or feeds a broad
  * natural terminal lake (radius 26..48 m, zero cramped 9..14 m box canyons).
  */
-function planRiversV2(data: TerrainData, s: HeightSampler, lake: LavaLake): Planned[] {
+export function planRiversV2(data: TerrainData, s: HeightSampler, lake: LavaLake): Planned[] {
   const L = data.layout
   const v = L.volcano
   const next = rng(subSeed(data.seed, 50))
@@ -1057,7 +1065,11 @@ export const lavaPass: TerrainPass = {
     }
 
     const plans = v2 ? planRiversV2(data, s, lake) : planRivers(data, s)
-    if (v2 && data.settings.springRevision === 1) leadHeadwaters(data, plans, ROAD_CLEARANCE, RIVER_STEP, HEADWATER)
+    if (v2 && data.settings.springRevision === 1) {
+      // Each spring in a hill of its own first; a river with no hill to spring from rises in the open.
+      const inHills = openSprings(data, plans, ROAD_CLEARANCE, HEADWATER)
+      leadHeadwaters(data, plans, ROAD_CLEARANCE, RIVER_STEP, HEADWATER, inHills)
+    }
     for (const plan of plans) {
       // Pool at the river mouth, backing up the river if the pool would touch a road.
       let pts = plan.pts
@@ -1101,7 +1113,7 @@ export const lavaPass: TerrainPass = {
       // Bed follows the ground down, never rising, so the lava always flows downhill.
       const points: LavaRiverPoint[] = []
       const ringR = rimRoadRadius(data)
-      let bed = plan.overflow ? lake.surface - RIVER_LAVA_DEPTH + 0.05 : Infinity
+      let bed = plan.overflow ? lake.surface - RIVER_LAVA_DEPTH + 0.05 : plan.headSurface !== undefined ? plan.headSurface - RIVER_LAVA_DEPTH + 0.05 : Infinity
       for (let pi = 0; pi < pts.length; pi++) {
         const p = pts[pi]
         let target: number
@@ -1121,7 +1133,7 @@ export const lavaPass: TerrainPass = {
         } else {
           // Toward a road the channel shallows, so the water arrives level with the road and
           // crosses it as a ford instead of in a trench.
-          const sunk = (CHANNEL_DEPTH - RIVER_LAVA_DEPTH) * (plan.headwater ? 0.12 + 0.88 * riverGrown({ headwater: plan.headwater, points: pts }, p.x, p.z) : 1)
+          const sunk = (CHANNEL_DEPTH - RIVER_LAVA_DEPTH) * (plan.headwater ? 0.12 + 0.88 * riverGrown({ headwater: plan.headwater, headGrown: plan.headGrown, points: pts }, p.x, p.z) : 1)
           target = s.heightAt(p.x, p.z) - (RIVER_LAVA_DEPTH + sunk)
           if (fording) {
             // The nearest point of any fordable road, and the road's height there.
@@ -1172,6 +1184,7 @@ export const lavaPass: TerrainPass = {
         seaMouth: plan.seaMouth,
         tributary: plan.tributary,
         ...(plan.headwater ? { headwater: plan.headwater } : {}),
+        ...(plan.headGrown ? { headGrown: plan.headGrown } : {}),
         bounds: { minX, maxX, minZ, maxZ },
       })
       if (plan.seaMouth && plan.overflow) outflow = rivers[rivers.length - 1]

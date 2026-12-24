@@ -119,10 +119,12 @@ function uphillCourse(data: TerrainData, start: Point2, away: Point2, open: (i: 
  */
 export function leadHeadwaters(
   data: TerrainData, plans: { pts: Point2[]; overflow?: boolean; headwater?: number }[], roadClear: number, step: number, grow: number,
+  /** Rivers that already have their spring. */
+  sprung: ReadonlySet<unknown> = new Set(),
 ): void {
   const lake = data.lava.lake
   for (const plan of plans) {
-    if (plan.overflow || plan.pts.length < 6) continue
+    if (plan.overflow || plan.pts.length < 6 || sprung.has(plan)) continue
     const open = (i: number, x: number, z: number): boolean => {
       if (data.roadDist[i] < roadClear) return false
       if (lake && Math.hypot(x - lake.x, z - lake.z) < lake.radius + 24) return false

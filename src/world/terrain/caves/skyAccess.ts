@@ -25,9 +25,9 @@
  */
 import type { TerrainData } from '../generate'
 import { wrapDelta } from '../../../../shared/wrap'
-import { type CavernPlacement, centreline, chamberCentreS, floorAt, hasChamber, planDistance, tunnelEndS } from './cavernShape'
+import { type CavernPlacement, centreline, chamberCentreS, floorAt, hasChamber, planDistance, toLocal, tunnelEndS } from './cavernShape'
 import { cavernRoofAt } from './cavernVolume'
-import { sampleGrid as sampleSurface } from '../surface'
+import { solvedRockAt } from './springSolve'
 import { ACCESS_CELL, ACCESS_SEALED, MAX_SIDE, ROCK_MARGIN, THRESHOLD_EDGE, THRESHOLD_OUTSIDE, gridDistanceAt, skyAccess, type AccessGrid } from './skyAccessParams'
 export * from './skyAccessParams'
 
@@ -323,6 +323,14 @@ export function cavernEnclosure(data: TerrainData, c: CavernPlacement): Enclosur
       tMin = Math.min(tMin, sk.t! - sk.radius); tMax = Math.max(tMax, sk.t! + sk.radius)
     }
   }
+  if (c.solved) {
+    const { x, z, nx, nz } = c.solved
+    sMin = tMin = Infinity; sMax = tMax = -Infinity
+    for (let k = 0; k < 4; k++) {
+      const p = toLocal(c, k & 1 ? x + nx - 1 : x, k & 2 ? z + nz - 1 : z, { s: 0, t: 0 })
+      sMin = Math.min(sMin, p.s); sMax = Math.max(sMax, p.s); tMin = Math.min(tMin, p.t); tMax = Math.max(tMax, p.t)
+    }
+  }
   tMin -= ROCK_MARGIN; tMax += ROCK_MARGIN
   // Room outside each mouth for the threshold's ramp and its fade at the grid's edge (#817).
   const outside = THRESHOLD_OUTSIDE + THRESHOLD_EDGE
@@ -333,6 +341,13 @@ export function cavernEnclosure(data: TerrainData, c: CavernPlacement): Enclosur
     column(s, t, wx, wz, out) {
       // The hill as it was before the carve: the cavity lies under it.
       const top = cavernRoofAt(data, c, wx, wz)
+      if (c.solved) {
+        // Under cover wherever rock is left between the hollow and the hill's surface.
+        const inPlan = planDistance(c, s, t) < 0.5, sky = top < c.y + 1.5 || (inPlan && solvedRockAt(c.solved, wx, top - 0.3, wz) < 0)
+        out.kind = sky ? ColumnKind.Open : inPlan ? ColumnKind.Passage : ColumnKind.Rock
+        out.roof = top
+        return
+      }
       const sc = s < -c.apron ? -c.apron : s > endS ? endS : s
       // The hill covers a column when it stands a crown's height over the floor there: the same rule
       // that places the portal ("where the hill first covers the tunnel's crown").

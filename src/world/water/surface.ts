@@ -2720,5 +2720,42 @@ export function buildStillSurface(ground: { heightAt(x: number, z: number): numb
   return geometry
 }
 
+/**
+ * Still water with an outline of its own, for a pool in a cave (#819): a level sheet at `y` over
+ * every metre cell of the box from (x0, z0) with a wet corner, so its edge lies just inside the rock.
+ * `bedAt` is the height of the floor at a metre point, or undefined where there is no water.
+ */
+export function buildPoolSheet(x0: number, z0: number, nx: number, nz: number, y: number, bedAt: (x: number, z: number) => number | undefined): THREE.BufferGeometry | null {
+  const beds = new Float32Array(nx * nz).fill(NaN), at = new Int32Array(nx * nz).fill(-1)
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) beds[j * nx + i] = bedAt(x0 + i, z0 + j) ?? NaN
+  const positions: number[] = [], uvs: number[] = [], bed: number[] = [], index: number[] = []
+  const vertex = (k: number): number => {
+    if (at[k] >= 0) return at[k]
+    const x = x0 + k % nx, z = z0 + Math.floor(k / nx)
+    positions.push(x, y, z); uvs.push(x, z); bed.push(Number.isNaN(beds[k]) ? y : beds[k])
+    return at[k] = bed.length - 1
+  }
+  for (let j = 0; j < nz - 1; j++) for (let i = 0; i < nx - 1; i++) {
+    const k = j * nx + i
+    if (Number.isNaN(beds[k]) && Number.isNaN(beds[k + 1]) && Number.isNaN(beds[k + nx]) && Number.isNaN(beds[k + nx + 1])) continue
+    const a = vertex(k), b = vertex(k + 1), c = vertex(k + nx), d = vertex(k + nx + 1)
+    index.push(a, c, b, b, c, d)
+  }
+  if (!index.length) return null
+  const count = bed.length, geometry = new THREE.BufferGeometry()
+  const still = (value: number, size = 1) => new THREE.BufferAttribute(new Float32Array(count * size).fill(value), size)
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+  geometry.setAttribute('groundHeight', new THREE.Float32BufferAttribute(bed, 1))
+  geometry.setAttribute('confluence', still(1, 2))
+  geometry.setAttribute('flowSpeed', still(0))
+  geometry.setAttribute('slope', still(0))
+  geometry.setAttribute('churn', still(0))
+  geometry.setAttribute('edge', still(1e4))
+  geometry.setIndex(index)
+  geometry.computeBoundingSphere()
+  return geometry
+}
+
 /** Most vertices one lake or pool may have. */
 export const MAX_STILL_VERTICES = 40000
