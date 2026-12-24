@@ -12,6 +12,18 @@
  *      tools/alpine-landform-stats.ts: the Buggy's tested 14 degree climb, with both the step
  *      between cells and the cell's own slope within it. It does not enter liquid deeper than
  *      1.2 m.
+ * A dead end is "walled" when it is still such a pocket with the flood allowed to climb 30
+ * degrees: ground no wheeled vehicle climbs. The 14 degree count includes ends shut in by dune
+ * faces and rubble a few metres high; the walled count is the box canyons.
+ *
+ * Each end is also named by what laid it, so the counts can be read by cause:
+ *   approach    the outer end of a road from the foot ring out to a route anchor (roads.ts)
+ *   foot arc    an end of the foot ring where it is opened for the outflow (roads.ts)
+ *   summit spur the end of the short 'rim' road off the summit landing (roads.ts)
+ *   apron       the outer end of a 'ramp' road: the run-in or run-out strip of a jump ramp or
+ *               overlook (architectureLayout.ts), which starts at its base
+ *   other       anything else
+ *
  * The classifier is src/world/terrain/roadEnds.ts, where each figure is a named constant.
  * A report, not a check.
  *
@@ -23,7 +35,7 @@
  */
 import { params } from '../shared/params'
 import { applyPlanet, PLANETS } from '../src/world/planets'
-import { generateTerrain } from '../src/world/terrain/generate'
+import { generateTerrain, SPAWN_LEVEL } from '../src/world/terrain/generate'
 import { roadEnds, type RoadEnd } from '../src/world/terrain/roadEnds'
 import { currentTerrainSettings } from '../src/world/terrain/settings'
 
@@ -35,19 +47,29 @@ const only = arg('--only')?.split(',')
 const kinds = PLANETS.map(p => p.id).filter(id => !only || only.includes(id))
 
 const round = (v: number) => Math.round(v)
+/** What laid this end, read from the road itself. */
+function origin(e: RoadEnd): string {
+  if (e.kind === 'ramp') return e.which === 'end' ? 'apron' : 'apron base'
+  if (e.kind === 'rim') return 'summit spur'
+  if (e.kind === 'plain' && e.length > 1000) return 'foot arc'
+  // An approach is pinned to the old pad level at its outer end.
+  if (e.kind === 'plain' && e.which === 'start' && Math.abs(e.y - SPAWN_LEVEL) < 0.05) return 'approach'
+  return 'other'
+}
 const show = (seed: number, e: RoadEnd) =>
   `seed ${seed} road ${e.road} (${e.kind}${e.surface ? ' ' + e.surface : ''}, ${round(e.length)} m) ${e.which} at x ${round(e.x)} z ${round(e.z)} y ${e.y.toFixed(1)}: ` +
-  `reach ${(e.area / 10000).toFixed(2)} ha, ground 40 to 80 m off stands ${e.wall.toFixed(1)} m over it` +
+  `${origin(e)}, reach ${(e.area / 10000).toFixed(2)} ha (${(e.areaSteep / 10000).toFixed(2)} ha at 30 degrees), ground 40 to 80 m off stands ${e.wall.toFixed(1)} m over it` +
   `${e.drowned ? ', under liquid' : ''}${e.joins ? ', joins' : ''}${e.destination ? ', at ' + e.destination : ''}`
 
-interface KindRow { kind: string; worlds: number; roads: number; openEnds: number; joined: number; atPlace: number; openGround: number; deadEnds: number; worldsWithDeadEnd: number; drowned: number }
+interface KindRow { kind: string; worlds: number; roads: number; openEnds: number; joined: number; atPlace: number; openGround: number; deadEnds: number; walled: number; worldsWithDeadEnd: number; worldsWithWalled: number; drowned: number }
 const table: KindRow[] = []
 const worst: string[] = []
+const origins: Record<string, string | number>[] = []
 
 for (const kind of kinds) {
-  const row: KindRow = { kind, worlds: 0, roads: 0, openEnds: 0, joined: 0, atPlace: 0, openGround: 0, deadEnds: 0, worldsWithDeadEnd: 0, drowned: 0 }
+  const row: KindRow = { kind, worlds: 0, roads: 0, openEnds: 0, joined: 0, atPlace: 0, openGround: 0, deadEnds: 0, walled: 0, worldsWithDeadEnd: 0, worldsWithWalled: 0, drowned: 0 }
   let worstEnd: { seed: number; end: RoadEnd } | null = null
-  const byRoadKind = new Map<string, number>()
+  const byOrigin = new Map<string, { ends: number; place: number; dead: number; walled: number }>()
   for (const seed of seeds) {
     applyPlanet(kind, seed, { nameSeed: 0, fresh: true })
     const settings = currentTerrainSettings()
@@ -65,33 +87,42 @@ for (const kind of kinds) {
     row.openGround += ends.filter(e => !e.joins && !e.destination && !e.pocket).length
     row.deadEnds += dead.length
     row.drowned += ends.filter(e => e.drowned).length
+    row.walled += dead.filter(e => e.walled).length
     if (dead.length) row.worldsWithDeadEnd++
+    if (dead.some(e => e.walled)) row.worldsWithWalled++
+    for (const e of ends) {
+      if (e.joins) continue
+      const o = origin(e)
+      const tally = byOrigin.get(o) ?? { ends: 0, place: 0, dead: 0, walled: 0 }
+      tally.ends++
+      if (e.destination) tally.place++
+      if (e.deadEnd) tally.dead++
+      if (e.walled) tally.walled++
+      byOrigin.set(o, tally)
+    }
     for (const e of dead) {
-      const key = `${e.kind}${e.surface ? ' ' + e.surface : ''} ${e.which}`
-      byRoadKind.set(key, (byRoadKind.get(key) ?? 0) + 1)
       if (!worstEnd || e.area < worstEnd.end.area || (e.area === worstEnd.end.area && e.wall > worstEnd.end.wall)) worstEnd = { seed, end: e }
     }
     if (flag('--json')) {
       console.log(JSON.stringify({ kind, seed, size: data.size, roads: data.roads.length, ends }))
     } else if (flag('--ends')) {
       for (const e of ends) {
-        if (!e.joins) console.log(`${kind} ${e.deadEnd ? 'DEAD END' : e.destination ? 'place   ' : 'open    '} ${show(seed, e)}`)
+        if (!e.joins) console.log(`${kind} ${e.walled ? 'WALLED  ' : e.deadEnd ? 'DEAD END' : e.destination ? 'place   ' : 'open    '} ${show(seed, e)}`)
       }
     } else {
-      for (const e of dead) console.log(`${kind} DEAD END ${show(seed, e)}`)
+      for (const e of dead) console.log(`${kind} ${e.walled ? 'WALLED  ' : 'DEAD END'} ${show(seed, e)}`)
     }
   }
   table.push(row)
-  if (worstEnd) {
-    worst.push(`${kind}: tightest pocket is ${show(worstEnd.seed, worstEnd.end)}`)
-    worst.push(`${kind}: dead ends by road kind and end: ${[...byRoadKind].map(([k, v]) => `${k} ${v}`).join(', ')}`)
-  } else {
-    worst.push(`${kind}: no dead ends`)
+  worst.push(worstEnd ? `${kind}: tightest pocket is ${show(worstEnd.seed, worstEnd.end)}` : `${kind}: no dead ends`)
+  for (const [o, t] of [...byOrigin].sort()) {
+    origins.push({ kind, origin: o, unjoinedEnds: t.ends, atPlace: t.place, deadEnds: t.dead, walled: t.walled })
   }
 }
 
 if (!flag('--json')) {
   console.log(`\nSeeds: ${seeds.join(', ')}`)
   console.table(table)
+  console.table(origins)
   for (const line of worst) console.log(line)
 }
