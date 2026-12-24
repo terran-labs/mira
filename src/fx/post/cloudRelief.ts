@@ -16,9 +16,9 @@
  *   fill   In Alpine's daylight an even cream floor was laid over whatever the march had shaded, up to
  *          64 percent of it inside a body, and the lit cloud above bled light into every base.
  *          `post.cloudSelfShadow` takes most of both away while the sun is high.
- *   taps   The nearest sun tap stood 40 m off at midday and twice that at dusk, and cloud was all or nothing to
- *          it. With `post.cloudSelfShadow` it stands under half as far off and sees how deep it is, so shade
- *          grades over a head.
+ *   taps   With two sun taps the nearest stood 30 to 40 m off at midday over Alpine and nearly twice that at dusk, and
+ *          cloud was all or nothing to it. It now stands about 18 m off at any hour, with two taps or three, and
+ *          sees how deep it is, so shade grades over a head.
  *
  * `post.cloudBillowDomes` and `post.cloudBillowLumps` move the surface itself. Both use the channels of the one
  * shape read a sample already makes, so the sun taps see the same heads and lumps the eye does and they shade
@@ -100,8 +100,27 @@ export const FOLD_WEIGHTS = [0.45, 0.35, 0.2] as const, FOLD_FROM = 0.38, FOLD_T
 
 /** With self-shadow, how much deeper than its own edge a sun tap must be to count in full. */
 export const SHADE_SOFT = 0.2
-/** Two sun taps, [how far, how much of the way it stands for], with self-shadow at 0 and at 1. Each pair sums to 3. */
-export const TAPS_TWO = [[0.6, 1.2], [2.1, 1.8]] as const, TAPS_TWO_NEAR = [[0.28, 0.8], [1.5, 2.2]] as const
+/**
+ * The nearest sun tap, in metres: near enough to find the fold a sample is in, far enough to leave a lit surface.
+ * As a share of the light step it is kept between NEAR_LEAST and NEAR_MOST, for a deck far thicker or thinner than
+ * Alpine's, whose light step is about 52 m at midday and 94 m at dusk.
+ */
+export const NEAR_TAP = 18, NEAR_LEAST = 0.1, NEAR_MOST = 0.5
+/**
+ * The sun taps after the nearest one, for two and for three of them: a level may take fewer, never look different.
+ * Each row is [place, slope, share] and stands for slope * near + share of the way, near being the nearest tap's
+ * place, all in light steps. That is the stretch up to half way to its neighbours, and always 3 in all, the whole
+ * way the taps without relief stand for. The first row's place is the nearest tap's own.
+ */
+export const SUN_TAPS: Readonly<Record<2 | 3, readonly (readonly [number, number, number])[]>> = {
+  2: [[0, 0.5, 0.8], [1.6, -0.5, 2.2]],
+  3: [[0, 0.5, 0.45], [0.9, -0.5, 1.1], [2.2, 0, 1.45]],
+}
+/** The taps for one light step in metres, as [place, share] in light steps: the CPU copy of the march's. */
+export function sunTaps(count: 2 | 3, lightStep: number): [number, number][] {
+  const near = Math.max(NEAR_LEAST, Math.min(NEAR_MOST, NEAR_TAP / Math.max(1, lightStep)))
+  return SUN_TAPS[count].map(([at, slope, share], i) => [i ? at : near, slope * near + share])
+}
 /** Most that self-shadow takes: the sky's and the sun's light in a fold, the light in a base, the lit body's
  * bleed into it, the ground's glow, the zenith's, and the even daylight fill. And what a sunlit head gains. */
 export const FOLD_SKY = 0.6, FOLD_SUN = 0.55, BASE_DARK = 0.5, BLEED_LESS = 0.8, UNDER_LESS = 0.35, OVER_LESS = 0.8, FILL_LESS = 0.9, HEAD_GAIN = 0.5

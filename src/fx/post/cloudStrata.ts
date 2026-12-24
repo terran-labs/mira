@@ -57,7 +57,7 @@ import {
 } from './params'
 import {
   BASE_DARK, BLEED_LESS, CELL_FADE, CELL_MIDDLE, CLOUD_EXTINCTION, DOME_CUT, DOME_TOP, FILL_LESS, FOLD_FROM, FOLD_SKY, FOLD_SUN, FOLD_TO, FOLD_WEIGHTS, HEAD_GAIN,
-  LOW_KEEPS, LOW_SUN_FROM, LOW_SUN_TO, LUMP_CUT, LUMP_TOP, LUMP_WEIGHTS, OVER_LESS, RIM_BODY, RIM_CAP, RIM_GAIN, RIM_PHASE, SHADE_SOFT, TAPS_TWO, TAPS_TWO_NEAR, UNDER_LESS,
+  LOW_KEEPS, LOW_SUN_FROM, LOW_SUN_TO, LUMP_CUT, LUMP_TOP, LUMP_WEIGHTS, NEAR_LEAST, NEAR_MOST, NEAR_TAP, OVER_LESS, RIM_BODY, RIM_CAP, RIM_GAIN, RIM_PHASE, SHADE_SOFT, SUN_TAPS, UNDER_LESS,
   cloudBodyDensity, cloudShapeStep, cloudSunBody,
 } from './cloudRelief'
 
@@ -1019,7 +1019,7 @@ export function cloudVolumeStrata(
   // Shadow taps toward the light: where along the way, and how much of it each stands for.
   // Three taps gather toward the cloud: the near ones resolve the edge the eye sees, the far one the body
   // behind it. Each stands for the stretch up to half way to its neighbours (issue 433).
-  const taps: readonly (readonly [number, number])[] = options.lightTaps >= 3 ? [[0.25, 0.575], [0.9, 0.975], [2.2, 1.45]] : TAPS_TWO
+  const taps: readonly (readonly [number, number])[] = options.lightTaps >= 3 ? [[0.25, 0.575], [0.9, 0.975], [2.2, 1.45]] : [[0.6, 1.2], [2.1, 1.8]]
 
   const buildVolume = () => {
     const out = vec4(0, 0, 0, 0).toVar()
@@ -1135,11 +1135,10 @@ export function cloudVolumeStrata(
           // (Capped: a grazing light behind the cloud reached so far that every backlit cloud went black.)
           const lightStep = select(terminatorOn, min(thickness.mul(0.25).div(abs(deckDir.y).max(0.35)), thickness.mul(0.45)), lightStepUniform).toVar()
           const lightVec = deckDir.mul(lightStep).toVar()
-          // Two taps with self-shadow: the first comes near enough to find the fold the sample is in (#954).
-          const lightTapVecs: readonly (readonly [N, N])[] = relief && taps.length === 2
-            ? taps.map(([at, share], i) => [
-              lightVec.mul(mix(float(at), float(TAPS_TWO_NEAR[i][0]), selfShadow)).toVar(), mix(float(share), float(TAPS_TWO_NEAR[i][1]), selfShadow).toVar(),
-            ] as const)
+          // With relief the first tap stands a set distance off, near enough to find the fold the sample is in (#954).
+          const nearAt: N = relief ? clamp(float(NEAR_TAP).div(lightStep.max(1)), NEAR_LEAST, NEAR_MOST).toVar() : null
+          const lightTapVecs: readonly (readonly [N, N])[] = relief
+            ? SUN_TAPS[taps.length >= 3 ? 3 : 2].map(([at, slope, share], i) => [lightVec.mul(i ? at : nearAt).toVar(), slope ? nearAt.mul(slope).add(share).toVar() : share] as const)
             : taps.map(([at, share]) => [lightVec.mul(at).toVar(), share] as const)
           const lightK = select(terminatorOn, lightStep.mul(SUN_EXTINCTION), lightKUniform).toVar()
           const lightKMarch = atlasLook ? lightK.mul(SHADOW_GAIN).toVar() : lightK
@@ -1242,6 +1241,8 @@ export function cloudVolumeStrata(
                 // Evaluate coarse shadow-march taps through one Loop body so sampleDensityCoarse
                 // is emitted once in WGSL instead of 2x-4x unrolled copies.
                 const gathered = float(0).toVar()
+                // What all the taps stand for, and the first two: the same with relief, whose shares are not numbers here.
+                const whole = taps.reduce((sum, [, share]) => sum + share, 0), firstTwo = taps[0][1] + taps[1][1]
                 if (lightTapVecs.length >= 3) {
                   // Deep in the cloud, where little of this step reaches the eye, the far tap is left out;
                   // in the thinnest wisp one tap stands for all three. Each time the rest is scaled to the whole.
@@ -1251,19 +1252,19 @@ export function cloudVolumeStrata(
                   const tapCount = select(thin, int(1), select(deep, int(2), int(3))).toVar()
                   Loop({ start: 0, end: tapCount, type: 'int', condition: '<', name: 'ti' } as never, ({ ti }: N) => {
                     const off = select(thin, v1, select(ti.equal(0), v0, select(ti.equal(1), v1, v2)))
-                    const share = select(thin, float(s0 + s1 + s2), select(ti.equal(0), float(s0), select(ti.equal(1), float(s1), float(s2))))
+                    const share = select(thin, float(whole), select(ti.equal(0), float(s0), select(ti.equal(1), float(s1), float(s2))))
                     gathered.addAssign(sampleDensityCoarse(point.add(off), tapBlur).x.mul(share))
                   })
-                  If(thin.not().and(deep), () => { gathered.mulAssign((s0 + s1 + s2) / (s0 + s1)) })
+                  If(thin.not().and(deep), () => { gathered.mulAssign(whole / firstTwo) })
                 } else if (lightTapVecs.length === 2) {
                   // Mirror the 3-tap early-out on 2-tap mobile/high profiles: thin wisps and deep
                   // opaque cloud interiors reuse the near shadow tap scaled to the full span.
-                  const [[v0, s0], [v1, s1]] = lightTapVecs, whole = taps[0][1] + taps[1][1]
+                  const [[v0, s0], [v1, s1]] = lightTapVecs
                   const both = rho.greaterThanEqual(0.015).and(transmission.greaterThan(0.25)).toVar()
                   const tapCount = select(both, int(2), int(1)).toVar()
                   Loop({ start: 0, end: tapCount, type: 'int', condition: '<', name: 'ti' } as never, ({ ti }: N) => {
                     // A tap that stands alone stands for the whole way: it keeps its old place, not the near one.
-                    const off = relief ? select(both, select(ti.equal(0), v0, v1), lightVec.mul(TAPS_TWO[0][0])) : select(ti.equal(0), v0, v1)
+                    const off = relief ? select(both, select(ti.equal(0), v0, v1), lightVec.mul(taps[0][0])) : select(ti.equal(0), v0, v1)
                     const share = select(both, select(ti.equal(0), float(s0), float(s1)), float(whole))
                     gathered.addAssign(sampleDensityCoarse(point.add(off), tapBlur).x.mul(share))
                   })

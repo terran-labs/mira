@@ -3,7 +3,7 @@
  * a heavy deck is never made heavier, and with the settings at 0 the deck keeps its own density.
  */
 import { describe, expect, it } from 'vitest'
-import { BODY_DENSITY, TAPS_TWO, TAPS_TWO_NEAR, cloudBodyDensity, cloudCarve, cloudShapeStep } from '../../src/fx/post/cloudRelief'
+import { BODY_DENSITY, cloudBodyDensity, cloudCarve, cloudShapeStep, sunTaps } from '../../src/fx/post/cloudRelief'
 
 describe('cloud relief (#954)', () => {
   it('builds the deck as it was unless a whole shape is asked for, and never in the look that has none', () => {
@@ -46,8 +46,19 @@ describe('cloud relief (#954)', () => {
     }
   })
 
-  it('has the sun taps stand for the same length of cloud with and without self-shadow', () => {
-    const whole = (taps: readonly (readonly number[])[]) => taps.reduce((sum, [, stands]) => sum + stands, 0)
-    expect(whole(TAPS_TWO_NEAR)).toBeCloseTo(whole(TAPS_TWO), 12)
+  it('takes the same near tap and stands for the same length of cloud with two sun taps or three', () => {
+    // Alpine's light step at midday and at dusk, then a thin deck and a towering one.
+    for (const lightStep of [52, 94, 148, 1, 20, 400]) {
+      const two = sunTaps(2, lightStep), three = sunTaps(3, lightStep)
+      expect(two[0][0]).toBe(three[0][0])
+      if (lightStep >= 52 && lightStep <= 148) expect(two[0][0] * lightStep).toBeCloseTo(18, 9)
+      for (const taps of [two, three]) {
+        expect(taps.reduce((sum, [, share]) => sum + share, 0)).toBeCloseTo(3, 9)
+        taps.forEach(([at, share], i) => {
+          expect(share).toBeGreaterThan(0)
+          expect(at).toBeGreaterThan(i ? taps[i - 1][0] : 0)
+        })
+      }
+    }
   })
 })
