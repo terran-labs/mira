@@ -11,7 +11,7 @@
  * when it is over) and of the trip it broke off, so every client given the room's records builds the same one.
  */
 import { CREATURE_ASIDE, CREATURE_TRIP_LIMITS, GOAT_ASIDE_WALK, GOAT_TRIP_MAX } from '../../../shared/creatureEvents'
-import { legDistance, legOn, sideTrip, turnOnSpot, type CreatureGroup, type CreatureLeg, type CreaturePath } from './plan'
+import { legDistance, legOn, sideTrip, type CreatureGroup, type CreatureLeg, type CreaturePath } from './plan'
 import { pathSeat, roundRests, roundStep, seatOnPath, type CreatureSeat, type CreatureStep } from './pose'
 import { arriveFacing, type CreatureVisit } from './visit'
 
@@ -53,12 +53,7 @@ export function creatureStep(group: CreatureGroup, index: number, trip: Creature
   }
   if (into < span(trip.out)) return { leg: trip.out, into, from: trip.home }
   if ((into -= span(trip.out)) < trip.hold) { copy(trip.far, out); return }
-  into -= trip.hold
-  if (trip.about) {
-    if (into < span(trip.about.leg)) return { leg: trip.about.leg, into, from: trip.far }
-    into -= span(trip.about.leg)
-  }
-  if (into < span(trip.back)) return { leg: trip.back, into, from: trip.about?.seat ?? trip.far }
+  if ((into -= trip.hold) < span(trip.back)) return { leg: trip.back, into, from: trip.far }
   if (trip.face && (into -= span(trip.back)) < span(trip.face)) return { leg: trip.face, into, from: trip.returned }
   copy(trip.rejoin ?? trip.home, out)
 }
@@ -123,9 +118,9 @@ function nowhere(group: CreatureGroup, index: number, at: CreatureSeat): Creatur
 export function planAside(group: CreatureGroup, index: number, origin: Origin, start: number, tx: number, tz: number,
   when: { end: number } | { until: number }): CreatureVisit | undefined {
   const { seat: home, halt, pausing, prior, ways } = origin
-  const way = (a: CreatureSeat, x: number, z: number, most: number, facing = false) => {
-    const key = `${a.x},${a.z},${x},${z},${facing}`
-    if (!ways.has(key)) ways.set(key, sideTrip(group, index, a.x, a.z, a.hx, a.hz, x, z, most, facing))
+  const way = (a: CreatureSeat, x: number, z: number, most: number) => {
+    const key = `${a.x},${a.z},${x},${z}`
+    if (!ways.has(key)) ways.set(key, sideTrip(group, index, a.x, a.z, a.hx, a.hz, x, z, most))
     return ways.get(key)
   }
   const spec = group.members[index].spec, { scale } = spec, { walk } = spec.species
@@ -151,22 +146,17 @@ export function planAside(group: CreatureGroup, index: number, origin: Origin, s
       const beeline = Math.sqrt((far.x - rest.seat.x) ** 2 + (far.z - rest.seat.z) ** 2) / (brisk * pace)
       if (given === undefined ? latest < Math.max(rest.arrive, before + LEAST + beeline) : given < rest.arrive || given > latest) continue
       const there = Math.abs(far.x - rest.seat.x) + Math.abs(far.z - rest.seat.z) < 1e-6
-      // On a ledge with no room to walk round, it turns where it stands and goes back the way it is then facing.
-      const round = there ? undefined : way(far, rest.seat.x, rest.seat.z, WAY_BACK)
-      const backPath = there ? undefined : round ?? way(far, rest.seat.x, rest.seat.z, WAY_BACK, true)
+      const backPath = there ? undefined : way(far, rest.seat.x, rest.seat.z, WAY_BACK)
       if (!there && !backPath) continue
-      const seat = backPath && !round ? pathSeat(backPath, false, { x: 0, z: 0, hx: 1, hz: 0 }) : undefined
-      const turn = seat && turnOnSpot(spec, far.x, far.z, far.hx, far.hz, seat.hx, seat.hz, 0)
-      const about = seat && turn ? { leg: turn, seat } : undefined
       const back = backPath ? legOn(backPath, gait, scale, brisk * pace, 0) : nowhere(group, index, far)
       const returned = pathSeat(back.path, true, { x: 0, z: 0, hx: 1, hz: 0 })
       const face = arriveFacing(back.path, spec, rest.seat, returned)
-      const after = (about ? span(about.leg) : 0) + span(back) + (face ? span(face) : 0)
+      const after = span(back) + (face ? span(face) : 0)
       // On a sixty-fourth of a second, which a room time holds exactly.
       const length = given ?? Math.min(Math.floor(64 * latest) / 64, Math.ceil(64 * Math.max(rest.arrive, Math.max(until, before + 2) + after)) / 64)
       const hold = length - before - after
       if (length > latest || hold < LEAST) continue
-      const trip = { member: index, start, end: start + length, gaze: false, home, far, returned, rejoin: rest.seat, out, hold, about, back, face, halt, prior }
+      const trip = { member: index, start, end: start + length, gaze: false, home, far, returned, rejoin: rest.seat, out, hold, back, face, halt, prior }
       if (given !== undefined || before + hold >= until) return trip
       if (!longest || hold > longest.hold) longest = trip
     }
@@ -195,10 +185,7 @@ export function heedVehicle(group: CreatureGroup, index: number, trip: CreatureV
   const slow = speed < least
   const gone = now + (slow ? 20 : Math.min(PATIENCE, Math.max(0, (rx * p.vx + rz * p.vz) / speed + NEAR) / speed + SPARE))
   const still = trip && !trip.gaze && now >= trip.start ? trip : undefined
-  if (still && !current && off < NEAR && span(still.back) > 0) {
-    const leg = creatureStep(group, index, trip, now + 1.75, at)?.leg
-    if (leg && (leg === still.back || leg === still.about?.leg)) return gone
-  }
+  if (still && !current && off < NEAR && creatureStep(group, index, trip, now + 1.75, at)?.leg === still.back && span(still.back) > 0) return gone
   if (slow) return
   const step = Math.min(.25, 1.5 / speed)
   for (let ahead = 0; ahead <= FORESIGHT; ahead += step) {

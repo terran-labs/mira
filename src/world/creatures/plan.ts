@@ -601,10 +601,9 @@ export function legOn(path: CreaturePath, gait: GaitSpec, scale: number, speed: 
  * A short walk off the timetable: from where a member stands, on the heading it has, to a
  * point nearby, over the same walkable ground its round was planned on. Undefined when the
  * point cannot be reached with the member's clearance, or not by a way that costs `most` or less.
- * With `facing` it sets off straight down the way instead, for an animal that turns on the spot first.
  */
 export function sideTrip(group: CreatureGroup, index: number, x: number, z: number, hx: number, hz: number,
-  toX: number, toZ: number, most = Infinity, facing = false): CreaturePath | undefined {
+  toX: number, toZ: number, most = Infinity): CreaturePath | undefined {
   const g = group.grid, member = group.members[index]
   if (!g) return
   const species = member.spec.species, scale = member.spec.scale
@@ -620,12 +619,6 @@ export function sideTrip(group: CreatureGroup, index: number, x: number, z: numb
     points[0] = x; points[1] = z
     if (points.length < 4) points.push(toX, toZ)
     points[points.length - 2] = toX; points[points.length - 1] = toZ
-    if (facing) {
-      let i = 2
-      while (i + 2 < points.length && (points[i] - x) ** 2 + (points[i + 1] - z) ** 2 < (1.5 * turn) ** 2) i += 2
-      const dx = points[i] - x, dz = points[i + 1] - z, d = Math.sqrt(dx * dx + dz * dz)
-      if (d > 1e-6) { hx = dx / d; hz = dz / d }
-    }
     const path = pursue(g, points, x, z, hx, hz, turn * tight, Math.max(2 * ds, 1.5 * turn * tight), ds, need)
     if (path && (g.even?.(path, species.radius * scale * .3) ?? true)) return path
   }
