@@ -5,7 +5,7 @@
 //   node tools/spring-mouth-shots.mjs <page url> <out dir> [alpine:894493,4 ice:1 archipelago:8526 ...]
 //
 // The page must already be served (on Nexus the capture job does that and passes $NEXUS_URL).
-// SIZES=desktop,phone picks the sizes; HOURS=10,22 adds times of day.
+// SIZES=desktop,phone picks the sizes; HOURS=10,22 adds times of day; LEGACY=1 shows saved worlds.
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
@@ -24,9 +24,13 @@ const base = url.replace(/[?#].*$/, '')
 const worlds = (worldArgs.length ? worldArgs : ['alpine:894493,4,7', 'ice:1,7,3', 'archipelago:8526,7,3'])
   .flatMap(arg => { const [type, seeds] = arg.split(':'); return seeds.split(',').map(seed => ({ type, seed: Number(seed) })) })
 const sizes = (process.env.SIZES ?? 'desktop,phone').split(',')
+// LEGACY=1 opens the worlds as saved before #819 (springRevision 0): the old mouths, unmoved ground.
+const legacy = process.env.LEGACY === '1'
 const hours = (process.env.HOURS ?? '10').split(',').map(Number)
 const PHONE_UA = 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Mobile Safari/537.36'
 // The pose the owner photographed on 23 December (Alpine 894493).
+// The grey patch right of the arch above the cascade (#875), same world.
+const PATCH_875 = { eye: [165, 77, -577], aim: [140, 84, -584], player: [300, 200, -400] }
 const OWNER = { eye: [-241.6, 25.6, -721.2], angles: [-2.88, -0.65], player: [-235.4, 21.7, -713.2] }
 
 const messages = [], frames = []
@@ -45,24 +49,24 @@ try {
       viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 932 }, deviceScaleFactor: 1,
       isMobile: phone, hasTouch: phone, ...(phone ? { userAgent: PHONE_UA } : {}),
     })
-    const tag = `${type}-${seed}-${size}`
+    const tag = `${legacy ? 'saved-' : ''}${type}-${seed}-${size}`
     page.on('pageerror', e => messages.push({ tag, kind: 'pageerror', text: String(e.stack || e.message).slice(0, 600) }))
     page.on('console', m => {
       if (m.type() === 'error' || /GPUValidationError|Destroyed texture/i.test(m.text())) messages.push({ tag, kind: m.type(), text: m.text().slice(0, 600) })
     })
     console.log('opening', tag)
-    await page.goto(`${base}?world=${type}.${seed}~terrain.springRevision=1&autoplay=1&vehicle=buggy&bots=0&daydream=0&gfx=${gfx}&room=springs${Date.now()}`,
+    await page.goto(`${base}?world=${type}.${seed}~terrain.springRevision=${legacy ? 0 : 1}&autoplay=1&vehicle=buggy&bots=0&daydream=0&gfx=${gfx}&room=springs${Date.now()}`,
       { waitUntil: 'domcontentloaded', timeout: 120_000 })
     await page.waitForFunction(() => window.mira?.shell?.playing && !window.mira.shell.transitioning, null, { timeout: 180_000 })
     await page.addStyleTag({ content: 'body *:not(canvas):not(:has(canvas)), .shell-minimap, .shell-minimap * {visibility:hidden !important;}' })
-    const shots = await page.evaluate(({ gfx, owner }) => {
+    const shots = await page.evaluate(({ gfx, legacy, owner, patch }) => {
       const { game, params, terrain } = mira
       game.quality.setAuto(false); game.quality.setLevel(gfx); game.input.external.brakes = true
       params.set('gfx.quality', gfx)
       params.set('sun.dayLength', 0)
       params.set('bots.keepCount', true); params.set('bots.count', 0)
       const d = terrain.data, shots = []
-      if (d.settings.springRevision !== 1) throw Error('wrong spring revision')
+      if ((d.settings.springRevision ?? 0) !== (legacy ? 0 : 1)) throw Error('wrong spring revision')
       const outlets = d.caverns.filter(c => c.kind === 'spring-outlet')
       for (const [i, c] of outlets.entries()) {
         const at = (s, h, t = 0) => [c.x + c.dirX * s - c.dirZ * t, c.y + h, c.z + c.dirZ * s + c.dirX * t]
@@ -85,8 +89,9 @@ try {
         if (n >= 2) break
       }
       if (owner) shots.push({ name: 'owner', label: 'owner pose, 23 Dec', ...owner })
+      if (patch) shots.push({ name: 'issue875', label: 'issue 875 camera', ...patch })
       return shots
-    }, { gfx, owner: type === 'alpine' && seed === 894493 ? OWNER : null })
+    }, { gfx, legacy, owner: type === 'alpine' && seed === 894493 ? OWNER : null, patch: type === 'alpine' && seed === 894493 ? PATCH_875 : null })
     await ticks(page, 120)
     for (const shot of shots) for (const hour of hours) {
       await page.evaluate(({ shot, hour }) => {
