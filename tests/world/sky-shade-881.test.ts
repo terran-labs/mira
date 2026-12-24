@@ -137,7 +137,7 @@ describe('the land\'s shade in the drawn sky (#881)', () => {
     expect(above).toBeGreaterThan(100)
     expect(wrong).toBe(0)
     // Where the ground wears a shadow, the mist on it is in that shadow too.
-    for (let z = -1000; z < 1000; z += 50) for (let x = -1000; x < 1000; x += 50) {
+    for (let z = -1000; z < 1000; z += 20) for (let x = -1000; x < 1000; x += 20) {
       const ground = w.land(x, z)
       if (w.old(x, z) < ground + MIST_GROUND) continue
       lying++
