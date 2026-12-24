@@ -82,7 +82,7 @@ export function slotsInChunk(w: SlotWorld, cx: number, cz: number): TrailLine[] 
         // Few and open rather than many hairlines (coordinator review, 23 December 2026): about one
         // stretch in four along a joint carries a slot.
         if (unit(hash2(j * 7919 + t, k + 11, s)) > SLOT_SHARE) continue
-        const len = 3 + unit(hash2(t, j, s + k)) * 7
+        const len = 1.5 + unit(hash2(t, j, s + k)) * 4.5
         const start = t * STRETCH + unit(hash2(t + 3, j - 5, s)) * (STRETCH - len)
         const shift = (unit(hash2(t - 7, j + 2, s)) - 0.5) * 0.8 // en echelon
         const mid = start + len / 2
@@ -96,7 +96,7 @@ export function slotsInChunk(w: SlotWorld, cx: number, cz: number): TrailLine[] 
           run = []
         }
         for (let u = start; u <= start + len + 1e-6; u += STEP) {
-          const wob = 0.06 * Math.sin(u * 1.7 + j)
+          const wob = 0.12 * Math.sin(u * 1.3 + j) + 0.06 * Math.sin(u * 3.7 + 2 * j + k)
           const x = dir.x * u + nx * (offset + shift + wob), z = dir.z * u + nz * (offset + shift + wob)
           if (bareRock(w, x, z)) run.push(x, z)
           else flush()
