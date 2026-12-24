@@ -8,7 +8,7 @@
  *
  * Imports only the contract, so the terrain's layout modules can use it without a cycle.
  */
-import { ARCH_OPENING_HEIGHT, type ArchSite } from './contract'
+import { ARCH_OPENING_HEIGHT, ARCH_TERRACE_TREAD, archTerraceLifts, type ArchSite } from './contract'
 
 /**
  * Radius kept clear of every other built, carved or growing thing round the plinth, metres:
@@ -16,18 +16,11 @@ import { ARCH_OPENING_HEIGHT, type ArchSite } from './contract'
  */
 export const ARCH_FOOTPRINT_RADIUS = 23
 /**
- * The footing's terraces (archShapes.ts `footing`, ARCH_TERRACE_WALL and ARCH_TERRACE_TREAD,
- * mirrored here because that module cannot be imported by placement): where the deck stands
- * more than a lift above the ground it steps down in ceil(fall / lift) equal lifts, each lower
- * terrace a tread wider all round. Placement reads the fall as the sill minus `groundY`.
+ * The footprint radius for a deck standing `proud` metres (the sill minus `groundY`) above its lowest
+ * ground: every terrace the footing steps down in (contract.ts) is a tread wider all round.
  */
-export const ARCH_FOOTPRINT_LIFT = 4
-export const ARCH_FOOTPRINT_TREAD = 4
-
-/** The footprint radius for a deck standing `proud` metres above its lowest ground; a wet site never steps. */
 export function archFootprintRadiusFor(proud: number, wet: boolean): number {
-  const lifts = wet || !(proud > 0) ? 1 : Math.max(1, Math.ceil(proud / ARCH_FOOTPRINT_LIFT))
-  return ARCH_FOOTPRINT_RADIUS + ARCH_FOOTPRINT_TREAD * (lifts - 1)
+  return ARCH_FOOTPRINT_RADIUS + ARCH_TERRACE_TREAD * (archTerraceLifts(proud, wet) - 1)
 }
 
 /** The radius a site keeps clear round its plinth, terraces included, metres. */

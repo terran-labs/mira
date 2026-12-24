@@ -32,7 +32,7 @@ import type { ArchSite } from '../arch/contract'
 import { worldArch } from '../arch/params'
 import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
 import { createTerrainColliders, recenterTerrainColliders } from './collider'
-import { adoptRealHoleState, applyRealHoleOpenings, realHoleState, realHoleTrial, supportBelowAt } from './caves/realHoles'
+import { adoptRealHoleState, applyRealHoleOpenings, realHoleState, realHoleTrial, supportBelowAt, type SerializedRealHoleState } from './caves/realHoles'
 import { createSeaIceCollider, seaFrozen } from './seaIce'
 import { alpineIceLine, alpineIceWaveScale, terrainSnowHeight } from './alpineIce'
 import { lavaSurfaceAt, liquidFlowAt } from './lava'
@@ -396,12 +396,7 @@ export class ProceduralTerrain implements Terrain {
     if (alpineLandscapeEnabled({ settings: currentTerrainSettings() })) void prefetchConiferPrep(!!coniferDeepCrowns.value)
     resetSeamShift()
     this.data = this.generate()
-    // Fire replaces the old snags and crystal props, including their tree colliders.
-    if (this.data.settings.look === 0) this.data.trees = new Float32Array(0)
-    applyRealHoleOpenings(this.data)
-    // After the openings, as a rebuild does it: the arch is looked for on the ground as played, so a
-    // page that opens straight into a world and one that arrives by a rebuild agree where it stands.
-    this.seatWorldArch()
+    this.settleGround()
     recordInitialTerrainGeneration(this.lastGenerateMs)
     this.sampler = new HeightSampler(this.data)
     this.look = createTerrainMaterial()
@@ -1260,20 +1255,17 @@ export class ProceduralTerrain implements Terrain {
         // Worker already ran default `applyRealHoleOpenings(data)` before building `ready.rtin`;
         // only skip worker RTIN if an explicit `realHoleTrial()` override mutates heights on main.
         const trialOverride = realHoleTrial()
-        if (!trialOverride && ready.realHoles) adoptRealHoleState(this.data, ready.realHoles)
-        else applyRealHoleOpenings(this.data)
+        this.settleGround(trialOverride ? undefined : ready.realHoles)
         if (ready.rtin && !trialOverride) this.rtin.offer(ready.rtin, ready.rtinFinest, ready.data)
       } finally {
         longFrames.end('terrain.worker.adopt', spanStart)
       }
     } else {
       this.data = this.generate()
-      applyRealHoleOpenings(this.data)
+      this.settleGround()
     }
     this.fireFlora?.dispose()
     this.fireFlora = null
-    if (this.data.settings.look === 0) this.data.trees = new Float32Array(0)
-    this.seatWorldArch()
     // Another world, or this one at another size: its patterns start where its positions say.
     if (!old || old.seed !== this.data.seed || old.size !== this.data.size) resetSeamShift()
     this.mireFlora?.clear()
@@ -2069,6 +2061,20 @@ export class ProceduralTerrain implements Terrain {
       this.worldArchFrozen = frozen
     }
     return this.worldArchCache
+  }
+
+  /**
+   * Make ground just generated the ground as played, in one order for the first load and for every
+   * rebuild: the cave openings cut (`holes`: already cut by the worker), Fire's old forest left out,
+   * then the arch seated on the result. Two orders once put one world's arch on two different
+   * grounds (#993), so two players could have disagreed where it stands.
+   */
+  private settleGround(holes?: SerializedRealHoleState): void {
+    if (holes) adoptRealHoleState(this.data, holes)
+    else applyRealHoleOpenings(this.data)
+    // Fire replaces the old snags and crystal props, including their tree colliders.
+    if (this.data.settings.look === 0) this.data.trees = new Float32Array(0)
+    this.seatWorldArch()
   }
 
   /**

@@ -6,7 +6,7 @@
  * three.js and no renderer.
  *
  * What it looks for, in order of what a player would notice:
- *  - 120 to 200 m from the landing. A strict site within about 36 degrees of the way the landing
+ *  - 120 to 200 m from the landing, or to 320 m where no site ahead of it will do. A strict site within about 36 degrees of the way the landing
  *    faces, with no ground between them hiding the opening, is taken before any other, so a
  *    new arrival sees the arch, even at a taller plinth (the rungs in `archSiteSearch`); only
  *    where the ground ahead has none does the search turn;
@@ -17,9 +17,9 @@
  *    within its length), 60 m of clear approach in front and 40 m of run-out behind;
  *    among those, the more level the better;
  *  - no crest between the landing and the plinth, so the whole arch stands in view from its own
- *    approach, and an outlook inland: hills, cliffs or open sea standing over the horizon beyond
- *    it as the landing faces it, because that is the picture the arch gives every other world of
- *    this one, and the way a driver comes out (`archExitPose`);
+ *    approach, and an outlook behind it: hills, cliffs or open sea standing over the horizon on
+ *    the side away from the landing, because that is the way a driver comes out (`archExitPose`)
+ *    and the picture the arch gives every other world of this one;
  *  - dry ground on the landing's own land. Where a small island has none, the arch stands in
  *    the shallows with its sill above the surface and `wet` set, so the monolith builds its
  *    causeway. It is never under the surface of water or lava.
@@ -75,6 +75,12 @@ export const ARCH_WET_FREEBOARD = 1.2
 export const ARCH_NEAR = 120
 export const ARCH_FAR = 200
 /**
+ * How far the search goes once no site ahead of the landing will do, metres. A public world's
+ * landing is its space base's and faces it, so the ground ahead is always built on; within 200 m
+ * Alpine, Desert and Moon then had nothing but the last resort (24 December 2026).
+ */
+export const ARCH_FARTHEST = 320
+/**
  * The ground in front of or behind the arch counts as a wall when it stands above the sill by
  * more than this step plus this grade times the distance from the opening.
  */
@@ -85,7 +91,8 @@ export const ARCH_WALL_GRADE = 0.3
  * How far from the arrival point the ground is open without the arch doing anything: the
  * forest keeps SPAWN_BLEND_RADIUS clear of a pad (sceneryOccupancy.ts) and the corridor reaches
  * ARCH_APPROACH out from the arch. A site within this has no forest between the two. Farther
- * sites are allowed and cost half a point a metre; it is a preference, never a limit.
+ * sites are allowed and cost a little by the metre; it is a preference, never a limit. Plants on
+ * the way there are counted for what they are.
  */
 export const ARCH_OPEN_REACH = SPAWN_BLEND_RADIUS + ARCH_APPROACH
 
@@ -94,7 +101,7 @@ const APPROACH_EYE = 3
 /** What a metre of ground standing in front of the plinth's foot costs a site, in points. A preference that outweighs the rest. */
 const CREST_COST = 25
 /** What a site with nothing at all over its horizon costs against one with a full view, in points. */
-const OUTLOOK_COST = 25
+const OUTLOOK_COST = 40
 /**
  * The outlook's sight lines: across per metre out, so about 31 degrees to each side, which is the
  * opening's own spread from a few metres back. They start past the approach and run this far.
@@ -174,7 +181,7 @@ export interface ArchSiteSearch {
   readonly dirZ: number
   /** Metres of ground standing over the sight line from the approach to the plinth's front edge; 0 when none does. */
   readonly crest: number
-  /** 0 bare horizon to 1 hills right across: inland, the way a driver comes out and other worlds see through theirs. */
+  /** 0 bare horizon to 1 hills right across: behind the arch, the way a driver comes out and other worlds see through theirs. */
   readonly outlook: number
   /** The same back over the landing: what is seen through the far side of the door. For reports. */
   readonly outlookBack: number
@@ -234,7 +241,7 @@ export function archGroundOf(data: TerrainData, sea: ArchSea): ArchGround {
   // Trees within reach of any candidate, so scoring can prefer open ground.
   const standing: number[] = []
   const trees = data.trees
-  const reach = sq(ARCH_FAR + 140)
+  const reach = sq(ARCH_FARTHEST + 140)
   for (let i = 0; i + 4 < trees.length; i += 5) {
     const dx = wrapCoord(trees[i] - landing.x, size), dz = wrapCoord(trees[i + 2] - landing.z, size)
     if (dx * dx + dz * dz < reach) standing.push(trees[i], trees[i + 2])
@@ -345,10 +352,10 @@ function outlookFrom(g: ArchGround, x: number, z: number, nx: number, nz: number
 
 /** Radii searched by each pass: nearest, farthest. Every pass stays more than 100 m from the landing. */
 const PASS_RANGE: readonly (readonly [number, number])[] = [
-  [ARCH_NEAR, ARCH_FAR],
-  [110, ARCH_FAR],
-  [110, 220],
-  [105, 260],
+  [ARCH_NEAR, ARCH_FARTHEST],
+  [110, ARCH_FARTHEST],
+  [110, ARCH_FARTHEST],
+  [105, ARCH_FARTHEST],
 ]
 
 /**
@@ -362,12 +369,14 @@ function consider(
   /** The most the deck may stand above its lowest ground in the strict pass, metres. */
   proudCap = ARCH_DECK_MAX_PROUD,
   tally?: ArchTally,
+  /** The best score so far: a place that cannot beat it is not measured for its views, the costly part. */
+  beat = Infinity,
 ): number {
   const size = g.size
   const toLandX = wrapCoord(g.landing.x - x, size), toLandZ = wrapCoord(g.landing.z - z, size)
   const dist = Math.sqrt(toLandX * toLandX + toLandZ * toLandZ)
   const range = PASS_RANGE[pass]
-  if (!(dist >= range[0] && dist <= range[1])) return Infinity
+  if (!(dist >= range[0] && dist <= (ahead ? ARCH_FAR : range[1]))) return Infinity
   // The front faces back toward the landing: n points out of the front face.
   const nx = toLandX / dist, nz = toLandZ / dist
   const rx = -nz, rz = nx
@@ -506,12 +515,7 @@ function consider(
     return Infinity
   }
   if (tally && inFront) tally.counts.ok = (tally.counts.ok ?? 0) + 1
-  // From the landing's side, and from the side a driver comes out on and turns back to.
-  const crest = Math.max(crestOver(g, x, z, nx, nz, sill, ARCH_DECK_FRONT, [dist, ARCH_APPROACH]), crestOver(g, x, z, -nx, -nz, sill, ARCH_DECK_BACK, [ARCH_RUNOUT]))
-  const outlook = outlookFrom(g, x, z, -nx, -nz, sill)
-  const score = penalty
-    + crest * CREST_COST
-    + (1 - outlook) * OUTLOOK_COST
+  const plain = penalty
     + (1 - align) * 22
     + relief * 4
     + (samples > 0 ? rough / samples : 0) * 60
@@ -521,9 +525,15 @@ function consider(
     // An open line from the arrival point is worth more than any other term: uncapped.
     + onLine * 1.5
     + Math.abs(dist - 130) * 0.08
-    + Math.max(0, dist - ARCH_OPEN_REACH) * 0.5
+    + Math.max(0, dist - ARCH_OPEN_REACH) * 0.12
     + (wet ? depth * 3 : 0)
     + tie
+  // The views only ever add to a score.
+  if (plain >= beat) return Infinity
+  // From the landing's side, and from the side a driver comes out on and turns back to.
+  const crest = Math.max(crestOver(g, x, z, nx, nz, sill, ARCH_DECK_FRONT, [dist, ARCH_APPROACH]), crestOver(g, x, z, -nx, -nz, sill, ARCH_DECK_BACK, [ARCH_RUNOUT]))
+  const outlook = outlookFrom(g, x, z, -nx, -nz, sill)
+  const score = plain + crest * CREST_COST + (1 - outlook) * OUTLOOK_COST
   out.x = x; out.z = z; out.nx = nx; out.nz = nz; out.dist = dist
   out.sill = sill; out.groundY = hMin; out.wet = wet; out.score = score; out.onLine = onLine
   out.crest = crest; out.outlook = outlook
@@ -564,7 +574,7 @@ export function archSiteSearch(ground: ArchGround, recipe: string, seed: number,
       for (let ix = -reachCells; ix <= reachCells; ix++) {
         const x = originX + ix * LATTICE, z = originZ + iz * LATTICE
         const tie = hash32(salt, ix, iz) / 4294967296
-        const score = consider(ground, pass, x, z, tie, faceX, faceZ, trial, stage < 0, cap, stage === -2 ? tally : undefined)
+        const score = consider(ground, pass, x, z, tie, faceX, faceZ, trial, stage < 0, cap, stage === -2 ? tally : undefined, best.score)
         if (score < best.score) Object.assign(best, trial)
       }
     }

@@ -12,7 +12,7 @@
  * the landing, which a new arrival approaches from), `up` is the opening's up.
  *
  * The arch is a door in a wall, open both ways, and a driver goes straight on through it: in at
- * the front of one arch is out at the back of the other, heading inland. `archFacePose` gives
+ * the front of one arch is out at the back of the other, away from the landing. `archFacePose` gives
  * the face a driver is on and `archExitPose` the face they come out of; the crossing and the
  * far view use those two poses and nothing else, so what is seen is where the driver goes.
  */
@@ -39,6 +39,17 @@ export const ARCH_DECK_BACK = 7
  * ground at most slope times length, 9 m, below or above the deck. */
 export const ARCH_RAMP_SLOPE = 0.2
 export const ARCH_RAMP_MAX_LENGTH = 45
+/**
+ * The footing's terraces, metres: no wall of it stands taller than this clear of what is below, and
+ * each lower terrace is this much wider all round. The stone builds them and the site search keeps
+ * their ground clear.
+ */
+export const ARCH_TERRACE_WALL = 4
+export const ARCH_TERRACE_TREAD = 4
+/** How many equal lifts a footing stands in where the ground falls `fall` metres below its deck. A wet one never steps. */
+export function archTerraceLifts(fall: number, wet: boolean): number {
+  return wet || !(fall > 0) ? 1 : Math.max(1, Math.ceil(fall / ARCH_TERRACE_WALL))
+}
 
 /**
  * Height of the opening's top edge above its centre at `x` metres from the centre line. The one
@@ -83,9 +94,8 @@ export function archFacePose(pose: PortalPose, front: boolean): PortalPose {
 
 /**
  * The face of the far arch a driver comes out of, its `n` pointing the way they leave. In at the
- * front, out at the back: landings stand near the rim and face inland, so the front looks out
- * over the rim at almost nothing (24 December 2026: outlook 0 to 0.4 at every site measured but Alpine, 0.9) and
- * the back looks at the country an arrival is meant to see.
+ * front, out at the back: straight on, as through any door. The front must face the landing to be
+ * seen from it, so what it looks out on is chance; the site search is free to pick the view behind.
  */
 export function archExitPose(far: PortalPose, enteredFront: boolean): PortalPose {
   return archFacePose(far, !enteredFront)

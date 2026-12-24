@@ -27,6 +27,7 @@ step typecheck 900 npx tsc --noEmit &
 typecheck=$!
 step tests 1200 npx vitest run \
   tests/world/arch-layout.test.ts \
+  tests/world/arch-ground-order.test.ts \
   tests/world/arch-landmark.test.ts \
   tests/world/arch-crossing.test.ts \
   tests/world/arch-far-view.test.ts \

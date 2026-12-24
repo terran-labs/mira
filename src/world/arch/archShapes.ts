@@ -34,7 +34,8 @@ import {
 } from '../terrain/monumentShapes'
 import {
   ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_RAMP_MAX_LENGTH, ARCH_RAMP_SLOPE,
-  ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, archOpeningOutlineTop, type ArchLook, type ArchStepPlate } from './contract'
+  ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_TERRACE_TREAD, archOpeningOutlineTop, archTerraceLifts, type ArchLook, type ArchStepPlate,
+} from './contract'
 import { DEFAULT_ARCH_DESTINATIONS, type Stroke, biomeColour, glyphStrokes, textStrokes } from './archGlyphs'
 
 /** What a look needs to know of the world it stands on. */
@@ -138,9 +139,6 @@ const PLATE_X = 5.2
 const PLATE_Z = 10
 const PLATE_RADIUS = 2
 const RAMP_SLOPE = ARCH_RAMP_SLOPE
-/** The tallest wall the footing shows before it steps, and how much wider each lower terrace is all round, metres. */
-export const ARCH_TERRACE_WALL = 4
-export const ARCH_TERRACE_TREAD = 4
 
 /**
  * Height of the hole's top edge above the opening's centre at `x` metres from the centre line:
@@ -517,7 +515,7 @@ function footing(k: Kit, world: ArchWorld, halfWidth: number, back: number): num
     const m = 1 / Math.max(Math.abs(c), Math.abs(s2))
     fall = Math.max(fall, -g(c * m * halfWidth, zc + s2 * m * hz))
   }
-  const steps = world.wet ? 1 : Math.max(1, Math.ceil(fall / ARCH_TERRACE_WALL))
+  const steps = archTerraceLifts(fall, !!world.wet)
   for (let i = 0; i < steps; i++) {
     const top = (-fall * i) / steps, hw = halfWidth + ARCH_TERRACE_TREAD * i, hl = hz + ARCH_TERRACE_TREAD * i
     // A slight batter, so each wall sits in the ground like a footing and not a box on it.

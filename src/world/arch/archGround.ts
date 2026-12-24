@@ -26,14 +26,6 @@ import type { ArchDestination } from './contract'
 export const ARCH_WORLD_SPACE_BASES = 2
 
 /**
- * A destination with what is known of it beyond its recipe and seed. `spaceBases` is set for a
- * private home world, whose own value the page read while the player stood in it.
- */
-export interface ArchWorld extends ArchDestination {
-  readonly spaceBases?: number
-}
-
-/**
  * The recipe a destination names (the first if it names none we know) as a world of it is made
  * today: the plain recipe is only the baseline that old links open. A new world also takes what
  * `applyPlanet` stamps on a fresh one, which is Alpine's Sierra settings, and any versioned
@@ -53,7 +45,7 @@ export function archWorldRecipe(world: ArchDestination): PlanetRecipe {
  * with the space bases a world is played with. The key order is `currentTerrainSettings`', so the
  * heights prepared from these are found by the rebuild (it looks them up by their JSON).
  */
-export function archWorldSettings(world: ArchWorld): TerrainSettings {
+export function archWorldSettings(world: ArchDestination): TerrainSettings {
   const values = archWorldRecipe(world).values
   const settings = defaultTerrainSettings()
   for (const key of Object.keys(TERRAIN_PARAMS) as (keyof TerrainSettings)[]) {

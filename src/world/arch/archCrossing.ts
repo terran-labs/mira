@@ -6,13 +6,18 @@
  * the entry offset to the gun's 3.2 m ring and lifts a slow exit to 6 m/s, and a door must keep
  * the speed the driver brought. What is shared with the gun is its frame convention and helpers
  * (`orthonormalPortalFrame`), its minimum crossing speed and the rule that only the player's own
- * drive, front to back, counts.
+ * drive through the plane counts.
+ *
+ * The arch is a door in a wall, open both ways. Every function here takes the arch as seen from
+ * the side the driver is on (`archFacePose`), so "front" below means that side, whichever face of
+ * the stone it is: `n` points at the driver.
  *
  * A crossing is carried in two halves. `captureCarry` expresses the vehicle's motion in the near
  * arch's frame as it passes the plane; `applyCarry` lays that motion out again at the far arch,
- * turned half a turn about the arch's up axis, so a vehicle that went in through the front of one
- * arch comes out of the front of the other, moving outward, with the same speed, roll and yaw
- * rate, and at the same place in the opening.
+ * turned half a turn about the arch's up axis, so a vehicle that went in at the face given to the
+ * first comes out of the face given to the second, moving outward, with the same speed, roll and
+ * yaw rate, and at the same place in the opening. Which face that is belongs to `archExitPose`: in
+ * at the front of one arch is out at the back of the other, straight on through.
  *
  * No three.js imports: this runs in tests and could run in a worker.
  */
@@ -119,10 +124,23 @@ function fromFrame(f: { right: Vec3Tuple; up: Vec3Tuple; n: Vec3Tuple }, v: Vec3
 }
 
 /**
- * Whether a body went through the arch's opening this step: from the front (+n) side to the
- * back, moving inward, with the point where it met the plane inside the opening less the
- * margins. Back to front never counts, nor does a body that meets the plane where a leg or the
- * lintel stands, nor one that is merely near.
+ * Which side of the arch a body is on: true for the site's own front (+n), false for its back.
+ * Asked of the place a body was BEFORE a step, never after: a body that has just passed the plane
+ * is already on the other side, and would never be seen to cross. On the plane itself it is the
+ * side the body is moving away from.
+ */
+export function archSideOf(site: PortalPose, before: Vec3Like, vel: Vec3Like): boolean {
+  const n = site.n
+  const d = (before.x - site.p[0]) * n[0] + (before.y - site.p[1]) * n[1] + (before.z - site.p[2]) * n[2]
+  return d !== 0 ? d > 0 : vel.x * n[0] + vel.y * n[1] + vel.z * n[2] < 0
+}
+
+/**
+ * Whether a body went through the arch's opening this step: from the side `arch.n` points to,
+ * through to the other, moving inward, with the point where it met the plane inside the opening
+ * less the margins. Hand in the face the body was on (`archFacePose` of `archSideOf`) and it
+ * counts from either side; a body coming the other way through a given face does not, nor one
+ * that meets the plane where a leg or the lintel stands, nor one that is merely near.
  *
  * `prev` and `curr` are the body's centre before and after the step, in the same wrap image as
  * the arch's pose. `reach` (`archReach`) is how far the vehicle stands out around that centre:
@@ -136,7 +154,7 @@ export function checkArchCrossing(arch: PortalPose, prev: Vec3Like, curr: Vec3Li
   if (!(inward > PORTAL_TRANSIT_SPEED_MIN)) return false
   const a = toFrame(f, [prev.x - arch.p[0], prev.y - arch.p[1], prev.z - arch.p[2]])
   const b = toFrame(f, [curr.x - arch.p[0], curr.y - arch.p[1], curr.z - arch.p[2]])
-  // On the front side or on the plane before, on the plane or behind it after.
+  // On this side or on the plane before, on the plane or beyond it after.
   if (!(a[2] >= 0 && b[2] <= 0 && a[2] > b[2])) return false
   const t = a[2] / (a[2] - b[2])
   const x = a[0] + (b[0] - a[0]) * t
@@ -149,17 +167,17 @@ export function checkArchCrossing(arch: PortalPose, prev: Vec3Like, curr: Vec3Li
 }
 
 /**
- * True when `pos` is in the arch's doorway: inside the opening's width and height, from a few
- * metres in front of the plane to just behind it. For those left behind: a vehicle whose last
- * known place is here when its player leaves went through the arch.
+ * True when `pos` is in the arch's doorway: inside the opening's width and height, within a few
+ * metres of the plane on either side, since a driver may come from either. For those left behind:
+ * a vehicle whose last known place is here when its player leaves went through the arch.
  */
-export function inArchDoorway(arch: PortalPose, pos: Vec3Like, front = 8, behind = 3): boolean {
+export function inArchDoorway(arch: PortalPose, pos: Vec3Like, reach = 8): boolean {
   if (!finite3(pos)) return false
   const f = orthonormalPortalFrame(arch.n, arch.up)
   const p = toFrame(f, [pos.x - arch.p[0], pos.y - arch.p[1], pos.z - arch.p[2]])
   return Math.abs(p[0]) <= ARCH_OPENING_WIDTH / 2
     && p[1] >= -ARCH_OPENING_HEIGHT / 2 - ARCH_SILL_SLACK && p[1] <= archCrossingTop(p[0])
-    && p[2] <= front && p[2] >= -behind
+    && Math.abs(p[2]) <= reach
 }
 
 /** The vehicle's motion in the arch's frame, taken as it passes the plane. Null if any of it is not finite. */
@@ -193,8 +211,8 @@ const turned = (v: Vec3Tuple): Vec3Tuple => [-v[0], v[1], -v[2]]
 
 /**
  * Where and how a carried vehicle leaves the far arch: at the same place in the opening, on or
- * just in front of the front face, moving outward with the speed it brought, lifted clear of the
- * far ground and of the sill.
+ * just outside the face it comes out of, moving outward with the speed it brought, lifted clear of
+ * the far ground and of the sill. `far` is that face (`archExitPose`), its `n` the way it leaves.
  *
  * `bottomOffset` is the height the body's centre needs above what it stands on;
  * `heightAt` is the far world's ground. Returns null when any input is not finite.
@@ -337,7 +355,7 @@ export function archDestinationRoom(
  * across further crossings; in a public room there is none.
  *
  * Known gaps, on #993: of a home's own settings only its seed and its space bases are carried
- * (`ArchWorld`), so one reshaped in other ways still shows a slightly wrong picture from the far
+ * (`ArchDestination`), so one reshaped in other ways still shows a slightly wrong picture from the far
  * side, and is entered as its recipe if everyone had left it. And the home is held in memory: after a reload on a far world it is not known, and the way back shows the
  * public seed until the player has been home again. The room joined is the right one either way.
  */

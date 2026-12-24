@@ -1,20 +1,20 @@
 /**
  * World arch crossing (#993): what must stay true of driving through it.
  *
- * A player would hit each of these as a bug: a vehicle that drives at the opening and is not
- * taken, one taken for hitting a leg or for coming out of the back, an arrival with a
- * non-finite pose, a changed speed or a place under the far ground or inside a leg, a vehicle
+ * A player would hit each of these as a bug: a vehicle that drives at the opening from either side
+ * and is not taken, one taken for hitting a leg, one that comes out going back the way it came, an
+ * arrival with a non-finite pose, a changed speed or a place under the far ground or inside a leg, a vehicle
  * left held when the far world cannot be reached, a vehicle moved when it did not cross, and a
  * group of friends sent to different rooms. Nothing here pins a tuned number.
  */
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
 import {
-  ARCH_SIDE_MARGIN, applyCarry, archCrossingTop, archDestinationRoom, archHomeWorld, archReach, captureCarry, checkArchCrossing, createPlateStepper, inArchDoorway,
+  ARCH_SIDE_MARGIN, applyCarry, archCrossingTop, archDestinationRoom, archHomeWorld, archReach, archSideOf, captureCarry, checkArchCrossing, createPlateStepper, inArchDoorway,
 } from '../../src/world/arch/archCrossing'
 import { archWorldSettings } from '../../src/world/arch/archGround'
-import { ARCH_HOLD_LIMIT_MS, ARCH_ROOM_WAIT_MS, ArchTransit, type ArchTransitHooks, type TransitVehicle } from '../../src/world/arch/archTransit'
-import { ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, type ArchDestination, type PortalPose } from '../../src/world/arch/contract'
+import { ARCH_COOLDOWN_MS, ARCH_HOLD_LIMIT_MS, ARCH_ROOM_WAIT_MS, ArchTransit, type ArchTransitHooks, type TransitVehicle } from '../../src/world/arch/archTransit'
+import { archFacePose, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, type ArchDestination, type PortalPose } from '../../src/world/arch/contract'
 import { archDestinations } from '../../src/world/arch/params'
 import { worldSpaceBases } from '../../shared/previewParams'
 import { params } from '../../shared/params'
@@ -33,8 +33,15 @@ const IDENTITY = { x: 0, y: 0, z: 0, w: 1 }
 
 describe('the opening', () => {
   const inward = { x: 0, y: 0, z: -20 }
-  it('takes a vehicle driven at it, front to back', () => {
-    expect(checkArchCrossing(NEAR, { x: 1, y: 1, z: 0.2 }, { x: 1, y: 1, z: -0.2 }, inward)).toBe(true)
+  it('takes a vehicle driven at it from either side', () => {
+    for (const from of [1, -1]) {
+      const before = { x: 1, y: 1, z: 0.2 * from }, after = { x: 1, y: 1, z: -0.2 * from }, vel = { x: 0, y: 0, z: -20 * from }
+      const front = archSideOf(NEAR, before, vel)
+      expect(front).toBe(from > 0)
+      expect(checkArchCrossing(archFacePose(NEAR, front), before, after, vel)).toBe(true)
+      // Standing exactly on the plane before the step, it counts as on the side it is leaving.
+      expect(archSideOf(NEAR, { x: 1, y: 1, z: 0 }, vel)).toBe(from > 0)
+    }
   })
   it('does not take one driven at a leg', () => {
     const x = ARCH_OPENING_WIDTH / 2 + 0.5
@@ -66,7 +73,7 @@ describe('the opening', () => {
     expect(checkArchCrossing(NEAR, { x, y: radius, z: 0.2 }, { x, y: radius, z: -0.2 }, inward)).toBe(true)
     expect(checkArchCrossing(NEAR, { x, y: radius, z: 0.2 }, { x, y: radius, z: -0.2 }, inward, reach)).toBe(false)
   })
-  it('does not take one coming out of the back', () => {
+  it('does not take one coming the other way through the face it is asked about', () => {
     expect(checkArchCrossing(NEAR, { x: 1, y: 1, z: -0.2 }, { x: 1, y: 1, z: 0.2 }, { x: 0, y: 0, z: 20 })).toBe(false)
   })
   it('does not take one that is near, parked on the plane or sliding along it', () => {
@@ -99,7 +106,7 @@ describe('the carry', () => {
       expect(speed(out.linvel)).toBeCloseTo(speed(body.linvel), 6)
       expect(speed(out.angvel)).toBeCloseTo(speed(body.angvel), 6)
       expect(Math.hypot(out.rot.x, out.rot.y, out.rot.z, out.rot.w)).toBeCloseTo(1, 6)
-      // Outward: along the far arch's front normal.
+      // Outward: along the normal of the face it comes out of.
       expect(out.linvel.x * FAR.n[0] + out.linvel.y * FAR.n[1] + out.linvel.z * FAR.n[2]).toBeGreaterThan(0)
       // Climb and sink are kept as they were.
       expect(out.linvel.y).toBeCloseTo(body.linvel.y, 6)
@@ -161,8 +168,10 @@ describe('the floor plates', () => {
 })
 
 describe('the doorway, for those left behind', () => {
-  it('holds a vehicle about to cross and not one elsewhere', () => {
+  it('holds a vehicle about to cross from either side and not one elsewhere', () => {
     expect(inArchDoorway(NEAR, { x: 1, y: 1, z: 2 })).toBe(true)
+    expect(inArchDoorway(NEAR, { x: 1, y: 1, z: -5 })).toBe(true)
+    expect(inArchDoorway(NEAR, { x: 1, y: 1, z: -60 })).toBe(false)
     expect(inArchDoorway(NEAR, { x: 1, y: 1, z: 60 })).toBe(false)
     expect(inArchDoorway(NEAR, { x: 30, y: 1, z: 2 })).toBe(false)
   })
@@ -305,11 +314,45 @@ describe('the sequence', () => {
     expect(state.type).toBe(DYNAMIC)
     expect(state.arrived).toBe(1)
     expect(state.lin.length()).toBeCloseTo(24, 6)
-    expect(state.lin.x * FAR.n[0] + state.lin.z * FAR.n[2]).toBeGreaterThan(0)
+    // Straight on through: in at the front of this arch, out at the back of that one.
+    expect(state.lin.x * FAR.n[0] + state.lin.z * FAR.n[2]).toBeCloseTo(-24, 6)
     expect(state.pos.y).toBeGreaterThanOrEqual(40.9 - 1e-9)
     expect(transit.claimArrival()).toBe(true)
     expect(transit.claimArrival()).toBe(false)
     expect(transit.lastHold?.how).toBe('arch')
+  })
+
+  it('takes a driver who turns round and drives back in out of the first arch\'s front', () => {
+    // Two worlds, one arch each: the one stood on is the near one, and a crossing changes places.
+    let here: PortalPose = NEAR, there: PortalPose = FAR
+    const { state, transit, step } = rig({
+      nearArch: () => here,
+      arrivalSite: () => ({ pose: here, heightAt: () => here.p[1] - ARCH_OPENING_HEIGHT / 2 }),
+      begin: () => { [here, there] = [there, here]; return true },
+      groundReady: () => true, roomReady: () => true,
+    })
+    const cross = () => {
+      for (let i = 0; i < 30 && !transit.arriving; i++) step()
+      expect(transit.arriving).toBe(true)
+      transit.onGround()
+      step()
+      expect(transit.arriving).toBe(false)
+    }
+    const outOf = (arch: PortalPose) => state.lin.x * arch.n[0] + state.lin.z * arch.n[2]
+    cross()
+    expect(outOf(FAR)).toBeCloseTo(-24, 6)
+    // It drives on past the cooldown, turns about on the spot and drives back at the opening.
+    for (let t = 0; t < ARCH_COOLDOWN_MS + 200; t += 1000 / 60) step()
+    expect(transit.arriving).toBe(false)
+    state.lin.negate()
+    for (let i = 0; i < 90 && !transit.arriving; i++) step()
+    expect(transit.arriving).toBe(true)
+    transit.onGround()
+    step()
+    expect(transit.arriving).toBe(false)
+    // Out of the first arch's front, going back toward its landing, at the speed it brought.
+    expect(outOf(NEAR)).toBeCloseTo(24, 6)
+    expect(state.type).toBe(DYNAMIC)
   })
 
   it('leaves a vehicle alone when the far world cannot be reached', () => {
@@ -329,10 +372,11 @@ describe('the sequence', () => {
   })
 
   it('never moves a vehicle that did not cross', () => {
-    // Past a leg, out of the back, and parked in front.
+    // Past a leg, driving away from either side, and parked in front.
     const starts: { pos: [number, number, number]; lin: [number, number, number] }[] = [
       { pos: [ARCH_OPENING_WIDTH / 2 + 1, 1, 0.2], lin: [0, 0, -24] },
-      { pos: [1, 1, -0.2], lin: [0, 0, 24] },
+      { pos: [1, 1, 0.2], lin: [0, 0, 24] },
+      { pos: [1, 1, -0.2], lin: [0, 0, -24] },
       { pos: [1, 1, 3], lin: [0, 0, 0] },
     ]
     for (const start of starts) {
