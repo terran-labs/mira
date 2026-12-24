@@ -1,5 +1,5 @@
-// Temporary choice for the matched development captures. Keep the released car on ordinary visits.
-const take = import.meta.env.DEV && typeof location !== 'undefined'
+// Temporary choice for the matched laboratory captures. Keep the released car on ordinary visits.
+const take = typeof location !== 'undefined'
   ? new URLSearchParams(location.search).get('study1065') : null
 
 // Dimensions in metres. The foil rolls up from its centre to its tips. A swept leading

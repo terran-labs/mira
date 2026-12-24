@@ -136,9 +136,10 @@ function getDistantBodyTemplate(far: boolean): CachedDistantBodyTemplate {
   const add = (geometry: THREE.BufferGeometry, material: THREE.MeshStandardMaterial) => {
     const m = new THREE.Mesh(geometry, material); m.castShadow = m.receiveShadow = true; root.add(m); return m
   }
-  const sections = study ? BODY_SECTIONS.map(([z, w, bottom, top]) => [
-    z, Math.abs(z) < .8 ? .88 + study.flare : w, bottom,
-    top + (z === 1.3 ? study.shoulder : z === -1.25 ? .65 * study.shoulder : 0),
+  const profile = study
+  const sections = profile ? BODY_SECTIONS.map(([z, w, bottom, top]) => [
+    z, Math.abs(z) < .8 ? .88 + profile.flare : w, bottom,
+    top + (z === 1.3 ? profile.shoulder : z === -1.25 ? .65 * profile.shoulder : 0),
   ]) : BODY_SECTIONS
   add(hull(sections), paint)
   // The raised rear wing has daylight under it, rather than filling the gap with bodywork.
