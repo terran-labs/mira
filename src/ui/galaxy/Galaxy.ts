@@ -1777,9 +1777,17 @@ export class LobbyOverviewOffsets {
  * planet and its card stand still to be read; they ease back when the pointer leaves.
  * `motionGoal` is the share of motion wanted (0 held, 1 free): never held during a drag or once
  * a world has been chosen, and the Sun is not a planet to read.
+ *
+ * An open biome card is read too, and it holds the system for as long as it is open, through a
+ * drag of the view as well (#1030). The name, the Sun and the worlds are centred above the card
+ * from where the worlds stand; were they still circling, that centre would follow them, and at a
+ * common desktop window a lap needs nearly all the room above the card, so the group could only
+ * sit hard against the top. This reverses #747's choice to keep the orbits running under the card.
  */
 export function motionGoal(pointed: string | undefined, pinned: string | undefined, dragging: boolean, chosen: number, biomeOpen = false): 0 | 1 {
-  if (biomeOpen || dragging || chosen >= 0) return 1
+  if (chosen >= 0) return 1
+  if (biomeOpen) return 0
+  if (dragging) return 1
   return (pointed !== undefined && pointed !== 'sun') || pinned !== undefined ? 0 : 1
 }
 /** Graceful lobby orbit pause and resume duration, seconds (smoothstep envelope from 1 to 0 and back). */

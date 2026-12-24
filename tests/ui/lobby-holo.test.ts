@@ -23,7 +23,16 @@ describe('reading a planet holds the system still', () => {
     expect(motionGoal('alpine', undefined, true, -1)).toBe(1)
     expect(motionGoal(undefined, 'alpine', true, -1)).toBe(1)
     expect(motionGoal('alpine', 'alpine', false, 2)).toBe(1)
-    expect(motionGoal('alpine', undefined, false, -1, true)).toBe(1)
+  })
+
+  it('rests for as long as a biome card is open, so the layout centred above the card holds still (#1030)', () => {
+    // Whatever the pointer is over, and through a drag of the view: nothing restarts the orbits under the card.
+    expect(motionGoal(undefined, undefined, false, -1, true)).toBe(0)
+    expect(motionGoal('alpine', undefined, false, -1, true)).toBe(0)
+    expect(motionGoal('sun', undefined, false, -1, true)).toBe(0)
+    expect(motionGoal(undefined, undefined, true, -1, true)).toBe(0)
+    // A world chosen from the card is a flight, and the system runs again.
+    expect(motionGoal(undefined, undefined, false, 2, true)).toBe(1)
   })
 
   it('glides gracefully to a stop and back up over 0.5 s at any frame rate, with zero jerk at either end', () => {
