@@ -78,8 +78,20 @@ export interface RoadRefusal {
   why: string
 }
 
+/** Where the planner's time went on one world, milliseconds on the clock. For the census only. */
+export interface RoadPlanStats {
+  /** Searches run (kept ones are not counted again), their time, and the lattice points they settled. */
+  searches: number
+  searchMs: number
+  settled: number
+  /** Time by round, searches included. */
+  ms: Record<string, number>
+}
+
 declare module './generate' {
   interface TerrainData {
+    /** Where the outer road planner's time went (roadArrivals.ts). */
+    roadPlanStats?: RoadPlanStats
     /** Directions left without an outer road (roadArrivals.ts). */
     roadRefusals?: RoadRefusal[]
     /** Viewpoint turnouts at road ends (roadArrivals.ts). */
@@ -113,6 +125,8 @@ const DLEN = [LS, LS, LS, LS, LS * Math.SQRT2, LS * Math.SQRT2, LS * Math.SQRT2,
 /** cos of 23, 37 and 60 degrees: how far off its direction a road may end, search, and seek a saddle. */
 /** The deepest cutting or fill a search through cuttings may plan, metres from the natural ground. */
 const CUT_DEPTH = 4
+/** How far down a beach the sea may lie from a coast road's end, in lattice steps (80 m). */
+const BEACH_STEPS = 10
 const DOT_END = 0.92
 const DOT_SEARCH = 0.8
 const DOT_SADDLE = 0.5
@@ -259,6 +273,11 @@ export function arrivingApproaches(
     return (gentleSum[d * (n + 1) + c] - gentleSum[b * (n + 1) + c] - gentleSum[d * (n + 1) + a] + gentleSum[b * (n + 1) + a]) / (side * side)
   }
   let why = ''
+  // Where the time goes, for the census (--arrive prints it). Not read by the game.
+  const stats: RoadPlanStats = { searches: 0, searchMs: 0, settled: 0, ms: {} }
+  data.roadPlanStats = stats
+  let lapFrom = performance.now()
+  const lap = (name: string) => { const now = performance.now(); stats.ms[name] = (stats.ms[name] ?? 0) + now - lapFrom; lapFrom = now }
   /** Why a direction's circuit was refused, where one was planned and then thrown out. */
   const circuitWhy: string[] = []
   const heapKey = new Float64Array(N * 4), heapNode = new Int32Array(N * 4)
@@ -330,6 +349,8 @@ export function arrivingApproaches(
     prev = new Int32Array(N)
     if (key >= 0) kept.set(key, { dist, prev })
     dist.fill(Infinity)
+    const began = performance.now()
+    stats.searches++
     heapSize = 0
     dist[start.node] = 0
     prev[start.node] = -1
@@ -339,6 +360,7 @@ export function arrivingApproaches(
       if (key > dist[k]) continue
       // A search with a limit is for a road no longer than it: nothing further out matters.
       if (key > limit) break
+      stats.settled++
       const i = k % n, j = (k - i) / n
       for (let d = 0; d < 8; d++) {
         const q = (j + DJ[d]) * n + i + DI[d]
@@ -359,6 +381,7 @@ export function arrivingApproaches(
         if (cost < dist[q]) { dist[q] = cost; prev[q] = k; push(cost, q) }
       }
     }
+    stats.searchMs += performance.now() - began
   }
 
   /** A road along `line`, pinned to `y0` at its first point (if given) and `y1` at its last, or null if it is not sound. */
@@ -446,9 +469,19 @@ export function arrivingApproaches(
       if (i < 3 || j < 3 || i >= n - 3 || j >= n - 3) return -Infinity
       // The sea within two lattice steps: ground under the sea's surface, not a flat a little
       // over it (an Ice world's shore shelf sits between 0 and half a metre and is no coast).
-      let water = false
-      for (let d = 0; d < 8 && !water; d++) water = H[(j + 2 * DJ[d]) * n + i + 2 * DI[d]] < SEA_LEVEL - 0.2
-      return water ? -dist[k] : -Infinity
+      // Or a beach: the sea further off, down ground that never rises on the way. A road keeps
+      // above the waterline, so on a gentle shore it stops at the head of the beach.
+      let steps = 99
+      for (let d = 0; d < 8; d++) {
+        for (let step = 1; step <= BEACH_STEPS && step < steps; step++) {
+          const qi = i + step * DI[d], qj = j + step * DJ[d]
+          if (qi < 0 || qj < 0 || qi >= n || qj >= n) break
+          const h = H[qj * n + qi]
+          if (h > H[k] + 0.5) break
+          if (h < SEA_LEVEL - 0.2) { steps = step; break }
+        }
+      }
+      return steps === 99 ? -Infinity : -dist[k] - (steps > 2 ? 3 * steps * LS : 0)
     })
     for (const k of picks) {
       const road = lay(index, k, 'coast')
@@ -463,6 +496,20 @@ export function arrivingApproaches(
         }
       }
       if (water) return road
+      // The head of a beach: the sea in sight down open ground, and a turnout to stop on.
+      let beach = false
+      for (let d = 0; d < 8 && !beach; d++) {
+        const len = DLEN[d] / LS
+        for (let reach = 12; reach <= BEACH_STEPS * LS + 12; reach += 12) {
+          const h = s.heightAt(end.x + DI[d] / len * reach, end.z + DJ[d] / len * reach)
+          if (h > end.y + 1.5) break
+          if (h < SEA_LEVEL) { beach = true; break }
+        }
+      }
+      if (beach) {
+        ;(data.roadTurnouts ??= []).push({ x: end.x, y: end.y, z: end.z, radius: TURNOUT_RADIUS })
+        return road
+      }
       why = 'the road stopped short of the sea'
     }
     return null
@@ -598,13 +645,18 @@ export function arrivingApproaches(
   }
 
   const open = () => L.routeAnchors.map((_, index) => index).filter(index => index > 0 && starts[index] && !roads[index] && !served[index])
+  lap('setup')
   if (sea) for (const index of open()) { const road = toCoast(index); if (road) accept(index, road) }
+  lap('coast')
   for (const index of open()) { const road = toNeighbour(index); if (road) accept(index, road) }
+  lap('join')
   for (const index of open()) { const road = toOpenGround(index); if (road) accept(index, road) }
+  lap('open ground')
   endDot = DOT_SEARCH
   if (sea) for (const index of open()) { const road = toCoast(index); if (road) accept(index, road) }
   for (const index of open()) { const road = toOpenGround(index); if (road) accept(index, road) }
   endDot = DOT_END
+  lap('wide wedge')
   // Two neighbours still without a road share a loop.
   for (const index of open()) {
     const other = index === count - 1 ? 1 : index + 1
@@ -614,7 +666,7 @@ export function arrivingApproaches(
   }
   // A road laid in the last two rounds may be the neighbour another direction was waiting for.
   for (const index of open()) { const road = toNeighbour(index); if (road) accept(index, road) }
-  // Ground to drive and nowhere to arrive (dunes, mostly): out and home again by the next way back.
+  lap('loops')
   // Through cuttings: the same arrivals, graded on the smoothed ground, for a direction whose
   // first hundred metres are dune ribs. A road cuts a rib; it does not cut a crag.
   cutting = true
@@ -623,9 +675,11 @@ export function arrivingApproaches(
   for (const index of open()) { const road = toOpenGround(index); if (road) accept(index, road) }
   endDot = DOT_END
   cutting = false
+  lap('cuttings')
+  // Ground to drive and nowhere to arrive (dunes, mostly): out and home again by the next way back.
   for (const index of open()) {
-    // Only where the direction's own search found ground to make a drive of.
-    search(index, SEARCH_GRADE, SEARCH_CROSS, DOT_SADDLE)
+    // Only where the direction's own search (the one it has already made) found ground to make a drive of.
+    search(index, SEARCH_GRADE, SEARCH_CROSS, DOT_SEARCH)
     let ground = 0
     for (let k = 0; k < N && ground < 160; k++) if (dist[k] !== Infinity && beyondFoot(k, 160)) ground++
     if (ground < 160) continue
@@ -635,6 +689,7 @@ export function arrivingApproaches(
       if (road) { accept(index, road); break }
     }
   }
+  lap('circuits')
   // Crossings are noted where they are used: the Alpine pass easing reads data.roadSaddles.
   if (data.settings.kind === KIND_ALPINE) for (const index of open()) noteSaddle(index)
   for (let index = 1; index < count; index++) {
@@ -671,5 +726,6 @@ export function arrivingApproaches(
     if (why === 'no target' && circuitWhy[index]) why = circuitWhy[index]
     ;(data.roadRefusals ??= []).push({ index, reachable: settled * LS * LS / 10000, furthest, why })
   }
+  lap('notes')
   return roads.slice(0, count)
 }

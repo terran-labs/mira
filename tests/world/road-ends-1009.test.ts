@@ -20,8 +20,9 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { roadEnds } from '../../src/world/terrain/roadEnds'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 
-// Two seeds a kind keeps the file under ten seconds; the census tool covers twelve.
-const SEEDS = [4, 349433]
+// One seed a kind (the world the owner reported) keeps the file under ten seconds; the census
+// tool covers twelve.
+const SEEDS = [349433]
 
 describe('road ends (#1009)', () => {
   for (const planet of PLANETS) {

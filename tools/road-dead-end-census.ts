@@ -137,6 +137,7 @@ interface KindRow { kind: string; worlds: number; roads: number; openEnds: numbe
 const table: KindRow[] = []
 const worst: string[] = []
 const origins: Record<string, string | number>[] = []
+const timings = new Map<string, Record<string, number | string>>()
 const arrivals = new Map<string, { kind: string; worlds: number; laid: number; coast: number; join: number; viewpoint: number; meadow: number; loop: number; circuit: number; served: number; possible: number; fewest: number; underFour: number; saddles: number; buildMs: number }>()
 const refusals = new Map<string, { n: number; reachable: number; furthest: number }>()
 
@@ -161,6 +162,16 @@ for (const kind of kinds) {
       a.served += served
       a.fewest = Math.min(a.fewest, served)
       if (served < 4) a.underFour++
+      const plan = data.roadPlanStats
+      if (plan) {
+        const t = timings.get(kind) ?? { kind, worlds: 0, searches: 0, searchMs: 0, settledK: 0 } as Record<string, number | string>
+        t.worlds = (t.worlds as number) + 1
+        t.searches = (t.searches as number) + plan.searches
+        t.searchMs = (t.searchMs as number) + plan.searchMs
+        t.settledK = (t.settledK as number) + plan.settled / 1000
+        for (const [name, ms] of Object.entries(plan.ms)) t[name] = ((t[name] as number) ?? 0) + ms
+        timings.set(kind, t)
+      }
       for (const r of data.roadRefusals ?? []) {
         const key = `${kind}: ${r.why}`
         const t = refusals.get(key) ?? { n: 0, reachable: 0, furthest: 0 }
@@ -225,6 +236,8 @@ if (!flag('--json')) {
   if (arrivals.size) {
     console.log('Outer roads laid. served: directions with a road (a loop serves two). possible: seven a world, less the one the outflow takes. fewest: on the worst world. underFour: worlds with under four served. buildMs: the roads pass, summed over the worlds.')
     console.table([...arrivals.values()].map(a => ({ ...a, servedPerWorld: +(a.served / a.worlds).toFixed(1), buildMs: Math.round(a.buildMs) })))
+    console.log('The outer road planner, mean a world: searches run, their time (ms), lattice points settled (thousands), then time by round (ms, searches included).')
+    console.table([...timings.values()].map(t => Object.fromEntries(Object.entries(t).map(([k, v]) => [k, typeof v === 'number' && k !== 'worlds' ? +(v / (t.worlds as number)).toFixed(1) : v]))))
     console.log('Directions left without a road, by reason, with the mean ground the search reached (ha) and how far out it got (m):')
     console.table([...refusals].sort().map(([reason, t]) => ({ reason, directions: t.n, reachableHa: +(t.reachable / t.n).toFixed(1), furthestM: Math.round(t.furthest / t.n) })))
   }

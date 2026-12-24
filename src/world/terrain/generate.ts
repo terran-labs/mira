@@ -1263,15 +1263,14 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
     // the foot ring, and no more. Since the world came down to one pad (3 December 2026) their roads
     // ran into the cliffs that grew there. With the setting off this loop is the pad alone, as before.
     const lanes = s.roadArrivals === 1 ? L.routeAnchors : L.spawns
-    // Seven washes the same would read from the air as the spokes of a wheel. Two of them stay
-    // shut, chosen by the world's seed and never neighbours, and the open ones swing wider and
-    // change width as they go.
+    // Seven washes the same would read from the air as the spokes of a wheel. One of them stays
+    // shut, chosen by the world's seed, and the open ones swing wider and change width as they go.
     const shut = 1 + (Math.floor(Math.abs(S.approach)) % 7)
     for (let i = 0; i < lanes.length; i++) {
       const p = lanes[i]
       const ap = x * p.dirX + localZ * p.dirZ
       if (ap <= 0) continue
-      if (i > 0 && (i === shut || i === 1 + ((shut + 2) % 7))) continue
+      if (i > 0 && i === shut) continue
       const pr = L.spawnRadius
       // The pad's corridor stops just past the pad. An outer road's runs on through the band to
       // the coast, a wash through the mesas, so it never ends as a notch closed by cliff.
