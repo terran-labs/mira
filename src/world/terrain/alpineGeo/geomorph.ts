@@ -139,6 +139,14 @@ export const GEOMORPH = {
   wallGrade: 1.3,
   headwallShare: 0.35,
   headwallLift: 0.5,
+  /**
+   * The widest an alp may be, in metres (0: no limit, alpShare of the massif alone), and the least
+   * grade (tangent) a headwall stands at (0: headwallShare of the roof alone). Both shares are of
+   * the massif's width, so on a massif 500 m from edge to crest the alp was 250 m of grass and the
+   * headwall a 30 degree bank beyond it: from the valley the rock was 600 m off and under the trees.
+   */
+  alpWide: 0,
+  headwallGrade: 0,
   /** How deep the couloirs between a face's ribs are cut, as a share of the face (0 a plain roof). */
   arete: 0,
   /**
@@ -171,6 +179,39 @@ export const GEOMORPH = {
   troughRamp: 0,
   /** How far (m) the wall may stand over the alp's inner edge; the shelf behind it is then that much higher than the ramps arrive. */
   troughOver: 0,
+  /**
+   * The gap noise: its cells across the world (gaps lie along its zero lines, so fewer cells is
+   * fewer gaps, further apart) and the share of fine noise that frays them. A gap a Buggy climbs
+   * needs a floor several cells wide; with troughRamp that sets the width, this sets how many,
+   * so wide ramps need not cost the wall its share of the range's edge.
+   */
+  troughGapCells: 6,
+  troughGapFine: 0.35,
+  /**
+   * A way up beside every arrival pad, by construction. The gap noise knows nothing of where a
+   * player starts: measured over 13 seeds with roads shut, 3 reached nothing off the valley floor
+   * because no gap happened to open onto the pad's own meadow. So the nearest stretch of range edge
+   * to each pad that has at least padGate metres of massif behind it (0: no gates) is opened as a
+   * side valley padGateWidth metres to either side of its line, looked for within padGateReach.
+   */
+  padGate: 0,
+  padGateWidth: 55,
+  padGateReach: 600,
+  /**
+   * Side valleys out of the kept disc's meadow (the horn's ring), this many, evenly round it from a
+   * seeded bearing; 0 for none. The pad gates alone left 2 seeds of 9 with nothing reached off the
+   * road: a lake had been dug across the one gate. The ring meadow joins every pad, so a way out
+   * of it every few hundred metres is a way up for all of them whatever is built on one.
+   */
+  keepGates: 0,
+  /**
+   * The grade of a ramp through the trough wall (tangent), 0 for the alp's own. The alp climbs at
+   * alpGrade, 14 degrees, which is the most a Buggy stands on: drawn at that, smoothed and settled,
+   * a ramp came out over the limit as often as under it, and on seed 894493 the only way up from
+   * the pad was the monument's road. At a gentler grade the ramp runs deeper into the massif to
+   * reach the same shelf, as a side valley does, and it is an even slope, with no bank across it.
+   */
+  rampGrade: 0,
   /**
    * The glaciated range's rock keeps this share of the crag world's own relief: the crag field less
    * its blur over cragRadius metres, added on the rock roof. The drawn profile
@@ -241,16 +282,30 @@ export const GLACIATED = {
   cirque: 0.6,
   bench: 1,
   alpShare: 0.5,
-  // A shelf a Buggy climbs to at 14 degrees, up to 70 m over the valley, with faces above it that
-  // may stand steeper than 50 degrees in the mean; and a wall on most of the range's edge. Measured
-  // from the arrival pad of seed 349433 against rock in sight over the trees and ground reached.
-  alpGrade: 0.25,
+  // A shelf a Buggy climbs to, up to 70 m over the valley, with faces above it that may stand
+  // steeper than 50 degrees in the mean; and a wall on most of the range's edge. The shelf rises at
+  // 9.6 degrees, not the 14 a Buggy just stands on: drawn at 14.04, every way onto it was over the
+  // limit by construction, and with no road followed a Buggy reached none of the high ground on
+  // seed 349433. At 9.6 with the gates below, nine seeds of nine reach 24 to 39 percent of it.
+  alpGrade: 0.17,
   alpMax: 70,
   wallGrade: 1.8,
-  // Walled nearly all round, with a ramp through it every couple of hundred metres: measured on
-  // seed 349433, 43 of 72 bearings from the pad show rock over the trees (today's crags: 56) and
-  // 18.8 percent of the ground over 15 m is reached. Broad gaps reached more and showed far less.
-  troughRamp: 0.12,
+  // The headwall at 56 degrees or steeper, however wide the massif. As a share of the roof alone it
+  // was a 30 degree bank on the wide massifs: from the pad of seed 349433, 21 of 72 bearings showed
+  // rock over the trees. With this, 31, and the south is meadow, a rock wall, peaks and snow in one
+  // look; the ground a Buggy reaches without a road stays 19 to 30 percent on nine seeds of nine.
+  headwallGrade: 1.5,
+  // Walled most of the way round, with a few broad side valleys through the wall. The first draw
+  // had a narrow ramp every couple of hundred metres: a ramp 40 m wide between two rising walls
+  // is over the limit everywhere but its centre line. Half as many gap lines, each wide enough to
+  // carry a floor; from the pad of seed 349433 the south is then an open valley rising to peaks
+  // where it was a wall with no sky over it.
+  troughRamp: 0.1,
+  troughGapCells: 2,
+  troughGapFine: 0.1,
+  // And one side valley beside every pad, whatever the noise did (see padGate).
+  padGate: 250,
+  keepGates: 6,
   arete: 0.3,
   trough: 70,
   troughLedge: 8,
@@ -1175,6 +1230,10 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     : null
   /** Cirques cut into the glaciated range, on the 8 m lattice: centre cell, floor height over the valley floor, radius (m). */
   const cirques: { i: number; j: number; floor: number; radius: number }[] = []
+  /** The glaciated range's side valleys through its trough wall: where each leaves the open ground, the way it runs in, and how far. */
+  const sideValleys: { x: number; z: number; ux: number; uz: number; length: number; halfWidth: number }[] = []
+  /** The trough wall's height (m) at each cell that stands on its face or its lip, 0 elsewhere; 8 m lattice. */
+  const wallHigh = new Float32Array(T.glaciate && T.trough > 0 ? fineCount : 0)
   // The ranges keep the crag field's footprint, dilated a little for their aprons: the meadows,
   // the lake basins and the pads' approaches stay open.
   const inside = new Float64Array(fineCount)
@@ -1274,6 +1333,57 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     const width = blur(crest, fineN, 6, 2)
     const headSite = new Uint8Array(fineCount)
     const pSeed = subSeed(options.seed, 1009)
+    const gapCells = Math.max(1, Math.round(T.troughGapCells))
+    // Each gate is a line from the range's edge straight in: from the pad, the nearest point of a
+    // set lies along the set's own normal, so the line runs square to the wall.
+    const gates: { x: number; z: number; ux: number; uz: number; length: number }[] = []
+    if (T.trough > 0 && T.keepGates > 0) {
+      const count = Math.round(T.keepGates)
+      for (const o of options.keep ?? []) {
+        const turn = (subSeed(options.seed, 1013) % 3600) / 3600 * Math.PI * 2
+        for (let g = 0; g < count; g++) {
+          const a = turn + (g / count) * Math.PI * 2
+          const ux = Math.cos(a), uz = Math.sin(a)
+          // The massif's width a few cells past the meadow's edge (the edge is o.radius + 80 out).
+          const out = o.radius + 80 + 3 * fineCell
+          const k = wrapIndex(Math.round((o.z + uz * out + size / 2) / fineCell), fineN) * fineN + wrapIndex(Math.round((o.x + ux * out + size / 2) / fineCell), fineN)
+          const here = width[k] > crest[k] ? width[k] : crest[k]
+          if (!(here > 0)) continue
+          gates.push({ x: o.x + ux * (o.radius + 80), z: o.z + uz * (o.radius + 80), ux, uz, length: 0.85 * here })
+        }
+      }
+    }
+    if (T.trough > 0 && T.padGate > 0) {
+      const reach = Math.ceil(T.padGateReach / fineCell)
+      for (const pad of options.pads) {
+        const pi = Math.round((pad.x + size / 2) / fineCell), pj = Math.round((pad.z + size / 2) / fineCell)
+        let best = -1, bestD = Infinity, bestI = 0, bestJ = 0
+        // Failing a massif that wide, the widest one in reach.
+        let widest = -1, widestW = 0, widestI = 0, widestJ = 0
+        for (let dj = -reach; dj <= reach; dj++) {
+          const row = wrapIndex(pj + dj, fineN) * fineN
+          for (let di = -reach; di <= reach; di++) {
+            const k = row + wrapIndex(pi + di, fineN)
+            // The edge: massif cells a cell or two in from open ground.
+            if (!(dist[k] > 0) || dist[k] > 2.5 * fineCell) continue
+            const d = di * di + dj * dj
+            if (d > reach * reach) continue
+            const here = width[k] > crest[k] ? width[k] : crest[k]
+            if (here >= T.padGate) { if (d < bestD) { bestD = d; best = k; bestI = di; bestJ = dj } }
+            else if (here > widestW) { widestW = here; widest = k; widestI = di; widestJ = dj }
+          }
+        }
+        if (best < 0) { best = widest; bestI = widestI; bestJ = widestJ }
+        if (best < 0) continue
+        const away = Math.hypot(bestI, bestJ) || 1
+        const w = width[best] > crest[best] ? width[best] : crest[best]
+        gates.push({
+          x: (pi + bestI) * fineCell - size / 2, z: (pj + bestJ) * fineCell - size / 2,
+          ux: bestI / away, uz: bestJ / away, length: 0.85 * w,
+        })
+      }
+    }
+    for (const g of gates) sideValleys.push({ ...g, halfWidth: T.padGateWidth })
     for (let j = 0; j < fineN; j++) {
       const zN = (j * fineCell) / size
       for (let i = 0; i < fineN; i++) {
@@ -1299,24 +1409,42 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         // Buggy gets onto the shelves, and with the rock this far out there is no other.
         let walled = 0
         if (T.trough > 0) {
-          const gap = pperlin(xN * 6, zN * 6, pSeed + 11, 6, 6) + 0.35 * pperlin(xN * 17, zN * 17, pSeed + 12, 17, 17)
+          const gap = pperlin(xN * gapCells, zN * gapCells, pSeed + 11, gapCells, gapCells) + T.troughGapFine * pperlin(xN * 17, zN * 17, pSeed + 12, 17, 17)
           // Either broad gaps (a share of the edge is unwalled), or narrow ramps: the wall runs
           // nearly all the way round and a ramp climbs through it wherever the noise crosses zero,
           // so a massif keeps its face from the valley and a Buggy still finds a way up every
           // couple of hundred metres.
           walled = T.troughRamp > 0 ? smoothstep(T.troughRamp, T.troughRamp + T.troughEdge, gap < 0 ? -gap : gap) : smoothstep(T.troughGaps - 0.5, T.troughGaps - 0.32, gap)
+          for (const g of gates) {
+            let dx = i * fineCell - size / 2 - g.x, dz = j * fineCell - size / 2 - g.z
+            dx -= size * Math.round(dx / size); dz -= size * Math.round(dz / size)
+            const run = clamp(dx * g.ux + dz * g.uz, -24, g.length)
+            const off = Math.hypot(dx - run * g.ux, dz - run * g.uz)
+            const shut = smoothstep(T.padGateWidth, T.padGateWidth + 40, off)
+            if (shut < walled) walled = shut
+          }
         }
         let t3 = T.alpShare * (1 + 0.3 * wide) + T.gapReach * (1 - walled) * (T.trough > 0 ? 1 : 0)
         if (t3 > 0.85) t3 = 0.85
+        if (T.alpWide > 0 && t3 * wHere > T.alpWide) t3 = T.alpWide / wHere
         let alp = T.alpGrade * t3 * wHere
         if (alp > T.alpMax) alp = T.alpMax
+        // A ramp reaches the same shelf at its own, gentler grade: further in, through the gap.
+        const gapHere = T.trough > 0 && T.rampGrade > 0 ? 1 - walled : 0
+        if (gapHere > 0) {
+          let deep = alp / (T.rampGrade * wHere)
+          if (deep > 0.85) deep = 0.85
+          if (deep > t3) t3 += (deep - t3) * gapHere
+        }
         // Up the alp two ways, mixed by where on the range it is: an even ramp, or a footslope, a
         // steep bank and a shelf above it. Past its inner edge it goes on rising, gently.
         const along = t < t3 ? t / t3 : 1
         const t1 = T.footShare, t2 = t1 + T.wallShare
         const h1 = T.footRise, h2 = h1 + T.wallRise
         const stepped = along < t1 ? h1 * along / t1 : along < t2 ? h1 + (h2 - h1) * (along - t1) / (t2 - t1) : h2 + (1 - h2) * (along - t2) / (1 - t2)
-        const ramp = smoothstep(-0.25, 0.2, tall)
+        // A gap is always the even ramp: a bank across it would shut the way it is there to be.
+        let ramp = smoothstep(-0.25, 0.2, tall)
+        if (T.trough > 0 && 1 - walled > ramp) ramp = 1 - walled
         let y = alp * (stepped + (along - stepped) * ramp)
         if (t > t3) y += 0.35 * alp * (t - t3) / (1 - t3)
         // The trough wall: from a scree foot a little way in, up to the shelf in one face. Its
@@ -1347,6 +1475,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
               y += (wall - y) * walled * stands
               // Rock from just above the foot to the lip; the foot itself is left to settle as scree.
               wallRock = walled * stands * (s < 1 ? smoothstep(0.08, 0.3, s) : 1 - smoothstep(0, 16, t * wHere - foot - high / T.troughGrade))
+              wallHigh[k] = high * walled * stands
               if (ledges && walled === 1 && t <= t3 && high >= 20) ledges.mark(k, i, j, high, dist)
             }
           }
@@ -1370,7 +1499,13 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
           let peak = (T.summit - (y > alp ? y : alp)) * (0.72 + 0.28 * smoothstep(-0.35, 0.35, tall))
           const most = T.wallGrade * (1 - t3) * wHere
           if (peak > most) peak = most
-          const a = T.headwallShare, b = T.headwallLift
+          let a = T.headwallShare
+          const b = T.headwallLift
+          // The headwall no gentler than headwallGrade: on a wide massif it takes less of the roof.
+          if (T.headwallGrade > 0) {
+            const run = b * peak / (T.headwallGrade * (1 - t3) * wHere)
+            if (run < a) a = run < 0.04 ? 0.04 : run
+          }
           const rise = u < a ? b * u / a : b + (1 - b) * (u - a) / (1 - a)
           y += peak * rise
           q = peak * rise / (T.summit - alp)
@@ -1778,5 +1913,6 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     fineN, floor, relief: newRelief,
     /** Cirques cut into the glaciated range: centre (world metres) and radius. Empty in the eroded ranges. */
     cirques: cirques.map(c => ({ x: c.i * fineCell - size / 2, z: c.j * fineCell - size / 2, radius: c.radius })),
+    sideValleys, wallHigh,
   }
 }
