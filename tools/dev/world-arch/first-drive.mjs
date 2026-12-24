@@ -49,7 +49,8 @@
  * same for each picture, with how light it is (darkest/mean/lightest, 0 to 255). It is a failure, with a
  * FAIL line and a non-zero exit, when the vehicle is never let go, falls, loses its speed at the plane, stops dead
  * against nothing, touches anything solid the picture does not show, or is put somewhere, held again or
- * moved by anything but physics (drive-on.mjs). A clip shows how it looks and not how smooth it is: under
+ * moved by anything but physics (drive-on.mjs). Lava and water that slow it or hold it are named and are no
+ * failure: in-lava.png or in-water.png shows whether the picture has them. A clip shows how it looks and not how smooth it is: under
  * the film's clock the rest of the world is built between two of its frames.
  *
  * $ARCH_SPEED is the speed to hold on the way in, m/s (default 16).

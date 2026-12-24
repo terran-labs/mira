@@ -48,10 +48,15 @@ export function installShots() {
     if (is(terrain.ice)) return 'the ice'
     return collider.parent() ? 'something that moves' : 'other scenery'
   }
+  /** The liquid a vehicle at `at` has its wheels in, 'lava' or 'water', and how far over them it stands. Null out of it, and on ice. */
+  shots.liquid = (at, vehicle) => {
+    const kind = terrain.liquidKindAt?.(at.x, at.z) ?? null, deep = kind ? terrain.liquidHeightAt(at.x, at.z) - (at.y - vehicle.restHeight()) : 0
+    return deep > 0.05 ? { kind, deep } : null
+  }
   /** Where a vehicle is drawn: by the arch's own axes, and how high over what it stands on. */
   shots.look = vehicle => {
     const at = vehicle.object.position, v = vehicle.body.linvel(), size = terrain.wrapSize ?? 0
-    const seen = { x: at.x, y: at.y, z: at.z, speed: Math.hypot(v.x, v.y, v.z), vy: v.y, front: null, side: null, over: null, on: null, buried: terrain.heightAt(at.x, at.z) - at.y }
+    const seen = { x: at.x, y: at.y, z: at.z, speed: Math.hypot(v.x, v.y, v.z), vy: v.y, front: null, side: null, over: null, on: null, buried: terrain.heightAt(at.x, at.z) - at.y, liquid: shots.liquid(at, vehicle) }
     const site = worldArch.standing
     if (site) {
       const { p, n } = site.pose, near = d => (size > 0 ? d - Math.round(d / size) * size : d), x = near(at.x - p[0]), z = near(at.z - p[2])
@@ -133,9 +138,11 @@ export function recordCrossing({ approach, on, dissolve }) {
       if (off > 0.75) note('jumped', 'farther in one physics step than its speed takes it', `${off.toFixed(2)} m`)
       if (transit.drivingOn) r.path += Math.hypot(t.x - was.x, t.z - was.z)
     }
-    const touched = touching()
+    const touched = touching(), liquid = shots.liquid(t, car), into = liquid && `the ${liquid.kind}`
     for (const { name, where } of touched) if (transit.drivingOn && !PICTURED.includes(name)) note('unseen', name, where)
-    recent.push({ flat, touched })
+    if (liquid && !r.events.some(e => e.kind === 'liquid' && e.what === into)) shots.wanted.push(`in-${liquid.kind}`)
+    if (liquid) note('liquid', into)
+    recent.push({ flat, touched: liquid ? [...touched, { name: into }] : touched })
     if (recent.length > 6) recent.shift()
     const before = recent[0].flat, now = performance.now()
     if (before - flat > 5 && flat < before * 0.6 && now > quietUntil) {
@@ -144,7 +151,7 @@ export function recordCrossing({ approach, on, dissolve }) {
       shots.wanted.push('stopped')
     }
     slow = flat < 0.5 && game.input.external.y > 0.2 ? slow + 1 : 0
-    if (slow === 75) { note('stuck', 'it did not move under throttle for a second and a half', touched.map(w => w.name).join(' and ') || 'touching nothing'); shots.wanted.push('stuck') }
+    if (slow === 75) { note(liquid ? 'held by liquid' : 'stuck', 'it did not move under throttle for a second and a half', [...touched.map(w => w.name), ...(liquid ? [`${liquid.deep.toFixed(1)} m deep in ${into}`] : [])].join(' and ') || 'touching nothing'); shots.wanted.push('stuck') }
   }
   const post = transit.postPhysics
   transit.postPhysics = function (...args) {
@@ -184,7 +191,7 @@ export function recordCrossing({ approach, on, dissolve }) {
     } else if (r.crossedAt === at) shots.take('plane-after', sample)
     if (r.phase === 'on') {
       if (sample.over === null) note('fell', 'there is no ground within 60 m under it')
-      else if (sample.over > 8) note('fell', 'it is high over the ground', `${sample.over.toFixed(1)} m, over ${sample.on}`)
+      else if (sample.over > 8 && !sample.liquid) note('fell', 'it is high over the ground', `${sample.over.toFixed(1)} m, over ${sample.on}`)
       if (sample.buried > 0.5) note('fell', 'it is under the ground the picture shows', `${sample.buried.toFixed(1)} m`)
       const mark = shots.due(on, at - r.leftAt)
       if (mark !== null) {
@@ -271,7 +278,7 @@ export function frameLengths({ from, to }) {
 const ms = v => `${Math.round(v)} ms`
 const metres = v => (typeof v === 'number' ? `${v.toFixed(1)} m` : 'unknown')
 const speed = v => (typeof v === 'number' ? `${v.toFixed(1)} m/s` : 'unknown')
-const places = { moved: 'PUT SOMEWHERE ELSE', jumped: 'JUMPED', 'held again': 'HELD AGAIN', fell: 'FELL', unseen: 'MET WHAT THE PICTURE DOES NOT SHOW', stuck: 'STUCK', stopped: 'STOPPED DEAD', seam: 'went over the seam of the world' }
+const places = { moved: 'PUT SOMEWHERE ELSE', jumped: 'JUMPED', 'held again': 'HELD AGAIN', fell: 'FELL', unseen: 'MET WHAT THE PICTURE DOES NOT SHOW', stuck: 'STUCK', stopped: 'STOPPED DEAD', liquid: 'WENT INTO', 'held by liquid': 'HELD BY THE LIQUID', seam: 'went over the seam of the world' }
 
 /** One frame's line: when it is, where the vehicle was in it and how high over what it stood on. */
 export function describeFrame({ name, about, light, error }, leftAt) {
@@ -279,7 +286,7 @@ export function describeFrame({ name, about, light, error }, leftAt) {
   const lit = `light ${light.map(v => v.toFixed(0)).join('/')}`
   if (about.after !== undefined) return `FRAME ${name}: ${ms(about.after)} after it was gone, ${lit}`
   const when = typeof about.at === 'number' && leftAt !== null ? `${about.at < leftAt ? `${ms(leftAt - about.at)} before` : `${ms(about.at - leftAt)} after`} it was let go, ` : ''
-  const stood = about.over === null ? 'NO GROUND UNDER IT' : `${about.over.toFixed(2)} m over ${about.on}`
+  const stood = `${about.over === null ? 'NO GROUND UNDER IT' : `${about.over.toFixed(2)} m over ${about.on}`}${about.liquid ? `, ${about.liquid.deep.toFixed(1)} m deep in the ${about.liquid.kind}` : ''}`
   return `FRAME ${name}: ${when}${metres(Math.abs(about.front))} ${about.front < 0 ? 'past' : 'in front of'} the plane, ${stood}, ${speed(about.speed)}, up and down ${speed(about.vy)}, ${lit}`
 }
 
@@ -306,13 +313,14 @@ export function driveOnVerdict({ record: r, hold, during, after }) {
   if (!during) lines.push('ON longest frame: not measured, the film draws each frame in its own time')
   const drove = r.samples.filter(s => s.phase === 'on'), stood = drove.filter(s => s.over !== null), high = stood.reduce((a, b) => (b.over > a.over ? b : a), stood[0])
   if (high) lines.push(`ON height over what it stands on: ${Math.min(...stood.map(s => s.over)).toFixed(2)} to ${high.over.toFixed(2)} m, the highest ${ms(high.at - r.leftAt)} after it was let go; fastest fall ${speed(Math.min(0, ...drove.map(s => s.vy)))}; stood on ${[...new Set(stood.map(s => s.on))].join(', ')}`)
-  const told = e => `${places[e.kind]}: ${e.kind === 'stopped' ? `against ${e.what}` : e.what}${e.detail ? ` (${e.detail})` : ''}, ${ms(e.at - r.leftAt)} after it was let go${e.phase === 'shown' ? ', the world on show' : ''}${e.times > 1 ? `, ${e.times} times` : ''}`
+  const wet = r.samples.filter(s => s.liquid && s.at >= r.leftAt), deepest = Math.max(0, ...wet.map(s => s.liquid.deep))
+  const told = e => `${places[e.kind]}: ${e.kind === 'stopped' ? `against ${e.what}` : e.what}${e.detail ? ` (${e.detail})` : ''}, ${ms(e.at - r.leftAt)} after it was let go${e.phase === 'shown' ? ', the world on show' : ''}${e.kind === 'liquid' ? `, at most ${deepest.toFixed(1)} m deep` : e.times > 1 ? `, ${e.times} times` : ''}`
   const again = r.events.filter(e => ['moved', 'jumped', 'held again'].includes(e.kind))
   lines.push(`ON put back or held again: ${again.length || hold.drove?.replaced ? 'YES, below' : 'never'}`)
   if (hold.drove?.replaced) failures.push('the picture was dropped: the room or a setting changed the ground under the driver')
   for (const event of r.events) {
-    // Against something that can be seen a stop is only a stop: look at the frame.
-    if (event.kind === 'seam' || (event.kind === 'stopped' && event.what !== 'nothing')) lines.push(`ON ${told(event)}`)
+    // Against something that can be seen a stop is only a stop, and lava and water slow and hold a vehicle by physics: look at the frame.
+    if (['seam', 'liquid', 'held by liquid'].includes(event.kind) || (event.kind === 'stopped' && event.what !== 'nothing')) lines.push(`ON ${told(event)}`)
     else failures.push(told(event))
   }
   return { lines, failures }
