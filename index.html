@@ -5,7 +5,7 @@
     // THROWAWAY, frame cost of the bed breakup only (#898), never merged. Sets the world, the level, the device and the switch
     // before anything loads: the ground's shader is compiled for what the page starts as. A link may choose: ?bedview=fire|desert&bed=0|1.
     (() => {
-      const build = { view: 'fire', arm: 1, phone: 0, level: 3 } // BUILD
+      const build = { view: 'desert', arm: 0, phone: 0, level: 3 } // BUILD
       const q = new URLSearchParams(location.search), linked = q.has('bedview')
       const view = q.get('bedview') || build.view, arm = q.has('bed') ? Number(q.get('bed')) : build.arm
       q.set('planet', view === 'desert' ? 'desert' : 'volcanic'); q.set('seed', '4'); q.delete('world')
