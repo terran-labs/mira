@@ -41,7 +41,17 @@ export interface LeadOptions {
   width: number
   length: number
   shelf: number
+  /** Great leads (#1019): how many on a 2048 m tile (scaled by tile area), their length and widest open water. */
+  great?: number
+  greatLength?: number
+  greatWidth?: number
+  /** Floe basins (#1019): how many on a 2048 m tile, and the widest across, metres of open water. */
+  basins?: number
+  basinSize?: number
 }
+
+/** What a shape in the plan is (`LeadPlan.kinds`). */
+export const LEAD_KIND = { lead: 0, pool: 1, great: 2, basin: 3 } as const
 
 export interface LeadPlan {
   /** Capsules as [ax, az, bx, bz, radius] runs: the open water out to the outer edge of the shelf. */
@@ -49,6 +59,10 @@ export interface LeadPlan {
   count: number
   /** Where each shape (one lead's chain, or one pool) starts in `caps`, in capsules; the last entry is `count`. */
   shapes: Int32Array
+  /** What each shape is, aligned with `shapes` (one fewer entries): LEAD_KIND. */
+  kinds: Uint8Array
+  /** The terrain grid's cell, metres: the ice-top grid starts the shelf's drop one cell inside the edge. */
+  cell: number
   shelf: number
   size: number
   sea: number
@@ -61,7 +75,7 @@ export interface LeadPlan {
 
 /** The empty plan: solid ice everywhere. */
 export function emptyLeadPlan(size: number, sea: number, shelf: number): LeadPlan {
-  return { caps: new Float64Array(0), count: 0, shapes: new Int32Array(1), shelf, size, sea, bucket: 32, nb: 1, starts: new Int32Array(2), items: new Int32Array(0) }
+  return { caps: new Float64Array(0), count: 0, shapes: new Int32Array(1), kinds: new Uint8Array(0), cell: 4, shelf, size, sea, bucket: 32, nb: 1, starts: new Int32Array(2), items: new Int32Array(0) }
 }
 
 const unit = (h: number): number => (h >>> 8) / 16777216
@@ -121,12 +135,21 @@ export function planLeads(data: TerrainData, sea: number, o: LeadOptions): LeadP
       if (!(ground(x + ux * r, z + uz * r) < sea - LEAD_MIN_DEPTH)) return false
       if (!(ground(x + ux * (r + LEAD_LAND_CLEAR), z + uz * (r + LEAD_LAND_CLEAR)) < sea - 1)) return false
       if (!(ground(x + ux * (r * 0.5), z + uz * (r * 0.5)) < sea - LEAD_MIN_DEPTH)) return false
+      // Wide discs (great leads, basins): two more rings, so an islet between them is not missed.
+      if (r > 40) {
+        if (!(ground(x + ux * (r * 0.75), z + uz * (r * 0.75)) < sea - LEAD_MIN_DEPTH)) return false
+        if (!(ground(x + ux * (r * 0.25), z + uz * (r * 0.25)) < sea - LEAD_MIN_DEPTH)) return false
+      }
     }
     return true
   }
   const fits = (x: number, z: number, r: number): boolean => deepDisc(x, z, r) && clearOfSites(x, z, r)
   const caps: number[] = []
   const shapes: number[][] = []
+  const kinds: number[] = []
+  const areaScale = (size / 2048) * (size / 2048)
+  /** A per-2-km count scaled by the tile's area: at least one when asked for, at most `cap`. */
+  const scaled = (n: number | undefined, cap: number): number => (n ?? 0) > 0 ? Math.max(1, Math.min(cap, Math.round((n ?? 0) * areaScale))) : 0
   /** No overlap with an earlier shape (a lead may touch its own previous capsule). */
   const apart = (x: number, z: number, r: number, from: number): boolean => {
     for (let s = 0; s < from; s++) {
@@ -141,8 +164,61 @@ export function planLeads(data: TerrainData, sea: number, o: LeadOptions): LeadP
   const pick = (i: number, salt: number): number => (unit(hash2(i, salt, seed)) - 0.5) * size
   const outer = (open: number): number => open + o.shelf
 
+  /** A wandering chain from (x, z): `segments` capsules over `length` metres, widest open water `widest`, thin at both ends to `endOpen`. */
+  const chainFrom = (salt: number, segments: number, length: number, widest: number, endOpen: number): number[] => {
+    let x = pick(salt, 1), z = pick(salt, 2)
+    let [dx, dz] = hashedDirection(seed, salt, 3)
+    const seg = length / segments
+    const chain: number[] = []
+    const thin = Math.max(0, Math.min(1, 1 - endOpen / widest))
+    for (let k = 0; k < segments; k++) {
+      const m = (k + 0.5) / segments, taper = 1 - (2 * m - 1) * (2 * m - 1) * thin
+      const r = outer(widest * 0.5 * taper)
+      const nx = x + dx * seg, nz = z + dz * seg
+      if (!fits(x, z, r) || !fits(nx, nz, r) || !fits((x + nx) / 2, (z + nz) / 2, r) || !apart(nx, nz, r, shapes.length)) break
+      chain.push(x, z, nx, nz, r)
+      x = nx; z = nz
+      const bend = (unit(hash2(salt, 10 + k, seed)) - 0.5) * 0.7
+      const ex = dx - dz * bend, ez = dz + dx * bend, l = Math.sqrt(ex * ex + ez * ez)
+      dx = ex / l; dz = ez / l
+    }
+    return chain
+  }
+
+  // Floe basins (#1019): broad, irregular open water, two or three fat overlapping capsules round a
+  // centre. Tried at full size, then shrunk in steps to 200 m across before giving up a slot.
+  const basinCount = scaled(o.basins, 12)
+  for (let i = 0, tries = 0; shapes.length < basinCount && tries < 300; tries++, i++) {
+    const salt = 3000 + i
+    const full = (o.basinSize ?? 420) * (0.83 + 0.17 * unit(hash2(salt, 4, seed)))
+    for (let across = full; across >= 200 - 1e-6; across *= 0.85) {
+      const R = across / 2, x = pick(salt, 1), z = pick(salt, 2)
+      const lobes = 2 + (hash2(salt, 5, seed) % 2)
+      const shape: number[] = []
+      for (let k = 0; k < lobes; k++) {
+        const [dx, dz] = hashedDirection(seed, salt, 6 + k)
+        const len = R * (0.25 + 0.3 * unit(hash2(salt, 20 + k, seed))), r = outer(R * (0.62 + 0.2 * unit(hash2(salt, 30 + k, seed))))
+        const bx = x + dx * len, bz = z + dz * len
+        if (!fits(x, z, r) || !fits(bx, bz, r) || !apart(bx, bz, r, shapes.length)) { shape.length = 0; break }
+        shape.push(x, z, bx, bz, r)
+      }
+      if (shape.length) { shapes.push(shape); kinds.push(LEAD_KIND.basin); break }
+    }
+  }
+  // Great leads (#1019): long wandering cracks, landmarks from the air, tapering to a narrow end.
+  const greatCount = scaled(o.great, 5)
+  for (let i = 0, tries = 0, made = 0; made < greatCount && tries < 200; tries++, i++) {
+    const salt = 2000 + i
+    const segments = 12 + (hash2(salt, 7, seed) % 5)
+    const length = (o.greatLength ?? 1100) * (0.82 + 0.36 * unit(hash2(salt, 8, seed)))
+    const widest = (o.greatWidth ?? 58) * (0.78 + 0.42 * unit(hash2(salt, 9, seed)))
+    const chain = chainFrom(salt, segments, length, widest, 6)
+    // Most of its length, or it is not a great lead.
+    if (chain.length >= 5 * Math.ceil(segments * 0.75)) { shapes.push(chain); kinds.push(LEAD_KIND.great); made++ }
+  }
+  const before = shapes.length
   // Polynyas: one capsule each, short and round.
-  for (let i = 0, tries = 0; shapes.length < o.pools && tries < 400; tries++, i++) {
+  for (let i = 0, tries = 0; shapes.length - before < o.pools && tries < 400; tries++, i++) {
     const r = outer(o.width * (0.7 + 0.8 * unit(hash2(i, 3, seed))))
     const x = pick(i, 1), z = pick(i, 2)
     if (!fits(x, z, r) || !apart(x, z, r, shapes.length)) continue
@@ -152,6 +228,7 @@ export function planLeads(data: TerrainData, sea: number, o: LeadOptions): LeadP
     const ax = x - dx * len * 0.5, az = z - dz * len * 0.5, bx = x + dx * len * 0.5, bz = z + dz * len * 0.5
     if (!fits(ax, az, r) || !fits(bx, bz, r)) continue
     shapes.push([ax, az, bx, bz, r])
+    kinds.push(LEAD_KIND.pool)
   }
   const pools = shapes.length
   // Leads: a wandering chain of capsules, widest in the middle, tapering to a crack at each end.
@@ -176,11 +253,11 @@ export function planLeads(data: TerrainData, sea: number, o: LeadOptions): LeadP
       const ex = dx - dz * bend, ez = dz + dx * bend, l = Math.sqrt(ex * ex + ez * ez)
       dx = ex / l; dz = ez / l
     }
-    if (chain.length >= 15) shapes.push(chain)
+    if (chain.length >= 15) { shapes.push(chain); kinds.push(LEAD_KIND.lead) }
   }
   const starts = [0]
   for (const c of shapes) { for (const v of c) caps.push(v); starts.push(caps.length / 5) }
-  return bucketize(Float64Array.from(caps), Int32Array.from(starts), o.shelf, size, sea)
+  return bucketize(Float64Array.from(caps), Int32Array.from(starts), Uint8Array.from(kinds), data.cell, o.shelf, size, sea)
 }
 
 function hashedDirection(seed: number, i: number, salt: number): [number, number] {
@@ -206,10 +283,10 @@ function segmentDistance(x: number, z: number, ax: number, az: number, bx: numbe
 /** A plan from capsules given directly ([ax, az, bx, bz, outer radius] runs): for tests and tools. */
 export function leadPlanOf(caps: readonly number[], shelf: number, size: number, sea: number): LeadPlan {
   // Each capsule a shape of its own.
-  return bucketize(Float64Array.from(caps), Int32Array.from({ length: caps.length / 5 + 1 }, (_, i) => i), shelf, size, sea)
+  return bucketize(Float64Array.from(caps), Int32Array.from({ length: caps.length / 5 + 1 }, (_, i) => i), new Uint8Array(caps.length / 5), 4, shelf, size, sea)
 }
 
-function bucketize(caps: Float64Array, shapes: Int32Array, shelf: number, size: number, sea: number): LeadPlan {
+function bucketize(caps: Float64Array, shapes: Int32Array, kinds: Uint8Array, cell: number, shelf: number, size: number, sea: number): LeadPlan {
   const count = caps.length / 5
   const bucket = 32
   const nb = Math.max(1, Math.ceil(size / bucket))
@@ -231,7 +308,7 @@ function bucketize(caps: Float64Array, shapes: Int32Array, shelf: number, size: 
   starts[lists.length] = total
   const items = new Int32Array(total)
   for (let k = 0, p = 0; k < lists.length; k++) for (const c of lists[k]) items[p++] = c
-  return { caps, count, shapes, shelf, size, sea, bucket, nb, starts, items }
+  return { caps, count, shapes, kinds, cell, shelf, size, sea, bucket, nb, starts, items }
 }
 
 /**
@@ -292,6 +369,16 @@ export function nearestLead(plan: LeadPlan, x: number, z: number, reach: number,
   out.edge = best
   out.open = caps[k + 4] - plan.shelf
   return out
+}
+
+/**
+ * Metres inside open water at least `depth` deep at (x, z): positive inside, negative outside, never
+ * changing faster than a metre per metre. The shelving ice (2.6 m down per `shelf` metres, starting
+ * one grid cell inside the edge) is what makes the edge shallow; planning keeps the bed at least
+ * LEAD_MIN_DEPTH down under every lead, so the shelf is the limit for any depth up to that.
+ */
+export function leadOpenAt(plan: LeadPlan, x: number, z: number, depth: number): number {
+  return -leadEdgeAt(plan, x, z) - (plan.cell + Math.max(0, depth) * plan.shelf / SHELF_DROP)
 }
 
 /** Metres the ice top lies below the sea at signed edge distance `d` (see leadEdgeAt). */

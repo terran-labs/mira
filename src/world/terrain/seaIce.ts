@@ -76,22 +76,30 @@ export function createSeaIceCollider(world: RAPIER.World, data: TerrainData, cen
  * (#813, tests/water/frozen-shore-813.test.ts). The edge distance is evaluated exactly per
  * fragment over at most LEAD_SLOTS capsules, so the rim is smooth at any distance.
  *
- * LEAD_SLOTS holds every capsule a world plans at the default shape (39 on seed 373048), so at the
- * defaults nothing is ever left out and nothing pops. Turned up past that, the farthest leads
+ * LEAD_SLOTS holds every capsule a world plans at the default shape (leads, pools, great leads and
+ * floe basins, about 80), so at the defaults nothing is ever left out and nothing pops. Turned up past that, the farthest leads
  * drop out whole: each kept lead carries a weight that falls from 1 to 0 over the last FADE_BAND metres before
  * the range of the farthest one kept, so a lead fades away into plain ice at range instead of
  * vanishing when the set changes.
  */
-export const LEAD_SLOTS = 48
+export const LEAD_SLOTS = 96
 /** Metres over which a lead at the edge of the kept set fades into plain ice. */
 const FADE_BAND = 150
 /** Beyond this signed distance a lead adds nothing to the look (the rim's widest band). */
 const LOOK_REACH = 8
-const leadEnds = uniformArray(Array.from({ length: LEAD_SLOTS }, () => new THREE.Vector4()), 'vec4')
-const leadRadii = uniformArray(Array.from({ length: LEAD_SLOTS }, () => new THREE.Vector4()), 'vec4')
-/** Per kept shape (one lead, or one pool): bounding circle centre and radius, and its fade weight; and its capsule range. */
-const leadShapes = uniformArray(Array.from({ length: LEAD_SLOTS }, () => new THREE.Vector4()), 'vec4')
-const leadRanges = uniformArray(Array.from({ length: LEAD_SLOTS }, () => new THREE.Vector4()), 'vec4')
+/**
+ * Every lead slot in one uniform array, so the lead water and the ice bind one buffer for them, not
+ * four (WebGPU allows 12 uniform buffers per stage, and the sea surface already uses most of them).
+ * Four blocks of LEAD_SLOTS vec4s at fixed offsets, read the same way by `leadEdge` and
+ * `seaLeadEdgeFromSlots`:
+ *  - LEAD_ENDS + capsule: its two end points (ax, az, bx, bz);
+ *  - LEAD_RADII + capsule: its radius in x;
+ *  - LEAD_SHAPES + shape: bounding circle centre and radius, and its fade weight;
+ *  - LEAD_RANGES + shape: its capsule range (start, end).
+ */
+const LEAD_ENDS = 0, LEAD_RADII = LEAD_SLOTS, LEAD_SHAPES = 2 * LEAD_SLOTS, LEAD_RANGES = 3 * LEAD_SLOTS
+const leadData = uniformArray(Array.from({ length: 4 * LEAD_SLOTS }, () => new THREE.Vector4()), 'vec4')
+const leadSlot = (at: THREE.Node<'int'>, block: number): THREE.Node<'vec4'> => leadData.element(at.add(block)) as unknown as THREE.Node<'vec4'>
 const leadShapeCount = uniform(0, 'int')
 const leadShelf = uniform(10)
 /** The sea level the leads cut, metres: below it is the shelf mesh, which the hole never removes. */
@@ -131,18 +139,17 @@ export function updateSeaLeadSlots(caps: Float64Array, shapes: Int32Array, shelf
   let used = 0, kept = 0
   while (kept < n && used + (shapes[live[kept].s + 1] - shapes[live[kept].s]) <= LEAD_SLOTS) { used += shapes[live[kept].s + 1] - shapes[live[kept].s]; kept++ }
   const reach = kept < n ? live[kept].d : Infinity
-  const ends = leadEnds.array as THREE.Vector4[], radii = leadRadii.array as THREE.Vector4[]
-  const shapeU = leadShapes.array as THREE.Vector4[], rangeU = leadRanges.array as THREE.Vector4[]
+  const data = leadData.array as THREE.Vector4[]
   let slot = 0
   for (let i = 0; i < kept; i++) {
     const e = live[i], a = shapes[e.s], b = shapes[e.s + 1]
     const f = reach === Infinity ? 1 : Math.min(1, Math.max(0, (reach - e.d) / FADE_BAND))
-    shapeU[i].set(e.cx + e.ox, e.cz + e.oz, e.r + LOOK_REACH, f * f * (3 - 2 * f))
-    rangeU[i].set(slot, slot + b - a, 0, 0)
+    data[LEAD_SHAPES + i].set(e.cx + e.ox, e.cz + e.oz, e.r + LOOK_REACH, f * f * (3 - 2 * f))
+    data[LEAD_RANGES + i].set(slot, slot + b - a, 0, 0)
     for (let c = a; c < b; c++, slot++) {
       const k = c * 5
-      ends[slot].set(caps[k] + e.ox, caps[k + 1] + e.oz, caps[k + 2] + e.ox, caps[k + 3] + e.oz)
-      radii[slot].set(caps[k + 4], 0, 0, 0)
+      data[LEAD_ENDS + slot].set(caps[k] + e.ox, caps[k + 1] + e.oz, caps[k + 2] + e.ox, caps[k + 3] + e.oz)
+      data[LEAD_RADII + slot].set(caps[k + 4], 0, 0, 0)
     }
   }
   leadShapeCount.value = kept
@@ -150,10 +157,10 @@ export function updateSeaLeadSlots(caps: Float64Array, shapes: Int32Array, shelf
   // The coarse reject: a circle round every kept lead's own circle.
   if (kept > 0) {
     let bx = 0, bz = 0
-    for (let i = 0; i < kept; i++) { bx += shapeU[i].x; bz += shapeU[i].y }
+    for (let i = 0; i < kept; i++) { bx += data[LEAD_SHAPES + i].x; bz += data[LEAD_SHAPES + i].y }
     bx /= kept; bz /= kept
     let br = 0
-    for (let i = 0; i < kept; i++) br = Math.max(br, Math.hypot(shapeU[i].x - bx, shapeU[i].y - bz) + shapeU[i].z)
+    for (let i = 0; i < kept; i++) { const sh = data[LEAD_SHAPES + i]; br = Math.max(br, Math.hypot(sh.x - bx, sh.y - bz) + sh.z) }
     leadBound.value.set(bx, bz, br, 0)
   } else leadBound.value.set(0, 0, -1, 0)
   leadShelf.value = shelf > 0 ? shelf : 10
@@ -171,17 +178,17 @@ const leadEdge = Fn(([p]: [THREE.Node<'vec2'>]) => {
   // Named counters (#775): nested TSL loops otherwise both declare `i` and the inner one corrupts the outer.
   Loop({ start: 0, end: leadShapeCount, type: 'int', condition: '<', name: 'leadShape' } as never, (inputs: unknown) => {
     const { leadShape } = inputs as { leadShape: THREE.Node<'int'> }
-    const shape = leadShapes.element(leadShape) as unknown as THREE.Node<'vec4'>
+    const shape = leadSlot(leadShape, LEAD_SHAPES)
     const off = p.sub(shape.xy)
     If(dot(off, off).lessThan(shape.z.mul(shape.z)), () => {
-      const range = leadRanges.element(leadShape) as unknown as THREE.Node<'vec4'>
+      const range = leadSlot(leadShape, LEAD_RANGES)
       Loop({ start: range.x.toInt(), end: range.y.toInt(), type: 'int', condition: '<', name: 'leadCap' } as never, (inputs: unknown) => {
         const c = (inputs as { leadCap: THREE.Node<'int'> }).leadCap
-        const e = leadEnds.element(c) as unknown as THREE.Node<'vec4'>
+        const e = leadSlot(c, LEAD_ENDS)
         const a = e.xy, ab = e.zw.sub(a)
         const ap = p.sub(a)
         const t = dot(ap, ab).div(dot(ab, ab).max(1e-6)).clamp(0, 1)
-        const d = ap.sub(ab.mul(t)).length().sub((leadRadii.element(c) as unknown as THREE.Node<'vec4'>).x)
+        const d = ap.sub(ab.mul(t)).length().sub(leadSlot(c, LEAD_RADII).x)
         // A lead fading out at the edge of the kept set reads as plain ice by its weight (shape.w).
         best.assign(best.min(mix(float(LOOK_REACH), d, shape.w)))
       })
@@ -199,16 +206,15 @@ const leadEdge = Fn(([p]: [THREE.Node<'vec2'>]) => {
 export function seaLeadEdgeFromSlots(x: number, z: number): number {
   const b = leadBound.value
   if (!((x - b.x) ** 2 + (z - b.y) ** 2 < b.z * Math.max(0, b.z))) return LOOK_REACH
-  const ends = leadEnds.array as THREE.Vector4[], radii = leadRadii.array as THREE.Vector4[]
-  const shapes = leadShapes.array as THREE.Vector4[], ranges = leadRanges.array as THREE.Vector4[]
+  const data = leadData.array as THREE.Vector4[]
   let best = LOOK_REACH
   for (let i = 0; i < (leadShapeCount.value as number); i++) {
-    const sh = shapes[i]
+    const sh = data[LEAD_SHAPES + i], range = data[LEAD_RANGES + i]
     if (!((x - sh.x) ** 2 + (z - sh.y) ** 2 < sh.z * sh.z)) continue
-    for (let c = ranges[i].x; c < ranges[i].y; c++) {
-      const e = ends[c], abx = e.z - e.x, abz = e.w - e.y, apx = x - e.x, apz = z - e.y
+    for (let c = range.x; c < range.y; c++) {
+      const e = data[LEAD_ENDS + c], abx = e.z - e.x, abz = e.w - e.y, apx = x - e.x, apz = z - e.y
       const t = Math.min(1, Math.max(0, (apx * abx + apz * abz) / Math.max(1e-6, abx * abx + abz * abz)))
-      const d = Math.hypot(apx - abx * t, apz - abz * t) - radii[c].x
+      const d = Math.hypot(apx - abx * t, apz - abz * t) - data[LEAD_RADII + c].x
       best = Math.min(best, LOOK_REACH + (d - LOOK_REACH) * sh.w)
     }
   }
@@ -278,10 +284,15 @@ fn seaIceBlendF16(floeMixIn: f32, scourIn: f32, ridgeIn: f32, cracksIn: f32, gra
 }
 `)
 
-export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE.MeshStandardNodeMaterial {
+/**
+ * `leads: false` makes ice that is never cut by the open leads: a floe floating in one (#1019) is
+ * the same ice, drawn whole. It is its own pipeline; prepare it under the loading cover.
+ */
+export function createSeaIceMaterial(options: { clipmap?: boolean; leads?: boolean } = {}): THREE.MeshStandardNodeMaterial {
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.4, metalness: 0 })
   material.name = 'sea-ice'
-  material.customProgramCacheKey = () => 'sea-ice'
+  const cut = options.leads !== false
+  material.customProgramCacheKey = () => cut ? 'sea-ice' : 'sea-ice-whole'
   // Uniform-branch clipmap vs plain mesh geometry so the sea-ice horizon apron and clipmap rings
   // share one vertex/fragment program and WebGPU pipeline instead of compiling two ~39 KB copies.
   const isClipmap = uniform(options.clipmap ? 1 : 0)
@@ -444,6 +455,13 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
   // there, with the shelf beneath it as its own mesh of this material below the sea level (the
   // collider's ramp, seaLeads.ts shelfGeometry). On the ice: a thin dark wet line at the edge and a
   // few metres of brash and snow along the lip, broken up by the ice's own grain.
+  if (!cut) {
+    // Whole ice (a floe): no hole, no rim, no shelf; the ice's own look only.
+    material.colorNode = iceColour
+    material.roughnessNode = iceRough
+    useSubsurfaceLighting(material, float(ICE_SHARE), SNOW_TINT, true)
+    return material
+  }
   const sdRaw = leadEdge(positionWorld.xz).toVar()
   const shelf = positionWorld.y.lessThan(leadSea.sub(0.05))
   material.maskNode = sdRaw.greaterThanEqual(0).or(shelf)

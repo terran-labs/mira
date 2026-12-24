@@ -13,15 +13,19 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { createGridCollider, createTerrainCollider } from '../../src/world/terrain/collider'
 import {
-  LEAD_LAND_CLEAR, LEAD_MIN_DEPTH, LEAD_SITE_CLEAR, LEAD_WATER_EPS, iceTopAt, iceTopGrid, leadEdgeAt, nearestLead, planLeads, shelfGeometry,
+  LEAD_KIND, LEAD_LAND_CLEAR, LEAD_MIN_DEPTH, LEAD_SITE_CLEAR, LEAD_WATER_EPS, leadOpenAt, iceTopAt, iceTopGrid, leadEdgeAt, nearestLead, planLeads, shelfGeometry,
   type LeadOptions, type LeadPlan, type LeadPoint,
 } from '../../src/world/terrain/seaLeads'
-import { seaLeadCount, seaLeadLength, seaLeadPools, seaLeadShelf, seaLeadWidth } from '../../shared/seaLeadParams'
+import { seaFloeBasinSize, seaFloeBasins, seaLeadCount, seaLeadGreatCount, seaLeadGreatLength, seaLeadGreatWidth, seaLeadLength, seaLeadPools, seaLeadShelf, seaLeadWidth } from '../../shared/seaLeadParams'
 import { seaLeadEdgeFromSlots, updateSeaLeadSlots } from '../../src/world/terrain/seaIce'
 import { sharedTerrain } from './sharedTerrain'
 
 const SEEDS = [373048, 1, 4242, 90210]
-const options = (): LeadOptions => ({ leads: seaLeadCount.value, pools: seaLeadPools.value, width: seaLeadWidth.value, length: seaLeadLength.value, shelf: seaLeadShelf.value })
+const options = (): LeadOptions => ({
+  leads: seaLeadCount.value, pools: seaLeadPools.value, width: seaLeadWidth.value, length: seaLeadLength.value, shelf: seaLeadShelf.value,
+  great: seaLeadGreatCount.value, greatLength: seaLeadGreatLength.value, greatWidth: seaLeadGreatWidth.value,
+  basins: seaFloeBasins.value, basinSize: seaFloeBasinSize.value,
+})
 
 beforeAll(initPhysics)
 afterEach(() => { applyPlanet('volcanic', 1); snapSeaLevel() })
@@ -100,6 +104,47 @@ describe('what you drive on and where the water is agree', () => {
       }
       expect(inWater).toBeGreaterThan(0)
     } finally { world.free() }
+  })
+})
+
+describe('great leads and floe basins (#1019)', () => {
+  it('every shape has a kind, great leads and basins are planned on the test worlds, and great leads are long', () => {
+    let great = 0, basins = 0
+    const perSeed: string[] = []
+    for (const seed of SEEDS) {
+      const { data, sea } = glacial(seed)
+      const plan = planLeads(data, sea, options())
+      expect(plan.kinds.length).toBe(plan.shapes.length - 1)
+      // Reported, not asserted: the counts are tuning (sea.leads.greatCount, sea.floes.basins).
+      perSeed.push(`seed ${seed}: ${plan.kinds.filter(k => k === LEAD_KIND.great).length} great leads, ${plan.kinds.filter(k => k === LEAD_KIND.basin).length} basins`)
+      for (let s = 0; s < plan.kinds.length; s++) {
+        const k = plan.kinds[s]
+        if (k === LEAD_KIND.great) {
+          great++
+          let len = 0
+          for (let c = plan.shapes[s]; c < plan.shapes[s + 1]; c++) len += Math.hypot(plan.caps[c * 5 + 2] - plan.caps[c * 5], plan.caps[c * 5 + 3] - plan.caps[c * 5 + 1])
+          expect(len).toBeGreaterThan(500)
+        }
+        if (k === LEAD_KIND.basin) basins++
+      }
+    }
+    console.info(`great leads and basins per seed:\n${perSeed.join('\n')}`)
+    expect(great).toBeGreaterThan(0)
+    expect(basins).toBeGreaterThan(0)
+  })
+
+  it('leadOpenAt is deep water inside, ice outside, and never changes faster than a metre a metre', () => {
+    const { data, sea } = glacial(373048)
+    const plan = planLeads(data, sea, options())
+    const [ax, az, bx, bz, r] = Array.from(plan.caps.subarray(0, 5))
+    const mx = (ax + bx) / 2, mz = (az + bz) / 2
+    let prev = NaN
+    for (let k = 0; k <= 80; k++) {
+      const x = mx + (k / 80) * (r + 20), v = leadOpenAt(plan, x, mz, 3)
+      if (Number.isFinite(prev)) expect(Math.abs(v - prev)).toBeLessThanOrEqual((r + 20) / 80 + 1e-9)
+      prev = v
+    }
+    expect(leadOpenAt(plan, mx + r + 20, mz, 3)).toBeLessThan(0)
   })
 })
 
