@@ -146,6 +146,23 @@ describe('a river finds its own course', () => {
     expect(d.heights.every(Number.isFinite)).toBe(true)
   })
 
+  it('marks where it crosses a road as a shallow ford, and lava never as one', () => {
+    for (const kind of [1, 0]) {
+      const d = synthetic((x, z) => 12 - x * 0.04 + Math.abs(z) * 0.01, { fords: 1, kind })
+      // A north to south road along x = 0, with its distance field.
+      const n = d.resolution, half = d.size / 2
+      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) d.roadDist[j * n + i] = Math.abs(-half + i * d.cell)
+      const points = Array.from({ length: 41 }, (_, k) => ({ x: 0, y: 12, z: -200 + k * 10 }))
+      d.roads.push({ kind: 'plain', closed: false, width: 11, points, fords: [] })
+      applyPlayerRivers(d, { v: 1, r: [], s: [[-300, 0]] })
+      const fords = d.roads[0].fords
+      if (kind === 0) { expect(fords).toEqual([]); continue }
+      expect(fords.length).toBe(1)
+      expect(fords[0].depth).toBeGreaterThan(0)
+      expect(fords[0].depth).toBeLessThanOrEqual(0.4)
+    }
+  })
+
   it('pours nothing on a dry planet', () => {
     const d = synthetic((x) => 30 - x * 0.04, { dry: 1 })
     const before = d.heights.slice()

@@ -21,9 +21,9 @@ import { ROAD_DIST_CAP, type TerrainData, type TerrainPass } from './generate'
 import { carveLake } from './inlandLakes'
 import { findDrops, lavaSurfaceAt, type LavaPool, type LavaRiver, type LavaRiverPoint } from './lava'
 import { withinPolyline } from './raster'
-import { flattenRoads, type Road } from './roads'
+import { flattenRoads, type Road, type RoadFord } from './roads'
 import { FORD_DEPTH, MAX_GRADE, ROAD_FLAT_HALF, ROAD_SHOULDER, ROAD_WIDTH } from './roadConstants'
-import { isLandlocked } from './settings'
+import { isLandlocked, KIND_VOLCANIC } from './settings'
 
 export interface PlayerPaths {
   readonly v: 1
@@ -328,9 +328,46 @@ function layRiver(data: TerrainData, sx: number, sz: number, tuning: PathTuning)
 export function applyPlayerRivers(data: TerrainData, paths: PlayerPaths, tuning: PathTuning = DEFAULT_TUNING()): number {
   // A dry planet pours nothing; build mode says so.
   if (data.settings.dry > 0 || !paths.s.length) return 0
-  let made = 0
-  for (const [x, z] of paths.s.slice(0, MAX_RIVERS)) if (layRiver(data, x, z, tuning)) made++
-  return made
+  const laid: LavaRiver[] = []
+  for (const [x, z] of paths.s.slice(0, MAX_RIVERS)) {
+    const river = layRiver(data, x, z, tuning)
+    if (river) laid.push(river)
+  }
+  markFords(data, laid)
+  return laid.length
+}
+
+/**
+ * Record where a player's river runs over a road, as lava.ts records the world's own crossings,
+ * so drivers and bots (bots/nav/fords.ts) know a ford from a river. Only on worlds that have
+ * fords (lava does not ford), and only the stretches under these rivers: the world's own fords
+ * are kept as they are.
+ */
+function markFords(data: TerrainData, rivers: readonly LavaRiver[]): void {
+  if (!rivers.length || !(data.settings.fords > 0) || data.settings.kind === KIND_VOLCANIC) return
+  const g = gridOf(data)
+  for (const road of data.roads) {
+    const added: RoadFord[] = []
+    let open: RoadFord | null = null
+    road.points.forEach((p, i) => {
+      const under = rivers.some(r => withinPolyline(r.points, false, p.x, p.z, r.width * 0.5 + data.cell))
+      const depth = under ? lavaSurfaceAt(data.lava, p.x, p.z, -1e9) - groundAt(g, p.x, p.z) : 0
+      if (depth > 0.05) {
+        if (!open) { open = { start: i, end: i, depth }; added.push(open) }
+        open.end = i
+        if (depth > open.depth) open.depth = depth
+      } else open = null
+    })
+    if (!added.length) continue
+    const kept = road.fords.filter(f => !added.some(a => a.start <= f.end && f.start <= a.end))
+    const merged = added.map(a => {
+      for (const f of road.fords) {
+        if (a.start <= f.end && f.start <= a.end) a = { start: Math.min(a.start, f.start), end: Math.max(a.end, f.end), depth: Math.max(a.depth, f.depth) }
+      }
+      return a
+    })
+    road.fords = [...kept, ...merged].sort((a, b) => a.start - b.start)
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
