@@ -24,6 +24,10 @@ import { buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder
 import { gardenDesign } from '../../src/world/architecture/spaceBaseGardens'
 import { createVehicle, VEHICLE_KINDS } from '../../src/vehicles'
 import { harness } from '../vehicles2/harness'
+import { LEVIATHAN_DRAWING_GROUND, LEVIATHAN_SHAPE } from '../../src/vehicles/cyber/shape'
+import { NextJet } from '../../src/vehicles/jetgen/NextJet'
+import { SHIPPED_JET } from '../../src/vehicles/jetgen/shipped'
+import { jetScale } from '../../src/vehicles/jetgen/size'
 
 beforeAll(initPhysics)
 
@@ -50,6 +54,20 @@ function fleetEnvelope(): { halfWidth: number; height: number; widest: string; t
     if (halfWidth > out.halfWidth) { out.halfWidth = halfWidth; out.widest = name }
     if (height > out.height) { out.height = height; out.tallest = name }
   }
+  // A headless vehicle wears its plain stand-in body, which for the jet has no wings and for the
+  // Cyber is the standard truck. Measure the drawn jet and the Leviathan's drawing directly.
+  for (const gear of [0, 1]) {
+    const jet = new NextJet(SHIPPED_JET, .1)
+    jet.setGear(gear)
+    jet.object.updateMatrixWorld(true)
+    const box = new THREE.Box3().setFromObject(jet.object, true)
+    const halfWidth = Math.max(Math.abs(box.min.x), Math.abs(box.max.x)) * jetScale()
+    const height = (box.max.y - box.min.y) * jetScale()
+    if (halfWidth > out.halfWidth) { out.halfWidth = halfWidth; out.widest = 'Jet' }
+    if (height > out.height) { out.height = height; out.tallest = 'Jet' }
+  }
+  const leviathan = Math.max(...LEVIATHAN_SHAPE.stations.map(s => s.top[1])) + LEVIATHAN_DRAWING_GROUND
+  if (leviathan > out.height) { out.height = leviathan; out.tallest = 'Leviathan' }
   return out
 }
 
@@ -58,6 +76,8 @@ describe('Ares Railhead (#542)', () => {
     const fleet = fleetEnvelope()
     expect(fleet.halfWidth, 'measured a real fleet').toBeGreaterThan(1)
     expect(fleet.height, 'measured a real fleet').toBeGreaterThan(1)
+    // The jet's wings are the widest thing in the game; a narrower answer means they were missed.
+    expect(fleet.widest, 'the jet was measured with its wings').toBe('Jet')
     let roofSpare = Infinity, wingSpare = Infinity
     for (const seed of [1, 42, 207]) {
       const plan = buildAresRailhead(seed)
