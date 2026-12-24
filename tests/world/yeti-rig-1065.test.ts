@@ -30,10 +30,19 @@ describe('Yeti skin', () => {
     for (const [i] of family.entries()) {
       const { meshes, y, batch, dispose } = model(i % 2 === 0, i % 3, i, i % 3)
       expect(batch.bones).toBeLessThanOrEqual(32)
+      const nearLimit = (i % 2 === 0 ? [5000, 9000, 12500] : [12000, 24000, 35000])[i % 3]
+      expect(batch.triangles[0]).toBeLessThanOrEqual(nearLimit)
+      expect(batch.triangles[1]).toBeLessThanOrEqual(3000)
+      expect(batch.triangles[2]).toBeLessThanOrEqual(1300)
       let attached = 0
       for (const { geometry, skeleton } of meshes) {
         const { skinIndex, skinWeight, position } = geometry.attributes
         const shared = new Set<THREE.Object3D>()
+        const index = geometry.index!
+        for (let k = 0; k < index.count; k++) {
+          if (index.getX(k) >= position.count) throw Error('Triangle runs off the skin')
+        }
+        if (position.count > 65535) expect(index.array).toBeInstanceOf(Uint32Array)
         for (let i = 0; i < position.count; i++) {
           if (!Number.isFinite(position.getX(i) + position.getY(i) + position.getZ(i))) throw Error('Broken surface')
           let sum = 0

@@ -30,6 +30,7 @@ import { isGlacialWorld } from '../../terrain/glacialFlora/glacialPlacement'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
+import { followGaze, type Gaze } from '../gaze'
 import type { CreatureMember } from '../plan'
 import { creaturePose, newCreaturePose, settlePose, standPose, type CreatureGround, type CreaturePose } from '../pose'
 import { applyCreatureLegs, applyCreaturePose, trunkHeight, type CreatureRig } from '../rig'
@@ -161,7 +162,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   }
   const yetiVariant = yetiLook.value, bearVariant = bearLook.value
   // The Yeti wears long hair at the budget the setting names. The bears keep their short coat, built lean.
-  const shaggy = { ...coat, detail: yetiDetail.value, longHair: true, lockWidth: yetiLockWidth.value }
+  const shaggy = { ...coat, detail: yetiDetail.value, lockWidth: yetiLockWidth.value }
   for (const one of residents.yeti) {
     const info = YETI_FAMILY[one.index], made = body(info.name, one.member, 0, .62, .5)
     made.one = one
@@ -272,8 +273,20 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   }
   const guest = { x: 0, z: 0, id: 0 }
   const turnTo = (b: Body, x: number, z: number) => {
-    const direction = Math.atan2(-(z - b.pose.z), x - b.pose.x) - b.pose.yaw
-    return THREE.MathUtils.clamp(Math.atan2(Math.sin(direction), Math.cos(direction)), -.7, .7)
+    if (wrapSize) {
+      x = nearestImage(x, b.pose.x, wrapSize)
+      z = nearestImage(z, b.pose.z, wrapSize)
+    }
+    return Math.atan2(-(z - b.pose.z), x - b.pose.x) - b.pose.yaw
+  }
+
+  // Choose the visitor before easing. Advancing twice in one frame would make a visiting
+  // cub follow two targets and turn twice as fast. Frozen redraws have no elapsed time.
+  const attend = (look: { turn: number; gaze?: Gaze; gazeAt?: number }, target: number, limit: number) => {
+    const elapsed = look.gazeAt === undefined ? 0 : shown - look.gazeAt
+    look.gaze = followGaze(look.gaze, target, limit, elapsed < 0 ? Infinity : elapsed)
+    look.gazeAt = shown
+    look.turn = look.gaze.head
   }
 
   function driveYeti(b: Body, t: number, people: readonly WorldPerson[], now: number, huddle: number, frozen: boolean) {
@@ -308,7 +321,8 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       wave = smooth(into, 0, 1.2) * (1 - smooth(into, 5, 6.4))
       if (into > 6.4 || pose.moving) { waver = -1; if (pose.moving) wave = 0 }
     }
-    look.alert = alert; look.turn = turn; look.tilt = tilt; look.wave = wave
+    look.alert = alert; look.tilt = tilt; look.wave = wave
+    attend(look, turn, .7)
     look.pace = Math.min(1, pose.speed / cruise); look.stride = pose.stride
     look.sit = sit; look.play = play; look.huddle = huddle * at
     look.pat = age === 'young'
@@ -337,8 +351,9 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     look.feed = (1 - look.fish) * (cub ? 0 : .5 * pose.graze * (1 - look.roll) * (1 - look.sit))
     look.slide = 0
     look.alert = Math.max(one.visiting, warmth * (1 - look.fish) * (1 - look.roll))
-    look.turn = warmth > .02 ? turnTo(b, guest.x, guest.z) : 0
-    if (one.visiting >= 0) { const person = people.find(p => p.id === one.visitor); if (person) look.turn = turnTo(b, person.x, person.z) }
+    let turn = warmth > .02 ? turnTo(b, guest.x, guest.z) : 0
+    if (one.visiting >= 0) { const person = people.find(p => p.id === one.visitor); if (person) turn = turnTo(b, person.x, person.z) }
+    attend(look, turn, 2.1)
     const cruise = one.member.spec.species.walk.speed * one.member.spec.scale
     look.pace = Math.min(1, pose.speed / cruise); look.stride = pose.stride
     bear.posture(pose, one.member, look)
