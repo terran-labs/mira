@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { HIGH_ROCK, PBR_ROCK } from './rockCover'
 import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import {
   Fn, If, cameraPosition, color, dot, float, int, max, mix, pow, renderGroup, select, smoothstep, texture, uniform, vec2, vec3, vec4,
@@ -459,11 +460,12 @@ export function pbrAlpineSurface(
   // multi-scale fracture seam noise so granite ribs emerge crisply out of mossy hillsides.
   const on = float(zoned)
   const top = mix(float(summit), float(zoneTop), on).toVar()
-  const alpineBand = smoothstep(top.mul(0.43), top.mul(0.69), y.add(float(broad).mul(36)))
-    .mul(mix(float(1), smoothstep(0.06, 0.16, slope), on)).toVar()
-  const seamBreak = float(broad).mul(0.045).add(float(mid).mul(0.046)).add(float(fine).mul(0.022)).add(hollow.mul(0.035))
-  const cliffExposure = smoothstep(0.085, 0.195, slope.add(seamBreak)).mul(float(bareGround)).toVar()
-  const rockMask = max(cliffExposure, alpineBand.mul(0.82)).clamp(0, 1).toVar()
+  const alpineBand = smoothstep(top.mul(HIGH_ROCK.lo), top.mul(HIGH_ROCK.hi), y.add(float(broad).mul(HIGH_ROCK.wander)))
+    .mul(mix(float(1), smoothstep(HIGH_ROCK.slopeLo, HIGH_ROCK.slopeHi, slope), on)).toVar()
+  const seamBreak = float(broad).mul(PBR_ROCK.broad).add(float(mid).mul(PBR_ROCK.mid))
+    .add(float(fine).mul(PBR_ROCK.fine)).add(hollow.mul(PBR_ROCK.hollow))
+  const cliffExposure = smoothstep(PBR_ROCK.lo, PBR_ROCK.hi, slope.add(seamBreak)).mul(float(bareGround)).toVar()
+  const rockMask = max(cliffExposure, alpineBand.mul(PBR_ROCK.high)).clamp(0, 1).toVar()
 
   // Subtle domain warp from shared low-frequency fields so large faces never show tiled repeats.
   const warp2 = vec2(float(broad).mul(0.18).add(float(mid).mul(0.06)), float(mid).mul(0.14).sub(float(broad).mul(0.08))).toVar()
