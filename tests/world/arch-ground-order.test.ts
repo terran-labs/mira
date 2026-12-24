@@ -7,10 +7,11 @@
  * players in one world could have driven at arches in two places. All three ways go through the
  * terrain's own code here, on every public world as it is played.
  */
+import * as THREE from 'three/webgpu'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
-import { createWorld, initPhysics } from '../../src/core/physics'
+import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { archWorldSea, archWorldSettings, asPlayed } from '../../src/world/arch/archGround'
 import { archGroundOf, archSite } from '../../src/world/arch/archLayout'
 import type { ArchSite } from '../../src/world/arch/contract'
@@ -23,11 +24,12 @@ import type { TerrainData } from '../../src/world/terrain/generate'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { Trees } from '../../src/world/terrain/trees'
 import '../../src/world/water/params'
 import { sharedTerrain } from './sharedTerrain'
 
 type Ground = Pick<ProceduralTerrain, 'worldArchSite'> & {
-  data: TerrainData; prepared: Map<string, unknown>
+  data: TerrainData; prepared: Map<string, unknown>; seed: number; sampler: HeightSampler; trees: Pick<Trees, 'rebuildSteps' | 'syncColliders'>; game: { world: RAPIER.World }
   settleGround(): void; rebuildSteps(token: number): Generator<unknown>
   reseatWorldArch(): void; regenerate(): void; offerWorldArch: ProceduralTerrain['offerWorldArch']
 }
@@ -45,7 +47,7 @@ function ground(seed: number, fresh: () => TerrainData): Ground {
   return Object.assign(Object.create(ProceduralTerrain.prototype), {
     seed, data, generate: fresh, lastGenerateMs: 0, sampler: new HeightSampler(data), look: quiet, game: { world: createWorld(9.81) },
     listeners: new Set(), prepared: new Map(), preparing: new Map(), building: 0, serial: 0, version: 0,
-    colliderX: 0, colliderZ: 0, ice: null, iceKey: '', iceTop: -Infinity, restSurface: 0, restGround: 0,
+    trees: { *rebuildSteps() {} }, colliderX: 0, colliderZ: 0, ice: null, iceKey: '', iceTop: -Infinity, restSurface: 0, restGround: 0,
     bodies: { sea: { kind: 'sea', liquid: 'water', frozen: false }, inland: { kind: 'inland', liquid: 'water', frozen: false } },
   }) as Ground
 }
@@ -112,6 +114,46 @@ describe('world arch ground (#993)', () => {
     }
     made = page.seed = seed + 1
     expect(taken(), 'another seed').toBe(false)
+  }, 60_000)
+
+  /**
+   * A rebuild spread over frames swaps the ground first and plants the forest many frames later. The
+   * old world's trunks once stayed solid on the new ground all that time, and the new ones were not:
+   * a vehicle that drives on over new ground would strike what is not there and pass through what is.
+   */
+  it('alpine: the trunks change in the same step as the ground they stand on', () => {
+    const seed = canonicalSeed('alpine')
+    applyPlanet('alpine', seed, { source: 'preset', fresh: true })
+    params.set('world.spaceBases', 2, 'preset')
+    params.set(worldArch.def.id, true, 'preset')
+    snapSeaLevel()
+    let made = seed
+    const fresh = () => structuredClone(sharedTerrain(made, currentTerrainSettings(), { sealed: true }))
+    /** A page on that ground with its trunks sorted and nothing planted: a forest takes seconds to draw. */
+    const wooded = () => {
+      const page = ground(made, fresh)
+      page.settleGround()
+      page.sampler.data = { ...page.data, trees: new Float32Array(0) }
+      const trees = page.trees = new Trees(new THREE.Scene(), page.sampler, new THREE.PerspectiveCamera(), page.game.world)
+      page.sampler.data = page.data
+      trees.rebuildSteps().next()
+      return page
+    }
+    /** Every trunk solid round (x, z), as text. */
+    const trunks = (page: Ground, x: number, z: number) => {
+      const at: string[] = []
+      page.trees.syncColliders(x, z)
+      page.game.world.forEachCollider(c => { if (c.shape.type === RAPIER.ShapeType.Capsule) { const p = c.translation(); at.push([p.x, p.y, p.z].map(v => v.toFixed(2)).join(' ')) } })
+      return at.sort()
+    }
+    const page = wooded(), old = page.data.trees
+    expect(trunks(page, old[0], old[2])).not.toEqual([])
+
+    made = page.seed = seed + 1
+    page.rebuildSteps(0).next()
+    const later = wooded(), there = later.data.trees
+    expect(trunks(later, there[0], there[2])).not.toEqual([])
+    expect(trunks(page, there[0], there[2])).toEqual(trunks(later, there[0], there[2]))
   }, 60_000)
 
   /**

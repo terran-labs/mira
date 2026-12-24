@@ -184,7 +184,11 @@ export function describeParts(name, parts, length) {
   const kinds = new Map()
   for (const p of parts.pipelines) { const key = `${family(p.label)}${p.kind.startsWith('sync') ? ' (in the frame)' : ''}`; kinds.set(key, (kinds.get(key) ?? 0) + 1) }
   if (kinds.size) lines.push(`${name} pipelines by name: ${[...kinds].sort((a, b) => b[1] - a[1]).slice(0, 24).map(([k, n]) => `${k} ${n}`).join(', ')}`)
-  if (parts.terrain.length) lines.push(`${name} ground (${parts.terrain.filter(t => t.name === 'collider').length} rebuilt): ${parts.terrain.map(t => `${t.name} ${ms(t.ms)} at ${ms(Math.max(0, t.at))}`).join(', ')}`)
+  if (parts.terrain.length) {
+    // The scenery is some twenty stages, most of them nothing on most worlds: those are counted, not named.
+    const long = parts.terrain.filter(t => t.ms >= 2), short = parts.terrain.filter(t => t.ms < 2)
+    lines.push(`${name} ground (${parts.terrain.filter(t => t.name === 'collider').length} rebuilt): ${long.map(t => `${t.name} ${ms(t.ms)} at ${ms(Math.max(0, t.at))}`).join(', ')}${short.length ? `; ${short.length} more under 2 ms each, ${ms(sum(short.map(t => t.ms)))} in all` : ''}`)
+  }
   const joined = parts.room.find(r => r.connected)
   lines.push(`${name} room: ${joined ? `welcomed at ${ms(joined.at)}` : 'no welcome seen'}`)
   return lines

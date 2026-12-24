@@ -669,6 +669,15 @@ export class Trees implements System {
   }
 
   rebuild(): void {
+    for (const _ of this.rebuildSteps()) { /* All of it now. */ }
+  }
+
+  /**
+   * The rebuild in two steps. The first clears the old forest and sorts the new trunks, so that
+   * `syncColliders` has them solid from there on; the second plants. A rebuild spread over frames
+   * takes the first with the ground itself: no old trunk may stand on new ground (#993).
+   */
+  *rebuildSteps(): Generator<undefined, void, unknown> {
     if (this.disposed) return
     this.clear()
     const data = this.sampler.data
@@ -714,7 +723,10 @@ export class Trees implements System {
       }
       ;(buckets[slot] ??= []).push(i)
     }
-    this.stemBuckets = stemLists.map(list => Int32Array.from(list))
+    const sorted = this.stemBuckets = stemLists.map(list => Int32Array.from(list))
+    yield
+    // Cleared or sorted afresh meanwhile: that planting stands, and this one is over.
+    if (this.stemBuckets !== sorted) return
     // While the tree prep worker is still painting and growing (coniferPrep.ts), the forest waits
     // for it: the covered entry or the first update plants it. Otherwise plant now, as before.
     this.deferredConifers = undefined
