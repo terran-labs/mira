@@ -7,7 +7,7 @@
  * A look only: no collider or ground changes. The material samples no texture (#772).
  */
 import * as T from 'three/webgpu'
-import { attribute, cameraPosition, float, mix, positionWorld, smoothstep, uniform } from 'three/tsl'
+import { attribute, cameraPosition, float, mix, positionWorld, smoothstep, uniform, vec3 } from 'three/tsl'
 import { defineParam } from '../../../../shared/params'
 import { nearestImage, wrapCoord } from '../../../../shared/wrap'
 import { fastNoise3 } from '../../../core/shaderF16'
@@ -69,7 +69,7 @@ export class JointSlots {
     const lip: N = float(1).sub(smoothstep(open, open.add(LIP), across)).sub(slot).max(0)
     const toEye: N = p.sub(cameraPosition).length()
     const near: N = float(1).sub(smoothstep(this.reach.mul(0.6), this.reach, toEye))
-    m.colorNode = mix(mix(float(0.36), float(0.62), fine.mul(0.5).add(0.5)).toVec3(), float(0.025).toVec3(), slot)
+    m.colorNode = mix(vec3(mix(float(0.36), float(0.62), fine.mul(0.5).add(0.5))), vec3(0.025), slot)
     m.opacityNode = slot.mul(0.94).add(lip.mul(0.35)).mul(t.y.min(1)).mul(this.strength).mul(near)
     m.roughnessNode = float(0.92)
     m.metalnessNode = float(0)
