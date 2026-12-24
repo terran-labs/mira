@@ -7,15 +7,15 @@ export type FernLevel = 'near' | 'mid' | 'far'
 
 /** Steps a frond's curve is walked in, and where the far form's three pieces meet along it. */
 const WALK = 40
-const FAR_KNOTS = [0, 0.45, 0.78, 1]
+const FAR_KNOTS = [0, 0.4, 0.75, 1]
 
 /**
- * A sword fern: a vase of arching fronds, one old straw-brown one lying low, and in its middle a
- * few short furled crosiers. A clump stands about half as tall as it is wide (the Alpine lead, 24
- * December 2026: "large graceful ferns" were the owner's words, so the arch matters as much as the
- * size). Walk the same curved rachis at every distance. A frond leaves the crown nearly upright and
- * holds that line for its first half, then its pitch falls faster and faster (as the square of the
- * way along), so it rises, arches over and its tip hangs.
+ * A sword fern: a fountain of arching fronds, one old straw-brown one lying low, and in its middle
+ * a few short furled crosiers. "Large graceful ferns" were the owner's words (#1044), so the arch
+ * matters as much as the size. A clump stands about 0.4 as tall as it is wide (the Alpine lead, 24
+ * December 2026: a taller vase, half as tall as wide, stood to a buggy's roof and hid it beside a
+ * stump). Walk the same curved rachis at every distance. A frond's pitch falls all the way along
+ * it, slowly at first and faster toward the tip, so it rises, arches over and its tip hangs.
  *
  * Three forms of one plant, chosen by distance (groveFerns.ts): every pinna near, a few broad ones
  * in the middle distance, and far off each frond as one broad arched blade of three pieces, which
@@ -35,15 +35,15 @@ export function largeFern(seed: number, level: FernLevel, look: RedwoodLook = DE
     const old = i === 0
     const heading = phase + i * 2.4 + random() * 0.25
     const dx = Math.cos(heading), dz = Math.sin(heading)
-    const length = (2 * fern + 0.42 * random()) * (old ? 0.7 : 1)
-    // The outer fronds stand at about 75 degrees and hang past 50 at the tip; the inner ones stand
-    // straighter and only nod, which is what gives the clump its height.
-    const pitch = old ? 0.5 : 1.3 + i * 0.012
-    const bend = old ? 0.95 : pitch + 0.95 - i * 0.03 + random() * 0.13
+    const length = (1.6 * fern + 0.34 * random()) * (old ? 0.85 : 1)
+    // The outer fronds leave at about 56 degrees and hang past 50 at the tip; the inner ones stand
+    // nearly upright and only nod, which is what gives the clump its height.
+    const pitch = old ? 0.5 : 0.95 + i * 0.027
+    const bend = old ? 0.95 : pitch + 0.9 - i * 0.028 + random() * 0.13
     const twist = random() * 1.6 - 0.8
     // The rachis, walked once: how far out and how far up it is at each step along it.
     for (let k = 0; k < WALK; k++) {
-      const m = (k + 0.5) / WALK, a = pitch - bend * m * m
+      const m = (k + 0.5) / WALK, a = pitch - bend * (0.3 * m + 0.7 * m * m)
       out[k + 1] = out[k] + Math.cos(a) * length / WALK
       up[k + 1] = up[k] + Math.sin(a) * length / WALK
     }
@@ -54,7 +54,7 @@ export function largeFern(seed: number, level: FernLevel, look: RedwoodLook = DE
       const cross = side + twist * 0.28 * t * t
       return [dx * r - dz * cross, y + side * twist * t - droop, dz * r + dx * cross]
     }
-    const span = (t: number) => 0.21 * fern * Math.sin(Math.PI * t ** 0.74) ** 0.8
+    const span = (t: number) => 0.18 * fern * Math.sin(Math.PI * t ** 0.74) ** 0.8
     const dark = new Color(old ? 0x43361f : 0x14381e)
     const light = new Color(old ? 0x7d6f4a : 0x528b3e).multiplyScalar(old ? 1 : foliage)
     const middle = point(0.5)

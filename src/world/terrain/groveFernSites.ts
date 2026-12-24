@@ -3,7 +3,7 @@
  * forests with large graceful ferns"). Drawn by groveFerns.ts.
  *
  * Sword ferns are what a grove's floor is made of (the Alpine lead, 24 December 2026): clumps 1.6
- * to 2.9 m across and half as tall, in drifts, thickest in the shade between the trunks, round an
+ * to 2.9 m across and about 0.4 as tall, in drifts, thickest in the shade between the trunks, round an
  * old stump and a fallen log and along an avenue's verges, thinning at the grove's edge, with lanes
  * between the drifts to drive down. Read off the planted trees alone (data.trees), so it follows
  * the world's seed and settings and two players in one room see the same ferns. Where they stand
@@ -40,7 +40,7 @@ export const GROVE_FERN = {
   /** How much a stream or a lake's bank adds, and within how many metres of its edge. */
   wet: 0.5, wetReach: 26,
   /**
-   * A clump is 2.9 m across and about 1.5 m tall at unit size (largeFern.ts): 1.6 to 2.9 m across,
+   * A clump is 2.9 m across and about 1.1 m tall at unit size (largeFern.ts): 1.6 to 2.9 m across,
    * and one in `greatOneIn` in the deep shade is a great fern up to 3.5 m (the Alpine lead, 24
    * December 2026).
    */
