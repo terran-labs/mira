@@ -29,14 +29,19 @@ export const isMireSea = (data: Pick<TerrainData, 'settings'>): boolean => lookO
 export const isBadlandsSea = (data: Pick<TerrainData, 'settings'>): boolean => lookOf(data) === BADLANDS_LOOK
 
 /**
- * The sand grazer and her calf. They travel slowly between feeding grounds, settle nose down
- * on the bed to graze at each (the pod's rest), and come up together for one slow breath every
- * four minutes. Member 0 is the mother; member 1 is drawn as the calf.
+ * The sand grazer and her calf. They travel slowly between feeding grounds and come up
+ * together for one slow breath every four minutes. At a feeding ground with clear bed within
+ * `GRAZE_BED` they sink to it at a glide and graze nose down, the calf beside the cow, then
+ * rise to breathe; shallow grounds are chosen first. Where the bed is deeper than that there
+ * is nothing to graze, and the pair doze afloat at the surface instead. Member 0 is the
+ * mother; member 1 is drawn as the calf.
  */
 export const SAND_GRAZERS: PodOptions = {
   stream: 30, members: 2, minDepth: 5, cruise: 1.1, mill: 0.35, stops: 3,
-  breathEvery: 240, breathFor: 7, cruiseDepth: 3.2, leaps: 0, spyHops: 0, restFor: 80, stopDepth: 16,
+  breathEvery: 240, breathFor: 7, cruiseDepth: 3.2, leaps: 0, spyHops: 0, restFor: 200, stopDepth: 16,
 }
+/** Deepest bed the grazers go down to feed on, metres under the surface (the lead's ruling, 23 December 2026). */
+export const GRAZE_BED = 30
 /** How large the calf is beside its mother. */
 export const CALF_SCALE = 0.55
 
@@ -80,7 +85,7 @@ export interface BadlandsSeaPlan { sea: SwimSea; bed: SwimSea; drifters: SchoolP
 
 export function planDesertSea(data: TerrainData, s: WhaleSharkSea): DesertSeaPlan {
   const sea = whaleSharkWorldOf(data, s), floor = seaBedOf(data, sea)
-  return { sea, bed: floor.bed, grazers: planPod(sea, SAND_GRAZERS, (x, z) => floor.open(x, z) && floor.bed.oceanDepthAt(x, z) <= 16), rays: planDwellers(floor.bed, SAND_RAYS, clearSand(floor, 0.2)), silver: planSchools(sea, SILVER_SCHOOLS) }
+  return { sea, bed: floor.bed, grazers: planPod(sea, SAND_GRAZERS, (x, z) => floor.open(x, z) && floor.bed.oceanDepthAt(x, z) <= GRAZE_BED), rays: planDwellers(floor.bed, SAND_RAYS, clearSand(floor, 0.2)), silver: planSchools(sea, SILVER_SCHOOLS) }
 }
 
 export function planMireSea(data: TerrainData, s: WhaleSharkSea): MireSeaPlan {
