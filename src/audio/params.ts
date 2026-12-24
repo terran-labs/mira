@@ -86,6 +86,11 @@ export const omegaShimmer = defineParam({ id: 'audio.omegaShimmer', label: 'Omeg
 /** Airborne unloaded motor free-rev pitch and inverter harmonic resonance boost on Omega (#555). 0 disables spool-up. */
 export const omegaAirWhine = defineParam({ id: 'audio.omegaAirWhine', label: 'Omega airborne motor whine', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
 
+/** The launch note (issue 922, launchVoice.ts): its level against the motor, where it starts and how far it climbs while arming. */
+export const launchVolume = defineParam({ id: 'audio.launchVolume', label: 'Launch note volume', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
+export const launchBaseHz = defineParam({ id: 'audio.launchBaseHz', label: 'Launch note base (Hz)', group: 'Audio', scope: 'client', default: 120, min: 40, max: 400, step: 5 })
+export const launchRise = defineParam({ id: 'audio.launchRise', label: 'Launch note climb (octaves)', group: 'Audio', scope: 'client', default: 1.5, min: 0, max: 3, step: 0.1 })
+
 export const worldVolume = mix('world', 'World ambience', 0.45)
 export const cuesVolume = mix('cues', 'Game and UI cues', 0.5)
 export const remoteVolume = mix('remote', 'Other vehicles', 0.65)

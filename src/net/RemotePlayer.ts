@@ -127,6 +127,8 @@ export class RemotePlayer {
     // It ends with the news of it: a waver who pauses, hides the tab or drops off mid-wave sends
     // no "arm down", so a paused or stale rider is never left waving.
     else if (this.vehicle.kind === 'rey') this.vehicle.waving = Boolean(s.hoverSub) && !s.input.zorb && !s.paused && s.mode !== 'stale'
+    // From a truck it is armed to launch (#922, chassis/LaunchControl.ts). Like the wave, it ends with the news of it.
+    else if (this.vehicle.launch) this.vehicle.launch.remote = Boolean(s.hoverSub) && !s.input.zorb && !s.paused && s.mode !== 'stale'
 
     const body = this.vehicle.body
     const at = body.translation()

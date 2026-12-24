@@ -2261,8 +2261,8 @@ export class NetClient implements System {
   private forcedBotTeleport?: WeakSet<Vehicle>
 
   private vehicleState(vehicle: Vehicle) {
-    // One spare state bit, read by kind: the hovercraft's submarine mode, a rider's wave (#889).
-    const kindBit = vehicle.kind === 'hovercraft' ? vehicle.wingsOpen : vehicle.kind === 'rey' && vehicle.waving
+    // One spare state bit, read by kind: the hovercraft's submarine mode, a rider's wave (#889), a truck armed to launch (#922).
+    const kindBit = vehicle.kind === 'hovercraft' ? vehicle.wingsOpen : vehicle.kind === 'rey' ? vehicle.waving : Boolean(vehicle.launch?.armed)
     return { ...vehicle.getState(), hoverSub: kindBit && !vehicle.zorbed }
   }
 
