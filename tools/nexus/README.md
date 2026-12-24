@@ -20,6 +20,7 @@ AGENTS.md and ops/PROTOCOL.md section 4.
 | `add cost <commit A> <commit B> [name]` | Frame cost of B against A |
 | `add rest <commit>` | A release's local checks on a built commit: the Workers runtime, the two player smoke test and the startup profile |
 | `add --by <thread id> ...` | Any of the above, with the thread that queued it on record (`echo $PASEO_AGENT_ID` on the Mac). `tools/nexus-collector.mjs` reads it, so the result finds its thread |
+| `add --base ...` | An older commit on purpose, the "before" of a comparison: never skipped as stale |
 | `list` | Every job in the order it will start, its state and its last line |
 | `wait <id>` | Returns when that job is done, with its last lines |
 | `drop <id>` | Withdraws a job that has not started |
@@ -34,7 +35,7 @@ line before you add a job.
 
 `nexus-queue.py stale [tips file]` lists waiting jobs that probably need not run: on a commit that is no
 longer its branch's tip, or the same command twice on one commit. It only lists; each lane withdraws its own
-with `drop`. Send it the host's `git ls-remote origin 'refs/heads/*'` output to check against the remote
+with `drop`, and the worker skips the ones marked `stale` when they reach the front. Send it the host's `git ls-remote origin 'refs/heads/*'` output to check against the remote
 itself, since Nexus only knows the branches the bundles brought.
 
 A job's result is `~/mira-queue/results/<id>.txt`, and `<id>.tgz` holds everything it kept.
@@ -73,6 +74,27 @@ The report never decides a promotion; somebody reads its line first. Held by `te
 - `in turn`: everything else. It counts as 30 minutes younger than it is, so accepted work that arrives
   within half an hour goes ahead of it. Nothing needs lifting. This word was `later` until 24 December
   2026, and was misread as "waits until someone lifts it".
+
+## A job whose commit was overtaken is skipped
+
+When a job reaches the front, the worker looks at its commit once more. It ends without running, with
+`rc=stale` and a line `NEXUS SKIPPED stale <id>: <why>`, in two cases:
+
+- its commit was the tip of its branch and the branch has moved on since, as far as the last bundle shows;
+- a newer job of the same issue, kind and name sits on a later commit. A hash or `-v2` in the name does not
+  make it another name; `part1` and `part2` are two names.
+
+These always run: a "before", said with `add --base` or by a name with `before`, `base`, `baseline`, `old` or
+`prev` in it; an older commit of a `release/` branch or of `main`; a job for another issue than the branch's;
+a frame cost run; and a job marked `first` or `next`. Held by `tests/stale.sh`.
+
+## Eight waiting jobs for one issue
+
+`add` refuses a ninth and prints the eight. Short runs do not count, and neither they nor a release's jobs are
+refused. Several captures fit into one job: they share a worktree and a server, which cost each job 20 to 30
+seconds, and one place in the line.
+
+    add capture <commit> 954-storm --limit 1800 -- 'node tools/a.mjs && node tools/b.mjs'
 
 ## The gate: when no new job starts
 
@@ -156,6 +178,7 @@ home folder with stand-in scripts and touch nothing real. On Nexus, from a check
     bash tools/nexus/tests/direct.sh "$PWD/tools/nexus/nexus-queue.py"  # ends DIRECT TEST PASS 14/14
     bash tools/nexus/tests/gate.sh "$PWD/tools/nexus/nexus-queue.py"    # ends GATE TEST PASS 12/12
     bash tools/nexus/tests/fast.sh "$PWD/tools/nexus/nexus-queue.py"    # ends FAST TEST PASS 10/10
+    bash tools/nexus/tests/stale.sh "$PWD/tools/nexus/nexus-queue.py"   # ends STALE TEST PASS 14/14
     bash tools/nexus/tests/fetch.sh "$PWD/tools/nexus/nexus-queue.py"   # ends FETCH TEST PASS 3/3
     bash tools/nexus/tests/strays.sh "$PWD/tools/nexus/nexus-queue.py"  # ends STRAYS TEST PASS
     bash tools/nexus/tests/result.sh "$PWD/tools/nexus/nexus-queue.py"  # ends RESULT TEST PASS

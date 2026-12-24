@@ -9,10 +9,13 @@
   add rest <commit>
         prints the job id. `add --by <thread id> ...` records which Vorteo thread queued it, so that its result
         can find its way back. The commit must already be on Nexus (nexus-fetch.sh). A suite, capture,
-        film or run replaces an older waiting one of the same branch and name.
+        film or run replaces an older waiting one of the same branch and name. `add --base ...` says that an
+        older commit is meant, the "before" of a comparison, so the job is never skipped as stale. An issue may
+        have 8 jobs waiting, short runs not counted: put several captures into one job
   list                  every job in the order it will start, its state and its last line
   stale [tips file]     waiting jobs that probably need not run: on a commit that is no longer a branch's tip,
-                        or the same command twice on one commit. It only lists. With the output of
+                        or the same command twice on one commit. It only lists; the worker skips a stale one when
+                        it reaches the front, and its result says NEXUS SKIPPED stale and why. With the output of
                         `git ls-remote origin 'refs/heads/*'` from the host it checks against the remote itself
   wait <id>             return when that job is done, with its last lines
   drop <id>             withdraw a job that has not started
@@ -77,6 +80,7 @@ BESIDE_FILM = 2  # captures beside a film
 FAST_SLOTS = int(os.environ.get('NEXUS_FAST_SLOTS') or 1)
 FAST_ASKS_S = 900
 FAST_LIMIT_S = float(os.environ.get('NEXUS_FAST_LIMIT_S') or 300)
+MOST_WAITING = 8  # jobs of one issue in the ordinary line, checked at `add` (#1066)
 KEEP_FREE = 4  # idle cores we leave alone
 RUNS_PAST_HELD = 2  # so many at once may pass a bigger job that waits for room, or they would keep it waiting
 KEEP_FREE_RUN = 1  # beside a `run`: typechecks and named tests are small and somebody waits for each
@@ -164,7 +168,7 @@ def kind_of(kind, args):
     return 'film' if kind == 'capture' and re.search(r'cinema|clip|recordVideo', args[-1], re.I) else kind
 
 
-def add(kind, args, by=None):
+def add(kind, args, by=None, base=False):
     commits = 2 if kind == 'cost' else 1
     if kind not in SCRIPT or len(args) < commits:
         sys.exit(__doc__)
@@ -186,7 +190,7 @@ def add(kind, args, by=None):
     while any((d / f'{jid}.json').exists() for d in (WAITING, RUNNING, DONE)):
         n += 1
         jid = re.sub(r'(~\d+)?$', f'~{n}', jid, count=1)
-    job = describe({'id': jid, 'kind': 'v2', 'type': kind, 'args': args, 'added': time.time(), 'by': by})
+    job = describe({'id': jid, 'kind': 'v2', 'type': kind, 'args': args, 'added': time.time(), 'by': by, **({'base': True} if base else {})})
     for old in jobs(WAITING):
         if old.get('type') != kind or not old.get('name', '') == job['name']:
             continue
@@ -201,6 +205,14 @@ def add(kind, args, by=None):
                 continue  # it has just started
             finish(old, None, 'replaced', f"NEXUS REPLACED {old['id']} by the newer {jid}")
             print(f"replaces the older waiting {old['id']}", file=sys.stderr)
+    # The cap. A short run does not count and is not refused: the fast lane takes it past the captures anyway.
+    same = [j for j in jobs(WAITING) if 'type' in j and lane(j) == lane(job) and not may_be_fast(j)] if job['issues'] or job['branch'] else []
+    if len(same) >= MOST_WAITING and not may_be_fast(job) and rank(job, set())[1] != 'release':
+        sys.exit(f"{lane(job)} has {len(same)} jobs waiting and {MOST_WAITING} is the most, so nothing was added:\n"
+                 + '\n'.join(f"  {j['id']}  {j.get('name', '')}" for j in same)
+                 + "\nPut several captures into one job: one worktree and one server serve them all, as in\n"
+                 + f"  add capture <commit> <name> --limit 1800 -- 'node tools/a.mjs && node tools/b.mjs'\n"
+                 + 'or withdraw one that is no longer needed with: drop <id>')
     if kind == 'cost' and args[2] == 'pending':
         args[2] = jid
     if kind == 'run' and not may_be_fast(job):
@@ -237,45 +249,83 @@ def show():
         pass
 
 
-def stale(tips_file):
-    """Waiting jobs that probably need not run: on a commit that is no longer the tip of a branch, or the same
-    command queued again on one commit. It only lists; each job's owner withdraws their own with `drop`."""
-    if tips_file:  # the remote's own word: `git ls-remote origin 'refs/heads/*'` on the host, sent over
-        pairs = [line.split() for line in Path(tips_file).read_text().splitlines() if line.strip()]
-        source = f'the remote, as {tips_file} has it'
-    else:  # what the bundles brought, so only as fresh as the last one fetched
-        pairs = [line.split() for line in git('for-each-ref', '--format=%(objectname) %(refname)', 'refs/remotes').splitlines()]
-        source = 'the branches Nexus has, which are as fresh as the last bundle'
-    tip_of = {re.sub(r'^refs/(heads|remotes/origin)/', '', ref): sha for sha, ref in pairs}
-    tips = set(tip_of.values())
-    waiting, later = jobs(WAITING), jobs(WAITING) + jobs(RUNNING) + jobs(DONE)[-400:]
+# A commit in a capture's name, and a second version of the same capture: `ice-f84ff95a9`, `ice-v2`.
+VERSION = re.compile(r'[-_](?:[0-9a-f]{7,40}|(?:v|r|try)\d+)(?=[-_]|$)')
+BASE = re.compile(r'(?:^|[-_])(?:before|base|baseline|old|prev|previous)(?=[-_\d]|$)', re.I)
 
-    def lane(j):
-        return '#' + j['issues'][0] if j.get('issues') else j.get('branch') or '(no issue or branch)'
 
+def lane(j):
+    return '#' + j['issues'][0] if j.get('issues') else j.get('branch') or '(no issue or branch)'
+
+
+def is_base(j):
+    """An older commit on purpose, the "before" of a comparison: queued with --base, or its name says so."""
+    return bool(j.get('base') or BASE.search(j.get('name') or ''))
+
+
+def verdict(j, tip_of, tips, others):
+    """What the commit of a waiting job says about it, as (word, why), or None when it is the tip of a branch.
+    The worker skips a job that is `stale` when it reaches the front; the other words are only for `stale`'s list."""
     def behind(a, b):  # a is an older commit on the way to b
         return a != b and subprocess.run(['git', '-C', str(HOME / 'mira'), 'merge-base', '--is-ancestor', a, b], capture_output=True).returncode == 0
 
-    rows = []
-    for j in waiting:
-        c = j['args'][0]
-        if j['type'] == 'cost' or c in tips:
-            continue  # a cost run names two commits and one of them is a base by design
-        tip = tip_of.get(j.get('branch'))
-        newer = [o for o in later if o['added'] > j['added'] + 60 and o['type'] == j['type'] and lane(o) == lane(j) and behind(c, o['args'][0])]
-        if tip and not git('rev-parse', '-q', '--verify', tip + '^{commit}'):
-            rows.append(('stale?', j, f"{j['branch']} has moved to {tip[:9]}, which is not on Nexus"))
-        elif tip and behind(c, tip):
-            # Nobody builds on a release branch, so a job on an older commit of one is the "before" of a comparison.
-            base = j['branch'].startswith('release/')
-            rows.append(('base?' if base else 'stale', j, f"{git('rev-list', '--count', c + '..' + tip)} commits behind {j['branch']}" + (': the base of a comparison?' if base else '')))
-        elif tip and behind(tip, c):
-            rows.append(('ahead', j, f"ahead of {j['branch']}: not pushed yet"))
-        elif newer:
-            rows.append(('stale', j, f"the newer {newer[-1]['id']} of its lane builds on it"))
-        else:
-            inside = git('for-each-ref', '--contains', c, '--count=1', '--format=%(refname:short)', 'refs/remotes').removeprefix('origin/')
-            rows.append(('base?', j, f'an older commit of {inside}: the base of a comparison?') if inside else ('unpushed', j, 'on no branch: work that is not pushed'))
+    c, tip = j['args'][0], tip_of.get(j.get('branch'))
+    if j['type'] == 'cost' or c in tips:
+        return None  # a cost run names two commits and one of them is a base by design
+    if is_base(j):
+        return 'base', 'the base of a comparison, by its name or by --base'
+    if tip and not git('rev-parse', '-q', '--verify', tip + '^{commit}'):
+        return 'stale?', f"{j['branch']} has moved to {tip[:9]}, which is not on Nexus"
+    if tip and behind(c, tip):
+        many = git('rev-list', '--count', c + '..' + tip)
+        if re.match(r'release/|main$', j['branch']):  # nobody builds there, so this is the "before" of a comparison
+            return 'base?', f"{many} commits behind {j['branch']}: the base of a comparison?"
+        theirs = re.findall(r'(?<!\d)\d{3,4}(?!\d)', j['branch'])
+        if theirs and j.get('issues') and not set(theirs) & set(j['issues']):  # what #1044 sees on another issue's branch
+            return 'base?', f"{many} commits behind {j['branch']}, a branch of another issue"
+        return 'stale', f"{j['branch']} has moved on by {many} commit{'' if many == '1' else 's'}, to {tip[:9]}"
+    if tip and behind(tip, c):
+        return 'ahead', f"ahead of {j['branch']}: not pushed yet"
+    called = VERSION.sub('', j.get('name') or '')
+    newer = [o for o in others if o['added'] > j['added'] + 60 and o.get('type') == j['type'] and lane(o) == lane(j)
+             and VERSION.sub('', o.get('name') or '') == called and behind(c, o['args'][0])]
+    if newer:
+        return 'stale', f"the newer {newer[-1]['id']} does the same on a later commit, {newer[-1]['args'][0][:9]}"
+    inside = git('for-each-ref', '--contains', c, '--count=1', '--format=%(refname:short)', 'refs/remotes').removeprefix('origin/')
+    return ('base?', f'an older commit of {inside}: the base of a comparison?') if inside else ('unpushed', 'on no branch: work that is not pushed')
+
+
+def branch_tips(lines):
+    return {re.sub(r'^refs/(heads|remotes/origin)/', '', ref): sha for sha, ref in lines}
+
+
+def nexus_tips():
+    """The branches as the last fetched bundles left them."""
+    return branch_tips(line.split() for line in git('for-each-ref', '--format=%(objectname) %(refname)', 'refs/remotes').splitlines())
+
+
+def outdated(job):
+    """Why a job at the front of the line need not run any more, or ''. One marked `first` or `next` always runs."""
+    if job.get('first') or job.get('next'):
+        return ''
+    tips = nexus_tips()
+    found = verdict(job, tips, set(tips.values()), jobs(WAITING) + jobs(RUNNING) + jobs(DONE)[-400:])
+    return found[1] if found and found[0] == 'stale' else ''
+
+
+def stale(tips_file):
+    """Waiting jobs that probably need not run: on a commit that is no longer the tip of a branch, or the same
+    command queued again on one commit. It only lists. The worker skips the ones marked `stale` when they reach
+    the front; until then each job's owner may withdraw their own with `drop`."""
+    if tips_file:  # the remote's own word: `git ls-remote origin 'refs/heads/*'` on the host, sent over
+        tip_of = branch_tips(line.split() for line in Path(tips_file).read_text().splitlines() if line.strip())
+        source = f'the remote, as {tips_file} has it'
+    else:  # what the bundles brought, so only as fresh as the last one fetched
+        tip_of = nexus_tips()
+        source = 'the branches Nexus has, which are as fresh as the last bundle'
+    tips = set(tip_of.values())
+    waiting, later = jobs(WAITING), jobs(WAITING) + jobs(RUNNING) + jobs(DONE)[-400:]
+    rows = [(v[0], j, v[1]) for j, v in ((j, verdict(j, tip_of, tips, later)) for j in waiting) if v]
     groups = {}
     for j in waiting:
         groups.setdefault((j['args'][0], j['type']), []).append(j)
@@ -288,7 +338,7 @@ def stale(tips_file):
                 twice.append((j, seen[command]))
             seen.setdefault(command, j)
     print(f"{len(waiting)} waiting, checked against {source}")
-    order = {'stale': 0, 'stale?': 1, 'base?': 2, 'unpushed': 3, 'ahead': 4}
+    order = {'stale': 0, 'stale?': 1, 'base': 2, 'base?': 3, 'unpushed': 4, 'ahead': 5}
     for word, j, why in sorted(rows, key=lambda r: (order[r[0]], r[1]['added'])):
         print(f"{word:9} {j['id']:34} {lane(j):8} {(time.time() - j['added']) / 60:4.0f} min  {j.get('name', '')[:32]:32}  {why}")
     for j, first in twice:
@@ -303,8 +353,8 @@ def stale(tips_file):
         n, m = per.get(lane(j), (0, 0))
         per[lane(j)] = n + 1, m + MINUTES[j['type']]
     print(f"\nstale or twice: {len(sure)} jobs, about {sum(MINUTES[j['type']] for j, _ in sure):.0f} minutes one after another" + (': ' + ', '.join(f'{k} {n} jobs {m:.0f} min' for k, (n, m) in sorted(per.items(), key=lambda kv: -kv[1][1])) if per else ''))
-    print(f"not counted: {sum(w == 'unpushed' for w, _, _ in rows)} on work that is not pushed, {sum(w == 'base?' for w, _, _ in rows)} on a base, {sum(w == 'ahead' for w, _, _ in rows)} ahead of the remote")
-    print('Withdraw your own with: python3 ~/mira-runner/nexus-queue.py drop <id>. Nobody withdraws for another lane.')
+    print(f"not counted: {sum(w == 'unpushed' for w, _, _ in rows)} on work that is not pushed, {sum(w in ('base', 'base?') for w, _, _ in rows)} on a base, {sum(w == 'ahead' for w, _, _ in rows)} ahead of the remote")
+    print('The worker skips a stale one when it reaches the front, unless it is marked first or next. Withdraw your own with: python3 ~/mira-runner/nexus-queue.py drop <id>. Nobody withdraws for another lane.')
 
 
 def load_now():
@@ -499,11 +549,16 @@ def work(hours, memory):
     until, live, box = time.time() + hours * 3600, {}, Box()
 
     def start(job, accept, kinds, fresh, fast=False):
-        """Move a waiting job to running and start its script. False when it was dropped a moment ago."""
+        """Move a waiting job to running and start its script. False when it was dropped a moment ago, or when
+        its commit has been overtaken: then it ends here, and whoever waits for it is told why."""
         jid = job['id']
+        why = outdated(job)
         try:
             os.rename(WAITING / f'{jid}.json', RUNNING / f'{jid}.json')
         except FileNotFoundError:
+            return False
+        if why:
+            finish(job, None, 'stale', f'NEXUS SKIPPED stale {jid}: {why}. Add it again on the newer commit; to run an older one on purpose, add it with --base')
             return False
         job.pop('aside_since', None)
         job.update(started=time.time(), worker=os.getpid(), **({'fast': True} if fast else {}))
@@ -658,7 +713,7 @@ def work(hours, memory):
                         ahead = True
                         continue
                 if not start(job, accept, kinds, fresh):
-                    continue  # dropped a moment ago
+                    continue  # dropped a moment ago, or skipped as stale
                 started += 1
                 if kind == 'cost':
                     break
@@ -680,10 +735,15 @@ for folder in (WAITING, RUNNING, DONE, RESULTS):
     folder.mkdir(parents=True, exist_ok=True)
 what, rest = (sys.argv[1] if len(sys.argv) > 1 else ''), sys.argv[2:]
 if what == 'add' and rest:
-    by = rest[1] if rest[0] == '--by' and len(rest) > 2 else None
+    by, base = None, False
+    while len(rest) > 2 and rest[0] in ('--by', '--base'):  # before the kind of job, so a job's own arguments are never read
+        if rest[0] == '--by':
+            by, rest = rest[1], rest[2:]
+        else:
+            base, rest = True, rest[1:]
     if not by:
         print('no --by <thread id>: nobody can be told when this job ends', file=sys.stderr)
-    add(*((rest[2], rest[3:]) if by else (rest[0], rest[1:])), by=by)
+    add(rest[0], rest[1:], by=by, base=base)
 elif what == 'list':
     show()
 elif what == 'stale':
