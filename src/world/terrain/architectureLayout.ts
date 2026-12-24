@@ -1220,6 +1220,9 @@ export const architecturePass: TerrainPass = {
       // The far end is the open one; the near end stands at the ramp.
       return mouths!.walled({ x: ox + dx * end, z: oz + dz * end }, dx, dz, back)
     }
+    /** Candidate sites struck off for a kind of ramp, and the candidate the last search chose. */
+    const struck = new Set<string>()
+    let bestIndex = -1
     const findBest = (
       kind: ArchitectureKind,
       slotIdx: number,
@@ -1245,6 +1248,7 @@ export const architecturePass: TerrainPass = {
       for (let i = 0; i < candidates.length; i++) {
         const c = candidates[i]
         if (c.ny < minNy || c.relief > maxRelief) continue
+        if (struck.size && struck.has(`${kind}:${i}`)) continue
 
         const discoverBonus = slotIdx === 0 ? c.discoverBonus : 0
         const flatBonus = (c.ny - minNy) * 18
@@ -1347,20 +1351,36 @@ export const architecturePass: TerrainPass = {
               roads.push(reverse)
             } else if (kind === 'launch-ramp') {
               const landing = planRampRoad(data, s, site, placed, 1, 0, true, poolGrid, archPiers)
-              if (landing) roads.push(landing)
+              // With roads that arrive, a landing strip is a strip or nothing: a stub under 32 m
+              // (the shortest run-in a ramp may have) is four road points ending wherever the
+              // ground stopped it, and two of the last three walled aprons were such stubs.
+              if (landing && (!mouths || landing.end - landing.start >= 32)) roads.push(landing)
             }
           }
-          // Roads that arrive (#1009): a run-in or landing strip whose open end stands in a pocket
-          // walled by ground no wheeled vehicle climbs is a road into a box canyon. The site is
-          // passed over and the next best one takes the ramp.
-          if (mouths && roads.some(stripWalled)) continue
           if (best) plans.delete(best)
           plans.set(site, roads)
           bestScore = score
           best = site
+          bestIndex = i
         }
       }
       return best
+    }
+    /**
+     * Roads that arrive (#1009): the best site whose strips do not end in a walled pocket. A
+     * run-in or landing strip whose open end is shut in by ground no wheeled vehicle climbs is a
+     * road into a box canyon, so that site is struck off and the next best takes the ramp. Only
+     * the winner of each search is tested (about one flood a ramp): testing every candidate that
+     * led for a moment cost a Badlands world a hundred milliseconds.
+     */
+    const findOpen = (kind: ArchitectureKind, slotIdx: number, strict: boolean): ArchitecturePlacement | null => {
+      for (let tries = 0; tries < 16; tries++) {
+        const pick = findBest(kind, slotIdx, strict)
+        if (!pick || !mouths || !(plans.get(pick) ?? []).some(stripWalled)) return pick
+        plans.delete(pick)
+        struck.add(`${kind}:${bestIndex}`)
+      }
+      return null
     }
 
     const fallbackKinds: readonly ArchitectureKind[] = [
@@ -1371,11 +1391,11 @@ export const architecturePass: TerrainPass = {
     ]
     for (let slot = 0; slot < targetCount; slot++) {
       const kind = PLAN_SEQUENCE[slot % PLAN_SEQUENCE.length]
-      let pick = findBest(kind, slot, true) ?? findBest(kind, slot, false)
+      let pick = findOpen(kind, slot, true) ?? findOpen(kind, slot, false)
       if (!pick) {
         for (const alt of fallbackKinds) {
           if (alt === kind) continue
-          pick = findBest(alt, slot, true) ?? findBest(alt, slot, false)
+          pick = findOpen(alt, slot, true) ?? findOpen(alt, slot, false)
           if (pick) break
         }
       }
