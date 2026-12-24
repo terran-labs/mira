@@ -143,6 +143,33 @@ export class ShoreBoulders {
     for (const batch of this.batches.values()) for (const level of batch.levels) yield level.mesh
   }
 
+  /**
+   * Before a covered draw: give every level with no stone in reach one stone to draw (#1045). An
+   * instanced mesh has a shader graph of its own for each pass, and one with no instances is not
+   * drawn, so a level first reached in play would build in view. The next update() puts back
+   * what is really in reach.
+   */
+  prepareCovered(): void {
+    for (const { list, levels, poses, planes } of this.batches.values()) {
+      if (!list.length) continue
+      for (const { mesh, water, ground } of levels) {
+        if (mesh.count > 0) continue
+        const p = planes[0], s = list[0]
+        mesh.setMatrixAt(0, poses[0].setPosition(s.x, s.y, s.z))
+        ground.setXYZW(0, p.x, p.y, p.z, p.w - p.x * s.x - p.z * s.z)
+        water.setX(0, s.waterY ?? 0)
+        mesh.count = 1
+        mesh.instanceMatrix.clearUpdateRanges()
+        water.clearUpdateRanges()
+        ground.clearUpdateRanges()
+        mesh.instanceMatrix.needsUpdate = true
+        water.needsUpdate = true
+        ground.needsUpdate = true
+      }
+    }
+    this.lastCamX = NaN
+  }
+
   update(camX: number, camZ: number): void {
     const share = shoreShareNow(), near = shoreNearNow()
     if (share === this.lastShare && near === this.lastNear &&
