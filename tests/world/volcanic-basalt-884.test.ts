@@ -8,7 +8,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { BUGGY_CHASSIS } from '../../src/vehicles/MiraBuggy'
 import { buggyTyreSize } from '../../src/vehicles/buggyParams'
 import { OutcropBatch } from '../../src/world/terrain/OutcropBatch'
-import { coolingCells, MAX_SITES, siteGround } from '../../src/world/terrain/basaltColumns'
+import { basaltColumns, coolingCells, MAX_SITES, siteGround } from '../../src/world/terrain/basaltColumns'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { DEFAULT_OUTCROP_RECIPES } from '../../src/world/terrain/outcropRecipes'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -36,7 +36,7 @@ it('packs the cooling front along shared edges, including its irregular flank', 
   // phone budget and create duplicate collision surfaces at shared steps.
   const directed = new Set(edges.flat().map(([a, b]) => a + '/' + b))
   const border = edges.flat().filter(([a, b]) => !directed.has(b + '/' + a))
-  const mesh = basalt.buildGeometry(0, true)
+  const mesh = basaltColumns(0)
   const p = mesh.getAttribute('position')
   const floor = []
   for (let i = 0; i < p.count; i++) if (p.getY(i) === Math.fround(mesh.userData.floorY)) floor.push(i)
@@ -53,7 +53,7 @@ it('keeps weathered columns closed at all four distance levels', () => {
   let last = Infinity
   let near = 0
   for (const lod of [0, 1, 2, 3] as const) {
-    const mesh = basalt.buildGeometry(lod, true)
+    const mesh = basaltColumns(lod)
     const p = mesh.getAttribute('position'), indices = mesh.index!.array
     expect(indices.length).toBeLessThan(last)
     last = indices.length
@@ -80,7 +80,7 @@ it('keeps weathered columns closed at all four distance levels', () => {
 
 it.each([true, false])('builds the packed basalt shader on mobile=%s', mobile => {
   const { material } = basalt.createMaterial(mobile)
-  const mesh = new THREE.Mesh(basalt.buildGeometry(0, mobile), material)
+  const mesh = new THREE.Mesh(basaltColumns(0), material)
   try {
     expect(validateShaderMesh(mesh)).toEqual([])
   } finally {

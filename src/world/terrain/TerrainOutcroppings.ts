@@ -254,9 +254,7 @@ export class TerrainOutcroppings implements System {
     let assets = this.recipeAssets.get(key)
     if (!assets) {
       assets = {
-        geometries: recipe.buttresses === 'single' && recipe.buildSite ? [
-          new THREE.BufferGeometry(), new THREE.BufferGeometry(), new THREE.BufferGeometry(), new THREE.BufferGeometry(),
-        ] : [
+        geometries: [
           recipe.buildGeometry(0, mobile),
           recipe.buildGeometry(1, mobile),
           recipe.buildGeometry(2, mobile),

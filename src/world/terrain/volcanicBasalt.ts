@@ -5,7 +5,7 @@ import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { fastFractalNoise3, fastNoise3 } from '../../core/shaderF16'
 import { applyCurve } from '../curve'
 import { outdoorMinimum } from './alpineCliffs/surface'
-import { BASALT_GRADE, basaltColumns, buildBasaltSite, MAX_SITES } from './basaltColumns'
+import { BASALT_GRADE, buildBasaltSite, MAX_SITES } from './basaltColumns'
 import { nearCavern } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
 import { hash2, subSeed } from './noise'
@@ -134,7 +134,8 @@ export const VOLCANIC_OUTCROP_RECIPE: OutcropRecipe = {
   meshPrefix: 'basalt-colonnade',
   matches: enabled,
   plant,
-  buildGeometry: lod => basaltColumns(lod),
+  // The shared cache owns only the material. All vertices depend on the terrain.
+  buildGeometry: () => new THREE.BufferGeometry(),
   buildSite: buildBasaltSite,
   createMaterial,
 }
