@@ -6,8 +6,9 @@
  *    hull of the floe's outline in the terrain's collision group with sea ice's friction. Every
  *    vehicle's wheels and hull already collide with that group, so every vehicle drives on a floe
  *    with no code of its own. A kinematic body takes no impulse: the floe goes where its plan and
- *    its tilt say, and a vehicle on it rides, slides and falls off by ordinary contact. Nothing
- *    here ever writes a vehicle's pose.
+ *    its tilt say, and a vehicle on it rides, slides and falls off by ordinary contact. Every vehicle
+ *    standing on one is told how the ice under it moves (`Vehicle.movingGround`), so its brakes hold it
+ *    to the ice and not to the world. Nothing here writes a vehicle's pose but `carry`, after a gap.
  *  - Load. Each fixed step every vehicle is turned into points through its wheel contract
  *    (`Vehicle.getWaterWheels`): each wheel or track pod presses an equal share of the vehicle's
  *    weight where it stands. A vehicle that reports no wheels presses through the four corners of
@@ -42,7 +43,7 @@ import { overHorizon } from '../../curve'
 import { SEA_ICE_FRICTION } from '../seaIce'
 import { FLOE_LODS, buildFloeGeometry, floeHullPoints } from './geometry'
 import { floeMaterial } from './material'
-import { fromIce, newIceFrame, toIce, type IceFrame, type IcePlace, type IcePose, type Quat, type Vec3 } from './place'
+import { fromIce, iceMotion, newIceFrame, toIce, type IceFrame, type IcePlace, type IcePose, type Quat, type Vec3 } from './place'
 import { MAX_FLOES, emptyFloePlan, floePoseAt, floeSwellAt, type FloePlan, type FloePose } from './plan'
 import { FLOE_SHAPES } from './shape'
 import {
@@ -164,6 +165,9 @@ export class Floes {
   /** Vehicle and floe pairs in contact last step, so a landing is counted once. */
   private touching = new Set<number>()
   private touchingNow = new Set<number>()
+  /** The simulated vehicles standing on a floe as of the last step, and which: they are told how it moves. */
+  private readonly standing: Vehicle[] = []
+  private readonly standingOn: number[] = []
   private readonly slots: Slot[] = []
   private readonly viewData: FloeView = { revision: 0, count: 0, x: new Float32Array(MAX_FLOES), z: new Float32Array(MAX_FLOES), radius: new Float32Array(MAX_FLOES), heading: new Float32Array(MAX_FLOES), shape: new Uint8Array(MAX_FLOES) }
   private readonly material: THREE.MeshStandardNodeMaterial
@@ -395,8 +399,23 @@ export class Floes {
     return v
   }
 
+  /** Tell every vehicle standing on a floe how the ice under it moves over the coming step. */
+  private tellStanding(): void {
+    for (let n = 0; n < this.standing.length; n++) {
+      const vehicle = this.standing[n], ground = vehicle.movingGround
+      iceMotion(this.frameAt(this.standingOn[n], this.clock), this.plan.size, vehicle.body.worldCom(), ground.v, ground.w)
+      ground.on = true
+    }
+  }
+
+  private forgetStanding(): void {
+    for (const vehicle of this.standing) vehicle.movingGround.on = false
+    this.standing.length = this.standingOn.length = 0
+  }
+
   /** One physics step: gather every vehicle's load, advance the floes, move the bodies. */
   fixedUpdate(dt: number): void {
+    this.forgetStanding()
     this.sync()
     const plan = this.plan, n = plan.count
     const room = this.hooks.roomTime()
@@ -424,6 +443,7 @@ export class Floes {
       this.moving[i] = 1
       this.authority.stepped?.(i, this.own[i] === 1, false, this.state, at)
     }
+    this.tellStanding()
     if (this.world) this.moveBodies(this.clock)
   }
 
@@ -450,13 +470,18 @@ export class Floes {
       const arriving = !this.touching.has(key) && air === null
       const reachUp = air === 'cushion' ? CUSHION_REACH : air === 'downwash' ? DOWNWASH_REACH : CONTACT_REACH
       const feet = _feet.length / 3, share = mass * this.gravity / feet, part = mass / feet
-      let on = false
+      let on = false, stands = false
       for (let f = 0; f < _feet.length; f += 3) {
         const x = _feet[f], y = _feet[f + 1], z = _feet[f + 2]
         // A downwash presses less the higher the craft hangs; a wheel, a cushion or a hull, its whole share.
         const fade = air === 'downwash' ? Math.max(0, 1 - Math.max(0, y - floeTopAt(plan, ride, i, _pose, x, z)) / DOWNWASH_REACH) : 1
-        if (addFloeLoad(this.loads[i], plan, ride, i, _pose, x, y, z, share * fade, reachUp, arriving, part, -lin.y)) on = true
+        if (addFloeLoad(this.loads[i], plan, ride, i, _pose, x, y, z, share * fade, reachUp, arriving, part, -lin.y)) {
+          on = true
+          // A craft hanging on its downwash is in the air; one on its cushion or its gear is on the ice.
+          if (air !== 'downwash' || y - floeTopAt(plan, ride, i, _pose, x, z) <= CONTACT_REACH) stands = true
+        }
       }
+      if (stands && simulated && this.standing[this.standing.length - 1] !== vehicle) { this.standing.push(vehicle); this.standingOn.push(i) }
       if (on) { this.touchingNow.add(key); if (simulated) this.own[i] = 1 }
     }
   }
@@ -677,6 +702,7 @@ export class Floes {
   precompileMeshes(): Iterable<THREE.Mesh> { return this.meshes }
 
   dispose(): void {
+    this.forgetStanding()
     for (const s of this.slots) { this.release(s); this.world?.removeRigidBody(s.body) }
     this.slots.length = 0
     for (const mesh of this.meshes) { this.scene.remove(mesh); mesh.geometry.dispose(); mesh.dispose() }

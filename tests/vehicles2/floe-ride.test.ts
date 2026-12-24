@@ -160,8 +160,9 @@ describe('players can slide off', () => {
 })
 
 describe('a parked vehicle keeps its place on the ice', () => {
+  // The bugs: brakes, tyres and gear that hold to the world while the slab drifts on under them; a jet that takes the sea bed for the ground and hangs over the slab with its gear up.
   // The smallest floe the planner makes of its own accord rocks the hardest.
-  it.each(['buggy', 'hovercraft'] as const)('%s left alone for ten minutes on the smallest slab, drifting and rocking', kind => {
+  it.each(KINDS)('%s left alone for ten minutes on the smallest slab, drifting and rocking', kind => {
     const s = scene(kind, new THREE.Vector3(0, TOP + 5, 0), seaFloeGiant.value * 0.09, driftingFloe(seaFloeGiant.value * 0.09))
     const a = s.floes.arrival()!
     s.v.teleport(new THREE.Vector3(a.x, a.y + s.v.restHeight(), a.z), a.heading)

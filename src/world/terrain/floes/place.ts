@@ -36,6 +36,18 @@ function iceVelocity(f: IceFrame, local: THREE.Vector3, out: THREE.Vector3): THR
   return out.sub(_u).divideScalar(f.h)
 }
 
+/** How the slab lying at `f` moves at a point of the world: `v` there, and its spin `w`. */
+export function iceMotion(f: IceFrame, size: number, at: { x: number; y: number; z: number }, v: { x: number; y: number; z: number }, w: { x: number; y: number; z: number }): void {
+  _inv.copy(f.q).invert()
+  _local.set(wrapDelta(at.x - f.p.x, size), at.y - f.p.y, wrapDelta(at.z - f.p.z, size)).applyQuaternion(_inv)
+  iceVelocity(f, _local, _ice)
+  v.x = _ice.x; v.y = _ice.y; v.z = _ice.z
+  // The turn from one moment to the next, as twice its small half angle.
+  _r.copy(f.qNext).multiply(_inv)
+  const k = (_r.w < 0 ? -2 : 2) / f.h
+  w.x = _r.x * k; w.y = _r.y * k; w.z = _r.z * k
+}
+
 /** A pose in the world, as a place on the slab lying at `f`. `size` is the wrapping world's side. */
 export function toIce(f: IceFrame, size: number, home: [number, number], pose: IcePose): IcePlace {
   _inv.copy(f.q).invert()

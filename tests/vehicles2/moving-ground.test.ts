@@ -1,0 +1,119 @@
+/**
+ * Vehicles on ground that moves: an ice slab adrift (#1019, Vehicle.movingGround), with the real
+ * physics engine.
+ *
+ * Bugs these catch: a slab somewhere in the world changing how a vehicle drives on still ground; a
+ * vehicle that drives, turns or brakes differently on a drifting slab from how it does on still ice,
+ * because its controller measures its speed against the world; a jump in speed as it leaves the slab;
+ * a jet that comes down on a slab with its gear up, taking the sea bed for the ground.
+ * (Parked on a slab: floe-ride.test.ts.)
+ */
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { FIXED_DT, initPhysics } from '../../src/core/physics'
+import { params } from '../../shared/params'
+import { seaFloeSwell, seaFloeTipAtRim, seaFloeTipSmall } from '../../shared/seaFloeParams'
+import { VEHICLE_KINDS, type VehicleKind } from '../../src/vehicles'
+import { emptyFloePlan, type FloePlan } from '../../src/world/terrain/floes/plan'
+import { RADIUS, SEA, TOP, driftingFloe, oneFloe, reach, scene } from './floe-scene'
+
+beforeAll(initPhysics)
+afterEach(() => { for (const p of params.all()) params.set(p.def.id, p.def.default) })
+
+const KINDS: VehicleKind[] = VEHICLE_KINDS.map(vehicle => vehicle.kind)
+const steps = (seconds: number): number => Math.round(seconds / FIXED_DT)
+type Scene = ReturnType<typeof scene>
+
+/** Flat slabs that neither tip nor rock, so that only the drift is left. */
+function flat(): void { for (const p of [seaFloeTipAtRim, seaFloeTipSmall, seaFloeSwell]) params.set(p.def.id, 0) }
+
+/** Full throttle, then a turn on it, then the brakes. */
+function drive(s: Scene, second: number): void {
+  Object.assign(s.input.state, { y: second < 5 ? 1 : 0, x: second >= 3 && second < 5 ? 0.5 : 0, brakes: second >= 5 })
+}
+
+describe('a slab in the world', () => {
+  it.each(KINDS)('changes not one number of how %s drives on still ground', kind => {
+    const run = (plan: FloePlan): number[] => {
+      const s = scene(kind, new THREE.Vector3(0, 1.5, 0), RADIUS, plan), numbers: number[] = []
+      s.h.terrain.liquidHeightAt = () => -Infinity
+      s.h.terrain.liquidKindAt = () => null
+      for (let n = 0; n < steps(8); n++) {
+        drive(s, n * FIXED_DT); s.step()
+        const p = s.v.body.translation(), q = s.v.body.rotation(), v = s.v.body.linvel(), w = s.v.body.angvel()
+        numbers.push(p.x, p.y, p.z, q.x, q.y, q.z, q.w, v.x, v.y, v.z, w.x, w.y, w.z)
+        expect(s.v.movingGround.on).toBe(false)
+      }
+      return numbers
+    }
+    // Close enough to have a body, and far enough above the ground to be driven under.
+    expect(run(driftingFloe(RADIUS))).toEqual(run(emptyFloePlan(4096, SEA)))
+  }, 60_000)
+})
+
+describe('on a drifting slab', () => {
+  // A jet taxis on nothing but its thrusters: how it stands on a slab is below and in floe-ride.test.ts.
+  it.each(KINDS.filter(kind => kind !== 'jet'))('%s drives, turns and brakes over the ice as it does on still ice', kind => {
+    flat()
+    const run = (plan: FloePlan): { top: number; far: number; side: number; heading: number; end: number } => {
+      const s = scene(kind, new THREE.Vector3(0, TOP + 5, 0), plan.radius[0], plan), f = s.floes.view()
+      s.v.teleport(new THREE.Vector3(f.x[0], TOP + s.v.restHeight(), f.z[0]), 0)
+      s.step(steps(2))
+      const from = s.place()
+      let was = from, top = 0, speed = 0
+      for (let n = 0; n < steps(10); n++) {
+        drive(s, n * FIXED_DT); s.step()
+        const at = s.place()
+        speed = Math.hypot(at.x - was.x, at.z - was.z) / FIXED_DT; top = Math.max(top, speed); was = at
+      }
+      expect(s.v.movingGround.on).toBe(true)
+      const turned = was.heading - from.heading
+      return { top, far: from.z - was.z, side: was.x - from.x, heading: Math.atan2(Math.sin(turned), Math.cos(turned)), end: speed }
+    }
+    // Wide enough for a hovercraft's run. It drifts as the planner's do but does not turn: over turning ice a straight line bends, whoever drives it.
+    const wide = 400, still = run(oneFloe(wide)), adrift = run({ ...driftingFloe(wide), swing: Float32Array.of(0) })
+    console.log(`ON ICE ${kind}: still ${JSON.stringify(still)} adrift ${JSON.stringify(adrift)}`)
+    expect(still.top).toBeGreaterThan(3)
+    expect(Math.abs(adrift.top - still.top)).toBeLessThan(still.top * 0.01)
+    expect(Math.hypot(adrift.far - still.far, adrift.side - still.side)).toBeLessThan(Math.hypot(still.far, still.side) * 0.02)
+    expect(Math.abs(adrift.heading - still.heading)).toBeLessThan(0.03)
+    expect(Math.abs(adrift.end - still.end)).toBeLessThan(0.1)
+  }, 60_000)
+
+  it('a buggy that drives off the edge takes the slab\'s motion with it, with no jump', () => {
+    flat()
+    // Far faster than any slab drifts, so that a jump by its speed would show.
+    const f = (v: number) => Float32Array.of(v), plan = { ...oneFloe(RADIUS), amp: f(100), rate: f(0.05) }
+    const s = scene('buggy', new THREE.Vector3(0, TOP + 5, 0), RADIUS, plan), x = s.floes.view().x[0] + reach(plan) - 12
+    s.v.teleport(new THREE.Vector3(x, TOP + s.v.restHeight(), s.floes.view().z[0]), -Math.PI / 2)
+    // Set down at the slab's own speed.
+    s.step()
+    s.v.body.setLinvel(s.v.movingGround.v, true)
+    s.step(steps(3))
+    const slab = Math.hypot(s.v.movingGround.v.x, s.v.movingGround.v.z)
+    expect(slab).toBeGreaterThan(3)
+    Object.assign(s.input.state, { y: 1 })
+    let v = s.v.body.linvel(), worst = 0, left = -1
+    for (let n = 0; n < steps(15) && (left < 0 || n < left + 10); n++) {
+      s.step()
+      const now = s.v.body.linvel()
+      worst = Math.max(worst, Math.hypot(now.x - v.x, now.z - v.z)); v = now
+      if (left < 0 && !s.v.movingGround.on) left = n
+    }
+    expect(left).toBeGreaterThan(0)
+    expect(worst).toBeLessThan(slab * 0.25)
+  }, 60_000)
+
+  it('a jet coming down on it lowers its gear and stands on it', () => {
+    flat()
+    const s = scene('jet', new THREE.Vector3(0, TOP + 40, 0), RADIUS, driftingFloe(RADIUS)), at = s.floes.arrival()!
+    s.v.teleport(new THREE.Vector3(at.x, TOP + 6, at.z), at.heading)
+    Object.assign(s.input.state, { z: -1 })
+    s.step(steps(6))
+    Object.assign(s.input.state, { z: 0 })
+    s.step(steps(4))
+    expect(s.v.wheelsGrounded).toBe(1)
+    const p = s.v.body.translation()
+    expect(Math.abs(p.y - s.v.restHeight() - s.floes.topAt(p.x, p.z))).toBeLessThan(0.2)
+  }, 60_000)
+})
