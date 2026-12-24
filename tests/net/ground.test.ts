@@ -41,20 +41,40 @@ const step = (o: ReturnType<typeof remote>, t: number, local = far) => {
   return o.body.translation()
 }
 
-// The bug: a paused player parked on a drifting ice slab (#1019) speaks once a second and is placed at that spot until the next word, so it hops along behind the ice.
-it('a paused player goes where the ice takes them between two words, and nobody else is touched', () => {
+// The bugs: a paused player parked on a drifting ice slab (#1019) speaks once a second and is placed at that spot until the next word, so it hops along behind
+// the ice; and its word is for the slab with nobody on it, so on one that is tipped it dips to that height as it stops and again as it goes on.
+it('a paused player goes where the ice takes them, from the moment they stop to the moment they go on', () => {
   const o = remote(null)
-  o.r.iceSince = (p, _q, t, height) => { expect(height).toBe(0.7); return { p: [p[0] + 0.3 * (now - t), p[1], p[2]], q: [0, 1, 0, 0] } }
-  Object.assign(o.r.vehicle, { restHeight: () => 0.7 })
+  // The slab drifts at 0.3 m/s, and here somebody has tipped it a metre up under them.
+  o.r.iceSince = (p, _q, t) => ({ p: [p[0] + 0.3 * (now - t), p[1] + 1, p[2]], q: [0, 1, 0, 0] })
   let now = 5.5
-  o.r.push(at(5, 10, 2), 5, 20)
+  o.r.push(at(5, 10, 3), 5, 20)
   expect(step(o, now).x).toBeCloseTo(10, 3)
-  o.r.push({ ...at(6, 10, 2), paused: true }, 6, 20)
-  for (now = 6.5; now < 9; now += 0.5) expect(step(o, now).x).toBeCloseTo(10 + 0.3 * (now - 6), 3)
+  now = 6
+  o.r.push({ ...at(6, 10, 2), paused: true, onIce: true }, 6, 20)
+  expect(step(o, 5.9).y).toBeCloseTo(3, 3)
+  for (now = 6.5; now < 9; now += 0.5) {
+    const p = step(o, now)
+    expect(p.x).toBeCloseTo(10 + 0.3 * (now - 6), 3)
+    expect(p.y).toBeCloseTo(3, 3)
+  }
   expect(o.body.rotation().y).toBeCloseTo(1, 3)
-  // On no slab, they stay where they said.
+  now = 9
+  o.r.push(at(9, 10.9, 3), 9, 20)
+  for (const t of [8.9, 9]) { const p = step(o, t); expect(p.x).toBeCloseTo(10.9, 3); expect(p.y).toBeCloseTo(3, 3) }
+  // Their slab is gone from this world: they stay where it last had them.
+  now = 10
+  o.r.push({ ...at(10, 11, 2), paused: true, onIce: true }, 10, 20)
   o.r.iceSince = () => null
-  expect(step(o, now).x).toBeCloseTo(10, 3)
+  expect(step(o, 10.5).x).toBeCloseTo(11, 3)
+})
+
+it('a player paused anywhere else is left where they said', () => {
+  const o = remote(null)
+  o.r.iceSince = () => { throw new Error('not on the ice') }
+  o.r.push(at(5, 10, 2), 5, 20)
+  o.r.push({ ...at(6, 11, 2), paused: true }, 6, 20)
+  expect(step(o, 7).x).toBeCloseTo(11, 3)
 })
 
 it('preserves the sender’s descent velocity while a nearby replica closes its Zorb', () => {

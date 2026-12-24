@@ -242,9 +242,9 @@ describe('an ice slab that drifted on while a player was away (#1019)', () => {
   }, 60_000)
 
   it.each([
-    ['in the water beside it', () => reach(driftingFloe(RADIUS)) + 5, SEA + 0.2],
-    ['on ground far from it', () => 300, 0.7],
-    ['in the air above it', () => 0, TOP + 4],
+    ['in the water beside it', (): number => reach(driftingFloe(RADIUS)) + 5, SEA + 0.2],
+    ['on ground far from it', (): number => 300, 0.7],
+    ['in the air above it', (): number => 0, TOP + 4],
   ] as const)('is no rescue: a vehicle %s is not moved', (_where, away, y) => {
     for (const kind of ['buggy', 'hovercraft'] as const) {
       const s = scene(kind, new THREE.Vector3(0, TOP + 40, 0), RADIUS, driftingFloe(RADIUS)), f = s.floes.view()

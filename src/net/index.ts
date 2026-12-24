@@ -2526,9 +2526,9 @@ export class NetClient implements System {
     origin: (): number => -this.ctx.terrain.size / 2,
   }
 
+  /** Where the ice has a paused player since we last heard (#1019, RemotePlayer.iceSince). */
+  private readonly iceSince: NonNullable<RemotePlayer['iceSince']> = (p, q, t) => this.ctx.terrain.iceSince?.(p, q, t) ?? null
   /** The terrain's support height below a remote vehicle, honouring #705 real-cut cavern floors. */
-  /** Where the ice has taken a paused player since we last heard (#1019, RemotePlayer.iceSince). */
-  private readonly iceSince: NonNullable<RemotePlayer['iceSince']> = (p, q, t, height) => this.ctx.terrain.iceSince?.(p, q, t, height) ?? null
   private readonly groundAt = (x: number, z: number, y?: number): number => {
     const t = this.ctx.terrain
     return y !== undefined && t.supportBelow ? t.supportBelow(x, y, z) : t.heightAt(x, z)
@@ -2828,9 +2828,10 @@ export class NetClient implements System {
     // A wave's timer runs in the physics step, which a pause stops: a paused rider is not waving (#889).
     if (this.ctx.player.kind === 'rey') s.hoverSub = false
     // Parked on an ice slab (#1019) we go where it drifts: our own copy of it stands still while we are paused.
+    // Somebody else may be tipping it by now, so the word is our spot on it with nobody on it (WireState.onIce).
     const place = this.ctx.terrain.icePlace?.(this.ctx.player), ride = place ? this.ctx.terrain.icePose?.(place, true) : null
     if (ride) { s.p = ride.p; s.q = ride.q }
-    this.conn.send(encodeState({ id: 0, t: this.clock.now(), ...s, p: this.canonical(s.p), v: [0, 0, 0], w: [0, 0, 0], paused: true, userPaused: this.pauseReason === 'user' }) as Uint8Array<ArrayBuffer>)
+    this.conn.send(encodeState({ id: 0, t: this.clock.now(), ...s, p: this.canonical(s.p), v: [0, 0, 0], w: [0, 0, 0], paused: true, onIce: Boolean(ride), userPaused: this.pauseReason === 'user' }) as Uint8Array<ArrayBuffer>)
     this.stats.heartbeats++
   }
 

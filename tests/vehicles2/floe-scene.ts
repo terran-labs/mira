@@ -3,9 +3,11 @@
  * them (#1019). Shared by floe-ride.test.ts and no-reset.test.ts.
  */
 import * as THREE from 'three/webgpu'
+import { FLOE_BYTES, decodeFloe, encodeFloe } from '../../shared/protocol'
 import { FIXED_DT } from '../../src/core/physics'
 import { Input } from '../../src/core/Input'
 import { seaFloeDamping, seaFloeGiant, seaFloeMassShare, seaFloePeriod, seaFloeRefMass, seaFloeTipAtRim, seaFloeTipSmall } from '../../shared/seaFloeParams'
+import { FloeSync } from '../../src/net/floeSync'
 import { createVehicle, type VehicleKind } from '../../src/vehicles'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { Floes } from '../../src/world/terrain/floes/Floes'
@@ -76,6 +78,21 @@ export function scene(kind: VehicleKind, at: THREE.Vector3, radius = RADIUS, pla
   }
   const onFloe = (): boolean => { const p = v.body.translation(); return overFloe(plan, plan.count - 1, { x: 0, z: 0, yaw: 0 }, p.x, p.z) && p.y > TOP - 1.5 }
   return { h, v, input, floes, plan, step, wait, replan, place, time: () => t, onFloe }
+}
+/**
+ * Two players' copies of one slab, tied as the room ties them while `leader` holds the claim on it:
+ * its lean goes to the other, whose own records the room refuses. `open` false: nothing gets through.
+ */
+export function tie(leader: ReturnType<typeof scene>, other: ReturnType<typeof scene>): { open: boolean } {
+  const link = { open: true }
+  const end = (s: ReturnType<typeof scene>, id: number, send: (bytes: Uint8Array) => void): FloeSync => {
+    const sync = new FloeSync({ now: s.time, me: () => id, relayed: () => true, send, delayOf: () => 0.1 })
+    s.floes.authority = sync
+    return sync
+  }
+  const follower = end(other, 2, () => {})
+  end(leader, 1, bytes => { if (link.open) follower.receive(encodeFloe({ ...decodeFloe(bytes)!, id: 1 }, new Uint8Array(FLOE_BYTES))) })
+  return link
 }
 /** How far the floe's outline reaches along +x, metres. */
 export function reach(plan: FloePlan): number { let x = 0; while (overFloe(plan, 0, { x: 0, z: 0, yaw: 0 }, x + 0.25, 0)) x += 0.25; return x }

@@ -56,11 +56,11 @@ export class RemotePlayer {
    */
   groundAt: ((x: number, z: number, y?: number) => number) | null = null
   /**
-   * Where the ice has taken a vehicle that stood still on a floating slab since room time `t`
-   * (#1019, Terrain.iceSince), or null when it stood on none. A paused player speaks once a second
-   * and the slab under them moves every step: without this they hop along behind it.
+   * Where the ice has a vehicle that parked on a floating slab, in the pose it gave at room time `t`
+   * (#1019, WireState.onIce, Terrain.iceSince), or null when that slab is not in this world. A paused
+   * player speaks once a second and the slab under them drifts, and tips under others, every step.
    */
-  iceSince: ((p: [number, number, number], q: [number, number, number, number], t: number, height: number) => { p: [number, number, number]; q: [number, number, number, number] } | null) | null = null
+  iceSince: ((p: [number, number, number], q: [number, number, number, number], t: number) => { p: [number, number, number]; q: [number, number, number, number] } | null) | null = null
   /**
    * The least height above the ground this vehicle's own snapshots have shown, metres: its
    * ride height at its most compressed, learned from the sender, which is never underground.
@@ -100,7 +100,12 @@ export class RemotePlayer {
 
   push(s: WireState, now: number, sendRate: number, measure = true): void {
     this.lastPushedAt = HAS_PERF ? performance.now() : Date.now()
-    let p = s.p
+    // Parked on an ice slab: kept as that spot lies here, so the way there from the last live state
+    // is no detour, with the sender's own word beside it for `steer` to go on working from.
+    const parked = s.paused === true && s.onIce === true
+    const ice = parked ? this.iceSince?.(s.p, s.q, s.t) ?? null : null
+    let p = ice ? ice.p : s.p
+    const q = ice ? ice.q : s.q
     const wrap = this.wrapSize
     const head = this.buffer.newest
     if (wrap > 0 && head) {
@@ -115,7 +120,7 @@ export class RemotePlayer {
       // A state at or under the ground teaches nothing (and is lifted like any other sample).
       if (above > 0) this.clearance = Math.max(MIN_CLEARANCE, Math.min(this.clearance, above))
     }
-    this.buffer.push(p === s.p ? s : { ...s, p }, now, sendRate, measure)
+    this.buffer.push(p === s.p && !parked ? s : { ...s, p, q, ...(parked ? { said: { p: s.p, q: s.q } } : {}) }, now, sendRate, measure)
   }
 
   /** Run before the vehicle's own fixed step. */
@@ -137,9 +142,11 @@ export class RemotePlayer {
     const body = this.vehicle.body
     const at = body.translation()
     let px = s.p[0], py = s.p[1], pz = s.p[2], q = s.q
-    const heard = s.paused && this.iceSince ? this.buffer.newest : undefined
-    const ride = heard?.paused ? this.iceSince!(heard.p, heard.q, heard.t, this.vehicle.restHeight()) : null
-    if (ride) { [px, py, pz] = ride.p; q = ride.q }
+    // Parked on the ice from the moment they stopped until the moment they went on, and not from the
+    // moment we heard of either: we show everyone a little late.
+    const held = this.iceSince ? this.buffer.at(renderTime) : undefined
+    const ride = held?.said ? this.iceSince!(held.said.p, held.said.q, held.t) : null
+    if (ride) { [px, py, pz] = ride.p; q = ride.q; this.paused = true }
     let cx = at.x, cy = at.y, cz = at.z
     this.jumped = false
     if (this.wrapSize > 0) {

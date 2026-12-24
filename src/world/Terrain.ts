@@ -184,10 +184,10 @@ export interface Terrain {
   floeTopAt?(x: number, z: number): number
   /** Where on an ice floe a vehicle rests, or null when it rests on none: a spot that outlasts a pause or a reload, since a floe drifts on (floes/place.ts). */
   icePlace?(vehicle: Vehicle): IcePlace | null
-  /** Where such a place is now, or null when its slab is not in this world. `room`: by the room's clock, for a game that is paused. */
+  /** Where such a place is now, or null when its slab is not in this world. `room`: as a paused game tells it to the room (WireState.onIce). */
   icePose?(place: IcePlace, room?: boolean): IcePose | null
-  /** Where the ice has taken a vehicle that stood still on it since room time `t`, or null when it was on none. */
-  iceSince?(p: Vec3, q: Quat, t: number, height: number): IcePose | null
+  /** Where the ice has a vehicle now whose paused game gave this pose on it at room time `t` (WireState.onIce), or null when its slab is not in this world. */
+  iceSince?(p: Vec3, q: Quat, t: number): IcePose | null
   /**
    * What mapColourAt's picture depends on, as a string: it changes exactly when that picture
    * would (a new world or seed, the sea level, the sea's kind, a freeze). Cheap, never bakes.

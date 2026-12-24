@@ -146,6 +146,13 @@ export function floeTopAt(plan: FloePlan, state: ArrayLike<number>, i: number, p
   return floeMiddleY(plan, state, i) + state[k + 1] * wrapDelta(x - pose.x, plan.size) + state[k + 2] * wrapDelta(z - pose.z, plan.size)
 }
 
+/** Metres (x, z) lies inside floe `i`'s outline at `pose`; below 0 outside it. */
+export function insideFloe(plan: FloePlan, i: number, pose: FloePose, x: number, z: number): number {
+  const dx = wrapDelta(x - pose.x, plan.size), dz = wrapDelta(z - pose.z, plan.size), r = plan.radius[i]
+  const c = Math.cos(pose.yaw), s = Math.sin(pose.yaw)
+  return floeInside(plan.shape[i], (dx * c + dz * s) / r, (-dx * s + dz * c) / r) * r
+}
+
 /** True when (x, z) is over floe `i` at `pose` (inside its outline). */
 export function overFloe(plan: FloePlan, i: number, pose: FloePose, x: number, z: number): boolean {
   const dx = wrapDelta(x - pose.x, plan.size), dz = wrapDelta(z - pose.z, plan.size), r = plan.radius[i]

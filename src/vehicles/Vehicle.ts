@@ -135,6 +135,7 @@ const UP_AXIS = new THREE.Vector3(0, 1, 0)
 const ZERO_VEC = { x: 0, y: 0, z: 0 }
 const SHIFT_SCRATCH = { x: 0, y: 0, z: 0 }
 const tmpQuat = new THREE.Quaternion()
+const CARRY_QUAT = new THREE.Quaternion()
 const tmpForward = new THREE.Vector3()
 const tmpUp = new THREE.Vector3()
 const FLIP_IMPULSE = { x: 0, y: 0, z: 0 }

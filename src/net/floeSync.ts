@@ -106,9 +106,9 @@ export class FloeSync {
 
   /**
    * Floe `i` is followed: move `state`'s six numbers for it toward where its simulator had it
-   * `delay` seconds ago. Returns false when there is nothing to follow.
+   * `delay` seconds ago, or, `outright`, all the way there. Returns false when there is nothing to follow.
    */
-  follow(i: number, state: Float64Array, at: number): boolean {
+  follow(i: number, state: Float64Array, at: number, outright = false): boolean {
     const f = this.followed.get(i)
     if (!f || f.n === 0) return false
     const T = this.hooks.now() - this.hooks.delayOf(f.by)
@@ -122,7 +122,7 @@ export class FloeSync {
         target = f.s1[k] + f.s1[k + 3] * Math.min(CARRY, Math.max(0, T - f.t1))
       } else target = f.s1[k]
       const cur = state[at + k]
-      state[at + k] = Number.isFinite(cur) ? cur + (target - cur) * EASE : target
+      state[at + k] = Number.isFinite(cur) && !outright ? cur + (target - cur) * EASE : target
     }
     return true
   }

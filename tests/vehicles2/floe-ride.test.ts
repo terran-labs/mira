@@ -20,7 +20,7 @@ import { VEHICLE_KINDS, type VehicleKind } from '../../src/vehicles'
 import { FLOE_BODIES } from '../../src/world/terrain/floes/Floes'
 import { floePoseAt, type FloePlan } from '../../src/world/terrain/floes/plan'
 import { FLOE_STATE } from '../../src/world/terrain/floes/tilt'
-import { RADIUS, SEA, TOP, driftingFloe, leanDeg, oneFloe, reach, scene, watchWrites } from './floe-scene'
+import { RADIUS, SEA, TOP, driftingFloe, leanDeg, oneFloe, reach, scene, tie, watchWrites } from './floe-scene'
 import { reseatPosition } from '../../src/core/worldEntry'
 import { GLIDE_SECONDS } from '../../src/world/seaLevel'
 
@@ -188,11 +188,66 @@ describe('a parked vehicle keeps its place on the ice', () => {
       // Between two words from the paused game, on the other player's screen.
       for (const part of [0.5, 0.5]) {
         b.step(Math.round(dt * part)); a.wait(Math.round(dt * part) * FIXED_DT)
-        const seen = b.place(b.floes.poseSince(said.p, said.q, at, a.v.restHeight())!.p)
+        const seen = b.place(b.floes.poseSince(said.p, said.q, at)!.p)
         worst = Math.max(worst, Math.hypot(seen.x - parked.x, seen.z - parked.z))
       }
     }
     expect(worst).toBeLessThan(0.05)
+  }, 60_000)
+
+  /** A parked on one side of a giant, away; B, on the same slab, has gone out to the other side and tipped it. */
+  function twoOnOne() {
+    const radius = seaFloeGiant.value / 2, plan = driftingFloe(radius)
+    const a = scene('buggy', new THREE.Vector3(0, TOP + 5, 0), radius, plan), b = scene('buggy', new THREE.Vector3(0, TOP + 5, 0), radius, plan)
+    const link = tie(b, a), put = (s: typeof a, along: number): void => {
+      const at = s.floes.arrival()!, x = at.x + along * radius
+      s.v.teleport(new THREE.Vector3(x, s.floes.topAt(x, at.z) + s.v.restHeight(), at.z), at.heading)
+      Object.assign(s.input.state, { brakes: true })
+    }
+    put(a, 0.3); put(b, 0)
+    for (let n = 0; n < 5 / FIXED_DT; n++) { a.step(); b.step() }
+    /** A is away: only B's game steps. */
+    const away = (seconds: number): void => { for (let n = Math.round(seconds / FIXED_DT); n > 0; n--) { b.step(); a.wait(FIXED_DT) } }
+    return { a, b, link, put, away }
+  }
+  const above = (s: ReturnType<typeof scene>, p: { x: number; y: number; z: number }): number => p.y - s.floes.topAt(p.x, p.z)
+
+  it('somebody else tips the slab a paused player is parked on: they are seen on the same spot with their wheels on the ice', () => {
+    // The bug: a paused game worked its spot out on the slab as it lay when it stopped, and the others looked for it there on theirs, found it in the air and left it hanging.
+    const { a, b, put, away } = twoOnOne(), parked = a.place(), feet = above(a, a.v.body.translation())
+    put(b, -0.35)
+    let most = 0
+    for (let half = 0; half < 20; half++) {
+      const said = a.floes.poseOfPlace(a.floes.placeOf(a.v)!, true)!, at = a.time()
+      away(0.5)
+      most = Math.max(most, leanDeg(b.floes))
+      const [x, y, z] = b.floes.poseSince(said.p, said.q, at)!.p, seen = b.place([x, y, z])
+      expect(Math.abs(above(b, { x, y, z }) - feet)).toBeLessThan(0.05)
+      expect(Math.hypot(seen.x - parked.x, seen.z - parked.z)).toBeLessThan(0.15)
+    }
+    expect(most).toBeGreaterThan(1.5)
+  }, 60_000)
+
+  it.each([['and hears of it at once', true], ['and hears of it only a moment later', false]] as const)('a player comes back to a slab somebody else has tipped meanwhile, %s, and is not thrown', (_when, open) => {
+    // The bug: the slab came back at the lean it had when they left and went to the one it has now in a few steps, with them on it.
+    const { a, b, link, put, away } = twoOnOne(), from = a.floes.placeOf(a.v)!.p
+    put(b, -0.35)
+    link.open = open
+    away(10)
+    expect(Math.abs(leanDeg(b.floes) - leanDeg(a.floes))).toBeGreaterThan(1)
+    const spot = (): number => { const p = a.floes.placeOf(a.v)!.p; return Math.hypot(p[0] - from[0], p[1] - from[1], p[2] - from[2]) }
+    a.step(); b.step()
+    expect(spot()).toBeLessThan(0.02)
+    if (open) expect(Math.abs(leanDeg(b.floes) - leanDeg(a.floes))).toBeLessThan(0.2)
+    let fastest = 0
+    for (let n = 0; n < 5 / FIXED_DT; n++) {
+      if (n === 5) link.open = true
+      a.step(); b.step()
+      fastest = Math.max(fastest, Math.abs(a.v.body.linvel().y))
+    }
+    expect(fastest).toBeLessThan(2)
+    expect(spot()).toBeLessThan(0.5)
+    expect(Math.abs(leanDeg(b.floes) - leanDeg(a.floes))).toBeLessThan(0.2)
   }, 60_000)
 
   it('a slab glides past a swimmer after a gap instead of sweeping into them, and ends where everyone has it', () => {
