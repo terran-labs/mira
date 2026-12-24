@@ -136,6 +136,11 @@ export const GEOMORPH = {
    * wide, on a grid of cirqueSpacing metres. */
   cirque: 0,
   cirqueSpacing: 200,
+  /** Benches on the strata (0 none to 1): how fully the top of each hard bed is cut back into a
+   * tread, and the share of a bed's thickness the tread takes. The beds are the ones talus() stands
+   * as cliff bands, so a tread lies on top of a cliff and follows the bed's dip. */
+  bench: 0,
+  benchTread: 0.38,
   /** Valleys narrower than about this (m) are closed into the range, where the blurred crag
    * cover passes massLevel. */
   massClose: 32,
@@ -174,8 +179,8 @@ export const GLACIATED = {
   upland: 0.35,
   upliftRadius: 96,
   footprintReach: 56,
-  upliftShare: 0.45,
-  upliftGain: 1.3,
+  upliftShare: 0.15,
+  upliftGain: 1,
   erodibility: 0.008,
   channelArea: 7000,
   glacial: 0,
@@ -185,10 +190,12 @@ export const GLACIATED = {
   spur: 0.22,
   crestLow: 0.74,
   cirque: 0.6,
-  footRise: 0.06,
-  wallShare: 0.2,
-  wallRise: 0.38,
-  shoulderShare: 0.24,
+  bench: 1,
+  footShare: 0.18,
+  footRise: 0.05,
+  wallShare: 0.18,
+  wallRise: 0.36,
+  shoulderShare: 0.2,
   shoulderRise: 0.04,
   screeTalus: 0.7,
   cliffTalus: 1.6,
@@ -1172,6 +1179,8 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     const width = blur(crest, fineN, 6, 2)
     const headSite = new Uint8Array(fineCount)
     const crestGap = new Float64Array(fineCount)
+    /** How far in from the valley floor a cell lies, in footslope widths (1 at the foot of the wall). */
+    const zoneT = new Float32Array(fineCount)
     const pSeed = subSeed(options.seed, 1009)
     const invRun = 1 / T.massifRun
     for (let j = 0; j < fineN; j++) {
@@ -1212,10 +1221,40 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         // A cirque can be cut where the shoulder meets the summit rock, if enough rock stands over it.
         if (t > t3 - 0.08 && t < t3 + 0.02 && peak * (run > t3 ? (1 - h3) * (run - t3) / (1 - t3) : 0) > 26) headSite[k] = 1
         crestGap[k] = (wHere - d) > 0 ? wHere - d : 0
+        zoneT[k] = t / t1
       }
     }
     const shaped = blur(target, fineN, 1, 2)
     for (let k = 0; k < fineCount; k++) target[k] = shaped[k]
+    if (T.bench > 0) {
+      // Benches. The rock is bedded, and the beds are folded (talus() below reads the same phase),
+      // so the top of a hard bed is a surface that climbs across a face at the bed's dip. Cutting
+      // the softer rock back off it leaves a tread on top of a cliff band: a ledge that is also a
+      // ramp, from the footslope up to the alp. Cut only, never filled, and only in some of the
+      // rock, so a bench runs for a while and ends.
+      const bSeed = subSeed(options.seed, 8071)
+      const invBand = 1 / T.bandHeight
+      const sc = T.strataCells
+      const tread = T.benchTread
+      for (let j = 0; j < fineN; j++) {
+        const zN = (j * fineCell) / size
+        for (let i = 0; i < fineN; i++) {
+          const k = j * fineN + i
+          const y = target[k]
+          if (!(y > 0)) continue
+          const xN = (i * fineCell) / size
+          const weight = T.bench * smoothstep(0.75, 1.1, zoneT[k]) * smoothstep(-0.45, -0.15, pperlin(xN * 6, zN * 6, bSeed + 9, 6, 6))
+          if (!(weight > 0)) continue
+          const lift = T.strataWarp * pperlin(xN * sc, zN * sc, bSeed, sc, sc)
+          const u = (floor[k] + y) * invBand + lift
+          const base = Math.floor(u)
+          const f = u - base
+          const g = f < tread ? 0 : (f - tread) / (1 - tread)
+          const cutTo = (base + g - lift) * T.bandHeight - floor[k]
+          if (cutTo < y) target[k] = y + weight * ((cutTo > 0 ? cutTo : 0) - y)
+        }
+      }
+    }
     if (T.cirque > 0) {
       // Cirques: one site at most per grid square, chosen by hash among the cells at the head of the
       // shoulder. Each is an armchair: a floor at the shoulder's height that the Buggy can stand on,
