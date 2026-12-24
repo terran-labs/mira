@@ -131,6 +131,29 @@ export function addDistrictLandmark(
       })
       break
     }
+    case 'shard-crown': {
+      // Three smaller blades lean away from a low conservatory, echoing the crown.
+      const radius = range(next, 7.6, 8.8)
+      for (const [turn, height] of [[0.9, 19], [2.6, 27], [4.4, 15]]) {
+        const a = yaw + turn + range(next, -0.2, 0.2)
+        const ca = Math.cos(a), sa = Math.sin(a)
+        const width = range(next, 3.4, 4.6)
+        out.push({
+          kind: 'shard', x: x + ca * (radius + 1.6), y, z: z + sa * (radius + 1.6), yaw: a,
+          width, depth: width * 0.34, height,
+          leanX: height * (ca * 0.2 - sa * 0.14), leanZ: height * (sa * 0.2 + ca * 0.14),
+        })
+      }
+      out.push({
+        kind: 'dome', x, y, z, radius, subdivisions: 2, haloRing: true,
+        biosphere: {
+          seed: plan.seed ^ Math.floor(next() * 0x7fffffff),
+          terraces: 2, ferns: 8, succulents: 12, blossoms: 9, butterflies: 14,
+          mistColor: plan.palette.mist,
+        },
+      })
+      break
+    }
     case 'arrival-court':
     case 'geodesic-overpass': {
       const radius = range(next, 8.1, 10.2)

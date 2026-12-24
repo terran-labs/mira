@@ -242,7 +242,9 @@ export function gardenView(plan: SpaceBasePlan, biome: RecipeId, aspect: number)
 export function gardenDesign(biome: RecipeId, source: SpaceBasePlan) {
   const garden = gardens[biome]
   if (!garden) return { plan: source }
-  const plan = { ...source, palette: { ...source.palette, ...garden.palette } }
+  // The Shard Crown keeps its own black glass and seam light under Fire's kiln (#542).
+  const own = source.archetype === 'shard-crown' ? { trim: source.palette.trim, glow: source.palette.glow } : {}
+  const plan = { ...source, palette: { ...source.palette, ...garden.palette, ...own } }
   const detail: BaseDetail = (m, base, lod) => {
     for (const d of base.primitives) {
       // Mire's beacons stand outside the rail. Fork their footings back

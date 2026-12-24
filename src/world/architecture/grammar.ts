@@ -43,8 +43,12 @@ export type DesertSanctuaryId =
   | 'oasis-colonnade-bridge'
   | 'star-pavilion-biosphere'
 
+/** Kalraith's Shard Crown (#542). Featured only: kept out of `BASE_ARCHETYPE_IDS` so the random picks of existing worlds do not shift. */
+export type ShardCrownId = 'shard-crown'
+
 export type SpaceBaseArchetypeId = BaseArchetypeId | DesertSanctuaryId
   | 'tropic-harbour'
+  | ShardCrownId
 
 export const BASE_ARCHETYPE_IDS: readonly BaseArchetypeId[] = [
   'mire-spire-atrium',
@@ -367,6 +371,27 @@ export interface SpireSpec {
   readonly leanZ?: number
 }
 
+/**
+ * Leaning monolith blade of black volcanic glass with a lit seam up its inner ridge (#542).
+ * It collides, stands on the terrain, and is placed clear of every route.
+ */
+export interface ShardSpec {
+  readonly kind: 'shard'
+  readonly x: number
+  readonly y: number
+  readonly z: number
+  /** Bearing (radians) of the broad face's outward normal; the lit ridge faces the other way. */
+  readonly yaw: number
+  /** Breadth across the broad face at the ground (m). */
+  readonly width: number
+  /** Depth through the blade at the ground (m). */
+  readonly depth: number
+  readonly height: number
+  /** Horizontal offset of the tip from the foot (m). */
+  readonly leanX: number
+  readonly leanZ: number
+}
+
 /** Sweeping curved bioluminescent gateway arch (Mire's signature monolith silhouette). */
 export interface SweepingArchSpec {
   readonly kind: 'arch'
@@ -524,6 +549,7 @@ export type ArchPrimitive =
   | MinaretSpireSpec
   | GirihRosetteSpec
   | OasisPoolSpec
+  | ShardSpec
 
 export interface SpaceBasePlan {
   readonly archetype: SpaceBaseArchetypeId

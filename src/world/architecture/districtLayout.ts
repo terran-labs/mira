@@ -25,6 +25,7 @@ const SHAPES: Record<Exclude<DistrictStyle, 'tropic-harbour'>, DistrictShape> = 
   'celestial-onion-citadel': { form: 'oval', reach: 44, spread: 49, lift: 8, satellites: [1] },
   'oasis-colonnade-bridge': { form: 'crescent', reach: 57, spread: 24, lift: 5, satellites: [-1, 1] },
   'star-pavilion-biosphere': { form: 'fold', reach: 53, spread: 28, lift: 6.2, satellites: [1] },
+  'shard-crown': { form: 'crescent', reach: 44, spread: 33, lift: 6.4, satellites: [1] },
 }
 
 const HALF_WIDTH = 5.8
@@ -89,6 +90,8 @@ function solidFootprint(p: ArchPrimitive): { x: number; z: number; r: number } |
       return { x: p.x, z: p.z, r: p.baseRadius + Math.hypot(p.leanX ?? 0, p.leanZ ?? 0) + 1 }
     case 'minaret':
       return { x: p.x, z: p.z, r: p.baseRadius * 2.4 }
+    case 'shard':
+      return { x: p.x, z: p.z, r: p.width * 0.5 + 1 }
     default:
       return undefined
   }

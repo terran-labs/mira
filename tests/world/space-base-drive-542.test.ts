@@ -61,6 +61,9 @@ function designs(): { id: string; plan: SpaceBasePlan; districtStart?: number; d
   for (const seed of SEEDS) {
     const tag = SEEDS.length > 1 ? ` seed ${seed}` : ''
     for (const id of [...BASE_ARCHETYPE_IDS, ...DESERT_SANCTUARY_IDS, 'tropic-harbour', 'arrival-court'] as const) {
+    for (const id of [...BASE_ARCHETYPE_IDS, ...DESERT_SANCTUARY_IDS, 'arrival-court',
+      'shard-crown',
+    ] as const) {
       const ground = () => 0
       const plan = id === 'arrival-court' ? buildArrivalCourtPlan(2, seed, ground) : generateWorldSpaceBase(id, 1, seed)
       out.push({ id: id + tag, plan, drives: true })
