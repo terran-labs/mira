@@ -1938,6 +1938,10 @@ export class ProceduralTerrain implements Terrain {
     return prox > 1 ? 1 : prox
   }
 
+  spaceBaseHum(p: { x: number; y: number; z: number }, out: { near: number; dome: number; x: number; z: number }): { near: number; dome: number; x: number; z: number } {
+    return this.spaceBases.humAt(p, out)
+  }
+
   monumentProximity(p: { x: number; y: number; z: number }): number {
     const m = this.data.monument
     if (!m) return 0
