@@ -27,6 +27,22 @@
  * "Never falling" is read as: on the ground four seconds after the reload, with no rescue net
  * fired and no spawn pad asked for.
  *
+ * Three things can lift a vehicle saved under today's ground, and only the first is the reload
+ * doing its job:
+ *  1. The re-seat (src/core/resume.ts, groundRoseOver and reseatPosition): the same x and z on
+ *     the surface now there, at the vehicle's rest height, upright and still. This is what the
+ *     test holds, by "not under the ground" and "seated on the surface that rose over it".
+ *  2. The ground guard (src/vehicles/Vehicle.ts, guardGround), which runs after every step and
+ *     says nothing: it puts a body whose centre is under the ground back with its centre 0.35 m
+ *     over it. Without the re-seat it still acts, so the vehicle is not left 3 m down; it is
+ *     left sunk to its belly, its wheels' rest line 0.34 m under the ground for the Buggy. The
+ *     test reads that as a fault. Shown on 24 December 2026 by making groundRoseOver return
+ *     false in a scratch copy: all eight worlds failed, first with "the arrival pad's edge,
+ *     saved 3 m under it: resumed 0.34 m under the ground".
+ *  3. The underground rescue (Vehicle.ts, the local safety net): a centre over half a metre
+ *     under the ground with no collider below it is thrown 3 m over the ground and logged. Any
+ *     rescue is a fault here, by "a rescue net fired".
+ *
  * Places on each: the arrival pad's edge, the middle of the climbing road, the monument
  * approach's mouth and 8 m up the approach from it (the ground #1060 moves), and a hollow taken
  * as flooded 2 m deep (the liquid's surface is then the seat). At each place a Buggy is saved
