@@ -266,8 +266,9 @@ export function settlePose(member: CreatureMember, ground: CreatureGround, out: 
   const right = ground(out.x + mid * out.hx - half * out.hz, out.z + mid * out.hz + half * out.hx)
   const left = ground(out.x + mid * out.hx + half * out.hz, out.z + mid * out.hz - half * out.hx)
   const spanX = foreX - hindX
-  out.pitch = (Math.abs(spanX) > 1e-6 ? Math.max(-.42, Math.min(.42, Math.atan2(fore - hind, spanX))) : 0) + rock
-  out.roll = Math.max(-.2, Math.min(.2, .6 * Math.atan2(left - right, 2 * half)))
+  const lean = species.tilt?.pitch ?? .42, bank = species.tilt?.roll ?? .2
+  out.pitch = (Math.abs(spanX) > 1e-6 ? Math.max(-lean, Math.min(lean, Math.atan2(fore - hind, spanX))) : 0) + rock
+  out.roll = Math.max(-bank, Math.min(bank, .6 * Math.atan2(left - right, 2 * half)))
   out.y = (fore + hind + left + right) * .25 + bob
 
   // No leg may be asked to reach further than its bones: lower the body until all can. Feet
@@ -383,6 +384,28 @@ export function creatureStanding(plan: CreaturePlan, group: number, index: numbe
   }
   pathSeat(member.legs[arrived].path, true, out)
   return until
+}
+
+/**
+ * The stop after the one a member is standing at when room time is `t`: fills `out` with the seat it
+ * will have there and returns the leg that takes it there, and how many seconds after `t` it arrives
+ * and next leaves. Undefined when it is not standing, or has nowhere to go on to.
+ */
+export function creatureOnward(herd: CreatureGroup, index: number, t: number, out: CreatureSeat): { leg: CreatureLeg; arrive: number; leave: number } | undefined {
+  const { legs } = herd.members[index]
+  if (legs.length < 2 || !Number.isFinite(t)) return
+  const clock = mod(t + herd.phase, herd.cycle)
+  let next = 0, until = Infinity
+  for (let i = 0; i < legs.length; i++) {
+    const leg = legs[i]
+    if (mod(clock - leg.start, herd.cycle) < leg.pre + leg.move + leg.post) return
+    const ahead = mod(leg.start - clock, herd.cycle)
+    if (ahead < until) { until = ahead; next = i }
+  }
+  const leg = legs[next], after = legs[(next + 1) % legs.length], whole = leg.pre + leg.move + leg.post
+  const arrive = until + whole
+  pathSeat(leg.path, true, out)
+  return { leg, arrive, leave: arrive + mod((after.turn ?? after).start - leg.start - whole, herd.cycle) }
 }
 
 /** The furthest a leg is asked to straighten, as a share of its bones. */

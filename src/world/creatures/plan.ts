@@ -80,6 +80,12 @@ export interface SpeciesSpec {
   turnRadius: number
   /** Legs shorter than this many metres are travelled at the walk. */
   hurryOver: number
+  /**
+   * How far the trunk leans with the ground, radians: nose up or down, and to either side.
+   * 0.42 and 0.2 when absent, which suits a meadow animal. One that lives on a hillside keeps
+   * its back along the slope, so its legs stay under it.
+   */
+  tilt?: { pitch: number; roll: number }
 }
 
 export interface MemberSpec {
@@ -119,6 +125,13 @@ export interface GroupSpec {
    * blocked. Slope means nothing afloat. Pose it with the water's surface as the ground.
    */
   swim?: number
+  /** Share of long legs taken at the fast gait, 0 to 1. A quarter when absent. */
+  hurry?: number
+  /**
+   * How many metres on the level a metre of climb is worth going round for. A group with it
+   * works its way along the hill and up by easy lines, as goats do, instead of straight over.
+   */
+  contour?: number
 }
 
 export interface CreatureWorld {
@@ -131,7 +144,8 @@ export interface CreatureWorld {
   /**
    * How thick or tall the plant cover is, 0 bare to 1 dense. Read only by groups that ask for
    * `sparse` stops. It must depend on the world alone, never on a player's graphics settings,
-   * or two players would plan different rounds.
+   * or two players would plan different rounds. For an animal of the ledges it is how poor a
+   * perch the ground makes instead (worldFauna/goatHabitat.ts): 0 a ledge, 1 nothing to stand for.
    */
   cover?(x: number, z: number): number
 }
@@ -186,6 +200,15 @@ export interface CreatureGroup {
   phase: number
   /** The walkable ground the round was planned on, kept for short walks off the timetable. */
   grid?: CreatureGrid
+  /** How it makes way for a vehicle, for a group that walks off its line (`visit.ts`, `sidesteps`). */
+  aside?: AsideSpec
+}
+
+export interface AsideSpec {
+  /** Walking pace, m/s for an animal at unit scale. A smaller one is slower by the root of its size. */
+  pace: number
+  /** The longest it stands clear before it comes back, seconds. */
+  rest: number
 }
 
 export interface CreaturePlan { groups: CreatureGroup[] }
@@ -201,6 +224,11 @@ interface Grid {
   clearance: Float32Array
   /** Metres to the nearest cell under water. */
   shore: Float32Array
+  /** Ground height and the price of climbing it, only for a group that follows the contour. */
+  height?: Float32Array
+  contour?: number
+  /** Whether the ground under a path is as walkable as its round's, for a group on a steep hillside. */
+  even?(path: CreaturePath, half: number): boolean
 }
 
 function chamfer(field: Float32Array, n: number, cell: number): void {
@@ -269,7 +297,7 @@ function buildGrid(world: CreatureWorld, spec: GroupSpec): Grid {
   }
   chamfer(clearance, n, cell)
   chamfer(shore, n, cell)
-  return { n, cell, x0, z0, clearance, shore }
+  return spec.contour ? { n, cell, x0, z0, clearance, shore, height, contour: spec.contour, even: (path, half) => even(world, spec, path, half) } : { n, cell, x0, z0, clearance, shore }
 }
 
 const cellX = (g: Grid, k: number) => g.x0 + (k % g.n + .5) * g.cell
@@ -324,7 +352,8 @@ function search(g: Grid, from: number, need: number, to = -1): { cost: Float64Ar
       const k = z * g.n + x
       if (done[k] || g.clearance[k] < need) continue
       const crowd = Math.max(0, comfort - g.clearance[k]) / comfort
-      const next = baseCost + NW[ni] * g.cell * (1 + 2.5 * crowd)
+      let next = baseCost + NW[ni] * g.cell * (1 + 2.5 * crowd)
+      if (g.height && g.contour) next += g.contour * Math.abs(g.height[k] - g.height[top])
       if (next < cost[k]) {
         cost[k] = next; prev[k] = top
         let i = heap.push(k) - 1
@@ -349,13 +378,31 @@ function sight(g: Grid, ax: number, az: number, bx: number, bz: number, need: nu
   return true
 }
 
-/** The searched cells, pulled taut wherever a straight line keeps its clearance. */
+/** Metres of up and down along the straight line between two cells. */
+function climb(g: Grid, height: Float32Array, a: number, b: number): number {
+  const ax = cellX(g, a), az = cellZ(g, a), dx = cellX(g, b) - ax, dz = cellZ(g, b) - az
+  const steps = Math.max(1, Math.ceil(Math.sqrt(dx * dx + dz * dz) / g.cell))
+  let total = 0, last = height[a]
+  for (let i = 1; i <= steps; i++) {
+    const h = height[cellAt(g, ax + dx * i / steps, az + dz * i / steps)]
+    total += Math.abs(h - last); last = h
+  }
+  return total
+}
+
+/**
+ * The searched cells, pulled taut wherever a straight line keeps its clearance and, for a group
+ * that follows the contour, climbs no more than the way round it found.
+ */
 function route(g: Grid, from: number, to: number, need: number, taut: boolean): number[] | undefined {
   const { prev, cost } = search(g, from, need, to)
   if (!(cost[to] < Infinity)) return
   const cells: number[] = []
   for (let k = to; k >= 0; k = prev[k]) cells.push(k)
   cells.reverse()
+  const { height } = g
+  const climbed = height ? [0] : undefined
+  if (height && climbed) for (let k = 1; k < cells.length; k++) climbed.push(climbed[k - 1] + Math.abs(height[cells[k]] - height[cells[k - 1]]))
   const points: number[] = []
   let i = 0
   while (i < cells.length) {
@@ -364,6 +411,7 @@ function route(g: Grid, from: number, to: number, need: number, taut: boolean): 
     let j = i + 1
     if (taut) {
       for (let k = cells.length - 1; k > i + 1; k--) {
+        if (height && climbed && climb(g, height, cells[i], cells[k]) > climbed[k] - climbed[i] + .5 * g.cell) continue
         if (sight(g, cellX(g, cells[i]), cellZ(g, cells[i]), cellX(g, cells[k]), cellZ(g, cells[k]), need + g.cell * .5)) { j = k; break }
       }
     }
@@ -564,14 +612,15 @@ export function sideTrip(group: CreatureGroup, index: number, x: number, z: numb
   const from = cellAt(g, x, z), goal = cellAt(g, toX, toZ)
   if (from < 0 || goal < 0 || g.clearance[goal] < need) return
   const ds = Math.max(.03, .1 * scale * species.radius / .7), turn = species.turnRadius * scale
-  for (const tight of [1, .5, .28]) {
-    const points = route(g, from, goal, need, true)
+  // Straight there, or on a hillside by the way its round would go when straight is too steep.
+  for (const taut of g.even ? [true, false] : [true]) for (const tight of [1, .5, .28]) {
+    const points = route(g, from, goal, need, taut)
     if (!points) return
     points[0] = x; points[1] = z
     if (points.length < 4) points.push(toX, toZ)
     points[points.length - 2] = toX; points[points.length - 1] = toZ
     const path = pursue(g, points, x, z, hx, hz, turn * tight, Math.max(2 * ds, 1.5 * turn * tight), ds, need)
-    if (path) return path
+    if (path && (g.even?.(path, species.radius * scale * .3) ?? true)) return path
   }
 }
 
@@ -608,12 +657,17 @@ export function turnOnSpot(member: MemberSpec, x: number, z: number, ax: number,
   return { path, gait, start: 0, pre: (1 - gait.duty) / rate, post: (1 - gait.duty * .5) / rate, move, speed: path.length * rate / strides, ramp: Math.min(.3, .45 / rate), to, still: true }
 }
 
+/** How far a crest may stand above the ground a body length ahead and behind, as a share of that length. */
+const MAX_CREST = .2
+
 /**
  * Whether the ground along a path, and a foot's width to either side of it, rises and falls no
  * faster than the group walks. The walkability grid looks every half cell; a ledge between
- * its samples shows up here, where the feet will actually land.
+ * its samples shows up here, where the feet will actually land. On a hillside no crest may stand up
+ * under the trunk either: with its feet reaching down either side, the belly would meet the rock.
  */
-function even(world: CreatureWorld, path: CreaturePath, maxSlope: number, half: number): boolean {
+function even(world: CreatureWorld, spec: GroupSpec, path: CreaturePath, half: number): boolean {
+  const { maxSlope } = spec
   const every = Math.max(1, Math.round(.2 / path.ds)), run = every * path.ds
   const most = maxSlope * run * 1.25 + .02
   let a = 0, b = 0, c = 0
@@ -622,6 +676,12 @@ function even(world: CreatureWorld, path: CreaturePath, maxSlope: number, half: 
     const na = world.ground(x, z), nb = world.ground(x + sx, z + sz), nc = world.ground(x - sx, z - sz)
     if (i && (Math.abs(na - a) > most || Math.abs(nb - b) > most || Math.abs(nc - c) > most)) return false
     a = na; b = nb; c = nc
+  }
+  if (!spec.contour) return true
+  const body = half / .3
+  for (let i = 0; i < path.n; i += every) {
+    const x = path.x[i], z = path.z[i], fx = path.hx[i] * body, fz = path.hz[i] * body
+    if (world.ground(x, z) - (world.ground(x + fx, z + fz) + world.ground(x - fx, z - fz)) / 2 > MAX_CREST * body) return false
   }
   return true
 }
@@ -839,7 +899,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
             path = pursue(g, points, x, z, sx, sz, turn * tight, Math.max(2 * ds, 1.5 * turn * tight), ds, need, m ? 0 : 1)
             // A line that crosses a ledge is no line: try the next way round.
             // A swimmer never touches the bed it passes over.
-            if (path && spec.swim === undefined && !even(world, path, spec.maxSlope, radii[m] * .3)) path = undefined
+            if (path && spec.swim === undefined && !even(world, spec, path, radii[m] * .3)) path = undefined
             if (path) break
           }
           release()
@@ -853,7 +913,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
               if (points.length < 4) points.push(cellX(g, goal), cellZ(g, goal))
               face(points)
               path = pursue(g, points, x, z, sx, sz, turn * tight, Math.max(2 * ds, 1.5 * turn * tight), ds, need, m ? 0 : 1)
-              if (path && spec.swim === undefined && !even(world, path, spec.maxSlope, radii[m] * .3)) path = undefined
+              if (path && spec.swim === undefined && !even(world, spec, path, radii[m] * .3)) path = undefined
               if (path) break
             }
           }
@@ -864,7 +924,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
           const lead = m ? built[0].legs[s] : undefined
           let gait = species.walk, speed = gait.speed * scale
           if (!lead) {
-            if (path.length > species.hurryOver * scale && unit(s, 60, seed) < .25) gait = species.fast
+            if (path.length > species.hurryOver * scale && unit(s, 60, seed) < (spec.hurry ?? .25)) gait = species.fast
             // Never faster than the slowest member can follow.
             speed = Math.min(gait.speed * scale, pace)
           } else {

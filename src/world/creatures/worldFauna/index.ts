@@ -8,13 +8,13 @@ import { freezeMatrix } from '../../staticMatrix'
 import { dayNow } from '../../sky/dayCycle'
 import { planCreatures, type CreatureMember, type CreaturePlan } from '../plan'
 import { creaturePose, creatureStanding, newCreaturePose, type CreaturePose } from '../pose'
-import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitPlay, visitPose, type CreatureVisit } from '../visit'
+import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, sidesteps, visitPlay, visitPose, type CreatureVisit } from '../visit'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
-import { creatureRoom, followCreatureTrip, proposeCreatureTrip, type CreatureTripState } from '../events'
-import { ASIDE_NEAR, ASIDE_SPEED, CREATURE_ASIDE, CREATURE_PLANS, CREATURE_VISIT } from '../../../../shared/creatureEvents'
+import { creatureRoom, followCreatureTrip, planMakeWay, proposeCreatureTrip, type CreatureTripState } from '../events'
+import { ASIDE_NEAR, ASIDE_SPEED, CREATURE_ASIDE, CREATURE_PLANS, CREATURE_VISIT, GOATS_PER_BAND, GOAT_ASIDE_FAR } from '../../../../shared/creatureEvents'
 import { applyCreaturePose, trunkHeight, type CreatureRig } from '../rig'
 import {
-  absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState, createShieldBounce, stepCreatureShield,
+  SHIELD_DEFAULT_VEHICLE_RADIUS, absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState, createShieldBounce, stepCreatureShield,
   type CreatureShieldState, type ShieldActor,
 } from '../shield'
 import { CreatureShieldVisual } from '../shieldVisual'
@@ -29,9 +29,13 @@ import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import { joint, materials, randomStream, scenery, type Ground } from './sculpt'
 import { FaunaBatch } from './batch'
-import { faunaDetail, faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
+import {
+  faunaDetail, faunaRange, faunaShield, faunaShieldBounce, goatAhead, goatAside, goatBands, goatHeed, goatLinger, goatPace, goatScurry, goatsDrawn,
+} from '../../../../shared/faunaParams'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
 import { muleDeer, type DeerLook } from './deer'
+import { mountainGoat } from './mountainGoat'
+import { GOAT_MEMBERS, planGoats, type GoatBands, type GoatTuning } from './goatHabitat'
 import { SIERRA_DEER_FAMILY, homeIn, identityFaunaFrame, multiLakeFaunaFrame, padKeepOut, type FaunaFrame } from './species'
 import { worldFaunaCover } from './cover'
 export { worldFaunaCover } from './cover'
@@ -107,6 +111,29 @@ interface Shielded {
   shieldRz: number
   shieldOffsetX: number
   shieldOffsetY: number
+  /** Its field takes shots but never moves a vehicle that touches it. */
+  yields?: boolean
+}
+/** Which plan an animal follows, and how its kind takes to people and vehicles. */
+interface Herd {
+  plan: CreaturePlan
+  /** The plan's name in a room record. */
+  key: number
+  /** Its group in the plan. For the goats, the band nearest the camera. */
+  group: number
+  /** Added to every drawn position: the image of the world this herd is seen in. */
+  offsetX: number; offsetZ: number
+  animals: Deer[]
+  /** Drawn within this, whole detail within `near` and plain beyond `mid`, metres. */
+  range: number; near: number; mid: number
+  /** The furthest one is ever drawn, whatever the quality level asks. */
+  most: number
+  /** Which member walks over to patient people. */
+  curious: number
+  /** How near a vehicle at this speed comes before it is made room for. */
+  heeds(speed: number): number
+  /** Walks off the line of a vehicle coming its way, rather than away from one that is near. */
+  sidesteps: boolean
 }
 interface Deer extends Watcher, Shielded, CreatureTripState {
   member: CreatureMember
@@ -127,6 +154,11 @@ interface Deer extends Watcher, Shielded, CreatureTripState {
 }
 // In family order: the doe leads, her fawn follows, the buck brings up the rear.
 const DEER = [['Mule deer doe','doe',0x5eb82], ['Spotted fawn','fawn',0x31de4], ['Mule deer buck','buck',0xd5089]] as const
+// In GOAT_MEMBERS order: name, sculpt and sculpt seed.
+const GOATS = [
+  ['Mountain goat nanny','nanny',0x6a701], ['Mountain goat kid','kid',0x6a71f],
+  ['Mountain goat yearling','yearling',0x6a733], ['Mountain goat billy','billy',0x6a755],
+] as const
 
 interface Small extends Watcher, Shielded, SmallAnimal {
   member: CreatureMember
@@ -217,6 +249,8 @@ export interface WorldFaunaHandle {
   /** The shared plans the deer and the small animals follow, for tools and the lab. */
   creatures: CreaturePlan
   smallCreatures: CreaturePlan
+  /** The mountain goats' bands (#820), planned afresh when a goat setting changes. */
+  goats(): GoatBands | undefined
   /** Resolved freshwater lake habitat anchors (lodge, sunken logs, otter/turtle/loon zones). */
   freshwater?: ResolvedFreshwaterHabitat
 }
@@ -245,10 +279,13 @@ export interface WorldFaunaRecipe {
  * lane are placed through it. It defaults to the identity, today's fixed coordinates.
  * `cover` is the meadow's plant cover, 0 bare to 1 dense (cover.ts); the small animals favour
  * stops in short grass when it is given. Both are asked only while planning.
+ * `goatCountry` plans the mountain goats' bands over the whole world (goatHabitat.ts); without it
+ * there are none.
  */
 export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, glacialContacts = false,
   clear?: (x: number, z: number, radius: number) => boolean, frame: FaunaFrame = identityFaunaFrame(),
-  cover?: (x: number, z: number) => number, lakeHabitat?: FreshwaterHabitatAnchors, wrapSize = 0): WorldFaunaHandle {
+  cover?: (x: number, z: number) => number, lakeHabitat?: FreshwaterHabitatAnchors, wrapSize = 0,
+  goatCountry?: (tuning: GoatTuning) => GoatBands): WorldFaunaHandle {
   const { scene, camera } = game
   const land = ground
   const hasWrap = wrapSize > 0 && Number.isFinite(wrapSize)
@@ -284,15 +321,15 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   const shadeMaterial = scenery(new THREE.MeshBasicNodeMaterial({
     vertexColors:true, transparent:true, depthWrite:false, polygonOffset:true, polygonOffsetFactor:-2,
   }),mobile)
-  const herd: Deer[] = plan.groups[0].members.map((member,i) => {
-    const [name,kind,salt] = DEER[i]
-    const root = joint(group,name)
+  /** Everything about a hoofed animal but its sculpt: root, shades, shield and state. */
+  const grazer = (top: THREE.Group, member: CreatureMember, name: string, shadeName: string, wander: number,
+    sculpt: (root: THREE.Group) => Pick<Deer,'rig'|'animate'>, shield: Omit<Shielded,'shieldState'|'shieldOffsetX'>): Deer => {
+    const root = joint(top,name)
     root.position.set(member.x, land(member.x, member.z), member.z)
     root.scale.setScalar(member.spec.scale)
-    const {rig,animate} = muleDeer({...ctx,random:randomStream(seed ^ salt)},root,kind,
-      member.spec.species.legs,trunkHeight(member),land)
+    const {rig,animate} = sculpt(root)
     const patch = new THREE.Mesh(shade,shadeMaterial)
-    patch.name = 'Deer shade'
+    patch.name = shadeName
     patch.position.y = .012
     patch.scale.set(.86,1,.36)
     root.add(patch)
@@ -302,28 +339,52 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       contact.name = 'Hoof shade'
       contact.scale.set(.14*member.spec.scale,1,.1*member.spec.scale)
       contact.visible = false
-      group.add(contact)
+      top.add(contact)
       registerAcrossWater(contact,'above')
       return contact
     })
-    const isBuck = kind === 'buck', isFawn = kind === 'fawn'
     return {
-      member,root,rig,animate,pose:newCreaturePose(member.spec.species.legs.length),shade:patch,hooves,phase:poses()*36,
-      shieldState: createCreatureShieldState(),
-      // Tight silhouette-hugging ellipsoid just beyond the animal's physical body and antlers.
-      shieldRadius: isBuck ? .86 : isFawn ? .54 : .78,
-      shieldRx: isBuck ? .96 : isFawn ? .58 : .86,
-      shieldRy: isBuck ? .88 : isFawn ? .50 : .74,
-      shieldRz: isBuck ? .58 : isFawn ? .36 : .52,
-      shieldOffsetX: 0,
-      shieldOffsetY: (isBuck ? .82 : .74) * member.spec.scale,
+      member,root,rig,animate,pose:newCreaturePose(member.spec.species.legs.length),shade:patch,hooves,phase:wander,
+      shieldState: createCreatureShieldState(), shieldOffsetX: 0, ...shield,
     }
+  }
+  const herd: Deer[] = plan.groups[0].members.map((member,i) => {
+    const [name,kind,salt] = DEER[i], isBuck = kind === 'buck', isFawn = kind === 'fawn'
+    return grazer(group,member,name,'Deer shade',poses()*36,
+      root => muleDeer({...ctx,random:randomStream(seed ^ salt)},root,kind,member.spec.species.legs,trunkHeight(member),land), {
+        // Tight silhouette-hugging ellipsoid just beyond the animal's physical body and antlers.
+        shieldRadius: isBuck ? .86 : isFawn ? .54 : .78,
+        shieldRx: isBuck ? .96 : isFawn ? .58 : .86,
+        shieldRy: isBuck ? .88 : isFawn ? .50 : .74,
+        shieldRz: isBuck ? .58 : isFawn ? .36 : .52,
+        shieldOffsetY: (isBuck ? .82 : .74) * member.spec.scale,
+      })
   })
-  const deerRange = mobile ? 60 : 110
   // Each animal is drawn whole at one of three levels by distance: full detail close up,
   // a plainer coat through the middle distance, a few hundred to a couple of thousand
   // triangles beyond. Metres, before the quality level's scale.
-  const deerNear = mobile ? 6 : 9, deerMid = mobile ? 18 : 30
+  const deerHerd: Herd = {
+    plan, key: CREATURE_PLANS.sierraDeer, group: 0, offsetX: 0, offsetZ: 0, animals: herd,
+    range: mobile ? 60 : 110, near: mobile ? 6 : 9, mid: mobile ? 18 : 30,
+    most: Infinity, curious: 1, heeds: speed => speed < ASIDE_SPEED ? 0 : ASIDE_NEAR, sidesteps: false,
+  }
+  // The mountain goats (#820): bands all over the world, one set of bodies. No band is drawn from
+  // where another is nearer, so the bodies stand in for whichever band is nearest, and a world
+  // costs the same to draw however many it holds. They keep their own group because the valley's
+  // is hidden and shifted as one with the lake.
+  const goatTuning: GoatTuning = { bands: goatBands.value, scurry: goatScurry.value, linger: goatLinger.value, pace: goatPace.value }
+  let bands = goatCountry?.(goatTuning)
+  const goatTop = joint(scene,'Mountain goats')
+  goatTop.visible = false
+  freezeMatrix(goatTop)
+  const goatBatch = new FaunaBatch()
+  const flock: Deer[] = []
+  const goatHerd: Herd = {
+    plan: bands?.plan ?? { groups: [] }, key: CREATURE_PLANS.alpineGoats, group: -1, offsetX: 0, offsetZ: 0, animals: flock,
+    range: mobile ? 80 : 135, near: mobile ? 6 : 9, mid: mobile ? 18 : 30,
+    most: Infinity, curious: 1, sidesteps: true,
+    heeds: speed => speed < goatHeed.value ? 0 : Math.min(GOAT_ASIDE_FAR,goatAside.value+goatAhead.value*speed),
+  }
   const smallNear = mobile ? 1.8 : 2.6, smallMid = mobile ? 5 : 9
   // The small residents: their own plan, on the same clock and the same rules as the deer.
   // Each group keeps within a few metres of home, so a group out of range skips its pose work.
@@ -562,6 +623,20 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     })
   }
   batch.build(group,palette.fur,palette.polished,!mobile)
+  if (goatCountry) {
+    // Built even in a world whose hills hold no band yet: a setting may ask for one in play, and
+    // nothing may be sculpted or compiled then.
+    for (const [i,spec] of GOAT_MEMBERS.entries()) {
+      const [name,kind,salt] = GOATS[i]
+      const member: CreatureMember = goatHerd.plan.groups[0]?.members[i] ?? { spec, legs: [], x: 0, z: 0, hx: 1, hz: 0, seed: salt }
+      flock.push(grazer(goatTop,member,name,'Goat shade',(i*9.7+(seed>>>0)%36)%36,
+        root => mountainGoat({...ctx,batch:goatBatch,random:randomStream(seed ^ salt)},root,kind,spec.species.legs,trunkHeight(member),land),
+        // Fitted to the sculpt below, like the deer's.
+        { shieldRadius: .8*spec.scale, shieldRx: .9*spec.scale, shieldRy: .7*spec.scale, shieldRz: .5*spec.scale, shieldOffsetY: .6*spec.scale, yields: true }))
+    }
+    goatBatch.build(goatTop,palette.fur,palette.polished,!mobile,batch.bones)
+  }
+  const hoofed = [...herd,...flock]
   // Pre-seed a small pool of real CreatureShieldVisual meshes (up to 2 idle) and warm the primary
   // one behind entry cover so bumping any animal never triggers a live NodeBuilder build (#408).
   const MAX_POOLED_CREATURE_SHIELDS = 2
@@ -589,6 +664,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   const warmWildlifeMeshes = function* (): Iterable<THREE.Mesh> {
     if (disposed) return
     yield* batch.warmMeshes(camera)
+    if (flock.length) yield* goatBatch.warmMeshes(camera)
     if (herd.length > 0) yield herd[0].shade
     for (const ripple of ripples) yield ripple
     const warmShield = shieldPool[0]
@@ -602,14 +678,27 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   const warming = typeof game.add === 'function'
   if (warming) game.add(warmUp,'Wildlife warm-up')
   markStaticCurveTree(group)
+  markStaticCurveTree(goatTop)
   const previous = camera.position.clone()
   let last = 0
   // How fast each vehicle is going and how long it has been unhurried, by id. Any vehicle
   // passing close and fast is made room for; only a person can be a patient visitor.
-  const calm = new Map<number, { x: number; z: number; ax: number; az: number; since: number; speed: number; seen: number }>()
+  const calm = new Map<number, { x: number; z: number; vx: number; vz: number; ax: number; az: number; since: number; speed: number; seen: number }>()
   const self: WorldPerson = { id: 0, x: 0, y: 0, z: 0 }
   const alone = [self]
   const standing = { x: 0, z: 0, hx: 1, hz: 0 }
+  const passing = {
+    x: 0, z: 0, vx: 0, vz: 0, clear: 0, herd: deerHerd, index: 0,
+    /** Whether another of the herd stands at or is walking to a spot too near this one. */
+    taken(x: number, z: number): boolean {
+      const { animals } = passing.herd, mine = animals[passing.index].member.spec
+      return animals.some((other,i) => {
+        if (i === passing.index) return false
+        const at = (other.trip ?? other.pending)?.far ?? other.pose, its = other.member.spec
+        return distW(at.x,at.z,x,z) < .9*(mine.species.radius*mine.scale+its.species.radius*its.scale)
+      })
+    },
+  }
   const shieldActor: ShieldActor = { x: 0, y: 0, z: 0, radius: 1, naturalEscape: false }
   const bounceOut = createShieldBounce()
   // Shared per-vehicle bounce cooldown across every animal so two adjacent creatures (such as
@@ -633,6 +722,8 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   }
   let tileOffsetX = 0
   let tileOffsetZ = 0
+  /** The image offset of the animal whose shield is being drawn. */
+  let shieldOffX = 0, shieldOffZ = 0
   const syncShield = (
     target: Shielded, x: number, y: number, z: number, yaw: number, naturalEscape: boolean,
     dt: number, seconds: number, vehicles: readonly WorldPerson[], cheap: boolean,
@@ -640,13 +731,13 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     if (!(faunaShield.value > 0)) { hideShield(target); return }
     placeShieldActor(target, x, y, z, yaw, naturalEscape)
     if (stepCreatureShield(target.shieldState, shieldActor, vehicles, seconds, faunaShieldBounce.value, bounceOut, fallbackSpeed, shieldVehicleCooldowns, wrapSize)) {
-      deflectVehicle(bounceOut.vehicleId, bounceOut.vx, bounceOut.vy, bounceOut.vz, bounceOut.wx, bounceOut.wy, bounceOut.wz)
+      if (!target.yields) deflectVehicle(bounceOut.vehicleId, bounceOut.vx, bounceOut.vy, bounceOut.vz, bounceOut.wx, bounceOut.wy, bounceOut.wz)
     }
     const newPulse = target.shieldState.pulseSeq > (target.lastShieldPulseSeq ?? 0)
     if (newPulse || target.shieldVisual) {
       if (newPulse) target.lastShieldPulseSeq = target.shieldState.pulseSeq
       const visual = target.shieldVisual ??= acquireCreatureShield()
-      visual.update(dt, seconds, target.shieldState, shieldActor.x + tileOffsetX, shieldActor.y, shieldActor.z + tileOffsetZ,
+      visual.update(dt, seconds, target.shieldState, shieldActor.x + shieldOffX, shieldActor.y, shieldActor.z + shieldOffZ,
         target.shieldRx, target.shieldRy, target.shieldRz, yaw, cheap)
       if (!visual.mesh.visible) {
         releaseCreatureShield(visual)
@@ -667,7 +758,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       if (dist2W(p.x, p.z, x, z) < (SHOT_NEAR+radius)**2) actor.shotUntil = last+SHOT_GONE
     }
     if (!(faunaShield.value > 0)) return
-    for (const deer of herd) {
+    for (const deer of hoofed) {
       if (!deer.root.visible) continue
       placeShieldActor(deer, deer.pose.x, deer.pose.y, deer.pose.z, deer.pose.yaw, false)
       absorbCreatureShieldLaser(deer.shieldState, shieldActor, x, y, z, radius, last, wrapSize)
@@ -682,7 +773,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   // lighting up the exact entry spot facing the shooter even when the bolt doesn't hit nearby ground.
   let shotDt = 1 / 60, shotNow = 0
   const scanActiveShot = (x: number, y: number, z: number, vx: number, vy: number, vz: number) => {
-    for (const deer of herd) {
+    for (const deer of hoofed) {
       if (!deer.root.visible) continue
       placeShieldActor(deer, deer.pose.x, deer.pose.y, deer.pose.z, deer.pose.yaw, false)
       absorbCreatureShieldShot(deer.shieldState, shieldActor, x, y, z, vx, vy, vz, shotDt, shotNow, wrapSize)
@@ -694,6 +785,47 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     }
   }
   let selfReady = false
+  /** Forget what a goat was doing: its body is about to be another band's. */
+  const release = (goat: Deer) => {
+    goat.trip = goat.pending = undefined
+    goat.visitor = goat.settled = goat.aside = goat.tripEnd = goat.quietSince = goat.visit = undefined
+    goat.shieldState = createCreatureShieldState()
+    goat.lastShieldPulseSeq = undefined
+    hideShield(goat)
+  }
+  const hideGoats = () => {
+    if (!goatTop.visible) return
+    goatTop.visible = false
+    for (const goat of flock) { goat.root.visible = false; goat.quietSince = undefined; hideShield(goat) }
+  }
+  /** Give the goats' bodies to the band nearest the eye, if one is near enough to see. */
+  function gatherGoats(eye: THREE.Vector3, reach: number, frozen: boolean): boolean {
+    if (!goatCountry || !bands) return false
+    if (!frozen && (goatTuning.bands !== goatBands.value || goatTuning.scurry !== goatScurry.value
+      || goatTuning.linger !== goatLinger.value || goatTuning.pace !== goatPace.value)) {
+      goatTuning.bands = goatBands.value; goatTuning.scurry = goatScurry.value
+      goatTuning.linger = goatLinger.value; goatTuning.pace = goatPace.value
+      bands = goatCountry(goatTuning)
+      goatHerd.plan = bands.plan
+      goatHerd.group = -1
+    }
+    let nearest = -1, best = Infinity
+    for (let g = 0; g < bands.homes.length; g++) {
+      const home = bands.homes[g], d = dist2W(eye.x,eye.z,home.x,home.z), most = Math.min(bands.sight[g],goatHerd.range*reach)+home.radius
+      if (d < best && d < most*most) { best = d; nearest = g }
+    }
+    if (nearest < 0 || !(goatsDrawn.value > 0)) { hideGoats(); return false }
+    if (nearest !== goatHerd.group) {
+      goatHerd.group = nearest
+      for (const [i,goat] of flock.entries()) { release(goat); goat.member = goatHerd.plan.groups[nearest].members[i] }
+    }
+    const home = bands.homes[nearest]
+    goatHerd.most = bands.sight[nearest]
+    goatHerd.offsetX = hasWrap ? nearestImage(home.x,eye.x,wrapSize)-home.x : 0
+    goatHerd.offsetZ = hasWrap ? nearestImage(home.z,eye.z,wrapSize)-home.z : 0
+    goatTop.visible = true
+    return true
+  }
   function update(seconds: number) {
     if (disposed || !Number.isFinite(seconds)) return
     const eye = camera.position
@@ -729,15 +861,14 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     // The quality level scales how far off animals are drawn; at zero none are.
     const reach = faunaRange.value
     if (!(reach > 0)) group.visible = false
-    if (!group.visible) {
-      if (!frozen) {
-        for (const actor of actors) { actor.quietSince = undefined; hideShield(actor) }
-        for (const deer of herd) hideShield(deer)
-        for (const animal of small) hideShield(animal)
-      }
-      return
+    const goatsNear = gatherGoats(eye,reach,frozen)
+    if (!group.visible && !frozen) {
+      for (const actor of actors) { actor.quietSince = undefined; hideShield(actor) }
+      for (const deer of herd) hideShield(deer)
+      for (const animal of small) hideShield(animal)
     }
-    if (hasWrap) {
+    if (!group.visible && !goatsNear) return
+    if (hasWrap && group.visible) {
       const nextTileX = nearestImage(frame.origin.x, eye.x, wrapSize) - frame.origin.x
       const nextTileZ = nearestImage(frame.origin.z, eye.z, wrapSize) - frame.origin.z
       if (nextTileX !== tileOffsetX || nextTileZ !== tileOffsetZ) {
@@ -768,10 +899,14 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       for (const person of vehicles) {
         if (!Number.isFinite(person.x + person.z)) continue
         const was = calm.get(person.id)
-        if (!was) { calm.set(person.id,{x:person.x,z:person.z,ax:person.x,az:person.z,since:simTime,speed:0,seen:simTime}); continue }
+        if (!was) { calm.set(person.id,{x:person.x,z:person.z,vx:0,vz:0,ax:person.x,az:person.z,since:simTime,speed:0,seen:simTime}); continue }
         was.seen = simTime
         // Speed is averaged over a quarter second: physics steps make single frames lumpy.
-        if (dt > 0 && dt < .6) was.speed += (distW(was.x,was.z,person.x,person.z)/dt-was.speed)*Math.min(1,dt*4)
+        if (dt > 0 && dt < .6) {
+          const k = Math.min(1,dt*4)
+          was.speed += (distW(was.x,was.z,person.x,person.z)/dt-was.speed)*k
+          was.vx += (dxW(was.x,person.x)/dt-was.vx)*k; was.vz += (dxW(was.z,person.z)/dt-was.vz)*k
+        }
         was.x = person.x; was.z = person.z
         // Settled means staying within a metre of where it stopped; a parked vehicle rocking
         // on its springs is still settled.
@@ -795,19 +930,26 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       shotDt = dt; shotNow = simTime
       forEachActiveShot(scanActiveShot)
     }
-    for (const deer of herd) {
+    const stepHerd = (of: Herd) => { for (const [index,deer] of of.animals.entries()) {
       const { member, root, pose, phase } = deer
-      const index = herd.indexOf(deer)
-      creaturePose(plan,0,index,shown,land,pose)
-      if (!frozen) followCreatureTrip(plan,CREATURE_PLANS.sierraDeer,0,index,shown,deer)
+      const { plan, key, group } = of
+      // A goat this screen leaves out is out altogether: no trips, no shield, nothing to draw.
+      if (of === goatHerd && index >= goatsDrawn.value) {
+        root.visible = false
+        for (const patch of deer.hooves) patch.visible = false
+        hideShield(deer)
+        continue
+      }
+      creaturePose(plan,group,index,shown,land,pose)
+      if (!frozen) followCreatureTrip(plan,key,group,index,shown,deer)
       // The fawn is the curious one: it walks over to a person who has waited quietly nearby,
       // looks, and comes back to its place before the family moves on.
       let visiting = -1
       if (deer.trip) {
-        visiting = visitPose(plan.groups[0],deer.trip,shown,land,pose)
+        visiting = visitPose(plan.groups[group],deer.trip,shown,land,pose)
         if (!frozen && shown >= deer.trip.end) { deer.tripEnd = deer.trip.end; deer.trip = undefined }
-      } else if (!frozen && index === 1 && !pose.moving && pose.since > 2 && shown > (deer.settled ?? 0)) {
-        const spare = creatureStanding(plan,0,index,shown,standing)-3
+      } else if (!frozen && index === of.curious && !pose.moving && pose.since > 2 && shown > (deer.settled ?? 0)) {
+        const spare = creatureStanding(plan,group,index,shown,standing)-3
         let guest: WorldPerson | undefined, best = VISIT_FAR
         if (spare > 9) for (const person of people) {
           if (!Number.isFinite(person.x + person.z)) continue
@@ -821,9 +963,9 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
           // and a few seconds before trying again when the ground would not allow one. In a room
           // the visit is proposed instead, and plays only once the room's record comes back.
           let planned: boolean
-          if (agreeing) planned = Boolean(proposeCreatureTrip(plan,CREATURE_PLANS.sierraDeer,0,index,CREATURE_VISIT,shown,gx,gz,guest.id))
+          if (agreeing) planned = Boolean(proposeCreatureTrip(plan,key,group,index,CREATURE_VISIT,shown,gx,gz,guest.id))
           else {
-            deer.trip = planVisit(plan.groups[0],index,standing,Math.ceil(shown*2)/2,gx,gz,spare)
+            deer.trip = planVisit(plan.groups[group],index,standing,Math.ceil(shown*2)/2,gx,gz,spare)
             deer.visitor = guest.id
             planned = Boolean(deer.trip)
           }
@@ -831,39 +973,62 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         }
       }
       // Any deer makes room for a vehicle passing close and fast, at a walk, and takes no
-      // further notice of it.
-      if (!frozen && !deer.trip && !pose.moving && shown > (deer.aside ?? 0)) for (const person of vehicles) {
+      // further notice of it. A goat in the way of one walks off its line, however slow it is.
+      if (!frozen && !deer.trip && !deer.pending && !pose.moving && shown > (deer.aside ?? 0)) for (const person of vehicles) {
         if (!Number.isFinite(person.x + person.z)) continue
-        if ((calm.get(person.id)?.speed ?? 0) < ASIDE_SPEED || distW(pose.x,pose.z,person.x,person.z) > ASIDE_NEAR) continue
+        // What the vehicle's body says it is doing, where there is one to ask.
+        const going = calm.get(person.id), vx = person.vx ?? going?.vx ?? 0, vz = person.vz ?? going?.vz ?? 0
+        const near = of.heeds(of.sidesteps ? Math.hypot(vx,vz) : going?.speed ?? 0)
+        if (!(near > 0) || distW(pose.x,pose.z,person.x,person.z) > near) continue
         if (agreeing && !agreeing.speaksFor(person.id)) continue
+        if (of.sidesteps) {
+          // One on the road below, or in the air, is not coming this way.
+          const dx = dxW(person.x,pose.x), dz = dxW(person.z,pose.z)
+          if (Math.abs(person.y-pose.y) > 2.5+.6*Math.sqrt(dx*dx+dz*dz)) continue
+          const { species, scale } = member.spec
+          passing.x = pose.x-dx; passing.z = pose.z-dz; passing.vx = vx; passing.vz = vz
+          passing.clear = species.radius*scale+(person.radius ?? SHIELD_DEFAULT_VEHICLE_RADIUS)+.5
+          passing.herd = of; passing.index = index
+          if (!sidesteps(pose,passing).length) continue
+          const trip = agreeing ? proposeCreatureTrip(plan,key,group,index,CREATURE_ASIDE,shown,passing.x,passing.z,person.id,passing)
+            : planMakeWay(plan,group,index,Math.ceil(shown*2)/2,passing)
+          if (agreeing) deer.pending = trip
+          else deer.trip = trip
+          // Planning searches the ground, so one with nowhere to go does not ask again every frame.
+          deer.aside = trip ? trip.end : shown+1.5
+          deer.visitor = undefined
+          break
+        }
         deer.aside = shown+6
-        const spare = creatureStanding(plan,0,index,shown,standing)-3
+        const spare = creatureStanding(plan,group,index,shown,standing)-3
         if (spare > 5) {
           const vx = standing.x + dxW(standing.x, person.x), vz = standing.z + dxW(standing.z, person.z)
           // Played here even if the room refuses it, so the animal still makes room for this vehicle.
-          if (agreeing) deer.pending = proposeCreatureTrip(plan,CREATURE_PLANS.sierraDeer,0,index,CREATURE_ASIDE,shown,vx,vz,person.id)
-          else deer.trip = planStepAside(plan.groups[0],index,standing,Math.ceil(shown*2)/2,vx,vz,spare)
+          if (agreeing) deer.pending = proposeCreatureTrip(plan,key,group,index,CREATURE_ASIDE,shown,vx,vz,person.id)
+          else deer.trip = planStepAside(plan.groups[group],index,standing,Math.ceil(shown*2)/2,vx,vz,spare)
         }
         deer.visitor = undefined
         break
       }
       const distance = dist2W(eye.x, eye.z, pose.x, pose.z) + (eye.y - pose.y) ** 2
-      root.visible = distance < (deerRange*reach)**2
+      root.visible = distance < Math.min(of.most,of.range*reach)**2
       // Far enough off, the plain version of the animal is indistinguishable and far cheaper.
-      root.userData.level = distance > (deerMid*reach)**2 ? 2 : distance > (deerNear*reach)**2 ? 1 : 0
+      root.userData.level = distance > (of.mid*reach)**2 ? 2 : distance > (of.near*reach)**2 ? 1 : 0
       if (!root.visible) {
         if (!frozen) deer.quietSince = undefined
         for (const patch of deer.hooves) patch.visible = false
         hideShield(deer)
         continue
       }
+      shieldOffX = of === goatHerd ? of.offsetX : tileOffsetX; shieldOffZ = of === goatHerd ? of.offsetZ : tileOffsetZ
       if (!paused) syncShield(deer,pose.x,pose.y,pose.z,pose.yaw,false,dt,simTime,vehicles,mobile || distance > 55*55)
       applyCreaturePose(deer.rig,member,pose)
+      root.position.x += of.offsetX; root.position.z += of.offsetZ
       // Thin legs drop out of the shadow map, so a planted hoof gets its own contact shade.
       for (let i = 0; i < deer.hooves.length; i++) {
         const patch = deer.hooves[i], foot = pose.feet[i]
         patch.visible = close && foot.stance === 1 && distance < 45*45
-        if (patch.visible) patch.position.set(foot.x,foot.y+.014,foot.z)
+        if (patch.visible) patch.position.set(foot.x+of.offsetX,foot.y+.014,foot.z+of.offsetZ)
       }
       // The soft shade under an animal is lost in the grass by the far level: one draw fewer.
       deer.shade.visible = root.userData.level < 2
@@ -879,11 +1044,11 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         curiosity = visiting
         play = visitPlay(deer.trip, shown)
       } else if (!pose.moving) {
-        // The doe watches warmly when her fawn is visiting a patient person, and any standing
+        // The doe (or the nanny) watches warmly when her young one is visiting a patient person, and any standing
         // deer turns curiously toward a slow, gentle vehicle cruising quietly nearby.
-        const fawnTrip = index === 0 ? herd[1]?.trip : undefined
-        if (fawnTrip?.gaze) {
-          const guest = people.find(person => person.id === herd[1].visitor)
+        const fawn = index === 0 ? of.animals[of.curious] : undefined, fawnTrip = fawn?.trip
+        if (fawn && fawnTrip?.gaze) {
+          const guest = people.find(person => person.id === fawn.visitor)
           if (guest) { lookX = guest.x; lookZ = guest.z; curiosity = Math.max(curiosity, .72) }
         } else {
           let slowGuest: WorldPerson | undefined, bestSlow = 15
@@ -910,7 +1075,11 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         turn: curiosity > .02 ? toward : scan, rest: pose.rest,
         pace: Math.min(1,pose.speed/cruise), stride: pose.stride, play,
       })
-    }
+    } }
+    if (goatsNear) { stepHerd(goatHerd); goatBatch.sync() }
+    if (!group.visible) return
+    stepHerd(deerHerd)
+    shieldOffX = tileOffsetX; shieldOffZ = tileOffsetZ
     for (const animal of small) {
       const { member, root, pose, phase, range } = animal
       // A whole group stays inside its home range: skip the pose for one far out of sight.
@@ -1066,12 +1235,20 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   const markPose = newCreaturePose(plan.groups[0]?.members[0]?.spec.species.legs.length ?? 4)
   const flatGround: Ground = () => 0
   const wildlifeMark: WildlifeMark = { x: 0, z: 0, heading: 0, kind: 'deer', groupId: SIERRA_DEER_FAMILY.id }
+  const goatMark: WildlifeMark = { x: 0, z: 0, heading: 0, kind: 'goat', groupId: 0 }
   const unregisterMarks = registerWildlifeMarkSource(emit => {
     const t = group.visible ? shown : dayNow()
     for (let i = 0; i < herd.length; i++) {
       const p = group.visible ? herd[i].pose : (creaturePose(plan, 0, i, t, flatGround, markPose), markPose)
       wildlifeMark.x = p.x; wildlifeMark.z = p.z; wildlifeMark.heading = p.yaw
       emit(wildlifeMark)
+    }
+    // One mark for each band of goats, where its nanny is.
+    if (bands) for (let g = 0; g < bands.plan.groups.length; g++) {
+      const live = goatTop.visible && g === goatHerd.group
+      const p = live ? flock[0].pose : (creaturePose(bands.plan, g, 0, goatTop.visible ? shown : t, flatGround, markPose), markPose)
+      goatMark.x = p.x; goatMark.z = p.z; goatMark.heading = p.yaw; goatMark.groupId = g
+      emit(goatMark)
     }
   })
   // Register every Sierra resident with the neutral wildlife registry so bots always keep a
@@ -1080,6 +1257,27 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   const SMALL_LABELS = ['cottontails', 'a chipmunk', 'a beaver'] as const
   const SMALL_BUFFERS = [3.4, 3.4, 3.8] as const
   const DEER_BUFFER = 5.4
+  // Goats live all over the world, not round the lake, so they are their own source.
+  const unregisterGoats = goatCountry && registerWildlifeSource((visit, refX, refZ, queryRadius, wrapSize) => {
+    if (!bands || !(faunaRange.value > 0)) return
+    const bounded = refX != null && refZ != null && queryRadius != null
+    const t = Number.isFinite(shown) && goatTop.visible ? shown : dayNow()
+    for (let g = 0; g < bands.homes.length; g++) {
+      const home = bands.homes[g]
+      if (bounded) {
+        const dx = (wrapSize ? nearestImage(home.x, refX, wrapSize) : home.x) - refX
+        const dz = (wrapSize ? nearestImage(home.z, refZ, wrapSize) : home.z) - refZ
+        if (dx * dx + dz * dz > (home.radius + queryRadius + DEER_BUFFER) ** 2) continue
+      }
+      const live = goatTop.visible && g === goatHerd.group
+      for (let i = 0; i < GOATS_PER_BAND; i++) {
+        const goat = flock[i]
+        let p = goat.pose
+        if (!live || !goat.root.visible) { creaturePose(bands.plan, g, i, t, land, wildlifeScratch); p = wildlifeScratch }
+        visit(p.x, p.y, p.z, goat.shieldRadius, DEER_BUFFER, `alpine-goats:${g}`, 'mountain goats', !(live && goat.trip))
+      }
+    }
+  })
   const unregisterWildlife = registerWildlifeSource((visit, refX, refZ, queryRadius, wrapSize) => {
     if (!(faunaRange.value > 0)) return
     const bounded = refX != null && refZ != null && queryRadius != null
@@ -1168,14 +1366,17 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     shieldWarmPending = false
     unregisterMarks()
     unregisterWildlife()
+    unregisterGoats?.()
     group.removeFromParent()
+    goatTop.removeFromParent()
     if (warming) game.remove(warmUp)
     batch.dispose()
+    goatBatch.dispose()
     unhear()
     calm.clear()
     shieldVehicleCooldowns.clear()
     for (const r of ripples) unregisterAcrossWater(r)
-    for (const deer of herd) {
+    for (const deer of hoofed) {
       unregisterAcrossWater(deer.shade)
       for (const patch of deer.hooves) unregisterAcrossWater(patch)
       deer.shieldVisual?.dispose()
@@ -1192,23 +1393,27 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     }
     for (const pooled of shieldPool) pooled.dispose()
     shieldPool.length = 0
-    retire(group)
-    group.traverse(node => { if (node instanceof THREE.Mesh) node.geometry.dispose() })
+    for (const top of [group,goatTop]) {
+      retire(top)
+      top.traverse(node => { if (node instanceof THREE.Mesh) node.geometry.dispose() })
+    }
     palette.dispose()
     shadeMaterial.dispose()
-    herd.length = 0
+    herd.length = flock.length = hoofed.length = 0
+    bands = undefined
     small.length = 0
     for (const r of ripples) (r.material as THREE.Material).dispose()
     ripples.length = 0
     actors.length = 0
     group.clear()
+    goatTop.clear()
   }
   // Fit each land and freshwater animal's protective Zorb ellipsoid to its full posed
   // near-detail silhouette (including buck antlers, raised heads, turned necks, sitting-up
   // ears, tails, fins, and hooves) plus a comfortable visible margin, independent of where
   // the camera starts (#797).
-  const applyFittedShield = (target: Shielded, root: THREE.Object3D, poses?: readonly (() => void)[]) => {
-    const fitted = batch.fitEllipsoid(root, poses)
+  const applyFittedShield = (target: Shielded, root: THREE.Object3D, poses?: readonly (() => void)[], from = batch) => {
+    const fitted = from.fitEllipsoid(root, poses)
     if (!fitted) return
     target.shieldOffsetX = fitted.offsetX
     target.shieldOffsetY = fitted.offsetY
@@ -1220,17 +1425,19 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   }
   shown = 0
   const savedPos = new THREE.Vector3()
-  for (let i = 0; i < herd.length; i++) {
-    const deer = herd[i]
+  for (const deer of hoofed) {
     savedPos.copy(deer.root.position)
-    creaturePose(plan, 0, i, 0, flatGround, deer.pose)
+    const goat = flock.includes(deer)
+    // Fitted standing square at the origin; where a goat's band is does not matter here.
+    if (goat) creaturePose({ groups: [{ id: 0, stops: [], cycle: 60, phase: 0, members: [{ ...deer.member, legs: [], x: 0, z: 0, hx: 1, hz: 0 }] }] }, 0, 0, 0, flatGround, deer.pose)
+    else creaturePose(plan, 0, herd.indexOf(deer), 0, flatGround, deer.pose)
     applyCreaturePose(deer.rig, deer.member, deer.pose)
     applyFittedShield(deer, deer.root, [
       () => deer.animate(0, { feed: 0, alert: 1, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }),
       () => deer.animate(0, { feed: 0, alert: 1, turn: .64, rest: 0, pace: 0, stride: 0, play: 0 }),
       () => deer.animate(0, { feed: 0, alert: 1, turn: -.64, rest: 0, pace: 0, stride: 0, play: 0 }),
       () => deer.animate(0, { feed: 1, alert: 0, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }),
-    ])
+    ], goat ? goatBatch : batch)
     deer.root.position.copy(savedPos)
   }
   for (const animal of small) {
@@ -1262,7 +1469,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   }
   shown = Number.NaN
   update(0)
-  return { update, dispose, creatures: plan, smallCreatures: smallPlan, freshwater }
+  return { update, dispose, creatures: plan, smallCreatures: smallPlan, goats: () => bands, freshwater }
 }
 
 /** Alpine valley deer herd & lakeside residents recipe for `createWorldFauna`. */
@@ -1281,6 +1488,7 @@ export const ALPINE_FAUNA_RECIPE: WorldFaunaRecipe = {
       basin ? worldFaunaCover(ctx.sampler) : undefined,
       ctx.lakeHabitat,
       ctx.data.size,
+      tuning => planGoats(ctx.data, ctx.sampler, tuning, ctx.clear),
     )
   },
 }

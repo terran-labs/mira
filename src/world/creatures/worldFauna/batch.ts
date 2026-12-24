@@ -110,8 +110,14 @@ export class FaunaBatch {
     this.parts.push({ anchor, glossy, levels, root: anchor, scale: new THREE.Vector3(1, 1, 1), hidden: false })
   }
 
-  /** Call once every animal is built. `top` holds the animals and sits unmoved at the world origin. */
-  build(top: THREE.Object3D, fur: THREE.Material, gloss: THREE.Material, shadows: boolean): void {
+  /** Bones in every skeleton of this batch, once built. */
+  bones = 0
+
+  /**
+   * Call once every animal is built. `top` holds the animals and sits unmoved at the world origin.
+   * `atLeast` pads the skeletons to another batch's bone count, so the two share its pipelines too.
+   */
+  build(top: THREE.Object3D, fur: THREE.Material, gloss: THREE.Material, shadows: boolean, atLeast = 0): void {
     const byRoot = new Map<THREE.Object3D, Part[]>()
     for (const part of this.parts) {
       let root = part.anchor
@@ -124,8 +130,9 @@ export class FaunaBatch {
     // Pad every animal's skeleton (and the warm-up copy) to the same bone count so Three.js
     // WebGPU's SkinningNode (`array<mat4x4<f32>, skeleton.bones.length>`) compiles ONE shared
     // pipeline per material instead of one per species bone count (#762).
-    let maxBones = 0
+    let maxBones = atLeast
     for (const parts of byRoot.values()) if (parts.length > maxBones) maxBones = parts.length
+    this.bones = maxBones
     for (const [root, parts] of byRoot) {
       // The parts' own nodes are the bones. Vertices are sculpted in each part's frame, so a
       // bone's world matrix is all a vertex needs: no bind pose to undo.
