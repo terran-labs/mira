@@ -2,13 +2,15 @@ import { describe, expect, it } from 'vitest'
 import { surveyResidents, yetiHome, type ResidentHome } from '../../src/world/creatures/glacialFauna/habitat'
 import { atFire, cueFor, gatheringAt, gatheringWeight, newYetiCue, type YetiContext } from '../../src/world/creatures/glacialFauna/yetiLife'
 import { yetiGroup, YETI_HOME_RADIUS } from '../../src/world/creatures/glacialFauna/yetiSpecies'
-import type { CreatureWorld } from '../../src/world/creatures/plan'
+import { legOn, type CreatureWorld } from '../../src/world/creatures/plan'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { DEFAULT_ROCK_RECIPES } from '../../src/world/terrain/MarsRocks'
+import { DEFAULT_OUTCROP_RECIPES } from '../../src/world/terrain/outcropRecipes'
+import { distanceToPolyline } from '../../src/world/terrain/raster'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { SceneryOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 import { plantShoreBoulders } from '../../src/world/terrain/shoreBoulderLayout'
@@ -29,6 +31,9 @@ describe('Glacial camp (#1087)', () => {
   it('leaves the fire, every seat and the view from behind a parked vehicle on open land', () => {
     const data = generateTerrain(seed, settingsForRecipe(planetById('ice')!))
     const sampler = new HeightSampler(data)
+    // Glacial has no Alpine cliff batches. If that changes, the fixture needs the full
+    // drawnOver footprint that ProceduralTerrain adds to ctx.bare before trusting this link.
+    expect(DEFAULT_OUTCROP_RECIPES.some(recipe => recipe.matches(data))).toBe(false)
     // Same recipe choice and obstacle radii as MarsRocks.rebuild and ProceduralTerrain.refreshFauna.
     const forest = forestOccupancy(data), rocks = new SceneryOccupancy(data.size)
     const scattered = DEFAULT_ROCK_RECIPES.find(recipe => recipe.matches(data))?.plant(data, sampler) ?? []
@@ -71,7 +76,23 @@ describe('Glacial camp (#1087)', () => {
     }
     const point = (d: number) => ({ x: hearth.x + d * approach.x, z: hearth.z + d * approach.z })
     for (let d = 0; d <= 22; d++) checkLand(point(d).x, point(d).z)
-    console.info('Glacial camp', { seed, solids, hearth, start: point(10), heading: Math.atan2(approach.x, approach.z), camera: point(20) })
+    const { parking } = site
+    expect(parking).toEqual(point(12))
+    for (const park of [point(10), parking]) {
+      expect(survey.free(park.x, park.z, 3.3 + 5)).toBe(true)
+      for (const member of family.group.members) {
+        const radius = member.spec.species.radius * member.spec.scale
+        for (const { path } of member.legs) {
+          const points = Array.from(path.x, (x, i) => ({ x, z: path.z[i] }))
+          expect(distanceToPolyline(points, false, park.x, park.z)).toBeGreaterThanOrEqual(3.3 + radius)
+          expect(distanceToPolyline(points, false, hearth.x, hearth.z)).toBeGreaterThanOrEqual(1.6 + radius)
+        }
+      }
+    }
+    const heading = Math.atan2(approach.x, approach.z)
+    const degrees = (360 - heading * 180 / Math.PI) % 360
+    const link = `?planet=ice&seed=${seed}&start=${parking.x.toFixed(2)},${parking.z.toFixed(2)},${degrees.toFixed(2)}&time=19`
+    console.info('Glacial camp', { seed, solids, hearth, parking, heading, degrees, camera: point(22), link })
   }, 120_000)
 
   it('refuses flooded ground, steep diagonals and unverified clearance', () => {
@@ -81,6 +102,30 @@ describe('Glacial camp (#1087)', () => {
     expect(gatheringAt(seed, home, { ...flat, ground: (x, z) => 30 + .1 * (x + z) }, dry)).toBeUndefined()
     const pool = { x: 0, z: 0, surface: 11, radius: YETI_HOME_RADIUS }
     expect(gatheringAt(seed, home, flat, { ...dry, lava: { ...dry.lava, pools: [pool] } })).toBeUndefined()
+  })
+
+  it('reserves the whole buggy beside a standing adult and between two footfalls', () => {
+    const first = gatheringAt(seed, home, flat, dry)!
+    const { parking, approach: a } = first
+    const adult = home.group.members[1]
+    const radius = adult.spec.scale * adult.spec.species.radius
+    // Centre clears the car by half a body radius, so the flank still clips it.
+    const x = parking.x + (3.3 + radius / 2) * a.x, z = parking.z + (3.3 + radius / 2) * a.z
+    const path = {
+      n: 2, ds: 10, length: 10, u: new Float64Array(2),
+      x: Float64Array.of(x - 5 * a.z, x + 5 * a.z), z: Float64Array.of(z + 5 * a.x, z - 5 * a.x),
+      hx: Float64Array.of(a.z, a.z), hz: Float64Array.of(-a.x, -a.x),
+    }
+    const leg = legOn(path, adult.spec.species.walk, adult.spec.scale, 1, 0)
+    for (const legs of [[], [leg]]) {
+      const members = home.group.members.map(m => m === adult ? { ...m, x, z, legs } : m)
+      const next = gatheringAt(seed, { ...home, group: { ...home.group, members } }, flat, dry)!
+      expect(next).toBeDefined()
+      const p = next.parking
+      const distance = legs.length ? distanceToPolyline([{ x: path.x[0], z: path.z[0] }, { x: path.x[1], z: path.z[1] }], false, p.x, p.z)
+        : Math.hypot(x - p.x, z - p.z)
+      expect(distance).toBeGreaterThan(3.3 + radius)
+    }
   })
 
   it('chooses a different camera line when a boulder blocks the first one', () => {
@@ -131,6 +176,11 @@ describe('Signs at the fire', () => {
       expect(b.z).toBeLessThan(top.z)
       expect(end.y).toBeLessThan(top.y)
       expect(end.z).toBeCloseTo(top.z)
+      for (const t of [.72, .76, .8, .84]) {
+        const stroke = trace(t)
+        expect(stroke.weight).toBeCloseTo(1)
+        expect(stroke.z).toBeCloseTo(top.z)
+      }
     }
   })
 

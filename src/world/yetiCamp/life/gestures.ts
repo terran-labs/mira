@@ -25,7 +25,8 @@ function warm(hand: YetiHandGoal, side: number, time: number, reach: number): vo
 /** Lift from the warming pose, tracing the visitor mark on a plane facing the guest.
  * The pad turns edge on while crossing the open gap, then turns out for one inward stroke. */
 function sign(hand: YetiHandGoal, t: number, child: boolean): number {
-  const amount = hold(t, 1, .18)
+  // Keep the palm fully raised until the inward stroke has ended, then lower it.
+  const amount = hold(t, 1, .14)
   if (!amount) return 0
   const arc = ease((t - .15) / .42)
   const lift = ease((t - .57) / .12)

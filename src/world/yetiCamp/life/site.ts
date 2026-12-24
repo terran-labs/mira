@@ -11,6 +11,9 @@ const FOOTPRINT = 9.5 // shelter and sleds outside the seated family
 const BUFFER = 5
 const RISE = .1227845609029046 // tan(7 degrees)
 const RING = 3.8
+// Reserve the same disc as the family walk. The stock buggy hull extends 2.165 m
+// fore and aft and 1.37 m sideways. Keep space beyond its corners while it turns.
+const PARK = 12, BUGGY = 3.3
 
 type Waters = Pick<TerrainData, 'size' | 'lava'>
 
@@ -53,7 +56,8 @@ function openApproach(world: CreatureWorld, x: number, z: number, ax: number, az
   const radius = Math.sqrt(BUFFER * BUFFER + 1)
   for (let d = 8; d <= 22; d += 2) {
     const px = x + d * ax, pz = z + d * az
-    if (!world.clear?.(px, pz, radius)) return false
+    const parked = d === PARK || d === 10
+    if (!world.clear?.(px, pz, parked ? BUGGY + BUFFER : radius)) return false
     for (let side = -2; side <= 2; side++) {
       const sx = px + side * az, sz = pz - side * ax
       if (!gentle(world, sx, sz) || !gentle(world, sx - ax, sz - az)) return false
@@ -62,17 +66,35 @@ function openApproach(world: CreatureWorld, x: number, z: number, ax: number, az
   return true
 }
 
-/** Keep the fire and the outer band of camp objects off the original daytime paths.
- * A path may enter from the front between the sleds and pass through the empty ring. */
+/** Closest point of the whole step to a disc, including either planted end. */
+function touches(x: number, z: number, dx: number, dz: number, r: number): boolean {
+  const length2 = dx * dx + dz * dz
+  const t = length2 ? Math.max(0, Math.min(1, -(x * dx + z * dz) / length2)) : 0
+  return (x + t * dx) ** 2 + (z + t * dz) ** 2 <= r * r
+}
+
+/** Keep every body clear of the fire, objects and parked vehicle, even between
+ * samples. Protect both the parking mark and the earlier 10 m approach point. */
 function offRound(home: ResidentHome, x: number, z: number, ax: number, az: number): boolean {
-  for (const member of home.group.members) for (const { path } of member.legs) {
-    const margin = member.spec.species.radius * member.spec.scale + path.ds
-    for (let i = 0; i < path.n; i++) {
-      const dx = path.x[i] - x, dz = path.z[i] - z
-      const d2 = dx * dx + dz * dz
-      if (d2 < (1.6 + margin) ** 2) return false
-      if (d2 > (FOOTPRINT + margin) ** 2 || d2 < (5.6 - margin) ** 2) continue
-      if (dx * ax + dz * az < 0 || Math.abs(dx * az - dz * ax) > 4 - margin) return false
+  for (const member of home.group.members) {
+    const body = member.spec.species.radius * member.spec.scale
+    const inside = (u: number, v: number) => u * u + v * v < (5.6 - body) ** 2
+    const gap = (u: number, v: number) => u * ax + v * az > 0 && Math.abs(u * az - v * ax) < 4 - body
+    const blocked = (px: number, pz: number, dx: number, dz: number) => {
+      if (touches(px, pz, dx, dz, 1.6 + body)
+        || touches(px - PARK * ax, pz - PARK * az, dx, dz, BUGGY + body)
+        || touches(px - 10 * ax, pz - 10 * az, dx, dz, BUGGY + body)) return true
+      // Only the front gap and inner circle are open through the band of objects.
+      return touches(px, pz, dx, dz, FOOTPRINT + body)
+        && !(inside(px, pz) && inside(px + dx, pz + dz))
+        && !(gap(px, pz) && gap(px + dx, pz + dz))
+    }
+    if (!member.legs.length && blocked(member.x - x, member.z - z, 0, 0)) return false
+    for (const { path } of member.legs) {
+      for (let i = 0; i < path.n; i++) {
+        const j = Math.max(0, i - 1)
+        if (blocked(path.x[j] - x, path.z[j] - z, path.x[i] - path.x[j], path.z[i] - path.z[j])) return false
+      }
     }
   }
   return true
@@ -109,7 +131,7 @@ export function gatheringAt(seed: number, home: ResidentHome | undefined, survey
   const phase = 60 * hash2(1087, 1, seed) / 4294967296
   // A square perimeter gives 32 different bearings with identical results on all clients.
   const first = hash2(1087, 2, seed) % 32
-  for (let d = 10; d <= 48; d += 2) for (let stop = 0; stop < stops.length; stop++) {
+  for (let d = 16; d <= 48; d += 2) for (let stop = 0; stop < stops.length; stop++) {
     for (let k = 0; k < 32; k++) {
       const i = (first + 13 * k) % 32, edge = i % 8 - 4
       const u = i < 8 ? edge : i < 16 ? 4 : i < 24 ? -edge : -4
@@ -118,10 +140,17 @@ export function gatheringAt(seed: number, home: ResidentHome | undefined, survey
       const x = stops[stop].x - d * ax, z = stops[stop].z - d * az
       if ((x - home.x) ** 2 + (z - home.z) ** 2 > limit * limit) continue
       if (stops.some(s => (s.x - x) ** 2 + (s.z - z) ** 2 < d * d - .001)) continue
-      if (!apron(world, x, z) || !openApproach(world, x, z, ax, az)) continue
-      if (!offRound(home, x, z, ax, az)) continue
-      const seats = circle(home, world, x, z, ax, az)
-      if (seats) return { seed, phase, stop, hearth: { x, y: world.ground(x, z), z }, approach: { x: ax, z: az }, seats }
+      if (!apron(world, x, z)) continue
+      // Try facing the stop first, then turn the opening to either side of the file.
+      for (const side of [0, .6, -.6]) {
+        const front = side === 0 ? 1 : .8
+        const fx = front * ax + side * az, fz = front * az - side * ax
+        if (!openApproach(world, x, z, fx, fz) || !offRound(home, x, z, fx, fz)) continue
+        const seats = circle(home, world, x, z, fx, fz)
+        if (!seats) continue
+        const parking = { x: x + PARK * fx, z: z + PARK * fz }
+        return { seed, phase, stop, hearth: { x, y: world.ground(x, z), z }, approach: { x: fx, z: fz }, parking, seats }
+      }
     }
   }
 }
