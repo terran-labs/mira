@@ -32,7 +32,7 @@ export function createWaftStudy(seed: number, detail: Detail, bell: Bell = 'husk
   const mushroom = new Mesh(solidGeometry(shape), material)
   mushroom.name = 'Mushroom'
   mushroom.scale.setScalar(scale)
-  mushroom.position.set(-cap.x, 0, .86 - cap.z)
+  mushroom.position.set(-cap.x, 0, .71 - cap.z)
   cap.add(mushroom.position)
   const source = uniform(new Vector3())
   const d = positionWorld.sub(source)
@@ -44,7 +44,7 @@ export function createWaftStudy(seed: number, detail: Detail, bell: Bell = 'husk
     const work = MathUtils.smoothstep(t, 4, 9) * (1 - MathUtils.smoothstep(t, 17, 21))
     const watch = MathUtils.smoothstep(t, 18, 21) * (1 - MathUtils.smoothstep(t, 24, 27))
     const { task, root: body } = gardener
-    body.position.set(.1 * Math.sin(t * Math.PI / 14), cap.y + 1.84 - .58 * work + .036 * Math.sin(seconds * .94), 0)
+    body.position.set(.1 * Math.sin(t * Math.PI / 14), cap.y + 1.68 - .62 * work + .036 * Math.sin(seconds * .94), 0)
     const toward = visitor ? Math.atan2(visitor.x - body.position.x, visitor.z) : .51
     task.tending = work
     task.look = toward * watch + .085 * Math.sin(seconds * .72)
