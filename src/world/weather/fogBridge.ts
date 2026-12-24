@@ -23,11 +23,10 @@ import { atmosphereValue } from './params'
 import { type FogMap, sampleFogMap } from './fogMap'
 import { SLICE_ROWS, runSteps } from './steps'
 import { type WeatherFeeder, type WeatherMapData, sampleWeatherMap } from './weatherMap'
+import { FEED_COVER, FEED_MOISTURE, FEED_SHEET } from './weatherMix'
 
 const clamp01 = (x: number): number => Math.max(0, Math.min(1, x))
 
-/** Cover and moisture a full fog bank adds to the weather over it, and how far it flattens the cloud's kind toward a sheet. */
-export const FEED_COVER = 0.3, FEED_MOISTURE = 0.45, FEED_SHEET = 0.55
 /** A coastal bank feeds the deck this share of what a valley's lake does: sea fog is shallower. */
 export const COAST_FEED = 0.6
 /** The rising mist's density at its foot as a share of a valley bank's, and the share of it that stays through the day under cloud. */
@@ -95,10 +94,14 @@ export function feedWeatherFromFog(weather: WeatherMapData, fog: FogMap, air: nu
 }
 
 const _at = { coast: 0, valley: 0, top: 0 }, _fed: [number, number, number] = [0, 0, 0]
+/** What the fog at world (x, z) feeds the cloud over it, 0 to 1. */
+function feedAt(fog: FogMap, x: number, z: number): number {
+  sampleFogMap(fog, x, z, _at)
+  return fogFeed(_at.valley, _at.coast)
+}
 /** One cell's bytes, at `o` in `d`, given the share of the fog under it at world (x, z). */
 function feedCell(d: Uint8Array, o: number, fog: FogMap, x: number, z: number): void {
-  sampleFogMap(fog, x, z, _at)
-  const feed = fogFeed(_at.valley, _at.coast)
+  const feed = feedAt(fog, x, z)
   if (feed < 0.004) return
   fedWeather(d[o] / 255, d[o + 1] / 255, d[o + 2] / 255, feed, _fed)
   d[o] = Math.round(255 * _fed[0]); d[o + 1] = Math.round(255 * _fed[1]); d[o + 2] = Math.round(255 * _fed[2])
@@ -175,7 +178,7 @@ export function createFogCloudBridge(fog: BridgeFog, weather: BridgeWeather): { 
       yield* feedSteps(next, map)
       return mist
     },
-    cell(bytes, o, x, z) { const map = giving(); if (map) feedCell(bytes, o, map, x, z) },
+    feed(x, z) { const map = giving(); return map ? feedAt(map, x, z) : 0 },
   }
   const showMist = (map: FogMap, mist: Float32Array | null) => {
     for (let i = 0, o = 3; o < map.data.length; i++, o += 4) map.data[o] = mist ? mist[i] : 0

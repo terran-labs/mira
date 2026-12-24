@@ -29,21 +29,27 @@
  *              `weather.orographic`, `weather.windTerrain`, `weather.systemSpeed`, or the wind's direction
  *              with either of the last two on; a terrain built again; fog banks laid out again; air coming or
  *              going; cloud scale; with `weather.shared` on, that setting itself, cloud speed, storminess,
- *              wind direction, and a step of the clock (JUMP_CELLS); and with systems travelling, a clock
- *              that left them seconds behind. Drop or cross-fade a history on this and nothing else.
- *   revision   the cloud map's bytes changed: any of the map changes above, fog feeding cloud, the same map
- *              at another size, and TWICE A SECOND WHILE SYSTEMS TRAVEL, a little each time. Upload or work
- *              out again what was made from them. NEVER clear a history on it.
+ *              wind direction, and a step of the clock (JUMP_CELLS); and with systems travelling, `weather.stormCloud`
+ *              and a clock that left them seconds behind. Drop or cross-fade a history on this and nothing else.
+ *   revision   the cloud map's bytes changed: any of the map changes above, fog feeding cloud, and the same map
+ *              at another size. Upload or work out again what was made from them. NEVER clear a history on it.
+ *              While systems travel the sky is not in those bytes: its texture is drawn on the graphics card and
+ *              changes without a word here. The bytes are then a copy up to KEY_METRES old, renewed as often.
  *   neither    the clock, drift, turnover, the hour, and the sliders a frame reads live (cover, base,
- *              thickness, fog strength): those are in `frame`, and the picture follows them as it always did.
+ *              thickness, cap cloud, fog strength): those are in `frame`, and the picture follows them as it always did.
  *
  * WHAT A MAP COSTS THE FRAME IT LANDS ON, however slowly it was built: its own upload, the fog map's, and
  * every reader keyed to `revision` doing its work over (cloudStrata.ts columnExtremes reads the whole map).
- * While systems travel that is the price of every showing, so a reader that only needs to bound the columns
- * reads `weatherMap.moving.columns` instead, once for each `leg` (movingWeather.ts).
+ * Travelling weather lands once and then costs a small pass (weatherPass.ts). A reader that has to bound its
+ * columns reads `weatherMap.moving.columns`, once: it holds wherever the systems have got to (movingWeather.ts).
  *
  * SYSTEMS TRAVEL with `weather.systemSpeed` over 0 (movingWeather.ts): lows, highs, fronts and storm cells go
  * downwind as a closed form of the clock, and cap cloud, windward banks and rain shadows stay on their land.
+ * With `weather.stormCloud` they have lift of their own, and so cloud and rain like a cap's, wherever they are.
+ *
+ * WHERE IT RAINS. Out of the map's heavy, heaped, moist cloud, as far as the planet's own cover lets any fall: on a
+ * fair planet, next to nothing. With `weather.capCloud` over 0 the land's lift counts as such cloud too, and what
+ * may fall is up to the cover over the place, FALL_COVER, the cover the sky draws there: no rain out of a thin sky.
  *
  * RAIN AND WETNESS are two numbers. While systems travel the ground remembers rain, over `weather.wetting`
  * seconds going up and `weather.drying` coming down. While they stand still nothing passes and nothing dries:
@@ -74,10 +80,20 @@ export interface Arithmetic<T> {
   add(a: T, b: T): T
   sub(a: T, b: T): T
   mul(a: T, b: T): T
+  div(a: T, b: T): T
   min(a: T, b: T): T
+  max(a: T, b: T): T
   clamp(v: T, lo: T, hi: T): T
   mix(a: T, b: T, k: T): T
   smooth(lo: number, hi: number, v: T): T
+  sqrt(v: T): T
+  sin(v: T): T
+  cos(v: T): T
+  exp(v: T): T
+  /** The bearing of (x, z), radians. Its arguments are the other way round from Math.atan2. */
+  bearing(x: T, z: T): T
+  /** `v` less the nearest whole number: the short way round a tile. */
+  wrap(v: T): T
   body(cover: T, kind: T, moisture: T): T
 }
 
@@ -105,15 +121,23 @@ export function setCloudBody(next: CloudBody): void {
 /** The curve, for a shader about to be built with it (weatherStateNodes.ts). Settled from here on. */
 export function cloudBodyForGraph(): CloudBody { bodyBuiltIn = true; return body }
 
-const NUMBERS: Arithmetic<number> = {
+export const NUMBERS: Arithmetic<number> = {
   of: v => v,
   add: (a, b) => a + b,
   sub: (a, b) => a - b,
   mul: (a, b) => a * b,
+  div: (a, b) => a / b,
   min: Math.min,
+  max: Math.max,
   clamp: (v, lo, hi) => Math.min(hi, Math.max(lo, v)),
   mix: (a, b, k) => a + (b - a) * k,
   smooth: (lo, hi, v) => { const t = Math.min(1, Math.max(0, (v - lo) / (hi - lo))); return t * t * (3 - 2 * t) },
+  sqrt: Math.sqrt,
+  sin: Math.sin,
+  cos: Math.cos,
+  exp: Math.exp,
+  bearing: (x, z) => Math.atan2(z, x),
+  wrap: v => v - Math.round(v),
   body: (cover, kind, moisture) => body.number(cover, kind, moisture),
 }
 
@@ -121,6 +145,10 @@ const NUMBERS: Arithmetic<number> = {
 export interface WeatherDeck<T = number> {
   /** The low deck's cover (the planet's times its cumulus share) and the planet's own, 0 to 1. */
   cover: T; planetCover: T
+  /** How far the land's lift makes cloud here (cloudLook.ts liftShare). */
+  liftShare: T
+  /** What lets rain fall: 0 the planet's own cover, 1 the cover over the place (weather.capCloud over 0). */
+  local: T
   /** post.cloudWeather: how much of the map is drawn. The kind drawn without it. */
   amount: T; usualKind: T
   /** post.cloudBaseSpread: how far a column's base and top follow its weather. */
@@ -147,28 +175,54 @@ export interface WeatherColumn<T = number> {
 export const RAIN_COVER = [0.55, 0.95] as const, RAIN_KIND = [0.5, 0.85] as const, RAIN_PLANET = [0.05, 0.3] as const
 /** Share of a downpour a dry column (no moisture in the map) still lets fall. */
 export const RAIN_DRY = 0.35
+/** Where rain answers to the cover over the place, none falls under this much of it and any may from this much. */
+export const FALL_COVER = [0.3, 0.6] as const
+/** What the land's whole lift is worth to the rain there, in map cover and in kind: a cap is deep, heaped cloud whichever system stands over it. */
+const LIFT_RAIN = { cover: 0.45, kind: 0.4 } as const
 
-const times = <T>(m: Arithmetic<T>, a: T, k: number): T => m.mul(a, m.of(k))
-const plus = <T>(m: Arithmetic<T>, a: T, k: number): T => m.add(a, m.of(k))
+export const times = <T>(m: Arithmetic<T>, a: T, k: number): T => m.mul(a, m.of(k))
+export const plus = <T>(m: Arithmetic<T>, a: T, k: number): T => m.add(a, m.of(k))
 
-/** Rain is the map's, heavy, heaped, moist cloud, times how far the planet's own cover lets any fall. */
+/** Rain is the map's, heavy, heaped, moist cloud. */
 const rainFrom = <T>(m: Arithmetic<T>, coverage: T, kind: T, moisture: T): T => m.mul(
   m.mul(m.smooth(RAIN_COVER[0], RAIN_COVER[1], coverage), m.smooth(RAIN_KIND[0], RAIN_KIND[1], kind)),
   plus(m, times(m, moisture, 1 - RAIN_DRY), RAIN_DRY))
 export const rainLet = <T>(m: Arithmetic<T>, planetCover: T): T => m.smooth(RAIN_PLANET[0], RAIN_PLANET[1], planetCover)
-/** The map's rain, before the planet has its say. */
-export function mapRain(coverage: number, kind: number, moisture: number): number { return rainFrom(NUMBERS, coverage, kind, moisture) }
+/** The most rain that cover over a place lets fall. */
+export const fallAllowed = <T>(m: Arithmetic<T>, cover: T): T => m.smooth(FALL_COVER[0], FALL_COVER[1], cover)
+
+/** Cover at a place, 0 to COVER_MOST, with `amount` of the map drawn: cloudLook.localCover. */
+const coverOver = <T>(m: Arithmetic<T>, coverage: T, lift: T, d: Pick<WeatherDeck<T>, 'cover' | 'liftShare'>, amount: T): T => m.clamp(m.add(
+  m.mul(d.cover, m.add(m.of(1), m.mul(plus(m, times(m, coverage, 1.8), 0.1 - 1), amount))),
+  m.mul(m.mul(times(m, lift, LIFT_COVER), amount), d.liftShare),
+), m.of(0), m.of(COVER_MOST))
+
+/** What rain answers to besides the map. */
+export type RainRule<T = number> = Pick<WeatherDeck<T>, 'cover' | 'liftShare' | 'local'>
+/**
+ * Rain before the planet has its say. With `local` 0 the map's alone, to the bit. With 1 it is the less of what the map
+ * and the land ask for and what the cover there allows. That is the shared cover, the whole map drawn, whatever a player has the sky draw.
+ */
+const rainOver = <T>(m: Arithmetic<T>, coverage: T, kind: T, moisture: T, lift: T, d: RainRule<T>): T => {
+  const one = m.of(1), raised = m.mul(lift, d.local)
+  return m.min(
+    rainFrom(m, m.min(one, m.add(coverage, times(m, raised, LIFT_RAIN.cover))), m.min(one, m.add(kind, times(m, raised, LIFT_RAIN.kind))), moisture),
+    m.mix(one, fallAllowed(m, coverOver(m, coverage, lift, d, one)), d.local),
+  )
+}
+/** The map's rain, before the planet has its say. Under a `rule` that is local it has none, and this is the rain. */
+export function mapRain(coverage: number, kind: number, moisture: number, lift = 0, rule: RainRule | null = null): number {
+  return rule ? rainOver(NUMBERS, coverage, kind, moisture, lift, rule) : rainFrom(NUMBERS, coverage, kind, moisture)
+}
+/** The planet's say in the rain the ground remembers, which was laid out under `rule` (movingWeather.ts). */
+export const soakLet = (rule: RainRule | null, planetCover: number): number => rule ? 1 : rainLet(NUMBERS, planetCover)
 
 /**
  * The one formula, into `out`. Cover is cloudLook.localCover, base and top are cloudColumns.columnSpan (a test holds
- * them equal); rain is heavy, heaped, moist cloud under a sky that has cloud.
+ * them equal); for the rain see WHERE IT RAINS, above.
  */
 export function column<T>(m: Arithmetic<T>, coverage: T, kindHere: T, moisture: T, lift: T, d: WeatherDeck<T>, out = {} as WeatherColumn<T>): WeatherColumn<T> {
   const zero = m.of(0), one = m.of(1)
-  const shaped = m.add(
-    m.mul(d.cover, m.add(one, m.mul(plus(m, times(m, coverage, 1.8), 0.1 - 1), d.amount))),
-    m.mul(m.mul(times(m, lift, LIFT_COVER), d.amount), m.min(one, d.planetCover)),
-  )
   const kind = m.mix(d.usualKind, kindHere, d.amount)
   const k2 = times(m, kind, 2), heaped = m.clamp(k2, zero, one), tower = m.clamp(plus(m, k2, -1), zero, one)
   const sheet = m.sub(one, heaped), cumulus = m.sub(heaped, tower)
@@ -180,12 +234,12 @@ export function column<T>(m: Arithmetic<T>, coverage: T, kindHere: T, moisture: 
       times(m, m.mul(m.mul(lift, d.amount), plus(m, times(m, moisture, 0.65), 0.35)), OROGRAPHIC_DIP),
     ), m.of(-BASE_DIP), m.of(BASE_LIFT)))
   const rise = m.mul(times(m, tower, TOWER_RISE), d.spread)
-  out.cover = m.clamp(shaped, zero, m.of(COVER_MOST))
+  out.cover = coverOver(m, coverage, lift, d, d.amount)
   out.solid = m.body(out.cover, kind, moisture)
   out.kind = kind
   out.base = m.add(d.base, m.mul(shift, d.thickness))
   out.top = m.add(d.base, m.mul(m.add(m.add(top0, shift), rise), d.thickness))
-  out.rain = m.mul(rainFrom(m, coverage, kindHere, moisture), rainLet(m, d.planetCover))
+  out.rain = m.mul(rainOver(m, coverage, kindHere, moisture, lift, d), m.mix(rainLet(m, d.planetCover), one, d.local))
   return out
 }
 
@@ -288,8 +342,8 @@ const _fog = { coast: 0, valley: 0, top: 0 }, _hours = { coast: 0, valley: 0 }, 
 
 /**
  * The weather at world (x, z) at room second `t`. Wind is felt at height `y`, the sea's unless given. Cheap for
- * the moment that is shown. For another one, with systems travelling, the place is worked out afresh: ask that of
- * a place or two, not of every wheel.
+ * the moment that is shown. For another one, with systems travelling, the rain the ground there remembers is worked
+ * out afresh: ask that of a place or two, not of every wheel.
  */
 export function weatherAt(f: WeatherFrame, x: number, z: number, t: number, out: WeatherAt = emptyWeather(), y = f.wind.sea): WeatherAt {
   if (!(f.air > 0) || !Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(t)) {
@@ -298,13 +352,9 @@ export function weatherAt(f: WeatherFrame, x: number, z: number, t: number, out:
     return out
   }
   const m = f.moving
-  if (m && !m.shows(t)) {
-    weatherColumn(m.sampleAt(x, z, t, _sample), f.deck, out)
-    out.wetness = wetnessUnder(m.soakAt(x, z, t) * rainLet(NUMBERS, f.deck.planetCover))
-  } else {
-    weatherColumn(sampleWeatherMap(f.map, x, z, _sample), f.deck, out)
-    out.wetness = wetnessUnder(m ? sampleWeatherMap(m.soak, x, z, _soak).coverage * rainLet(NUMBERS, f.deck.planetCover) : out.rain)
-  }
+  weatherColumn(m ? m.sampleAt(x, z, t, _sample) : sampleWeatherMap(f.map, x, z, _sample), f.deck, out)
+  out.wetness = wetnessUnder(!m ? out.rain
+    : (m.shows(t) ? sampleWeatherMap(m.soak, x, z, _soak).coverage : m.soakAt(x, z, t)) * soakLet(m.rule, f.deck.planetCover))
   windAt(f.wind, x, y, z, t, _wind)
   out.windX = _wind.x; out.windZ = _wind.z
   out.fog = 0; out.fogTop = f.fog?.sea ?? 0

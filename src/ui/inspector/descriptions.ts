@@ -77,6 +77,8 @@ export const DESCRIPTIONS: Record<string, string> = {
   'sky.shaftSkyFloorLow': 'The same at dawn and dusk, when one mountain can shade the whole sky. Higher keeps the dusk sky lit; lower brings back a deep dark wedge over the peak.',
   'sky.shaftCloudShade': 'How much of the sunlight a cloud takes from the air in its shadow. Lower keeps the sky behind cloud brighter; higher makes deeper shadow shafts under cloud.',
   'weather.cloudCoverage': 'How much of the sky the clouds fill.',
+  'weather.capCloud': 'How much cloud gathers where high ground lifts the air, so peaks wear a cap. Above 0, rain and snow fall only from cloud overhead. It goes with the planet\'s own low cloud: Mars and the moon get none, the desert about half.',
+  'weather.stormCloud': 'How much cloud a passing storm or front brings with it, as a share of the cap cloud on high ground. It needs cap cloud on and weather that travels.',
   'weather.fogDensity': 'How quickly the distance fades into the air.',
   'weather.sunDogFrequency': 'How often Sun Dogs and 22 degree ice halos appear on a world. 0 turns them off, 0.5 uses each planet\'s natural rarity (most common on Ice and Alpine worlds, rare on warmer skies, absent on hot volcanic worlds), and 1 keeps them active at low to mid sun on any world with air.',
   'game.mode': 'What everyone in the room is doing: exploring with no game running, a game of Tag, or King of the Hill on the summit.',

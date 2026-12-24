@@ -1240,6 +1240,24 @@ export const weatherDrying = defineParam<number>({
   id: 'weather.drying', label: 'Ground dries in (s, preview)', group: 'Weather', scope: 'world',
   default: 240, min: 10, max: 1200, step: 10,
 })
+/**
+ * Cap cloud (#954): the most cover the low deck gains where the land lifts the air, however little the planet has of
+ * its own. Over 0 rain and snow answer to the cloud over the place (weatherState.ts FALL_COVER) and no longer to the
+ * planet's cover, so a fair world has weather on its peaks and none on its flats. It goes with the planet's own low
+ * cloud (cloudLook.ts liftShare): Mars and the moon get none, the desert about half. 0 is the sky and the rain as they were.
+ */
+export const weatherCapCloud = defineParam<number>({
+  id: 'weather.capCloud', label: 'Cap cloud on high ground (cover, preview)', group: 'Weather', scope: 'world',
+  default: 0, min: 0, max: 0.6, step: 0.05,
+})
+/**
+ * Storm cloud (#954): while weather systems travel, how much of such a cap a low, a front or a storm cell carries with it, so
+ * that its passing is seen and it rains under it on low ground too. Read only with weather.capCloud and weather.systemSpeed over 0.
+ */
+export const weatherStormCloud = defineParam<number>({
+  id: 'weather.stormCloud', label: 'Passing storms bring cloud (share of a cap, preview)', group: 'Weather', scope: 'world',
+  default: 0, min: 0, max: 1, step: 0.05,
+})
 
 /**
  * Wet shores (issue 429, src/world/terrain/surfaceLook.ts). 1 darkens and glosses the sand and

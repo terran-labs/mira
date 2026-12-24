@@ -10,7 +10,7 @@ import { horizonSky } from '../../src/world/sky/horizonSky'
 import { sunOpticsLive } from '../../src/world/sky/sunOptics'
 import { airVolumeOf, airVolumeStats } from '../../src/world/weather/airVolume'
 import { cloudShade, cloudShadowUniforms, cloudShadowWeatherTexture } from '../../src/world/weather/cloudShadow'
-import { sharedWeather } from '../../src/world/weather/params'
+import { sharedWeather, systemSpeed } from '../../src/world/weather/params'
 import { neutralWeatherTexture, WEATHER_MAP_CELLS, WEATHER_MAP_COARSE_CELLS } from '../../src/world/weather/weatherMap'
 import { sharedTurnKey } from '../../src/world/weather/weatherStateNodes'
 
@@ -112,7 +112,10 @@ describe('Environment disposal and live texture lifecycle', () => {
   })
 
   // The sky and the clouds would otherwise be compiled in play: a freeze, and for a guest at the host's touch.
-  it('switches to one weather for every player only behind the settings veil, whoever switched it', () => {
+  it.each([
+    { does: 'switches to one weather for every player', id: 'weather.shared', on: 1, inPlay: () => Number(sharedWeather()), key: sharedTurnKey },
+    { does: 'starts and stops weather that travels', id: 'weather.systemSpeed', on: 4, inPlay: systemSpeed, key: systemSpeed },
+  ])('$does only behind the settings veil, whoever asked', ({ id, on, inPlay, key }) => {
     const saved = params.snapshot('all'), behindVeil: (() => void)[] = []
     const game = {
       scene: new Scene(),
@@ -122,30 +125,35 @@ describe('Environment disposal and live texture lifecycle', () => {
       quality: { preparePostChange: (_label: string, apply: () => void) => { behindVeil.push(apply) } },
     }
     const make = () => createEnvironment(game as unknown as Game, { size: 2048, heightAt: () => 0 } as unknown as Terrain)
-    params.set('weather.shared', 0)
+    params.set(id, 0)
     let env = make()
     try {
       for (const source of ['remote', 'preset', 'local'] as const) {
-        const on = sharedWeather(), key = sharedTurnKey()
-        params.set('weather.shared', on ? 0 : 1, source)
+        const was = inPlay(), built = key()
+        params.set(id, was ? 0 : on, source)
         env.update!(1 / 60, 0)
         expect(behindVeil, source).toHaveLength(1)
-        expect([sharedWeather(), sharedTurnKey()], source).toEqual([on, key])
+        expect([inPlay(), key()], source).toEqual([was, built])
         behindVeil.pop()!()
-        expect(sharedWeather(), source).toBe(!on)
-        expect(sharedTurnKey(), source).not.toBe(key)
+        expect(inPlay(), source).toBe(was ? 0 : on)
+        expect(key(), source).not.toBe(built)
       }
       // Someone who joins a room has its setting before the first thing of the world is made, and sees no veil.
-      for (const on of [false, true]) {
+      for (const set of [0, on]) {
         env.dispose!()
-        params.set('weather.shared', on ? 1 : 0, 'remote')
-        const asMade: boolean[] = []
+        params.set(id, set, 'remote')
+        const asMade: number[] = []
         game.scene = new Scene()
-        game.scene.addEventListener('childadded', () => { asMade.push(sharedWeather()) })
+        game.scene.addEventListener('childadded', () => { asMade.push(inPlay()) })
         env = make()
         expect(asMade.length).toBeGreaterThan(0)
-        expect(asMade.every(v => v === on)).toBe(true)
+        expect(asMade.every(v => v === set)).toBe(true)
         expect(behindVeil).toHaveLength(0)
+      }
+      // From one speed to another there is nothing to build, and no veil goes up.
+      if (id === 'weather.systemSpeed') {
+        params.set(id, 5)
+        expect([inPlay(), behindVeil.length]).toEqual([5, 0])
       }
     } finally {
       env.dispose?.()
