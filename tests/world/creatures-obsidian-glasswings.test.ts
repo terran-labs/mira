@@ -10,7 +10,7 @@ import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { MODE_PERCH, requiredClearance } from '../../src/world/creatures/flight/plan'
 import { flightPose, newFlightPose } from '../../src/world/creatures/flight/pose'
 import {
-  GLASSWING_CAST, GLASSWING_CLEARANCE, glasswingPoseFrom, newGlasswingPose, planGlasswings, roostAt, type Roost,
+  GLASSWING_CAST, GLASSWING_CLEARANCE, glasswingPoseFrom, newGlasswingPose, planGlasswings, roostAt, surveyGlass, type Roost,
 } from '../../src/world/creatures/obsidianFauna/glasswings'
 import { emberWorld, emberlingHome } from '../../src/world/creatures/obsidianFauna/species'
 import { sharedTerrain } from './sharedTerrain'
@@ -34,6 +34,12 @@ describe.each(SEEDS)('the Glasswings on Obsidian seed %i', seed => {
       expect(path.period, 'period').toBeGreaterThan(60)
       expect(Number.isFinite(path.period)).toBe(true)
     }
+  })
+
+  it('finds its warm air over lava and its roosts on dry glass', () => {
+    const air = surveyGlass(world(), home)
+    for (const t of air.thermals) if (water(t.x, t.z) <= ground(t.x, t.z)) throw Error(`A thermal stands over glass at ${t.x.toFixed(0)}, ${t.z.toFixed(0)}, seed ${seed}`)
+    for (const p of air.perches) if (water(p.x, p.z) > ground(p.x, p.z) - 1) throw Error(`A roost is in or at the lava at ${p.x.toFixed(0)}, ${p.z.toFixed(0)}, seed ${seed}`)
   })
 
   it('flies clear of glass and lava, the same for two clients, and roosts on the ground', () => {

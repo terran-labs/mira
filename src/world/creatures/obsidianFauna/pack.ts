@@ -45,7 +45,7 @@ export interface EmberlingPackPlan {
 }
 
 /** How far from the leader the others curl up, metres at unit scale, and the seconds either side of sleep. */
-export const PILE_RING = .6
+export const PILE_RING = .46
 const SETTLE = 2.4
 const mod = (x: number, d: number) => ((x % d) + d) % d
 const clamp01 = (x: number) => x < 0 ? 0 : x > 1 ? 1 : x

@@ -20,7 +20,7 @@
  */
 import * as THREE from 'three/webgpu'
 import type { WorldPerson } from '../../people'
-import { MODE_PERCH, planFlight, type FlightPath, type FlightPlan, type FlightSpec, type FlightWorld } from '../flight/plan'
+import { MODE_PERCH, planFlight, type FlightPath, type FlightPlan, type FlightSpec, type FlightWorld, type Perch, type Thermal } from '../flight/plan'
 import { flightPose, newFlightPose, type FlightPose } from '../flight/pose'
 import type { Coat } from '../worldFauna/sculpt'
 import { joint } from '../worldFauna/sculpt'
@@ -41,8 +41,67 @@ export const GLASSWING_CAST: readonly { name: string; spec: FlightSpec; beat: nu
   { name: 'Glasswing third', spec: { ...SOARER, follows: { side: -10, below: 4, behind: 4.3 } }, beat: 1.19 },
 ]
 
+/** Integer hash to 0..1, so the survey breaks ties the same way on every client. */
+function jitter(seed: number, i: number, j: number): number {
+  let h = (seed ^ Math.imul(i + 512, 0x9e3779b1) ^ Math.imul(j + 512, 0x85ebca6b)) >>> 0
+  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d) >>> 0
+  h = Math.imul(h ^ (h >>> 12), 0x297a2d39) >>> 0
+  return ((h ^ (h >>> 15)) >>> 0) / 4294967296
+}
+
+const AROUND: readonly (readonly [number, number])[] = [[1, 0], [.7, .7], [0, 1], [-.7, .7], [-1, 0], [-.7, -.7], [0, -1], [.7, -.7]]
+
+function spaced<T extends { x: number; z: number; score: number }>(list: T[], count: number, apart: number): T[] {
+  list.sort((a, b) => b.score - a.score || a.x - b.x || a.z - b.z)
+  const out: T[] = []
+  for (const c of list) {
+    if (out.length >= count) break
+    if (out.every(o => (o.x - c.x) ** 2 + (o.z - c.z) ** 2 >= apart * apart)) out.push(c)
+  }
+  return out
+}
+
+/**
+ * The air and the roosts of an Obsidian world. The warm air stands over lava, the widest pools
+ * first, so the Glasswings circle up above the glow; the roosts are the steepest dry glass in
+ * reach, where one can hang. Planning arithmetic only (+ - * / and sqrt) on the seed and terrain.
+ * Either list comes back empty where the world has none, and the flight core surveys its own.
+ */
+export function surveyGlass(world: FlightWorld, home: { x: number; z: number }): { thermals: Thermal[]; perches: Perch[] } {
+  const step = GLASSWING_RANGE / 9, n = 9
+  const pools: { x: number; z: number; score: number; y: number }[] = [], walls: { x: number; z: number; score: number; y: number }[] = []
+  const lava = (x: number, z: number) => world.water ? world.water(x, z) - world.ground(x, z) : -1
+  for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) {
+    if (i * i + j * j > n * n) continue
+    const x = home.x + i * step, z = home.z + j * step, tie = jitter(world.seed ^ 0x6a55, i, j)
+    if (lava(x, z) > .05) {
+      // A pool scores by how much lava lies round the point: the middle of a wide one.
+      let wide = 0
+      for (const [ax, az] of AROUND) { if (lava(x + ax * step * .6, z + az * step * .6) > .05) wide++; if (lava(x + ax * step * 1.3, z + az * step * 1.3) > .05) wide++ }
+      pools.push({ x, z, score: wide + tie, y: world.water!(x, z) })
+      continue
+    }
+    // The steepest dry glass in this cell, looked for on a three by three of its own.
+    let best = -1, bx = x, bz = z, by = 0
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+      const px = x + a * step / 3, pz = z + b * step / 3, g = world.ground(px, pz)
+      if (lava(px, pz) > -1.5) continue
+      const dx = (world.ground(px + .7, pz) - world.ground(px - .7, pz)) / 1.4, dz = (world.ground(px, pz + .7) - world.ground(px, pz - .7)) / 1.4
+      const slope = Math.sqrt(dx * dx + dz * dz)
+      if (slope > best && (world.clear ? world.clear(px, pz, 4) : true)) { best = slope; bx = px; bz = pz; by = g }
+    }
+    if (best > 0) walls.push({ x: bx, z: bz, score: Math.min(best, 3) + tie * .1, y: by })
+  }
+  const thermals = spaced(pools, 6, Math.max(110, GLASSWING_RANGE * .38)).map((c, i) => {
+    const floor = c.y + GLASSWING_CLEARANCE + 12
+    return { x: c.x, z: c.z, radius: 1, floor, ceiling: floor + 110 + Math.floor(jitter(world.seed ^ 0x7e41, i, 0) * 90) }
+  })
+  const perches = spaced(walls, 8, Math.max(60, GLASSWING_RANGE * .22)).map(c => ({ x: c.x, y: c.y, z: c.z }))
+  return { thermals, perches }
+}
+
 export function planGlasswings(world: FlightWorld, home: { x: number; z: number }): FlightPlan {
-  return planFlight(world, { x: home.x, z: home.z, range: GLASSWING_RANGE }, GLASSWING_CAST.map(kind => kind.spec))
+  return planFlight(world, { x: home.x, z: home.z, range: GLASSWING_RANGE }, GLASSWING_CAST.map(kind => kind.spec), surveyGlass(world, home))
 }
 
 /** How a Glasswing holds on where it has come down: the grip point, which way is out from the glass, and how steep. */
