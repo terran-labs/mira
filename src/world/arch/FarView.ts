@@ -43,6 +43,7 @@ import { fastFractalNoise3, fastNoise3 } from '../../core/shaderF16'
 import { rigidCurve } from '../../../shared/previewParams'
 import { orthonormalPortalFrame } from '../../gear/portal/portalMath'
 import { applyCurve, copyCurveState, curveOffsetAt, rigidCurveMatrix } from '../curve'
+import { CAVE_MIN_EDGE } from '../terrain/caves/skyAccessParams'
 import { MONUMENT_ACCENT_HEX, mixc, monumentColours } from '../terrain/monumentShapes'
 import { paletteFor } from '../terrain/palettes'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
@@ -294,7 +295,12 @@ export class FarView {
 
   // Shared uniforms. Far scene.
   private readonly uSun: N = uniform(new THREE.Vector3(0.3, 0.6, 0.2))
+  /** Toward the direct light on the ground, that light, and whether it is the sun (1) or the night's starlight (0): farLight.ts. */
+  private readonly uKey: N = uniform(new THREE.Vector3(0.3, 0.6, 0.2))
   private readonly uSunlight: N = uniform(new THREE.Vector3(1, 1, 1))
+  private readonly uSunUp: N = uniform(1)
+  /** The least open ground shows after dark, and the light a white one has already (x, y, z; w). */
+  private readonly uLeast: N = uniform(new THREE.Vector4(0, 0, 0, 0))
   /** The far planet's radius and 1 / radius (0: flat). */
   private readonly uRadius: N = uniform(1e9)
   private readonly uInvR: N = uniform(0)
@@ -958,7 +964,9 @@ export class FarView {
     }
     this.skyTex.needsUpdate = true
     this.uSun.value.fromArray(sky.sun)
-    this.uSunlight.value.fromArray(sky.sunlight)
+    const { light } = sky
+    this.uKey.value.fromArray(light.key); this.uSunlight.value.fromArray(light.keyLight); this.uSunUp.value = light.sunUp
+    this.uLeast.value.set(...light.least, light.given)
     this.uFogToward.value.fromArray(sky.fog.toward); this.uFogAway.value.fromArray(sky.fog.away); this.uFogSide.value.fromArray(sky.fog.side)
     this.farRadius = this.dest ? farPlanetRadius(farRecipe(this.dest)) : Infinity
     const round = Number.isFinite(this.farRadius) && this.farRadius > 0
@@ -966,8 +974,8 @@ export class FarView {
     this.uInvR.value = round ? 1 / this.farRadius : 0
     const flat = Math.hypot(sky.sun[0], sky.sun[2])
     if (flat > 1e-5) this.uSunFlat.value.set(sky.sun[0] / flat, 0, sky.sun[2] / flat)
-    this.uFillSky.value.fromArray(sky.fillSky)
-    this.uFillGround.value.fromArray(sky.fillGround)
+    this.uFillSky.value.fromArray(light.fillSky)
+    this.uFillGround.value.fromArray(light.fillGround)
     this.farExposure = sky.exposure
     this.uExpose.value = sky.exposure
     this.uClouds.value = sky.clouds
@@ -1184,7 +1192,7 @@ export class FarView {
     m.positionNode = positionGeometry.add(select(this.uInvR.greaterThan(0), move, vec3(0, 0, 0)))
   }
 
-  /** 1 in the sun, 0 in the monolith's shadow, at a place in the arch's own frame (right, up from the sill, out of the front): its slab with the doorway through it, softer the farther it falls. */
+  /** 1 in the sun, 0 in the monolith's shadow, at a place in the arch's own frame (right, up from the sill, out of the front): its slab with the doorway through it, softer the farther it falls. Starlight casts none. */
   private archShade(at: N): N {
     const sun = this.uSun, sx = dot(sun, this.uSiteR), sz0 = dot(sun, this.uSiteN)
     const sz = select(abs(sz0).lessThan(1e-3), float(1e-3), sz0)
@@ -1199,7 +1207,7 @@ export class FarView {
       }
     }
     const a = face(SHADOW_HALF_DEPTH), b = face(-SHADOW_HALF_DEPTH)
-    return float(1).sub(max(a.solid, b.solid).mul(float(1).sub(a.hole.mul(b.hole))))
+    return float(1).sub(max(a.solid, b.solid).mul(float(1).sub(a.hole.mul(b.hole))).mul(this.uSunUp))
   }
 
   /**
@@ -1245,7 +1253,7 @@ export class FarView {
       const weathered = mix(mix(stone, this.uInlay, inlay), this.uSettle.mul(fine.mul(0.25).add(grit.mul(0.2)).add(1)), settled)
       const albedo = mix(weathered, this.uSoil.mul(grit.mul(0.3).add(mid.mul(0.15)).add(1)), soil)
       const fill = mix(this.uFillGround, this.uFillSky, n.y.mul(0.5).add(0.5))
-      const lit = albedo.mul(this.uSunlight.mul(max(dot(n, this.uSun), 0)).mul(this.archShade(at)).add(fill)).div(Math.PI).toVar()
+      const lit = albedo.mul(this.uSunlight.mul(max(dot(n, this.uKey), 0)).mul(this.archShade(at)).add(fill)).div(Math.PI).toVar()
       // Bare stone is satin: at the low angle a driver sees it from it holds some of its sky.
       const sight: N = normalize(world.sub(cameraPosition)), facing = clamp(dot(sight.negate(), n), 0, 1)
       const sheen = under(facing, 0.05, 0.5).mul(0.13).add(0.02).mul(float(1).sub(settled)).mul(float(1).sub(soil))
@@ -1276,7 +1284,7 @@ export class FarView {
       const albedo = pow(tint.rgb, vec3(2.2)).mul(fastNoise3(world.mul(0.12)).mul(0.1).add(fastNoise3(world.mul(0.7).add(5.1)).mul(0.07)).add(1)).toVar()
       const fill = mix(this.uFillGround, this.uFillSky, n.y.mul(0.5).add(0.5))
       // Leaves pass light round and through: a crown is never black on its far side, and glows with the sun behind it.
-      const facing = dot(n, this.uSun), through = pow(max(dot(sight, this.uSun), 0), 4).mul(0.35)
+      const facing = dot(n, this.uKey), through = pow(max(dot(sight, this.uKey), 0), 4).mul(0.35)
       const sun = mix(max(facing, 0), max(facing.mul(0.75).add(0.25), 0).add(through), leaf)
       const lit = albedo.mul(this.uSunlight.mul(sun).add(fill)).div(Math.PI).toVar()
       // A dome's glass: each facet holds its own piece of sky, more of it the more it is seen edge on.
@@ -1307,7 +1315,7 @@ export class FarView {
       const cosS = max(dot(dir, this.uSun), 0)
       // The sun's disc, a little larger than life so a 512 px picture holds it. Its glow is the sky model's own.
       const disc = smoothstep(0.99985, 0.99995, cosS).mul(40)
-      sky.addAssign(this.uSunlight.mul(disc))
+      sky.addAssign(this.uSunlight.mul(disc).mul(this.uSunUp))
       // High thin cloud from the recipe's cover: still, and lit by that world's sun.
       const up = max(dir.y, 0.0)
       const at = vec3(dir.x, dir.z, 0.37).div(up.add(0.14)).mul(0.9)
@@ -1350,12 +1358,15 @@ export class FarView {
       const n = normalize(base.add(vec3(g2, 0, g3).mul(float(0.45).mul(this.uDetail))).add(vec3(g4, 0, g5).mul(float(0.55).mul(this.uDetail))))
       // Lit as the game lights its ground: the sun's light by the angle it strikes at, and the
       // sky's hemisphere fill, both over pi for a matt surface. No strength of its own to tune.
-      const sun = max(dot(n, this.uSun), 0)
+      const sun = max(dot(n, this.uKey), 0)
       const fill = mix(this.uFillGround, this.uFillSky, n.y.mul(0.5).add(0.5))
       const shaded = coarse ? sun : sun.mul(this.archShade(vec3(dot(world, this.uSiteR), world.y.sub(this.uSill), dot(world, this.uSiteN))))
       const lit = albedo.mul(this.uSunlight.mul(shaded).add(fill)).div(Math.PI).toVar()
-      // A lake, river or pool: molten where the world's inland liquid is, else a mirror of its sky.
       const sight: N = normalize(world.sub(cameraPosition))
+      // The least open ground shows at night, less what its light already gives it (alpineCliffs/surface.ts `outdoorMinimum`).
+      const weights = vec3(0.2126, 0.7152, 0.0722), least = this.uLeast.xyz.mul(clamp(dot(n, sight.negate()), 0, 1).mul(1 - CAVE_MIN_EDGE).add(CAVE_MIN_EDGE))
+      lit.addAssign(least.mul(clamp(float(1).sub(dot(albedo, weights).mul(this.uLeast.w).div(max(dot(least, weights), 1e-6))), 0, 1)))
+      // A lake, river or pool: molten where the world's inland liquid is, else a mirror of its sky.
       const mirror = this.skyAt(reflect(sight, vec3(0, 1, 0))).mul(0.55).add(albedo.mul(this.uFillSky).mul(0.25 / Math.PI))
       // Molten rock makes its own light, whatever the hour: bright enough to hold at a day exposure.
       lit.assign(mix(mix(mirror, albedo.mul(14), this.uInlandLava), lit, tint.a))
@@ -1379,7 +1390,7 @@ export class FarView {
       const g1 = fastNoise3(vec3(world.x.mul(0.09), this.uTime.mul(0.12), world.z.mul(0.09)))
       const g2 = fastNoise3(vec3(world.x.mul(0.021), 3.7, world.z.mul(0.021)))
       const g3 = fastNoise3(vec3(world.x.mul(0.09).add(40), this.uTime.mul(0.12), world.z.mul(0.09)))
-      const light = this.uSunlight.mul(max(this.uSun.y, 0)).add(this.uFillSky).div(Math.PI)
+      const light = this.uSunlight.mul(max(this.uKey.y, 0)).add(this.uFillSky).div(Math.PI)
       // Water: pale over the shallows, its sky in it at a low angle, and the sun's road.
       const up = normalize(vec3(g1.mul(0.05), 1, g3.mul(0.05)))
       const bounce = reflect(sight, up)
@@ -1390,7 +1401,7 @@ export class FarView {
       const cosine = clamp(dot(sight.negate(), up).sub(away.mul(this.uInvR).mul(0.5)), 0, 1)
       const fresnel = float(0.0204).add(pow(float(1).sub(cosine), 4.4).mul(1 - 0.0204).mul(smoothstep(0.025, 0.56, deepness.mul(FAR_DEPTH_SPAN))))
       const body = mix(this.uShallow, this.uDeep, smoothstep(0.0, 0.5, deepness)).mul(light)
-      const water = mix(body, this.skyAt(bounce).mul(0.72), fresnel).add(this.uSunlight.mul(pow(max(dot(bounce, this.uSun), 0), 420).mul(3)))
+      const water = mix(body, this.skyAt(bounce).mul(0.72), fresnel).add(this.uSunlight.mul(pow(max(dot(bounce, this.uSun), 0), 420).mul(this.uSunUp).mul(3)))
       // Lava: dark crust, bright cracks, and a glow where it meets the shore.
       const crack = smoothstep(0.09, 0.0, abs(g2)).add(smoothstep(0.05, 0.0, abs(g1)).mul(0.5))
       const lava = this.uDeep.mul(0.35).mul(light).add(this.uShallow.mul(crack.mul(10).add(pow(float(1).sub(deepness), 6).mul(11))))

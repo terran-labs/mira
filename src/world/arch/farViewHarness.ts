@@ -80,9 +80,9 @@ const sky = near.sky
 // The near world in the game's own light and exposure, so the opening's division by this exposure is exercised as in the game.
 renderer.toneMappingExposure = sky.exposure
 scene.background = new THREE.Color(sky.away[0], sky.away[1], sky.away[2])
-const sun = new THREE.DirectionalLight(new THREE.Color(sky.sunlight[0], sky.sunlight[1], sky.sunlight[2]), 1)
-sun.position.set(sky.sun[0], sky.sun[1], sky.sun[2])
-scene.add(sun, new THREE.HemisphereLight(new THREE.Color(sky.fillSky[0], sky.fillSky[1], sky.fillSky[2]), new THREE.Color(sky.fillGround[0], sky.fillGround[1], sky.fillGround[2]), 1))
+const sun = new THREE.DirectionalLight(new THREE.Color(sky.light.keyLight[0], sky.light.keyLight[1], sky.light.keyLight[2]), 1)
+sun.position.set(sky.light.key[0], sky.light.key[1], sky.light.key[2])
+scene.add(sun, new THREE.HemisphereLight(new THREE.Color(sky.light.fillSky[0], sky.light.fillSky[1], sky.light.fillSky[2]), new THREE.Color(sky.light.fillGround[0], sky.light.fillGround[1], sky.light.fillGround[2]), 1))
 {
   const mesh = buildFarMesh(near, nearSite.pose.p[0], nearSite.pose.p[2])
   const colors = new Float32Array(mesh.colors.length / 4 * 3)

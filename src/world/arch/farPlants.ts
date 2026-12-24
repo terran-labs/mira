@@ -41,7 +41,7 @@ const TAU = Math.PI * 2
  * `radius`. Seen from the crown of the opening: every line of sight into the far world passes
  * through the opening, and what is seen from lower in it is seen from its crown too.
  */
-function overSkyline(site: ArchSite, radius: number, ground: (x: number, z: number) => number): (dx: number, dz: number, top: number) => boolean {
+export function overSkyline(site: ArchSite, radius: number, ground: (x: number, z: number) => number): (dx: number, dz: number, top: number) => boolean {
   const [px, , pz] = site.pose.p, eye = site.pose.p[1] + ARCH_OPENING_HEIGHT / 2, steps = Math.ceil(REACH / STEP), highest = new Float32Array(BEARINGS * steps)
   // The curve's own mapping (FarView.ts `bend`): how steeply up a height is seen, a way off along the ground.
   const rise = (d: number, y: number): number => Number.isFinite(radius) ? ((radius + y) * Math.cos(d / radius) - radius - eye) / ((radius + y) * Math.sin(d / radius)) : (y - eye) / d
