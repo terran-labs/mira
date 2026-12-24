@@ -72,6 +72,27 @@ describe('baked cavity light', () => {
     expect(least).toBeLessThan(1)
   })
 
+  // The owner, 24 December 2026: cave mouths were "such hard cuts from the normal outer face". The hollow shaped
+  // into a hill for a spring's mouth was taken for a gully, and drew a dark, stepped halo round every one.
+  it('does not take the hollow at a spring cave for a gully, and leaves the rest of the land as it was', () => {
+    // A 60 m wall along x = 0 with a bay cut 24 m into it: a spring's doorstep.
+    const land = ground(96, (x, z) => x < (Math.abs(z) < 14 ? -24 : 0) ? 60 : 0)
+    const mouth = { x: -24, y: 0, z: 0, outX: 1, outZ: 0, half: 8, height: 10 }
+    const plain = bakeCavity(land), eased = bakeCavity({ ...land, caverns: [{ solved: {}, mouths: [mouth] }] as never })
+    const at = (x: number, z: number) => (z / 4 + 48) * 96 + x / 4 + 48
+    expect(plain.ao[at(-20, 0)]).toBeLessThan(0.6)
+    expect(eased.ao[at(-20, 0)]).toBeGreaterThan(0.75)
+    expect(eased.cavity[at(-20, 0)]).toBeLessThan(0.4)
+    for (let i = 0; i < plain.ao.length; i++) {
+      const x = (i % 96 - 48) * 4, z = (Math.floor(i / 96) - 48) * 4
+      expect(eased.ao[i]).toBeGreaterThanOrEqual(plain.ao[i] - 1e-6)
+      expect(eased.cavity[i]).toBeLessThanOrEqual(plain.cavity[i])
+      if (Math.hypot(x + 24, z) > 43) { expect(eased.ao[i]).toBe(plain.ao[i]); expect(eased.cavity[i]).toBe(plain.cavity[i]) }
+    }
+    // Only a spring's: a hollow with no solved cave in it keeps its shade.
+    expect(bakeCavity({ ...land, caverns: [{ mouths: [mouth] }] as never }).ao[at(-20, 0)]).toBe(plain.ao[at(-20, 0)])
+  })
+
   it('is the same every time and finite whatever the heights, and reports its time on a real island', () => {
     const wild = ground(48, (x, z) => (x === 0 ? NaN : z === 8 ? Infinity : Math.sin(x * 0.2) * 1e6))
     const a = bakeCavity(wild), b = bakeCavity(wild)

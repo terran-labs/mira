@@ -16,7 +16,7 @@
  * fog (terminatorNodes.ts caches it per shader build).
  */
 import { Color, DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector2, Vector3, Vector4, ClampToEdgeWrapping, type Material, type NodeBuilder } from 'three/webgpu'
-import { Fn, If, abs, bool, exp, float, max, min, mix, renderGroup, select, smoothstep, texture, uniform, vec2, vec3, wgslFn } from 'three/tsl'
+import { Fn, If, abs, bool, cameraPosition, exp, float, max, min, mix, renderGroup, select, smoothstep, texture, uniform, vec2, vec3, wgslFn } from 'three/tsl'
 import { useShaderF16 } from '../../../core/shaderF16'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { wrapDelta } from '../../../../shared/wrap'
@@ -416,6 +416,21 @@ export const caveInside = (access: N): N => float(1).sub(access).mul(10).clamp(0
  * the whole mouth like a lamp.
  */
 export const doorwayInside = (access: N, threshold: N, own: N): N => caveInside(access).mul(mix(float(1), smoothstep(2, 11, threshold), own))
+
+/** The share of the least light a cave keeps when looked into from the open, 34 m off and more. */
+const GLOW_FROM_AFAR = 0.35
+/**
+ * How a cave cut from its hill's `own` rock (#819) wears its least light (light.caveMinimum): 1 elsewhere.
+ * Laid on evenly it was a flat violet wash over the deepest rock, paler than the wall below it, so the back
+ * of a cave read as mist. Here it follows the stone's own colour and marks, and eases off when seen from the
+ * open, whose light the eye is used to. It never reaches nothing: the owner asked that no wall go fully black.
+ */
+export const ownRockGlow = (stone: N, own: N, world: N): N => {
+  const lum = stone.dot(vec3(0.2126, 0.7152, 0.0722)).max(0.001).toVar()
+  const eye = cameraPosition.sub(world).toVar()
+  const seen = mix(float(1), float(GLOW_FROM_AFAR), smoothstep(12 * 12, 34 * 34, eye.dot(eye)))
+  return mix(vec3(1), mix(vec3(1), stone.div(lum), 0.7).mul(lum.mul(4.5).clamp(0.5, 1.7)).mul(seen), own)
+}
 
 /**
  * Whether the directional light is the night's starlight key (sky light, darkened in caves) rather

@@ -19,6 +19,7 @@
  */
 import { Color, Vector3, Vector4 } from 'three/webgpu'
 import { Fn, If, float, mix, mx_noise_float, renderGroup, smoothstep, uniform, vec3, vec4 } from 'three/tsl'
+import { fastNoise3 } from '../../../core/shaderF16'
 import { THRESHOLD_OUTSIDE, caveMouthBare, caveMouthBreakup, caveMouthStain, caveMouthStone } from './skyAccessParams'
 
 type N = any // TSL node
@@ -120,6 +121,54 @@ export const mouthSkyShare = (threshold: N, own: N): N => float(1).sub(smoothste
 
 /** 1 where a cave near the camera gives this point a threshold distance, 0 beyond the field's reach. */
 export const mouthFieldNear = (threshold: N): N => smoothstep(-THRESHOLD_OUTSIDE, -THRESHOLD_OUTSIDE + 2, threshold)
+
+/**
+ * How bare of snow a spring cave's doorstep is (#819), 0 to 1. A spring comes up at the same few degrees all
+ * year, so the snow stops short of it in a ragged line and wet ground shows between. Left alone it lay white
+ * and flat to the water's edge and ended there in a cut.
+ */
+export const springThaw = (threshold: N, own: N, mid: N, fine: N): N =>
+  smoothstep(-10.5, -5.5, threshold.add(mid.mul(2.2)).add(fine.mul(0.9))).mul(mouthFieldNear(threshold)).mul(own)
+
+/**
+ * What the water has left on the walls of an Alpine spring (#819, the owner: every cave its own place). It
+ * seeps out over the brow and runs down the granite for years: a dark film where it still runs, a thin rust
+ * beside it where the iron comes out, pale lime where it dries. Threads of water a hand's width across hang
+ * straight down in groups, and thin out upward and to each side, by noise at world points, so no two mouths
+ * are marked alike. Returns (dark film, rust, lime, wet), 0 to 1. Only on steep rock of the hill's `own`,
+ * near the door.
+ */
+export const springRunsAt = (p: N, threshold: N, own: N, steep: N): N => Fn(() => {
+  const out = vec4(0).toVar()
+  const t = float(threshold).toVar(), on = float(own).mul(steep).toVar()
+  If(on.greaterThan(0.01).and(t.greaterThan(-THRESHOLD_OUTSIDE + 0.05)), () => {
+    const sway = fastNoise3(p.mul(vec3(0.31, 0.19, 0.31))).mul(0.45).toVar()
+    // Where on the face water comes out at all: groups two to four metres wide.
+    const group = fastNoise3(vec3(p.x.mul(0.27).add(sway.mul(0.4)), p.y.mul(0.02), p.z.mul(0.27)))
+    // The threads in a group, two sizes, each long and straight. Their edges are ragged with the stone's grain.
+    const broad = fastNoise3(vec3(p.x.mul(1.5).add(sway), p.y.mul(0.045), p.z.mul(1.5).sub(sway)))
+    const fine = fastNoise3(vec3(p.x.mul(5.2).add(sway.mul(1.6)), p.y.mul(0.16), p.z.mul(5.2)))
+    const grit = fastNoise3(p.mul(vec3(7.3, 3.1, 7.3)))
+    // Densest at the door. Upward only the strongest groups are left, and they thin out, never end at a line.
+    const high = float(1).sub(smoothstep(-THRESHOLD_OUTSIDE, -1.5, t))
+    const run = group.mul(0.75).add(broad.mul(0.5)).add(fine.mul(0.34)).add(grit.mul(0.12)).sub(high.mul(0.62)).toVar()
+    const there = float(1).sub(smoothstep(7, THRESHOLD_OUTSIDE, t)).mul(smoothstep(-THRESHOLD_OUTSIDE, -THRESHOLD_OUTSIDE + 3, t)).mul(on)
+    const film = smoothstep(0.1, 0.62, run)
+    const rust = smoothstep(-0.1, 0.16, run).mul(float(1).sub(smoothstep(0.16, 0.5, run))).mul(smoothstep(-0.25, 0.3, broad.sub(fine.mul(0.4))))
+    const lime = smoothstep(0.12, 0.5, fastNoise3(p.mul(vec3(1.9, 0.3, 1.9)).add(31)).add(grit.mul(0.2)))
+      .mul(smoothstep(-0.34, -0.04, run)).mul(float(1).sub(smoothstep(0.02, 0.3, run)))
+    out.assign(vec4(film, rust, lime, smoothstep(0.3, 0.7, run)).mul(there))
+  })
+  return out
+})()
+
+/** Those marks laid on the stone's own colour: its grain and cracks stay in them. */
+export const springRunColour = (stone: N, runs: N): N => {
+  const lum = stone.r.mul(0.2126).add(stone.g.mul(0.7152)).add(stone.b.mul(0.0722)).add(0.01)
+  const rusted = mix(stone, vec3(1.28, 0.8, 0.48).mul(lum), runs.y.mul(0.62))
+  const limed = mix(rusted, vec3(1.02, 0.99, 0.92).mul(lum.mul(0.7).add(0.3)), runs.z.mul(0.5))
+  return mix(limed, vec3(0.4, 0.39, 0.34).mul(lum), runs.x.mul(0.72))
+}
 
 /** How damp the rock is by the mouth, 0 to `terrain.caveMouthStain`: under the brow and the first metres in. */
 export const mouthDamp = (threshold: N): N =>

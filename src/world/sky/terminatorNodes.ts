@@ -21,7 +21,7 @@ import {
 } from 'three/tsl'
 import { MOON_RISE } from './skyMath'
 import { AMBIENT_HEIGHTS, AMBIENT_SCALE_MAX, LIGHT_KEYS, NEAR_BAND, SUN_SET_HEIGHT, terminatorLive } from './terminator'
-import { landShadeHere } from '../weather/terrainShade'
+import { landShadeHere, landSkylightHere } from '../weather/terrainShade'
 import { caveInside, caveMinimumRadiance, caveSkyAccess, caveSkyField, keyIsSkyU } from '../terrain/caves/skyAccessNodes'
 import { CAVE_MIN_EDGE, THRESHOLD_OUTSIDE } from '../terrain/caves/skyAccessParams'
 
@@ -589,6 +589,8 @@ export class TerminatorSkyLight extends HemisphereLight {
 export const CAVE_LIGHT_HUE = [1.04, 1, 0.94] as const
 /** What ground in a hill's shadow sends back up of the sky light it still gets: its mean albedo. */
 const SHADED_GROUND = 0.28
+/** How much of the sky light a hill's shade takes (light.landShadowSky) is given back at a spring's door. */
+const DOORSTEP_SKY = 0.85
 /** The share of its sky light a cave keeps when looked into from the open, 34 m off and more. */
 const CAVE_FROM_AFAR = 0.1
 
@@ -612,7 +614,8 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
     // Going in at a doorway of the hill's own rock (#819), light has come off stone and not straight from
     // the sky or the open country: it keeps its strength and eases to the hue of light off stone. It eases
     // over the whole way in, since a tall brow looks at the sky for metres past its door. On the hill, nothing.
-    const self = this as unknown as { colorNode: N; groundColorNode: N }, sky = self.colorNode, country = self.groundColorNode
+    const self = this as unknown as { colorNode: N; groundColorNode: N }, plain = self.colorNode, country = self.groundColorNode
+    let sky = plain
     caveAccessHere(builder, litWorld(builder))
     const cave = accessByBuilder.get(builder)
     let unlit: N | null = null
@@ -621,7 +624,17 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
       // cave in its hill's shadow was lighter within than its own brow, and read as a stain on the hill. The
       // cave's own rock takes it too: left out, the back wall stood as a pale smooth lens in the dark.
       const eye = cameraPosition.sub(litWorld(builder))
-      unlit = mix(1, CAVE_FROM_AFAR, cave.own.mul(smoothstep(1, 8, cave.threshold)).mul(smoothstep(12 * 12, 34 * 34, eye.dot(eye))))
+      const eye2 = eye.dot(eye).toVar()
+      unlit = mix(1, CAVE_FROM_AFAR, cave.own.mul(smoothstep(1, 8, cave.threshold)).mul(smoothstep(12 * 12, 34 * 34, eye2)))
+      // A hill's shade takes a share of the sky's light as well, which draws a mountain's shadow at sunset.
+      // Standing in that shade before a cave, the eye is used to it: the rock round the door was near black
+      // under a bright blue sky. It is given back near the door and near the eye alone, so from down the
+      // hill the shade is one shade and no pale ring stands round the mouth.
+      if ((self as unknown as { light: TerminatorSkyLight | null }).light?.landSunlight) {
+        const at = cave.own.mul(smoothstep(-THRESHOLD_OUTSIDE, -THRESHOLD_OUTSIDE / 2, cave.threshold)).mul(float(1).sub(smoothstep(18 * 18, 42 * 42, eye2)))
+        sky = plain.mul(mix(float(1), float(1).div((landSkylightHere as N).max(0.2)), at.mul(DOORSTEP_SKY)))
+        self.colorNode = sky
+      }
     }
     if (cave?.own && cave.threshold && !(builder.material as { userData?: { caveRock?: boolean } }).userData?.caveRock) {
       const deep = cave.own.mul(smoothstep(3, 12, cave.threshold)).mul(0.9)
@@ -639,7 +652,7 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
       self.groundColorNode = offStone(below)
     }
     ;(HemisphereLightNode.prototype.setup as unknown as (this: unknown, builder: NodeBuilder) => void).call(this, builder)
-    self.colorNode = sky
+    self.colorNode = plain
     self.groundColorNode = country
     const occlusion = (builder.context as { ambientOcclusion?: N }).ambientOcclusion
     // The place's share of the sky light, and inside a cave its sky access (#715): both are on the

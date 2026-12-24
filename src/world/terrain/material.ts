@@ -64,8 +64,8 @@ import {
   STRATA_BIG, STRATA_FREQUENCY, STRATA_HEIGHT, STRATA_MID, STRATA_RATE,
 } from './macroRelief'
 import { caveAccessAt, caveOwnRockAt, caveThresholdAt, daylightAt } from '../sky/terminatorNodes'
-import { mouthBlendAt, mouthSkyShare, mouthSurface, setMouthPalette } from './caves/mouthBlend'
-import { caveMinimumRadiance, doorwayInside, setTerrainSkyHeight, sunOnPool } from './caves/skyAccessNodes'
+import { mouthBlendAt, mouthSkyShare, mouthSurface, setMouthPalette, springRunColour, springRunsAt, springThaw } from './caves/mouthBlend'
+import { caveMinimumRadiance, doorwayInside, ownRockGlow, setTerrainSkyHeight, sunOnPool } from './caves/skyAccessNodes'
 import { graniteSurfaceNodes, outdoorMinimum } from './alpineCliffs/surface'
 import { SNOW_SHARE, SNOW_TINT, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
 import { waterSeaFrozen } from '../water/params'
@@ -3098,7 +3098,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // a cave always reads darker than outside (#715). Both are on-screen values held through the grade.
     const within = doorwayInside(caveAccessAt(positionWorld), caveThreshold, caveOwnRock).toVar()
     const { form, floor: openFloor } = outdoorMinimum(normalView)
-    out.assign(mix(openFloor, caveMinimumRadiance.mul(form), within))
+    out.assign(mix(openFloor, caveMinimumRadiance.mul(form).mul(ownRockGlow(diffuseColor.rgb, caveOwnRock, positionWorld)), within))
     // A spring cave's pool lights the rock that looks on it (#819): lava by its own glow, water with the
     // daylight that comes in at the mouth, and only under cover: a brow in its own hill's shade has none to pass on.
     if (clipmap) {
@@ -3721,8 +3721,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           return cover
         })().toVar()
         const shelves = sierraShelfSnow(p, surfaceNormal, summit, snowLine, big, mid, bakedCavity)
-        curZoneSnow = zoned
-        base = { ...base, snow: mix(base.snow, mix(shelves, vec4(zoned).x, zSnowOn), bareGround).toVar() }
+        const lies = float(1).sub(springThaw(caveThreshold, caveOwnRock, mid, fine)).toVar()
+        curZoneSnow = vec4(vec4(zoned).x.mul(lies), vec4(zoned).yzw).toVar()
+        base = { ...base, snow: mix(base.snow, mix(shelves, vec4(zoned).x, zSnowOn), bareGround).mul(lies).toVar() }
       }
       const richGranite = rich && geoTier2 && !leanMobile
       const graniteWeight = smoothstep(0.24, 0.43, terrainSlope).mul(bareGround).mul(zOn).toVar()
@@ -3789,6 +3790,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         material.colorNode = mix(vec3(material.colorNode as GroundNode), rock.colour, amount)
         material.roughnessNode = mix(float(material.roughnessNode as GroundNode), rock.roughness, amount)
         material.normalNode = shadedNormal = mix(vec3(shadedNormal), rock.normal, amount).normalize()
+        // What a spring has left on the walls of its mouth (#819). Laid over the granite, which has just
+        // covered whatever the mouth's own blend put there.
+        const runs = springRunsAt(p, caveThreshold, caveOwnRock, smoothstep(0.3, 0.7, float(1).sub(vec3(surfaceNormal).y)).mul(caveMouthNatural())).toVar()
+        material.colorNode = springRunColour(vec3(material.colorNode as GroundNode).toVar(), runs)
+        material.roughnessNode = mix(float(material.roughnessNode as GroundNode), float(0.2), runs.w.mul(0.85))
       }
       applyBank()
       surfaces.set(key, snapshot())

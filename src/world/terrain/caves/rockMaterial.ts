@@ -26,7 +26,7 @@ import { useAdaptiveRoughEnvironment } from '../vegBlend'
 import type { GroundNode as N, TerrainMaterial } from '../material'
 import { caveBounce, caveBounceGround, caveBounceKnee, caveMouthSky, caveMouthSkyGain } from './caveBounce'
 import { CAVE_MIN_EDGE, caveFillFollowsAccess } from './skyAccessParams'
-import { caveMinimumRadiance, doorwayInside } from './skyAccessNodes'
+import { caveMinimumRadiance, doorwayInside, ownRockGlow } from './skyAccessNodes'
 import { POOL_SUN } from './sunReach'
 import { CAVE_LIGHT_HUE, caveAccessAt, caveOwnRockAt, caveThresholdAt } from '../../sky/terminatorNodes'
 import { mouthBlendAt, mouthDamp, mouthEarthColour, mouthFieldNear, mouthSkyShare, mouthSurface, setMouthStoneProfile } from './mouthBlend'
@@ -400,7 +400,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       const mineral = diffuseColor.rgb.div(light.max(0.25)).mul(vec3(1.15, 1, 0.9))
       const lift = mineral.mul(1.75).clamp(0, 1.4)
       const fillTint = mix(caveMinimumRadiance, vec3(caveMinimumRadiance.g).mul(vec3(1.02, 1, 0.98)), inside)
-      out.addAssign(fillTint.mul(form.mul(within)).mul(lift.mul(inside).mul(adaptation).add(1)))
+      out.addAssign(fillTint.mul(form.mul(within)).mul(lift.mul(inside).mul(adaptation).add(1)).mul(ownRockGlow(diffuseColor.rgb.div(light.max(0.25)), own, p)))
     })
     If(fill.greaterThan(0.001).and(bounce.greaterThan(0)).and(waterBounce.lessThan(0.5)), () => {
       // The rock's own colour, before the baked darkening with depth (`light`, down to 0.38): that

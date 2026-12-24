@@ -77,8 +77,44 @@ function boxMean(src: Float32Array, n: number, r: number, tmp: Float32Array, out
   }
 }
 
+/** What the bake reads. With the terrain's caverns, the ground cut into a spring's mouth is not taken for a gully. */
+export type CavityLand = Pick<TerrainData, 'resolution' | 'heights' | 'cell'> & Partial<Pick<TerrainData, 'caverns'>>
+/** Metres from a spring cave's door within which its hollow is eased whole, and by which the bake is its own again. */
+const SPRING_NEAR = 10, SPRING_FAR = 34
+/** The share of the hollow's shade, and of its crease, left at the door. */
+const SPRING_SHADE = 0.3
+
+/**
+ * The hill is shaped into a spring cave's mouth (#819), and that doorstep lies far below the mean of the
+ * ground round it: the bake took it for the bottom of a gully and gave it a third of the sky, in cells of 4 m.
+ * It drew a dark halo with a stepped edge round every mouth, before the cave had begun. What the rock there
+ * hides of the sky the cave's own mesh measures (cavernVolume.ts), so the bake's guess eases off toward the door.
+ */
+function easeAtSprings(field: CavityField, data: CavityLand): void {
+  const { n, ao, cavity } = field, cell = data.cell, half = n * cell / 2
+  for (const c of data.caverns ?? []) {
+    if (!c.solved) continue
+    for (const m of c.mouths ?? []) {
+      const reach = m.half + SPRING_FAR
+      const x0 = Math.ceil((m.x - reach + half) / cell), x1 = Math.floor((m.x + reach + half) / cell)
+      const z0 = Math.ceil((m.z - reach + half) / cell), z1 = Math.floor((m.z + reach + half) / cell)
+      for (let iz = z0; iz <= z1; iz++) for (let ix = x0; ix <= x1; ix++) {
+        const dx = ix * cell - half - m.x, dz = iz * cell - half - m.z
+        // From the sill, which runs across the way out.
+        const aside = Math.max(0, Math.abs(dz * m.outX - dx * m.outZ) - m.half), along = dx * m.outX + dz * m.outZ
+        const t = Math.min(1, Math.max(0, (SPRING_FAR - Math.hypot(aside, along)) / (SPRING_FAR - SPRING_NEAR)))
+        if (t <= 0) continue
+        const keep = 1 - (1 - SPRING_SHADE) * t * t * (3 - 2 * t), i = ((iz % n) + n) % n * n + ((ix % n) + n) % n
+        ao[i] = 1 - (1 - ao[i]) * keep
+        // A crest beside the door stays a crest: only what reads as a crevice is eased.
+        if (cavity[i] > 0) cavity[i] *= keep
+      }
+    }
+  }
+}
+
 /** Bake the occlusion and the signed cavity of a terrain's heights. 9 ms for the default 512 by 512 island on an M2 Max at a load of 12 (best of five, 8 December 2026). */
-export function bakeCavity(data: Pick<TerrainData, 'resolution' | 'heights' | 'cell'>): CavityField {
+export function bakeCavity(data: CavityLand): CavityField {
   const row = data.resolution, n = row - 1, count = n * n
   const h = new Float32Array(count), tmp = new Float32Array(count), mean = new Float32Array(count), colSum = new Float64Array(n)
   const ao = new Float32Array(count), cavity = new Float32Array(count)
@@ -103,13 +139,15 @@ export function bakeCavity(data: Pick<TerrainData, 'resolution' | 'heights' | 'c
     // Eased, so shallow ground keeps its light and only real hollows go dark.
     ao[i] = 1 - (1 - AO_LEAST) * o * o * (3 - 2 * o)
   }
-  return { n, ao, cavity }
+  const field = { n, ao, cavity }
+  easeAtSprings(field, data)
+  return field
 }
 
 const CAVITY_CACHE = new WeakMap<object, CavityField>()
 
 /** Bake once per height array and reuse across the clipmap atlas and CPU surface queries (#727). */
-export function cachedCavity(data: Pick<TerrainData, 'resolution' | 'heights' | 'cell'>): CavityField {
+export function cachedCavity(data: CavityLand): CavityField {
   let field = CAVITY_CACHE.get(data.heights)
   if (!field) {
     field = bakeCavity(data)
