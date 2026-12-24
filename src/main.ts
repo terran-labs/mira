@@ -121,6 +121,9 @@ async function main(): Promise<void> {
   // vehicle travels, so a buggy that slid a metre as it landed left the view side on and the deer
   // out of the picture. Once, within a few seconds, and never for a vehicle that is driven off.
   let linkLook: { heading: number; tip: number; waited: number; still: number; seq: number; held: number } | undefined
+  // The arm that picture was planned on is held by the camera until the player looks or zooms
+  // (ChaseCamera.holdArm), or drives: once the vehicle has come to rest, the first time it moves again.
+  let linkArmRested = false
   const arrivalStart = () => {
     const net = hostControls()
     const start = linkStart.take({
@@ -132,14 +135,21 @@ async function main(): Promise<void> {
       aspect: game.camera.aspect,
     })
     // The camera's line is the start's own when it has one: the nose is turned off it, toward the animal.
-    if (start) linkLook = { heading: start.look ?? start.heading, tip: start.tip ?? 0, waited: 0, still: 0, seq: slot.current.teleportSeq, held: 0 }
+    if (start) {
+      linkLook = { heading: start.look ?? start.heading, tip: start.tip ?? 0, waited: 0, still: 0, seq: slot.current.teleportSeq, held: 0 }
+      linkArmRested = false
+      camera.holdArm(start.arm)
+    }
     return start
   }
-  const LINK_LOOK_WITHIN = 8, LINK_LOOK_STILL = .4, LINK_LOOK_SPEED = .5, LINK_LOOK_HOLD = .3
+  const LINK_LOOK_WITHIN = 8, LINK_LOOK_STILL = .4, LINK_LOOK_SPEED = .5, LINK_LOOK_HOLD = .3, LINK_ARM_MOVE = 1
   const turnLinkCamera = (dt: number) => {
     const look = linkLook
-    if (!look || !Number.isFinite(dt)) return
+    if ((!look && !linkArmRested) || !Number.isFinite(dt)) return
     const v = slot.current.body.linvel()
+    // Driven off from rest: the camera eases back to the player's own distance, and the link has done all it does.
+    if (linkArmRested && Math.hypot(v.x, v.y, v.z) > LINK_ARM_MOVE) { linkArmRested = false; camera.releaseArm() }
+    if (!look) return
     look.waited += dt
     // From the moment the vehicle is put at the start, and for a third of a second: the camera's own
     // snap at a placement goes behind the nose, and a link's start turns the nose off the camera's
@@ -152,8 +162,13 @@ async function main(): Promise<void> {
     if (look.still >= LINK_LOOK_STILL) {
       linkLook = undefined
       camera.snapAlong(look.heading, look.tip)
+      linkArmRested = camera.armHeld
       game.invalidatePostHistory()
-    } else if (look.waited > LINK_LOOK_WITHIN) linkLook = undefined
+    } else if (look.waited > LINK_LOOK_WITHIN) {
+      // Never at rest: it is being driven, or is sliding, and the picture the arm was for is gone.
+      linkLook = undefined
+      camera.releaseArm()
+    }
   }
   // UFO Studies' "See on a world" (#630): a one-shot ?ufo= switch, taken out of this query and the
   // address now, before anything captures the URL, so no reload, saved session or shared link

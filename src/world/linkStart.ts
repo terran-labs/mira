@@ -62,7 +62,7 @@ export interface LinkWorld {
 }
 
 /** A start a link names, and the line the chase camera is given there when that is not the vehicle's heading. */
-export type LinkPoint = SpawnPoint & { look?: number; tip?: number }
+export type LinkPoint = SpawnPoint & { look?: number; tip?: number; arm?: number }
 
 export interface LinkStart {
   /** The link names a start of its own. */

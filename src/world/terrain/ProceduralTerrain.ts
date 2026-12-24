@@ -111,7 +111,7 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
 import { createCast, hasCast, type CastHandle } from '../creatures/cast'
-import { MEET_LATER, meetAtVent, meetBand, meetFind, meetFramed, meetRank, meetRefused, startNear, type MeetFound, type MeetGround } from '../creatures/meet'
+import { MEET_CAMERA_BACK, MEET_LATER, meetAtVent, meetBand, meetFind, meetFramed, meetRank, meetRefused, meetSmall, startNear, type MeetFound, type MeetGround } from '../creatures/meet'
 import type { MeetRefusal, MeetStart, StartPlace } from '../Terrain'
 import { dayNow } from '../sky/dayCycle'
 import { hasGlacialBasin } from './worldTraits'
@@ -2116,7 +2116,7 @@ export class ProceduralTerrain implements Terrain {
     const why = meetRefused(found.refused)
     if (!spot) return { animal: at, refused: why || 'no place was tried' }
     const [from, to] = meetBand(at)
-    const far = spot.by === 'near' ? undefined
+    const far = spot.by === 'near' ? meetSmall(spot) ? `no place beside it shows it a tenth of the height${why ? `: ${why}` : ''}` : undefined
       : `${spot.by === 'easy' ? 'no bench under 12 degrees beside it, so ground under 20' : spot.by === 'wide' ? `nothing fit ${from} to ${to} m off` : spot.by === 'flattest' ? 'no bench within 60 m, so the flattest ground in reach'
         : 'nothing within 130 m that a braked vehicle holds on, so the least steep footing: it may roll'}${why ? `: ${why}` : ''}`
     const sight = !spot.seen ? 'no place in reach has it in view, so the ground may hide it' : spot.open ? undefined : 'a trunk or a rock may stand before it'
@@ -2125,9 +2125,10 @@ export class ProceduralTerrain implements Terrain {
     const said = at.note && searched ? `${at.note}; ${searched}` : at.note ?? searched
     // What the first picture should show, for whoever judges it: how far across, and how tall.
     const picture = meetFramed(at) && spot.seen && spot.share !== undefined
-      ? `in the picture ${Math.round(spot.at * 100)}% across from the left and ${Math.round(spot.share * 100)}% of its height` : undefined
+      ? `in the picture ${Math.round(spot.at * 100)}% across from the left and ${Math.round(spot.share * 100)}% of its height${
+        spot.arm > MEET_CAMERA_BACK + .01 ? `, the camera ${spot.arm.toFixed(0)} m behind the vehicle until it is driven` : ''}` : undefined
     const note = said && picture ? `${picture}; ${said}` : picture ?? said
-    return { position: new THREE.Vector3(spot.x, spot.y, spot.z), heading: spot.heading, look: spot.look, animal: at, note }
+    return { position: new THREE.Vector3(spot.x, spot.y, spot.z), heading: spot.heading, look: spot.look, arm: spot.arm, animal: at, note }
   }
 
   /**
