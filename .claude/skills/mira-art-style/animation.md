@@ -50,7 +50,14 @@ Motion is computed, not recorded. An animal's journey is planned from the world 
 
 A lower graphics level brings these distances closer through `fauna.range`. It never makes a near animal move worse. Feet are planted at Minimal too.
 
-**N10. Rey walks from the spine. New in this guide, for the owner's approval.** Studies of lizards report that the body bends as a standing wave at low speed, still at shoulders and hips, which carries each limb forward, and as a travelling wave at speed. The tail presses down when a foot slips (read as abstracts; see [sources.md](sources.md)). For Rey, a small wave of the spine drives the hips and shoulders, the feet stay locked by the leg solver, arms swing from the shoulder with a real elbow and wrist, and the tail balances the turn. A person's upright walk with a lizard's hips, not a lizard on its hind legs.
+**N10. Rey: an upright walker with a real spine. New in this guide, for the owner's approval.** The owner asked for "a biped that can actually walk around" (#459). The feet are already right: boots pinned while planted, legs solved, soles on the slope, the pelvis lowered so that both feet reach (`footGait.ts`, `motion.ts`). Keep them. What is missing is everything above the belt:
+- **Spine.** Today it is a pelvis and one rigid torso. Give it three joints that bend toward the path and turn against the hips.
+- **Neck.** Today the head hangs straight off the torso. Give it two joints. Decide where the head points first, then solve the neck to reach it, as The Last Guardian did.
+- **Attention.** Today the head follows steering, stance and aim. Give it something to look at, chosen by interest and distance.
+- **Arms.** They swing on a formula. Give them an elbow and wrist that follow through, and hands that reach what they touch.
+- **Tail.** Today it is a drawn curve that does not know where the ground is. The owner wants it "hanging down towards the ground most of the time while still remaining expressive". Make it a chain with weight, resting on the ground when low, swinging against the hips and catching his balance.
+
+He is not a lizard on its hind legs. A sprawled walk with a wave through the body belongs to a four-legged lizard, if Mira ever has one.
 
 ## Gaits and changes
 

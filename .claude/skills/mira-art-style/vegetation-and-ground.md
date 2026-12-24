@@ -15,13 +15,15 @@ Checked in the code on 24 December 2026, twice, by two readers. It was not check
 
 - **Three plant families glow all over.** The Glacial and Mire shaders start from the same cyan sheen, and the Desert's adds a constant floor of light to every part that carries sap (`biomeFloraMaterial.ts`, line 19).
 
-That is the cause of the complaint about bark, and of the one about glow. The cure is mostly to use what is already there.
+That is the cause of the complaint about bark, and of the one about glow. The cure is mostly to use what is already there, and #1067 is doing it for trunks.
 
 ## The standard
 
 ### N15. Everything rooted uses the one ground blend
 
-**New in this guide, for the owner's approval.** Every plant, trunk, root and rock takes its foot from the terrain under it: colour, roughness and wetness, read at the point where that vertex stands. Extend `vegBlend.ts` and `groundColour` in `src/world/terrain/material.ts`. Do not write a second blend.
+The owner decided the look: bark must match the terrain a tree is planted in. **The method is New in this guide, for the owner's approval.** Every trunk, root flare, large plant base and rock takes its colour and its value (how light or dark it is) from the terrain under it, read at the point where that vertex stands. Roughness and wetness carry across the same way. Bark never emits.
+
+**This is the standard, not yet the game.** Trunks are being built to it in #1067 (`fix/1067-trunk-foot-ground-blend`). Until that lands, do not copy an existing tree's foot and assume it is right. Extend `vegBlend.ts` and `groundColour` in `src/world/terrain/material.ts`. Do not write a second blend.
 
 - The band grows with the plant: a few centimetres on grass, about one trunk width on a tree, up to the widest point on a boulder.
 - The foot follows the ground. Vertices close to it move to the terrain's height, so no edge floats on the downhill side (the "skirt" in Call of Duty).
