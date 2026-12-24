@@ -419,14 +419,16 @@ describe('Portal Gun live physics, cooldown, tileshift, shader, and GearRack (#3
       gun.fixedUpdate(1 / 60)
       expect(transits).toBe(1)
 
-      // Turning the tool on and off again leaves every open pair, this player's own included.
+      // Putting the tool away closes this player's own pair, for the room too, and nobody else's.
       params.set(gatewayGunOffered.def.id, true)
       expect(rack.list()).toContain('portal')
       expect(gun.placeLocalPose(0, { p: [80, 2.6, 0], n: [0, 0, 1], up: [0, 1, 0] })).toBe(true)
       params.set(gatewayGunOffered.def.id, false)
       expect(rack.current).toBe('beam')
-      expect(gun.activeCount).toBe(3)
-      expect(sent).toHaveLength(1)
+      expect(gun.getPair(1)).toEqual({ a: null, b: null })
+      expect(gun.activeCount).toBe(2)
+      expect(sent).toHaveLength(2)
+      expect(sent.at(-1)).toEqual({ slot: 'clear' })
     } finally {
       rack.dispose(); gun.dispose(); world.free(); vi.unstubAllGlobals()
     }
