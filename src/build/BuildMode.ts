@@ -26,7 +26,7 @@ import { params } from '../../shared/params'
 import { ARCH_PALETTES } from '../world/architecture/grammar'
 import type { SpaceBasePlacement } from '../world/architecture/spaceBaseLayout'
 import type { BaseArrivalCue } from '../world/architecture/SpaceBaseSystem'
-import { MAX_BRUSH, MAX_STAMPS, MIN_BRUSH, MIN_POND, SCULPT, sculptKey, type PondRefusal, type SculptKind, type SculptStamp } from '../world/terrain/sculpt'
+import { MAX_BRUSH, MAX_STAMPS, MIN_BRUSH, MIN_POND, POND_NEAR, SCULPT, pondSearch, searchPond, sculptKey, type PondRefusal, type SculptKind, type SculptStamp } from '../world/terrain/sculpt'
 import { landFor, saveLand } from './landStore'
 import { scatterFor, saveScatter } from './scatterStore'
 import { scatterBrushesFor, scatterStamp, strokeSeed, type ScatterBrush } from './scatterBrush'
@@ -161,6 +161,8 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text 
 const icon = (path: string): string =>
   `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${path}"/></svg>`
 
+/** How long each frame may look for ground that will hold a pond, ms. */
+const POND_FRAME_MS = 3
 const POND_REFUSED: Record<PondRefusal, string> = {
   pad: 'This would flood the arrival pad. Pour it a little further off.',
   road: 'This would flood a road. Pour it further off, or narrow the brush.',
@@ -263,7 +265,7 @@ export class BuildMode {
     window.addEventListener('pointerup', e => this.onPointerUp(e), capture)
     window.addEventListener('pointercancel', () => { this.looking = false; this.tap = null; if (this.stroke) this.dropEmptyStep(); this.stroke = null }, capture)
     window.addEventListener('wheel', e => this.onWheel(e), { capture: true, passive: false, signal })
-    const off = host.onWorldRebuilt(() => { this.shownShape = ''; this.loadWorld(true) })
+    const off = host.onWorldRebuilt(() => { this.shownShape = ''; this.pondGround = ''; this.loadWorld(true) })
     signal.addEventListener('abort', off, { once: true })
     // Turning deck fusing on or off rebuilds what stands, so the setting shows at once.
     const offFuse = params.onChange(id => { if (id === buildFuse.def.id) this.apply(false) })
@@ -968,7 +970,8 @@ export class BuildMode {
     if (this.kind.form === 'base') this.seed = (this.seed * 1664525 + 1013904223) >>> 0
   }
 
-  private showBrush(hit: Hit | null): void {
+  private showBrush(cursor: Hit | null): void {
+    const hit = this.pondAim(cursor).at
     if (!hit) {
       if (this.shownShape) { this.host.setPreview(null); this.shownShape = '' }
       return
@@ -994,13 +997,41 @@ export class BuildMode {
     this.host.movePreview(at.x, at.y + 0.6, at.z, 0)
   }
 
-  /** Why the pond in hand cannot be poured at `hit`: said in the dock, and no stamp is kept for it. */
-  private pondRefused(hit: Hit | null): PondRefusal | null {
-    return hit && !this.brush.path && this.sculptKind === SCULPT.pond ? this.host.pondRefusal?.(hit.x, hit.z, this.brushRadius) ?? null : null
+  /**
+   * Where the pond in hand would be poured for a cursor at `hit`: there, or the nearest ground beside
+   * it that holds one. `no` says why nowhere near will do; then no stamp is kept. The search takes a
+   * few milliseconds of each frame, and until it ends the last ground that would do keeps the ring.
+   * `now` finishes it at once, for a press.
+   */
+  private pondAim(hit: Hit | null, now = false): { at: Hit | null; no: PondRefusal | null; moved: boolean } {
+    const refusal = this.host.pondRefusal
+    if (!hit || !refusal || this.brush.path || this.sculptKind !== SCULPT.pond) return { at: hit, no: null, moved: false }
+    const ground = `${this.brushRadius},${this.land.length}`
+    if (now || ground !== this.pondGround) { this.pondGround = ground; this.pondKey = ''; this.pondLast = null }
+    // One search for each two metres of ground the pointer crosses.
+    const key = `${Math.round(hit.x / 2)},${Math.round(hit.z / 2)}`
+    if (key !== this.pondKey) { this.pondKey = key; this.pond = pondSearch(hit.x, hit.z) }
+    const s = this.pond
+    if (!s.done) {
+      const until = performance.now() + POND_FRAME_MS
+      searchPond(s, (x, z) => refusal(x, z, this.brushRadius), () => now || performance.now() < until)
+      if (s.done && !s.no) this.pondLast = { x: s.x, z: s.z }
+    }
+    if (s.done && !s.no && s.x === s.from.x && s.z === s.from.z) return { at: hit, no: null, moved: false }
+    const last = this.pondLast
+    if (!last || s.no === 'full' || Math.hypot(last.x - hit.x, last.z - hit.z) > POND_NEAR + 2) return { at: hit, no: s.no, moved: false }
+    return { at: { ...hit, x: last.x, z: last.z, y: this.host.heightAt(last.x, last.z) }, no: null, moved: true }
   }
+  private pond = pondSearch(0, 0)
+  private pondKey = ''
+  /** The brush and the shaping `pondLast` was found for. */
+  private pondGround = ''
+  private pondLast: { x: number; z: number } | null = null
 
-  private beginStroke(hit: Hit): void {
-    if (this.pondRefused(hit)) { this.renderState(); return }
+  private beginStroke(at: Hit): void {
+    const pond = this.pondAim(at, true)
+    if (pond.no) { this.renderState(); return }
+    const hit = pond.at ?? at
     // A full world takes no stroke, so it leaves no empty step to undo.
     if (!this.brush.path && ('scatter' in this.brush ? this.scatter.length >= MAX_SCATTER : this.land.length >= MAX_STAMPS)) return
     this.remember()
@@ -1338,10 +1369,11 @@ export class BuildMode {
       can = !!hit && hint.can
     } else if (this.tool === 'land') {
       action = 'Shape'
-      const dry = this.pondRefused(hit)
+      const { no: dry, moved } = this.pondAim(hit)
       can = !!hit && this.land.length < MAX_STAMPS && !dry
       text = this.land.length >= MAX_STAMPS ? 'This world has all the shaping it can hold. Undo or clear some.'
         : dry ? POND_REFUSED[dry]
+        : moved ? `No room for a pond right there. The ring marks the nearest ground that will hold one: ${touch ? 'press Shape' : 'click'} to pour it.`
         : this.sculptKind === SCULPT.pond ? `${touch ? 'Tap open ground, then press Shape.' : 'Click open ground.'} The pond digs its own basin.`
         : hit && this.host.groundHeld?.(hit.x, hit.z) ? 'Something stands here, so this ground keeps its shape. Move the brush clear of it.'
         : touch ? 'Tap the ground, then press Shape.' : 'Click or drag on the ground. The wheel changes the brush width.'

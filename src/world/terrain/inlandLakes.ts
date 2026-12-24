@@ -461,7 +461,7 @@ function valleyLake(
  * and its distance from the centre. Ground that `hold` keeps (0 to 1, heldGround.ts) stays up, so the
  * water laps round it.
  */
-export function lakeGround(data: TerrainData, lake: InlandLake, seed: number, visit: (cell: number, height: number, d: number) => void, hold: Float32Array | null = null): void {
+export function lakeGround(data: TerrainData, lake: InlandLake, seed: number, visit: (cell: number, height: number, d: number) => boolean | void, hold: Float32Array | null = null): void {
   const n = data.resolution, cell = data.cell, half = data.size / 2
   const out = lake.bank ? lake.bank.reach : lake.radius
   const ph = phases(lake.x, lake.z, seed)
@@ -478,7 +478,7 @@ export function lakeGround(data: TerrainData, lake: InlandLake, seed: number, vi
       // Past the bowl only ground over the foot of the bank can change: most of a bank's reach is this quick.
       if (d >= lake.radius && data.heights[k] <= lake.surface + BANK_FOOT) continue
       const was = data.heights[k], dug = carvedHeight(lake, d, Math.atan2(dz, dx), ph, was)
-      visit(k, hold ? was + (dug - was) * (1 - hold[k]) : dug, d)
+      if (visit(k, hold ? was + (dug - was) * (1 - hold[k]) : dug, d) === false) return // The caller has its answer.
     }
   }
 }

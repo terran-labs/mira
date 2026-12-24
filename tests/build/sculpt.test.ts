@@ -13,7 +13,7 @@ import { settingsForRecipe } from '../../src/world/planetMap'
 import { wrapCoord } from '../../shared/wrap'
 import { sealSeam } from '../../src/world/terrain/sampler'
 import { defaultTerrainSettings } from '../../src/world/terrain/settings'
-import { SCULPT, applyPonds, applySculpt, parseSculpt, pondRefusal, sculptKey, type SculptStamp } from '../../src/world/terrain/sculpt'
+import { SCULPT, applyPonds, applySculpt, parseSculpt, pondRefusal, pondSearch, searchPond, sculptKey, type SculptStamp } from '../../src/world/terrain/sculpt'
 
 function flat(n = 65, cell = 4): TerrainData {
   return { resolution: n, cell, size: (n - 1) * cell, heights: new Float32Array(n * n).fill(10) } as unknown as TerrainData
@@ -192,6 +192,21 @@ describe('a poured pond', () => {
       d.heights.set(keep)
     }
     expect(poured).toBeGreaterThan(0)
+  })
+
+  it('goes to the nearest ground that takes it, and nowhere when none near does', () => {
+    const wall = (x: number, z: number) => Math.hypot(x, z) < 20 ? 'standing' as const : null
+    const find = (refuses: typeof wall, x: number, z: number) => searchPond(pondSearch(x, z), refuses)
+    const spot = find(wall, 5, 0)
+    expect(spot.no).toBeNull()
+    expect(wall(spot.x, spot.z)).toBeNull()
+    expect(Math.hypot(spot.x - 5, spot.z)).toBeLessThanOrEqual(24)
+    expect(find(wall, 60, 0)).toMatchObject({ x: 60, z: 0, no: null, tried: 1 })
+    expect(find(() => 'steep' as never, 3, 4)).toMatchObject({ x: 3, z: 4, no: 'steep', done: true })
+    // Taken a trial at a time, over many frames, it ends in the same place.
+    const slow = pondSearch(5, 0)
+    for (let frame = 0; frame < 60 && !slow.done; frame++) searchPond(slow, wall, () => false)
+    expect(slow).toEqual(spot)
   })
 
   it('pours nothing on a dry planet or across a road', () => {

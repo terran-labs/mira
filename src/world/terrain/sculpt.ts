@@ -133,13 +133,12 @@ export function pondRefusal(data: TerrainData, x: number, z: number, r: number):
   const river = data.lava.rivers.some(v => !v.player && v.points.some(p => near(p.x, p.z, v.width + 40))) ? riverHold(data) : null
   let no: PondRefusal | null = null, wet = 0
   lakeGround(data, lake, data.seed, (i, height, d) => {
-    if (no) return
     if (d < radius && height < lake.surface - 0.5) wet++
     const dug = data.heights[i] - height, hold = held ? held[i] : 0
-    if (hold > FIRM && d < radius && height < lake.surface + ISLAND_DRY) { no = 'standing'; return }
+    if (hold > FIRM && d < radius && height < lake.surface + ISLAND_DRY) { no = 'standing'; return false }
     // What the hold kept back of the dig: `dug` is only the share the hold let go.
-    if (hold > 0 && hold < 1 && dug * hold / (1 - hold) > ISLAND_DIG) { no = 'standing'; return }
-    if (dug < TOUCHED) return
+    if (hold > 0 && hold < 1 && dug * hold / (1 - hold) > ISLAND_DIG) { no = 'standing'; return false }
+    if (dug < TOUCHED) return true
     if (data.roadDist[i] < POND_ROAD_CLEAR) no = 'road'
     else if (river && river[i] > HELD) no = 'water'
     // A bank still being cut at the end of its reach would stop in a wall.
@@ -148,9 +147,39 @@ export function pondRefusal(data: TerrainData, x: number, z: number, r: number):
       const px = (i % n) * cell - half, pz = Math.floor(i / n) * cell - half
       if (height < w.surface + SHORE_KEEP && Math.hypot(wrapCoord(px - w.x, size), wrapCoord(pz - w.z, size)) < w.radius + SHORE_REACH) { no = 'water'; break }
     }
+    return !no
   }, held)
   return no ?? (kept > 0 && wet < all * POND_WET ? 'standing' : null)
 }
+/** Where the dock looks for ground that will hold a pond: rings about the cursor, m, nearest first. */
+export const POND_NEAR = 46
+const POND_SPOTS = [8, 16, 24, 34, POND_NEAR].flatMap(d => Array.from({ length: 10 }, (_, k) => {
+  const a = (k + d / 16) / 10 * Math.PI * 2
+  return { x: Math.cos(a) * d, z: Math.sin(a) * d }
+}))
+
+/**
+ * A search for where a pond aimed at (x, z) goes: there, or the nearest ground beside it that takes
+ * one, so a press near a ramp or a road still makes a pond. `no` is why the aim itself, and in the end
+ * everywhere near, will not do. One trial costs milliseconds and a search may need 51.
+ */
+export interface PondSearch { readonly from: { x: number; z: number }; x: number; z: number; no: PondRefusal | null; tried: number; done: boolean }
+export const pondSearch = (x: number, z: number): PondSearch => ({ from: { x, z }, x, z, no: null, tried: 0, done: false })
+
+/** Take the search on by one trial, then for as long as `more` allows. */
+export function searchPond(s: PondSearch, refuses: (x: number, z: number) => PondRefusal | null, more: () => boolean = () => true): PondSearch {
+  while (!s.done) {
+    const spot = s.tried ? POND_SPOTS[s.tried - 1] : { x: 0, z: 0 }
+    const x = s.from.x + spot.x, z = s.from.z + spot.z, no = refuses(x, z)
+    if (!s.tried) s.no = no
+    s.tried++
+    if (!no) { s.x = x; s.z = z; s.no = null; s.done = true }
+    else if (s.no === 'full' || s.tried > POND_SPOTS.length) s.done = true
+    if (!more()) break
+  }
+  return s
+}
+
 /** Hand shaping never lifts or digs the ground past this many metres from where the planet put it. */
 const MAX_CHANGE = 220
 
