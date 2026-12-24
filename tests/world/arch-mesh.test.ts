@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { RECIPE_IDS } from '../../shared/recipes'
-import { ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, type ArchLook } from '../../src/world/arch/contract'
+import { ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RING_CENTRE_Y, ARCH_RING_RADIUS, archOpeningOutlineBottom, archRingGap, type ArchLook } from '../../src/world/arch/contract'
 import { archDesignation, glyphStrokes, textStrokes } from '../../src/world/arch/archGlyphs'
 import { type ArchWorld, archOpeningTop, buildArchShape } from '../../src/world/arch/archShapes'
 
@@ -40,6 +40,24 @@ function insideBox(p: readonly [number, number, number], box: { p: readonly numb
   return Math.abs(x) < box.h[0] && Math.abs(y) < box.h[1] && Math.abs(z) < box.h[2]
 }
 
+/** The closest point of every projected edge to the centre of the round window.
+ * A check of just the vertices misses a chord that cuts into the view. */
+function checkClear(position: Float32Array, index: Uint32Array, shiftY = 0): void {
+  const centreY = ARCH_RING_CENTRE_Y
+  for (let i = 0; i < index.length; i++) {
+    const a = index[i] * 3, b = index[i % 3 === 2 ? i - 2 : i + 1] * 3
+    const ax = position[a], ay = position[a + 1] + shiftY - centreY
+    const dx = position[b] - ax, dy = position[b + 1] - position[a + 1]
+    // Skip the paving and floor marks. These lie outside the stone's throat.
+    if (Math.max(ay, ay + dy) + centreY <= -HH + 0.05) continue
+    const lengthSq = dx * dx + dy * dy
+    const t = lengthSq ? Math.min(1, Math.max(0, -(ax * dx + ay * dy) / lengthSq)) : 0
+    if (archRingGap(ax + t * dx, ay + t * dy + centreY) > 1e-4) {
+      throw new Error(`edge clips the destination at ${ax + t * dx}, ${ay + t * dy + centreY}`)
+    }
+  }
+}
+
 describe('world arch monolith', () => {
   for (const look of LOOKS) for (const site of SITES) {
     const shape = buildArchShape(look, site.world)
@@ -62,29 +80,15 @@ describe('world arch monolith', () => {
     })
 
     it(`look ${look} on ${site.name}: nothing drawn stands in the opening`, () => {
-      // A hand's width inside the hole's outline (straight jambs, a half circle over), the whole depth of the stone.
       expect(shape.aperture.depth).toBeGreaterThanOrEqual(3)
-      for (const lod of shape.lods) {
-        for (let i = 0; i < lod.position.length; i += 3) {
-          const x = lod.position[i], y = lod.position[i + 1]
-          if (Math.abs(x) < HW - 0.1 && y > -HH + 0.1 && y < archOpeningTop(x) - 0.1) throw new Error(`vertex in the opening at ${x.toFixed(2)}, ${y.toFixed(2)}, ${lod.position[i + 2].toFixed(2)}`)
-        }
-        // Looking at the vertices alone misses a chord cutting across the far picture.
-        for (let i = 0; i < lod.index.length; i++) {
-          const a = lod.index[i] * 3, b = lod.index[i % 3 === 2 ? i - 2 : i + 1] * 3
-          const x = (lod.position[a] + lod.position[b]) / 2
-          const y = (lod.position[a + 1] + lod.position[b + 1]) / 2
-          const z = (lod.position[a + 2] + lod.position[b + 2]) / 2
-          if (Math.abs(z) > shape.aperture.depth / 2 || y <= -HH + 1e-5 || Math.abs(x) >= HW) continue
-          if (Math.hypot(x, Math.max(0, y - (HH - HW))) < HW - 1e-5) throw new Error(`edge clips view at ${x}, ${y}`)
-        }
-      }
+      for (const lod of shape.lods) checkClear(lod.position, lod.index)
     })
 
     it(`look ${look} on ${site.name}: a jet in its default Zorb clears the throat`, () => {
       const radius = 5.95 // Jet clearance specified in the opening contract.
+      expect(archRingGap(0, radius - HH)).toBeGreaterThanOrEqual(radius)
       for (const box of shape.colliders) {
-        // Closest approach to upright and leaning piers is abreast of their centre.
+        if (box.kind !== 'box') continue
         const z = Math.max(-shape.aperture.depth / 2, Math.min(shape.aperture.depth / 2, box.p[2]))
         if (insideBox([0, radius - HH, z], box, radius)) throw new Error(`Zorb hits box at ${box.p}`)
       }
@@ -92,11 +96,29 @@ describe('world arch monolith', () => {
 
     it(`look ${look} on ${site.name}: no collider stands in the opening or over the forecourt`, () => {
       expect(shape.colliders.length).toBeGreaterThan(0)
-      for (const col of shape.colliders) expect(col.kind).toBe('box')
+      // Each convex segment must lie beyond a tangent to the opening. Checking
+      // the whole hull also proves that the jet's ball cannot snag on an edge.
+      const hulls = shape.colliders.filter(c => c.kind === 'hull')
+      expect(hulls.length).toBeGreaterThan(0)
+      for (const hull of hulls) {
+        const pts = hull.points!
+        const cy = hull.p[1] - ARCH_RING_CENTRE_Y
+        let x = 0, y = 0
+        for (let i = 0; i < pts.length; i += 3) {
+          x += pts[i] + hull.p[0]
+          y += pts[i + 1] + cy
+        }
+        const len = Math.hypot(x, y)
+        for (let i = 0; i < pts.length; i += 3) {
+          const projection = (x * (pts[i] + hull.p[0]) + y * (pts[i + 1] + cy)) / len
+          if (!(projection >= ARCH_RING_RADIUS - 1e-4)) throw new Error(`hull intrudes at radius ${projection}`)
+        }
+      }
+      const boxes = shape.colliders.filter(c => c.kind === 'box')
       for (let x = -HW + 0.2; x <= HW - 0.2; x += 1.1) {
-        for (let y = -HH + 0.2; y <= archOpeningTop(x) - 0.2; y += 0.9) {
+        for (let y = archOpeningOutlineBottom(x) + 0.2; y <= archOpeningTop(x) - 0.2; y += 0.9) {
           for (let z = -6; z <= 14; z += 1) {
-            const hit = shape.colliders.find(col => insideBox([x, y, z], col))
+            const hit = boxes.find(col => insideBox([x, y, z], col))
             if (hit) throw new Error(`collider at ${hit.p.join(', ')} holds ${x.toFixed(1)}, ${y.toFixed(1)}, ${z}`)
           }
         }
@@ -105,7 +127,7 @@ describe('world arch monolith', () => {
 
     it(`look ${look} on ${site.name}: the sill is solid and the plates lie on it`, () => {
       // A wheel on the sill line and on each plate has a collider just under it.
-      const under = (x: number, z: number): boolean => shape.colliders.some(col => insideBox([x, -HH - 0.2, z], col))
+      const under = (x: number, z: number): boolean => shape.colliders.some(col => col.kind === 'box' && insideBox([x, -HH - 0.2, z], col))
       expect(under(0, 0)).toBe(true)
       expect(shape.plates.map(p => p.dir)).toEqual([-1, 1])
       for (const plate of shape.plates) {
