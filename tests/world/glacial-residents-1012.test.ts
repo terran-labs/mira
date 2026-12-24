@@ -5,6 +5,7 @@ import { wrapDelta } from '../../shared/wrap'
 import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
 import { reachable, surveyResidents, type ResidentSurvey } from '../../src/world/creatures/glacialFauna/habitat'
 import { planResidents, Residents, type Resident, type ResidentPlans } from '../../src/world/creatures/glacialFauna/residents'
+import { bodiesOverlap } from '../../src/world/creatures/plan'
 import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
 import type { WorldPerson } from '../../src/world/people'
 import { settingsForRecipe } from '../../src/world/planetMap'
@@ -147,6 +148,28 @@ describe('Glacial residents (#1012)', () => {
     // The charge is close and fast enough to be noticed: somebody standing made room at least once.
     expect(ASIDE_NEAR).toBeGreaterThan(1.5)
     expect(asides, 'a standing animal stepped aside at least once').toBeGreaterThan(0)
+  })
+
+  it('nobody walks through a member of their own family', () => {
+    // Ten in a file found this: followers walked the leader's line through whoever stood on it,
+    // for a second or two at a time, fourteen times in one round. Bodies are the planner's own
+    // boxes (plan.ts, bodiesOverlap), a little inside each animal's clearance.
+    for (const home of [plans.yeti, ...plans.bears]) {
+      if (!home) continue
+      const { group } = home, plan = { groups: [group] }
+      const ground = (x: number, z: number) => Math.max(sampler.heightAt(x, z), 0)
+      const poses = group.members.map(member => newCreaturePose(member.spec.species.legs.length))
+      const reach = group.members.map(member => member.spec.species.radius * member.spec.scale * .85)
+      const through = new Map<string, number>()
+      for (let t = 0; t < group.cycle; t += STEP) {
+        for (let m = 0; m < poses.length; m++) creaturePose(plan, 0, m, BASE + t, ground, poses[m])
+        for (let m = 1; m < poses.length; m++) for (let j = 0; j < m; j++) {
+          const a = poses[m], b = poses[j]
+          if (bodiesOverlap(a.x, a.z, a.hx, a.hz, reach[m], b.x, b.z, b.hx, b.hz, reach[j])) through.set(`${m} through ${j}`, (through.get(`${m} through ${j}`) ?? 0) + STEP)
+        }
+      }
+      expect([...through].map(([pair, seconds]) => `${pair} for ${seconds.toFixed(1)} s`), `${home.kind} family of ${group.members.length}`).toEqual([])
+    }
   })
 
   it('has no gait faster than a walk to flee with', () => {

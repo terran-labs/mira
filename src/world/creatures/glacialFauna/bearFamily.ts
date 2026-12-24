@@ -39,9 +39,12 @@ export function bearGroup(g: number, home: { x: number; z: number }, linger: num
     stops: 4,
     drinks: false,
     linger: [40 * linger, 110 * linger],
-    // Coarse on purpose: the round is planned before the first frame, and most of that time is
-    // sampling this grid. The ground itself changes no faster than this (#1012).
-    cell: 1.2,
+    // No coarser: the planner lets a smoothed path cross a cell's width of blocked ground, and on
+    // a 1.2 m grid that let these animals through anything, each other included (#1012).
+    cell: .75,
+    // A cub walks round its sibling instead of through it, and they stand a little apart to allow it.
+    courteous: true,
+    spread: .6,
     reach: 42,
     maxSlope: BEAR_MAX_SLOPE,
   }

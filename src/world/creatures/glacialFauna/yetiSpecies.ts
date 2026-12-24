@@ -88,9 +88,13 @@ export function yetiGroup(home: { x: number; z: number }, linger: number): Group
     stops: 4,
     drinks: false,
     linger: [45 * linger, 95 * linger],
-    // Coarse on purpose: the round is planned before the first frame, and most of that time is
-    // sampling this grid. The ground itself changes no faster than this (#1012).
-    cell: 1.2,
+    // No coarser: the planner lets a smoothed path cross a cell's width of blocked ground, and on
+    // a 1.2 m grid that let these animals through anything, each other included (#1012).
+    cell: .75,
+    // Ten in a file: each walks round whoever is standing, or they pass through one another.
+    courteous: true,
+    // Room to walk out between two who are standing, and to sit down without sitting on anyone.
+    spread: 1.1,
     reach: 44,
     maxSlope: YETI_MAX_SLOPE,
   }

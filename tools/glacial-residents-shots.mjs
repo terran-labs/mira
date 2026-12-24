@@ -53,6 +53,23 @@ const initHook = () => {
 const install = () => {
   const s = window.mira, game = s.game, V = game.camera.position.constructor
   window.residents = () => s.terrain.fauna?.residents
+  /**
+   * Run the animals' room clock on the page's frame clock, from `ahead` seconds after now. The room
+   * clock is wall time, so on a slow machine everybody would otherwise walk fast between frames.
+   */
+  window.frameClock = async (ahead) => {
+    const day = await import('/src/world/sky/dayCycle.ts')
+    const t0 = day.dayNow() + ahead, f0 = window.__frames
+    day.setDayClock(() => t0 + (window.__frames - f0) / 60)
+    return t0
+  }
+  /** How far the camera moved and turned since the last call: it eases to a pose, and a frame taken on the way is smeared. */
+  let lastEye = null, lastTurn = null
+  window.cameraDrift = () => {
+    const c = game.camera, drift = lastEye ? c.position.distanceTo(lastEye) + c.quaternion.angleTo(lastTurn) : Infinity
+    lastEye = c.position.clone(); lastTurn = c.quaternion.clone()
+    return drift
+  }
   window.hideUi = () => {
     const canvas = game.renderer.domElement
     for (const el of document.body.querySelectorAll('*')) if (!el.contains(canvas) && el !== canvas) el.style.visibility = 'hidden'
@@ -147,6 +164,7 @@ try {
       continue
     }
     await page.evaluate(install)
+    await page.evaluate(ahead => window.frameClock(ahead), take.at ?? 0)
     await page.evaluate(({ level }) => {
       const { game, params } = window.mira
       game.quality.setAuto(false); game.quality.setLevel(level === 0 ? 1 : 0); game.quality.setLevel(level)
@@ -175,6 +193,10 @@ try {
     // Three seconds of the world running with the camera in place, then aim again at where they are now.
     await ticks(page, 180)
     framing = await page.evaluate(([subject, shot]) => window.frameCast(subject, shot), [take.subject, take.shot])
+    // The camera eases to its pose. Wait until it has stopped, or say that it never did.
+    let drift = Infinity
+    for (let i = 0; i < 90 && drift > 1e-4; i++) { await ticks(page, 10); drift = await page.evaluate(() => window.cameraDrift()) }
+    framing.cameraDrift = drift
     await ticks(page, 30)
     await page.evaluate(subject => window.castNow(subject), take.subject)
     const count = take.frames ?? FRAMES, every = take.every ?? EVERY
@@ -191,7 +213,7 @@ try {
       frames.push({ f, cast })
     }
     report.push({ name, take, profile, framing, frames, errors })
-    console.log(JSON.stringify({ name, count: framing.count, dist: +framing.dist.toFixed(1), clear: +framing.clear.toFixed(2), errors: errors.length, firstError: errors[0] }))
+    console.log(JSON.stringify({ name, count: framing.count, drift: framing.cameraDrift, dist: +framing.dist.toFixed(1), clear: +framing.clear.toFixed(2), errors: errors.length, firstError: errors[0] }))
     await writeFile(`${out}/report.json`, JSON.stringify(report, null, 1))
     await page.close()
   }
