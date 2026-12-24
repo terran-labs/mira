@@ -1,5 +1,6 @@
 import type * as THREE from 'three/webgpu'
 import type { Coat } from '../../worldFauna/sculpt'
+import type { Print } from './limb'
 
 /** Everything the flight code sets each frame. All fields are always finite. */
 export interface BirdPose {
@@ -52,6 +53,7 @@ export type BirdBuilder = (ctx: Coat, root: THREE.Group) => BirdModel
 // The flight fields match the SKY contract structurally so this branch can
 // also be built without the flight recipe mounted.
 export interface HeronPose extends BirdPose {
+  prints?: readonly Print[]
   stretch?: number
   step?: number
   restLeg?: number
@@ -63,6 +65,8 @@ export interface HeronModel extends BirdModel {
 }
 
 export interface CapybaraPose {
+  prints?: readonly Print[]
+  passenger?: number
   headYaw: number
   headPitch: number
   blink: number

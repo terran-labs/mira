@@ -12,6 +12,9 @@ import {
   type CapybaraPose, type HeronPose, type TreeFrogPose,
 } from './models'
 import type { Coat, Ground } from '../worldFauna/sculpt'
+import { capyPads } from './models/capybara'
+import { print, step } from './models/limb'
+import { wetCoat } from './skin'
 
 const interest = defineParam({
   id:'fauna.mireAttention', label:'Mire head turn distance (m)', group:'World: Animals',
@@ -60,33 +63,76 @@ function glance(root: Group, frame: Moment, phase: number) {
   return side/Math.max(1,weight) * (.15+.53*bout(mod(frame.now+phase,8),0,5,1.4))
 }
 
+// A route leg is either a walk or a turn. Solve the two prints on the
+// bank, then express each in the moving animal's frame before interpolation.
+type Crossing = [start:number,end:number,du:number,dv:number,turn:number]
+function footing(root: Group, pads: Vector3[], scale: number, length: number) {
+  const prints = pads.map(print)
+  function plant(frame: Moment, angle: number, progress: number, cycles: number,
+    du: number, dv: number, turn: number) {
+    const c = Math.cos(angle), s = Math.sin(angle)
+    const x = (c*du+s*dv)/scale, z = (c*dv-s*du)/scale
+    const cos = Math.cos(root.rotation.y), sin = Math.sin(root.rotation.y)
+    for (let j=0;j<pads.length;j++) {
+      const pad = pads[j]
+      step(progress,cycles,[0,.5,.75,.25][j],prints[j],(u,at)=>{
+        const a = (progress-u)*turn
+        at.x = x*(u-progress) + pad.x*Math.cos(a) + pad.z*Math.sin(a)
+        at.z = z*(u-progress) + pad.z*Math.cos(a) - pad.x*Math.sin(a)
+        const ground = frame.ground(root.position.x+scale*(cos*at.x+sin*at.z),
+          root.position.z+scale*(cos*at.z-sin*at.x))
+        at.y = (ground-root.position.y)/scale
+        return a
+      },length)
+    }
+  }
+  return {prints,plant}
+}
+
 export function capybara(ctx: Coat, plan: MirePlan, i: number) {
   const scale = [1,1.06,.72][i]
   const {root,model} = buildCapybara(ctx,scale)
   const {bank,water} = plan
+  if (!i) wetCoat(ctx,water)
+  const {prints,plant} = footing(root,capyPads,scale,.059)
   const base = Math.atan2(bank.dz,bank.dx)
   const p: CapybaraPose = { stride:0,gait:0,loaf:0,float:0,side:0,blink:0,headYaw:0,headPitch:0 }
+  p.prints = prints
+  const distance = 3.42+(i===0 ? .32 : i===2 ? -.23 : 0)-bank.pools[i]
+  const quarter = tau/4
+  const route: Crossing[] = [
+    [14,31,distance,0,0],[31,36,0,0,quarter],[36,52,0,1.65,0],[52,57,0,0,quarter],
+    [77,81,0,0,quarter],[81,89,0,-1.65,0],[89,93,0,0,-quarter],[93,112,-distance,0,0],[112,119,0,0,-2*quarter],
+  ]
   root.name = ['Capybara', 'Capybara with a passenger', 'Capybara calf'][i]
   function pose(frame: Moment) {
     const t = mod(frame.t-i*.72,ROUND)
-    const out = rise(t,14,32), home = rise(t,93,112)
-    const across = rise(t,36,52)-rise(t,80,89)
-    const stop = 3.42+(i===0 ? .32 : i===2 ? -.23 : 0)
     const graze = bout(t,32,55,3)
-    const u = bank.pools[i]+(stop-bank.pools[i])*(out-home)
-    bankPoint(bank,u,lane(i)+1.65*across,root.position)
+    let u = bank.pools[i], v = lane(i), angle = 0, stride = 0
+    let progress = 0, cycles = 1, du = 0, dv = 0, turn = 0
+    p.gait = 0
+    for (const [start,end,x,z,a] of route) {
+      if (t<start) break
+      const f = rise(t,start,end)
+      const count = Math.ceil(Math.max(.36*Math.abs(a),Math.hypot(x,z)/scale)/.34)
+      u += f*x; v += f*z; angle += f*a; stride += f*count
+      if (t<end) {
+        progress=f; cycles=count; du=x; dv=z; turn=a
+        p.gait = bout(t,start,end,.85)
+      }
+    }
+    bankPoint(bank,u,v,root.position)
     const ground = frame.ground(root.position.x,root.position.z)
     // Turn in place at either end. In the middle all three face the water.
-    const turn = rise(t,31,36)+rise(t,52,57)+rise(t,77,81)-rise(t,88,93)-2*rise(t,112,119)
-    root.rotation.y = -base-turn*tau/4
+    root.rotation.y = -base-angle
     p.loaf = bout(t,56,78,2)
     p.float = rise((water-ground)/scale,.16,.46)
-    const walk = bout(t,14,32,2)+bout(t,36,52,2)+bout(t,80,89,2)+bout(t,93,112,2)
-    p.gait = walk*(1-.62*p.float)
-    p.stride = (out+home)*(stop-bank.pools[i])*8/scale + (rise(t,36,52)+rise(t,80,89))*14 + i
+    p.stride = stride*tau
+    p.passenger = i===1 ? bout(frame.t,63.72,70.28,.34) : 0
     const onFoot = ground + model.stand*scale
     const afloat = Math.max(ground+.26*scale,water-model.waterline*scale)
     root.position.y = onFoot+(afloat-onFoot)*p.float
+    plant(frame,angle,progress,cycles,du,dv,turn)
     p.headPitch = (.27+.105*Math.sin(1.7*t))*graze-.06*p.loaf
     p.headYaw = .11*Math.sin(frame.now*.46+2*i)+.065*graze*Math.sin(t*5)+glance(root,frame,1.7*i)
     p.blink = blink(frame.now+i*2)
