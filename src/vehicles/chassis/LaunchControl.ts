@@ -20,8 +20,11 @@
  * Physics only (AGENTS.md, "nothing but physics moves a player"). This module moves nothing. It
  * hands the truck a few numbers and the truck applies them inside its own wheel loop:
  *   - `holding`: stand on the brakes instead of creeping,
- *   - `drop()`: the squat, which the truck adds to its bump stop height. It is a share of the
- *     truck's own suspension travel, so any stance, ride height or tyre squats in proportion,
+ *   - `drop()` and `launchSqueeze()`: the squat. While armed the springs act as if they were
+ *     that much less compressed, as a lowering suspension does, so the body sinks under its own
+ *     weight into travel it already has. The bump stop does not move, so no tyre rides up into
+ *     an arch, and the drop is a share of the truck's own suspension travel, so any stance, ride
+ *     height or tyre squats in proportion,
  *   - `pedal`: the least forward throttle the surge commands (a tapped throttle still launches),
  *   - `forceScale` and `gripScale`: multipliers on the motor's pull and the tyres' grip. They
  *     act only on a wheel that is on the ground, so a truck in the air gets nothing from them.
@@ -143,6 +146,16 @@ export class LaunchState {
     if (!(finite(launchLampPulse.value) > 0) || prefersReducedMotion()) return true
     return this.lampPhase % 1 < 0.5
   }
+}
+
+/**
+ * The spring's compression as the suspension load sees it during the squat: `drop` less than it
+ * is, fading to the real figure as the wheel nears its bump stop, so the stop itself stays where
+ * it was. Continuous, never negative, and the real squeeze whenever `drop` is 0.
+ */
+export function launchSqueeze(squeeze: number, travel: number, drop: number): number {
+  if (!(drop > 0)) return squeeze
+  return Math.max(0, squeeze - Math.min(drop, Math.max(0, travel - squeeze)))
 }
 
 const finite = (v: number, fallback = 0): number => Number.isFinite(v) ? v : fallback

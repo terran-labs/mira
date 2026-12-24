@@ -19,7 +19,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
 import {
-  launchDoubleTap, launchEnabled, launchSpinTime, launchSquatTime, launchStandstill, launchSurgeTime,
+  launchDoubleTap, launchEnabled, launchSpinTime, launchSquat, launchSquatTime, launchStandstill, launchSurgeTime,
 } from '../../shared/launchParams'
 import { LaunchState, stepLaunch, type LaunchInput } from '../../src/vehicles/chassis/LaunchControl'
 import { Cyber } from '../../src/vehicles/cyber/Cyber'
@@ -202,7 +202,9 @@ describe('launch mode on the trucks', () => {
     expect(t.launch.armed).toBe(true)
     expect(t.creeping).toBe(false)
     expect(heldSpeed).toBeLessThan(still)
-    expect(t.body.translation().y).toBeLessThan(restY - 0.005)
+    // A squat a player can see: a fair part of what the registry asks of this build's own travel.
+    const travel = (t as unknown as { build: { travel: number } }).build.travel
+    expect(restY - t.body.translation().y).toBeGreaterThan(0.3 * launchSquat.value * travel)
     expect(Math.abs(t.body.translation().z - startZ)).toBeLessThan(0.5)
 
     // The brake comes off: it leaves forward (local forward is -Z), faster than standing still.

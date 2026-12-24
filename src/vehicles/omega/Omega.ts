@@ -64,7 +64,7 @@ import { secondsToSubmerge, shouldSealAhead, type SealPath } from './omegaSeal'
 import type { CockpitVolume } from '../../world/water/vehicleCutout'
 import { gripAt } from '../surfaceGrip'
 import { DriftTrialState, driftBuildOf, driftForceProbe } from '../chassis/DriftTrial'
-import { LAUNCH_UPRIGHT, LaunchState, stepLaunch, type LaunchInput } from '../chassis/LaunchControl'
+import { LAUNCH_UPRIGHT, LaunchState, launchSqueeze, stepLaunch, type LaunchInput } from '../chassis/LaunchControl'
 import { Vehicle, type WaterWheel, type WheelEffect, createWaterWheels, createWheelEffects } from '../Vehicle'
 import type { WheelSpec } from '../MiraBuggy'
 // The merged bodies' shared palette shader (sharedPlain.ts), as the jet's and the hover's.
@@ -588,7 +588,7 @@ export class Omega extends Vehicle {
   /** Half the track at the hubs. */
   get hubX(): number { return OMEGA.track + this.build.outset }
   /** Hub height in the body's frame at the bump stop, as the suspension has it. */
-  private get bumpY(): number { return HUB_Y - this.lift + this.build.travel / 2 + this.launch.drop(this.build.travel) }
+  private get bumpY(): number { return HUB_Y - this.lift + this.build.travel / 2 }
   /**
    * A wheel's bump stop in effect: the suspension's, or lower where the arch over it would meet
    * the tyre (chassis effectiveBumpY), so neither the physics nor the drawn wheel ever rides up
@@ -719,7 +719,7 @@ export class Omega extends Vehicle {
     let throttle = Math.abs(this.throttle) > DEADZONE ? this.throttle : 0
     const human = !this.botDriven && !this.object.userData.autopilot
     // Launch mode (#922, chassis/LaunchControl.ts): armed by a double tap and hold of the brake at rest, it holds
-    // the truck instead of creeping, squats it (bumpY) and, on release, scales the motor's pull and the tyres' bite.
+    // the truck instead of creeping, squats it (launchSqueeze) and, on release, scales the motor's pull and the tyres' bite.
     LAUNCH_IN.brakes = brakes; LAUNCH_IN.throttle = rawThrottle; LAUNCH_IN.human = human; LAUNCH_IN.speed = horizSpeed
     LAUNCH_IN.wet = (liqKind === 'water' || liqKind === 'lava') && (this.terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity) > p.y - this.restHeight()
     LAUNCH_IN.ready = this.wheelsGrounded === n && r11 > LAUNCH_UPRIGHT && !LAUNCH_IN.wet
@@ -823,6 +823,8 @@ export class Omega extends Vehicle {
     let appliedDrive = 0
     DOWN.set(-r01, -r11, -r21)
 
+    // The launch squat (#922): the springs sit this much lower in their own travel while armed.
+    const launchDrop = this.launch.drop(travel)
     let grounded = 0, frontGrounded = 0, rearGrounded = 0, fx = 0, fy = 0, fz = 0, tx = 0, ty = 0, tz = 0, pushed = 0, bump = 0
     for (let i = 0; i < n; i++) {
       const wheel = this.wheels[i], eff = this.wheelEffects[i]
@@ -949,7 +951,7 @@ export class Omega extends Vehicle {
       // the damper, and the hard stop that keeps the tyre out of the ground on any landing.
       const squeeze = travel - (dist - radius)
       const support = squeeze >= 0
-        ? suspensionLoad(squeeze, travel, vN, RATES, share, radius, dt, SUSPENSION)
+        ? suspensionLoad(launchSqueeze(squeeze, travel, launchDrop), travel, vN, RATES, share, radius, dt, SUSPENSION)
         : droopLoad(-squeeze, droop, share, G0)
       this.load[i] = support
       if (squeeze > travel) bump = Math.max(bump, Math.min(1, (squeeze - travel) * 6))
