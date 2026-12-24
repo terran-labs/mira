@@ -133,7 +133,9 @@ export function suit(r: ReySkeleton, level: SculptLevel, chest: readonly Section
     for (let j = hole; j >= -hole; j--) socket.push(at(bottom, j))
     if (near) socket.push(at(lower, -hole), at(upper, -hole))
     for (let j = 1 - hole; j < 0; j++) socket.push(at(top, j))
-    const sleeve: Section[] = [[-.558, near ? .042 : .021, .017, -.005], [-.54, .041, .024, -.003],
+    // Retain the reach and curled silhouette of the pads when the digits merge.
+    const palm: Section = near ? [-.558, .042, .017, -.005] : [-.613, .033, .013, -.034]
+    const sleeve: Section[] = [palm, [-.54, .041, .024, -.003],
       [-.52, .044, .026, -.003], [-.496, .033, .027], [-.48, .034, .031], [-.413, .039, .04],
       [-.339, .046, .045, -.004], [-.297, .044, .044], [-.277, .043, .043], [-.26, .042, .043],
       [-.241, .041, .042], [-.22, .041, .042], [-.198, .041, .043, -.004],
@@ -141,7 +143,7 @@ export function suit(r: ReySkeleton, level: SculptLevel, chest: readonly Section
       [.008, .056, .059], [.016, .046, .050]]
     let sleeveLoop: number[] = []
     for (const [i, [y, rx, rz, z = 0]] of sleeve.entries()) {
-      if (!near && !(far ? [0, 3, 5, 9, 14] : [0, 2, 4, 6, 9, 12, 14, 16, 18]).includes(i)) continue
+      if (!near && !(far ? [0, 2, 3, 5, 9, 14] : [0, 1, 2, 4, 6, 9, 12, 14, 16, 18]).includes(i)) continue
       const w: Weights = y < -.41 ? pair(arm.wrist, arm.elbow, smoothstep(y, -.527, -.452))
         : limbWeights(y, arm.elbow, arm.shoulder, arm.clavicle, -.26, .05)
       const next = ring(limb, (c, s) => {

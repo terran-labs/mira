@@ -35,9 +35,10 @@ const skull: readonly Section[] = [
 
 export function pelvisForms(add: AddForm, level: SculptLevel): void {
   if (level !== 0) return
-  add('ceramic', loft([[.014, .169, .114], [.036, .178, .121], [.061, .176, .12],
-    [.078, .161, .108]], 20))
-  add('gold', loft([[.031, .179, .122], [.036, .18, .123], [.041, .179, .122]], 20))
+  // Match the waist's 24 samples and share a rim at the change of finish.
+  const edge = [.030, .190, .128] as const
+  add('gold', loft([[.021, .187, .124], edge], 24))
+  add('ceramic', loft([edge, [.039, .187, .126], [.069, .169, .116], [.078, .160, .110]], 24))
 }
 
 export function torsoForms(add: AddForm, level: SculptLevel): void {
@@ -54,7 +55,7 @@ export function torsoForms(add: AddForm, level: SculptLevel): void {
     [.435, .126, .119, .005], [.451, .12, .114, .005], [.477, .115, .109, .005],
     [.501, .112, .105, .005], [.504, .103, .095, .005],
   ]
-  add('ceramic', loft(collar, start))
+  add('ceramic', loft(level === 0 ? collar : [collar[0], collar[3], collar[4]], start))
   add('cyan', loft([[.497, .112, .105, .005], [.505, .114, .108, .005],
     [.511, .109, .103, .005], [.508, .101, .095, .005]], start))
 
@@ -67,7 +68,7 @@ export function torsoForms(add: AddForm, level: SculptLevel): void {
   add('core', hex([[.039, .039, .012], [0, 0, .012]]))
   const seat = (x: number, y: number) => chestFront(x, y) - .003
   const panel = (points: [number, number][]) => {
-    const face = plate(points, seat, .012, .84, true)
+    const face = plate(points, seat, .012, .84, level === 0 ? 'rolled' : 'simple')
     add('ceramic', face)
     return face
   }
@@ -75,7 +76,7 @@ export function torsoForms(add: AddForm, level: SculptLevel): void {
   panel([[-.086, .427], [0, .429], [.086, .427], [.064, .407], [.036, .390],
     [0, .406], [-.036, .390], [-.064, .407]])
   const collarFront = (x: number, y: number) => frontOf(collar, x, y) - .0025
-  add('gold', inlay([[-.09, .487], [-.055, .484], [-.041, .475], [0, .473],
+  if (level === 0) add('gold', inlay([[-.09, .487], [-.055, .484], [-.041, .475], [0, .473],
     [.041, .475], [.055, .484], [.09, .487]], .0045, collarFront))
   panel([[-.044, .262], [0, .276], [.044, .262], [.071, .221], [.053, .176],
     [0, .147], [-.053, .176], [-.071, .221]])
