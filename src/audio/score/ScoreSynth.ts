@@ -72,19 +72,9 @@ export const SMALL_SPEAKER_BAND = [350, 1400] as const
  * and the full amount turned it into a buzzing brass part, so full is now where 60% was. The
  * kick's two copies are set apart from it: raising the bass never fixes a missing pulse.
  */
-const SMALL_SPEAKER_KICK = 0.5, SMALL_SPEAKER_BASS = 0.36, SMALL_SPEAKER_THUMP = 0.3
+const SMALL_SPEAKER_KICK = 0.5, SMALL_SPEAKER_BASS = 0.36, SMALL_SPEAKER_CONTACT = 1
 /** The bass copy stops lower than the band's top: its upper overtones were the buzz. */
 const SMALL_SPEAKER_BASS_TOP = 1000
-/** The kick's thump on a small speaker sits in this octave (Hz), on the chord's root. */
-const THUMP_OCTAVE = [350, 700] as const
-/** The chord root `hz`, moved by octaves into the thump's octave. */
-export function thumpHz(hz: number): number {
-  if (!(hz > 0) || !Number.isFinite(hz)) return 440
-  let f = hz
-  while (f < THUMP_OCTAVE[0]) f *= 2
-  while (f >= THUMP_OCTAVE[1]) f /= 2
-  return f
-}
 
 const tanhCurve = (() => {
   const curve = new Float32Array(1025)
@@ -235,7 +225,7 @@ export class ScoreSynth {
   private readonly kick: OscillatorNode
   /** Small-speaker harmonics: each shaped copy and where it plugs in, connected only while the amount is above zero. */
   private readonly smallTaps: (readonly [GainNode, AudioNode, number])[] = []
-  private readonly smallThump: OscillatorNode
+  private readonly smallContact: GainNode
   private smallAmount = 0
   private readonly kickVca: GainNode
   private readonly hatVca: GainNode
@@ -472,13 +462,15 @@ export class ScoreSynth {
     overtones(this.kickVca, this.drumBus, 2.2, SMALL_SPEAKER_KICK)
     overtones(this.bassVca, this.bassBus, 3, SMALL_SPEAKER_BASS, SMALL_SPEAKER_BASS_TOP)
     // The kick falls to 38 Hz within a few milliseconds and its overtones fall out of the band
-    // with it (measured: still 17 dB under the mix). So it also gets a thump: the kick's own
-    // signal multiplied onto a tone on the chord's root, a few octaves up. The product sits at
-    // that tone plus and minus the kick's pitch, follows the kick's envelope exactly, and is in key.
-    this.smallThump = osc('sine', 440)
-    const ring = gain(0), thump = gain(0)
-    this.kickVca.connect(ring.gain); this.smallThump.connect(ring).connect(thump)
-    this.smallTaps.push([thump, this.drumBus, SMALL_SPEAKER_THUMP])
+    // with it (measured: still 17 dB under the mix), so each hit also gets a contact: a 30 ms
+    // pad of noise around 415 Hz, like a soft beater, shaped in play(). A first try multiplied
+    // the kick onto a tone on the chord's root; by ear (23 December 2026) that was a pitched
+    // bonk with a tail, where this is a short padded tap.
+    const contactBand = filter('bandpass', 415, 1.48), contactLow = filter('highpass', 195, -3), contactHigh = filter('lowpass', 565, -3)
+    this.smallContact = gain(0)
+    const contact = gain(0)
+    noise.connect(contactBand).connect(contactLow).connect(contactHigh).connect(this.smallContact).connect(contact)
+    this.smallTaps.push([contact, this.drumBus, SMALL_SPEAKER_CONTACT])
 
     // Wind in the void: a band of noise that wanders, almost all of it in the hall.
     this.airBus = gain(0)
@@ -858,7 +850,6 @@ export class ScoreSynth {
       this.voice(ch.pad, t, 0.18)
       const rootHz = this.rootHz = clampAudioHz(this.context, midiHz(ch.root), 1)
       this.drone[0].frequency.setTargetAtTime(rootHz, t, 0.4)
-      if (this.smallAmount > 0) this.smallThump.frequency.setTargetAtTime(thumpHz(rootHz), t, 0.05)
       this.drone[1].frequency.setTargetAtTime(rootHz, t, 0.4)
       this.drone[2].frequency.setTargetAtTime(clampAudioHz(this.context, midiHz(ch.root + 19), 1), t, 0.4)
       this.choirOscs[0].frequency.setTargetAtTime(clampAudioHz(this.context, this.chordHz[2], 1), t, 0.3)
@@ -978,6 +969,10 @@ export class ScoreSynth {
       this.kick.frequency.exponentialRampToValueAtTime(orbit ? 48 : 38, t + 0.14)
       this.kickVca.gain.setTargetAtTime(0.65 * step.kick, t, orbit ? 0.012 : 0.003)
       this.kickVca.gain.setTargetAtTime(0, t + 0.1, orbit ? 0.16 : 0.11)
+      if (this.smallAmount > 0) {
+        const contact = this.smallContact.gain
+        contact.setValueAtTime(0, t); contact.linearRampToValueAtTime(0.82 * step.kick, t + 0.006); contact.setTargetAtTime(0, t + 0.006, 0.022)
+      }
       // Sidechain: pads, drone and bass dip under the kick and swell back.
       this.pump.gain.setTargetAtTime(1 - 0.4 * this.drums * step.kick, t, 0.008); this.pump.gain.setTargetAtTime(1, t + 0.08, duration * 1.2)
     }
@@ -1212,7 +1207,6 @@ export class ScoreSynth {
     const next = Number.isFinite(amount) ? Math.max(0, Math.min(1, amount)) : 0
     if (next === this.smallAmount || this.disposed) return
     const was = this.smallAmount; this.smallAmount = next
-    if (was === 0) this.smallThump.frequency.setTargetAtTime(thumpHz(this.rootHz), now, 0.05)
     for (let i = 0; i < this.smallTaps.length; i++) {
       const [level, to, full] = this.smallTaps[i]
       if (was === 0) level.connect(to)
