@@ -179,6 +179,9 @@ export const VehicleHidden = {
 } as const
 export type VehicleHidden = typeof VehicleHidden[keyof typeof VehicleHidden]
 
+/** A contact point closer than this (m) is touching; further ones are only predicted. */
+const HULL_TOUCH = 0.05
+
 export abstract class Vehicle implements System {
   private readonly surfaceResponse: VehicleSurfaceResponse
   /**
@@ -1154,6 +1157,25 @@ export abstract class Vehicle implements System {
 
   hasSettledSwapPose(position: { x: number; y: number; z: number }, rotation: { x: number; y: number; z: number; w: number }): boolean {
     return this.swapStillSteps >= 8 && this.wheelsGrounded > 0 && this.nearSwapRestPose(position, rotation)
+  }
+
+  /**
+   * Whether any part of it was against something solid in the last physics step: the ground, a wall,
+   * another hull. It walks every contact, so ask when something has happened, not on every step.
+   */
+  touchingSolid(): boolean {
+    const world = this.game.world, body = this.body
+    let touching = false
+    for (let i = 0; i < body.numColliders() && !touching; i++) {
+      const collider = body.collider(i)
+      world.contactPairsWith(collider, other => {
+        if (touching || other.parent()?.handle === body.handle) return
+        world.contactPair(collider, other, manifold => {
+          for (let c = manifold.numContacts() - 1; c >= 0 && !touching; c--) touching = manifold.contactDist(c) < HULL_TOUCH
+        })
+      })
+    }
+    return touching
   }
 
   private readonly zorbVelocity = new THREE.Vector3()

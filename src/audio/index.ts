@@ -1159,6 +1159,7 @@ export class GameAudio implements System {
     const gain = this.contacts.admit(other ?? 'relayed', strength, now)
     if (!gain) return
     this.crashes.suppress()
+    hapticPulse(landingFeel(closing))
     const impactCeiling = this.vehicleImpactCeiling
     const ceilingBus = impactCeiling?.input
     impactCeiling?.retain()
@@ -1783,7 +1784,9 @@ export class GameAudio implements System {
         if (v.landedThisStep) this.crashes.suppress()
         localVel = v.body.linvel()
         const lost = this.crashes.step(v.body.translation(), localVel, dt)
-        if (lost && v.wheelsGrounded > 0) { this.impact(lost, v.object.position, this.groundImpact(v.object.position), v.kind); hapticPulse(landingFeel(lost)) }
+        // Afloat, in the air or on its roof, a sudden change of speed may be a tow or a thruster: it was a
+        // crash if the hull is against something.
+        if (lost && (v.wheelsGrounded > 0 || (this.crashes.slowed && v.touchingSolid()))) { this.impact(lost, v.object.position, this.groundImpact(v.object.position), v.kind); hapticPulse(landingFeel(lost)) }
       } else this.crashes.reset()
       if (localOk) this.vehicleEvents(v, true, now, localVel)
     }
