@@ -999,11 +999,11 @@ export class BuildMode {
   private get size(): number { return this.host.worldSize?.() ?? 0 }
 
   /** What a floor is set down on: as `underneath`, and over water clear of its waves. */
-  private readonly clear = (x: number, z: number, bed?: boolean): number =>
+  private readonly dry = (x: number, z: number, bed?: boolean): number =>
     bed ? this.underneath(x, z, bed) : Math.max(this.surface(x, z), (this.host.liquidCrestAt?.(x, z) ?? -Infinity) + 0.3)
 
   /** Height that seats a footprint on the ground (seating.ts). */
-  private seat(x: number, z: number, radius: number, whole: boolean): number { return seatHeight(x, z, radius, whole, this.clear) }
+  private seat(x: number, z: number, radius: number, whole: boolean): number { return seatHeight(x, z, radius, whole, this.dry) }
 
   /**
    * Where a seabed dome stands at (x, z): on the highest sea floor under its footprint, so no leg
@@ -1370,7 +1370,7 @@ export class BuildMode {
   private placeLinked(hit: Hit | null): void {
     if (!hit) return
     const { x, z } = { x: this.snap(hit.x), z: this.snap(hit.z) }
-    const all = settled(placeBlueprint(this.linked!, { x, y: hit.y, z }, this.yaw, this.nextId), this.linked!.clear, this.clear).map(p => {
+    const all = settled(placeBlueprint(this.linked!, { x, y: hit.y, z }, this.yaw, this.nextId), this.linked!.clear, this.dry).map(p => {
       // Both ends of a ramp go round the world together.
       const dx = wrapCoord(p.x, this.size) - p.x, dz = wrapCoord(p.z, this.size) - p.z
       return { ...p, x: p.x + dx, z: p.z + dz, ...(p.x2 === undefined ? {} : { x2: p.x2 + dx, z2: p.z2! + dz }) }
@@ -1390,7 +1390,7 @@ export class BuildMode {
 
   /** Put a link to everything built here on the clipboard. */
   private async copyLink(): Promise<void> {
-    const link = shareLink({ v: 1, n: 1, pieces: this.now.p }, clearances(this.now.p, this.clear), location.origin, location.pathname)
+    const link = shareLink({ v: 1, n: 1, pieces: this.now.p }, clearances(this.now.p, this.dry), location.origin, location.pathname)
     try {
       await navigator.clipboard.writeText(link)
       this.refuse('Link copied. Whoever opens it finds this base in their Build card, ready to set down.')
