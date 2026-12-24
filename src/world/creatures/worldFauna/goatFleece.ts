@@ -35,12 +35,15 @@ export function comb(ctx: Coat, patch: Patch, length: number, kid = false) {
       const wave = Math.sin(53 * (x - .36 * y) + 31 * Math.abs(z) + 1.9 * curl)
       const tuft = Math.sin(122 * x - 46 * y + 57 * Math.abs(z) + 2.4 * wave)
       const relief = .64 * wave + .36 * tuft
+      const bridge = trunk && !kid ? smooth(x, .604, .715) : 0
       if (trunk) {
         const across = x - y * (.47 - .28 * smooth(x, .3, .56)) + .016 * curl + .004 * tuft
         const along = 1.03 * (-y - .38 * x + Math.abs(z)) - .47 * Math.max(0, y - .52) * smooth(x, .24, .5) + .019 * wave
         const row = 3.21 * across + 1.55 * Math.max(0, x - .245) * smooth(y, .46, .73)
         // Short crimped wool on the kid. Break the long grooves in the undercoat too.
-        uv.set(kid ? 2.1 * along : along, kid ? row + .049 * tuft : row)
+        // Across the bridge the map's rows run down the nose, with fewer
+        // dark roots in the short hair than in the locks around the neck.
+        uv.set(kid ? 2.1 * along : along, kid ? row + .049 * tuft : row + bridge * (1.94 + 3.2 * z - row))
       } else {
         uv.set(uv.x * .4, uv.y + .04 * curl + .013 * tuft)
       }
@@ -48,7 +51,7 @@ export function comb(ctx: Coat, patch: Patch, length: number, kid = false) {
       const crest = trunk ? smooth(y, .89, 1.07) : 0
       const ripple = length * relief * (1 - .76 * crest) * (level === 0 ? .092 : level === 1 ? .052 : 0) * (trunk ? 1 - smooth(x, .49, .6) : 1)
       p.addScaledVector(n, ripple)
-      const tint = 1 + (level === 0 ? .19 : .098) * relief * (kid ? .71 : 1)
+      const tint = 1 + (level === 0 ? .19 : .098) * relief * (kid ? .71 : 1 - .78 * bridge)
       shade.multiplyScalar(tint)
     },
     thick(a, n, level) {
