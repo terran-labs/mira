@@ -62,7 +62,7 @@ export const weatherOrographic = defineParam({
 })
 
 /** The one weather's settings (#954), declared where the room loads them, so that it holds them to their ranges. */
-export { weatherCapCloud, weatherDrying, weatherShared, weatherStormCloud, weatherSystemSpeed, weatherWetting, weatherWindTerrain } from '../../../shared/previewParams'
+export { weatherCapCloud, weatherDrying, weatherPictureCells, weatherShared, weatherStormCloud, weatherSystemSpeed, weatherWetting, weatherWindTerrain } from '../../../shared/previewParams'
 let sharedInPlay = weatherShared.value > 0
 /**
  * weather.shared as the world in play has it. Shaders are built for the one or the other (weatherStateNodes.ts

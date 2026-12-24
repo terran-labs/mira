@@ -25,7 +25,7 @@ import { liftShare, strataFor } from '../../fx/post/cloudLook'
 import type { Terrain } from '../Terrain'
 import { seaLevel } from '../seaLevel'
 import { weatherSynoptic } from '../../../shared/previewParams'
-import { atmosphereValue, sharedWeather, systemSpeed, weatherCapCloud, weatherDrying, weatherOrographic, weatherStormCloud, weatherWetting, weatherWindTerrain } from './params'
+import { atmosphereValue, sharedWeather, systemSpeed, weatherCapCloud, weatherDrying, weatherOrographic, weatherPictureCells, weatherStormCloud, weatherWetting, weatherWindTerrain } from './params'
 import { type SynopticSystems, placeSystems, sampleSystems } from './synoptic'
 import { WIND_PARAM_IDS, prevailingWindBaseHeading, weatherTime } from './wind'
 import { type MovingWeather, SOAK_CELLS, type WeatherTrack, movingSteps } from './movingWeather'
@@ -49,12 +49,23 @@ export const WEATHER_GROUND_CELLS = 64
 export const WEATHER_MIN_RELIEF = 60
 
 /**
- * Target WeatherMap resolution (#151): 128x128 when GPU clouds, cloud shadows, and limb shafts
- * are all off (4x fewer cells across the 7 tileNoise passes + sampleSystems), 256x256 otherwise.
+ * Everything on the GPU that reads the map's picture, by the setting that turns it on. Whoever starts to read
+ * `WeatherMap.texture` adds a line here and nowhere else: the map's size and travelling weather's pass both ask
+ * weatherPictureRead(), and a reader left out of it would be shown a sky from some time ago.
  */
-export function weatherMapTargetCells(clouds: number, cloudShadows: number, limbShafts: number): number {
-  return clouds > 0 || cloudShadows > 0 || limbShafts > 0 ? WEATHER_MAP_CELLS : WEATHER_MAP_COARSE_CELLS
-}
+export const WEATHER_PICTURE_READERS: readonly string[] = [
+  'post.clouds', // the clouds themselves, marched (src/fx/post/cloudStrata.ts)
+  'weather.cloudShadows', // their shade on land and sea (cloudShadow.ts)
+  'sky.limbShafts', // shafts in the planet's air (src/world/sky/atmoNodes.ts)
+]
+/** Whether anything on the GPU reads the map's picture. Mist, falling weather and wet ground do not: they come from the CPU. */
+export const weatherPictureRead = (): boolean => WEATHER_PICTURE_READERS.some(id => Number(params.get(id)?.value ?? 0) > 0)
+
+/**
+ * Target WeatherMap resolution (#151): 128x128 when nothing on the GPU reads the map (4x fewer
+ * cells across the 7 tileNoise passes + sampleSystems), 256x256 otherwise.
+ */
+export const weatherMapTargetCells = (): number => weatherPictureRead() ? WEATHER_MAP_CELLS : WEATHER_MAP_COARSE_CELLS
 
 export interface WeatherGround {
   size: number
@@ -65,7 +76,8 @@ export interface WeatherGround {
 export interface WeatherMap {
   /**
    * The map as shaders read it. Another object when the resolution goes from 128 to 256 (replaced cleanly), and when
-   * systems start or stop travelling: then it is the pass's target, and has no bytes. Read it afresh each frame.
+   * systems start or stop travelling: then it is the pass's target, and has no bytes; and another again when
+   * weather.pictureCells changes. Read it afresh each frame.
    */
   readonly texture: MapTexture
   /** World tile side (m) the texture covers, centred on the origin. */
@@ -106,7 +118,10 @@ export interface WeatherMap {
    * (params.ts systemSpeed). `hold` leaves the mist's next layout alone this frame. Nothing while systems stand still.
    */
   move(now: number, hold?: boolean): void
-  /** Before the world is drawn: draw moving weather where move() carried it. Nothing while systems stand still. */
+  /**
+   * Before the world is drawn: draw moving weather where move() carried it. Nothing while systems stand still, or while
+   * nothing reads the picture (weatherPictureRead). On the frame something starts to, this is where it catches up.
+   */
   draw(renderer: THREE.WebGPURenderer): void
   /** Behind a cover: build the shader draw() needs, if this world's systems travel or are about to. */
   discover(renderer: THREE.WebGPURenderer): void
@@ -592,7 +607,7 @@ export function createWeatherMap(
   let mist: Float32Array | null = null
   let moving: MovingWeather | null = null, clock = weatherTime(), mistRevision = 0, seenSoak = -1
   /** The speed this map was last asked to go at, and the pass, there for as long as that is over 0 and drawing once `moving` is. */
-  let speed = systemSpeed(), pass: WeatherPass | null = speed > 0 ? createWeatherPass(cells) : null
+  let speed = systemSpeed(), pass: WeatherPass | null = speed > 0 ? createWeatherPass(cells, weatherPictureCells.value) : null
   /** This frame did something for moving weather: that is its share, and no build is worked at. */
   let carried = false
   const soakBytes = new Uint8Array(SOAK_CELLS * SOAK_CELLS * 4), soakTexture = mapTexture(soakBytes, SOAK_CELLS, 'Rain the ground remembers')
@@ -648,7 +663,7 @@ export function createWeatherMap(
     built = (next.fresh ?? new Uint8Array(0)) as Uint8Array<ArrayBuffer>
     if (moving) {
       moving.copy(data)
-      pass ??= createWeatherPass(cells)
+      pass ??= createWeatherPass(cells, weatherPictureCells.value)
       pass.load(moving)
     } else if (next.drawn) data.set(next.drawn)
     if (moving || moved) { seenSoak = -1; showSoak(); swapped = true }
@@ -703,7 +718,7 @@ export function createWeatherMap(
     if (systemSpeed() !== speed) {
       speed = systemSpeed()
       // Here before there is weather for it, so that its shader is built while the veil is still up.
-      if (speed > 0) pass ??= createWeatherPass(cells)
+      if (speed > 0) pass ??= createWeatherPass(cells, weatherPictureCells.value)
       change(resolveCells(), false, true)
     }
     if (!moving) return
@@ -732,6 +747,8 @@ export function createWeatherMap(
     else if (id === weatherWetting.def.id || id === weatherDrying.def.id) again()
     else if (id === weatherCapCloud.def.id) again(weatherStormCloud.value > 0)
     else if (id === weatherStormCloud.def.id && weatherCapCloud.value > 0) again(true)
+    // The same weather in another texture: whoever holds the old one is told as with any other (ensureResolution).
+    else if (id === weatherPictureCells.def.id) { if (pass?.resize(weatherPictureCells.value) && moving) swapped = true }
     // The planet's cover and air are only in the ground's memory where its rain answers to the cover over the place.
     else if (weatherCapCloud.value > 0 && (id === 'weather.cloudCoverage' || id === 'world.atmosphere')) again()
   })
@@ -744,8 +761,9 @@ export function createWeatherMap(
     get mistRevision() { return mistRevision },
     soakTexture,
     move,
-    // The settings veil goes by here and not by discover(): while weather is still being laid out, the shader is built.
-    draw(renderer) { if (moving) pass?.draw(renderer); else pass?.discover(renderer) },
+    // The settings veil goes by here and not by discover(): while weather is still being laid out, or has no reader yet,
+    // the shader is built.
+    draw(renderer) { if (moving && weatherPictureRead()) pass?.draw(renderer); else pass?.discover(renderer) },
     discover(renderer) { pass?.discover(renderer) },
     refeed(atOnce) {
       if (!moving || disposed) return
