@@ -693,7 +693,11 @@ export class ProceduralTerrain implements Terrain {
         this.ensureWaterLevelMap()
         this.tropicFlora.rebuild()
       }
-      if (!TERRAIN_PARAM_IDS.has(id)) return
+      // The world arch (#993) reserves ground: trees, rocks and ground cover keep off its plinth and
+      // the corridor through it, and that is decided when the world is planted. So turning it on or
+      // off in a built world rebuilds the world like any other terrain setting; without this the
+      // arch rose with the forest still standing in its doorway (first drives, 24 December 2026).
+      if (!TERRAIN_PARAM_IDS.has(id) && id !== worldArch.def.id) return
       if (id === worldSeed.def.id) this.seed = worldSeed.value
       // A preset or a late-join snapshot sets several values at once: regenerate once.
       if (this.pending) return
