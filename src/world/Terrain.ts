@@ -9,6 +9,7 @@
  */
 import type { SpaceBasePlacement } from './architecture/spaceBaseLayout'
 import type { BaseArrivalCue } from './architecture/SpaceBaseSystem'
+import type { Passage } from '../build/builtPassage'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../core/physics'
@@ -224,6 +225,8 @@ export interface Terrain {
   setPlayerBases?(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue): void
   /** Whether a vehicle with its body centre here, `rest` above its wheels, is in the solid parts of what players built (#542, builtSolid.ts). */
   builtSolidAt?(x: number, y: number, z: number, rest: number): boolean
+  /** Floors and walls of everything built here, for finding a way past it; null where nothing stands. */
+  builtPassage?(): Passage | null
   setBasePreview?(placement: SpaceBasePlacement | null): void
   moveBasePreview?(x: number, y: number, z: number, yaw: number): void
   /** Regenerate the ground in place after the player shaped it by hand (sculpt.ts). */

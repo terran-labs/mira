@@ -37,6 +37,7 @@ import { Monument } from './MonumentSystem'
 import { spaceBaseSolids } from '../architecture/baseFootprint'
 import { SpaceBaseSystem, type BaseArrivalCue } from '../architecture/SpaceBaseSystem'
 import { builtSolidAt } from '../../build/builtSolid'
+import { builtPassage, type Passage } from '../../build/builtPassage'
 import type { SpaceBasePlacement } from '../architecture/spaceBaseLayout'
 import { worldArchitecture } from './architectureLayout'
 import { archDraftIntensityAt, archPierPositions, archSlipstreamForceAt, worldArches } from './archLayout'
@@ -2488,6 +2489,7 @@ export class ProceduralTerrain implements Terrain {
   builtSolidAt(x: number, y: number, z: number, rest: number): boolean {
     return builtSolidAt(this.spaceBases.playerColliders(), x, y, z, rest)
   }
+  builtPassage(): Passage | null { return builtPassage(this.game.world, this.spaceBases.builtColliders()) }
   /** The piece a player is about to place: see SpaceBaseSystem.setPreview. */
   setBasePreview(placement: SpaceBasePlacement | null): void { this.spaceBases.setPreview(placement) }
   moveBasePreview(x: number, y: number, z: number, yaw: number): void { this.spaceBases.movePreview(x, y, z, yaw) }

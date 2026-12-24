@@ -277,6 +277,18 @@ export class BuildMode {
   get isActive(): boolean { return this.active }
   /** The current save, for checks and for sharing later. */
   get pieces(): readonly BuildPiece[] { return this.save.pieces }
+  /** Counts every change to what stands or is shaped here (wayOut.ts). */
+  changes = 0
+  /** Whether anything built or shaped in the world now showing comes within `reach` metres of a point. */
+  touches(x: number, z: number, reach: number): boolean {
+    if (!this.shown) return false
+    const near = (px: number, pz: number, r: number) => Math.hypot(wrapDelta(x, px, this.size), wrapDelta(z, pz, this.size)) < reach + r
+    return this.land.some(s => near(s.x, s.z, s.r)) || this.save.pieces.some(p => { const c = pieceCenter(p); return near(c.x, c.z, pieceRadius(p)) })
+  }
+  /** Whether a player shaped the ground at a point of the world now showing. */
+  shapedAt(x: number, z: number): boolean {
+    return this.shown && this.land.some(s => Math.hypot(wrapDelta(x, s.x, this.size), wrapDelta(z, s.z, this.size)) < s.r)
+  }
 
   dispose(): void {
     this.close()
@@ -426,6 +438,7 @@ export class BuildMode {
   }
 
   private apply(store = true, arrive?: BaseArrivalCue): void {
+    this.changes++
     const standing = this.shownSave()
     this.host.setPlayerBases(this.shown ? this.cache.placements(standing, this.world()) : [], arrive)
     this.gates = this.shown ? gatesOf(standing.pieces) : []

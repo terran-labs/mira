@@ -321,6 +321,13 @@ export class SpaceBaseSystem implements System {
     return out
   }
 
+  /** The colliders of everything built here that a vehicle can touch now: the planet's own bases and the player's. */
+  builtColliders(): RAPIER.Collider[] {
+    const out: RAPIER.Collider[] = []
+    for (const e of this.entries) if (e.collider) out.push(e.collider)
+    return out
+  }
+
   setPlayerBases(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue): void {
     this.playerBases = placements
     const keep = new Set(placements)
