@@ -23,11 +23,14 @@ import type { TerrainData } from '../../terrain/generate'
 import type { HeightSampler } from '../../terrain/sampler'
 import { bearGroup, BEAR_FAMILIES } from './bearFamily'
 import { bearHomes, fishingHole, iceOrLand, surveyResidents, yetiHome, type ResidentHome } from './habitat'
+import { gatheringAt, type YetiGathering } from './yetiLife'
 import { yetiGroup } from './yetiSpecies'
 
 export interface ResidentPlans {
   /** The family's home, and each bear group's, where the ground allowed one. */
   yeti?: ResidentHome
+  /** The camp, chosen once for the whole cast and the family. */
+  gathering?: YetiGathering
   bears: (ResidentHome | undefined)[]
   /** One plan per room record key. A group with no home is present and empty, so indices hold. */
   yetiPlan: CreaturePlan
@@ -40,12 +43,15 @@ const nobody = (spec: GroupSpec): CreatureGroup => ({ id: spec.id, stops: [], me
 
 /** Plan everyone. Pure: the same world and settings give the same residents on every client. */
 export function planResidents(data: TerrainData, sampler: HeightSampler, linger = 1,
-  clear?: (x: number, z: number, radius: number) => boolean): ResidentPlans {
+  clear?: (x: number, z: number, radius: number) => boolean, bare?: typeof clear): ResidentPlans {
   const survey = surveyResidents(data, sampler, clear)
   const yeti = yetiHome(data, sampler, survey, (x, z) => yetiGroup({ x, z }, linger))
   const bears = bearHomes(data, sampler, survey, yeti, BEAR_FAMILIES.map((_, g) => (x: number, z: number) => bearGroup(g, { x, z }, linger)))
+  const world = survey.worldAt(false)
+  if (bare) world.clear = (x, z, r) => survey.free(x, z, r) && bare(x, z, r)
+  const gathering = gatheringAt(data.seed, yeti, world, data)
   return {
-    yeti, bears,
+    yeti, bears, gathering,
     yetiPlan: { groups: [yeti?.group ?? nobody(yetiGroup({ x: 0, z: 0 }, linger))] },
     bearPlan: { groups: bears.map((home, g) => home?.group ?? nobody(bearGroup(g, { x: 0, z: 0 }, linger))) },
     holes: bears.map(home => home && fishingHole(sampler, home.group)),

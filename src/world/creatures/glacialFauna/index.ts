@@ -82,6 +82,10 @@ export interface GlacialResidentsHandle extends WorldFaunaHandle {
   /** The plans and every resident's live pose, for tools, the lab and tests. */
   residents: Residents
   plans: ResidentPlans
+  readonly group: THREE.Group
+  readonly shownSeconds: number
+  /** Write the visible mouth in the same world image as the resident. */
+  mouth(index: number, out: THREE.Vector3): boolean
   /** Triangles in the near, middle and far forms of every resident together. */
   triangles: readonly number[]
 }
@@ -130,7 +134,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   const mobile = resolvedQualityProfile() === 'mobile'
   const seed = worldSeed.value
   const land = (x: number, z: number) => sampler.heightAt(x, z)
-  const plans = planResidents(data, sampler, residentLinger.value, ctx.clear)
+  const plans = planResidents(data, sampler, residentLinger.value, ctx.clear, ctx.bare)
   const residents = new Residents(plans, sampler, wrapSize)
   const group = joint(scene, 'Glacial residents')
   freezeMatrix(group)
@@ -599,7 +603,15 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   if (rider) rider.shield = { offsetX: 0, offsetY: .32, rx: .45, ry: .5, rz: .42, radius: .45 }
   update(0)
   return {
-    update, dispose, residents, plans, triangles: batch.triangles.map((n, level) => n + (carrier?.yeti?.pack?.triangles[level] ?? 0)),
+    update, dispose, residents, plans, group,
+    get shownSeconds() { return shown },
+    mouth(index, out) {
+      const b = bodies[index]
+      if (disposed || !group.visible || !b?.root.visible || !b.yeti || b.one?.index !== index) return false
+      b.yeti.bones.jaw.localToWorld(out.set(.17, -.097, 0))
+      return true
+    },
+    triangles: batch.triangles.map((n, level) => n + (carrier?.yeti?.pack?.triangles[level] ?? 0)),
     creatures: plans.yetiPlan, smallCreatures: plans.bearPlan, goats: () => undefined,
   }
 }
