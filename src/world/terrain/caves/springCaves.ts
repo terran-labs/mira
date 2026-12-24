@@ -79,7 +79,8 @@ function springCavern(head: SpringHead<SpringSite>, cave: SolvedCave): CavernPla
     x: site.x, z: site.z, y: cave.lip, dirX: inX, dirZ: inZ, length, bend: 0,
     tunnelHalf: Math.max(3, Math.min(8, mouth.half)), tunnelHeight: Math.max(4, Math.min(9, mouth.height)),
     chamberLong: Math.max(6, along(cave.feeder.x, cave.feeder.z) - length), chamberWide: 10, chamberHeight: cave.top - cave.lip,
-    portal: Math.max(0, along(mouth.x, mouth.z)), apron: 4,
+    // Never behind its pool: a door that faces sideways has its middle deeper in than the water.
+    portal: Math.max(0, Math.min(along(mouth.x, mouth.z), along(cave.pool.x, cave.pool.z) - 4)), apron: 4,
     centreX, centreZ, clearRadius: Math.sqrt(cave.nx * cave.nx + cave.nz * cave.nz) / 2,
     seed: site.seed, ground: NO_GROUND, kind: 'spring-outlet', solved: cave,
     mouths: [{ x: mouth.x, y: cave.lip, z: mouth.z, outX: -inX, outZ: -inZ, half: mouth.half, height: mouth.height }],

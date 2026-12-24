@@ -78,7 +78,8 @@ export function nearOneCavern(data: TerrainData, c: CavernPlacement, x: number, 
   if (planDistance(c, nearCavernLocal.s, nearCavernLocal.t) >= margin) return false
   // From the entry portal to the exit portal (or chamber back), the hillside roofs the tunnel.
   // A vehicle on top of the mountain is in daylight.
-  const insideSpan = nearCavernLocal.s >= c.portal && (c.exitPortal === undefined || nearCavernLocal.s <= c.exitPortal)
+  // A solved cave's plan is the hollow itself, whichever way its door faces (#819).
+  const insideSpan = c.solved !== undefined || (nearCavernLocal.s >= c.portal && (c.exitPortal === undefined || nearCavernLocal.s <= c.exitPortal))
   return belowRoofAt === undefined || (insideSpan && belowRoofAt < groundBefore(c, data.cell, data.size / 2, cx, cz))
 }
 

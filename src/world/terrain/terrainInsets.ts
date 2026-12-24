@@ -90,7 +90,7 @@ function cavernInset(c: CavernPlacement): TerrainInset {
       if (dx * dx + dz * dz > r * r) return false
       toLocal(c, c.centreX - dx, c.centreZ - dz, roofLocal)
       if (planDistance(c, roofLocal.s, roofLocal.t) >= margin) return false
-      return roofLocal.s >= c.portal && (c.exitPortal === undefined || roofLocal.s <= c.exitPortal)
+      return c.solved !== undefined || (roofLocal.s >= c.portal && (c.exitPortal === undefined || roofLocal.s <= c.exitPortal))
     },
     roofAt(data, x, z) {
       toLocal(c, x, z, roofLocal)
