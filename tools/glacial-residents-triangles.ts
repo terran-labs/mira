@@ -24,7 +24,7 @@ function count(name: string, root: THREE.Object3D) {
     total += g.index.count / 3
     rows.push(`    ${String(g.index.count / 3).padStart(6)}  ${o.name}`)
   })
-  console.log(`${name.padEnd(28)} ${String(total).padStart(6)} triangles, ${parts} parts, of them ${Sculpt.locks * 5} in ${Sculpt.locks} locks of hair`)
+  console.log(`${name.padEnd(28)} ${String(total).padStart(6)} triangles, ${parts} parts, of them ${Sculpt.locks * 3} in ${Sculpt.locks} locks of hair`)
   Sculpt.locks = 0
   if (detail) console.log(rows.join('\n'))
 }
@@ -33,13 +33,13 @@ for (const info of YETI_FAMILY) {
   if (seen.has(info.age)) continue
   seen.add(info.age)
   const root = new THREE.Group(), legs = info.spec.species.legs
-  yeti(coat as never, root, info.age, 0, legs as never, 1.05)
+  yeti({ ...coat, longHair: true } as never, root, info.age, 0, legs as never, 1.05)
   count(`yeti ${info.age}`, root)
 }
 for (const info of BEAR_FAMILIES.flat()) {
   if (seen.has(info.kind)) continue
   seen.add(info.kind)
   const root = new THREE.Group()
-  polarBear(coat as never, root, info.kind, 0, (info.spec.species.legs) as never, .8)
+  polarBear({ ...coat, detail: 0 } as never, root, info.kind, 0, (info.spec.species.legs) as never, .8)
   count(`bear ${info.kind}`, root)
 }

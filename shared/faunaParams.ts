@@ -48,11 +48,11 @@ export const bearLook = defineParam<number>({
   ...W, id: 'fauna.bearLook', label: 'Polar bear look (0 ivory, 1 round, 2 lean)', default: 0, min: 0, max: 2, step: 1, deferred: true,
 })
 /**
- * The triangle budget a Yeti or bear is built at within its full-coat range, until the owner
- * chooses from the comparison (#1012): 0 inside the 12,000 limit, 1 as modelled, 2 the hero ceiling.
+ * The triangle budget a Yeti is built at within its full-coat range, until the owner chooses from
+ * the comparison (#1012): 0 inside the 12,000 limit, 1 a middle build, 2 the hero ceiling of 35,000.
  */
-export const residentDetail = defineParam<number>({
-  ...W, id: 'fauna.residentDetail', label: 'Yeti and bear detail (0 lean, 1 modelled, 2 hero)', default: 0, min: 0, max: 2, step: 1, deferred: true,
+export const yetiDetail = defineParam<number>({
+  ...W, id: 'fauna.yetiDetail', label: 'Yeti detail (0 lean, 1 middle, 2 hero)', default: 0, min: 0, max: 2, step: 1, deferred: true,
 })
 /** Scales how long the family and the bears stay at each place before they walk on. */
 export const residentLinger = defineParam<number>({

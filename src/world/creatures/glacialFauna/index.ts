@@ -19,7 +19,7 @@ import type { Game } from '../../../core/Game'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { params, worldSeed } from '../../../../shared/params'
-import { bearLook, faunaRange, faunaShield, faunaShieldBounce, residentDetail, residentLinger, residentMid, residentNear, residentsOn, yetiLook } from '../../../../shared/faunaParams'
+import { bearLook, faunaRange, faunaShield, faunaShieldBounce, residentLinger, residentMid, residentNear, residentsOn, yetiDetail, yetiLook } from '../../../../shared/faunaParams'
 import { nearestImage } from '../../../../shared/wrap'
 import { markStaticCurveTree } from '../../curve'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
@@ -133,7 +133,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   freezeMatrix(group)
   const palette = materials(mobile)
   const batch = new FaunaBatch()
-  const coat = { mobile, palette, batch, random: randomStream(seed ^ 0x1012a), detail: residentDetail.value }
+  const coat = { mobile, palette, batch, random: randomStream(seed ^ 0x1012a) }
   const poses = randomStream(seed ^ 0x1012b)
   const shade = shadeGeometry()
   const shadeMaterial = scenery(new THREE.MeshBasicNodeMaterial({
@@ -159,10 +159,12 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     return made
   }
   const yetiVariant = yetiLook.value, bearVariant = bearLook.value
+  // The Yeti wears long hair at the budget the setting names. The bears keep their short coat, built lean.
+  const shaggy = { ...coat, detail: yetiDetail.value, longHair: true }
   for (const one of residents.yeti) {
     const info = YETI_FAMILY[one.index], made = body(info.name, one.member, 0, .62, .5)
     made.one = one
-    const built = yeti({ ...coat, random: randomStream(seed ^ info.salt) }, made.root, info.age, yetiVariant, one.member.spec.species.legs, trunkHeight(one.member))
+    const built = yeti({ ...shaggy, random: randomStream(seed ^ info.salt) }, made.root, info.age, yetiVariant, one.member.spec.species.legs, trunkHeight(one.member))
     made.rig = built.rig
     made.yeti = { ...built, look: yetiLookAtRest(), age: info.age, carries: Boolean(info.carries) }
   }
@@ -172,7 +174,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   if (carrier) {
     const member: CreatureMember = { spec: { species: YETI_RIDER.species, scale: YETI_RIDER.scale, lag: 0, side: 0 }, legs: [], x: 0, z: 0, hx: 1, hz: 0, seed: YETI_RIDER.salt }
     rider = body(YETI_RIDER.name, member, 0, .62, .5)
-    const built = yeti({ ...coat, random: randomStream(seed ^ YETI_RIDER.salt) }, rider.root, 'baby', yetiVariant, member.spec.species.legs, trunkHeight(member))
+    const built = yeti({ ...shaggy, random: randomStream(seed ^ YETI_RIDER.salt) }, rider.root, 'baby', yetiVariant, member.spec.species.legs, trunkHeight(member))
     rider.rig = built.rig
     rider.yeti = { ...built, look: yetiLookAtRest(), age: 'baby', carries: false }
   }

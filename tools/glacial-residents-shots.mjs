@@ -132,7 +132,8 @@ const install = () => {
       // Land behind them, not the open sea ice and its sky (the Glacial sky has a known fault there).
       const beyond = h(cx - Math.cos(a) * 70, cz - Math.sin(a) * 70) - h(cx, cz)
       const backdrop = Math.min(1, Math.max(0, beyond / 8))
-      const score = (clear > .3 ? 1 : -4) + Math.min(clear, 1.2) * .4 + (1 - Math.abs(front - .8)) * 1.2 + backdrop * .9
+      // A camera that has to stand on a rise looks down on its subject: prefer level ground.
+      const score = (clear > .3 ? 1 : -4) + Math.min(clear, 1.2) * .4 + (1 - Math.abs(front - .8)) * 1.2 + backdrop * .9 - Math.max(0, ey - (h(cx, cz) + up)) * .8
       if (!best || score > best.score) best = { score, clear, front, eye: [ex, ey, ez], bearing: a }
     }
     const at = [cx, h(cx, cz) + tall * (shot === 'portrait' ? .72 : .55), cz]
