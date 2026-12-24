@@ -251,7 +251,7 @@ if (!flag('--json')) {
   console.log(`\nSeeds: ${seeds.join(', ')}`)
   console.table(table)
   console.table(origins)
-  console.log('The roads pass, mean a world, ms on the clock: searches run by the outer road planner, their time, lattice points settled (thousands), then every stage of the pass in order (trunk roads, the planner from lattice to notes or the classic approaches, hill roads, banks, flatten, turnouts). The stages sum to the pass.')
+  console.log('WARM figures: many worlds in one process, and the first kinds of the run are the least warm. For what a player pays (one world, fresh process) run tools/road-pass-cold.ts. The roads pass, mean a world, ms on the clock: searches run by the outer road planner, their time, lattice points settled (thousands), then every stage of the pass in order (trunk roads, the planner from lattice to notes or the classic approaches, hill roads, banks, flatten, turnouts). The stages sum to the pass.')
   console.table([...timings.values()].map(t => Object.fromEntries(Object.entries(t).filter(([k]) => k !== 'at').map(([k, v]) => [k, typeof v === 'number' && k !== 'worlds' ? +(v / (t.worlds as number)).toFixed(1) : v]))))
   if (arrivals.size) {
     console.log('Outer roads laid. served: directions with a road (a loop serves two). possible: seven a world, less the one the outflow takes. fewest: on the worst world. underFour: worlds with under four served. buildMs: the roads pass, summed over the worlds.')
