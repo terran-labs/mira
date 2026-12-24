@@ -7,7 +7,8 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirS
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { dueFiles, folderFor, heldBecause, holdsSecret, looksSecret, parseStatus, quickList, sortFile } from './local-rescue.mjs'
+import { placesToSkip } from './lib/lost-work.mjs'
+import { dueFiles, folderFor, heldBecause, holdsSecret, looksSecret, parseStatus, quickList, searched, sortFile } from './local-rescue.mjs'
 
 const TOOL = fileURLToPath(new URL('./local-rescue.mjs', import.meta.url))
 const FAKE_TOKEN = 'ghp_' + 'a1'.repeat(18) // put together here, so no scanner takes this file for a leak
@@ -31,20 +32,34 @@ test('a secret is known by its shape or by the name before it, and code that han
 })
 
 // Bug: two days of frames filled the disk on Nexus, or an edit to a tracked picture was left out.
-test('build output and the pictures under .runtime are left out; tracked and ordinary files are kept', () => {
+test('build output is left out; tracked and ordinary files are kept', () => {
   const sort = (path, known = false, size = 10) => sortFile({ path, size, known })
   assert.equal(sort('node_modules/x/index.js'), 'buildOutput')
-  assert.equal(sort('.runtime/1008/frame.png'), 'evidence')
-  assert.equal(sort('.runtime/1008/notes.md'), 'keep')
+  assert.equal(sort('docs/plan.md'), 'keep')
   assert.equal(sort('public/about/one.webp', true), 'keep')
   assert.equal(sort('big.json', false, 51 * 1024 * 1024), 'tooLarge')
   assert.equal(sort('.env.local'), 'secretLike')
+  // Bug: 500 MB of build output under other names went along.
+  for (const path of ['dist-build1/assets/a.js', '.vite-glass-cache/deps/b.js', '.runtime/7/web/index.js.map']) assert.equal(sort(path), 'buildOutput', path)
+  for (const path of ['tests/build/new.test.ts', 'src/cache/tiles.ts', 'src/distant-roof.ts', 'src/world/dist-fade.ts', 'tools/dist-size.mjs', 'src/dist.ts']) assert.equal(sort(path), 'keep', path)
+})
+
+// Bug: a search passes over a binary, so a token in one was saved without a word (the reviewer, 24 December 2026).
+test('a file goes to the private folder only when a search can see what is in it', () => {
+  const utf16 = (text) => `\xff\xfe${[...text].join('\0')}\0`
+  assert.equal(searched('a.txt', 'nothing here'), null)
+  assert.equal(searched('a.txt', utf16('nothing here')), null)
+  assert.equal(searched('a.txt', utf16(`see ${FAKE_TOKEN}`)), 'secret')
+  assert.equal(searched('rock.glb', 'glTF\x02\0\0\0mesh'), null)
+  assert.equal(searched('rock.glb', `glTF\x02\0\0\0${FAKE_TOKEN}`), 'secret')
+  for (const path of ['a.zip', 'saves.sqlite', 'notes.pdf']) assert.equal(searched(path, 'x'), 'sealed', path)
+  assert.equal(searched('shot.png', 'PK\x03\x04\0\0'), 'sealed') // an archive, whatever its name says
 })
 
 // Bug: work went to the public repository that should not have, or a branch was forced over another.
 test('a branch is held for every reason the coordinator named', () => {
   const origin = (tips = {}, deleted = {}) => ({ tips: new Map(Object.entries(tips)), deleted: new Map(Object.entries(deleted)), takenDown: new Map([['c-old', 'fix/7-old']]) })
-  const checked = (more) => ({ checked: { secret: new Set(), text: new Set(['b']), message: false, ...more } })
+  const checked = (more) => ({ checked: { secret: new Set(), sealed: new Set(), text: new Set(['b']), message: false, ...more } })
   const base = { branch: 'fix/1008-new-world', lastCommit: 1000, adds: [{ blob: 'b', path: 'src/a.ts' }], sizes: new Map([['b', 10]]), published: new Set(['tests/cave-secrets.test.ts']), origin: origin({ main: 'm' }), follows: true, unpushed: new Set(['c1']), ...checked() }
   const why = (more, options = {}) => heldBecause({ ...base, ...more }, { now: 1000, all: false, ...options })
   const adds = (path) => ({ adds: [{ blob: 'b', path }] }), there = { origin: origin({ 'fix/1008-new-world': 'abc' }, { 'fix/1008-new-world': '2026-12-20T01:02:03Z' }) }
@@ -55,7 +70,8 @@ test('a branch is held for every reason the coordinator named', () => {
   assert.match(why({ origin: origin({ main: 'm' }, { 'fix/1008-new-world': '2026-12-20T01:02:03Z' }) }), /was deleted on origin on 2026-12-20/)
   assert.match(why({ unpushed: new Set(['c1', 'c-old']), origin: origin({ main: 'm' }, { 'fix/7-old': '2026-12-24T01:02:03Z' }) }), /it holds fix\/7-old, which was deleted on origin on 2026-12-24/)
   assert.match(why({ branch: 'ui/player-panel' }), /git branch -m ui\/player-panel ui\/<issue>-player-panel/)
-  for (const path of ['docs/shot.png', 'a/rock.PLY', 'a/rock.dae', 'a/rock.usda', 'notes.pdf', 'saves.sqlite']) assert.match(why(adds(path)), /media, meshes, data or archives/, path)
+  for (const path of ['docs/shot.png', 'a/rock.PLY', 'a/rock.dae', 'a/rock.usda', 'a.ttf']) assert.match(why(adds(path)), /media, meshes, data or archives/, path)
+  for (const path of ['notes.pdf', 'saves.sqlite', 'a.zip']) assert.match(why(adds(path)), /cannot be searched for secrets/, path)
   assert.match(why(adds('server/api-token.ts')), /looks like a secret/)
   assert.equal(why(adds('tests/cave-secrets.test.ts')), null)
   assert.match(why(checked({ secret: new Set(['b']) })), /add what looks like a secret/)
@@ -81,9 +97,9 @@ test('git status is read whole, with odd names and deletions', () => {
 test('a file is copied again when it changed or when its tar is gone', () => {
   const files = [{ path: 'a', size: 1, mtime: 5 }, { path: 'b', size: 1, mtime: 9 }]
   const index = { a: { size: 1, mtime: 5, in: 'x.tgz' }, b: { size: 1, mtime: 8, in: 'x.tgz' } }
-  assert.deepEqual(dueFiles(files, index, new Set(['x.tgz'])).take.map((f) => f.path), ['b'])
-  assert.deepEqual(dueFiles(files, index, new Set()).take.map((f) => f.path), ['b', 'a'])
-  assert.deepEqual(dueFiles(files, {}, new Set(), 1), { take: [files[1]], left: 1 }) // newest first, the rest next time
+  assert.deepEqual(dueFiles(files, index, new Set(['x.tgz'])).map((f) => f.path), ['b'])
+  assert.deepEqual(dueFiles(files, index, new Set()).map((f) => f.path), ['b', 'a']) // newest first
+  assert.deepEqual(dueFiles(files, { a: { size: 1, mtime: 5, blob: 'gone' } }, new Set(['x.tgz'])).length, 2) // nor when origin lost it
 })
 
 // Bug: a quick run never looked at a worktree again, so an edit there stayed unseen for ever.
@@ -111,7 +127,7 @@ after(() => rmSync(root, { recursive: true, force: true }))
 function setUp(name) {
   const at = join(root, name), repo = join(at, 'repo'), nexus = join(at, 'nexus'), bin = join(at, 'bin')
   for (const d of [repo, nexus, bin]) mkdirSync(d, { recursive: true })
-  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.com', PATH: `${bin}${delimiter}${process.env.PATH}` }
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.com', PATH: `${bin}${delimiter}${process.env.PATH}`, MIRA_HEAVY_ROOT: join(at, 'heavy') }
   writeFileSync(join(bin, 'ssh'), `#!/bin/sh\nwhile [ "$1" = -o ]; do shift 2; done\nshift\ncd "${nexus}" && exec sh -c "$*"\n`)
   chmodSync(join(bin, 'ssh'), 0o755)
   writeFileSync(join(bin, 'gh'), `#!/bin/sh\ncat "${join(at, 'deleted')}" 2>/dev/null || true\n`) // what GitHub says was deleted
@@ -125,8 +141,10 @@ function setUp(name) {
   commit('src/a.ts', 'one\n')
   git('push', '-q', 'origin', 'main')
   const record = join(at, 'record.json')
+  writeFileSync(join(at, 'local-rescue-skip.txt'), '# places that are never opened\n')
   const tool = (...args) => {
-    const r = spawnSync(process.execPath, [TOOL, '--out', record, ...args], { cwd: repo, env, encoding: 'utf8' })
+    const r = spawnSync(process.execPath, [TOOL, '--out', record, ...args, ...(args.includes('--load') ? [] : ['--load', '1000'])], { // however busy the machine is that tests it
+      cwd: repo, env, encoding: 'utf8' })
     assert.ok(existsSync(record), `the tool wrote no record: ${r.stderr}`)
     return { ...r, record: JSON.parse(readFileSync(record, 'utf8')) }
   }
@@ -307,6 +325,7 @@ test('a worktree that cannot be read is named, and the rest of the record is goo
 test('backup copies uncommitted files, leaves secrets unread, and sends only what changed after that', () => {
   const { at, repo, nexus, write, tool, git } = setUp('backup')
   write('src/a.ts', 'edited\n'); write('src/new file.ts', 'new\n'); write('.env', 'K=1\n'); write('note.md', `see ${FAKE_TOKEN}\n`); write('node_modules/x.js', 'x\n')
+  write('copy/a.ts', 'one\n'); write('data.zip', 'PK\n'); write('wide.txt', Buffer.from(`\ufeffsee ${FAKE_TOKEN}`, 'utf16le'))
   appendFileSync(join(repo, '.git/info/exclude'), 'private.txt\n'); write('private.txt', 'x\n')
   chmodSync(join(repo, '.env'), 0o000) // opening it would fail loudly
   assert.ok(!existsSync(join(nexus, 'mira-rescue')))
@@ -316,16 +335,28 @@ test('backup copies uncommitted files, leaves secrets unread, and sends only wha
   const tars = () => (existsSync(join(nexus, 'mira-rescue')) ? readdirSync(join(nexus, 'mira-rescue'), { recursive: true }).filter((f) => f.endsWith('.tgz')).sort() : [])
   const inside = (tar) => execFileSync('tar', ['-tzf', join(nexus, 'mira-rescue', tar)], { encoding: 'utf8' }).trim().split('\n').sort()
   const first = tool('--backup')
-  assert.equal(first.status, 0, first.stderr)
+  // Bug: a file was left out, and the run ended as if everything had been saved.
+  assert.deepEqual([first.status, first.record.ok], [1, true], first.stderr)
+  assert.match(first.stderr, /NOT SAVED {2}3 files in .* that look like secrets: .*\n/)
+  assert.match(first.stderr, /NOT SAVED {2}1 files in .* cannot be searched for secrets: data\.zip/)
   assert.equal(tars().length, 1)
   assert.deepEqual(inside(tars()[0]), ['src/a.ts', 'src/new file.ts'])
   const row = first.record.rows[0]
   assert.ok(row.copiedAt >= row.newestEdit)
-  assert.deepEqual(row.skipped.secretLike.sort(), ['.env', 'note.md'])
+  assert.deepEqual(row.skipped.secretLike.sort(), ['.env', 'note.md', 'wide.txt'])
   assert.deepEqual(row.skipped.ignored, ['private.txt']) // Bug: a file git ignores was neither copied nor named, so nobody knew it had no copy.
   assert.ok(!(first.stdout + first.stderr + JSON.stringify(first.record)).includes(FAKE_TOKEN))
   const manifest = JSON.parse(readFileSync(join(nexus, 'mira-rescue', `${tars()[0]}.json`), 'utf8'))
   assert.equal(manifest.head, git('rev-parse', 'HEAD'))
+  // Bug: 50,000 unchanged copies of the repository's own files were on their way to Nexus.
+  assert.equal(manifest.files['copy/a.ts'].blob, git('rev-parse', 'HEAD:src/a.ts'))
+  // Bug: another user of Nexus could read it.
+  assert.equal(execFileSync('find', [join(nexus, 'mira-rescue'), '(', '-perm', '-040', '-o', '-perm', '-004', '-o', '-perm', '-010', '-o', '-perm', '-001', ')'], { encoding: 'utf8' }), '')
+
+  // Bug: the next list opens no file, so it called the ones held back "not copied yet" and forgot why.
+  const listed = tool().record.rows[0]
+  assert.deepEqual([listed.skipped.secretLike.sort(), listed.skipped.sealed, listed.stillToCopy], [['.env', 'note.md', 'wide.txt'], ['data.zip'], 0])
+  assert.ok(listed.copiedAt)
 
   // Bug: every run copied everything again, until the disk on Nexus was full.
   tool('--backup')
@@ -343,7 +374,273 @@ test('backup copies uncommitted files, leaves secrets unread, and sends only wha
   assert.equal(damaged.record.ok, false)
 
   writeFileSync(join(at, 'bin', 'ssh'), ssh)
-  assert.equal(tool('--backup').status, 0)
+  // Bug: the newest manifest no longer named the tar with a file's last good copy.
+  write('src/new file.ts', `now ${FAKE_TOKEN}\n`)
+  assert.equal(tool('--backup').record.ok, true)
   assert.equal(tars().length, 2)
+  assert.equal(JSON.parse(readFileSync(join(nexus, 'mira-rescue', `${tars()[1]}.json`), 'utf8')).files['src/new file.ts'].in, tars()[0])
   assert.deepEqual(inside(tars()[1]), ['src/a.ts'])
+})
+
+// Bug: --backup copied files only, so a commit that no remote has would have ended with this Mac's disk.
+test('backup saves the commits origin lacks, and a clone of origin gets them back from the bundle alone', () => {
+  const { at, repo, nexus, bin, env, git, write, commit, tool, remote } = setUp('bundle')
+  const main = git('rev-parse', 'main'), branch = (name, path, text = 'x\n', from = main) => { git('checkout', '-q', '-b', name, from); return commit(path, text) }
+  branch('fix/50-two', 'src/b.ts')
+  const two = commit('docs/shot.png', 'a picture may go to the private folder, though never to GitHub\n')
+  const base = branch('feat/51-base', 'src/c.ts')
+  git('push', '-q', 'origin', 'feat/51-base')
+  const onBase = branch('fix/52-on-base', 'src/d.ts', 'x\n', base)
+  git('branch', '-qD', 'feat/51-base')
+  // A bundle carries every file of its commits, so one that was deleted again is still in it, and in what stands on top.
+  const token = branch('fix/53-token', 'src/key.ts', `const k = '${FAKE_TOKEN}'\n`)
+  git('checkout', '-q', '-b', 'fix/54-on-token')
+  git('rm', '-q', 'src/key.ts')
+  const onToken = commit('src/clean.ts', 'x\n')
+  const told = branch('fix/55-told', 'src/e.ts')
+  git('commit', '-q', '--amend', '-m', `use ${FAKE_TOKEN}`)
+  branch('fix/56-wide', 'src/wide.txt', Buffer.from(`\ufeffsee ${FAKE_TOKEN}`, 'utf16le'))
+  branch('fix/57-packed', 'src/data.ts', 'PK\x03\x04\0\0')
+  // Held by a tag, a stash entry and another ref only.
+  branch('gone', 'src/tagged.ts')
+  git('tag', '-a', 'approved', '-m', 'x')
+  git('tag', 'on-origin', branch('gone-too', 'src/tagged2.ts'))
+  git('push', '-q', 'origin', 'on-origin')
+  git('update-ref', 'refs/trial/one', branch('gone-three', 'src/tried.ts'))
+  git('checkout', '-q', 'main')
+  git('branch', '-qD', 'gone', 'gone-too', 'gone-three')
+  for (const text of ['older\n', 'newer\n']) { write('src/a.ts', text); write('src/untracked.ts', text); git('stash', 'push', '-qu') } // this throwaway repository's own stash
+  git('worktree', 'add', '-q', '--detach', join(at, 'loose'), main)
+  const inLoose = (...a) => execFileSync('git', ['-C', join(at, 'loose'), ...a], { env, encoding: 'utf8' }).trim()
+  inLoose('commit', '-q', '--allow-empty', '-m', 'on no branch')
+  const loose = inLoose('rev-parse', 'HEAD')
+  git('checkout', '-q', 'main')
+
+  const refs = git('for-each-ref'), before = remote(), folder = join(nexus, 'mira-rescue')
+  const bundles = () => (existsSync(folder) ? readdirSync(folder, { recursive: true }).filter((f) => f.endsWith('.bundle')).sort() : [])
+  const row = (r, name) => r.record.rows.find((x) => x.branch === name || x.path?.endsWith(`/${name}`) || x.ref === name)
+  const restore = (r, name) => {
+    const clone = join(at, `clone-${name.replace(/\W/g, '-')}-${bundles().length}`), g = (...a) => execFileSync('git', ['-C', clone, ...a], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+    execFileSync('git', ['clone', '-q', '--no-local', join(at, 'origin.git'), clone], { env, stdio: 'ignore' })
+    g('fetch', '-q', join(nexus, row(r, name).bundledTo), 'rescued:refs/heads/back')
+    g('fsck', '--connectivity-only')
+    return g('rev-parse', 'back')
+  }
+  const plain = tool()
+  assert.deepEqual([bundles(), row(plain, 'fix/50-two').bundledAt, row(plain, 'fix/50-two').bundledTo], [[], null, null], 'a plain run saved something')
+
+  const first = tool('--backup')
+  const older = git('rev-parse', 'stash@{1}')
+  for (const [name, head] of [['fix/50-two', two], ['fix/52-on-base', onBase], ['loose', loose], ['refs/tags/approved', git('rev-parse', 'approved^{}')], ['refs/trial/one', git('rev-parse', 'refs/trial/one')], ['stash@{0}', git('rev-parse', 'stash@{0}')], ['stash@{1}', older]]) {
+    assert.ok(row(first, name)?.bundledAt, name)
+    assert.equal(restore(first, name), head, name)
+    const beside = JSON.parse(readFileSync(join(nexus, `${row(first, name).bundledTo}.json`), 'utf8'))
+    assert.deepEqual([beside.head, beside.base], [head, [name === 'fix/52-on-base' ? base : main]], name)
+  }
+  // Bug: a commit with a token in it went to Nexus inside a bundle, or was left out and nobody was told.
+  const count = bundles().length
+  assert.equal(count, 7)
+  assert.equal(row(first, 'refs/tags/on-origin'), undefined)
+  assert.match(row(first, 'stash@{1}').heldBecause, /pushes branches only/)
+  assert.deepEqual([first.status, first.record.ok], [1, true])
+  for (const name of ['fix/53-token', 'fix/54-on-token', 'fix/55-told', 'fix/56-wide', 'fix/57-packed']) {
+    assert.match(row(first, name).bundleHeld, name === 'fix/57-packed' ? /cannot be searched for secrets/ : /looks like a secret/, name)
+    assert.equal(row(first, name).bundledAt, null, name)
+    assert.match(first.stderr, new RegExp(`NOT SAVED  the \\d+ commits of ${name}: `), name)
+  }
+  for (const h of [token, onToken, told]) assert.ok(!bundles().some((f) => f.includes(h.slice(0, 9))))
+  assert.ok(!(first.stdout + first.stderr + JSON.stringify(first.record)).includes(FAKE_TOKEN))
+  // It publishes nothing, leaves no ref behind and does not send the same commits twice.
+  assert.deepEqual([remote(), git('for-each-ref')], [before, refs])
+  tool('--backup')
+  assert.equal(bundles().length, count)
+
+  // Bug: a branch counted as saved after a new commit, or after origin had lost what its bundle stands on.
+  git('checkout', '-q', 'fix/50-two')
+  const three = commit('src/g.ts', 'x\n')
+  execFileSync('git', ['-C', join(at, 'origin.git'), 'update-ref', '-d', 'refs/heads/feat/51-base'], { env })
+  const later = tool()
+  assert.deepEqual([row(later, 'fix/50-two').bundledAt, row(later, 'fix/52-on-base').bundledAt], [null, null])
+
+  // Bug: a backup went on while the owner needed the machine, or stopped and said nothing.
+  const busy = tool('--backup', '--load', '-1')
+  assert.equal(busy.status, 1)
+  assert.match(busy.stderr, /did not start, because the load of this Mac is/)
+  assert.equal(tool('--backup', '--load', 'abc').status, 2) // Bug: no load is above that, so it never stopped
+  assert.equal(bundles().length, count)
+
+  // Bug: a bundle that git could not write was passed over.
+  const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase " $* " in *" bundle create "*) echo "no room" >&2; exit 1 ;; esac\nexec "${real}" "$@"\n`)
+  chmodSync(join(bin, 'git'), 0o755)
+  const failed = tool('--backup')
+  assert.deepEqual([failed.status, failed.record.ok, bundles().length], [1, false, count])
+  assert.match(failed.stderr, /PROBLEM {2}the commits of fix\/52-on-base could not be saved: .*no room/)
+  assert.equal(row(failed, 'fix/50-two').bundledAt, null)
+  // Bug: the search for secrets was stopped, and everything was saved unseen.
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase " $* " in *" grep "*) kill -TERM $$ ;; esac\nexec "${real}" "$@"\n`)
+  assert.match(tool('--backup').stderr, /no commits were saved, because they could not be checked/)
+  // Bug: it bundled against what this Mac remembers of origin.
+  const gh = readFileSync(join(bin, 'gh'), 'utf8')
+  rmSync(join(bin, 'git'))
+  writeFileSync(join(bin, 'gh'), '#!/bin/sh\nexit 1\n')
+  assert.match(tool('--backup').stderr, /no commits were saved, because origin could not be asked/)
+  writeFileSync(join(bin, 'gh'), gh)
+  assert.equal(bundles().length, count)
+  // Bug: it ran on beside a release. This one begins while the first bundle is made.
+  mkdirSync(join(at, 'heavy'), { recursive: true })
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase " $* " in *" bundle create "*) printf '%s\\ngate\\n' ${process.pid} > "${join(at, 'heavy', 'hold')}" ;; esac\nexec "${real}" "$@"\n`)
+  chmodSync(join(bin, 'git'), 0o755)
+  spawnSync('sleep', ['1.1']) // bundles are named by the second
+  const beside = tool('--backup', '--commits')
+  assert.equal(beside.status, 1)
+  assert.match(beside.stderr, /NOT SAVED {2}1 of 2 bundles left to do\. The backup stopped, because a release holds this Mac \(gate/)
+  assert.equal(bundles().length, count + 1)
+  assert.match(tool('--backup').stderr, /did not start, because a release holds this Mac/)
+  rmSync(join(at, 'heavy', 'hold'))
+  rmSync(join(bin, 'git'))
+  assert.ok(!readdirSync(folder, { recursive: true }).some((f) => f.endsWith('.part')))
+  // Bug: a bundle that was damaged on the way, or on the disk there, counted as saved.
+  const ssh = readFileSync(join(bin, 'ssh'), 'utf8')
+  const list = tool(), stopped = ['fix/50-two', 'fix/52-on-base'].find((name) => !row(list, name).bundledAt) // the one the stop left out, and only that one
+  assert.ok(stopped && ['fix/50-two', 'fix/52-on-base'].some((name) => row(list, name).bundledAt))
+  for (const [what, how] of [['on the way', 's/cat >/head -c 20 >/'], ['on the disk', 's/&& (cd/\\&\\& for f in $(find mira-rescue -name "*.bundle" -newer mira-rescue\\/then); do echo x >> $f; done \\&\\& (cd/']]) {
+    writeFileSync(join(folder, 'then'), '')
+    spawnSync('sleep', ['1.1']) // bundles are named by the second
+    writeFileSync(join(bin, 'ssh'), ssh.replace('exec sh -c "$*"', `sh -c "$(printf %s "$*" | sed '${how}')"`))
+    const damaged = tool('--backup')
+    assert.equal(damaged.status, 1, what)
+    assert.match(damaged.stderr, /1 bundles were not saved/, what)
+    assert.equal(row(damaged, stopped).bundledAt, null, what)
+  }
+  writeFileSync(join(bin, 'ssh'), ssh)
+  const damaged = bundles().length
+
+  spawnSync('sleep', ['1.1']) // bundles are named by the second
+  const second = tool('--backup')
+  assert.equal(restore(second, 'fix/50-two'), three)
+  assert.equal(restore(second, 'fix/52-on-base'), onBase) // now with the commit that origin lost
+  assert.equal(bundles().length, damaged + 1)
+})
+
+// Bug: nobody could save the commits first, and look at the result before any file was sent.
+test('a backup of the commits alone sends no file, and leaves the record as it was', () => {
+  const { at, bin, nexus, git, commit, write, tool } = setUp('commits')
+  git('checkout', '-q', '-b', 'fix/60-only')
+  commit('src/b.ts', 'x\n')
+  write('src/c.ts', 'nobody committed this\n')
+  const before = tool().record, sent = () => readdirSync(join(nexus, 'mira-rescue'), { recursive: true })
+  // Bug: a backup ran several git processes at once while the owner was at work on this Mac.
+  const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim(), alone = join(at, 'alone')
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\nmkdir "${alone}" 2>/dev/null || echo "$*" >> "${alone}.no"\n"${real}" "$@"\ncode=$?\nrmdir "${alone}" 2>/dev/null\nexit $code\n`)
+  chmodSync(join(bin, 'git'), 0o755)
+  const commits = tool('--backup', '--commits')
+  assert.deepEqual([commits.status, commits.record], [0, before], commits.stderr)
+  assert.equal(existsSync(`${alone}.no`), false)
+  assert.deepEqual([sent().filter((f) => f.endsWith('.bundle')).length, sent().filter((f) => f.endsWith('.tgz')).length], [1, 0])
+  const after = tool().record.rows[0]
+  assert.ok(after.bundledAt && !after.copiedAt)
+  assert.ok(existsSync(`${alone}.no`)) // a plain list does run several, so the check above can see them
+  rmSync(`${alone}.no`)
+  assert.equal(tool('--backup', '--files').status, 0)
+  assert.equal(existsSync(`${alone}.no`), false)
+  assert.deepEqual([sent().filter((f) => f.endsWith('.bundle')).length, sent().filter((f) => f.endsWith('.tgz')).length], [1, 1])
+  assert.equal(tool('--backup', '--commits', '--files').status, 2) // each leaves the other out, so nothing was saved
+  // Bug: a release began while a backup was still reading 1,700 worktrees, and it read on.
+  git('worktree', 'add', '-q', '--detach', join(at, 'second'))
+  const last = tool().record
+  mkdirSync(join(at, 'heavy'), { recursive: true })
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase " $* " in *" status "*) printf '%s\\ngate\\n' ${process.pid} > "${join(at, 'heavy', 'hold')}" ;; esac\nexec "${real}" "$@"\n`)
+  const stopped = tool('--backup')
+  assert.deepEqual([stopped.status, stopped.record], [1, last])
+  assert.match(stopped.stderr, /everything is left to do\. The backup stopped while it was still looking, because a release holds this Mac/)
+})
+
+// Bug: private notes in the main checkout, and worktrees nobody may look into, were opened to be searched
+// and would have gone to Nexus (the coordinator, 24 December 2026). A file nobody may read shows an attempt.
+test('a place that may not be opened is counted and nothing else', () => {
+  const { at, nexus, git, write, tool } = setUp('closed')
+  const shut = join(at, 'shut'), like = join(at, 'shut-not')
+  for (const w of [shut, like]) git('worktree', 'add', '-q', '--detach', w)
+  write('.runtime/notes/private.md', `see ${FAKE_TOKEN}\n`); write('.runtime/.env', 'K=1\n'); write('src/open.ts', 'x\n')
+  write('new.ts', 'x\n', shut); write('src/a.ts', 'edited\n', shut); write('new.ts', 'x\n', like); write('.runtime/notes.md', 'x\n', like)
+  const closed = [join(at, 'repo', '.runtime/notes/private.md'), join(at, 'repo', '.runtime/.env'), join(shut, 'new.ts'), join(like, '.runtime/notes.md')]
+  for (const f of closed) chmodSync(f, 0o000)
+
+  // Bug: a listed path in the wrong case is there for a disk that ignores case, but it closed nothing. The
+  // same with a worktree that git knows by another case than the disk's.
+  const typed = existsSync(join(at, 'SHUT')) ? join(at, 'SHUT') : shut, empty = join(at, 'empty')
+  mkdirSync(empty)
+  writeFileSync(join(at, 'local-rescue-skip.txt'), `# closed\n${typed}\n${empty}\n`)
+  const known = join(at, 'repo', '.git', 'worktrees', 'shut', 'gitdir')
+  writeFileSync(known, readFileSync(known, 'utf8').replace('/shut/', typed === shut ? '/shut/' : '/Shut/'))
+  const r = tool('--backup', '--files'), row = (path) => r.record.rows.find((x) => x.path?.toLowerCase() === path.toLowerCase())
+  assert.match(r.stdout, /closed {2}.*\/empty {2}no uncommitted files seen in it/)
+  assert.equal(r.status, 1)
+  assert.match(r.stderr, /NOT SAVED {2}2 files, 1 MB, in .*repo\/\.runtime: skipped by rule and never opened/)
+  assert.match(r.stderr, /NOT SAVED {2}1 files, 1 MB, in .*\/shut-not\/\.runtime: skipped by rule and never opened/)
+  assert.match(r.stderr, /NOT SAVED {2}2 files, 1 MB, in .*\/shut: skipped by rule and never opened/)
+  for (const x of r.record.rows) assert.deepEqual([x.skipped.unreadable, x.skipped.secretLike], [[], []], x.path)
+  assert.ok(!(r.stdout + r.stderr + JSON.stringify(r.record)).match(/private\.md|notes\.md/))
+  assert.deepEqual([row(shut).closed, row(shut).copiedAt, row(like).closed], [true, null, false])
+  assert.deepEqual([r.record.closed.places, r.record.closed.commits, r.record.closed.files], [2, 0, 2])
+  // Bug: a worktree with nothing but closed files had no date, so work of today counted as old.
+  const [{ newestEdit, files }] = Object.values(row(shut).skipped.places)
+  assert.ok(files === 2 && Date.now() - Date.parse(newestEdit) < 600_000)
+  assert.ok(row(like).copiedAt && row(join(at, 'repo')).copiedAt)
+  const sent = readdirSync(join(nexus, 'mira-rescue'), { recursive: true }).filter((f) => f.endsWith('.tgz'))
+  assert.deepEqual(sent.flatMap((f) => execFileSync('tar', ['-tzf', join(nexus, 'mira-rescue', f)], { encoding: 'utf8' }).trim().split('\n')).sort(), ['new.ts', 'src/open.ts'])
+  for (const f of closed) chmodSync(f, 0o600)
+})
+
+// Bug: every listing read the commits of a closed worktree, and they went to Nexus with a branch or tag that
+// carries them (24 December 2026). Here one of their files is gone from git, so whatever looks inside fails.
+test('commits of a closed worktree, and all that stands on them, are counted and never read or sent', () => {
+  const { at, repo, env, nexus, git, commit, write, tool, remote } = setUp('shut')
+  const shut = join(at, 'shut'), named = join(at, 'shut-branch'), onTop = join(at, 'on-top'), list = join(at, 'local-rescue-skip.txt')
+  const inShut = (...a) => execFileSync('git', ['-C', shut, ...a], { env, encoding: 'utf8' }).trim()
+  git('worktree', 'add', '-q', '--detach', shut)
+  for (const name of ['one', 'two']) { write(`${name}.ts`, `const ${name} = '${FAKE_TOKEN}'\n`, shut); inShut('add', '-A'); inShut('commit', '-qm', `use ${FAKE_TOKEN}`) }
+  const [second, first] = inShut('rev-list', '-2', 'HEAD').split('\n'), next = (message) => git('commit-tree', `${second}^{tree}`, '-p', second, '-m', message)
+  git('branch', 'fix/70-middle', first); git('branch', 'fix/71-carries', next('more')); git('tag', 'at-second', second); git('tag', 'carries-too', next('other'))
+  git('worktree', 'add', '-q', onTop, 'fix/71-carries'); write('one.ts', 'edited\n', onTop)
+  git('worktree', 'add', '-q', '-b', 'fix/73-theirs', named, first)
+  git('checkout', '-q', '-b', 'fix/72-open'); const open = commit('src/b.ts', 'x\n'); git('checkout', '-q', 'main')
+  const blob = git('rev-parse', `${first}:one.ts`), before = remote(), sent = () => (existsSync(join(nexus, 'mira-rescue')) ? readdirSync(join(nexus, 'mira-rescue'), { recursive: true }).filter((f) => /\.(bundle|tgz)$/.test(f)) : [])
+  rmSync(join(repo, '.git', 'objects', blob.slice(0, 2), blob.slice(2)))
+
+  writeFileSync(list, `${shut}\n${named}\n`)
+  const good = tool(), seen = ({ record }) => record.rows.map((r) => [r.path && dirname(r.path) === at ? r.path.slice(at.length + 1) : null, r.branch ?? r.ref, r.closed, r.unpushed, r.push]).sort()
+  assert.deepEqual([good.status, good.record.ok, good.stderr], [0, true, ''])
+  assert.deepEqual(seen(good), [[null, 'refs/tags/carries-too', true, 3, 'held'], [null, 'fix/70-middle', true, 1, 'held'], [null, 'fix/72-open', false, 1, 'ready'], ['on-top', 'fix/71-carries', true, 3, 'held'], ['shut', null, true, 2, 'held'], ['shut-branch', null, true, 1, 'held']].sort())
+  assert.deepEqual(good.record.closed, { places: 2, worktrees: 2, commits: 4, files: 1, bytes: 7 })
+  for (const r of good.record.rows.filter((r) => r.closed)) assert.deepEqual([r.pushCommand, r.lastCommitAt, r.heldBecause], [null, null, [shut, named].includes(r.path) ? null : 'it stands on commits of a closed place, so its own are only counted too'])
+
+  // Without a good list nobody knows what is closed, so nothing is read or sent and the last good list stays.
+  for (const text of ['\n', `${shut}-typo\n`, 'shut\n']) { writeFileSync(list, text); assert.throws(() => placesToSkip(list), /nothing was read or sent/, text) }
+  rmSync(list)
+  for (const args of [[], ['--backup', '--commits'], ['--push', '--all']]) {
+    const refused = tool(...args)
+    assert.deepEqual([refused.status, refused.stdout, refused.record.ok, refused.record.goodAt, refused.record.rows], [1, '', false, good.record.goodAt, good.record.rows], String(args))
+    assert.match(refused.stderr, /^PROBLEM {2}nothing was read or sent, because the list of closed places could not be used/)
+  }
+  assert.deepEqual([sent(), remote()], [[], before])
+
+  writeFileSync(list, `${shut}\n${named}\n`)
+  const saved = tool('--backup')
+  assert.equal(saved.status, 1)
+  assert.doesNotMatch(saved.stderr, /PROBLEM/)
+  for (const line of [/the 2 commits of .*\/shut: a closed place/, /the 3 commits of .*\/on-top: it stands on commits of a closed place/, /the 1 commits of fix\/70-middle: it stands/, /the 3 commits of refs\/tags\/carries-too: it stands/, /1 files, 1 MB, in .*\/on-top: skipped by rule/]) assert.match(saved.stderr, line)
+  assert.deepEqual(sent().map((f) => f.slice(-16)), [`${open.slice(0, 9)}.bundle`])
+  tool('--push', '--all', '--only', 'fix/71-carries')
+  assert.deepEqual(remote(), before)
+  tool('--push', '--all')
+  assert.deepEqual(remote(), { ...before, 'fix/72-open': open })
+  assert.ok(![good, saved].some((r) => (r.stdout + r.stderr + JSON.stringify(r.record)).match(new RegExp(`one\\.ts|two\\.ts|73-theirs|${FAKE_TOKEN}`))))
+
+  // Bug: a closed worktree that lost its .git was no worktree any more, and its commits were open.
+  rmSync(join(shut, '.git'))
+  writeFileSync(list, `${shut}\n`)
+  const lost = tool()
+  assert.deepEqual([lost.status, lost.record.notWorktrees, lost.record.closed.commits], [0, [shut], 4])
 })
