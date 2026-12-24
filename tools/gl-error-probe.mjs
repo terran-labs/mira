@@ -10,6 +10,11 @@
 // MIRA_PROBE_GFX=5 names the graphics level, MIRA_PROBE_BACKENDS=webgpu the backends, and
 // MIRA_PROBE_DROP=1 also drops the post effects and brings them back, as automatic quality does on
 // a slow machine: a quiet one never would, and that is when Ultra rebuilt the scenery (#882, #915).
+//
+// MIRA_PROBE_AUTO=1 runs the Auto pass alone instead: a phone enters at Cinematic with Auto on, and
+// each step automatic quality can take is forced once, over one level edge and back, then two heat
+// steps (#961). It prints what each step built in view, and only reports. Every other pass names a
+// level, which stops Auto, so none could see the grass and mist rebuild at a level change (#943).
 import { chromium } from 'playwright-core'
 import { serveStable } from './serve-stable.mjs'
 const dir = process.argv[2] ?? '.'
@@ -25,7 +30,8 @@ const planets = (process.env.MIRA_PROBE_PLANET || 'alpine').split(',').map((s) =
 let failed = false
 const app = await serveStable({ dir, port: 0 })
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
-for (const planet of planets) {
+if (process.env.MIRA_PROBE_AUTO) await autoPass()
+else for (const planet of planets) {
 for (const backend of backends) {
 const label = planets.length > 1 ? `${planet}/${backend}` : backend
 const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 }, deviceScaleFactor: phone ? 2 : 1 })
@@ -179,5 +185,68 @@ await page.close()
 }
 await browser.close()
 await app.close?.()
+if (process.env.MIRA_PROBE_AUTO) { console.log('AUTO PASS: finished'); process.exit(0) }
 console.log(failed ? 'GL ERROR PROBE: FAILED' : 'GL ERROR PROBE: clean')
 process.exit(failed ? 1 : 0)
+
+/** Every step Auto can take in play from Cinematic on a phone, each forced once (#961). Prints one line of JSON. */
+async function autoPass() {
+  const page = await browser.newPage({
+    viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true,
+    userAgent: 'Mozilla/5.0 (Linux; Android 16; Pixel 11 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36',
+  })
+  // Saved settings, not ?gfx=: a level in the address is pinned, and Auto then never crosses a level.
+  await page.addInitScript(() => {
+    localStorage.setItem('mira.quality.v2', JSON.stringify({ level: 4, auto: true, pinned: false, overrides: {} }))
+    window.__gap = 0
+    let last = performance.now()
+    const tick = () => { const now = performance.now(); window.__gap = Math.max(window.__gap, Math.round(now - last)); last = now; requestAnimationFrame(tick) }
+    requestAnimationFrame(tick)
+  })
+  await page.goto(`http://${host}:${app.server.address().port}/?planet=archipelago&seed=4&autoplay=1&vehicle=buggy&daydream=0&room=auto-${Date.now().toString(36)}`)
+  await page.waitForFunction(() => window.mira?.shell?.playing && !window.mira.shell.transitioning && window.mira.game.renderer.backend, null, { timeout: 90000 })
+  await page.evaluate(() => {
+    const { game } = window.mira, b = game.renderer.backend, builder = b.createNodeBuilder, veil = () => !!document.querySelector('.quality-change-veil')
+    window.__step = { built: [], cover: false }
+    b.createNodeBuilder = function (...args) {
+      const node = builder.apply(this, args), build = node.build
+      node.build = function (...a) { if (!veil()) window.__step.built.push(this.object?.name || this.material?.name || this.object?.type); return build.apply(this, a) }
+      return node
+    }
+    setInterval(() => { if (veil()) window.__step.cover = true }, 16)
+    // Its own judgement is held still, so a busy machine cannot add steps between these.
+    game.quality.governor.sample = () => null
+  })
+  await page.waitForTimeout(3000)
+  const start = await page.evaluate(() => { const g = window.mira.game.quality.governor; return { level: g.level, auto: g.auto, pinned: g.levelPinned, webgpu: !!window.mira.game.renderer.backend.device } })
+  const steps = []
+  const step = async (act, settleMs) => {
+    const took = await page.evaluate(async (act) => {
+      const q = window.mira.game.quality, g = q.governor, from = g.level
+      window.__step = { built: [], cover: false }; window.__gap = 0
+      if (act === 'hot' || act === 'very hot') window.dispatchEvent(new CustomEvent('mira:thermal', { detail: { status: act === 'hot' ? 3 : 4 } }))
+      else {
+        const up = act === 'up' ? g.climbTarget() : null
+        // Auto climbs a level in play only when that level is prepared; it is not asked to here either.
+        if (act === 'up' && (!up || (up.level !== from && !(g.canClimbVisible?.(up.level) ?? true)))) return null
+        if (act === 'down' && from === 0 && !g.nextShedStep()) return null
+        const change = act === 'down' ? g.shed() : g.climb()
+        if (!change) return null
+        q.lastReason = change.reason; q.apply('governor')
+      }
+      return { from, kind: act.includes('hot') ? act : g.settings.kind }
+    }, act)
+    if (!took) return false
+    await page.waitForTimeout(settleMs)
+    const saw = await page.evaluate(() => ({ to: window.mira.game.quality.governor.level, built: [...new Set(window.__step.built)], cover: window.__step.cover, gapMs: window.__gap }))
+    steps.push({ act, ...took, ...saw })
+    return true
+  }
+  for (let i = 0; i < 20 && steps.every((s) => s.to === start.level); i++) if (!await step('down', 1100)) break
+  for (let i = 0; i < 2; i++) await step('down', 1100)
+  for (let i = 0; i < 20; i++) if (!await step('up', 1100)) break
+  await step('hot', 2000)
+  await step('very hot', 2000)
+  console.log(`auto steps ${JSON.stringify({ start, steps })}`)
+  await page.close()
+}

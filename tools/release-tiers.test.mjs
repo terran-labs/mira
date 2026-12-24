@@ -12,6 +12,7 @@ import {
   failureExcerpt,
   formatSummary,
   parseBrowserChecks,
+  describeAutoProbe,
   describeUltraProbe,
   parseGlErrorProbe,
   parseNetSmoke,
@@ -150,6 +151,25 @@ test('describeUltraProbe names what Ultra built, and never reads an unfinished r
   assert.match(describeUltraProbe('webgpu: 26 s dwell, 0 native builds []', 1), /did not finish \(exit 1\)/)
   assert.match(describeUltraProbe(run('0 {}'), 1), /LOOK AT THIS: 0 built in play, but the probe failed/)
   assert.match(describeUltraProbe(`webgpu: effects dropped did not happen (post effects are full, expected base)\n${run('0 {}')}`, 1), /LOOK AT THIS: effects dropped did not happen/)
+})
+
+test('describeAutoProbe names what each Auto step built, and never reads a run where Auto stood still as clean', () => {
+  const start = { level: 4, auto: true, pinned: false, webgpu: true }
+  const quiet = { act: 'down', kind: 'resolution', from: 4, to: 4, built: [], cover: false, gapMs: 24 }
+  const edge = { act: 'down', kind: 'resolution', from: 4, to: 3, built: ['groundcover-merged', 'waterfall-mist'], cover: false, gapMs: 323 }
+  const heat = { act: 'hot', kind: 'hot', from: 3, to: 2, built: [], cover: true, gapMs: 62 }
+  const run = (steps, s = start) => `auto steps ${JSON.stringify({ start: s, steps })}\nAUTO PASS: finished`
+  assert.equal(describeAutoProbe(run([quiet, edge, heat]), 0), [
+    'Auto in play on a phone, report only: LOOK AT THIS: 2 of 3 steps built a shader in view or raised a cover',
+    '  Cinematic to High | built groundcover-merged, waterfall-mist | cover no',
+    '  hot: High to Medium | built nothing | cover yes',
+    '  1 other step | built nothing | cover no',
+    '  Longest frame gaps, which depend on machine load: Cinematic to High 323 ms, hot: High to Medium 62 ms, resolution down inside Cinematic 24 ms',
+  ].join('\n'))
+  assert.match(describeAutoProbe(run([quiet, { ...edge, built: [] }]), 0), /^Auto in play on a phone, report only: 2 steps, nothing built in view, no cover\n {2}Longest/)
+  assert.match(describeAutoProbe(run([quiet]), 0), /LOOK AT THIS: Auto never changed the level/)
+  assert.match(describeAutoProbe(run([edge], { ...start, pinned: true }), 0), /Auto never changed the level/)
+  assert.match(describeAutoProbe('GL ERROR PROBE: clean', 1), /did not finish \(exit 1\)/)
 })
 
 test('parseQualityFrameCost requires 6 WebGPU + 6 WebGL 2 rows with finite metrics and rejects partial tables', () => {

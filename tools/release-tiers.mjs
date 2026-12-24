@@ -224,6 +224,33 @@ export function describeUltraProbe(output, exitCode) {
   return `Ultra, report only: ${notes.length ? `LOOK AT THIS: ${notes.join('; ')}` : '0 built in play'}`
 }
 
+const LEVEL_NAMES = ['Minimal', 'Low', 'Medium', 'High', 'Cinematic', 'Ultra']
+
+/**
+ * The Auto pass of the same probe as a block the release notes can quote (#961): each step that built
+ * a shader in view or raised a cover, and how many did neither. The frame gaps stand apart, because
+ * they move with the machine's load. A report beside the check: it never fails a release.
+ */
+export function describeAutoProbe(output, exitCode) {
+  const clean = stripAnsi(output), found = /^auto steps (\{.*\})\s*$/m.exec(clean)
+  if (!found || !/^AUTO PASS: finished$/m.test(clean)) return `Auto in play on a phone, report only: did not finish (exit ${exitCode})`
+  const { start, steps } = JSON.parse(found[1])
+  const crossed = steps.some((s) => s.to !== s.from)
+  if (!start.auto || start.pinned || !start.webgpu || !crossed) return 'Auto in play on a phone, report only: LOOK AT THIS: Auto never changed the level, so this proves nothing'
+  const name = (s) => {
+    const heat = s.act.includes('hot') ? `${s.act}: ` : ''
+    return heat + (s.from === s.to ? `${s.kind} ${s.act} inside ${LEVEL_NAMES[s.to]}` : `${LEVEL_NAMES[s.from]} to ${LEVEL_NAMES[s.to]}`)
+  }
+  const seen = steps.filter((s) => s.built.length || s.cover), quiet = steps.length - seen.length
+  const gaps = [...steps].sort((a, b) => b.gapMs - a.gapMs).slice(0, 3)
+  return [
+    `Auto in play on a phone, report only: ${seen.length ? `LOOK AT THIS: ${seen.length} of ${steps.length} steps built a shader in view or raised a cover` : `${steps.length} steps, nothing built in view, no cover`}`,
+    ...seen.map((s) => `  ${name(s)} | built ${s.built.join(', ') || 'nothing'} | cover ${s.cover ? 'yes' : 'no'}`),
+    ...(seen.length && quiet ? [`  ${quiet} other ${quiet === 1 ? 'step' : 'steps'} | built nothing | cover no`] : []),
+    `  Longest frame gaps, which depend on machine load: ${gaps.map((s) => `${name(s)} ${s.gapMs} ms`).join(', ')}`,
+  ].join('\n')
+}
+
 /**
  * Parse `tools/quality-frame-cost.mjs`: must emit all expected WebGPU + WebGL 2 rows with finite metrics.
  */
@@ -753,9 +780,12 @@ async function runProductionTier(opts) {
         const ultra = await runCommand(process.execPath, ['tools/gl-error-probe.mjs', frozenDir], {
           env: { MIRA_PROBE_GFX: '5', MIRA_PROBE_BACKENDS: 'webgpu', MIRA_PROBE_DROP: '1' },
         })
+        const auto = await runCommand(process.execPath, ['tools/gl-error-probe.mjs', frozenDir], { env: { MIRA_PROBE_AUTO: '1' } })
         const report = `${describeUltraProbe(ultra.output, ultra.exitCode)} (${ultra.durationS.toFixed(1)} s)`
-        checks[checks.length - 1].report = report
-        console.log(`   ${report}`)
+          + `\n${describeAutoProbe(auto.output, auto.exitCode)}\n  Took ${auto.durationS.toFixed(1)} s`
+        const indented = report.replaceAll('\n', '\n        ')
+        checks[checks.length - 1].report = indented
+        console.log(`        ${indented}`)
       } else if (name === 'quality-frame-cost') {
         const res = await runCommand(process.execPath, ['tools/quality-frame-cost.mjs', frozenDir])
         const parsed = parseQualityFrameCost(res.stdout, res.exitCode)
