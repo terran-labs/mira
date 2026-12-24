@@ -92,12 +92,14 @@ it.each([false, true])('binds all eight arms and changes only octopus colour (mo
   const names = ['head','mantle']
   for (let k = 0; k < 8; k++) {
     const a = 'arm' + k
-    names.push(a+'a', a+'b', a+'c')
+    const chain = ['a','b','c','d','e'].map(link => a+link)
+    names.push(...chain)
     const parts: Parts = joints
-    expect(parts[a+'b'].parent).toBe(parts[a+'a'])
-    expect(parts[a+'c'].parent).toBe(parts[a+'b'])
-    const reach = parts[a+'c'].localToWorld(new THREE.Vector3(.25,0,0))
-    expect(Math.hypot(reach.x, reach.z)).toBeCloseTo(.8, 5)
+    for (const [i,id] of chain.entries()) {
+      expect(parts[id].parent).toBe(i ? parts[chain[i-1]] : joints.head)
+    }
+    const reach = parts[a+'e'].localToWorld(new THREE.Vector3(.08,0,0))
+    expect(Math.hypot(reach.x, reach.z)).toBeCloseTo(.45, 5)
   }
   const limits = [10000,4500,1000]
   const calm = octopusSkin(ctx, joints, 0)
@@ -110,6 +112,19 @@ it.each([false, true])('binds all eight arms and changes only octopus colour (mo
   for (const id of names) {
     first(id).forEach((a, level) => {
       const b = second(id)[level]!
+      if (id.startsWith('arm')) {
+        // A flipped face disappears from a bent arm under back-face culling.
+        const { position,normal } = b.attributes
+        const idx = b.getIndex()!.array
+        const v = new THREE.Vector3(), u = new THREE.Vector3(), w = new THREE.Vector3()
+        for (let i = 0; i < idx.length; i += 3) {
+          v.fromBufferAttribute(position,idx[i])
+          u.fromBufferAttribute(position,idx[i+1]).sub(v)
+          w.fromBufferAttribute(position,idx[i+2]).sub(v)
+          v.fromBufferAttribute(normal,idx[i])
+          if (u.cross(w).dot(v) <= 0) throw Error('Inside-out surface on ' + id)
+        }
+      }
       for (const attr of ['position','normal','uv']) {
         expect(a!.attributes[attr].array).toEqual(b.attributes[attr].array)
       }
