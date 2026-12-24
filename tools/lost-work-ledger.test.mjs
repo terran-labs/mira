@@ -170,7 +170,7 @@ test('the local rescue file counts once it has worked, and an edit after the cop
   assert.deepEqual([pictures({ files: 5 }).level, pictures({ files: 5 }).notes], ['watch', ['2 files of browser test output in output/playwright, never copied.']])
   assert.match(pictures({ files: 5 }).reasons[0].text, /^3 files, copied/)
   const alone = pictures({ copiedAt: null, newestEdit: null })
-  assert.deepEqual([alone.level, alone.next], ['watch', 'Nothing to save: what is left there is browser test output. Delete it when nobody needs it.'])
+  assert.deepEqual([alone.level, alone.next], ['watch', 'Look through it, then delete it when nobody needs it.'])
   assert.equal(pictures({ files: 5, copiedAt: null }).level, 'red')
   // What git ignores is named, a few and a count, and holds no row open.
   const ignores = only({ worktrees: worktreesFrom(file({}, { skipped: { ignored: ['a', 'b', 'c', 'd', 'e', 'f', 'g'], secretLike: [] } }), NOW).map((w) => ({ ...w, issue: 11 })) })
@@ -447,7 +447,8 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     const sides = ['mine', 'theirs'].map((text) => git('commit-tree', tree(text), '-p', 'main', '-m', text)), merged = (text) => git('commit-tree', tree(text), '-p', sides[0], '-p', sides[1], '-m', 'merge')
     git('push', '-q', 'origin', `${sides[0]}:refs/heads/fix/17-mine`, `${sides[1]}:refs/heads/fix/17-theirs`)
     const kept = (branch, head) => ({ ...copy, branch, head })
-    const rows = [copy, kept('keep/17-resolved', merged('both')), kept('keep/17-clean', merged('mine')), row('/wt/scraps', 200, { files: 0, untracked: 4 }), { ...copy, path: '/wt/copy', lastCommitAt: ago(200), untracked: 3, newestEdit: ago(200) }, row('/wt/a', 160), row('/wt/old', 200), row('/wt/copied', 30, { copiedAt: ago(1) }), row('/wt/b', 30, { head: 'b'.repeat(40) }), { ...row(null, 30, { head: 'b'.repeat(40) }), branch: 'keep/14-kept' }]
+    const rows = [copy, kept('keep/17-resolved', merged('both')), kept('keep/17-clean', merged('mine')), row('/wt/scraps', 200, { files: 0, untracked: 4 }), { ...copy, path: '/wt/copy', lastCommitAt: ago(200), untracked: 3, newestEdit: ago(200) }, row('/wt/a', 160), row('/wt/old', 200), row('/wt/copied', 30, { copiedAt: ago(1) }), row('/wt/b', 30, { head: 'b'.repeat(40) }), { ...row(null, 30, { head: 'b'.repeat(40) }), branch: 'keep/14-kept' },
+      row('/wt/pictures', 0, { files: 0, untracked: 2, newestEdit: null, skipped: { testOutput: { '/wt/pictures/output/playwright': { files: 2, bytes: 9 } } } })]
     // Bug: a page that had compared nothing could begin it too, and work that is on GitHub under another id was excused for good.
     const page = () => data().problems.map((p) => p.text).join()
     for (const [found, over, said] of [[rows, { closed: undefined }, /No commit on this disk was compared/], [[kept('keep/16-gone', 'd'.repeat(40))], {}, /Not every commit on this disk could be compared/]]) {
@@ -457,6 +458,8 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     rescued(...rows); await ledger()
     const disk = () => data().rows.filter((r) => r.key.startsWith('disk:') && r.level === 'red').map((r) => `${r.path} ${r.issue} ${r.backlog}`).sort()
     assert.deepEqual([disk(), data().older], [['(no worktree) keep/17-resolved 17 null', '/wt/a null null', '/wt/b 14 null'], { all: 1, safe: 0, scraps: { trees: 2, files: 7 } }]) // the new files beside commits that turn out to be copies, too
+    // Bug: browser test output has no date, so a worktree with nothing else was counted as untouched for a week.
+    assert.deepEqual(data().rows.filter((r) => r.path === '/wt/pictures').map((r) => [r.level, r.next]), [['watch', 'Look through it, then delete it when nobody needs it.']])
     assert.match(data().problems.map((p) => p.text).join(), /could not be read, so work in them is not on this page: \/wt\/shut \(index file corrupt\)/)
     assert.match((await ledger('--start')).stdout, /^The rule starts now. 3 rows on one disk only do not count until /)
     const first = read(); assert.deepEqual(Object.keys(first.rows).sort(), ['disk:(no worktree) keep/17-resolved', 'disk:/wt/a', 'disk:/wt/b'])

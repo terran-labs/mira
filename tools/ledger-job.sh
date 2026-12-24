@@ -170,7 +170,10 @@ run() {
     say "reading worktrees, load $load"
     low node "$HERE/local-rescue.mjs" --quick --counts --out "$DIR/local-rescue.json" >/dev/null; rc=$?
     # 75: a backup or another listing is at work on the same record. That is no failure, so the next turn reads.
-    if [ $rc = 75 ]; then rm -f "$read_trees"; say "worktrees not read: another run of the rescue is at work"
+    if [ $rc = 75 ]; then
+      rm -f "$read_trees"; say "worktrees not read: another run of the rescue is at work"
+      # The same as above: a backup of an hour must not rebuild the page every ten minutes.
+      if [ $page = no ]; then say "END rc=0, the page is not due"; exit 0; fi
     elif [ $rc != 0 ]; then say "the local rescue failed; the page says how old its record is"; fi
   fi
   yield

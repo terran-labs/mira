@@ -253,7 +253,8 @@ async function readRecord({ root, out, state, memory, start }) {
   })
   const rescue = json(join(out, 'local-rescue.json')), collector = json(join(out, 'nexus-collector.json'))
   // The week goes back from the page the rule started with, and stays there: a row never leaves by growing old.
-  const listed = (w) => Math.max(w.newestCommit ?? 0, w.newestEdit ?? 0) > (start?.page ?? now) - WEEK
+  // The rescue gives browser test output no date, so a row with nothing else is not called old: it may be a minute old.
+  const listed = (w) => { const last = Math.max(w.newestCommit ?? 0, w.newestEdit ?? 0); return (!last && w.output?.length > 0) || last > (start?.page ?? now) - WEEK }
   const places = await part('the closed places', false, async () => {
     // What went wrong may name such a place, and the page may not.
     try { return placesToSkip(join(out, 'local-rescue.json')) } catch { throw new Error('No commit on this disk was compared with GitHub: local-rescue-skip.txt, the list of closed places beside this page, is missing, empty or names a place that is not there.') }

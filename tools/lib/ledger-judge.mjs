@@ -253,7 +253,7 @@ export function judge(record, overrides = {}) {
     const what = [commits, files].filter(Boolean).join(' and ')
     // Files in a place the rescue never opens, and browser test output, are never copied, and a note of the row says so. `rest` are the others.
     const sum = (list) => (list ?? []).reduce((n, c) => n + c.files, 0), shut = sum(w.places), output = sum(w.output), rest = (w.files ?? 0) + (w.untracked ?? 0) - shut - output
-    // When there is nothing else, nobody has to act: they are private notes, closed work or pictures a test made, and this repository is public.
+    // When there is nothing else, nobody has to act: they are private notes, closed work or browser test output, and this repository is public.
     const onlyShut = shut + output > 0 && rest <= 0 && !w.unpushed, copies = (w.places ?? []).find((c) => !c.place)?.files
     // New files alone are as often scratch as work, so they are shown and do not go red by themselves.
     // Copied to Nexus is not decided: a bundle of commits, or old work that was only copied, stays on the list.
@@ -271,7 +271,7 @@ export function judge(record, overrides = {}) {
       reasons: [{ kind: 'one-disk', text: safe && saved && (w.old || w.unpushed) ? `Backed up, undecided: ${saved}, ${[bundled, w.copied].filter(Boolean).join(', ') || w.backedUp}.` : w.backedUp && saved ? `${saved}, copied: ${w.backedUp}.` : `${bundled ? `Backed up: ${commits}, ${bundled}. ` : ''}On this disk only: ${bundled ? files : what}.` }], safe: Boolean(safe),
       // A push is only ever the rescue's own, of a commit it has looked through: this repository is public. The
       // command is not shown, because nobody runs it before the coordinator says so (24 December 2026).
-      next: w.closed ? 'Nothing: it is held on purpose.' : onlyShut ? (shut ? 'Nothing: what is left there must not be committed.' : 'Nothing to save: what is left there is browser test output. Delete it when nobody needs it.') : w.unpushed && w.push === 'ready' ? 'The local rescue has looked through it and can push it, when the coordinator says so.' : w.unpushed && w.push === 'held' ? `Not to be pushed as it is: ${w.heldBecause}.`
+      next: w.closed ? 'Nothing: it is held on purpose.' : onlyShut ? (shut ? 'Nothing: what is left there must not be committed.' : 'Look through it, then delete it when nobody needs it.') : w.unpushed && w.push === 'ready' ? 'The local rescue has looked through it and can push it, when the coordinator says so.' : w.unpushed && w.push === 'held' ? `Not to be pushed as it is: ${w.heldBecause}.`
         : w.unpushed ? `node tools/local-rescue.mjs --only ${w.branch ?? w.path}`
         : copies ? `Ask the coordinator before anybody commits from ${w.path}: ${copies} of its files must not leave this Mac.`
         : `Commit and push from ${w.path}, or drop it.${shut ? ` ${shut} of its files must stay out of the commit.` : ''}` })
