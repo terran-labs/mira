@@ -831,15 +831,17 @@ it('turn to walk home, and do not back up as they graze', () => {
   // They gave a passing vehicle half a metre or so.
   for (const scale of [1, .5]) for (const line of [1.8, 2, 2.2]) for (const face of [0, 1.6, 3.1, 4.7]) {
     const ride = newBubbleRide(), pose = Object.assign(newCreaturePose(4), { hx: Math.cos(face), hz: Math.sin(face) }), reach = line * (.5 + .5 * scale)
-    let backed = 0
+    let backed = 0, moved = 0
     stand(pose, scale)
     for (let k = 0; k < 40 / FRAME; k++) {
       const x = k * FRAME * 2 - 20, was = { x: ride.x, z: ride.z }, way = face + ride.turn
       stepBubbleRide(ride, pose, { radius: MOUNTAIN_GOAT.radius * scale, scale, ahead: 2.4, pace: 1, least: .5, field: true },
         [{ id: 7, x, y: 0, z: reach, vx: 2, vz: 0, hull: 2.2 }], FRAME, (a, b) => b - a, () => 0)
+      moved = Math.max(moved, Math.hypot(ride.x, ride.z))
       if (x > 6) backed += Math.max(0, -(Math.cos(way) * (ride.x - was.x) + Math.sin(way) * (ride.z - was.z)))
     }
     const label = `a goat of ${scale} that faced ${face}, a vehicle ${reach} m off it`
+    expect(moved, `made room, ${label}`).toBeGreaterThan(.05)
     expect(backed, `metres it backed up, ${label}`).toBeLessThan(.3)
     expect(Math.hypot(ride.x, ride.z), `metres from its place, ${label}`).toBeLessThan(.02)
   }
