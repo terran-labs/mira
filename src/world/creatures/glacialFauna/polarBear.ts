@@ -12,9 +12,6 @@ import { polarBearSkeleton, type BearSkeleton } from './polarBearSkeleton'
 
 export type BearKind = 'mother' | 'cub' | 'lone'
 
-/** How many looks `variant` chooses between. */
-export const BEAR_LOOK_COUNT = 3
-
 /** What a bear is doing this frame. Every value is eased here as well, so nothing snaps. */
 export interface BearLook {
   /** Nose down, sniffing the snow, 0 to 1. */
@@ -70,6 +67,8 @@ const LOOKS = [
   // 2: leaner and longer in the neck, with a yellower coat and a darker muzzle.
   { girth: .92, neck: 1.22, neckGirth: .9, head: .97, muzzle: 1.1, paw: .95, ear: .95, leg: .94, shag: .8, ruff: .7, coat: 0xe4d19d, shade: 0xae9862, light: 0xf0e3bb, mask: .45 },
 ] as const
+
+export const BEAR_LOOK_COUNT = LOOKS.length
 
 const skin = color(0x191615), umber = color(0x6f6450)
 const muzzleSkin = color(0x86776a), earSkin = color(0x6b5a50)
@@ -581,7 +580,7 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
   let wriggle = 0, dip = 0, reachX = 0, reachZ = 0, inspect = 0
   const belly = (cub ? .674 - .402 * b.girth : .822 - .428 * b.girth)
 
-  function posture(pose: CreaturePose, member: CreatureMember, look: BearLook, t = 0, ground: CreatureGround = flat, hole?: Hole) {
+  function posture(pose: CreaturePose, member: CreatureMember, look: BearLook, t: number, ground: CreatureGround, hole?: Hole) {
     rig.tread = ground
     weigh(look, w)
     // Measure the reach of each paw in this heading. A shoulder must follow its own
