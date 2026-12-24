@@ -1,4 +1,5 @@
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
+import { ALPINE_CROWN_RADIUS } from '../../terrain/alpineCanopy'
 import { forestOccupancy, SPECIES, TREE_STRIDE } from '../../terrain/forest'
 import { freshwaterLakesOf } from '../../terrain/forestLayout'
 import { sierraBasinFrame } from '../../terrain/glacialBasinFrame'
@@ -120,16 +121,27 @@ export function valley(ctx: Habitat) {
     }
     const home = bank ? at(bank, 14) : pad
     trunks.sort((a, b) => dist2(home, trunk(a)) - dist2(home, trunk(b)))
+    // Fir boughs droop almost to the grass, so a family under a neighbour's crown is never seen.
+    // Ask for open sky where they dig and play, and only the rubbing tree over the walk there.
+    const covered = (p: Point, own: number) => trunks.some(i => i !== own &&
+      dist2(p, trunk(i)) < (trees[i + 3] * ALPINE_CROWN_RADIUS) ** 2)
+    const open = (s: Site, own: number) => {
+      for (const d of [0, 4]) if (covered(at(s, d), own)) return false
+      for (const d of [8, 10, 12]) for (const side of [-2, 2]) if (covered(at(s, d, side), -1)) return false
+      return true
+    }
     const water = basin ? .25 : -Infinity
-    for (const slope of [.16, .29]) for (const i of trunks) {
+    // A tall tree also lifts its lowest boughs clear of a bear on her hind legs.
+    for (const clearing of [true, false]) for (const slope of [.16, .29]) for (const i of trunks) {
       const tree = trunk(i)
+      if (clearing && trees[i + 3] < 1.1) continue
       if (!safe(tree, 3, water) || (bank && dist2(tree, home) < 18 * 18)) continue
       for (let j = 0; j < 12; j++) {
         const dir = circle(((hash2(i, 7, seed) % 12) + j) / 12)
         const axis = { ...tree, dx: dir.x, dz: dir.z }
         const s = { ...axis, ...at(axis, .71 + trees[i + 3] * .44) }
         if (bank && dist2(at(s, 10), home) < 15 * 15) continue
-        if (walkable(s, 0, 12, 2, water, slope, true)) return { ...s, tree }
+        if (walkable(s, 0, 12, 2, water, slope, true) && (!clearing || open(s, i))) return { ...s, tree }
       }
     }
   }

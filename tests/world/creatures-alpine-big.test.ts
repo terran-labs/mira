@@ -10,6 +10,8 @@ import { bearPose, cubGround, elkPose, herdClock, newFrame } from '../../src/wor
 import { PLANETS } from '../../src/world/planetRecipes'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import * as day from '../../src/world/sky/dayCycle'
+import { ALPINE_CROWN_RADIUS } from '../../src/world/terrain/alpineCanopy'
+import { TREE_STRIDE } from '../../src/world/terrain/forest'
 import { freshwaterLakesOf } from '../../src/world/terrain/forestLayout'
 import { ROAD_FLAT_HALF } from '../../src/world/terrain/roadConstants'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -73,6 +75,38 @@ for (const seed of [373048, 1, 4242, 90210]) {
         }
       }
     }))
+  })
+}
+
+for (const seed of [373048, 1, 4242, 90210]) {
+  // Both faults were found in pictures: the family stood hidden under drooping fir boughs, and a
+  // cub's front paws hung in the air while its mother leaned down to dig (#863).
+  it('digs and plays under open sky with the cubs planted on her back on Alpine ' + seed, () => {
+    const ctx = habitat(seed), { data } = ctx, v = planValley(ctx)
+    const den = v.plan.groups[v.bears].stops[1]
+    for (let i = 0; i < data.trees.length; i += TREE_STRIDE) {
+      const d = Math.hypot(wrapDelta(den.x, data.trees[i], data.size), wrapDelta(den.z, data.trees[i + 2], data.size))
+      if (d < data.trees[i + 3] * ALPINE_CROWN_RADIUS && v.sites.bears!.tree.x !== data.trees[i]) throw Error('Tree over the bears')
+    }
+    const land = (x: number, z: number) => ctx.sampler.heightAt(x, z), climb = cubGround(v, land)
+    const mother = newFrame(), cub = newFrame()
+    let stood = 0
+    for (const i of [1, 2]) for (let k = 0; k < 139 * 10; k++) {
+      const t = k / 10
+      bearPose(v, i, t, climb, cub)
+      if (cub.climb < 1 || cub.body.moving) continue
+      bearPose(v, 0, t, land, mother)
+      const m = mother.body
+      for (const foot of cub.body.feet) {
+        const ahead = (foot.x - m.x) * m.hx + (foot.z - m.z) * m.hz
+        if (!foot.stance || Math.abs(ahead) > .4) continue
+        // The hips' height, the trunk's tilt and the depth of her back above them.
+        const back = m.y + .67 + ahead * Math.tan(m.pitch) + .28
+        if (Math.abs(foot.y - back) > .06) throw Error('Paw off her back by ' + (foot.y - back).toFixed(3) + ' at ' + t)
+        stood++
+      }
+    }
+    expect(stood).toBeGreaterThan(100)
   })
 }
 

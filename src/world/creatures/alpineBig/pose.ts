@@ -42,11 +42,10 @@ export interface Gaze { side: number; weight: number }
 export function cubGround(plan: ValleyPlan, land: CreatureGround): CreatureGround {
   if (!plan.sites.bears) return land
   const mother = at(plan.sites.bears, 10)
-  const shoulder = land(mother.x, mother.z) + .95
   return (x, z) => {
     const dx = x - mother.x, dz = z - mother.z
-    const h = land(x, z)
-    return h + (shoulder - h) * smooth((1.48 - Math.sqrt(dx * dx + dz * dz)) / 1.09)
+    // Her body tilts with the slope she stands on, and so does the back under their paws.
+    return land(x, z) + .95 * smooth((1.48 - Math.sqrt(dx * dx + dz * dz)) / 1.09)
   }
 }
 
@@ -84,7 +83,9 @@ export function bearPose(plan: ValleyPlan, i: number, t: number, ground: Creatur
   bear.blink = Math.max(smooth((Math.cos(1.2 * t + phase) - .972) / .028), rub * (.72 + .27 * Math.sin(2.2 * t)))
   bear.yaw = .79 * (gaze?.side ?? 0) * interest +
     (1 - interest) * (.31 * Math.sin(.72 * t + phase) + .22 * bear.scratch + .24 * lean * side)
-  body.pitch -= .31 * out.dig
+  // She levels her back before the first cub is on it and keeps scraping. Its paws are planted
+  // on a level back (cubGround), so any lean would leave them in the air.
+  body.pitch -= .31 * out.dig * (1 - smooth((time - 52) / 2))
   body.roll += .13 * lean * side
   if (out.dig) {
     for (let k = 0; k < 2; k++) {

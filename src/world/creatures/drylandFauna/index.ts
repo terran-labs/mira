@@ -84,7 +84,7 @@ function create(ctx: WorldFaunaContext): DrylandsHandle {
     const head = role === 'owl' ? root.getObjectByName('crown') : undefined
     return { role, root, model, frame, head, nose: model.nose }
   })
-  const banks = site.town ? buildMounds(top,batch,site,moment.ground) : undefined
+  const banks = site.town ? buildMounds(top,batch,site,ctx.data,moment.ground) : undefined
   batch.build(top,palette.fur,palette.polished,!mobile,site.town ? moundGround(site,moment.ground) : moment.ground)
   markStaticCurveTree(top)
 

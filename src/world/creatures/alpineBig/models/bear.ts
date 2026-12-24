@@ -19,14 +19,16 @@ export const bearLegs = legs(
   {hipX:-.39,hipY:.67,upper:.265,lower:.245,cannon:.168,ankle:.078,footX:-.413},
   .174,.192)
 
-const night = color(0x1a181c), sable = color(0x342a29), chestnut = color(0x4c392e)
-const cinnamon = color(0xa07b58), lip = color(0x22191a)
+// Black bears in the Sierra are brown more often than black. A brown coat also keeps its shape in
+// the shade of the firs, where a black one was a hole in the picture.
+const night = color(0x3d2b24), sable = color(0x76523a), chestnut = color(0x8a6244)
+const cinnamon = color(0xc09a6e), lip = color(0x22191a)
 const { lerp } = THREE.MathUtils
 
 export function blackBear(ctx: Coat, root: THREE.Group, kind: BearKind = 'adult') {
   const cub = kind === 'cub'
   root.scale.setScalar(bearScale[kind])
-  const fur = cub ? color(0x40302b) : sable
+  const fur = cub ? color(0x5e4232) : sable
   const { rig, body, limb, settle } = skeleton(ctx,root,bearLegs,fur,true)
   part(ctx,body,'Black bear mantle',(s,d) => {
     // A level back, a full rump and a deep chest. The coat falls in
