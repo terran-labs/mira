@@ -1,6 +1,25 @@
 <!doctype html>
 <html lang="en" data-glass-material="flat">
   <head>
+    <script>
+    // THROWAWAY, frame cost of the bed breakup only (#898), never merged. Sets the world, the level, the device and the switch
+    // before anything loads: the ground's shader is compiled for what the page starts as. A link may choose: ?bedview=fire|desert&bed=0|1.
+    (() => {
+      const build = { view: 'fire', arm: 1, phone: 0, level: 3 } // BUILD
+      const q = new URLSearchParams(location.search), linked = q.has('bedview')
+      const view = q.get('bedview') || build.view, arm = q.has('bed') ? Number(q.get('bed')) : build.arm
+      q.set('planet', view === 'desert' ? 'desert' : 'volcanic'); q.set('seed', '4'); q.delete('world')
+      if (!linked) {
+        q.set('gfx', String(build.level))
+        if (build.phone) {
+          const mine = { userAgent: 'Mozilla/5.0 (Linux; Android 16; Pixel 11 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36', maxTouchPoints: 5 }
+          for (const k in mine) Object.defineProperty(navigator, k, { get: () => mine[k] })
+        }
+      }
+      history.replaceState(null, '', location.pathname + '?' + q)
+      window.__bed898 = { view, arm, linked, phone: linked ? null : build.phone, level: linked ? null : build.level }
+    })()
+    </script>
     <meta charset="utf-8" />
     <!-- The page never zooms: it is a game with controls fixed to the screen edges, and a zoomed
          page puts them out of reach. See the "never zoom" script and styles below. -->
