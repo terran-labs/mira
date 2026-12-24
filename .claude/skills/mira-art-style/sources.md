@@ -1,6 +1,6 @@
 # Where these techniques come from
 
-Open this when you want to know why a rule is here or read the original. Gathered on 24 December 2026 at the owner's request, to learn from "the best looking games out there". We take methods, never designs, assets or models.
+Open this when you want to know why a rule is here or read the original. Gathered on 24 December 2026 to learn from the best looking games there are. We take methods, never designs, assets or models.
 
 **Read** means the source itself was read. **In part** means only an abstract or a quoted passage was available, so the claim is reported and not proven. Nothing here has been timed in Mira.
 
@@ -48,7 +48,7 @@ The bar, so worth knowing. Lessons, not looks.
 
 **Keep away from its designs.** Cyan and violet glow over everything, ground that lights under each footstep, orange spirals that snap shut, drifting jellyfish seeds, rows of glowing dots on skin, floating mountains, a willow of glowing strands, six-legged animals. Mira's Glacial and Mire plants start from the same cyan today, and that should change with N14.
 
-**Do not cite the films as proof that generated plants are enough.** One account says Weta grew them by rule, another that much was finished by hand. The lesson we take is that somebody looks at every species.
+**Do not cite the films as proof that generated plants are enough,** or that they are not. What we have measured ourselves is in [generate-or-load.md](generate-or-load.md). One account says Weta grew them by rule, another that much was finished by hand. The lesson we take is that somebody looks at every species.
 
 ## Looked at and left out
 
@@ -65,6 +65,7 @@ The bar, so worth knowing. Lessons, not looks.
 
 | Lesson | Where |
 |---|---|
+| When a prepared mesh won, and when it lost | [generate-or-load.md](generate-or-load.md) (#585, #762, #783) |
 | A root is the ground | `src/world/terrain/vegBlend.ts` (#330) |
 | Planted footfalls from a seed and a clock | `src/world/creatures/pose.ts` |
 | Form, coat and ages of a goat | `exp/820-goat-family-c` at `6a642acb6` |

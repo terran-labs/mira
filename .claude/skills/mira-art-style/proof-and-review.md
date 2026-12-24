@@ -17,13 +17,15 @@ Open this before you offer anything. A builder finishing is not acceptance: the 
 
 Then a clip of each behaviour, on the ground it lives on, slope included.
 
-**N24. The rig sheet. New in this guide, for the owner's approval.** For anything with a skeleton, show it shorn, with no coat, beard or cloth, in one plain colour, in six poses: standing; neck fully down; head turned back over the shoulder; the longest stride; one leg folded as far as it goes; standing across a slope. Beside each, the same pose with the bones drawn. Coat hides faults, so the coat comes off.
+The first time you make a new type of entity, say in one line why it is generated or prepared, with the test behind it if you ran one ([generate-or-load.md](generate-or-load.md)).
 
-**N25. The ground sheet. New in this guide, for the owner's approval.** For anything rooted, show its foot close up on its steepest slope, the same species on two worlds, and the plant at night with its glow off and on. Add a sheet of a dozen seeds. Generated is not finished: somebody looks at every species and keeps the seeds worth shipping.
+**N24. The rig sheet.** Owner approved, 24 December 2026 (#1065). For anything with a skeleton, show it shorn, with no coat, beard or cloth, in one plain colour, in six poses: standing; neck fully down; head turned back over the shoulder; the longest stride; one leg folded as far as it goes; standing across a slope. Beside each, the same pose with the bones drawn. Coat hides faults, so the coat comes off.
+
+**N25. The ground sheet.** Owner approved, 24 December 2026 (#1065). For anything rooted, show its foot close up on its steepest slope, the same species on two worlds, and the plant at night with its glow off and on. Add a sheet of a dozen seeds. Generated is not finished: somebody looks at every species and keeps the seeds worth shipping.
 
 ## Nothing starts on the first frame
 
-The owner wants vehicles "organically present in the scene and not like they were dropped in". This holds for every clip and still, animals included:
+Everything in a shot is already living in the scene when recording begins. Nothing looks dropped in (`AGENTS.md`). This holds for every clip and still, animals included:
 
 - Run the scene before recording until everything is in the state the shot shows.
 - Parked things have been at rest for at least a second. Moving things are at a steady pace, with dust, wake and trails already there.
@@ -38,7 +40,7 @@ For each graphics level that draws it: triangles and vertices near, middle and f
 
 Test what a player would call a bug, never a look or a tuned number (`AGENTS.md`). Run typecheck and the affected tests while working, and the full suite once on the tip you hand over.
 
-**N26. Three tests for a rig. New in this guide, for the owner's approval.**
+**N26. Three tests for a rig.** Owner approved, 24 December 2026 (#1065).
 1. In every version, each vertex's weights add up to one and name bones that exist.
 2. Through every behaviour, no planted foot moves and no position is ever non-finite.
 3. No joint is left stiff: along the neck, spine and limb roots, neighbouring vertices never jump from one bone to another at full weight.
