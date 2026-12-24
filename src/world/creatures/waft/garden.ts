@@ -13,15 +13,17 @@ import type { WorldFaunaContext } from '../worldFauna'
 import { createBody } from './body'
 import { planGarden } from './route'
 
-/** One resident of an existing stand. The botanical layout and physics
- * belong to Grottos. Only the working pair is exempt from thinning. */
+/** The two gardeners share the same geometry and a path. The botanical
+ * layout and the mushrooms' physics belong to Grottos. */
 export function createGardener(ctx: WorldFaunaContext) {
   const { data, game, sampler, garden } = ctx
   if (!garden) return { update() {}, dispose() {} }
   const { scene, camera } = game
   const mobile = resolvedQualityProfile() === 'mobile'
-  const body = createBody(data.seed, [mobile ? 'phone' : 'near', 'middle', 'far'])
-  const { root, task, inner, mantle } = body
+  const levels = [mobile ? 'phone' : 'near', 'middle', 'far'] as const
+  const first = createBody(data.seed, levels)
+  const second = createBody(data.seed ^ 0x71ad, levels, false, first.shapes)
+  second.root.name = 'Waft companion'
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
   const water = ctx.grove?.waterAt ?? ctx.liquidHeightAt
   let sites = garden.layout()
@@ -32,21 +34,24 @@ export function createGardener(ctx: WorldFaunaContext) {
   // The pool follows the slope. No shadow map or point light. It fades
   // with the same pulse as the hands and spreads across the moss.
   const geometry = shadeGeometry(r => (1 - r * r) ** 2)
-  const mat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending,
-    polygonOffset: true, polygonOffsetFactor: -2 })
-  const strength = uniform(0)
-  mat.colorNode = body.light
-  mat.opacityNode = vertexColor().a.mul(strength)
-  applyCurve(mat)
-  const pool = new Mesh(geometry, mat)
-  pool.name = 'Waft ground light'
-  pool.frustumCulled = false
-  registerAcrossWater(pool, 'above')
-  markStaticCurveTree(root)
-  scene.add(root, pool)
-  const point = new Vector3()
-  let last = NaN, lastLight = 0, level = -1
-  const warm = () => [inner, mantle, pool]
+  const residents = [first, second].map(body => {
+    const mat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending,
+      polygonOffset: true, polygonOffsetFactor: -2 })
+    const strength = uniform(0)
+    mat.colorNode = body.light
+    mat.opacityNode = vertexColor().a.mul(strength)
+    applyCurve(mat)
+    const pool = new Mesh(geometry, mat)
+    pool.name = 'Waft ground light'
+    pool.frustumCulled = false
+    pool.scale.set(2.75, 1, 2.75)
+    registerAcrossWater(pool, 'above')
+    markStaticCurveTree(body.root)
+    scene.add(body.root, pool)
+    return { body, pool, strength, point: new Vector3(), light: 0 }
+  })
+  let last = NaN
+  const warm = () => residents.flatMap(({ body, pool }) => [body.inner, body.mantle, pool])
   const warming = { precompileMeshes: warm, precompileQualityMeshes: warm, dispose() {} }
   game.add(warming, 'Waft warm-up')
 
@@ -61,52 +66,61 @@ export function createGardener(ctx: WorldFaunaContext) {
     const range = faunaRange.value
     const near = route && range > 0 && Math.hypot(nearestImage(route.site.x, eye.x, data.size) - eye.x,
       nearestImage(route.site.z, eye.z, data.size) - eye.z) < 130 * range
-    inner.visible = mantle.visible = pool.visible = !!near
-    if (!route || !near) {
-      garden!.lantern(0, 0, 0, 0)
-      return
+    const advance = near && (!Number.isFinite(last) || (!game.isPaused && last !== seconds))
+    const t = dayNow()
+    const poses = advance && route ? route.pairAt(t, worldVehicles(), data.size) : undefined
+    if (advance) last = seconds
+    for (const [i, resident] of residents.entries()) {
+      const { body, point, pool, strength } = resident
+      const { root, task, inner, mantle } = body
+      inner.visible = mantle.visible = pool.visible = !!near
+      if (!near) {
+        garden!.lantern(0, 0, 0, 0, i)
+        continue
+      }
+      if (poses) {
+        const now = poses[i]
+        point.copy(now.position)
+        task.cap.copy(now.cap)
+        task.dome = now.dome
+        task.yaw = now.yaw
+        task.look = now.look
+        task.turn = now.turn
+        task.tending = now.tending
+        task.descent = now.descent
+        task.listen = now.listen
+        task.greeting = now.greeting
+        root.rotation.y = now.yaw
+        const distance = Math.hypot(nearestImage(point.x, eye.x, data.size) - eye.x, point.y - eye.y,
+          nearestImage(point.z, eye.z, data.size) - eye.z)
+        const level = distance < (faunaDetail.value ? 22 : 10) * range ? 0 : distance < 55 * range ? 1 : 2
+        root.userData.level = level
+        resident.light = body.pose(t, level)
+        const y = ground(point.x, point.z)
+        pool.position.y = y + .035
+        pool.rotation.z = Math.atan((ground(point.x + 1, point.z) - ground(point.x - 1, point.z)) * .5)
+        pool.rotation.x = -Math.atan((ground(point.x, point.z + 1) - ground(point.x, point.z - 1)) * .5)
+        strength.value = Math.min(.21, 1.6 / Math.max(1, (point.y - y) ** 2))
+      }
+      root.position.set(nearestImage(point.x, eye.x, data.size), point.y, nearestImage(point.z, eye.z, data.size))
+      pool.position.x = root.position.x
+      pool.position.z = root.position.z
+      garden!.lantern(root.position.x, point.y, root.position.z, resident.light, i)
     }
-    if (!Number.isFinite(last) || (!game.isPaused && last !== seconds)) {
-      last = seconds
-      const t = dayNow()
-      const now = route.at(t, worldVehicles(), data.size)
-      point.copy(now.position)
-      task.cap.copy(now.cap)
-      task.dome = now.dome
-      task.yaw = now.yaw
-      task.look = now.look
-      task.turn = now.turn
-      task.tending = now.tending
-      task.descent = now.descent
-      root.rotation.y = now.yaw
-      const distance = Math.hypot(nearestImage(point.x, eye.x, data.size) - eye.x, point.y - eye.y,
-        nearestImage(point.z, eye.z, data.size) - eye.z)
-      level = distance < (faunaDetail.value ? 22 : 10) * range ? 0 : distance < 55 * range ? 1 : 2
-      lastLight = body.pose(t, level)
-      const y = ground(point.x, point.z)
-      pool.position.y = y + .035
-      pool.scale.set(2.75, 1, 2.75)
-      pool.rotation.z = Math.atan((ground(point.x + 1, point.z) - ground(point.x - 1, point.z)) * .5)
-      pool.rotation.x = -Math.atan((ground(point.x, point.z + 1) - ground(point.x, point.z - 1)) * .5)
-      strength.value = Math.min(.21, 1.6 / Math.max(1, (point.y - y) ** 2))
-    }
-    root.position.set(nearestImage(point.x, eye.x, data.size), point.y, nearestImage(point.z, eye.z, data.size))
-    root.userData.level = level
-    pool.position.x = root.position.x
-    pool.position.z = root.position.z
-    garden!.lantern(root.position.x, point.y, root.position.z, lastLight)
   }
   function dispose() {
     garden!.tend([])
-    garden!.lantern(0, 0, 0, 0)
-    unregisterAcrossWater(pool)
     game.remove(warming)
-    pool.removeFromParent()
-    retire(root, pool)
+    for (const [i, { body, pool }] of residents.entries()) {
+      garden!.lantern(0, 0, 0, 0, i)
+      unregisterAcrossWater(pool)
+      pool.removeFromParent()
+      retire(body.root, pool)
+      pool.material.dispose()
+      body.dispose()
+    }
     geometry.dispose()
-    mat.dispose()
-    body.dispose()
   }
   update(0)
-  return { update, dispose, root, get route() { return route } }
+  return { update, dispose, root: first.root, get route() { return route } }
 }
