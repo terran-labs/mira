@@ -376,7 +376,13 @@ export class ReyFootGait {
     foot.planted = landed
     // The uphill handoff plants its own feet and never reaches stepFoot: count its landings here,
     // or a slow climb is silent and leaves no prints.
-    if (landed) { foot.swung = false; this.footfalls++ }
+    if (landed) {
+      foot.swung = false; this.footfalls++
+      // Where it landed, for the print (#887): the sole the handoff has just planted.
+      this.footfall.point.copy(foot.sole.point)
+      this.footfall.facing.copy(this.forward)
+      this.footfall.side = foot.side
+    }
     if (landed && continueWalking && probe && this.climbGrade(foot) > 0.25
       && this.startUphillSwing(foot, root, rotation, probe, false, nextLift)) return
     // Use the contacts we still have when the slope ends or the planned touchdown misses.

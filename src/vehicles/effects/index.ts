@@ -1191,9 +1191,10 @@ class VehicleEffects {
     if(far)this.inLava=false;else this.lavaFire(dt,raw,speed,liquid,lavaRateScale,centerKind)
     // A sealed zorb has no running engine plume, headlights, or tyre contact. Keep tail lamps
     // current above; particles already in flight finish their bounded lifetime.
-    if(v.zorbed){this.reset();return}
+    // Steps taken unseen (in the Zorb, or beyond draw distance) are not owed a print later.
+    if(v.zorbed){this.steps=v.footfalls;this.reset();return}
     // Suppress distant emissions. Existing particles continue their bounded shader lifetime.
-    if(far)return
+    if(far){this.steps=v.footfalls;return}
     this.dustTimer+=dt;this.trailTimer+=dt
     const grounded=v.wheelsGrounded>0
     const impact=this.pendingLanding||(!this.buggy&&grounded&&!this.wasGrounded?-this.lastVertical:0)
