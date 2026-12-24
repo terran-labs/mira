@@ -306,10 +306,10 @@ function bearFace(ctx: Coat, root: THREE.Group, bones: BearSkeleton, b: Build) {
   const glass = new Sculpt(ctx, gaze, 'Eyes', true, fixed(root, gaze))
   for (const s of sides) {
     glass.oval([0, 0, s * .127], [.024, .021, .022], 0x34251c, 0, 9)
-    glass.oval([.007, .001, s * .143], [.014, .014, .008], 0x090808, 0, 6, true)
+    glass.oval([.007, .001, s * .143], [.014, .014, .008], 0x090808, 0, 6, 'only')
     hood.loft([[.11, .106, s * .096, .022, .009], [.113, .085, s * .123, .032, .011],
       [.115, .07, s * .137, .031, .009], [.117, .059, s * .143, .026, .007]],
-    (p, h, f, t) => mix(b.coat, umber, .72 * smooth(t, .38, 1)), { rings: 7, steps: 2, near: true, fixedUp: [1, 0, 0] })
+    (p, h, f, t) => mix(b.coat, umber, .72 * smooth(t, .38, 1)), { rings: 7, steps: 2, near: 'only', fixedUp: [1, 0, 0] })
   }
   hood.finish()
   glass.finish()
