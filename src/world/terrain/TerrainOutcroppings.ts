@@ -117,8 +117,8 @@ interface SolidOutcropSpec {
   collider: RAPIER.Collider | null
   wx: number
   wz: number
-  /** Its triangles turned and scaled as they stand, around (x, y, z), and their reach on the map. Made when first asked for. */
-  stood?: { points: Float64Array; indices: Uint32Array; reach: number }
+  /** Its triangles turned and scaled as they stand, around (x, y, z), their reach on the map and their lowest point. Made when first asked for. */
+  stood?: { points: Float64Array; indices: Uint32Array; reach: number; low: number }
 }
 
 interface RecipeAssets {
@@ -405,12 +405,13 @@ export class TerrainOutcroppings implements System, SolidRocks {
     if (!stood) {
       const { vertices, indices } = graniteSurface(s.geometry, s.item), points = new Float64Array(vertices.length)
       this.quatScratch.setFromEuler(this.eulerScratch.set(s.item.pitch, s.item.yaw, s.item.roll, 'YXZ'))
-      let reach = 0
+      let reach = 0, low = Infinity
       for (let i = 0; i < vertices.length; i += 3) {
         this.posScratch.set(vertices[i], vertices[i + 1], vertices[i + 2]).applyQuaternion(this.quatScratch).toArray(points, i)
         reach = Math.max(reach, Math.hypot(points[i], points[i + 2]))
+        low = Math.min(low, points[i + 1])
       }
-      stood = s.stood = { points, indices, reach }
+      stood = s.stood = { points, indices, reach, low }
     }
     if (px * px + pz * pz > stood.reach * stood.reach) return
     const { points: p, indices } = stood
@@ -432,12 +433,12 @@ export class TerrainOutcroppings implements System, SolidRocks {
     }
   }
 
-  /** See SolidRocks: an odd number of one rock's surfaces overhead. The shells are open underneath. */
+  /** See SolidRocks: an odd number of one rock's surfaces overhead, and not below all of it: the shells are open underneath. */
   inside(x: number, y: number, z: number): boolean {
     for (const s of this.solidSpecs) {
       let over = 0
       this.crossings(s, x, z, h => { if (h > y) over++ })
-      if (over % 2 === 1) return true
+      if (over % 2 === 1 && y > s.y + s.stood!.low) return true
     }
     return false
   }

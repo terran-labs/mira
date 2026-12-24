@@ -22,7 +22,9 @@ import type { Terrain } from '../../src/world/Terrain'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { createTerrainCollider } from '../../src/world/terrain/collider'
-import { generateTerrain } from '../../src/world/terrain/generate'
+import { insideEnclosureAt } from '../../src/world/terrain/caves/enclosurePlan'
+import { supportBelowAt } from '../../src/world/terrain/caves/realHoles'
+import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { DEFAULT_OUTCROP_RECIPES } from '../../src/world/terrain/outcropRecipes'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -33,24 +35,33 @@ const OLD_CLIFF_TOP = { x: -59, z: -201.5, surface: 423.1 }
 /** A person's walking pace, m/s. */
 const WALKING_PACE = 1.4
 
-let sim: RAPIER.World, game: Game, terrain: Terrain, rocks: TerrainOutcroppings
-beforeAll(async () => {
-  await initPhysics()
-  vi.stubGlobal('window', new EventTarget()); vi.stubGlobal('document', new EventTarget())
-  applyStartWorld(new URLSearchParams('world=alpine.373048~terrain.alpineRevision=2'), null)
+let sim: RAPIER.World, game: Game, terrain: Terrain, rocks: TerrainOutcroppings, data: TerrainData
+/** The world an old shared link opens now, with as much of it as holds a vehicle up. */
+function open(link: string): void {
+  sim?.free()
+  applyStartWorld(new URLSearchParams(`world=${link}`), null)
   snapSeaLevel()
-  const data = generateTerrain(worldSeed.value, currentTerrainSettings()), sampler = new HeightSampler(data), scene = new Scene()
+  data = generateTerrain(worldSeed.value, currentTerrainSettings())
+  const sampler = new HeightSampler(data), scene = new Scene(), pad = () => { throw new Error('sent to a pad') }
   sim = createWorld(9.81)
   createTerrainCollider(sim, data, 0, 0)
   rocks = new TerrainOutcroppings(scene, sim, sampler, new PerspectiveCamera(), DEFAULT_OUTCROP_RECIPES, true)
+  const here = data
   terrain = {
     size: data.size, wrapSize: data.size, rocks,
     heightAt: (x: number, z: number) => sampler.heightAt(x, z),
     normalAt: (x: number, z: number, out: Vector3) => sampler.normalAt(x, z, out),
-    spawnPoint: () => { throw new Error('sent to a pad') }, materializationPoint: () => { throw new Error('sent to a pad') },
-    dispose() {},
+    // As ProceduralTerrain answers them.
+    supportBelow: (x: number, y: number, z: number) => supportBelowAt(here, x, y, z, sampler.heightAt(x, z)).y,
+    isInsideEnclosureAt: (x: number, y: number, z: number) => insideEnclosureAt(here, x, y, z),
+    spawnPoint: pad, materializationPoint: pad, dispose() {},
   } as unknown as Terrain
   game = { world: sim, scene, tick: 0, input: { state: emptyInput() } } as unknown as Game
+}
+beforeAll(async () => {
+  await initPhysics()
+  vi.stubGlobal('window', new EventTarget()); vi.stubGlobal('document', new EventTarget())
+  open('alpine.373048~terrain.alpineRevision=2')
 }, 60_000)
 afterAll(() => { vi.unstubAllGlobals(); sim?.free(); applyPlanet('volcanic', 1, { nameSeed: 0 }) })
 
@@ -133,3 +144,25 @@ it('a vehicle parked on a cliff is still in the open after the world is rebuilt'
     expect(insideWall(buggy.body.translation()), 'inside a cliff').toBe(false)
   })
 }, 30_000)
+
+it('a vehicle parked in a cave stays there, whatever cliff stands over it', () => {
+  open('alpine.894493~terrain.alpineRevision=2')
+  withBuggy(buggy => {
+    // Every place on a cave's floor, those under a cliff's shell first.
+    const spots: { x: number; z: number; surface: number; under: boolean }[] = []
+    const caves = [...(data.caverns ?? []).map(c => ({ x: c.centreX, z: c.centreZ, r: c.clearRadius })), ...(data.caves ?? []).map(c => ({ x: c.x, z: c.z, r: c.clearRadius }))]
+    for (const c of caves) for (let dx = -c.r; dx <= c.r; dx += 1.5) for (let dz = -c.r; dz <= c.r; dz += 1.5) {
+      const x = c.x + dx, z = c.z + dz, surface = terrain.heightAt(x, z), y = surface + buggy.restHeight()
+      if (terrain.isInsideEnclosureAt!(x, y, z)) spots.push({ x, z, surface, under: rocks.topAt(x, z) > y })
+    }
+    console.info(`[830 parked] caves ${caves.length}, floor places ${spots.length}, under a cliff ${spots.filter(s => s.under).length}`)
+    expect(spots.length, 'the world has a cave to park in').toBeGreaterThan(0)
+    spots.sort((a, b) => Number(b.under) - Number(a.under))
+    for (const spot of spots.slice(0, 40)) {
+      const p = reload(buggy, spot), at = () => { const t = buggy.body.translation(); return [t.x, t.y, t.z] }
+      at().forEach((n, i) => expect(n, 'reload').toBeCloseTo(p[i], 3))
+      seatAfterRebuild(buggy, terrain, false, 0)
+      at().forEach((n, i) => expect(n, 'rebuild').toBeCloseTo(p[i], 3))
+    }
+  })
+}, 60_000)

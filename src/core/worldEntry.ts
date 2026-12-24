@@ -93,7 +93,7 @@ export function headingOf(r: { x: number; y: number; z: number; w: number }): nu
  * Put the player's vehicle on a rebuilt terrain: a different world starts at the designated
  * materialization pad, the same world re-seats it in place (`reseatPosition`).
  */
-export function seatAfterRebuild(vehicle: Vehicle, terrain: Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'supportBelow' | 'isInsideCavernAt' | 'rocks' | 'spawnPoint' | 'materializationPoint'>, entered: boolean, slot: number): void {
+export function seatAfterRebuild(vehicle: Vehicle, terrain: Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'supportBelow' | 'isInsideEnclosureAt' | 'rocks' | 'spawnPoint' | 'materializationPoint'>, entered: boolean, slot: number): void {
   if (entered) {
     const s = terrain.materializationPoint?.() ?? terrain.spawnPoint(slot)
     vehicle.teleport(reseatPosition(s.position, terrain, vehicle.restHeight()), s.heading)

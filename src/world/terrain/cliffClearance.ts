@@ -30,7 +30,7 @@ const LEVEL = 0.7
 
 type Point = { x: number; y: number; z: number }
 type Turn = { x: number; y: number; z: number; w: number }
-type Ground = Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'isInsideCavernAt' | 'rocks'>
+type Ground = Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'isInsideEnclosureAt' | 'rocks'>
 const UP = new Vector3(0, 1, 0)
 const corner = new Vector3(), pose = new Quaternion()
 
@@ -48,6 +48,8 @@ const uprightAt = (heading: number) => new Quaternion().setFromAxisAngle(UP, hea
 export function clearOfCliffs(body: RAPIER.RigidBody, terrain: Ground, at: Point, turn: Turn | null, heading: number, rest: number, from: Point = at): Vector3 | null {
   const rocks = terrain.rocks
   if (!rocks || !Number.isFinite(at.x + at.y + at.z + heading)) return null
+  // A cave under a cliff is not cut out of the cliff's shell: whoever is parked in one is in the open.
+  if (terrain.isInsideEnclosureAt?.(at.x, at.y, at.z)) return null
   const hull = hullOf(body)
   const within = (n: number) => Math.max(0, n - TOUCHING)
   pose.copy(turn ? new Quaternion(turn.x, turn.y, turn.z, turn.w) : uprightAt(heading))
@@ -59,12 +61,12 @@ export function clearOfCliffs(body: RAPIER.RigidBody, terrain: Ground, at: Point
   if (!buried) return null
 
   const sin = Math.sin(heading), cos = Math.cos(heading), reach = Math.hypot(hull.halfLength, hull.halfWidth)
-  const surface = (x: number, z: number) => Math.max(terrain.heightAt(x, z), rocks.topAt(x, z))
-  /** The height an upright vehicle stands at over (x, z), clear of everything under its hull; NaN where it cannot stand. */
+  const water = (x: number, z: number) => terrain.liquidHeightAt?.(x, z) ?? -Infinity
+  const surface = (x: number, z: number) => Math.max(terrain.heightAt(x, z), rocks.topAt(x, z), water(x, z))
+  /** The height an upright vehicle stands at over (x, z), clear of everything under its hull. NaN on water, in a cave or on a slope, unless `anywhere`. */
   const stand = (x: number, z: number, anywhere: boolean): number => {
     const middle = surface(x, z)
-    if (!anywhere && (terrain.liquidHeightAt?.(x, z) ?? -Infinity) > middle) return NaN
-    if (!anywhere && terrain.isInsideCavernAt?.(x, middle + rest, z)) return NaN
+    if (!anywhere && (water(x, z) >= middle || terrain.isInsideEnclosureAt?.(x, middle + rest, z))) return NaN
     let high = middle, low = middle
     for (let i = 0; i < 4; i++) {
       const side = (i & 1 ? 1 : -1) * hull.halfWidth, along = (i & 2 ? 1 : -1) * hull.halfLength
