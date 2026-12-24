@@ -18,9 +18,11 @@ export interface StoneCollider {
   castRay(ray: { origin: Point; dir: Point }, maxToi: number, solid: boolean): number
 }
 
-/** How far over the deck the look down begins, metres: over any vehicle, under the lintel. */
+/** How far over the deck the look down begins, metres: over any vehicle, inside the ring. */
 const LOOK_FROM = 5
-/** Where to look, metres along the way through: straight down, then clear of a leg on either side of it. */
+/** Stone standing further than this over the deck is the ring or its foot, metres: nothing is put down on it. */
+const STEP = 0.1
+/** Where to look, metres along the way through: straight down, then clear of the ring on either side of it. */
 const LOOK_ALONG: readonly number[] = [0, 4, -4, 8, -8]
 
 /**
@@ -36,7 +38,7 @@ export function seatOnStone(colliders: readonly StoneCollider[], at: Point, rest
   const inside = (p: Point): boolean => colliders.some(c => c.containsPoint(p))
   for (const along of LOOK_ALONG) {
     const origin = { x: at.x + through.x * along, y: Math.max(deck, at.y) + LOOK_FROM, z: at.z + through.z * along }
-    // In a leg: there is no floor to stand on in this column.
+    // In the ring: there is no floor to stand on in this column.
     if (inside(origin)) continue
     const ray = { origin, dir: { x: 0, y: -1, z: 0 } }
     let nearest = Infinity
@@ -49,7 +51,9 @@ export function seatOnStone(colliders: readonly StoneCollider[], at: Point, rest
       // A few centimetres is only how it sits on its suspension.
       if (!(top > feet + 0.05)) return null
       if (open && !inside(at) && !inside({ x: at.x, y: at.y - rest * 0.8, z: at.z })) return null
-    } else if (!Number.isFinite(top)) continue
+    }
+    // The ring's inner face slopes like the side of a bowl, and its foot is a block: the deck is beside it.
+    if (!Number.isFinite(top) || top > deck + STEP) continue
     return { x: origin.x, y: top + rest, z: origin.z }
   }
   return null
