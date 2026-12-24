@@ -42,9 +42,10 @@
   contain: layout style;
 }
 /* A heading is read, not glanced at: a dark biome's accent (Mire, Moon, Mars) is raised to a
-   lightness that holds on the smoked glass, keeping its hue. */
-@supports (color: oklch(from red max(l, .8) c h)) {
-  .planet-card { --pc-heading: oklch(from var(--pc-accent) max(l, .82) c h); }
+   lightness that holds on the smoked glass, keeping its hue. Raised in Oklab, by its own a and b:
+   the polar form drops the hue of a nearly grey accent (the Moon's silver came out pink, #1031). */
+@supports (color: oklab(from red max(l, .8) a b)) {
+  .planet-card { --pc-heading: oklab(from var(--pc-accent) max(l, .82) a b); }
 }
 .planet-card.is-drawn { visibility: visible; }
 /* Gentle opacity fade without noise, static, or slide. At rest opacity is 1. */
