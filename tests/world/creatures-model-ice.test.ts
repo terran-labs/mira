@@ -74,11 +74,12 @@ function animal<P extends IceHeadPose>(name: string, build: IceBuilder<P>, neutr
         node.visible && node instanceof THREE.SkinnedMesh)
       expect(visible.length).toBeGreaterThan(0)
       expect(visible.length).toBeLessThanOrEqual(level ? 1 : 2)
-      expect(batch.triangles[level]).toBeLessThanOrEqual(limits[level])
+      const whale = name === 'Beluga' || name === 'Narwhal'
+      expect(batch.triangles[level]).toBeLessThanOrEqual(whale && mobile && !level ? 5000 : limits[level])
       const bound = new Set<THREE.Object3D>()
       for (const mesh of visible) {
         for (let i = 0; i < mesh.geometry.attributes.position.count; i++) {
-          for (const slot of slotsOf(mesh, i)) bound.add(mesh.skeleton.bones[slot])
+          for (const slot of slotsOf(mesh, i, whale)) bound.add(mesh.skeleton.bones[slot])
         }
       }
       if (!level) for (const anchor of batch.anchors) expect(bound.has(anchor)).toBe(true)
@@ -138,8 +139,8 @@ animal('Seal',buildSeal,{...look,bend:0,strokePhase:0,stroke:0,arch:0,hump:0,hum
 animal('Fox',buildFox,{...look,stride:0,gait:0,crouch:0,pounce:0,curl:0,tailLift:0,tailSway:0,
   ears:0,playBow:0},14,[6000,2500,400])
 const whale = {...look,strokePhase:0,stroke:0,bend:0,arch:0,flipperL:0,flipperR:0,melon:0,purse:0,blowhole:0}
-animal('Beluga',buildBeluga,whale,11,[9000,4000,1200])
-animal('Narwhal',buildNarwhal,whale,10,[9000,4000,1200])
+animal('Beluga',buildBeluga,whale,15,[9000,3000,1200])
+animal('Narwhal',buildNarwhal,whale,14,[9000,3000,1200])
 
 // The hitch used to pulse the lounging arch, which lifts chest and tail together: the seal rocked
 // on one point of its belly like a boat while it slid along at a steady ease. A seal that floats,

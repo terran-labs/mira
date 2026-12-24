@@ -12,7 +12,7 @@ function spiral(skull: Sculpt) {
   const turns = 4.5
   for (let i = 0; i <= 24; i++) {
     const t = i/24
-    shaft.push([.57+2.1*t,height,offset,.046-.032*t])
+    shaft.push([.57+2.1*t,height,offset,.014+.032*(1-t)**1.2])
   }
   shaft.push([2.678,height,offset,.011],[2.683,height,offset,.005])
   skull.loft(shaft,p => {
@@ -20,10 +20,10 @@ function spiral(skull: Sculpt) {
     return mix(ivory,flax,.52*smooth(Math.cos(phase),-.38,1))
   },{rings:12,steps:1,grain:.05})
   for (let i = 0; i <= 63; i++) {
-    const t = i/63, angle = -2*Math.PI*turns*t, radius = .046-.032*t
+    const t = i/63, angle = -2*Math.PI*turns*t, radius = .014+.032*(1-t)**1.2
     ridge.push([.57+2.1*t,height+radius*Math.cos(angle),offset+radius*Math.sin(angle),.0032-.002*t])
   }
-  skull.tube(ridge,ivory,5,1)
+  skull.tube(ridge,ivory,6,1)
 }
 
 export const buildNarwhal: IceBuilder<WhalePose> = (ctx,scale = 1) => whale(ctx,scale,spiral)

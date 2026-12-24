@@ -26,6 +26,7 @@ import {
 } from './models'
 import { fromEye2, levelAt, mountSeaFamily, nearX, nearZ, newShielded, type SeaCast, type SeaFamilyContext, type SeaFamilyHandle, type SeaFrame, type SeaStage, type Shielded } from './family'
 import { placeRoot } from './rigs'
+import { strokePhase, swimWave } from './swimBody'
 import { ReefSchools, createReefFishMaterial, type ReefFishModel } from './schools'
 import { CALF_SCALE, SAND_RAYS, isDesertSea, planDesertSea, type DesertSeaPlan } from './worlds'
 
@@ -87,20 +88,21 @@ export function poseGrazer(root: THREE.Object3D, j: SandGrazerJoints, pose: Swim
   const slot = Math.floor(t / 37), into = (t - slot * 37) / 6
   const roll = calf && into < 1 && (slot + (member.seed & 3)) % 3 === 0 ? TAU * smooth(into) * (1 - graze) * (1 - pose.breath) : 0
   placeRoot(root, pose, x, z, pose.pitch * 0.7 * (1 - graze) - 0.28 * graze + 0.12 * pose.breath, pose.roll * 0.5 * (1 - graze) + roll)
-  const effort = Math.min(1, 0.25 + pose.speed / 1.4) * (1 - 0.8 * graze)
-  const w = TAU * (member.sway + member.beat * 0.32 * t)
-  j.chest.rotation.z = effort * 0.05 * Math.sin(w)
-  j.tail1.rotation.z = effort * 0.16 * Math.sin(w - 0.9) + 0.12 * graze
-  j.tail2.rotation.z = effort * 0.24 * Math.sin(w - 1.8) + 0.1 * graze
-  j.fluke.rotation.z = effort * 0.36 * Math.sin(w - 2.7)
-  // Grazing: the head swings a little from side to side and the lip nibbles.
-  const nibble = graze * Math.sin(t * 5.2 + member.sway * TAU)
-  j.head.rotation.set(0, graze * 0.16 * Math.sin(t * 0.7 + member.sway * TAU), 0.14 * pose.breath - 0.1 * graze - effort * 0.04 * Math.sin(w))
-  j.lip.rotation.set(0, 0, -0.18 * graze + 0.14 * nibble)
-  // Flippers: paddling gently under way, propped on the bed while grazing.
-  const paddle = effort * 0.3 * Math.sin(w * 0.5)
-  j.flipperL.rotation.set(-0.25 - paddle + 0.5 * graze, 0.25, 0)
-  j.flipperR.rotation.set(0.25 + paddle - 0.5 * graze, -0.25, 0)
+  const effort = (.25 + .75*smooth(pose.speed/1.05)) * (1 - .8*graze)
+  const w = strokePhase(t,member.beat*.32,member.sway)
+  const search = graze*.16*Math.sin(t*.7 + member.sway*TAU)
+  swimWave(j,w,effort,pose.roll,search,.14*pose.breath - .1*graze,-.24*graze)
+  const nibble = graze*Math.sin(t*5.2 + member.sway*TAU)
+  j.lip.rotation.z = -.18*graze + .14*nibble
+  // One fore stroke for two tail beats. Halving the wrapped tail phase
+  // would reset the paddle in mid stroke.
+  const beat = strokePhase(t,member.beat*.16,member.sway*.5)
+  const paddle = .25 + effort*.3*Math.sin(beat) - .5*graze
+  const trail = .18*effort*Math.sin(beat-1)
+  j.left.arm.rotation.set(-paddle-.32*pose.roll,.25,0)
+  j.right.arm.rotation.set(paddle-.32*pose.roll,-.25,0)
+  j.left.tip.rotation.x = -trail
+  j.right.tip.rotation.x = trail
 }
 
 /**

@@ -21,8 +21,10 @@
  * 'rest', 'tusk'; 'look' is applied by the family when someone waits nearby (index.ts).
  * There is no fear state because none exists.
  */
+import { wrapCoord } from '../../../../shared/wrap'
 import { hash2, subSeed } from '../../terrain/noise'
 import { SHELF_DROP, leadEdgeAt, type LeadPlan } from '../../terrain/seaLeads'
+import { strokePhase } from '../seaFauna/swimBody'
 import type { WhalePose } from './models/types'
 import type { IceWorld } from './plan'
 import type { IceBody } from './pose'
@@ -41,6 +43,7 @@ const BREATH_PITCH = 0.44
 /** Where along the tusk (root frame, metres at scale 1) the two greeting tusks cross, and their pitch. */
 const CROSS_AT = 3.1, CROSS_PITCH = 0.7
 const REST = 46
+const CROSS_HEIGHT = 1
 
 export interface NarwhalMember { scale: number; back: number; lane: number; calf: boolean; breathEvery: number; breathPhase: number; slot: number }
 
@@ -213,6 +216,8 @@ function lineAt(pod: NarwhalPod, s: number, out: { x: number; z: number; hx: num
 const segA = { x: 1, z: 0 }, segB = { x: 1, z: 0 }
 
 const scratch = { x: 0, z: 0, hx: 1, hz: 0 }
+const ahead = { ...scratch }
+const signedTurn = (cross: number) => Math.max(-1,Math.min(1,3*cross))
 
 /**
  * Where a member travels at loop distance `s`: out along the right lane, an easy half loop at the far
@@ -263,11 +268,23 @@ export function greetingPlace(pod: NarwhalPod, slot: number, scale: number): typ
   // Right of the heading is (-ez, ex); the tusk is 0.09 m to the left, -0.09 along it.
   const lat = -0.09 * scale
   const ax = scratch.x - (ex * flat + -ez * lat), az = scratch.z - (ez * flat + ex * lat)
-  const my = pod.sea + 1.0
+  const my = pod.sea + CROSS_HEIGHT
   greet.y = my - up
   if (slot === 0) { greet.x = ax; greet.z = az; greet.hx = ex; greet.hz = ez }
   else { greet.x = 2 * scratch.x - ax; greet.z = 2 * scratch.z - az; greet.hx = -ex; greet.hz = -ez }
   return greet
+}
+
+/** The next time the two adults cross tusks, in room seconds. The plan's
+ * line can run through a map seam. Return the crossing on the central tile
+ * and the first adult's heading so a visitor can see the pair side on. */
+export function nextNarwhalMeeting(pod: NarwhalPod | null, size: number, now: number) {
+  if (!pod || !Number.isFinite(now)) return null
+  const phase = wrap(now + pod.offset, pod.period)
+  const t = now + wrap(pod.out + pod.rest / 2 - phase, pod.period)
+  lineAt(pod, pod.length, scratch)
+  const { x, z, hx, hz } = scratch
+  return { x: wrapCoord(x, size), y: pod.sea + CROSS_HEIGHT, z: wrapCoord(z, size), t, hx, hz }
 }
 
 /** One narwhal at time t. */
@@ -275,7 +292,9 @@ export function narwhalAt(pod: NarwhalPod, m: number, plan: LeadPlan, world: Ice
   const member = pod.members[m]
   const u = wrap(t + pod.offset, pod.period)
   const L = pod.length
-  pose.headYaw = 0; pose.headPitch = 0; pose.headRoll = 0; pose.blink = 0
+  pose.headYaw = 0; pose.headPitch = 0; pose.headRoll = 0
+  const blink = wrap(t + member.breathPhase, member.breathEvery * .47)
+  pose.blink = ease(blink / .12) * ease((.38 - blink) / .22)
   pose.bend = 0; pose.arch = 0; pose.flipperL = 0.2; pose.flipperR = 0.2; pose.melon = 0; pose.purse = 0; pose.blowhole = 0
   body.roll = 0
   // Loop distance: out to the far end, a rest there, then on round the loop and home.
@@ -295,8 +314,13 @@ export function narwhalAt(pod: NarwhalPod, m: number, plan: LeadPlan, world: Ice
   let y = pod.sea - cruise
   let pitch = 0
   body.act = 'travel'
-  pose.stroke = 1 - 0.8 * resting
-  pose.strokePhase = ms / 2.2 * Math.PI * 2
+  pose.stroke = 1 - .85*resting
+  // Distance stops during a greeting and wraps at home. The stroke keeps
+  // its own continuous time, even as the pod slows to tread water.
+  pose.strokePhase = strokePhase(t,NARWHAL_SPEED / (2.2*Math.sqrt(member.scale)),member.breathPhase)
+  loopAt(pod,ms+1,member.lane,ahead)
+  pose.bend = signedTurn(here.hx*ahead.hz-here.hz*ahead.hx)*(1-resting)
+  body.roll = pose.bend*.32
   // Breathing on its own rhythm while travelling: rise head first, tusk out, a blow, sink away.
   const b = wrap(t + member.breathPhase, member.breathEvery)
   if (b < 7) {
@@ -305,7 +329,7 @@ export function narwhalAt(pod: NarwhalPod, m: number, plan: LeadPlan, world: Ice
     const k = Math.sin(clamp01(b / 7) * Math.PI)
     y = pod.sea - cruise + (cruise - 0.6) * k
     pitch = k * BREATH_PITCH * (1 - 2 * ease((b - 3.5) / 2.5))
-    pose.blowhole = b > 2.5 && b < 4.5 ? 1 : 0
+    pose.blowhole = ease((b - 2.42) / .16) * ease((4.58 - b) / .16)
     pose.arch = 0.25 * k
     if (k > 0.3 && resting === 0) body.act = 'breathe'
   }
@@ -321,7 +345,6 @@ export function narwhalAt(pod: NarwhalPod, m: number, plan: LeadPlan, world: Ice
     const upright = member.calf ? 0.9 : 1.15
     pitch = pitch + (upright - pitch) * resting
     y = y + (pod.sea - 1.0 * member.scale - y) * resting
-    pose.stroke = 0.15
     body.act = 'rest'
     // Two adults drift to face each other across the middle, close enough that their raised tusks
     // cross at one point a metre above the water, hold, part and drift back: a slow greeting.
