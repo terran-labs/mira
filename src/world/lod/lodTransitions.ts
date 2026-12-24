@@ -196,7 +196,10 @@ export class LodField {
         level[i] = back
         mix[i] = 1 - mix[i]
       }
-    } else {
+    }
+    // Also in the step that ends a fade: a caller may skip frames while the camera is still and
+    // nothing fades, and an object two levels off would then stop half way.
+    if (mix[i] >= 1) {
       const want = wantedLevel(metric, reaches, level[i], lodHysteresis.value)
       if (want !== level[i]) {
         // One level at a time, so a fade is always between neighbours that were built to match.

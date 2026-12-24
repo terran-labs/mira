@@ -81,6 +81,17 @@ describe('level of detail transitions (#1015)', () => {
     }
   })
 
+  it('goes all the way to the level it wants under a camera that jumped and then stands still', () => {
+    // Plant systems skip a frame when the camera is still and nothing fades. A plant two levels off
+    // was left at the middle one until the camera moved again.
+    for (const kind of lodKinds()) {
+      const reaches = kind.reaches(), field = new LodField(kind, 1)
+      field.begin(); field.step(0, reaches[reaches.length - 1] * 2, FRAME)
+      do { field.begin(); field.step(0, 0, FRAME) } while (field.fading)
+      expect(field.level[0], kind.id).toBe(0)
+    }
+  })
+
   it('holds its level while the camera rocks across a switch point', () => {
     expect(lodHysteresis.value).toBeGreaterThan(0)
     for (const kind of lodKinds()) {
