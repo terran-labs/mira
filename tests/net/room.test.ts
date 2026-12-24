@@ -781,6 +781,26 @@ describe('Room idle reset', () => {
     expect(room.snapshot().params['terrain.alpineRelief']).toBe(expected)
   })
 
+  // Bug caught (#973): alone on Alpine, a slow reload kept the mountains and the place but put
+  // gravity, sea, sky and game settings back to defaults, because the room refused the whole offer.
+  it('a returning Alpine host brings back gravity without changing the ground', () => {
+    const alpine = { 'terrain.kind': 2, 'terrain.alpineAscent': 1, 'terrain.alpineRelief': 4, 'world.seed': 4242 }
+    const a = join('A', alpine, { alpineRelief4: true, sparseWorld: true })
+    send(a.peer, { type: 'param', id: 'world.gravity', value: 3 })
+    live(a.peer)
+    // The page unloads (it says it is leaving) and takes more than the 15 s left reset to come back.
+    send(a.peer, { type: 'leave' })
+    room.disconnect(a.peer)
+    for (let t = 0; t < 20; t++) { clock += 1000; room.tick() }
+    expect(room.snapshot().params['world.gravity']).toBe(GRAVITY_DEFAULT())
+    expect(room.snapshot().params['world.seed']).toBe(4242)
+    // It offers its own settings back, on another seed and relief to show the ground is not taken.
+    const back = join('A', { ...alpine, 'world.seed': 7, 'terrain.alpineRelief': 2, 'world.gravity': 3 }, { alpineRelief4: true, sparseWorld: true })
+    expect(knownParams(back.peer.json)['world.gravity']).toBe(3)
+    expect(knownParams(back.peer.json)['world.seed']).toBe(4242)
+    expect(room.snapshot().params).toMatchObject({ 'world.gravity': 3, 'world.seed': 4242, 'terrain.alpineRelief': 4 })
+  })
+
   it('keeps the world while someone plays, even past the idle limit', () => {
     const a = join('A')
     send(a.peer, { type: 'param', id: 'sun.timeOfDay', value: 23 })

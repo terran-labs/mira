@@ -1578,6 +1578,32 @@ export class Room {
       }
       this.vacant = false
       if (this.players.size > 0) this.broadcastReset('join', 0, prevValues)
+    } else if (bringsWorld && incoming && !namedSierra && this.establishedWorld && currentVersion > 0) {
+      // A versioned Alpine room keeps its own ground, so the block above is skipped whole. But
+      // the first player into it still brings everything that is not ground, as on every other
+      // planet: an idle reset put gravity, sea, sky, weather and game settings at their defaults,
+      // and a host returning from a slow reload offers theirs back (#973). The seed, the
+      // terrain settings and the name stay the room's.
+      const prevValues = this.players.size > 0 ? new Map(this.values) : null
+      let changed = false
+      for (const id in incoming) {
+        if (!Object.hasOwn(incoming, id) || TERRAIN_PARAM_IDS.has(id) || id === 'world.nameSeed' || !acceptsIncoming(id)) continue
+        if (id === voiceOn.def.id && this.players.size > 0) continue
+        const value = incoming[id]
+        if (id === gameMode.def.id && msg.modes !== 2 && value === MODE_TAG) continue
+        const before = this.values.get(id)
+        this.storeParam(id, value)
+        if (this.values.get(id) !== before) changed = true
+      }
+      if (changed) {
+        const mode = this.paramNumber(gameMode.def)
+        if (mode !== this.mode) {
+          this.mode = mode
+          this.resetRound()
+          logEvent('mode', { room: this.tag, mode, by: 0, via: 'join' })
+        }
+        if (this.players.size > 0) this.broadcastReset('join', 0, prevValues)
+      }
     }
     if (keepTerrain) this.vacant = false
     this.establishedWorld = true
