@@ -2940,7 +2940,7 @@ export class Shell implements System {
     this.game.input.suspended = user || this.menuVisible || this.inviteOpen || this.exitAsking || this.aboutOpen || this._livePhotoOpen
     if (user) {
       this.game.input.mouseFire = false
-      veil.querySelector('.pause-how')!.textContent = this.touch.available ? 'Tap to resume' : 'Click to resume'
+      veil.querySelector('.pause-how')!.textContent = this.touch.inUse ? 'Tap to resume' : 'Click to resume'
       veil.querySelector('small')!.hidden = this.playerCount < 2
       if (!this.aboutOpen) veil.focus({ preventScroll: true })
     }
@@ -2972,7 +2972,7 @@ export class Shell implements System {
   get livePhotoOpen(): boolean { return this._livePhotoOpen }
 
   private livePhotoDefaultHint(): string {
-    return this.touch.available
+    return this.touch.inUse
       ? 'Drag to look · Pinch to zoom · Two-finger drag to pan'
       : 'Drag to look · WASD / Arrows move · E / Q up & down · Scroll zoom · H hide UI · C capture · Esc exit'
   }
@@ -5222,8 +5222,8 @@ export class Shell implements System {
       button.style.setProperty('--rim-angle', `${angle.toFixed(1)}deg`)
     }, { signal, passive: true })
   }
-  /** Desktop with a mouse only: phones and tablets have their thumb controls. */
-  private get capturesCursor(): boolean { return !this.touch.available && typeof this.game.canvas.requestPointerLock === 'function' }
+  /** With a mouse only: on a touchscreen the thumb controls steer the camera. */
+  private get capturesCursor(): boolean { return !this.touch.inUse && typeof this.game.canvas.requestPointerLock === 'function' }
   private cursorRequest = 0
   private cursorPending = false
   private async captureCursor(entering = false): Promise<void> {
@@ -5378,7 +5378,7 @@ export class Shell implements System {
    * full list, which stays for its whole time because the player asked for it.
    */
   showHelp(full = true): void {
-    const hint = this.element.querySelector<HTMLElement>('.spawn-help')!, touch = this.touch.available
+    const hint = this.element.querySelector<HTMLElement>('.spawn-help')!, touch = this.touch.inUse
     // The first look is the control tips (updateTips), taught by use: keys on a keyboard, the
     // on-screen buttons' names on touch.
     // Entering or changing vehicle: the tips when they are on; otherwise no card at all, so the
@@ -5478,7 +5478,7 @@ export class Shell implements System {
    * sheet (H) or a stuck hint holds it. On touch the lines name the on-screen buttons.
    */
   updateTips(dt: number, input: Omit<TipInput, 'touch' | 'tagAllowed'>): void {
-    const touch = this.touch.available
+    const touch = this.touch.inUse
     const card = this.tipsCard ??= this.element.querySelector<HTMLElement>('.spawn-help')!
     // Tips off (the default): nothing is drawn, measured or observed for them. A phone still keeps
     // its bands: its upright chat line is placed below the readouts (chat.css); that observer
@@ -5578,7 +5578,7 @@ export class Shell implements System {
   private cachedHelpEntries: ReturnType<typeof helpEntries> = []
   private hoverSubMode: 'dive' | 'sub' | null = null
   private updateContextHelp(dt: number, knownNow?: number): void {
-    const now = knownNow ?? performance.now(), touch = this.touch.available, vehicle = this.drivenVehicle
+    const now = knownNow ?? performance.now(), touch = this.touch.inUse, vehicle = this.drivenVehicle
     const locked = document.pointerLockElement === this.game.canvas
     if (this.liftOffUntil && (now >= this.liftOffUntil || !vehicle || vehicle.kind !== 'jet' || vehicle.zorbed || this.game.input.state.special || this.telemetry.altitude >= 2.5)) {
       this.liftOffUntil = 0; this.touch.highlight(null)
@@ -5648,7 +5648,7 @@ export class Shell implements System {
     dialog.setAttribute('closedby', 'any')
     dialog.setAttribute('aria-labelledby', 'vehicle-switcher-title')
     dialog.innerHTML = `<header data-scroll-header-rule><h2 id="vehicle-switcher-title">Vehicle Switcher</h2><button type="button" class="card-close" aria-label="Close">${CARD_CLOSE}</button></header>
-      <section data-scroll-header-body><p>Choose a vehicle. ${this.touch.available ? "You can also switch in the Game card." : "Press V to switch again."}</p>
+      <section data-scroll-header-body><p>Choose a vehicle. ${this.touch.inUse ? "You can also switch in the Game card." : "Press V to switch again."}</p>
       <div class="wi-vehicle-picker" role="radiogroup" aria-label="Vehicle"></div></section>`
     dialog.querySelector('button')!.onclick = () => dialog.close()
     const current = this.activeVehicleKind === 'buggy' ? 'buggy-syn3h' : this.activeVehicleKind
@@ -6313,7 +6313,7 @@ export function attachGameShell(game: Game, player: Vehicle, terrain: Terrain, s
     // Only the player's own driving teaches: the arrival's descent sets the jet's throttle itself.
     let hint: Hint | null = null
     if (shell.playing && !shell.transitioning) {
-      hintInput.kind = activePlayer.kind; hintInput.touch = shell.touch.available; hintInput.altitude = clearance
+      hintInput.kind = activePlayer.kind; hintInput.touch = shell.touch.inUse; hintInput.altitude = clearance
       hintInput.speed = speed; hintInput.steer = input.x; hintInput.pitch = input.y; hintInput.throttle = input.z
       hintInput.hoverMode = !input.special; hintInput.canLiftOut = activePlayer.canLiftOut
       hintInput.zorbed = activePlayer.zorbed; hintInput.zorbAvailable = zorbSpeed.value > 0

@@ -45,7 +45,7 @@ describe('Shell.applyPause direct-pause touch cancellation', () => {
       aboutOpen: false,
       _livePhotoOpen: false,
       playerCount: 1,
-      touch: { available: true, cancelActive },
+      touch: { available: true, inUse: true, cancelActive },
       skyTooltip: { hide: hideTooltip },
       audio: { pause: audioPause, resume: audioResume },
       game: { input },

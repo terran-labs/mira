@@ -39,7 +39,7 @@ function awayFromPad() {
   vi.stubGlobal('document', document)
   const net = { gear: { current: 'bungee' }, bungee: { attached: false } }
   const shell = Object.assign(Object.create(Shell.prototype), {
-    started: true, element: document, inspector: { open: false }, touch: { available: true },
+    started: true, element: document, inspector: { open: false }, touch: { available: true, inUse: true },
     sessionNet: () => net, nearVehiclePad: () => false, openVehicleSwitcher: vi.fn(),
   })
   const event = { code: 'KeyV', target: new KeyTarget(), preventDefault: vi.fn(), stopImmediatePropagation: vi.fn() }

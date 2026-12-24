@@ -43,7 +43,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return (target as { isContentEditable?: boolean }).isContentEditable === true
 }
 
-const HELD_DRIVE_KEYS = new Set([
+export const HELD_DRIVE_KEYS = new Set([
   'KeyW', 'KeyS', 'KeyA', 'KeyD',
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
   'KeyR', 'KeyF', 'KeyE', 'KeyQ',

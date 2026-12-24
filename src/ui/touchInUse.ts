@@ -1,0 +1,36 @@
+/**
+ * Whether the player is using the touchscreen right now (#972). A laptop with a touchscreen reports touch
+ * for good, so having one says nothing about what the hands are on: it got the phone's thumb buttons, and
+ * no cursor capture, under a mouse and keyboard.
+ *
+ * It starts from the device's main pointer. A touch turns it on; a mouse, on a device that has one, or a
+ * driving key turns it off. It listens in the capture phase, so whatever handles the same press already
+ * sees the new answer.
+ */
+import { HELD_DRIVE_KEYS } from '../core/Input'
+
+export interface TouchDevice {
+  available: boolean
+  /** The main pointer is a finger: (pointer: coarse). */
+  coarse: boolean
+  /** Some pointer is a mouse or trackpad: (any-pointer: fine). */
+  fine: boolean
+}
+
+export function watchTouchInUse(target: EventTarget, device: TouchDevice, typing: () => boolean, change: (inUse: boolean) => void, signal: AbortSignal): boolean {
+  let inUse = device.available && (device.coarse || !device.fine)
+  const start = inUse
+  if (!device.available) return start
+  const set = (next: boolean) => { if (next !== inUse) { inUse = next; change(next) } }
+  const pointer = (event: Event) => {
+    const type = (event as PointerEvent).pointerType
+    if (type === 'touch') set(true)
+    else if (type === 'mouse' && device.fine) set(false)
+  }
+  for (const type of ['pointerdown', 'pointermove']) target.addEventListener(type, pointer, { capture: true, passive: true, signal })
+  target.addEventListener('keydown', event => {
+    // The thumb buttons press keys of their own (LET OUT is V); none of those is a driving key.
+    if (!typing() && HELD_DRIVE_KEYS.has((event as KeyboardEvent).code)) set(false)
+  }, { capture: true, signal })
+  return start
+}
