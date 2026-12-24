@@ -77,7 +77,7 @@ export class CloudBackdrop extends Node {
     }
     renderer.contextNode = scoped
     try {
-      draw.call(renderer, object, scene, camera, geometry, material, group, lights, clipping, id)
+      draw.call(renderer, object, scene, camera, geometry, material, group, lights, clipping, id ?? this.drawId)
     } finally {
       renderer.contextNode = previous
     }
@@ -91,6 +91,14 @@ export class CloudBackdrop extends Node {
     private readonly surfaceCloud: N = null,
     temporal = true,
     msaa = false,
+    /**
+     * Three keeps one render object per mesh, material, target and pass id, and discards it, with a
+     * shader nothing else uses, when the draw's context changes. The cloud march differs between the
+     * full effects and the dropped ones, so each draws under its own id and neither evicts the other:
+     * the cockpit glass was rebuilt in view each time the effects came back (#911). Name the variant,
+     * not the graph, so a rebuilt graph replaces its predecessor's render objects.
+     */
+    private readonly drawId = 'clouded',
   ) {
     super('vec4')
     this.updateBeforeType = temporal ? NodeUpdateType.NONE : NodeUpdateType.FRAME

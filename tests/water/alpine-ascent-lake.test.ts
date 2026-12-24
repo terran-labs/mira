@@ -47,11 +47,12 @@ it.each([1, 2])('keeps the valley lake open and the frozen shore road dry after 
   expect(reply.key).toBe(key)
   const data = reply.data
   expect(data.settings.alpineRelief).toBe(alpineRelief)
-  if (alpineRelief === 2) {
-    expect(data.treeOriginalSlots?.length).toBe(data.trees.length / TREE_STRIDE)
-    expect(data.treeOriginalSlots?.every((v, i, a) => i === 0 || v > a[i - 1])).toBe(true)
-  } else {
-    expect(data.treeOriginalSlots).toBeUndefined()
+  // Relief 2 compacts groves; either relief may take trees off cliff faces (#917). Whenever trees
+  // left their slots, the slots cross the worker with the trees and still ascend.
+  if (alpineRelief === 2) expect(data.treeOriginalSlots).toBeDefined()
+  if (data.treeOriginalSlots) {
+    expect(data.treeOriginalSlots.length).toBe(data.trees.length / TREE_STRIDE)
+    expect(data.treeOriginalSlots.every((v, i, a) => i === 0 || v > a[i - 1])).toBe(true)
   }
   const ascent = data.alpineAscent
   const lake = ascent?.lake
