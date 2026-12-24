@@ -21,6 +21,10 @@ interface LoftOptions {
   grain?: number
   axis?: [number, number, number]
   direction?: number
+  /** Cut the sections vertically even where the back rises steeply. */
+  vertical?: boolean
+  /** Long guard hairs per ring, with a downward bias relative to the loft. */
+  comb?: { locks: number; drop: number }
 }
 
 export function scenery<T extends THREE.Material>(material: T, mobile: boolean): T {
@@ -180,7 +184,7 @@ export class Sculpt {
     this.b = this.builds[0]
   }
 
-  private loftAt(level: number, points: number[][], paint: THREE.ColorRepresentation | Paint, { rings = 12, steps = 2, coat: fur = 0, grain = 1, axis, direction = -1 }: LoftOptions) {
+  private loftAt(level: number, points: number[][], paint: THREE.ColorRepresentation | Paint, { rings = 12, steps = 2, coat: fur = 0, grain = 1, axis, direction = -1, vertical, comb }: LoftOptions) {
     const mid = level === 1, far = level === 2
     this.b = this.builds[level]
     // From a distance whiskers, lashes and toes are below a pixel: leave them out.
@@ -218,7 +222,8 @@ export class Sculpt {
     for (let i = 0; i < rows.length; i++) {
       const center = centers[i]
       const prev = centers[i - 1] ?? center, next = centers[i + 1] ?? center
-      sTangent.subVectors(next, prev).normalize()
+      if (vertical) sTangent.set(1, 0, 0)
+      else sTangent.subVectors(next, prev).normalize()
       if (Math.abs(sSide.dot(sTangent)) > .995) sSide.set(0, 1, 0)
       sUp.crossVectors(sSide, sTangent).normalize()
       sSide.crossVectors(sTangent, sUp).normalize()
@@ -233,7 +238,9 @@ export class Sculpt {
         const top = Math.cos(angle), flank = Math.sin(angle)
         sPt.copy(center).addScaledVector(sUp, rh * top).addScaledVector(sSide, rw * flank)
         const shade = shadeAt(sPt, top, flank, along)
-        this.vertex(sPt, shade, u, k * wraps * invCount)
+        // Turn the grain down the sides of the barrel. The sine keeps the seam continuous.
+        const sweep = comb ? comb.drop * flank * (along - .5) : 0
+        this.vertex(sPt, shade, u, k * wraps * invCount + sweep)
         if (i && k) {
           const end = start + k
           const base = previousRing + k - 1
@@ -242,12 +249,39 @@ export class Sculpt {
       }
       previousRing = start
       if (coat && i && i < rows.length - 1) {
-        const amount = (this.mobile ? .12 : 1) * count * 2.6
+        const amount = comb ? Math.ceil(comb.locks * (this.mobile ? .36 : 1)) : (this.mobile ? .12 : 1) * count * 2.6
         const spanHalf = next.distanceTo(prev) * .55
         for (let k = 0; k < amount; k++) {
-          const t = this.random() * tau
+          const t = comb ? (k + this.random()) * tau / amount : this.random() * tau
           const top = Math.cos(t), flank = Math.sin(t)
           const n = new V().copy(sUp).multiplyScalar(top / rh).addScaledVector(sSide, flank / rw).normalize()
+          if (comb) {
+            // Follow the taper as well as the section. Hairs on the rump would otherwise leave
+            // the body at the root. Project gravity along the skin before lifting the tips.
+            sV0.subVectors(next, prev).addScaledVector(sUp, top * (rows[i+1][3] - rows[i-1][3]))
+              .addScaledVector(sSide, flank * (rows[i+1][4] - rows[i-1][4]))
+            n.addScaledVector(sTangent, -sV0.dot(n) / Math.max(.001, sV0.dot(sTangent))).normalize()
+            sPt.copy(center).addScaledVector(sUp, top * rh).addScaledVector(sSide, flank * rw)
+              .addScaledVector(sV0, (this.random() - .5) * .46)
+            const length = coat * (.47 + .76 * this.random())
+            const w = length * (.045 + .065 * this.random())
+            sTip.copy(sTangent).multiplyScalar(direction)
+            sTip.y -= comb.drop * (.65 + .7 * this.random())
+            sTip.addScaledVector(n, -sTip.dot(n)).normalize()
+            sAcross.crossVectors(sTip, n).normalize()
+            sTip.addScaledVector(n, .18 + .16 * this.random()).addScaledVector(sAcross, (this.random() - .5) * .26)
+              .multiplyScalar(length).add(sPt)
+            const idx = this.b.positions.length / 3
+            this.b.fringe.push([idx, n])
+            sShade.copy(shadeAt(sPt, top, flank, along)).multiplyScalar(.66 + .36 * this.random())
+            const v = this.random()
+            sPt.addScaledVector(n, -.04 * length)
+            this.vertex(sV0.copy(sPt).addScaledVector(sAcross, -w), sShade, u, v - 4*w)
+            this.vertex(sV1.copy(sPt).addScaledVector(sAcross, w), sShade, u, v + 4*w)
+            this.vertex(sTip, sShade.multiplyScalar(1.34), u + 3*length, v)
+            this.b.indices.push(idx, idx + 1, idx + 2)
+            continue
+          }
           sAcross.crossVectors(n, sTangent).normalize()
           const length = coat * (.35 + this.random() * .9)
           const w = length * (.065 + .09 * this.random())
