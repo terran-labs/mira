@@ -35,8 +35,16 @@ export interface YetiCue {
   nod: number; turn: number; tilt: number; lean: number; sway: number
   sit: number; voiceOpen: number
 }
+/** Horizontal world direction, with a separate signal for the two worlds above the sun. */
+export interface YetiSunset {
+  x: number
+  z: number
+  weight: number
+  alignment: number
+}
 export interface YetiContext {
   gathering?: YetiGathering
+  sunset?: Readonly<YetiSunset>
   /** Local hour at home. */
   hour: number
   /** Ease 0 to 1 on arrival, back to 0 before walking. */
