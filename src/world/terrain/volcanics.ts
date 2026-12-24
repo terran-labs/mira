@@ -29,13 +29,13 @@ import { createLavaMaterial, getLavaContacts } from '../../fx/material'
 import { type BankDisc, type BankStrip, LavaBankField, bankLightNow, bankStyleNow, setBankLight } from './lavaBanks'
 import { LavaBankRocks } from './LavaBankRocks'
 import { LavaBankEmbers } from './LavaBankEmbers'
-import { applyCurve, horizonState, markStaticCurveTree, overHorizon } from '../curve'
+import { applyCurve, horizonState, markStaticCurveTree, overHorizon, surfaceReach } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { setWaterSplitBed } from '../water/sideOfSurface'
 import type { TerrainData } from './generate'
 import { sampleMagmaGeyser, type MagmaGeyserState } from './geysers'
 import { createLeadWallMaterial, createSeaIceMaterial, currentSeaLeads, seaFrozen, seaLeadEdgeAt, seaLeadOpen, seaLeadRevision, seaLeadShelf, seaLeadWalls, seaLeadsPresent, SEA_ICE_FRICTION } from './seaIce'
-import { leadInSight, WALL_LIP_MAX, WALL_RANGE, wallTileImage, type ShelfTile, type WallTile } from './seaLeads'
+import { openWaterInSight, WALL_LIP_MAX, WALL_RANGE, wallTileImage, type ShelfTile, type WallTile } from './seaLeads'
 import { bakeIceShore, iceShoreAttribute } from './iceShore'
 import { AlpineIceGround, alpineIceLine, liquidFallSheetAtIceLine, splitWaterAtIceLine, tuckStreamIce } from './alpineIce'
 import { alpineAscentActive } from './alpineValley'
@@ -1596,19 +1596,28 @@ export class Volcanics implements System {
   /**
    * Show the open leads' water, shelf and walls where the camera can see them, each at its image nearest the
    * camera (#892). What is past the horizon or behind the camera is hidden (#1019): the water has the picture
-   * behind it copied in every frame it is drawn, over solid ice with no lead in sight too.
+   * behind it copied in every frame it is drawn, over solid ice with no lead in sight too. The water is hidden ring
+   * by ring and never as a group: a climb in quality prepares a hidden mesh only if what holds it is shown.
    */
   private placeLeads(camX: number, camY: number, camZ: number, level: number, size: number, hasFwd: boolean, fx: number, fy: number, fz: number): void {
     const plan = currentSeaLeads()
     if (!this.leadClip || !plan) return
     // The shelf and the walls are cut at the level the leads were planned for; while the sea glides they go with it.
     // Their highest point is the walls' lip, just above the sea; the walls' foot is no deeper than a metre.
-    const curve = horizonState().invR, lift = level - plan.sea, top = level + WALL_LIP_MAX, img = this.wallImage
-    const inSight = (x: number, z: number, radius: number, bottom: number): boolean => !overHorizon(x, z, radius, top) &&
-      !(hasFwd && behindView(x - camX, z - camZ, radius, top - camY, bottom - camY, fx, fy, fz, curve))
-    const water = leadInSight(plan, camX, camZ, (x, z, radius) => inSight(x, z, radius, level))
-    this.leadClip.group.visible = water
-    if (water) this.leadClip.update(camX, camZ, level, this.minGroundInSquare)
+    const curve = horizonState().invR, lift = level - plan.sea, top = level + WALL_LIP_MAX, img = this.wallImage, clip = this.leadClip
+    const waterReach = surfaceReach(level, 0), lipReach = surfaceReach(level, WALL_LIP_MAX)
+    const hidden = (x: number, z: number, radius: number, reach: number, high: number, low: number): boolean => {
+      const dx = x - camX, dz = z - camZ
+      return Math.hypot(dx, dz) > reach + radius || (hasFwd && behindView(dx, dz, radius, high - camY, low - camY, fx, fy, fz, curve))
+    }
+    let rings = 0
+    openWaterInSight(plan, camX, camZ, (x, z, radius) => hidden(x, z, radius, waterReach, level, level), (x, z, radius) => {
+      const d = Math.max(Math.abs(x - camX), Math.abs(z - camZ))
+      rings |= clip.levelsBetween(d - radius, d + radius)
+    })
+    clip.show(rings)
+    if (rings) clip.update(camX, camZ, level, this.minGroundInSquare)
+    const inSight = (x: number, z: number, radius: number, bottom: number): boolean => !hidden(x, z, radius, lipReach, top, bottom)
     for (const { mesh, tile } of this.leadShelf) {
       wallTileImage(tile, camX, camZ, size, Infinity, img)
       this.showLeadTile(mesh, inSight(tile.cx + img.ox, tile.cz + img.oz, tile.radius, tile.bottom + lift), img, lift)
