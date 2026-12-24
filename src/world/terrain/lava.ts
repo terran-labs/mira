@@ -154,6 +154,15 @@ function fordsOn(data: TerrainData): boolean {
 
 /** Half the width of a ford along the river: the road's level strip plus 2 m each side. */
 const FORD_HALF = ROAD_FLAT_HALF + 2
+/** The steepest a road may run where a river fords it: water cannot lie level across a slope. */
+const FORD_ROAD_GRADE = 0.06
+/**
+ * How far along a road, each way from the channel's edge, a ford's ramp may regrade it
+ * (gradeFordBanks), and so how far each way a road must be gentle to be forded (fordableAt).
+ * A ramp at the usual 0.16 meets a road rising at FORD_ROAD_GRADE within this run where the
+ * stream arrives up to 2.2 m below the road.
+ */
+const FORD_RAMP_RUN = 22
 
 /** Lake surface above the flat caldera floor. */
 export const LAKE_DEPTH = 1.5
@@ -239,10 +248,21 @@ function calderaOutflow(data: TerrainData, sampler: HeightSampler): Planned {
   return { pts, dirX, dirZ, overflow: true }
 }
 
-/** Flat plain roads and gentle level stretches of hill roads may carry shallow water fords. */
+/**
+ * Whether a river may cross `road` at (x, z) as a shallow ford.
+ *
+ * The ring round the mountain's foot is level ground and may be forded anywhere. A hill road or
+ * a planned outer road (#1009; they run at up to MAX_GRADE, where the classic level stubs they
+ * replace were fordable outright) only where it is gentle over the whole stretch the ford's
+ * ramp may regrade. A stream that arrives below the road has the road cut down to it on either
+ * bank (gradeFordBanks), and a ramp rising at 0.16 never meets a road that climbs away at 0.19:
+ * the cut just stopped, a 1.1 m step in the road two points past its ford (Desert 417,
+ * 24 December 2026, 18 degrees on the collider against a rule of 15). Elsewhere the river stops
+ * at the road, as it does at the road that climbs the mountain.
+ */
 function fordableAt(road: Road, x: number, z: number, minGround?: number): boolean {
-  if (road.kind === 'plain') return true
-  if (road.kind !== 'hill') return false
+  if (road.kind === 'plain' && !road.arrives) return true
+  if (road.kind !== 'hill' && road.kind !== 'plain') return false
   const pts = road.points
   if (pts.length < 2) return false
   let bestI = 0
@@ -252,10 +272,20 @@ function fordableAt(road: Road, x: number, z: number, minGround?: number): boole
     if (d < bestD) { bestD = d; bestI = i }
   }
   if (minGround !== undefined && minGround < pts[bestI].y - 0.5) return false
-  const a = pts[bestI - 2 > 0 ? bestI - 2 : 0]
-  const b = pts[bestI + 2 < pts.length - 1 ? bestI + 2 : pts.length - 1]
-  const ds = Math.sqrt(sq(b.x - a.x) + sq(b.z - a.z))
-  return ds > 1e-4 && Math.abs(b.y - a.y) <= 0.06 * ds
+  // Gentle on every step of the road within the ramp's reach, each way from the crossing.
+  const reach = CHANNEL_HALF + FORD_RAMP_RUN
+  for (const dir of [-1, 1]) {
+    let run = 0
+    for (let i = bestI; run < reach; i += dir) {
+      const j = i + dir
+      if (j < 0 || j >= pts.length) break
+      const ds = Math.sqrt(sq(pts[j].x - pts[i].x) + sq(pts[j].z - pts[i].z))
+      if (Math.abs(pts[j].y - pts[i].y) > FORD_ROAD_GRADE * ds) return false
+      // (Two points on one spot would never advance the run.)
+      run += ds > 1e-4 ? ds : reach
+    }
+  }
+  return true
 }
 
 function planRivers(data: TerrainData, s: HeightSampler): Planned[] {
@@ -461,10 +491,17 @@ function scorch(data: TerrainData, i: number, d: number): void {
   if (w > data.volcanic[i]) data.volcanic[i] = w
 }
 
-/** A stream can arrive below a graded road. Give the player a ramp down to
- * the crossing on either bank, sized by that height difference. */
+/**
+ * A stream can arrive below a graded road. Give the player a ramp down to
+ * the crossing on either bank, sized by that height difference.
+ *
+ * The ramp runs FORD_RAMP_RUN from the channel's edge, the stretch a forded road is gentle over
+ * (fordableAt), and is cut only where it lies below the road. Rising at 0.16 it has met a road
+ * that gentle inside the run wherever the stream arrives up to 2.2 m down; for a deeper stream
+ * it rises as steeply as it must to meet the road by the end of the run, up to the road limit.
+ * So it ends on the road and never in a step.
+ */
 function gradeFordBanks(data: TerrainData, sampler: HeightSampler, river: LavaRiver): void {
-  const approachGrade = MAX_GRADE * 0.8
   for (let j = 1; j < river.points.length; j++) {
     const a = river.points[j - 1], b = river.points[j]
     const x = (a.x + b.x) / 2, z = (a.z + b.z) / 2
@@ -472,7 +509,8 @@ function gradeFordBanks(data: TerrainData, sampler: HeightSampler, river: LavaRi
     if (data.roadDist[iz * data.resolution + ix] > FORD_HALF + data.cell) continue
     const cut = Math.max(sampler.heightAt(a.x, a.z) - a.y, sampler.heightAt(b.x, b.z) - b.y) + FORD_DEPTH
     if (cut <= 0) continue
-    const reach = CHANNEL_HALF + cut / approachGrade + data.cell
+    const approachGrade = Math.min(MAX_GRADE, Math.max(MAX_GRADE * 0.8, FORD_ROAD_GRADE + cut / FORD_RAMP_RUN))
+    const reach = CHANNEL_HALF + FORD_RAMP_RUN + data.cell
     visitNearPolyline(data, [a, b], false, reach, (i, distance, _seg, t) => {
       const road = smoothstep(ROAD_FLAT_HALF + ROAD_SHOULDER, ROAD_FLAT_HALF, data.roadDist[i])
       if (!road) return
