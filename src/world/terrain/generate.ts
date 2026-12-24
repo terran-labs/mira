@@ -1258,8 +1258,13 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
   const band = smoothstep(foot + 45, foot + 115, r) * smoothstep(1.12, 0.9, rr)
   if (band > 0) {
     let clear = 1
-    for (let i = 0; i < L.spawns.length; i++) {
-      const p = L.spawns[i]
+    // With roads that arrive (#1009, terrain.roadArrivals 1) the seven outer road directions
+    // get a corridor too, 90 m clear where the arrival pad's is 160: what a road needs to leave
+    // the foot ring, and no more. Since the world came down to one pad (3 December 2026) their roads
+    // ran into the cliffs that grew there. With the setting off this loop is the pad alone, as before.
+    const lanes = s.roadArrivals === 1 ? L.routeAnchors : L.spawns
+    for (let i = 0; i < lanes.length; i++) {
+      const p = lanes[i]
       const ap = x * p.dirX + localZ * p.dirZ
       if (ap <= 0) continue
       const pr = L.spawnRadius
@@ -1270,10 +1275,12 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
         if (crossP > -230 && crossP < 230) {
           const lp = crossP - approachMeander(pr - ap, S.approach + 31 * i)
           const a = lp < 0 ? -lp : lp
-          clear *= 1 - inward * smoothstep(150, 80, a)
+          clear *= 1 - inward * (i === 0 ? smoothstep(150, 80, a) : smoothstep(84, 45, a))
           if (clear <= 0) break
         }
       }
+      // Only the arrival pad keeps a clearing round it.
+      if (i > 0) continue
       const dx = wrapDelta(x, p.x, worldSize)
       const dz = ctx ? ctx.spawnDz[i] : wrapDelta(z, p.z, worldSize)
       const d2 = dx * dx + dz * dz

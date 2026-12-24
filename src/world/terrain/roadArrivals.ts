@@ -68,7 +68,11 @@ export interface RoadRefusal {
   reachable: number
   /** The furthest of it beyond the foot ring, metres. */
   furthest: number
-  /** 'no target', or what was wrong with the last line tried. */
+  /**
+   * 'box canyon': open ground runs out from the ring and ends hemmed by cliff, so a road there
+   * would be the dead end this module exists to prevent (the ground is at fault, not the road).
+   * 'no target': nothing to arrive at within reach. Otherwise what was wrong with the last line tried.
+   */
   why: string
 }
 
@@ -542,14 +546,30 @@ export function arrivingApproaches(
     if (!starts[index]) continue
     why = 'no target'
     // Try once more only to say why: what the search reached, and what stopped the last line.
+    endDot = DOT_SEARCH
     const road = toOpenGround(index)
+    endDot = DOT_END
     if (road) { accept(index, road); continue }
-    let settled = 0, furthest = 0
+    let settled = 0, furthest = 0, far = -1
     for (let k = 0; k < N; k++) {
       if (dist[k] === Infinity) continue
       settled++
       const out = RR[k] - footRadius(data, UX[k], UZ[k])
-      if (out > furthest) furthest = out
+      if (out > furthest) { furthest = out; far = k }
+    }
+    // A lobe: over a hectare of road ground reaching well out, whose far end has ground
+    // standing 12 m over it within 40 m on five sides of eight.
+    if (why === 'no target' && far >= 0 && furthest >= 120 && settled * LS * LS >= 10000) {
+      const i = far % n, j = (far - i) / n
+      let hemmed = 0
+      for (let d = 0; d < 8; d++) {
+        for (let step = 2; step <= 5; step++) {
+          const qi = i + step * DI[d], qj = j + step * DJ[d]
+          if (qi < 0 || qj < 0 || qi >= n || qj >= n) break
+          if (H[qj * n + qi] > H[far] + 12) { hemmed++; break }
+        }
+      }
+      if (hemmed >= 5) why = 'box canyon'
     }
     ;(data.roadRefusals ??= []).push({ index, reachable: settled * LS * LS / 10000, furthest, why })
   }
