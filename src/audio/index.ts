@@ -10,6 +10,7 @@ import { clampAudioHz } from './nyquist'
 import { airGain, atmoAirDensityNow } from './atmoAcoustics'
 import { AtmosphericMix } from './AtmosphericMix'
 import { audioAtmosphericAcoustics, descentWarp, wildlifeVolume } from './params'
+import { feelWater, hapticPulse, landingFeel } from './haptics'
 import { synthDescentWhoosh, type DescentWhoosh } from './DescentWhoosh'
 import { synthRoomArrival } from './RoomArrival'
 import { touchdownFall } from '../world/water/spraySim'
@@ -55,8 +56,10 @@ export function convoyHorn(voice: number, rootHz: number, minor: boolean, into: 
   else { into.hz = rootHz; into.ratio = third }
   return into
 }
-/** A bot tune's notes against a single horn: a run of them is heard as louder than one. */
+/** The notes a bot tune's players sound together, each against a single horn: a chord is heard as louder than one. */
 const TUNE_LEVEL = .8
+/** Its notes by one bot alone, 3 dB over that: by ear, in the running game, a motor revving close by swallowed them. */
+const TUNE_SOLO_LEVEL = 1.13
 /** Metres past which a bot tune's horn is too faint to be worth making. */
 const TUNE_REACH = 250
 /** Metres above the surface at which a vehicle's bottom counts as going in (issue 498). */
@@ -69,9 +72,12 @@ const ENTRY_BAND=.3
 export function entryLevel(mass:number,vel:{x:number;y:number;z:number}):number{
   const m=Number.isFinite(mass)&&mass>0?mass:30
   const size=Math.max(.7,Math.min(2.2,Math.sqrt(m/30)*.6+.4))
+  return Math.max(.3,Math.min(1.8,size*(.45+entrySpeed(vel)*.06)))
+}
+/** The speed (m/s) a vehicle meets the surface with: all of its fall, and part of its speed along the water. */
+function entrySpeed(vel:{x:number;y:number;z:number}):number{
   const vy=Math.min(0,Number.isFinite(vel.y)?vel.y:0),h2=(Number.isFinite(vel.x)?vel.x*vel.x:0)+(Number.isFinite(vel.z)?vel.z*vel.z:0)
-  const impact=Math.sqrt(vy*vy+.2025*h2)
-  return Math.max(.3,Math.min(1.8,size*(.45+impact*.06)))
+  return Math.sqrt(vy*vy+.2025*h2)
 }
 /** Seconds clear of the water before a skip's touchdown splashes again. */
 const SKIP_SPLASH_GAP=.15
@@ -1152,7 +1158,7 @@ export class GameAudio implements System {
     const strength = contactStrength(closing), now = this.context.currentTime
     const gain = this.contacts.admit(other ?? 'relayed', strength, now)
     if (!gain) return
-    this.crashes.suppress(now)
+    this.crashes.suppress()
     const impactCeiling = this.vehicleImpactCeiling
     const ceilingBus = impactCeiling?.input
     impactCeiling?.retain()
@@ -1383,7 +1389,7 @@ export class GameAudio implements System {
     if (!(away < TUNE_REACH)) return
     const first = alone ? this.tunes.first?.() : undefined
     o.hz = this.tuneHz(degree); o.ratio = this.tuneHz(upper) / o.hz
-    o.delay = time - this.context!.currentTime; o.seconds = seconds; o.level = hornLevel.value * TUNE_LEVEL * (first && finitePos(first) ? replyLift(this.distanceTo(first), away) : 1)
+    o.delay = time - this.context!.currentTime; o.seconds = seconds; o.level = hornLevel.value * (alone ? TUNE_SOLO_LEVEL : TUNE_LEVEL) * (first && finitePos(first) ? replyLift(this.distanceTo(first), away) : 1)
     this.cue('horn', at, o, true)
   }
   /** Metres from the listener to the nearest image of `at`. */
@@ -1652,6 +1658,7 @@ export class GameAudio implements System {
     if(this.enabled&&!v.zorbed&&previous){
       if(previous.wings!==v.wingsOpen)this.cue(v.wingsOpen?'deploy':'retract',p,undefined,v!==this.local)
       if(v.landedThisStep&&!previous.landed){
+        if (v === this.local && !this.paused) hapticPulse(landingFeel(v.landingImpact))
         const kind = this.groundImpact(p)
         const other = v !== this.local && audioAtmosphericAcoustics.value ? this.remote.get(v) : undefined
         if (!other) this.impact(v.landingImpact,p,kind,v.kind)
@@ -1664,6 +1671,7 @@ export class GameAudio implements System {
         }
       }
       const entered=liquidKind&&!previous.liquid
+      if(liquidKind&&v===this.local&&!this.paused)feelWater(entered?entrySpeed(knownVel??v.body.linvel()):0)
       if(entered)this.cue(liquidKind==='lava'?'lava':'splash',p,{level:entryLevel(v.mass,knownVel??v.body.linvel())})
       // A skip touching down (src/vehicles/skip.ts): planing again after a moment clear of the
       // water, which the entry above misses when the hop never rose a metre. As loud as the hit.
@@ -1760,7 +1768,7 @@ export class GameAudio implements System {
       this.cue('splash',this.wheelPoint.set(at.x,at.y,at.z),{level:THREE.MathUtils.clamp(into/4,.2,1)})
     },
   }
-  fixedUpdate(): void {
+  fixedUpdate(dt = 1 / 60): void {
     // A landing flag may clear before the next rendered frame on a slow device.
     if(!this.context || this.disposed || this.paused || this.loadingHolds > 0)return
     this.eventsTicked = true
@@ -1772,10 +1780,10 @@ export class GameAudio implements System {
       let localVel: { x: number; y: number; z: number } | undefined
       // Only local physics is authoritative. Remote interpolation can jump in velocity.
       if (localOk && this.enabled && !v.zorbed) {
-        if (v.landedThisStep) this.crashes.suppress(now)
+        if (v.landedThisStep) this.crashes.suppress()
         localVel = v.body.linvel()
-        const lost = this.crashes.step(v.body.translation(), localVel, now)
-        if (lost && v.wheelsGrounded > 0) this.impact(lost, v.object.position, this.groundImpact(v.object.position), v.kind)
+        const lost = this.crashes.step(v.body.translation(), localVel, dt)
+        if (lost && v.wheelsGrounded > 0) { this.impact(lost, v.object.position, this.groundImpact(v.object.position), v.kind); hapticPulse(landingFeel(lost)) }
       } else this.crashes.reset()
       if (localOk) this.vehicleEvents(v, true, now, localVel)
     }
