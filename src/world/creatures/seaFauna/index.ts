@@ -71,6 +71,8 @@ export const DOLPHIN_MID = 46
 export const DOLPHIN_FAR = 230
 /** A dolphin's length, for the room other things keep round it. */
 const DOLPHIN_LENGTH = 1.9
+/** Most dolphins drawn at the near level at once, and how much closer one already near counts as (squared distance). */
+const NEAR_DOLPHINS = 3, NEAR_KEEP = 0.72
 /** A spinner's half width and weight, for the splash it makes crossing the surface. */
 const DOLPHIN_BEAM = 0.2, DOLPHIN_MASS = 75
 /** Distances a turtle is drawn near, middle, and at all; and its shell's half length. */
@@ -96,6 +98,10 @@ interface Dolphin extends Shielded {
   root: THREE.Group
   joints: DolphinJoints
   pose: SwimPose
+  /** Drawn at the near level on the frame before: it keeps that place unless another is clearly closer. */
+  near: boolean
+  /** Squared distance from the eye this frame. */
+  d2: number
   /** Height of the body centre above the surface on the frame before, for the splash as it crosses; NaN when unknown. */
   above: number
   /** Where it was last drawn (the image nearest the camera). */
@@ -143,7 +149,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
     group.add(root)
     const joints = dolphinJoints(root, plan.dolphins.members[m]?.scale ?? 1)
     dolphinSkin(coat, joints)
-    dolphins.push({ root, joints, pose: newSwimPose(), above: NaN, x: 0, z: 0, shield: createCreatureShieldState(), pulse: 0 })
+    dolphins.push({ root, joints, pose: newSwimPose(), near: false, d2: 0, above: NaN, x: 0, z: 0, shield: createCreatureShieldState(), pulse: 0 })
   }
   const turtles: Turtle[] = []
   for (let i = 0; i < TURTLES; i++) {
@@ -169,6 +175,12 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
   // The animals of the bed are sculpted into the same batch, so they share its two pipelines.
   const dwellers = new ReefDwellers(group, coat, mobile)
   batch.build(group, palette.fur, palette.polished, !mobile)
+  // Only a near coat casts a shadow. Eyes, the middle and far levels and the strand do not: no
+  // mesh here is culled by the view, so each one that casts is drawn again in every shadow
+  // cascade, and a close pod came to 45 draws, two thirds of them shadows of things too small
+  // or too far to shade anything. Set once here, before anything is drawn. A small local cap,
+  // to be deleted when the shared life budget (#886) takes this over.
+  for (const child of group.children) if (child.name !== 'Wildlife warm-up' && !child.name.endsWith(', near coat')) child.castShadow = false
   dwellers.built()
 
   const fishMaterial = createReefFishMaterial(mobile)
@@ -324,11 +336,29 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
         if (!d.root.visible) { d.above = NaN; releaseField(d); continue }
         if (!paused) syncField(d, DOLPHIN_FIELD, d.x, pose.y, d.z, pose.yaw, dt, last, vehicles, mobile || d2 > 55 * 55)
         d.root.userData.level = d2 > (DOLPHIN_MID * reach) ** 2 ? 2 : d2 > (DOLPHIN_NEAR * reach) ** 2 ? 1 : 0
+        d.d2 = d2
         const carry = pass ? (pass.from === m ? 1 - smoothStep((pass.u - 0.4) / 0.2) : pass.to === m ? smoothStep((pass.u - 0.4) / 0.2) : 0) : 0
         // A glance at whoever is being visited, by the one doing the visiting.
         const glance = m === 0 ? 0.3 * visit.weight : 0
         poseDolphin(d.root, d.joints, pose, member, shown, d.x, d.z, { carry, glance })
       }
+      // At most `NEAR_DOLPHINS` of the pod are drawn at the near level at once, the nearest ones;
+      // the rest of a close pod are at the middle level, which is one draw and a third of the
+      // triangles. One already near counts as a little closer than it is, so two at much the same
+      // distance do not swap back and forth.
+      let nearCount = 0
+      for (const d of dolphins) { if (!(d.root.visible && d.root.userData.level === 0)) d.near = false; else nearCount++ }
+      while (nearCount > NEAR_DOLPHINS) {
+        let far: Dolphin | undefined, farthest = -1
+        for (const d of dolphins) {
+          if (!(d.root.visible && d.root.userData.level === 0)) continue
+          const counted = d.d2 * (d.near ? NEAR_KEEP : 1)
+          if (counted > farthest) { farthest = counted; far = d }
+        }
+        if (!far) break
+        far.root.userData.level = 1; far.near = false; nearCount--
+      }
+      for (const d of dolphins) if (d.root.visible && d.root.userData.level === 0) d.near = true
       // The strand rides under its holder's flipper and crosses to the next in the middle of the hand-over.
       const from = pass ? dolphins[pass.from] : undefined, to = pass ? dolphins[pass.to] : undefined
       strand.visible = Boolean(pass && from?.root.visible && to?.root.visible)

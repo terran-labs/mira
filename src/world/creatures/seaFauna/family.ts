@@ -197,6 +197,9 @@ export function mountSeaFamily<P>(
   const fields = new SeaFields(scene, data.size, mobile)
   const cast = build({ group, coat, mobile, data, fields }, plan)
   batch.build(group, palette.fur, palette.polished, !mobile)
+  // Only a near coat casts a shadow: nothing here is culled by the view, so every mesh that
+  // casts is drawn again in each shadow cascade (see the lagoon's mount). Local, until #886.
+  for (const child of group.children) if (child.name !== 'Wildlife warm-up' && !child.name.endsWith(', near coat')) child.castShadow = false
   cast.built?.()
 
   let disposed = false
