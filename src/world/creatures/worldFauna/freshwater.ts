@@ -115,7 +115,7 @@ export function riverOtter(ctx: Coat, root: THREE.Group, scale = 1): (t: number,
     const face = smooth(p.x, .345, snout - .02)
     const edge = -.69 + .28 * bib + .62 * face
     return mix(dark, honey, (1 - smooth(top, edge - .22, edge + .24)) * (.04 + .65 * bib + .29 * face))
-  }, { rings: 20, nearRings: 26, steps: 2, coat: .0021, grain: 3, fixedUp: [0, 1, 0], sockets: legs.map(l => l.socket) })
+  }, { rings: 23, nearRings: 26, steps: 2, coat: .0021, grain: 3, fixedUp: [0, 1, 0], sockets: legs.map(l => l.socket) })
 
   for (const { s, x, front, shoulder, elbow, wrist, socket } of legs) {
     const f = front ? 1 : -1
@@ -165,7 +165,17 @@ export function riverOtter(ctx: Coat, root: THREE.Group, scale = 1): (t: number,
     }
   }
   wet.oval([snout - .009, .05, 0], [.015, .0105, .024], otterNose, -.18, 14)
-  fur.finish()
+  // The toes fan out on tilted rings. Round the bottom of each pad into the
+  // same support plane as the belly, once in the bind pose at every level.
+  fur.finish(false, geometry => {
+    const p = geometry.attributes.position
+    for (let i = 0; i < p.count; i++) {
+      const y = p.getY(i)
+      if (y >= -.084) continue
+      const u = Math.min(1, (-y - .084) / .012)
+      p.setY(i, -.084 - .012 * u * (1 + u * (1 - u)))
+    }
+  })
   wet.finish()
 
   return (t, look) => {
@@ -196,12 +206,14 @@ export function riverOtter(ctx: Coat, root: THREE.Group, scale = 1): (t: number,
     for (const { s, front, shoulder, elbow, wrist } of legs) {
       const kick = Math.sin(phase + s * 1.17)
       shoulder.rotation.z = front ? -1.04 * swim + .12 * rest : -.32 * swim + .14 * kick * wave
-      shoulder.rotation.x = s * (front ? .2 * rest - .28 * swim : -.09 * swim)
+      shoulder.rotation.x = s * (front ? .68 * rest - .28 * swim : -.09 * swim)
       elbow.rotation.z = front ? -.77 * swim - (.34 + s * .075) * rest : .15 * swim + .22 * kick * wave
-      elbow.rotation.x = s * (front ? .4 * rest : -.22 * swim)
+      elbow.rotation.x = s * (front ? .25 * rest : -.22 * swim)
       wrist.rotation.z = front ? -.49 * swim - (.45 + .09 * kick) * rest : -.16 * kick * swim
       wrist.rotation.x = front ? 0 : s * .31 * Math.cos(phase + s) * swim
-      wrist.rotation.y = front ? s * .85 * rest : 0
+      wrist.rotation.y = front ? s * .98 * rest : 0
+      // The lower paw comes across the sternum first, the other rests over it.
+      if (front) wrist.position.z = s * (.009 - (.016 + .005 * s) * rest)
       // Reach just before settling. Once braced, the paws stay on the bank
       // while the throat rises independently in front of the shoulders.
       if (front && s > 0) {

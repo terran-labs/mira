@@ -594,7 +594,7 @@ function visitBank(bank: OtterBank, home: Vec2XZ, land: Ground, local: number, s
   pose.yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * blend
 
   const bed = land(pose.x, pose.z)
-  const lift = .099 * scale / Math.cos(bank.roll)
+  const lift = (.096 * scale + .002) / Math.cos(bank.roll)
   const afloat = smooth01((bank.y - bed - .18) / .54)
   const brace = (1 - afloat) * blend
   const reach = Math.abs(p)
