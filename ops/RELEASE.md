@@ -17,27 +17,108 @@ shared heavy slots, not the unit suite, were what made releases slow.
 - **Branch:** typecheck, the unit tests for what changed, frames reviewed.
 - **Beta:** typecheck, the unit suite, a short works-at-all check on the beta address (loads,
   enter a world, drive, two players), and the new feature's own checks.
-- **Production:** all of that plus the core browser checks (`ops/browser-core.json`, run by
-  `node tools/browser-checks.mjs`), the nothing-built-in-play probe (and a report of the same probe at Ultra, about two minutes), the GL error probe on WebGL 2, the per-frame
-  cost probe, the latency smoke, the runtime assets check and the reconnect check. Run once,
-  on the exact beta build. When those pass it also runs the cave drive sweep
-  (`npx tsx tools/cave-drive-report.ts`: every wheeled vehicle into every cave mouth on 14
-  worlds, #720) from the frozen release's commit and prints the result under the tier summary.
-  That line is a report: `NOTE` means every drive got in. `LOOK` means somebody should read it
-  before promoting: a vehicle stopped short of a mouth, or the report could not run, or it did
-  not finish inside its time limit (900 s, `MIRA_CAVE_REPORT_TIMEOUT_S`). It never fails the
-  tier, the tier's receipt is written before it starts, and it is skipped when the tier is run
-  with `--only`. If a tier is stopped while the report runs, its temporary checkout under `/tmp`
-  can stay listed by `git worktree list`; the next report run prunes it, and `git worktree prune`
-  does the same by hand.
+- **At the beta cut, for the promotion:** the core browser checks (`ops/browser-core.json`, ten
+  scripts, Chrome in eight and WebKit in eight). They run from source on a dev server at the
+  beta's commit, never on the frozen copy, so nothing is gained by waiting for the promotion
+  (the owner, 24 December 2026, #1103). One command runs them and saves the result against the
+  commit:
+  `node tools/release-tiers.mjs browser-core --commit <commit> --result <file>`.
+  `tools/release.sh --beta` prints that line under `BETA OK` and does not run it on the release
+  machine, which stays free of heavy work (#1050), unless `MIRA_BROWSER_CORE_ON_MAC` names a
+  reason; then it runs after `BETA OK` is printed, never before. Run it on the M5 (below) and put
+  the result at `../Syn3h-stable/tiers/browser-core-<commit>.json` on the release machine. A
+  failure never takes a live beta down. A result is saved only from a checkout with no changed
+  tracked files: a runner sets `MIRA_BROWSER_CHECKS_SERVER` and `MIRA_CHECK_OUT` instead of
+  editing the check files. The promotion also refuses a result whose checks ran in a checkout of
+  another commit, whatever commit the file claims. A saved pass for the commit is not run again
+  without `--force`. The command stops inside `MIRA_HEAVY_DEADLINE` when the job that runs it
+  sets one, and does not start with too little time left.
+- **At the beta cut, as a report:** the long sweeps (`npm run test:sweeps`: the sweep cases held
+  out of the blocking suite behind `MIRA_LONG_SWEEPS=1`). Nothing else runs them. `release.sh
+  --beta` prints the line to queue under `BETA OK` and never runs it on the release machine:
+  `node tools/release-tiers.mjs sweeps --commit <commit> --result <file>`, with the result put at
+  `../Syn3h-stable/tiers/sweeps-<commit>.json`. The promotion prints their state as one report
+  line, `NOTE` when they passed and `LOOK` when they failed or were never run, and is never
+  refused over it. A commit from before the script existed says the sweeps are not present.
+- **Production:** seven checks, once, on the exact beta build: the saved core browser result for
+  the build's commit, the nothing-built-in-play probe with the GL error probe on WebGL 2 (and a
+  report of the same probe at Ultra, about two minutes), the frame cost tool's error verdict,
+  the vehicle switch cost, the latency smoke, the runtime assets check and the reconnect check.
+  The tier reads the core browser result and refuses when it is missing, failed or for another
+  commit, printing the command that produces it.
+- **Frame cost: errors block, timings report** (the owner's ruling, 24 December 2026, #1103).
+  `tools/quality-frame-cost.mjs` fails on an uncaught page error or a WebGL error at any of the
+  six levels, on WebGPU and WebGL 2, and nothing else in the tier draws Low or Ultra. So the
+  tool's error verdict stays a required check before the receipt: it passes when the tool ends
+  well having drawn all six levels on both backends. The timings from the same run are saved and
+  reported and never fail anything. A run taken while the one-minute load was above the
+  machine's core count still reads unmeasured for the timings, while its error verdict stands.
+- **Reports after a passing production tier.** After the receipt is written, and never part of
+  the verdict: the frame cost timings (`frame-cost-timings`, from the check's own run;
+  `ops/RELEASE-PERFORMANCE.md`), the long sweeps' saved result, which is only read, and the
+  cave drive sweep, which runs (`npx tsx tools/cave-drive-report.ts`: every wheeled vehicle into
+  every cave mouth on 14 worlds, #720, from the frozen release's commit, limit 900 s,
+  `MIRA_CAVE_REPORT_TIMEOUT_S`). Each prints one line under the tier summary. `NOTE` means it is
+  clean. `LOOK` means somebody reads it before promoting: a vehicle stopped short of a mouth,
+  timings that are not a measurement, sweeps that failed or never ran, or a report that could
+  not run or did not finish inside its limit. When any line says `LOOK`, the tier ends with one
+  line, `READ BEFORE PROMOTING`, that counts and names them, and the same line is printed again
+  when the promotion reads the receipt, before anything is deployed. None is reported with
+  `--only`. If a tier is stopped while the sweep runs, its temporary checkout under `/tmp` can
+  stay listed by `git worktree list`; the next run prunes it, and `git worktree prune` does the
+  same by hand.
 
-A long production-tier job sets its own heavy time limit, and its report counts result lines.
-`tools/release-tiers.mjs` runs these tiers directly, refuses short heavy timeouts on
-production, and fails on any short result-line count. `tools/release.sh --beta` runs the
-beta tier before freezing and summarizes live staging/beta result counts; `--promote` runs
-the production tier once on the exact frozen beta copy before deploying (recording verified
-receipts beside `../Syn3h-stable/tiers/<id>.json` keyed by fingerprint so promoted bytes
-never change).
+**Production checks always run on the M5.** The owner, 24 December 2026: "Production checks
+always run on your M5." WebKit crashes on Nexus, and nothing heavy runs on the release Mac
+(#1050). So the core browser result and the production tier's checks are produced on the M5
+and carried to the release machine:
+
+1. On the M5, at the beta's commit:
+   `node tools/release-tiers.mjs browser-core --commit <commit> --result <file>`.
+2. On the M5, on a copy of the frozen build, with the fingerprint `release.sh --beta` printed:
+   `node tools/release-tiers.mjs production --frozen <copy> --fingerprint <fingerprint> --receipt <tiers>/<id>.json`,
+   with the core browser result (and the sweeps result, when there is one) in the same `<tiers>`
+   folder. Read its `LOOK` lines there, ahead of the promotion.
+3. Carry `<id>.json`, and `<id>.json.frame-cost.md` when there is one, to
+   `../Syn3h-stable/tiers/` on the release machine.
+
+`tools/release.sh --promote` reads that receipt and runs none of the checks itself: without a
+receipt that matches the frozen id and fingerprint it stops before the deploy and prints these
+lines. `MIRA_PRODUCTION_TIER_ON_MAC=<reason>` runs the tier on the release machine instead.
+
+`tools/release-tiers.mjs` runs these tiers directly and fails on any short result-line count.
+`tools/release.sh --beta` runs the beta tier before freezing and summarizes live staging/beta
+result counts; `--promote` reads the production tier's receipt for the exact frozen beta copy
+before deploying.
+
+**The receipt.** A passing production tier writes `../Syn3h-stable/tiers/<id>.json`, keyed by
+the fingerprint, and a later run for the same id and fingerprint prints it instead of running
+again. It says what ran the checks (the owner, 24 December 2026, #1103): the commit of the
+checkout the tools ran from and that it had no changed tracked files, the machine, and for each
+check the browser and its build as the browser reports itself. The tier refuses to start a
+receipt run from a checkout with changed tracked files, and writes no receipt if the checkout
+changed while the checks ran. It also refuses a receipt run whose settings change what the
+checks do (`--switch-levels`, `MIRA_PROBE_GFX`, `MIRA_PROBE_PLANET`, `MIRA_PROBE_BACKENDS`,
+`MIRA_PROBE_DROP`). A browser that is a headless shell, or anything other than
+installed Chrome where a check asked for channel `chrome`, is recorded and printed as
+`SUBSTITUTED BROWSER`; it is never refused on its name. A receipt written before 24 December
+2026 does not say what ran it and is not reused: the tier says so and runs the checks again.
+
+**A stopped promotion resumes.** Each check's pass is saved as it happens in
+`../Syn3h-stable/tiers/<id>.json.progress`. A rerun keeps a saved pass only for the same frozen
+id and fingerprint, the same commit of an unmodified checkout and the same browser builds, and
+runs the rest; anything else runs again. The checkout is looked at again before every save, and
+nothing more is saved once a tracked file has changed or the commit has moved. A pass made with
+one of the settings above is never saved. `--only <check>` runs that check again whatever was
+saved and never writes a receipt by itself, but its pass is saved, so a full run afterwards
+keeps it. `--force` (`MIRA_TIER_FORCE=1` through `release.sh`) discards the saved passes and
+the receipt. The reports do not resume: a stopped report is run by hand or left as `LOOK`.
+
+**The time limit.** The production tier refuses to start with less than 5,400 s. It reads
+`MIRA_HEAVY_TIMEOUT_S` and `MIRA_HEAVY_DEADLINE`, the epoch second at which whatever runs the
+job will stop it; `tools/heavy.py` and the Nexus runner set the deadline for every job. The
+deadline is the limit that applies whatever the job asked for: on 24 December 2026 a runner
+removed the first variable and stopped a tier at 2,700 s that believed it had 7,200.
 
 ## The two steps
 

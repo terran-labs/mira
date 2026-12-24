@@ -584,8 +584,43 @@ else
         printf 'VOICE CHECK FAILED on %s. The beta stands; tell the coordinator (log: %s).\n' "$BETA_URL" "$LOG-beta-voice.log" >&2
       fi
     fi
+    # The ten core browser checks (ops/browser-core.json) belong to the beta cut (#1103): the
+    # promotion reads their saved result for this exact commit and refuses without a pass. They are
+    # about ten minutes of Chrome and WebKit, so they do not run on this machine (#1050) unless
+    # MIRA_BROWSER_CORE_ON_MAC names a reason, and then only after BETA OK is printed: the line to run
+    # on the M5 is printed under it. Never fatal: the beta is live and recorded by now.
+    CORE_RESULT="../Syn3h-stable/tiers/browser-core-$COMMIT_FULL.json"
+    CORE_LINE="node tools/release-tiers.mjs browser-core --commit $COMMIT_FULL --result"
     echo
     echo "BETA OK: $CALVER ($MILESTONE $COMMIT), frozen as $ID, is live at $BETA_URL. Production was not touched."
+    CORE_DONE=""
+    if [ -z "$STUB" ] && [ -n "${MIRA_BROWSER_CORE_ON_MAC:-}" ]; then
+      echo "Running the core browser checks on this machine (MIRA_BROWSER_CORE_ON_MAC=$MIRA_BROWSER_CORE_ON_MAC), about ten minutes..."
+      if $CORE_LINE "$CORE_RESULT" >"$LOG-beta-browser-core.log" 2>&1; then
+        CORE_DONE=1
+        grep -E '^TIER SUMMARY|SUBSTITUTED BROWSER|^Result written' "$LOG-beta-browser-core.log" || true
+      else
+        tail -20 "$LOG-beta-browser-core.log" >&2 || true
+        printf 'CORE BROWSER CHECKS FAILED for %s. The beta stands; a promotion refuses until they pass (log: %s).\n' "$COMMIT" "$LOG-beta-browser-core.log" >&2
+      fi
+    fi
+    if [ -z "$CORE_DONE" ]; then
+      echo "Before a promotion, the core browser checks must pass for this commit. Run them on the M5 (Chrome and WebKit installed, heavy work allowed):"
+      echo "  $CORE_LINE <file>"
+      echo "then put the result here as $CORE_RESULT (the promotion refuses without it)."
+    fi
+    echo "The production checks run on the M5 too, ahead of the promotion, on a copy of $ID:"
+    echo "  node tools/release-tiers.mjs production --frozen <copy of $ID> --fingerprint ${FINGERPRINT:-<fingerprint>} --receipt <file>"
+    echo "Read its LOOK lines, then put the receipt here as ../Syn3h-stable/tiers/$ID.json (the promotion reads it and runs none of them)."
+    # The long sweeps (npm run test:sweeps, #1103) are never run here and never stop anything: the
+    # promotion prints their saved result for this commit as a report line.
+    if git show "$COMMIT_FULL:package.json" 2>/dev/null | grep -q '"test:sweeps"'; then
+      echo "The long sweeps are a report at promotion. Queue them for this commit where heavy work is allowed:"
+      echo "  node tools/release-tiers.mjs sweeps --commit $COMMIT_FULL --result <file>"
+      echo "then put the result here as ../Syn3h-stable/tiers/sweeps-$COMMIT_FULL.json."
+    else
+      echo "The long sweeps (npm run test:sweeps) are not present at $COMMIT: nothing to queue."
+    fi
     echo "Promote only on the owner's approval of $CALVER in their own words:"
     echo "  tools/release.sh <n> \"$NOTE\" --promote $ID --approved $CALVER --approval \"<their words>\""
     exit 0
@@ -601,10 +636,20 @@ else
   if [ -n "$PROMOTE" ] || [ -n "${MIRA_DIRECT_RELEASE:-}" ]; then
     machine running
     _tier_receipt="../Syn3h-stable/tiers/$ID.json"
-    if [ -n "${MIRA_TIER_FORCE:-}" ]; then
+    if [ -z "$PROMOTE" ] && [ -z "$STUB" ] && [ -z "${MIRA_SKIP_TIER:-}" ]; then
+      # A direct release was never a beta, so nothing saved its core browser checks: run them now.
+      node tools/release-tiers.mjs browser-core --commit "$COMMIT_FULL" --result "../Syn3h-stable/tiers/browser-core-$COMMIT_FULL.json" \
+        || fail "the core browser checks failed (production untouched)"
+    fi
+    # The owner, 24 December 2026: "Production checks always run on your M5." A promotion reads the
+    # receipt carried from there and runs none of them on this machine, unless
+    # MIRA_PRODUCTION_TIER_ON_MAC names a reason.
+    _tier_m5=""
+    [ -n "$PROMOTE" ] && [ -z "${MIRA_PRODUCTION_TIER_ON_MAC:-}" ] && _tier_m5="--require-receipt"
+    if [ -n "${MIRA_TIER_FORCE:-}" ] && [ -z "$_tier_m5" ]; then
       run_tier production --frozen "$DEST" --fingerprint "${FINGERPRINT:-}" --receipt "$_tier_receipt" --force
     else
-      run_tier production --frozen "$DEST" --fingerprint "${FINGERPRINT:-}" --receipt "$_tier_receipt"
+      run_tier production --frozen "$DEST" --fingerprint "${FINGERPRINT:-}" --receipt "$_tier_receipt" $_tier_m5
     fi
   fi
   # --- Deploy ---------------------------------------------------------------------------------

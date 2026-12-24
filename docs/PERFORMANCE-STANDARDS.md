@@ -717,8 +717,10 @@ Enforced today, so a change need not re-prove it:
 - `tools/gl-error-probe.mjs`, in the production tier: no GL errors and no builds in view
   through loading, play, a quality change down and up, four bots arriving and a vehicle switch
   (section 6).
-- `tools/quality-frame-cost.mjs`, in the production tier: the frame-cost table for all six
-  levels on both backends finishes with zero GL errors. Its timings are reported, not gated
+- `tools/quality-frame-cost.mjs`, in the production tier: all six levels on both backends. A
+  page error or a WebGL error at any level fails the tier; the frame-cost table from the same
+  run is a report (the owner, 24 December 2026, `#1103`). Timings taken while the one-minute
+  load is above the machine's core count read `LOOK` as unmeasured and stop nothing
   (`ops/RELEASE-PERFORMANCE.md`: frame cost is reported for reference, and releases proceed
   regardless).
 - `tools/living-docs.mjs check`, in `tools/release.sh`: the tables in section 3 match the code.
