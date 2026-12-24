@@ -39,7 +39,7 @@ import { ZONE_ASPECT, ZONE_BANDS, zoneTop } from './elevationZones'
 import {
   SIERRA_BANK_WILLOW_CHANCE, SIERRA_PLANT_HEIGHT, SIERRA_ROOT_DRY_HEIGHT, SIERRA_STAND_MAX,
   SIERRA_TREE_LINE, SIERRA_WILLOW_RADIUS, freshwaterBankCover, freshwaterLakesOf, isMultiLakeWorld,
-  sierraBankCover, sierraButtressClear, sierraForestActive, sierraHeadlandFirSites,
+  sierraBankCover, sierraButtressClear, sierraForestActive, sierraHeadlandFirSites, sierraLaunchClear,
   sierraIsletFootprint, sierraIsletGroveSites, sierraMultiLakeShoreSites, sierraMultiLakeStandField,
   sierraPad, sierraShorePlantClear, sierraShorePlantSites, sierraStandField, sierraWildlifeClear,
   sierraZoneSite, sierraZoneStand, sierraZoneTree, sierraZoneTreeCeiling, type SierraTreeKind, type SierraZoneSite,
@@ -454,8 +454,16 @@ export const forestPass: TerrainPass = {
         if (y < fl.elevation + SIERRA_PLANT_HEIGHT || nearSea(s, x, z, dryFoot, fl.elevation + SIERRA_ROOT_DRY_HEIGHT)) return false
       }
       if (riverEdgeDistance(data, x, z, trunk + 6) < trunk + 6) return false
-      // alpineCanopyClear keeps a radius 5 m off every road's shoulder: a foot less 1 m stands 4 m off.
-      if (!alpineCanopyClear(data, x, z, avenue ? trunk - 1 : crown, true)) return false
+      if (avenue) {
+        // The shared canopy rule holds a crown 17 m off a road's centre line. A giant's foot stands at the
+        // edge of the level strip instead (4 m off the paint), measured to the true centre line because
+        // roadDist is sampled every 4 m. The launch strip keeps the crown rule.
+        if (data.alpineAscent || !sierraLaunchClear(x, z, crown, sierraBasinFrame(data))) return false
+        for (const road of data.roads) {
+          const clear = Math.max(road.width * 0.5 + 4, ROAD_FLAT_HALF) + trunk
+          if (distanceToPolylineCapped(road.points, road.closed, x, z, clear) < clear) return false
+        }
+      } else if (!alpineCanopyClear(data, x, z, crown, true)) return false
       return !occupancy.overlaps(x, z, trunk, SceneryCatalog.tree.clearance)
     }
     const redwoods: number[] = [], aspens: number[] = [], pines: number[] = []
