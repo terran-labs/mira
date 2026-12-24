@@ -7,7 +7,7 @@
 import { capturing } from '../../core/clock'
 
 /** Rows of a map worked between two chances to stop. */
-export const SLICE_ROWS = 8
+export const SLICE_ROWS = 2
 
 /** A stepped job, all at once. */
 export function runSteps<T>(steps: Generator<void, T>): T {
@@ -18,16 +18,28 @@ export function runSteps<T>(steps: Generator<void, T>): T {
 const MOST_SLICES = 24
 
 /**
- * Work at a job until `budgetMs` have gone by in here, one slice at least. What it gives, or null while there
- * is more to do. On a capture's clock no time passes inside a frame: there a job is whole on the first call,
- * the same in every run.
+ * Work done so far: slices in all, and what the longest of late took (ms). That fades by a fifth a slice, so
+ * one pause of the machine inside a slice does not hold the work back for long.
  */
-export function workFor<T>(steps: Generator<void, T>, budgetMs: number): { readonly value: T } | null {
-  const from = performance.now(), most = capturing() ? Infinity : MOST_SLICES
-  for (let i = 0; i < most; i++) {
-    const r = steps.next()
+export interface Tally { slices: number; longest: number }
+
+/**
+ * Work at a job for at most `budgetMs`: a slice starts only if the longest of late would still fit. The first
+ * always starts, or a slow device would never be done, so a call costs the budget or one slice, whichever is
+ * more. What the job gives, or null while there is more to do. `most` slices at the very most.
+ *
+ * On a capture's clock no time passes inside a frame: there it goes on to `most`, or to the end of the job on
+ * the first call, the same in every run.
+ */
+export function workFor<T>(steps: Generator<void, T>, budgetMs: number, tally: Tally = { slices: 0, longest: 0 }, most = Infinity): { readonly value: T } | null {
+  const from = performance.now(), cap = capturing() ? most : Math.min(most, MOST_SLICES)
+  let last = from
+  for (let i = 0; i < cap; i++) {
+    if (i > 0 && (last - from >= budgetMs || last - from + tally.longest > budgetMs)) break
+    const r = steps.next(), now = performance.now()
+    tally.slices++; tally.longest = Math.max(now - last, tally.longest * 0.8)
     if (r.done) return { value: r.value }
-    if (performance.now() - from >= budgetMs) break
+    last = now
   }
   return null
 }

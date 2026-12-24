@@ -8,7 +8,8 @@
  *
  * The map is laid out whole at every KEY_METRES of the way (a key), and what is shown is a mix of the key
  * behind and the key ahead, worked out again every SHOW_SECONDS. The next key is made a few rows at a time
- * over most of the way to it. So the sky never steps, and a frame's share of the work is small and even.
+ * over most of the way to it. So the sky never steps, and a frame's share of the work is small and even: a
+ * frame that shows, or renews the mist and the soak, does nothing else.
  *
  * Ground remembers rain. `soak` is the map's rain as the ground holds it: it follows rain up over
  * `weather.wetting` seconds and down over `weather.drying`. It is worked out from the rain over a fixed stretch
@@ -16,7 +17,7 @@
  *
  * No renderer imports: weatherMap.ts owns the textures.
  */
-import { SLICE_ROWS } from './steps'
+import { SLICE_ROWS, type Tally, workFor } from './steps'
 import type { WeatherFeeder, WeatherLayers } from './weatherMap'
 import type { WeatherMapData, WeatherSample } from './weatherSample'
 import { mapRain } from './weatherState'
@@ -32,7 +33,9 @@ const SLOW_SHOWS = 4
 /** Drying times of rain looked back over, and the most layouts that may take. */
 const LOOK_BACK = 3, SOAK_MOST = 96
 /** Slices a key is made in, at least as many as it takes, and the share of the way by which it is due. */
-const KEY_SLICES = 100, KEY_DUE = 0.8
+const KEY_SLICES = 400, KEY_DUE = 0.8
+/** Cells of the soak worked between two chances to stop. */
+const SOAK_SLICE = 128
 /** A clock this far ahead of what is shown, or behind it, is another moment and not a slow frame (s). */
 const LOST = 5, BACK = 1
 
@@ -73,10 +76,13 @@ export interface MovingWeather {
   /** The ground's memory of rain, 0 to 255 in the first of four bytes. Shares the mist's revision. */
   readonly soak: WeatherMapData
   /**
-   * Go on to room second `now`, writing what is shown into `out`, with at most `budgetMs` for the key ahead
-   * (0 none). `lost` when the clock is somewhere else altogether: the caller lays the weather out again there.
+   * Go on to room second `now`. A call does one thing: it writes what is shown into `out`, or renews the mist
+   * and the soak, or works at the key ahead for at most `budgetMs` (0 not at all). `lost` when the clock is
+   * somewhere else altogether: the caller lays the weather out again there.
    */
   advance(now: number, budgetMs: number, out: Uint8Array): 'still' | 'shown' | 'lost'
+  /** The work done at keys so far. */
+  readonly tally: Readonly<Tally>
   /** Write what is shown now into `out`. */
   show(out: Uint8Array): void
   /** The map at a place at any room second, worked out for that place alone. */
@@ -125,13 +131,13 @@ export function* movingSteps(layers: WeatherLayers, track: WeatherTrack, feeder:
     for (let k = at - back; k <= at; k++) {
       if (rains.has(k)) continue
       const rain = new Uint8Array(SOAK_CELLS * SOAK_CELLS)
-      for (let i = 0; i < rain.length; i++) { rain[i] = rainAt(i, k); if (i % 512 === 511) yield }
+      for (let i = 0; i < rain.length; i++) { rain[i] = rainAt(i, k); if (i % SOAK_SLICE === SOAK_SLICE - 1) yield }
       rains.set(k, rain)
     }
     for (const k of rains.keys()) if (k < at - back) rains.delete(k)
     const soak = new Uint8Array(SOAK_CELLS * SOAK_CELLS), past: Uint8Array[] = []
     for (let k = at - back; k <= at; k++) past.push(rains.get(k)!)
-    for (let i = 0; i < soak.length; i++) { soak[i] = remember(k => past[k - at + back][i], at); if (i % 512 === 511) yield }
+    for (let i = 0; i < soak.length; i++) { soak[i] = remember(k => past[k - at + back][i], at); if (i % SOAK_SLICE === SOAK_SLICE - 1) yield }
     return soak
   }
   function* legSteps(leg: number, data?: Uint8Array): Generator<void, Leg> {
@@ -150,7 +156,10 @@ export function* movingSteps(layers: WeatherLayers, track: WeatherTrack, feeder:
     soakA = yield* soakSteps(soakFrom); soakB = yield* soakSteps(soakFrom + 1)
   }
   let behind = yield* keySteps(leg), ahead = yield* keySteps(leg + 1)
-  let making: Generator<void, Leg> | null = legSteps(leg + 1), made: Leg | null = null, slices = 0
+  let making: Generator<void, Leg> | null = legSteps(leg + 1), made: Leg | null = null
+  /** The work done, and how much of it when the key being made was begun. */
+  const tally: Tally = { slices: 0, longest: 0 }
+  let begun = 0
 
   const share = (time: number, from: number, length: number) => Math.min(1, Math.max(0, time / length - from))
   let shown = NaN, slowDue = false, mistRevision = 0
@@ -175,7 +184,7 @@ export function* movingSteps(layers: WeatherLayers, track: WeatherTrack, feeder:
 
   const corner = new Uint8Array(4), next = new Uint8Array(4), cornerWord = words(corner), nextWord = words(next)
   return {
-    layers,
+    layers, tally,
     shows: t => Math.abs(t - last) < SHOW_SECONDS,
     get mist() { return mist },
     get mistRevision() { return mistRevision },
@@ -192,18 +201,7 @@ export function* movingSteps(layers: WeatherLayers, track: WeatherTrack, feeder:
         const spare = behind.data
         behind = ahead; ahead = made.ahead; leg++
         if (made.soak) { soakA = soakB; soakB = made.soak; soakFrom++ }
-        made = null; slices = 0; making = legSteps(leg + 1, spare)
-      }
-      if (making && budgetMs > 0) {
-        const from = performance.now(), due = KEY_SLICES * Math.min(1, share(at, leg, span) / KEY_DUE)
-        while (slices < due) {
-          const r = making.next()
-          slices++
-          if (r.done) { made = r.value; making = null; break }
-          if (performance.now() - from >= budgetMs) break
-        }
-        // More slices than reckoned with: the rest are due now.
-        if (making && slices >= KEY_SLICES) slices = KEY_SLICES - 1
+        made = null; begun = tally.slices; making = legSteps(leg + 1, spare)
       }
       const time = at < (leg + 1) * span ? timeOf(at) : at
       if (time > shown) {
@@ -212,8 +210,12 @@ export function* movingSteps(layers: WeatherLayers, track: WeatherTrack, feeder:
         show(out)
         return 'shown'
       }
-      // Never on the frame of a showing.
-      if (slowDue) showSlow()
+      if (slowDue) { showSlow(); return 'still' }
+      if (making && budgetMs > 0) {
+        const way = share(at, leg, span) / KEY_DUE
+        const done = workFor(making, budgetMs, tally, way < 1 ? Math.ceil(KEY_SLICES * way) - (tally.slices - begun) : Infinity)
+        if (done) { made = done.value; making = null }
+      }
       return 'still'
     },
     sampleAt(x, z, t, out) {

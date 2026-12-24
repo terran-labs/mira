@@ -7,7 +7,7 @@
  *  - Ground wets after the rain comes and dries after it has gone.
  *  - Turned off, the weather is the weather it was, to the byte.
  */
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
 import { weatherSynoptic } from '../../shared/previewParams'
 import { postCloudFogBridge } from '../../src/fx/post/params'
@@ -32,7 +32,7 @@ function until(done: () => boolean): number {
   throw new Error('still not done after 20,000 goes')
 }
 
-afterEach(() => { for (const p of [weatherSystemSpeed, weatherSynoptic, postCloudFogBridge]) p.value = p.def.default })
+afterEach(() => { vi.restoreAllMocks(); for (const p of [weatherSystemSpeed, weatherSynoptic, postCloudFogBridge]) p.value = p.def.default })
 
 /** Moving weather by itself, joined at `t`. Look 6 is storm cells, 3 a great spiral, 0 fronts and a volcano's plume. */
 const CELLS = 128
@@ -72,6 +72,18 @@ describe('travelling systems', () => {
       expect(lifted).toBe(false)
       expect(same(w.data, first)).toBe(false)
     }
+  })
+
+  it('do one thing a frame: show, or renew the mist and the soak, or work at the layout ahead', () => {
+    const { m, data } = join(T0)
+    let worked = 0, renewals = 0
+    for (let t = T0; t < T0 + 20; t += 1 / 64) {
+      const slices = m.tally.slices, revision = m.mistRevision, went = m.advance(t, 1, data), did = m.tally.slices - slices
+      const renewed = m.mistRevision !== revision
+      expect(Number(went === 'shown') + Number(renewed) + Number(did > 0)).toBeLessThanOrEqual(1)
+      worked += did; renewals += Number(renewed)
+    }
+    expect(worked).toBeGreaterThan(0); expect(renewals).toBeGreaterThan(0)
   })
 
   it('are carried whole, and leave a plume on its peak', () => {
@@ -114,6 +126,8 @@ describe('travelling systems', () => {
 describe('the map in play while they travel', () => {
   const room = { now: T0 }
   setWeatherClock(() => room.now)
+  // With the timer still, a frame's work is counted in slices: the same run on a busy machine as on a quiet one.
+  beforeEach(() => { vi.spyOn(performance, 'now').mockReturnValue(5) })
   function enter() {
     const wm = createWeatherMap(hills), fog: { map: FogMap; refreshMap(): void } = { map: buildFogMap(hills, 0, 7, 64), refreshMap() {} }, bridge = createFogCloudBridge(fog, wm)
     bridge.update()

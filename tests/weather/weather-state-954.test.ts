@@ -26,6 +26,7 @@ import {
 import { sharedTurn, viewColumnNode, weatherColumnNode } from '../../src/world/weather/weatherStateNodes'
 import { createWorldWeather } from '../../src/world/weather/worldWeather'
 import { weatherOrographic, weatherShared, weatherWindTerrain } from '../../src/world/weather/params'
+import { workFor } from '../../src/world/weather/steps'
 
 const SIZE = 4000
 const HEADINGS = [0, 0.7, Math.PI / 2, 2.4, Math.PI, 4, 5.5]
@@ -233,6 +234,22 @@ describe('the map at run time', () => {
     })
     expect(frames).toBeGreaterThan(3)
     w.wm.dispose()
+  })
+
+  it('starts no work that would not fit in what is left of a frame\'s share, but never stands still', () => {
+    let now = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const slices = function* (count: number, ms: number): Generator<void, void> { for (let i = 0; i < count; i++) { now += ms; yield } }
+    const tally = { slices: 0, longest: 0 }
+    const frame = (job: Generator<void, void>) => { const from = now, before = tally.slices; workFor(job, 1, tally); return [tally.slices - before, now - from] }
+    const [done, took] = frame(slices(9, 0.4))
+    expect(done).toBe(2); expect(took).toBeLessThanOrEqual(1)
+    // Dearer than the whole share: one a frame, or a slow phone would never get its map.
+    expect(frame(slices(9, 5))[0]).toBe(1)
+    // And one long pause does not hold the work back for good.
+    const quick = slices(999, 0.1)
+    for (let i = 0; i < 20; i++) frame(quick)
+    expect(frame(quick)[0]).toBeGreaterThan(5)
   })
 
   it('lays the fog out again under a turned wind a slice at a time, and both maps end as a world entered that way has them', () => {

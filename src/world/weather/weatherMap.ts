@@ -125,10 +125,10 @@ export interface WeatherLayers {
 
 const smooth = (e0: number, e1: number, x: number) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t) }
 
-/** What a frame may spend on the next layout of moving weather, milliseconds. It takes much less: the work is spread over the way there. */
+/** The most a frame spends on the next layout of moving weather, milliseconds. Most take much less: the work is spread over the way there. */
 const MOVE_BUDGET_MS = 1
 /** Rows worked between two chances to stop: of plain noise, and of the land's heights, the dearest thing a build reads. */
-const NOISE_ROWS = 32, GROUND_ROWS = 2
+const NOISE_ROWS = 8, GROUND_ROWS = 2
 
 /** Value noise on the wrapping grid, seeded: 0..1, `lx` by `lz` lattice cells across the tile. A few rows at a time. */
 function* tileNoise(
@@ -537,6 +537,8 @@ export function createWeatherMap(
   let buildMs = 0, version = 0, layout = 0, revision = 0, disposed = false, fed = false
   let mist: Float32Array | null = null
   let moving: MovingWeather | null = null, clock = weatherTime(), mistRevision = 0, seenSoak = -1
+  /** This frame carried moving weather on: that is its share, and no build is worked at. */
+  let carried = false
   const soakBytes = new Uint8Array(SOAK_CELLS * SOAK_CELLS * 4), soakTexture = mapTexture(soakBytes, SOAK_CELLS, 'Rain the ground remembers')
   /** step() put a texture of another size in place, and ensureResolution has not told anyone yet. */
   let swapped = false
@@ -563,12 +565,13 @@ export function createWeatherMap(
     return { cells: layers.cells, size, fresh, drawn, mist: yield* api.feeder.map({ data: drawn, cells: layers.cells, size }), moving: null }
   }
   /** The soak follows the mist's count. Its texture is uploaded only when it changed. */
-  const showSoak = () => {
-    if (moving && seenSoak === moving.mistRevision) return
+  const showSoak = (): boolean => {
+    if (moving && seenSoak === moving.mistRevision) return false
     seenSoak = moving ? moving.mistRevision : -1
     if (moving) soakBytes.set(moving.soak.data)
     else soakBytes.fill(0)
     mistRevision++; soakTexture.needsUpdate = true
+    return true
   }
   const place = (next: Built, resize: boolean) => {
     if (next.cells !== cells) {
@@ -604,7 +607,7 @@ export function createWeatherMap(
     try { performance.measure('weather-map-build', { start: from, duration: buildMs }) } catch { /* an engine without User Timing */ }
   }
   const step = (budgetMs = 1): boolean => {
-    if (!job || disposed) return false
+    if (!job || disposed || carried) return false
     const from = performance.now(), done = workFor(job.steps, budgetMs)
     job.ms += performance.now() - from
     if (!done) return false
@@ -628,13 +631,14 @@ export function createWeatherMap(
     else job = { steps: work(cells, false, moving.layers), cells, ms: 0, resize: same }
   }
   const move = (now: number, hold = false) => {
+    carried = false
     if (disposed || !Number.isFinite(now)) return
     clock = now
     if (!moving) return
     const went = moving.advance(now, hold || job ? 0 : MOVE_BUDGET_MS, data)
     if (went === 'lost') { if (!job) again(false) }
-    else if (went === 'shown') { revision++; texture.needsUpdate = true }
-    else showSoak()
+    else if (went === 'shown') { carried = true; revision++; texture.needsUpdate = true }
+    else carried = showSoak()
   }
   const ensureResolution = (): boolean => {
     if (disposed) return false
