@@ -15,7 +15,6 @@ import {
   archGroundOf, archHeading, archSillY, archSiteSearch,
 } from '../../src/world/arch/archLayout'
 import { archDestinations, worldArch } from '../../src/world/arch/params'
-import * as shapes from '../../src/world/arch/archShapes'
 import { LOBBY_ORBIT_HIDDEN, PLANETS } from '../../src/world/planetRecipes'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
@@ -109,13 +108,6 @@ describe('world arch site (#993)', () => {
       if (!near.length) console.log(`ARCH-NEAR recipe=${recipe} seed=${seed} none: no place ahead is refused by the proud cap alone`)
     }
   }, 60_000)
-})
-
-// Placement keeps its own copy of the deck and ramp sizes, because the shapes module reaches a
-// stylesheet through the sign glyphs and placement also runs in a worker. The copies must not drift.
-it('measures the deck and ramps the monolith builds', () => {
-  expect([ARCH_DECK_HALF_WIDTH, ARCH_DECK_FRONT, ARCH_DECK_BACK, ARCH_RAMP_SLOPE, ARCH_RAMP_MAX_LENGTH])
-    .toEqual([shapes.ARCH_DECK_HALF_WIDTH, shapes.ARCH_FORECOURT, shapes.ARCH_DECK_BACK, shapes.ARCH_RAMP_SLOPE, shapes.ARCH_RAMP_MAX_LENGTH])
 })
 
 describe('world arch setting and destinations (#993)', () => {

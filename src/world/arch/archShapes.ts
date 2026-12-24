@@ -32,7 +32,9 @@ import {
   type Colours, type Frame, type GroundFn, type MonumentCollider, type Paint, type Profile, type RGB, type V3,
   ShapeBuilder, anchorY, bar, clamp, cross, level, mixc, monumentColours, sub,
 } from '../terrain/monumentShapes'
-import { ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, archOpeningOutlineTop, type ArchLook, type ArchStepPlate } from './contract'
+import {
+  ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_RAMP_MAX_LENGTH, ARCH_RAMP_SLOPE,
+  ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, archOpeningOutlineTop, type ArchLook, type ArchStepPlate } from './contract'
 import { DEFAULT_ARCH_DESTINATIONS, type Stroke, glyphStrokes, textStrokes } from './archGlyphs'
 
 /** What a look needs to know of the world it stands on. */
@@ -125,18 +127,8 @@ const HW = ARCH_OPENING_WIDTH / 2
 const H = ARCH_OPENING_HEIGHT
 /** Where the jambs end and the half circle springs, metres above the opening's foot. */
 const SPRING = H - HW
-/**
- * The footing every look stands on, metres: the one source for placement (archLayout.ts).
- * The level deck is this wide either side of the centre line, runs this far out in front of
- * the opening (the forecourt) and this far behind it.
- */
-export const ARCH_DECK_HALF_WIDTH = 16.5
-export const ARCH_FORECOURT = 15
-export const ARCH_DECK_BACK = 7
-/** The steepest a ramp is laid (about 11 degrees, well inside what every vehicle climbs) and the longest it runs. */
-export const ARCH_RAMP_SLOPE = 0.2
-export const ARCH_RAMP_MAX_LENGTH = 45
-const FORECOURT = ARCH_FORECOURT
+/** The deck and ramp sizes are contract.ts's, shared with the site search (archLayout.ts). */
+const FORECOURT = ARCH_DECK_FRONT
 /** Where the floor plates lie on the forecourt. */
 const PLATE_X = 5.2
 const PLATE_Z = 10

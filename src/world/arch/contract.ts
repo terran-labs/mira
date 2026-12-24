@@ -22,6 +22,20 @@ export const ARCH_OPENING_WIDTH = 14
 export const ARCH_OPENING_HEIGHT = 13
 
 /**
+ * The footing every look stands on, metres. The one copy: the stone (archShapes.ts) builds it and
+ * the site search (archLayout.ts, which also runs in the far world's worker) measures ground for it.
+ * The level deck is this wide either side of the centre line, runs this far in front of the opening
+ * (the forecourt) and this far behind it.
+ */
+export const ARCH_DECK_HALF_WIDTH = 16.5
+export const ARCH_DECK_FRONT = 15
+export const ARCH_DECK_BACK = 7
+/** The steepest a ramp off the deck is laid (about 11 degrees) and the longest it runs: it meets
+ * ground at most slope times length, 9 m, below or above the deck. */
+export const ARCH_RAMP_SLOPE = 0.2
+export const ARCH_RAMP_MAX_LENGTH = 45
+
+/**
  * Height of the opening's top edge above its centre at `x` metres from the centre line. The one
  * outline: the stone (archShapes.ts), the far view's sheet (farMesh.ts) and the crossing test
  * (archCrossing.ts) all read this, so the hole you see, the picture in it and the hole you fit

@@ -32,7 +32,10 @@ import { HeightSampler } from '../terrain/sampler'
 import { isLandlocked } from '../terrain/settings'
 import { materializationPointOf } from '../terrain/spawn'
 import { ARCH_APPROACH, ARCH_FOOTPRINT_RADIUS, ARCH_RUNOUT } from './archClearing'
-import { ARCH_OPENING_HEIGHT, type ArchSite } from './contract'
+import {
+  ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_RAMP_MAX_LENGTH, ARCH_RAMP_SLOPE,
+  type ArchSite,
+} from './contract'
 
 export { ARCH_APPROACH, ARCH_FOOTPRINT_RADIUS, ARCH_RUNOUT }
 
@@ -40,19 +43,15 @@ export { ARCH_APPROACH, ARCH_FOOTPRINT_RADIUS, ARCH_RUNOUT }
  * The deck the monolith stands on, as archShapes.ts builds it (`footing`): level at the sill,
  * the widest look's half width across the opening, the forecourt in front and the deck behind.
  * Under the deck the plinth is filled down to the ground however far that is, so uneven ground
- * under it costs nothing but stone. Kept equal to archShapes.ts by hand: FORECOURT, and the
- * largest `footing(k, world, halfWidth, back)`.
+ * under it costs nothing but stone. The numbers are contract.ts's, shared with archShapes.ts.
  */
-export const ARCH_DECK_HALF_WIDTH = 16.5
-export const ARCH_DECK_FRONT = 15
-export const ARCH_DECK_BACK = 7
+export { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH }
 /**
  * What the ramps off the deck can take up, from archShapes.ts `ramp`: laid no steeper than
  * RAMP_SLOPE (0.2) and no longer than 45 m, so a ramp meets ground at most 9 m below or above
  * the deck. Each ramp must meet the ground within that length.
  */
-export const ARCH_RAMP_SLOPE = 0.2
-export const ARCH_RAMP_MAX_LENGTH = 45
+export { ARCH_RAMP_MAX_LENGTH, ARCH_RAMP_SLOPE }
 /**
  * The most a deck may stand above the lowest ground under it, metres. A look judgement, pending
  * frames (24 December 2026, from the monolith's geometry): up to about 3 m reads as a plinth,
