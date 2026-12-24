@@ -1,9 +1,13 @@
 import * as THREE from 'three/webgpu'
+import { attribute } from 'three/tsl'
 import type { System } from '../../core/Game'
-import { resolvedQualityProfile } from '../../core/quality'
+import { qualityBudget, resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
 import { nearestImage } from '../../../shared/wrap'
 import { applyCurve, markStaticCurveTree } from '../curve'
+import { lodDitherKeep, lodFadeValue } from '../lod/lodFadeNode'
+import { lodWholeShape } from '../lod/lodInstances'
+import { lodEdge, LodField, lodViewFactor, registerLodKind, solidMask } from '../lod/lodTransitions'
 import { freezeMatrix } from '../staticMatrix'
 import { ARCHIPELAGO_LOOK } from './archipelagoCascades'
 import { nearEnclosurePlan } from './caves/enclosurePlan'
@@ -132,9 +136,24 @@ export function fernSites(ground: HeightSampler): FernSite[][] {
   }).filter(sites => sites.length > 0)
 }
 
-interface Stand { x: number; z: number; meshes: [THREE.InstancedMesh, THREE.InstancedMesh] }
+interface Stand { x: number; z: number; ferns: Fern[]; meshes: [THREE.InstancedMesh, THREE.InstancedMesh] }
+/** One fern, at the same slot of both its stand's meshes: its parting key (landParting.ts) is that slot. */
+interface Fern { index: number; site: FernSite; matrix: THREE.Matrix4; size: number; drawn: [number, number] }
 
-/** Whole to where the near fronds end, as their own shadows were. */
+/**
+ * The cascade ferns' two levels (issue 1015): each fern's own distance for its own size, a middling
+ * one (`MIDDLING`, its scale) being 1. Before, a whole stand swapped in one frame at 95 m.
+ */
+const MIDDLING = 1.86
+const REACH = 380
+export const FERN_LOD = registerLodKind({
+  id: 'tropic.cascadeFern', levels: ['near', 'far'], transition: 'dither', shadow: 'separate',
+  reaches: () => [100 * qualityBudget(resolvedQualityProfile()).detail],
+})
+
+const SCALE = new THREE.Vector3()
+
+/** Whole to 95 m, whichever shape a fern is drawn at. */
 const FERN_SHADOWS = new PlantShadowReach(() => 95)
 
 /** Two discrete frond meshes, each instanced once per cascade bank stand and warmed under the entry veil. */
@@ -143,6 +162,12 @@ export class ArchipelagoFerns implements System {
   private geometry?: readonly [THREE.BufferGeometry, THREE.BufferGeometry]
   private material?: THREE.MeshStandardNodeMaterial
   private readonly stands: Stand[] = []
+  private field = new LodField(FERN_LOD, 0)
+  /** Whether the fronds hand over through a screen mask; set with the material (`solidMask`). */
+  private masked = false
+  /** Shapes that carry a mesh's own hand-overs, and the casters' that carry none. */
+  private readonly shapes: THREE.BufferGeometry[] = []
+  private readonly pose = new THREE.Matrix4()
   private readonly shadows = new PlantShadows(this.group, FERN_SHADOWS)
   /** Ferns on soft springs (issue 710): a drag on what drives through them, by their size. */
   private springs?: SpringFlora
@@ -178,6 +203,8 @@ export class ArchipelagoFerns implements System {
       retire(mesh)
     }
     this.stands.length = 0
+    for (const shape of this.shapes) shape.dispose()
+    this.shapes.length = 0
   }
 
   rebuild(): void {
@@ -200,6 +227,11 @@ export class ArchipelagoFerns implements System {
       this.material.positionNode = landPartingPosition('press')
       Object.assign(this.material, { stationaryPositionHistory: stationaryHistory() })
       this.material.maskShadowNode = plantShadowMask(FERN_SHADOWS)
+      this.masked = solidMask(mobile)
+      if (this.masked) {
+        this.material.opacityNode = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
+        this.material.alphaTest = 0.5
+      }
       applyCurve(this.material)
     } else if (mobile) {
       this.material.userData.leanFog = 'fx'
@@ -219,14 +251,25 @@ export class ArchipelagoFerns implements System {
     let reach = 0
     { const pos = geometryPoints(geometry[0]).position
       for (let i = 0; i < pos.length; i += 3) reach = Math.max(reach, Math.hypot(pos[i], pos[i + 2])) }
+    const planted = groups.reduce((n, sites) => n + sites.length, 0)
+    this.field = new LodField(FERN_LOD, planted)
+    // A masked material reads each mesh's own hand-overs, so no two meshes may share a shape.
+    const shape = (level: THREE.BufferGeometry, count: number) => {
+      if (!this.masked) return level
+      const own = lodWholeShape(level, count)
+      this.shapes.push(own)
+      return own
+    }
     // Phones never cast these.
-    const casts = mobile ? -1 : this.shadows.kind('Cascade fern', geometry[0], this.material)
+    const casts = mobile ? -1 : this.shadows.kind('Cascade fern', shape(geometry[0], planted), this.material)
+    let index = 0
     for (const sites of groups) {
       const { x, z } = sites[0]
       const meshes: Stand['meshes'] = [
-        new THREE.InstancedMesh(geometry[0], this.material, sites.length),
-        new THREE.InstancedMesh(geometry[1], this.material, sites.length),
+        new THREE.InstancedMesh(shape(geometry[0], sites.length), this.material, sites.length),
+        new THREE.InstancedMesh(shape(geometry[1], sites.length), this.material, sites.length),
       ]
+      const ferns: Fern[] = []
       const patches = meshes.map(mesh => { const patch = landPartPatch(); mesh.userData.partPatch = patch; return patch })
       for (const [i, p] of sites.entries()) {
         for (const patch of patches) this.partList.push({ x: p.x, y: p.y - 0.08, z: p.z, key: landPartKey(patch, i), reach: reach * p.scale })
@@ -242,6 +285,7 @@ export class ArchipelagoFerns implements System {
         pose.updateMatrix()
         color.setHSL(0.27 + 0.06 * (p.yaw / (2 * Math.PI)), 0.58, 0.24 + (i % 3) * 0.04)
         for (const mesh of meshes) { mesh.setMatrixAt(i, pose.matrix); mesh.setColorAt(i, color) }
+        ferns.push({ index: index++, site: p, matrix: pose.matrix.clone(), size: p.scale / MIDDLING, drawn: [1, 1] })
       }
       for (const [lod, mesh] of meshes.entries()) {
         mesh.name = lod === 0 ? 'cascade-fern-stand-near' : 'cascade-fern-stand-far'
@@ -251,22 +295,49 @@ export class ArchipelagoFerns implements System {
         mesh.computeBoundingSphere()
         this.group.add(mesh)
       }
-      this.stands.push({ x, z, meshes })
+      this.stands.push({ x, z, ferns, meshes })
     }
     this.shadows.ready(this.ground.data.size)
     markStaticCurveTree(this.group)
     this.update()
   }
 
-  update(): void {
-    if (this.stands.length) this.shadows.update(this.camera)
-    const cam = this.camera.position, size = this.ground.data.size
-    for (const { x, z, meshes } of this.stands) {
+  update(dt = 0): void {
+    if (!this.stands.length) return
+    this.shadows.update(this.camera)
+    const cam = this.camera.position, size = this.ground.data.size, { field, masked } = this
+    const zoom = lodViewFactor((this.camera as THREE.PerspectiveCamera).fov), reaches = FERN_LOD.reaches()
+    field.begin()
+    for (const { x, z, ferns, meshes } of this.stands) {
       // Nearest toroidal image of the stand relative to the camera.
       const wx = nearestImage(x, cam.x, size), wz = nearestImage(z, cam.z, size)
-      const d2 = (wx - cam.x) ** 2 + (wz - cam.z) ** 2
-      for (const [i, mesh] of meshes.entries()) {
-        mesh.visible = d2 < 380 ** 2 && (i === 0 ? d2 < 95 ** 2 : d2 >= 95 ** 2)
+      const shown = [false, false]
+      for (const [slot, fern] of ferns.entries()) {
+        const { index, site } = fern
+        const distance = Math.hypot(wx + site.x - x - cam.x, site.y - cam.y, wz + site.z - z - cam.z)
+        // The last stretch before the end of the reach shrinks a fern into the ground.
+        const left = lodEdge(distance, REACH)
+        const level = left > 0 ? field.step(index, distance * zoom / fern.size, dt, reaches) : -1
+        const mix = field.mix[index], both = masked && mix < 1
+        for (const [k, mesh] of meshes.entries()) {
+          const draws = level >= 0 && (k === level || (both && k === field.from[index]))
+          const grown = draws ? left : 0
+          if (draws) shown[k] = true
+          if (fern.drawn[k] !== grown) {
+            fern.drawn[k] = grown
+            mesh.setMatrixAt(slot, this.pose.copy(fern.matrix).scale(SCALE.setScalar(grown)))
+            mesh.instanceMatrix.needsUpdate = true
+          }
+          if (!masked || !draws) continue
+          const fade = mesh.geometry.getAttribute('lodFade') as THREE.InstancedBufferAttribute
+          const share = Math.fround(both ? lodFadeValue(mix, k !== level) : 1)
+          if (fade.array[slot] === share) continue
+          fade.array[slot] = share
+          fade.needsUpdate = true
+        }
+      }
+      for (const [k, mesh] of meshes.entries()) {
+        mesh.visible = shown[k]
         if (mesh.position.x === wx && mesh.position.z === wz) continue
         mesh.position.set(wx, 0, wz)
         mesh.updateMatrix()
