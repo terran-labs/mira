@@ -18,7 +18,8 @@ import type { TerrainData } from '../../terrain/generate'
 import { RECIPE_IDS } from '../../../../shared/recipes'
 import { whaleSharkWorldOf, type WhaleSharkSea } from '../../water/whaleSharks/world'
 import {
-  planPod, planSchools, type PodOptions, type PodPlan, type SchoolOptions, type SchoolPlan, type SwimSea,
+  planDwellers, planPod, planSchools,
+  type DwellerOptions, type DwellerPlan, type PodOptions, type PodPlan, type SchoolOptions, type SchoolPlan, type SwimSea,
 } from '../swim/plan'
 
 /** terrain.look of the Tropic world (shared/recipes.ts calls it 'archipelago'). */
@@ -54,11 +55,31 @@ export const REEF_SCHOOLS: readonly SchoolOptions[] = [
   { stream: 2, schools: 5, fish: 8, minDepth: 5, above: 1.0, radius: 16, speed: 0.6, long: 1.2, wide: 0.7, tall: 0.5, prefer: ['sunken', 'cave', 'reef'] },
 ]
 
+/**
+ * Day octopuses: a den beside a reef or a wreck, and a slow round of the bed from it. A real
+ * day octopus forages by day and keeps a den it returns to; the round is five minutes with
+ * most of it at home, so a den is usually occupied when a player finds it.
+ */
+export const OCTOPUS_DENS: DwellerOptions = {
+  stream: 20, count: 2, minDepth: 4, maxDepth: 14, range: 9, speed: 0.3, cycle: 300, apart: 60, prefer: ['reef', 'sunken', 'cave'],
+}
+/** Garden eel colonies: open sand, where a current brings them their food. Only the place is used. */
+export const EEL_FIELDS: DwellerOptions = {
+  stream: 21, count: 3, minDepth: 4, maxDepth: 12, range: 5, speed: 0.3, cycle: 600, apart: 45, prefer: [],
+}
+/** Pufferfish circles: open sand a little deeper. Only the place is used. */
+export const PUFFER_NESTS: DwellerOptions = {
+  stream: 22, count: 2, minDepth: 5, maxDepth: 16, range: 4, speed: 0.3, cycle: 600, apart: 70, prefer: [],
+}
+
 export interface TropicSeaPlan {
   sea: SwimSea
   dolphins: PodPlan
   turtles: PodPlan[]
   schools: SchoolPlan[]
+  octopuses: DwellerPlan
+  eels: DwellerPlan
+  puffers: DwellerPlan
 }
 
 /** True for a world whose sea this cast belongs in. The sea itself is checked by the plan. */
@@ -79,5 +100,8 @@ export function planTropicSea(data: TerrainData, s: WhaleSharkSea): TropicSeaPla
     dolphins: planPod(sea, DOLPHIN_POD),
     turtles,
     schools: REEF_SCHOOLS.map(o => planSchools(sea, o)),
+    octopuses: planDwellers(sea, OCTOPUS_DENS),
+    eels: planDwellers(sea, EEL_FIELDS),
+    puffers: planDwellers(sea, PUFFER_NESTS),
   }
 }

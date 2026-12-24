@@ -17,7 +17,8 @@ import { setVehicleDeflector, setWorldVehicles } from '../../src/world/people'
 import { wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { forEachWildlifeMark, wildlifeMarkSourceCount } from '../../src/world/wildlifeMarks'
 import { setDayClock } from '../../src/world/sky/dayCycle'
-import { newSwimPose, podCentreAt, podPose, schoolFishPose, SURFACE_CLEAR } from '../../src/world/creatures/swim/pose'
+import { dwellerPose, newSwimPose, podCentreAt, podPose, schoolFishPose, SURFACE_CLEAR } from '../../src/world/creatures/swim/pose'
+import { colonyEels, eelExposure, pufferSpot } from '../../src/world/creatures/seaFauna/dwellers'
 import { TROPIC_SEA_FAMILY, createTropicSeaFauna } from '../../src/world/creatures/seaFauna'
 import { DOLPHIN_POD, isTropicSea, planTropicSea, type TropicSeaPlan } from '../../src/world/creatures/seaFauna/world'
 import { sharedTerrain } from './sharedTerrain'
@@ -132,6 +133,64 @@ describe('everything stays in the water it was given', () => {
     }
   })
 
+  it.each(SEEDS)('seed %i: the octopus, the eels and the pufferfish live on the bed of the open sea', seed => {
+    const plan = lagoon(seed), sea = plan.sea
+    expect(plan.octopuses.dwellers.length).toBeGreaterThan(0)
+    expect(plan.eels.dwellers.length).toBeGreaterThan(0)
+    expect(plan.puffers.dwellers.length).toBeGreaterThan(0)
+    const pose = newSwimPose()
+    for (const d of plan.octopuses.dwellers) {
+      let px = NaN, pz = NaN
+      for (let t = 0; t < d.cycle; t += 0.5) {
+        dwellerPose(d, sea, 0.06, 86400 + t, pose)
+        expect(Number.isFinite(pose.x + pose.y + pose.z + pose.yaw)).toBe(true)
+        const depth = sea.oceanDepthAt(pose.x, pose.z)
+        expect(depth).toBeGreaterThan(0)
+        expect(pose.y).toBeGreaterThanOrEqual(sea.sea - depth)
+        expect(pose.y).toBeLessThan(sea.sea)
+        // It walks: never a jump from one half second to the next.
+        if (Number.isFinite(px)) expect(Math.hypot(pose.x - px, pose.z - pz)).toBeLessThan(0.6)
+        px = pose.x; pz = pose.z
+      }
+    }
+    for (const d of plan.eels.dwellers) {
+      const eels = colonyEels(d.seed)
+      expect(eels).toEqual(colonyEels(d.seed))
+      let wet = 0
+      for (const eel of eels) if (sea.oceanDepthAt(d.x + eel.dx, d.z + eel.dz) > 0) wet++
+      expect(wet).toBeGreaterThan(eels.length / 2)
+    }
+    const spot = { x: 0, y: 0, z: 0, working: 0 }
+    for (const d of plan.puffers.dwellers) {
+      let px = NaN, py = NaN, pz = NaN
+      for (let t = 0; t < 120; t += 0.1) {
+        pufferSpot(d.seed, 86400 + t, spot)
+        expect(Number.isFinite(spot.x + spot.y + spot.z)).toBe(true)
+        // Always over its own circle, always off the sand, never far above it.
+        expect(Math.hypot(spot.x, spot.z)).toBeLessThan(1.2)
+        expect(spot.y).toBeGreaterThan(0.05)
+        expect(spot.y).toBeLessThan(0.6)
+        if (Number.isFinite(px)) expect(Math.hypot(spot.x - px, spot.y - py, spot.z - pz)).toBeLessThan(0.12)
+        px = spot.x; py = spot.y; pz = spot.z
+      }
+    }
+  })
+
+  it('a garden eel is down while something is beside it and up again once it has passed', () => {
+    const hull = [{ x: 0, y: 0, z: 0, radius: 1.5 }]
+    expect(eelExposure(2, 0, 0, hull)).toBe(0)
+    expect(eelExposure(30, 0, 0, hull)).toBe(1)
+    expect(eelExposure(30, 0, 0, [])).toBe(1)
+    let last = 0
+    for (let x = 2; x < 12; x += 0.25) {
+      const e = eelExposure(x, 0, 0, hull)
+      expect(e).toBeGreaterThanOrEqual(last)
+      // A calm rise: no step in it.
+      expect(e - last).toBeLessThan(0.12)
+      last = e
+    }
+  })
+
   it('two clients that plan the same world see the same pod and the same fish', () => {
     const a = worldFor('archipelago', 4242), b = worldFor('archipelago', 4242)
     const pa = planTropicSea(a.data, a.sea), pb = planTropicSea(b.data, b.sea)
@@ -239,11 +298,15 @@ describe('the family in a game', () => {
 
   it('keeps every model inside its triangle budget at each level', () => {
     const { family } = mount(373048)
-    const { animals, fish } = family.triangles()
-    // Seven dolphins, four turtles and the strand share the batch: the sum of their contract budgets.
-    expect(animals[0]).toBeLessThanOrEqual(7 * 9000 + 4 * 8000 + 400)
-    expect(animals[1]).toBeLessThanOrEqual(7 * 4000 + 4 * 3500 + 400)
-    expect(animals[2]).toBeLessThanOrEqual(7 * 1200 + 4 * 900 + 400)
+    const { animals, fish, eel } = family.triangles()
+    // Seven dolphins, four turtles and the strand share the batch with two each of octopus, den,
+    // pufferfish and sand circle: the sum of their budgets.
+    const bed = [2 * (9500 + 1200 + 2600 + 2400), 2 * (2400 + 500 + 900 + 900), 2 * (1000 + 250 + 400 + 400)]
+    expect(animals[0]).toBeLessThanOrEqual(7 * 9000 + 4 * 8000 + 400 + bed[0])
+    expect(animals[1]).toBeLessThanOrEqual(7 * 4000 + 4 * 3500 + 400 + bed[1])
+    expect(animals[2]).toBeLessThanOrEqual(7 * 1200 + 4 * 900 + 400 + bed[2])
+    expect(eel[0]).toBeLessThanOrEqual(400)
+    expect(eel[2]).toBeLessThanOrEqual(40)
     for (const levels of fish) {
       expect(levels[0]).toBeLessThanOrEqual(300)
       expect(levels[1]).toBeLessThanOrEqual(120)
