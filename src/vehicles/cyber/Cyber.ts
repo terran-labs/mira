@@ -895,8 +895,9 @@ export class Cyber extends Vehicle {
     const power = Math.max(0.2, cyberPower.value) * build.powerScale * BASE_SPECIFIC_POWER * share
     SUSP_TUNE.damping = build.damping
     springRates(share, travel, Math.max(1, gravity), SUSP_TUNE, 1, RATES)
-    // The launch squat (#922): the springs sit this much lower in their own travel while armed.
-    const launchDrop = this.launch.drop(travel)
+    // The launch squat (#922): while armed the rear springs sit this much lower in their own travel and the front
+    // holds or rises (launch.squatFront), so the truck rakes back as a loaded start does.
+    const launchDrop = this.launch.drop(travel), launchFront = this.launch.frontDrop(travel)
 
     const freeRoll = this.thrusterMode === 'boost'
     const creepBaseTarget = this.creep ? Math.sign(rawThrottle) * CYBER_CREEP_SPEED : 0
@@ -1026,7 +1027,7 @@ export class Cyber extends Vehicle {
       }
 
       const support = squeeze >= 0
-        ? suspensionLoad(launchSqueeze(squeeze, travel, launchDrop), travel, vN, RATES, share, radius, dt, SUSP_TUNE)
+        ? suspensionLoad(launchSqueeze(squeeze, travel, wheel.front ? launchFront : launchDrop), travel, vN, RATES, share, radius, dt, SUSP_TUNE)
         : droopLoad(-squeeze, droop, share, G0)
       this.load[i] = support
 
@@ -1549,6 +1550,8 @@ export class Cyber extends Vehicle {
     const skin = this.skin
     if (skin) {
       const brakes = this.launch.lamp(this.input.brakes)
+      // Launch mode (#922): the drawn body trembles while the armed motor spins up. The picture only.
+      skin.object.position.y += this.launch.trembleStep(this.game.time)
       const headOn = !this.zorbed
       const night = headlightLevel(this.game.scene)
       const drl = headlightDrl.value

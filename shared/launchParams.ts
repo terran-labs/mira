@@ -18,11 +18,22 @@ export const launchDoubleTap = launch('doubleTap', 'Double tap window, s', 0.4, 
 /** Speed over the ground, m/s, below which the truck counts as standing still. */
 export const launchStandstill = launch('standstill', 'Standing still below, m/s', 0.4, 0.05, 2, 0.05)
 /**
- * How far the armed truck sinks into its springs, as a share of its own suspension travel, whatever
- * its stance. The bump stop does not move, so a truck resting at mid travel sinks a quarter of its
- * travel at most and a larger setting adds nothing.
+ * How far the armed truck's rear sinks into its springs, as a share of its own suspension travel,
+ * whatever its stance. The bump stop does not move, so a truck resting at mid travel sinks a quarter
+ * of its travel at most and a larger setting adds nothing.
  */
-export const launchSquat = launch('squat', 'Squat, share of suspension travel', 0.25, 0, 0.5, 0.01)
+export const launchSquat = launch('squat', 'Rear squat, share of suspension travel', 0.25, 0, 0.5, 0.01)
+/**
+ * What the front axle does while the rear squats, as a multiple of the rear's drop: 1 sinks as far
+ * as the rear (a level drop), 0 holds its height, below 0 rises. The rake is what shows from the
+ * chase camera, which rides the body and hides a level drop.
+ */
+export const launchSquatFront = launch('squatFront', 'Front axle, share of the rear squat (below 0 rises)', -0.5, -1, 1, 0.05)
+/**
+ * How far the drawn body trembles while the motor spins up, in metres. The picture only: the
+ * physics body does not move. 0, or the reduced motion setting, turns it off.
+ */
+export const launchTremble = launch('tremble', 'Spin-up body tremble, m', 0.006, 0, 0.03, 0.001)
 /** Seconds the truck takes to settle into its squat once armed. */
 export const launchSquatTime = launch('squatTime', 'Squat time, s', 0.3, 0.05, 1.5, 0.05)
 /** Seconds the suspension takes to come back up once the brake is released. */

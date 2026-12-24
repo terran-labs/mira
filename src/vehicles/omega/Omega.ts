@@ -823,8 +823,9 @@ export class Omega extends Vehicle {
     let appliedDrive = 0
     DOWN.set(-r01, -r11, -r21)
 
-    // The launch squat (#922): the springs sit this much lower in their own travel while armed.
-    const launchDrop = this.launch.drop(travel)
+    // The launch squat (#922): while armed the rear springs sit this much lower in their own travel and the front
+    // holds or rises (launch.squatFront), so the truck rakes back as a loaded start does.
+    const launchDrop = this.launch.drop(travel), launchFront = this.launch.frontDrop(travel)
     let grounded = 0, frontGrounded = 0, rearGrounded = 0, fx = 0, fy = 0, fz = 0, tx = 0, ty = 0, tz = 0, pushed = 0, bump = 0
     for (let i = 0; i < n; i++) {
       const wheel = this.wheels[i], eff = this.wheelEffects[i]
@@ -951,7 +952,7 @@ export class Omega extends Vehicle {
       // the damper, and the hard stop that keeps the tyre out of the ground on any landing.
       const squeeze = travel - (dist - radius)
       const support = squeeze >= 0
-        ? suspensionLoad(launchSqueeze(squeeze, travel, launchDrop), travel, vN, RATES, share, radius, dt, SUSPENSION)
+        ? suspensionLoad(launchSqueeze(squeeze, travel, wheel.front ? launchFront : launchDrop), travel, vN, RATES, share, radius, dt, SUSPENSION)
         : droopLoad(-squeeze, droop, share, G0)
       this.load[i] = support
       if (squeeze > travel) bump = Math.max(bump, Math.min(1, (squeeze - travel) * 6))
@@ -1315,6 +1316,8 @@ export class Omega extends Vehicle {
     this.wheelAlpha = alpha
     this.placeWheels(alpha)
     this.craft.update(this.steerInput, clamp(this.accel / G0, -1, 1), dt, this.bump)
+    // Launch mode (#922): the drawn body trembles while the armed motor spins up. The picture only.
+    this.craft.object.position.y += this.launch.trembleStep(this.game.time)
     if (this.craft.instrumentsVisible) {
       const velocity = this.body.linvel()
       this.craft.updateInstruments(Math.hypot(velocity.x, velocity.y, velocity.z), this.instrumentDrive)
