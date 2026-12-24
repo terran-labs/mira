@@ -10,8 +10,8 @@ const ivory = color(0xfff1ce), flax = color(0xcda874)
 function spiral(skull: Sculpt) {
   const shaft: number[][] = []
   const height = .017, offset = -.09, turns = 4.5
-  for (let i = 0; i <= 36; i++) {
-    const t = i/36
+  for (let i = 0; i <= 30; i++) {
+    const t = i/30
     shaft.push([.57+2.1*t,height,offset,.014+.032*(1-t)**1.2])
   }
   shaft.push([2.678,height,offset,.011],[2.683,height,offset,.005])
