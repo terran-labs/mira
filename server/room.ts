@@ -312,11 +312,12 @@ const MAX_STATES_PER_SECOND = 70
 const MAX_JSON_PER_SECOND = 40
 /**
  * A `params` message counts against MAX_JSON_PER_SECOND as one message for every this many
- * settings it carries, so batching cannot be used to multiply the room's work: a full batch of
- * MAX_PARAM_BATCH costs four, and a pasted world of 80 settings costs four where it used to
- * need 80 and lose half (#967).
+ * settings it carries. Each accepted setting is still one broadcast to every player, so the
+ * charge keeps what one sender can cause near 200 settings a second (40 x 5): a full batch of
+ * MAX_PARAM_BATCH costs 20, and a pasted world of 80 settings costs 16 where it used to need
+ * 80 messages and lose half (#967).
  */
-const PARAM_BATCH_PER_JSON = 25
+const PARAM_BATCH_PER_JSON = 5
 /** A player whose state is older than this cannot ram or be rammed (the original's isResponding). */
 const RESPONDING_MS = 1500
 /** The least time between two relayed charge aims from one vehicle (the sender paces itself at 150 ms). */

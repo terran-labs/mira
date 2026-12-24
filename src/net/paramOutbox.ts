@@ -25,7 +25,9 @@ export class ParamOutbox {
   constructor(
     private readonly send: (msg: ClientMessage) => void,
     private readonly batches: () => boolean,
-    private readonly defer: (run: () => void) => void = queueMicrotask,
+    // Wrapped, never stored bare: a browser throws "Illegal invocation" when queueMicrotask is
+    // called as a method of another object, though Node does not.
+    private readonly defer: (run: () => void) => void = run => queueMicrotask(run),
   ) {}
 
   /** A setting changed here. The latest value of a setting wins, in the order last set. */
