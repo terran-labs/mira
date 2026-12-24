@@ -1,9 +1,11 @@
 import { Color, Vector3, Vector4, type Scene } from 'three/webgpu'
 import { Fn, If, cos, float, floor, fract, max, mix, renderGroup, select, sin, smoothstep, step, uniform, uniformArray, vec2, vec3, vec4 } from 'three/tsl'
+import { defineParam } from '../../../shared/params'
 import { fastNoise3 } from '../../core/shaderF16'
 import { riverSpeed } from '../terrain/lava'
 import { paletteFor } from '../terrain/palettes'
 import { causticWeb, riverCausticScale, riverCaustics } from './caustics'
+import { RIVER_WIDEN } from './falls'
 import { seaNoiseTime } from './seaDetail'
 
 type Point = { x: number; y: number; z: number }
@@ -97,6 +99,17 @@ const rockTint = (uniform(PLAIN_ROCK) as Node).setGroup(renderGroup).onRenderUpd
 const dapple = (uniform(riverCaustics.value) as Node).setGroup(renderGroup).onRenderUpdate(() => riverCaustics.value)
 const dappleScale = (uniform(riverCausticScale.value) as Node).setGroup(renderGroup).onRenderUpdate(() => riverCausticScale.value)
 
+/**
+ * How many sizes of stone the bed draws near the camera: cobbles, then boulders, then pebbles. A size
+ * left out is not there at all; with none the bed is its far colour. Each size costs four stones a pixel, so
+ * the quality level sets it (PRESET_TABLE). A uniform, so a change of level builds nothing.
+ */
+export const riverStones = defineParam<number>({
+  id: 'water.riverStones', label: 'River bed: sizes of stone drawn', group: 'Water', scope: 'client',
+  default: 3, min: 0, max: 3, step: 1,
+})
+const sizes = (uniform(riverStones.value) as Node).setGroup(renderGroup).onRenderUpdate(() => riverStones.value)
+
 /** Four random numbers for a cell, from integer coordinates, without a sine. */
 const hash4 = (cell: Node): Node => {
   const a = fract(vec4(cell, cell).mul(vec4(0.1031, 0.103, 0.0973, 0.1099))).toVar()
@@ -159,7 +172,7 @@ export interface BedView {
   daylight: Node
   /** Metres of ground under one pixel. */
   pixel: Node
-  /** Phones draw two sizes of stone, everything else three. */
+  /** Phones up to High compile no pebbles, the smallest of the three sizes. */
   lean: boolean
   /** How much of the dapple the bed must carry because the water over it cannot light it; null for none. */
   dapple: Node | null
@@ -181,23 +194,28 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
     const frac: Node = fract(grid)
     const bed: Node = mix(mix(field.element(id), field.element(id.add(1)), frac.x),
       mix(field.element(id.add(N)), field.element(id.add(N + 1)), frac.x), frac.y).toVar()
-    If(bed.x.greaterThan(-RIVER_MARGIN - 0.5), () => {
+    If(bed.x.greaterThan(-RIVER_WIDEN - 0.5), () => {
       // The sheet is not flat to its edge: it rolls down over the outer half of the channel and dives
       // into the bank beyond it (surface.ts buildRiverSurface). Shade the stones by the water drawn.
       const nominal = bed.y.sub(p.y).toVar()
-      const roll = float(0.52).sub(bed.x.div(bed.w.max(0.5))).div(0.52).clamp(0, 1).toVar()
+      // Where the channel is wider than the river's own width the water runs on to its bank
+      // (falls.ts RIVER_WIDEN), and so do the stones under it.
+      const inside = max(bed.x, bed.x.add(RIVER_WIDEN).min(nominal.mul(4).sub(0.6)).min(0)).toVar()
+      const roll = float(0.52).sub(inside.div(bed.w.max(0.5))).div(0.52).clamp(0, 1).toVar()
       const depth = mix(max(nominal.sub(roll.mul(roll).mul(bed.w).mul(0.18)), nominal.min(0.08)), float(-0.35),
-        bed.x.negate().div(1.25).clamp(0, 1)).toVar()
+        inside.negate().div(1.25).clamp(0, 1)).toVar()
       const drift = fastNoise3(vec3(p.xz.mul(0.55), 3)).toVar()
-      const speck = fastNoise3(vec3(p.xz.mul(17), 8)).toVar()
+      // Grain about 6 cm across, gone before it is finer than a pixel.
+      const speck = float(0).toVar(), grain = float(1).sub(smoothstep(0.02, 0.045, view.pixel)).toVar()
+      If(grain.greaterThan(0.01), () => { speck.assign(fastNoise3(vec3(p.xz.mul(17), 8)).mul(grain)) })
       // A ragged edge, so the gravel gives way to turf in tongues instead of along a drawn line.
       const patches = fastNoise3(vec3(p.xz.mul(2.6), 5)).toVar()
       const ragged = drift.mul(0.4).add(patches.mul(0.4)).add(speck.mul(0.1)).toVar()
       // The gravel ends at a line, not a smear: narrow, uneven, and never thinner than a pixel.
       const soft = view.pixel.mul(1.5).max(0.05).toVar()
-      const weight = smoothstep(soft.negate(), soft, bed.x.add(ragged).add(0.5))
+      const weight = smoothstep(soft.negate(), soft, inside.add(ragged).add(0.5))
         .mul(smoothstep(soft.mul(-0.4), soft.mul(0.4), depth.add(ragged.mul(0.24)).add(0.17)))
-        .mul(smoothstep(0.5, 0.78, view.normal.y)).mul(float(1).sub(smoothstep(reach * 0.72, reach, view.distance))).toVar()
+        .mul(smoothstep(0.5, 0.78, view.normal.y)).mul(float(1).sub(smoothstep(reach * 0.86, reach, view.distance))).toVar()
       If(weight.greaterThan(0.001), () => {
         // Finer sediment settles where the water slows and thins.
         const current = bed.z.mul(smoothstep(-0.3, 0.6, depth).mul(0.5).add(0.5)).add(drift.mul(0.3)).clamp(0, 1).toVar()
@@ -215,7 +233,7 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
           const blur = view.pixel.div(size).toVar()
           const near = float(1).sub(smoothstep(0.16, 0.5, blur)).toVar()
           const far = mix(colour, vec3(...FAR_STONE).mul(mottle), fill.mul(0.62))
-          If(near.greaterThan(0.002), () => {
+          If(near.greaterThan(0.002).and(sizes.greaterThan(0.5)), () => {
             const s = stones(laid.add(shift).div(size), fill).toVar()
             const lean = s.yz.mul(s.x.oneMinus().mul(0.62).add(0.38)).mul(relief).toVar()
             const facing = view.normal.add(vec3(lean.x, 0, lean.y)).normalize()
@@ -228,9 +246,9 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
             colour.assign(mix(far, drawn, near))
           }).Else(() => { colour.assign(far) })
         }
-        if (!view.lean) layer(0.085, 3.1, smoothstep(0.02, 0.3, current).mul(0.96), 0.75)
+        if (!view.lean) If(sizes.greaterThan(2.5), () => layer(0.085, 3.1, smoothstep(0.02, 0.3, current).mul(0.96), 0.75))
         layer(0.21, 7.7, smoothstep(0.08, 0.5, current).mul(0.86).add(0.06), 0.8)
-        layer(0.47, 1.9, smoothstep(0.25, 0.85, current).mul(0.5), 0.8)
+        If(sizes.greaterThan(1.5), () => layer(0.47, 1.9, smoothstep(0.25, 0.85, current).mul(0.5), 0.8))
 
         // Wet stone is darker and richer. A damp band a few centimetres high runs along the water,
         // uneven, and above it the gravel is dry: pale and a little chalky.

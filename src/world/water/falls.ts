@@ -345,6 +345,9 @@ export interface ContainedHalfWidth {
   right: number
 }
 
+/** Metres a drawn river may run past its own half width to meet the bank of a wider channel. */
+export const RIVER_WIDEN = 2
+
 /**
  * Compute per-point contained wet half-widths for a bank-seated river (#569):
  * scans left and right along each cross-section normal against `ground.heightAt`. Where terrain
@@ -421,6 +424,12 @@ export function computeContainedHalfWidths(
       if (hasBank(halfWidth)) return halfWidth
       for (let d = halfWidth - 0.5; d >= minHalf; d -= 0.5) {
         if (hasBank(d)) return d
+      }
+      // No bank within the river's own width: a gentle channel may simply be a little wider. Carry
+      // the water on to its bank. Pinched to a metre instead, its side dived to the bed in open
+      // water and showed through the surface as a dark straight edge (#816).
+      if (cascadeBedSupport && localSlope <= 0.25) {
+        for (let d = halfWidth + 0.25; d <= halfWidth + RIVER_WIDEN; d += 0.25) if (hasBank(d)) return d
       }
       return minHalf
     }

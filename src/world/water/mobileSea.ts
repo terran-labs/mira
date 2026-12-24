@@ -438,8 +438,14 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     const lost = float(0).toVar()
     const lakeRipple = calm ? vec3(0).toVar() : null
 
+    // Wind raises no swell on a running stream. Its slopes laid the dark hillside across the water in
+    // bands metres apart (#816). Where a river settles into still water, that water's waves return.
+    const needStill = uIsRiver.not().or(settle.greaterThan(0.001)).toConst()
+    // A running stream: 0 at sea, in a lake, and where a river has settled into one.
+    const stream = waterModeU.y.mul(settle.oneMinus()).toConst()
+    const detailShare: THREE.Node<'float'> = stream.oneMinus().toConst()
     // Swells: all active components via compact Loop(WAVE_COUNT) with gentle far-field attenuation.
-    If(anySwell.greaterThan(0.0001), () => {
+    If(anySwell.greaterThan(0.0001).and(needStill), () => {
       const shadeDistFade = invHermite(dist, 150, 1 / 750).toConst()
       const swellKeep = mix(float(1), float(0.22), smoothstep(80, 360, dist)).toConst()
       const aboveWater = float(frontFacing)
@@ -477,15 +483,13 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
           })
         }
       })
-      const calmSwell = select(churn.lessThan(-0.5), float(0.08), float(1))
+      const calmSwell = select(churn.lessThan(-0.5), float(0.08), detailShare).toConst()
       sx.mulAssign(shoalHere.mul(calmSwell))
       sz.mulAssign(shoalHere.mul(calmSwell))
       crest.mulAssign(calmSwell)
     })
 
     // One shared 3D Simplex noise evaluated only when still/sea chop is resolved or shoreline/whitecap foam needs it.
-    const needStill = uIsRiver.not().or(settle.greaterThan(0.001)).toConst()
-    const detailShare: THREE.Node<'float'> = mix(float(1), settle, waterModeU.y).toConst()
     const sharedNoise = float(0).toVar()
     const hasChop = resolved(CHOP[0][0]).greaterThan(0.001).toConst()
     const nearShore = frontFacing.and(depth.lessThan(3.6)).and(depth.greaterThan(-0.25))
@@ -562,7 +566,8 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     If(uIsRiver, () => {
       const nearR = invHermite(dist, 60, 1 / 440).toConst()
       const rxR = float(0).toVar(), rzR = float(0).toVar()
-      If(float(1).sub(settle).mul(nearR).greaterThan(0.001), () => {
+      const running = settle.oneMinus().mul(nearR).toConst()
+      If(running.greaterThan(0.001), () => {
         const q = vec3(riverUv.x.mul(1.6), riverUv.y.sub(time.mul(3)), time.mul(0.9)).toConst()
         rxR.assign(waterNoise3DFn(q).mul(0.55))
         rzR.assign(waterNoise3DFn(q.add(vec3(17.3, 5.1, 0))).mul(0.55))
@@ -580,7 +585,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         rzR.addAssign(sin(fold.y).mul(fine))
       })
       riverRipple.assign(rxR)
-      const sMag = float(0.18).add(steep.min(1.2).mul(0.38)).mul(float(1).sub(settle)).mul(nearR).toConst()
+      const sMag = float(0.18).add(steep.min(1.2).mul(0.38)).mul(running).toConst()
       const wKeep = resolved(1).toConst()
       sx.addAssign(rxR.mul(sMag).mul(wKeep))
       sz.addAssign(rzR.mul(sMag).mul(wKeep))
@@ -608,7 +613,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       // The shore fade on metres of water along the sight line, as on desktop (surface.ts, #731).
       const shoreDepth = depth.add(lap.mul(0.03).mul(hermite(depth, 0, 1 / 0.12)))
       const rawShoreClear = hermite(sightPath(shoreDepth, grazingHere), 0, invShoreFade)
-      const shoreClear = mix(rawShoreClear, mix(float(1), rawShoreClear, settle), waterModeU.y)
+      const shoreClear = mix(rawShoreClear, float(1), stream)
 
       const foam = float(0).toVar()
       If(needStill.and(depth.greaterThan(0)).and(depth.lessThan(3.5)), () => {
@@ -641,11 +646,10 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         film.assign(flow.z.mul(thinAttr).mul(smoothstep(0.01, 0.14, depth)))
       })
 
-      const stream = waterModeU.y.mul(settle.oneMinus()).toConst()
       const current = stream.mul(smoothstep(0.08, 0.58, steep)).toConst()
       // On Sierra V4, the combined amount is a coverage fraction for the optical terms.
       if (glacialGravel) {
-        If(glacialGravel.greaterThan(0.5), () => { foam.assign(foam.clamp(0, 1).mul(mix(float(calmLakeOptics.foamKeep), float(1), waterModeU.y.mul(float(1).sub(settle))))) })
+        If(glacialGravel.greaterThan(0.5), () => { foam.assign(foam.clamp(0, 1).mul(mix(float(calmLakeOptics.foamKeep), float(1), stream))) })
       }
 
       // Water body lagoon-to-deep palette.
@@ -783,9 +787,12 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         // together left a stream over its stones with no surface at all. Keep the shine whole.
         If(uIsRiver.and(settle.lessThan(0.99)), () => {
           const cover = film.mul(inAirSurface).mul(stream).toConst()
-          const veil = max(fresnel, shine.dot(vec3(0.2126, 0.7152, 0.0722)).min(0.9)).mul(cover)
-          const whole = float(1).sub(float(1).sub(alpha).mul(float(1).sub(veil))).toConst()
-          out.assign(vec4(body.mul(alpha).add(shine.mul(max(cover, alpha))).div(whole.max(0.002)), whole))
+          const veil = max(fresnel, shine.y.min(0.9)).mul(cover)
+          // The stones are drawn only near the camera (riverBed.ts). Past them the water's own colour
+          // closes over the bed, as it does at a low angle anyway, and no turf shows through.
+          const deep = max(alpha, cover.mul(dist.mul(0.06).sub(1.9).clamp(0, 0.9))).toConst()
+          const whole = float(1).sub(float(1).sub(deep).mul(float(1).sub(veil))).toConst()
+          out.assign(vec4(body.mul(deep).add(shine.mul(max(cover, deep))).div(whole.max(0.002)), whole))
         })
       })
     }).Else(() => {

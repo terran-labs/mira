@@ -1238,7 +1238,8 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
     }
     // No steepening with distance: the old far-field boost (up to 2.6 times) printed the
     // swell's interference lattice to the horizon. The far sea reads by its sheen instead.
-    const calmSwell = select(churn.lessThan(-0.5), float(0.08), float(1))
+    // Nor does wind raise a swell on a running stream: its slopes banded the water with the hillside (#816).
+    const calmSwell = select(churn.lessThan(-0.5), float(0.08), mix(float(1), settle, waterModeU.y))
     sx = sx.mul(shoalHere).mul(calmSwell)
     sz = sz.mul(shoalHere).mul(calmSwell)
     crest = crest.mul(calmSwell)
@@ -1512,8 +1513,9 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   // Sea (x 1): less as its wind rises; river (y 1): 0.6; still water: whole. A calm lake builds its own.
   const calmness = calm ? float(1)
     : mix(mix(float(1), float(0.6), waterModeU.y), float(1).sub(smoothstep(0.35, 0.85, seaWindStrength)).max(0.2), waterModeU.x)
+  // Running water keeps only a trace: whole, their long even crests ruled the stream in stripes of sky and bank (#816).
   const capillary = select(faceDirection.greaterThan(0),
-    capillarySlope(p.xz, vec2(seaWindDir.x, seaWindDir.y), seaNoiseTime, footprint, calmness, capillaryGain.mul(mix(float(1), max(settle, 0.8), waterModeU.y))),
+    capillarySlope(p.xz, vec2(seaWindDir.x, seaWindDir.y), seaNoiseTime, footprint, calmness, capillaryGain.mul(mix(float(1), max(settle, 0.12), waterModeU.y))),
     vec2(0)).toVar()
   const lakeNormal = calm ? calm.reflectionNormal(upNormal, depth, lakeGust, reflectionRipples.add(capillary)) : upNormal
   const skySlope = (lakeRipples ? upNormal.xz.sub(reflectionRipples.mul(upNormal.y)) : upNormal.xz).sub(capillary.mul(upNormal.y))
@@ -2240,6 +2242,62 @@ function tuckRiverEdge(
 }
 
 /**
+ * On the inside of a bend tighter than the river is wide, a line of vertices at one offset from the
+ * centre runs backwards and loops over itself. Every quad in the loop lies on water already drawn, and
+ * transparent water drawn three times is a pale triangle with straight edges (#816).
+ * Trim the loop where the line crosses itself: its vertices all move to the crossing, which is as
+ * far from both arms of the bend, where physics changes from one stretch to the next.
+ * Returns, for each vertex, the row whose height and pattern it takes; the row itself off a loop.
+ */
+function trimRiverLoops(
+  path: readonly { x: number; z: number; dx: number; dz: number }[], cols: number, reach: number,
+  xs: Float64Array, zs: Float64Array,
+): Int32Array {
+  const n = path.length, rows = new Int32Array(n * cols)
+  for (let i = 0; i < n; i++) rows.fill(i, i * cols, (i + 1) * cols)
+  for (let c = 0; c < cols; c++) {
+    const at = (i: number) => i * cols + c
+    const backwards = (i: number) => (xs[at(i + 1)] - xs[at(i)]) * (path[i + 1].x - path[i].x)
+      + (zs[at(i + 1)] - zs[at(i)]) * (path[i + 1].z - path[i].z) < -1e-9
+    for (let i = 0; i < n - 1; i++) {
+      if (!backwards(i)) continue
+      let end = i + 1
+      // One loop may turn at several joints: take in every backward step within its reach.
+      for (let k = end, run = 0; k < n - 1 && run < reach; k++) {
+        run += Math.hypot(path[k + 1].x - path[k].x, path[k + 1].z - path[k].z)
+        if (backwards(k)) { end = k + 1; run = 0 }
+      }
+      let first = i
+      for (let run = 0; first > 0 && run < reach; first--) run += Math.hypot(path[first].x - path[first - 1].x, path[first].z - path[first - 1].z)
+      let last = end
+      for (let run = 0; last < n - 1 && run < reach; last++) run += Math.hypot(path[last + 1].x - path[last].x, path[last + 1].z - path[last].z)
+      // The outermost crossing of the line before the loop with the line after it.
+      search: for (let a = first; a < end; a++) {
+        const ax = xs[at(a)], az = zs[at(a)], ux = xs[at(a + 1)] - ax, uz = zs[at(a + 1)] - az
+        for (let b = last - 1; b > a + 1; b--) {
+          const bx = xs[at(b)], bz = zs[at(b)], vx = xs[at(b + 1)] - bx, vz = zs[at(b + 1)] - bz
+          const cross = ux * vz - uz * vx
+          if (Math.abs(cross) < 1e-12) continue
+          const s = ((bx - ax) * vz - (bz - az) * vx) / cross, t = ((bx - ax) * uz - (bz - az) * ux) / cross
+          if (s < 0 || s > 1 || t < 0 || t > 1) continue
+          const x = ax + ux * s, z = az + uz * s
+          let row = a + 1, best = Infinity
+          for (let k = a + 1; k <= b; k++) {
+            const d = (path[k].x - x) ** 2 + (path[k].z - z) ** 2
+            if (d < best) { best = d; row = k }
+          }
+          for (let k = a + 1; k <= b; k++) { xs[at(k)] = x; zs[at(k)] = z; rows[at(k)] = row }
+          // Go on from the crossing: the next joint of a long curve may have a loop of its own.
+          i = Math.max(i, b - 1)
+          break search
+        }
+      }
+    }
+  }
+  return rows
+}
+
+/**
  * A ribbon at the river's true surface (`points[].y`), carrying for the water material: uv
  * (across in metres, along in metres), `groundHeight` (the bed under each vertex),
  * `flowSpeed` (m/s from Manning's formula, as the physics uses) and `slope` (fall over run).
@@ -2303,6 +2361,8 @@ export function buildRiverSurface(
   const path: {
     x: number; y: number; z: number; slope: number; dx: number; dz: number; blend: number; fade: number
     leftHalf: number; rightHalf: number
+    /** At a joint, how much longer its bisector is than the river is wide; 0 between joints. */
+    mitre: number
   }[] = []
   const unit = (i: number) => {
     const a = points[i], b = points[i + 1], ux = b.x - a.x, uz = b.z - a.z, l = Math.sqrt(ux * ux + uz * uz)
@@ -2317,8 +2377,11 @@ export function buildRiverSurface(
     const slope = run > 0 ? Math.max(0, a.y - b.y) / run : 0
     const here = unit(i)
     if (!here) continue
-    let jx = here[0], jz = here[1]
-    if (before) { const nx = before[0] + here[0], nz = before[1] + here[1], l = Math.sqrt(nx * nx + nz * nz); if (l > 1e-6) { jx = nx / l; jz = nz / l } }
+    let jx = here[0], jz = here[1], mitre = 1
+    if (before) {
+      const nx = before[0] + here[0], nz = before[1] + here[1], l = Math.sqrt(nx * nx + nz * nz); if (l > 1e-6) { jx = nx / l; jz = nz / l }
+      mitre = Math.min(2, 2 / Math.max(l, 1e-6))
+    }
     const la = hwSrc ? hwSrc[i].left : inner
     const lb = hwSrc ? hwSrc[i + 1].left : inner
     const ra = hwSrc ? hwSrc[i].right : inner
@@ -2329,7 +2392,7 @@ export function buildRiverSurface(
       path.push({
         x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t, slope, dx: k === 0 ? jx : here[0], dz: k === 0 ? jz : here[1],
         blend: (a.blend ?? 0) + ((b.blend ?? 0) - (a.blend ?? 0)) * t, fade: (a.fade ?? 1) + ((b.fade ?? 1) - (a.fade ?? 1)) * t,
-        leftHalf: la + (lb - la) * t, rightHalf: ra + (rb - ra) * t,
+        leftHalf: la + (lb - la) * t, rightHalf: ra + (rb - ra) * t, mitre: k === 0 ? mitre : 0,
       })
     }
     before = here
@@ -2339,7 +2402,7 @@ export function buildRiverSurface(
   path.push({
     x: last.x, y: last.y, z: last.z, slope: path.length ? path[path.length - 1].slope : 0,
     dx: before?.[0] ?? 1, dz: before?.[1] ?? 0, blend: last.blend ?? 0, fade: last.fade ?? 1,
-    leftHalf: lastHw ? lastHw.left : inner, rightHalf: lastHw ? lastHw.right : inner,
+    leftHalf: lastHw ? lastHw.left : inner, rightHalf: lastHw ? lastHw.right : inner, mitre: 1,
   })
 
   // Where the river breaks: the change of slope along it, over about RIVER_CHURN_RUN metres either
@@ -2385,52 +2448,66 @@ export function buildRiverSurface(
   const confluence = new Float32Array(vertCount * 2)
   const triCount = pathLen > 1 ? (pathLen - 1) * (cols - 1) * 6 : 0
   const index = vertCount > 65535 ? new Uint32Array(triCount) : new Uint16Array(triCount)
-  let distance = 0, vi = 0, ii = 0
+  let vi = 0, ii = 0
   const invWidth = 1 / width
+  // What each cross section carries, whichever vertices take it.
+  const distances = new Float64Array(pathLen), rowSlope = new Float64Array(pathLen)
+  const rowSpeed = new Float64Array(pathLen), rowChurn = new Float64Array(pathLen)
+  const xs = new Float64Array(vertCount), zs = new Float64Array(vertCount)
+  /** The offset of column `ci` where the river has the half widths of `p`, negative on the left. */
+  const offsetAt = (p: { leftHalf: number; rightHalf: number }, ci: number): number => {
+    if (!bankTucked) return across[ci]
+    if (ci === 0) return -(p.leftHalf + skirtW)
+    if (ci === cols - 1) return p.rightHalf + skirtW
+    const frac = innerFracs[ci - 1]
+    return frac < 0 ? frac * p.leftHalf : frac * p.rightHalf
+  }
   for (let i = 0; i < pathLen; i++) {
     const p = path[i]
-    const prev = path[i > 0 ? i - 1 : 0]
-    const next = path[i + 1 < pathLen ? i + 1 : pathLen - 1]
-    const dx = p.dx
-    const dz = p.dz
-    const len = Math.sqrt(dx * dx + dz * dz) || 1
     if (i) {
-      const pdx = p.x - prev.x, pdz = p.z - prev.z
-      if (options.alongSurface) { const pdy = p.y - prev.y; distance += Math.sqrt(pdx * pdx + pdy * pdy + pdz * pdz) }
-      else distance += Math.sqrt(pdx * pdx + pdz * pdz)
+      const prev = path[i - 1], pdx = p.x - prev.x, pdy = options.alongSurface ? p.y - prev.y : 0, pdz = p.z - prev.z
+      distances[i] = distances[i - 1] + Math.sqrt(pdx * pdx + pdy * pdy + pdz * pdz)
     }
     // Smooth the slope over neighbours so white water does not flicker segment to segment.
-    const slope = (prev.slope + p.slope * 2 + next.slope) * 0.25
+    const slope = (path[i > 0 ? i - 1 : 0].slope + p.slope * 2 + path[i + 1 < pathLen ? i + 1 : pathLen - 1].slope) * 0.25
     // Let the flow texture and foam settle over the final channel width at the pool.
     const mdx = p.x - last.x, mdz = p.z - last.z
     const mouthBlend = Math.min(1, Math.sqrt(mdx * mdx + mdz * mdz) * invWidth)
-    const invLen = 1 / len, sideX = -dz * invLen, sideZ = dx * invLen
-    const colSpeed = speedAt(slope) * mouthBlend
-    const colChurn = churns[i] * mouthBlend
-    const seatFn = options.seat
-    const floorY = options.minY ?? -Infinity
+    rowSlope[i] = slope
     // A centre sample keeps bank heights from making the entire channel look like foam.
+    rowSpeed[i] = speedAt(slope) * mouthBlend
+    rowChurn[i] = churns[i] * mouthBlend
+    const invLen = 1 / (Math.sqrt(p.dx * p.dx + p.dz * p.dz) || 1), sideX = -p.dz * invLen, sideZ = p.dx * invLen
     for (let ci = 0; ci < cols; ci++) {
-      let offset: number
-      let isSkirt: boolean
-      if (bankTucked) {
-        if (ci === 0) {
-          offset = -(p.leftHalf + skirtW)
-          isSkirt = true
-        } else if (ci === cols - 1) {
-          offset = p.rightHalf + skirtW
-          isSkirt = true
-        } else {
-          const frac = innerFracs[ci - 1]
-          offset = frac < 0 ? frac * p.leftHalf : frac * p.rightHalf
-          isSkirt = false
-        }
-      } else {
-        offset = across[ci]
-        isSkirt = Math.abs(offset) > inner + 1e-6
-      }
-      const x = Math.fround(p.x + sideX * offset)
-      const z = Math.fround(p.z + sideZ * offset)
+      const offset = offsetAt(p, ci) * (banks ? p.mitre : 1)
+      xs[i * cols + ci] = p.x + sideX * offset
+      zs[i * cols + ci] = p.z + sideZ * offset
+    }
+  }
+  // Water fans between its joints: each column runs straight from one mitred joint to the next, as
+  // physics reads the height between them (lava.ts riverStripAt), and no section reaches past a joint.
+  if (banks) for (let a = 0; a < pathLen - 1;) {
+    let b = a + 1
+    while (!path[b].mitre) b++
+    for (let i = a + 1; i < b; i++) for (let ci = 0, t = (i - a) / (b - a); ci < cols; ci++) {
+      xs[i * cols + ci] = xs[a * cols + ci] * (1 - t) + xs[b * cols + ci] * t
+      zs[i * cols + ci] = zs[a * cols + ci] * (1 - t) + zs[b * cols + ci] * t
+    }
+    a = b
+  }
+  const from = banks ? trimRiverLoops(path, cols, width, xs, zs) : null
+  const seatFn = options.seat
+  const floorY = options.minY ?? -Infinity
+  for (let i = 0; i < pathLen; i++) {
+    const prev = path[i > 0 ? i - 1 : 0]
+    for (let ci = 0; ci < cols; ci++) {
+      const row = from ? from[vi] : i
+      const p = path[row]
+      const slope = rowSlope[row]
+      const offset = offsetAt(p, ci)
+      const isSkirt = bankTucked ? ci === 0 || ci === cols - 1 : Math.abs(offset) > inner + 1e-6
+      const x = Math.fround(xs[vi])
+      const z = Math.fround(zs[vi])
       const g = ground.heightAt(x, z)
       const absOff = Math.abs(offset)
       const seatY = seatFn ? seatFn(x, z) : -Infinity
@@ -2495,7 +2572,7 @@ export function buildRiverSurface(
       positions[v3 + 1] = vy
       positions[v3 + 2] = z
       uvs[v2] = offset
-      uvs[v2 + 1] = distance
+      uvs[v2 + 1] = distances[row]
       if (banks && isSkirt && onLand && i > 0) {
         const prior = v3 - cols * 3
         if (!seatFn || seatFn(positions[prior], positions[prior + 2]) < prev.y - 0.15) {
@@ -2503,9 +2580,9 @@ export function buildRiverSurface(
         }
       }
       bed[vi] = g
-      speed[vi] = colSpeed
+      speed[vi] = rowSpeed[row]
       slopes[vi] = slope
-      churn[vi] = colChurn
+      churn[vi] = rowChurn[row]
       edge[vi] = edgeVal
       confluence[v2] = p.blend
       confluence[v2 + 1] = p.fade

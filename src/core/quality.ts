@@ -172,6 +172,8 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Fine ripple streaks in the Alpine lake's reflections (surface.ts, issue 762): one more noise per
   // near lake pixel, so High and up only. The phone path never draws them.
   'water.lakeStreaks': [0, 0, 0, D, D, D],
+  // River bed stones (#816, water/riverBed.ts): how many sizes are drawn near the camera.
+  'water.riverStones': [1, 2, D, D, D, D],
   'water.caustics': [0, D, D, D, D, D],
   'water.sunPath': [0, 0.35, 0.75, D, D, D],
   'water.seabedLife': [0, 0, 0.45, 0.75, D, D],
@@ -356,6 +358,7 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'vehicle.shadowFar': [0, 0, 25, 35, 55, 80],
   'lava.particleBudget': [180, 480, 720, 1000, 1600, 2400],
   'water.rippleSize': [64, 64, 64, 96, 128, 128],
+  'water.riverStones': [0, 1, 1, 2, D, D],
   'water.seabedLife': [0, 0, 0.25, 0.35, 0.55, D],
   'fauna.range': [0.35, 0.45, 0.6, 0.8, 1, 1],
   'water.whaleSharkDrawn': [0, 0, 2, 4, 6, 6],
