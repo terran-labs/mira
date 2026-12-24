@@ -46,7 +46,7 @@ export function springRoofAt(data: TerrainData, c: CavernPlacement, x: number, z
 /** Rock a hanging needs over it, and the steepest underside it holds to, metres down for each metre along. */
 const THICK = 1.7, STEEP = 1.3
 /** How far a hanging runs up past the rock's own face: the drawn rock strays this far from the solved one. */
-const ROOT = 0.6
+const ROOT = 0.8
 
 /**
  * The underside that something `reach` metres wide can hang from, and the `sink`, how far it must run up into
@@ -65,19 +65,62 @@ export function springHoldAt(data: TerrainData, c: CavernPlacement, x: number, z
   return rise > STEEP * reach ? undefined : { ...roof, sink: Math.min(rise + ROOT, roof.thick - 0.3) }
 }
 
+/** The mouth's roof along one line running in from the open air, `side` metres to the right of its middle. */
+function* roofInward(data: TerrainData, c: CavernPlacement, side: number, from: number, to: number): Generator<BrowPoint | undefined> {
+  const m = c.mouths![0]
+  for (let out = from; out >= to; out -= 0.35) {
+    const x = m.x + m.outX * out + m.outZ * side, z = m.z + m.outZ * out - m.outX * side, roof = springRoofAt(data, c, x, z)
+    yield roof && { x, z, side, out, ...roof }
+  }
+}
+
 /** The brow from one side of the mouth to the other, a point every `step` metres. Gaps are where there is no roof. */
 export function springBrow(data: TerrainData, c: CavernPlacement, step = 0.7): BrowPoint[] {
   const m = c.mouths?.[0], brow: BrowPoint[] = []
   if (!c.solved || !m) return brow
   const wide = m.half + 5
-  for (let side = -wide; side <= wide; side += step) {
-    for (let out = 11; out >= -7; out -= 0.35) {
-      const x = m.x + m.outX * out + m.outZ * side, z = m.z + m.outZ * out - m.outX * side
-      const roof = springRoofAt(data, c, x, z)
-      if (!roof) continue
-      brow.push({ x, z, side, out, ...roof })
-      break
-    }
-  }
+  for (let side = -wide; side <= wide; side += step) for (const p of roofInward(data, c, side, 11, -7)) if (p) { brow.push(p); break }
   return brow
+}
+
+/** How far the underside must rise again past a low place for water to leave the rock there, metres. */
+const DRIP = 0.12
+/** Where it never does, water still lets go of a stretch this near level, metres down for each metre along. */
+const LEVEL = 0.4
+
+/**
+ * The drip line over a mouth: the low edges of its overhang, where water running down the underside can
+ * follow the rock no further. Up to two behind one another on each line in, or failing any, the most level
+ * stretch. Under a brow that slopes steeply on down into the cave there is none, and nothing freezes there.
+ */
+export function springDrips(data: TerrainData, c: CavernPlacement, step = 0.45): BrowPoint[] {
+  const m = c.mouths?.[0], drips: BrowPoint[] = []
+  if (!c.solved || !m) return drips
+  const wide = m.half + 5
+  for (let side = -wide; side <= wide; side += step) {
+    const line: BrowPoint[] = []
+    for (const p of roofInward(data, c, side, 11, -8)) { if (p) line.push(p); else if (line.length) break }
+    let low = line[0], high = Infinity, found = 0
+    for (const p of line) {
+      if (high < Infinity) {
+        // Past a drip: the underside has to come down again before there can be another.
+        high = Math.max(high, p.y)
+        if (p.y > high - DRIP) continue
+        high = Infinity; low = p
+      } else if (p.y < low.y) low = p
+      else if (p.y > low.y + DRIP) {
+        drips.push(low)
+        if (++found === 2) break
+        high = p.y
+      }
+    }
+    if (found) continue
+    let level = LEVEL, best: BrowPoint | undefined
+    for (let i = 2; i + 2 < line.length; i++) {
+      const slope = Math.abs(line[i + 2].y - line[i - 2].y) / (line[i - 2].out - line[i + 2].out)
+      if (slope < level) { level = slope; best = line[i] }
+    }
+    if (best) drips.push(best)
+  }
+  return drips
 }
