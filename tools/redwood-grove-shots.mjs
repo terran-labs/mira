@@ -107,10 +107,32 @@ const helpers = ([gx, gz]) => {
     })
     const species = {}
     for (let i = 4; i < d.trees.length; i += 5) species[d.trees[i]] = (species[d.trees[i]] ?? 0) + 1
+    // Redwoods changing form: in a handover band both forms are drawn, the one arriving over the
+    // one leaving. Their quads' share of the screen bounds the overdraw that adds.
+    const cam = s.game.camera, canvas = s.game.renderer.domElement
+    const reach = Number(s.params.get('trees.coniferMidReach')?.value ?? 140), band = 20
+    const perMetre = canvas.height / 2 / Math.tan(cam.fov * Math.PI / 360)
+    const dir = new V(); cam.getWorldDirection(dir)
+    const cosEdge = Math.cos(Math.atan(Math.tan(cam.fov * Math.PI / 360) * Math.hypot(1, cam.aspect)))
+    const handover = { trees: 0, quadShare: 0 }
+    for (let i = 0; i < d.trees.length; i += 5) {
+      const kind = d.trees[i + 4]
+      if (kind !== 10 && kind !== 11) continue
+      let dx = d.trees[i] - cam.position.x, dz = d.trees[i + 2] - cam.position.z
+      dx -= d.size * Math.round(dx / d.size); dz -= d.size * Math.round(dz / d.size)
+      const scale = d.trees[i + 3], dy = d.trees[i + 1] + 31 * scale - cam.position.y
+      const dist = Math.hypot(dx, d.trees[i + 1] - cam.position.y, dz), toCentre = Math.hypot(dx, dy, dz)
+      const bands = kind === 10 && reach < 120 ? [reach, 120] : [reach]
+      if (!bands.some(from => dist >= from && dist <= from + band)) continue
+      if ((dx * dir.x + dy * dir.y + dz * dir.z) / toCentre < cosEdge) continue
+      handover.trees++
+      handover.quadShare += Math.min(canvas.height, 62 * scale * perMetre / dist) * Math.min(canvas.width, (kind === 10 ? 19 : 13) * scale * perMetre / dist) / (canvas.width * canvas.height)
+    }
+    handover.quadShare = +handover.quadShare.toFixed(3)
     return {
       level: s.game.quality.governor?.level, profile: s.params.get('gfx.profile')?.value, backend: s.game.backend, drawCalls: m.drawCalls, triangles: m.triangles,
       midReach: s.params.get('trees.coniferMidReach')?.value, buffer: [s.game.renderer.domElement.width, s.game.renderer.domElement.height],
-      conifers, impostors, trees: d.trees.length / 5, species,
+      conifers, impostors, trees: d.trees.length / 5, species, handover,
     }
   }
 }
