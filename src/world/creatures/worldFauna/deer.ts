@@ -143,6 +143,12 @@ export interface DeerLook {
   waterY?: number
   /** The gait it is moving in, when it moves. */
   gait?: GaitSpec
+  /**
+   * Seconds since it arrived where it stands and until it steps off, by the room clock. Both are 0 while it walks
+   * and all through a visit; while it turns round to leave, `until` is 0.
+   */
+  since?: number
+  until?: number
 }
 
 /** A deer built to be driven by `creatures/rig.ts`. `root` is posed by the rig, never frozen. */
