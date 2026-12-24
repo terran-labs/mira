@@ -1384,13 +1384,15 @@ export function cloudVolumeStrata(
             transmission.assign(deckTauRaw.mul(smoothstep(0.018, 0.045, deckTauRaw)))
           })
           // The silver edge (#954). Where a sight line passes through a body's thin rim with the sun behind it, the
-          // light comes on toward the eye. It lives where the deck is a third opaque and dies in the body. Added
-          // before the bellies are shaded (#699), so cloud across the sun's disc is not lit up again after it.
+          // light comes on toward the eye. It is strongest where the deck is half opaque and dies in the body. Narrower
+          // than that it drew a ring round every small puff (Swamp at dusk). It has the sun's own colour and not the
+          // cloud's: tinted, Swamp's edges were green on a pink sky. Added before the bellies are shaded (#699), so
+          // cloud across the sun's disc is not lit up again after it.
           if (billowy) If(silverEdge.greaterThan(0.001).and(hasLowSun), () => {
             const open = transmission.clamp(0, 1).toVar()
-            const rim = float(1).sub(open).mul(open).mul(open).mul(6.75)
+            const rim = float(1).sub(open).mul(open).mul(4)
             const toward = min(RIM_CAP, hgNode(cos, RIM_PHASE)).mul(RIM_GAIN)
-            radiance.addAssign(deckSun.mul(sunriseGlow).mul(albedo).mul(rim.mul(toward).mul(silverEdge).mul(float(1).sub(deckHazeWeight.mul(0.7)))))
+            radiance.addAssign(deckSun.mul(sunriseGlow).mul(rim.mul(toward).mul(silverEdge).mul(float(1).sub(deckHazeWeight.mul(0.7)))))
           })
           // Shade optically thick backlit cumulus bellies directly in front of the sun so overhead
           // cumulus bodies (cloud.a >= 0.30..0.65) do not blow out into pure-white lightbulbs while

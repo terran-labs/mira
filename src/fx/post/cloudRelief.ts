@@ -62,7 +62,7 @@ export const OUTLINE_STEPS = 24
 /**
  * The steps a march takes for the knobs of post.cloudShape 3, where it would take OUTLINE_STEPS or more without them. In
  * the model of the march (#954), knobs of 16 m crawl up to 45 percent more than the plain cloud at 24 steps. At 32 they
- * are 1 to 23 percent steadier than the plain cloud is at 24. A level under OUTLINE_STEPS keeps its steps and has no knobs.
+ * crawl 1 to 21 percent less than the plain cloud does at 24. A level under OUTLINE_STEPS keeps its steps and has no knobs.
  */
 export const KNOB_STEPS = 32
 /** The march steps for a level's own `steps` and a post.cloudShape. */
@@ -137,4 +137,4 @@ export const FOLD_SKY = 0.6, FOLD_SUN = 0.55, BASE_DARK = 0.5, BLEED_LESS = 0.8,
 export const LOW_SUN_FROM = 0.08, LOW_SUN_TO = 0.35, LOW_KEEPS = 0.35
 
 /** The silver edge: how forward its light is, its cap and its strength against the sun's. Only a body has one (solidShare). */
-export const RIM_PHASE = 0.72, RIM_CAP = 8, RIM_GAIN = 0.07
+export const RIM_PHASE = 0.72, RIM_CAP = 8, RIM_GAIN = 0.06
