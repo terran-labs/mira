@@ -31,7 +31,7 @@ import {
 import { KIND_VOLCANIC } from '../terrain/settings'
 import { SKY_PRESETS } from '../sky/presets'
 import { autoExposure, horizonColors, lowSunGrade, luminance, moonAmount, nightAmount, skyRadiance, solarCoordinates, sunDirection, wrapHour, type RGB, type SkyParams, type Vec3 } from '../sky/skyMath'
-import { archWorldRecipe, archWorldSettings, asPlayed } from './archGround'
+import { archWorldRecipe, archWorldSea, archWorldSettings, asPlayed } from './archGround'
 import { farHourOf, farLight, own, type FarLight } from './farLight'
 import { addFarPlants } from './farPlants'
 import { FarStandingBuilder, addFarBases, type FarStanding } from './farStanding'
@@ -407,9 +407,8 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
   // at 16 m is another world in its details: its passes choose other places for a base, a road or a
   // pad, and level the ground there and not where the real one stands.
   const full = asPlayed(yield* terrainSteps(dest.seed, settings, timings))
-  const sea = { level: num(recipe, 'world.lavaAltitude', 0), frozen: recipe.values['world.seaKind'] !== 0 && recipe.values['world.seaFrozen'] === true }
   t = now()
-  const site = known ?? archSite(archGroundOf(full, sea), recipe.id, dest.seed)
+  const site = known ?? archSite(archGroundOf(full, archWorldSea(dest)), recipe.id, dest.seed)
   timings.site = now() - t
   yield 'site'
 
