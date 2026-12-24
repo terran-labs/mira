@@ -282,11 +282,27 @@ try {
           if (seam) try {
             const S = await import('/src/world/terrain/caves/cavernShape.ts'), c = entry.placement, half = terrain.data.size / 2
             const rock = meshes.find(m => m.name === seam.mesh), place = rock.parent?.isMesh ? rock.parent.position : rock.position
-            const Pn = rock.geometry.getAttribute('position').array, local = { s: 0, t: 0 }, sample = { value: 0, skin: 0 }, near = []
+            const Pn = rock.geometry.getAttribute('position').array, Fn = rock.geometry.getAttribute('insetFrame').array, local = { s: 0, t: 0 }, sample = { value: 0, skin: 0 }, near = []
+            // The bank rule of cavernVolume.ts for a surveyed spring, worked from the final vertex:
+            // `bank` strips the hill's cover below the lip; `exposed` is what is left of it, by the
+            // rule as it was and as it is with the cut yielding near the hill's surface. `aligned`
+            // here is the mesh's FINAL normal against the terrain's, so it is the blended one.
+            const lerp = (a, b, x) => { const k = Math.min(1, Math.max(0, (x - a) / (b - a))); return k * k * (3 - 2 * k) }
+            const tn = [0, 0, 0]
+            const bankAt = (v, i, original) => {
+              const endS = S.tunnelEndS?.(c) ?? c.length, sc = Math.min(Math.max(local.s, -c.apron), endS), floorY = S.floorAt(c, sc)
+              const e = 0.5, hx = terrain.heightAt(v.x + e, v.z) - terrain.heightAt(v.x - e, v.z), hz = terrain.heightAt(v.x, v.z + e) - terrain.heightAt(v.x, v.z - e)
+              tn[0] = -hx; tn[1] = 2 * e; tn[2] = -hz
+              const tl = Math.hypot(...tn), fl = Math.hypot(Fn[i * 4], Fn[i * 4 + 1], Fn[i * 4 + 2]) || 1
+              const aligned = (Fn[i * 4] * tn[0] + Fn[i * 4 + 1] * tn[1] + Fn[i * 4 + 2] * tn[2]) / (tl * fl)
+              const bank = lerp(-4, -1, local.s) * lerp(6.1, 4.55, v.y - floorY), under = original - v.y
+              const face = lerp(0.35, 0.92, aligned) * lerp(1.05, 0.1, under), w = Fn[i * 4 + 3]
+              return `over floor ${(v.y - floorY).toFixed(2)} | bank ${bank.toFixed(3)} | final normal on hill ${aligned.toFixed(3)} | exposed was ${(face * (1 - bank)).toFixed(3)}, now ${(face * (1 - bank * lerp(0.15, 0.6, under))).toFixed(3)} | mesh share ${(w - 2 * Math.floor(w / 2)).toFixed(2)} normal ${[0, 1, 2].map(k => (Fn[i * 4 + k] / fl).toFixed(2))}`
+            }
             const step = (a, b, x) => { const k = Math.min(1, Math.max(0, (x - a) / (b - a))); return k * k * (3 - 2 * k) }
             for (let i = 0; i < Pn.length; i += 3) {
               const x = Pn[i] + place.x, y = Pn[i + 1] + place.y, z = Pn[i + 2] + place.z, d = Math.hypot(x - seam.x, y - seam.y, z - seam.z)
-              if (d < 2) near.push({ x, y, z, d })
+              if (d < 2) near.push({ x, y, z, d, i: i / 3 })
             }
             near.sort((a, b) => a.d - b.d)
             out.push(`seam at ${seam.x.toFixed(2)},${seam.y.toFixed(2)},${seam.z.toFixed(2)}: ${near.length} outer rock vertices within 2 m (nearest 30 listed); realHole ${c.realHole}`)
@@ -294,7 +310,7 @@ try {
               S.toLocal(c, v.x, v.z, local)
               const original = S.samplePatch(c.ground, c.ground.heights, cell, half, v.x, v.z, true)
               const skin = S.rockField(c, local.s, local.t, v.y, original, sample).skin
-              out.push(`rock vertex ${v.d.toFixed(2)} m off | at ${v.x.toFixed(2)},${v.y.toFixed(2)},${v.z.toFixed(2)} | s ${local.s.toFixed(2)} t ${local.t.toFixed(2)} | hill before the cut ${original.toFixed(2)}, vertex ${(original - v.y).toFixed(2)} m under it | hill share ${skin.toFixed(3)} | implied tuck ${(skin > 0.62 ? 0.14 * step(0.62, 0.98, skin) : 0).toFixed(3)} m | drawn terrain ${terrain.heightAt(v.x, v.z).toFixed(2)} | atlas sink ${atlasAt(v.x, v.z)?.sink} cell ${atlasAt(v.x, v.z)?.cell}`)
+              out.push(`rock vertex ${v.d.toFixed(2)} m off | at ${v.x.toFixed(2)},${v.y.toFixed(2)},${v.z.toFixed(2)} | s ${local.s.toFixed(2)} t ${local.t.toFixed(2)} | hill before the cut ${original.toFixed(2)}, vertex ${(original - v.y).toFixed(2)} m under it | hill share ${skin.toFixed(3)} | implied tuck ${(skin > 0.62 ? 0.14 * step(0.62, 0.98, skin) : 0).toFixed(3)} m | drawn terrain ${terrain.heightAt(v.x, v.z).toFixed(2)} | ${bankAt(v, v.i, original)} | atlas sink ${atlasAt(v.x, v.z)?.sink} cell ${atlasAt(v.x, v.z)?.cell}`)
             }
           } catch (e) { out.push(`seam vertices unread: ${String(e.stack || e).slice(0, 300)}`) }
           else out.push('no seam on the probe row: no pixel where the outer rock follows the ground skin')

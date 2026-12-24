@@ -620,7 +620,12 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
               // A cut shelf can face up and still be below the lip. Use
               // distance into the bank as well as the surface normal.
               const bank = smoothstep(-4, -1, s) * smoothstep(6.1, 4.55, y - floorY)
-              const exposed = smoothstep(0.35, 0.92, aligned) * smoothstep(1.05, 0.1, original - y) * (1 - bank)
+              // Rock that still lies on the hill's own surface is the hillside, bank or not: the
+              // cut yields within 15 cm of it and is whole again 60 cm under. Without this the
+              // rock beside the hill skin's last cell lost the hill's cover and normal at once,
+              // a straight seam down the slope beside the mouth (#819, Alpine 894493 mouth 1).
+              const exposed = smoothstep(0.35, 0.92, aligned) * smoothstep(1.05, 0.1, original - y)
+                * (1 - bank * smoothstep(0.15, 0.6, original - y))
               surfaceFade *= exposed
               if (hillSkin < 0.999) skin *= exposed
             }
