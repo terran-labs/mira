@@ -464,7 +464,8 @@ async function main(): Promise<void> {
   // Bots arrive one at a time once the player has entered a world (never before first entry,
   // while transitioning, or behind the initial lobby where nobody sees or shares that world).
   game.isPreEntry = () => !shell.hasEnteredWorld
-  bots.setArrivalGate(() => shell.playing ? 'playing' : (shell.transitioning || !shell.hasEnteredWorld) ? 'closed' : 'idle')
+  // Nor while a crossing's picture covers the screen (#993): a bot met there would be solid and not seen.
+  bots.setArrivalGate(() => archTransit?.arriving || archTransit?.drivingOn ? 'closed' : shell.playing ? 'playing' : (shell.transitioning || !shell.hasEnteredWorld) ? 'closed' : 'idle')
   bots.setArrivalEffect(materialize)
   game.add(warmZorbShields(game), 'Zorb shields')
   const offZorbPulse = onZorbPulse((_ball, centre) => audio.zorbPulse(centre))

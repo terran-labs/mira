@@ -41,6 +41,7 @@ import { archDesignation } from './archGlyphs'
 import { type ArchMaterial, createArchMaterial } from './archMaterial'
 import { type BuiltArch, buildArch } from './archMesh'
 import { seatOnStone } from './archStanding'
+import { CarShadow } from './carShadow'
 import { ARCH_OPENING_HEIGHT, ARCH_RING_OUTER_RADIUS, type ArchDestination, archExitPose, archFacePose, type ArchLook, type ArchSite, type ArchStepPlate, type PortalPose } from './contract'
 import { DrawnOver } from './drawnOver'
 import { HeldScene } from './heldScene'
@@ -137,6 +138,9 @@ export class WorldArch implements System {
   private over: DrawnOver | null = null
   /** The ring's stone over the far view, from a crossing to the end of its dissolve. */
   private ring: RingOver | null = null
+  /** The shade under the vehicle over the far view, for as long, and how much of it is left as that dissolves. */
+  private shadow: CarShadow | null = null
+  private shade = 0
   /** The arch was built since the last physics step: a vehicle may be inside it. */
   private built = false
   /** The far sun the picture was last drawn with, and the far site it was found for. */
@@ -246,7 +250,7 @@ export class WorldArch implements System {
       // far view: with nothing over the screen it would be a black frame, so then nothing waits.
       const covered = () => this.covers
       this.hold = new HoldPipelines(this.game.renderer.backend as unknown as HoldBackend, this.game.scene, object => !(covered() || this.hold?.hasArrived) || onScreen(object))
-      this.stage = new HeldScene(this.game.scene, object => onScreen(object) || object instanceof AlienSkyMesh || (this.letDriveOn && object === this.arch?.group))
+      this.stage = new HeldScene(this.game.scene, object => onScreen(object) || object instanceof AlienSkyMesh || object === this.shadow?.mesh || (this.letDriveOn && object === this.arch?.group))
       this.over?.restore()
       this.over = new DrawnOver(ARCH_SHEET_ORDER)
       return
@@ -274,6 +278,12 @@ export class WorldArch implements System {
     this.over?.restore()
     this.over = null
     this.ring?.hide()
+    if (this.shadow) this.shadow.mesh.visible = false
+  }
+
+  private carShadow(): CarShadow {
+    if (!this.shadow) this.game.scene.add((this.shadow = new CarShadow()).mesh)
+    return this.shadow
   }
 
   /** True while a vehicle is held and the far view truly covers the screen: the picture is whole from one side to the other. */
@@ -377,6 +387,11 @@ export class WorldArch implements System {
     if (this.filling || this.handingBack) {
       // At once: the new world's settings are in force from here, and the old one is not drawn under them.
       if (this.filling) view.fill = 1
+      const vehicle = this.letDriveOn ? this.options.vehicle?.() : undefined
+      if (vehicle) {
+        this.shade = this.filling ? 1 : this.shade - step / RELEASE_SECONDS
+        this.carShadow().update(vehicle, this.game.world, this.terrain, this.shade, this.farSun?.[1] ?? 1)
+      }
       view.sheetDistance = Math.max(this.behindVehicle(camera), this.letDriveOn ? this.behindRing(camera) : 0)
       // The opening rides with the camera, so the view holds still on screen while the world
       // under the vehicle is replaced, and through the dissolve after.
@@ -461,6 +476,7 @@ export class WorldArch implements System {
       // The far scene's own pipelines, drawn once into its picture while the world is covered.
       try { this.view.warm() } catch (error) { console.warn('World arch: far view warm failed', error) }
       yield* this.view.precompileMeshes()
+      if (this.letDriveOn) yield this.carShadow().mesh
     }
   }
 
@@ -483,6 +499,7 @@ export class WorldArch implements System {
     }
     if (this.arch) yield* this.arch.lods
     if (view) yield* view.precompileQualityMeshes()
+    if (view && this.shadow) yield this.shadow.mesh
   }
 
   /** The side of the opening the camera is on. On the plane itself the side it had is kept. */
@@ -644,6 +661,8 @@ export class WorldArch implements System {
     this.view?.dispose()
     this.view = null
     this.farSun = this.farSunSite = null
+    this.shadow?.dispose()
+    this.shadow = null
     this.material?.material.dispose()
     this.material = null
     this.destinations = []
