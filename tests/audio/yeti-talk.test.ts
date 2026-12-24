@@ -34,7 +34,7 @@ describe('Yeti speech', () => {
   // Bug caught: a tab that was asleep wakes to every phrase it missed, all at once.
   it('drops a phrase that is stale, far ahead, endless, silent or broken', () => {
     const { said, say } = fixture()
-    for (const bad of [{ elapsed: YETI_LATE + .01 }, { elapsed: -YETI_EARLY - .01 }, { duration: YETI_PHRASE_MAX + 1 }, { duration: 0 }, { level: 0 }, { elapsed: NaN }, { x: NaN }]) say(bad)
+    for (const bad of [{ elapsed: YETI_LATE + .01 }, { elapsed: -YETI_EARLY - .01 }, { duration: YETI_PHRASE_MAX + 1 }, { duration: 0 }, { level: 0 }, { elapsed: NaN }, { x: NaN }, { y: NaN }, { z: Infinity }, { size: NaN }, { level: Infinity }]) say(bad)
     expect(said).toHaveLength(0)
   })
   it('is heard only in earshot, over the seam of the world too', () => {
