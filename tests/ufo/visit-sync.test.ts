@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { type Peer, Room } from '../../server/room'
 import { PROTOCOL_VERSION, MAX_JSON_BYTES, type ServerMessage, encodeState } from '../../shared/protocol'
-import { params, worldSeed } from '../../shared/params'
+import { worldSeed } from '../../shared/params'
 import {
   UFO_VISIT_CALL_COOLDOWN, UFO_VISIT_CLAIM, UFO_VISIT_FINISHES, UFO_VISIT_SHAPES, decodeUfoVisit, encodeUfoVisit,
   scheduledVisit, ufoVisitGapMax, ufoVisitGapMin, visitClaimDelay, visitEnd, visitFollows, visitGaps, visitShape, visitStart,
@@ -270,23 +270,36 @@ describe('the room', () => {
     expect(b.peer.all('ufo')).toHaveLength(3)
   })
 
-  it('takes a scheduled visit only for the index its own schedule holds, once, and none on the Moon', () => {
+  it('takes a scheduled visit only for the index its own schedule holds, and only once', () => {
     const a = join('a'), b = join('b')
-    const seed = worldSeed.def.default as number
-    const gaps = visitGaps(ufoVisitGapMin.def.default as number, ufoVisitGapMax.def.default as number)
-    const due = scheduledVisit(seed, now() + gaps.longest, gaps)!
-    clock = (due.start + 2) * 1000
+    const setting = (id: string, fallback: number) => Number(a.peer.all('welcome')[0].params[id] ?? fallback)
+    const seed = setting('world.seed', worldSeed.def.default)
+    const gaps = visitGaps(setting(ufoVisitGapMin.def.id, ufoVisitGapMin.def.default), setting(ufoVisitGapMax.def.id, ufoVisitGapMax.def.default))
+    const k = scheduledVisit(seed, now(), gaps)!.k + 1
+    const start = visitStart(seed, k, gaps)
+    // Both players keep driving until the next visit is due: a silent connection is dropped.
+    while (now() < start + 2) { clock += 1000; place(a.peer, [40, 1, -25]); place(b.peer, [40, 1, -25]) }
+    const due = scheduledVisit(seed, now(), gaps)!
+    expect(due.k).toBe(k)
     const mine = (who: number, over: Partial<UfoVisit> = {}) => record({ who, k: due.k, shape: due.shape, finish: due.shape, ...over }, 40, -25, now() + 0.5)
     offer(a.peer, mine(a.id, { k: due.k + 1 }))
     offer(a.peer, mine(a.id, { shape: (due.shape + 1) % UFO_VISIT_SHAPES.length }))
     expect(b.peer.all('ufo')).toHaveLength(0)
-    offer(a.peer, mine(a.id))
-    expect(b.peer.all('ufo')).toHaveLength(1)
-    clock = (visitEnd(mine(a.id)) + 1) * 1000
-    // The same index is not visited twice, even though its claim window... has long closed too.
+    const taken = mine(a.id)
+    offer(a.peer, taken)
+    expect(b.peer.all('ufo').map(m => decodeUfoVisit(m.v))).toEqual([taken])
+    // The other player's offer for the same visit, a moment later, changes nothing.
+    offer(b.peer, mine(b.id))
+    while (now() < visitEnd(taken) + 1) { clock += 1000; place(a.peer, [40, 1, -25]); place(b.peer, [40, 1, -25]) }
     offer(b.peer, mine(b.id))
     expect(a.peer.all('ufo')).toHaveLength(1)
-    expect(params.get('terrain.look')).toBeDefined()
+  })
+
+  it('brings no craft to the Moon', () => {
+    const a = join('a'), b = join('b')
+    room.receive(a.peer, JSON.stringify({ type: 'param', id: 'terrain.look', value: 7 }))
+    offer(a.peer, record({ who: a.id }, 40, -25, now() + 0.5))
+    expect(b.peer.all('ufo')).toHaveLength(0)
   })
 
   it('refuses a flight planned far from where its player is', () => {
