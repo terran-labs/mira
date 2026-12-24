@@ -6,7 +6,8 @@
  * arrival with a non-finite pose, a changed speed or a place under the far ground or inside a leg, a vehicle
  * left held when the far world cannot be reached, a vehicle moved when it did not cross, one let go
  * into a page still frozen on the new world's shaders, daylight in the opening and night behind it,
- * and a group of friends sent to different rooms. Nothing here pins a tuned number.
+ * a vehicle left inside the stone when the ground under it is rebuilt, one drawn in the wrong order
+ * ever after, and a group of friends sent to different rooms. Nothing here pins a tuned number.
  */
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
@@ -15,10 +16,15 @@ import {
 } from '../../src/world/arch/archCrossing'
 import { archHour, archSun } from '../../src/world/arch/archClock'
 import { archWorldSettings } from '../../src/world/arch/archGround'
+import { buildArchShape } from '../../src/world/arch/archShapes'
+import { seatOnStone } from '../../src/world/arch/archStanding'
 import { ARCH_COOLDOWN_MS, ARCH_HOLD_LIMIT_MS, ARCH_ROOM_WAIT_MS, ArchTransit, type ArchTransitHooks, type TransitVehicle } from '../../src/world/arch/archTransit'
-import { archFacePose, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, type ArchDestination, type PortalPose } from '../../src/world/arch/contract'
+import { ARCH_DECK_FRONT, archFacePose, type ArchLook, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, type ArchDestination, type PortalPose } from '../../src/world/arch/contract'
+import { DrawnOver } from '../../src/world/arch/drawnOver'
 import { type HoldBackend, HoldPipelines } from '../../src/world/arch/holdPipelines'
 import { archDestinations } from '../../src/world/arch/params'
+import { initPhysics, RAPIER } from '../../src/core/physics'
+import { monumentColliderDesc } from '../../src/world/terrain/MonumentSystem'
 import { worldSpaceBases } from '../../shared/previewParams'
 import { params } from '../../shared/params'
 import { RECIPE_IDS } from '../../shared/recipes'
@@ -525,5 +531,84 @@ describe('the hour on the far side', () => {
     } finally {
       params.applySnapshot(before, 'preset')
     }
+  })
+})
+
+describe('a vehicle on the arch when its ground is rebuilt', () => {
+  const REST = 0.7, turn = 0.9, foot = { x: 40, y: 12, z: -25 }
+  const through = { x: Math.sin(turn), z: Math.cos(turn) }
+  /** A place in the arch's own frame, metres right of the middle and out of its front. */
+  const place = (right: number, out: number, y: number) => ({
+    x: foot.x + Math.cos(turn) * right + through.x * out, y, z: foot.z - Math.sin(turn) * right + through.z * out,
+  })
+  async function stone(look: ArchLook, wet: boolean) {
+    await initPhysics()
+    // Dry: the ground 3.5 m under the deck. Wet: a bed 4 m under it that rises to a shore in front.
+    const ground = wet ? (_right: number, out: number) => Math.min(0.5, -4 + Math.max(0, out - 20) * 0.12) : () => -3.5
+    const shape = buildArchShape(look, { look: 2, designation: 'VELMORA-0417', wet, groundDrop: wet ? 4 : 3.5, ground })
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    const origin = { x: foot.x, y: foot.y + ARCH_OPENING_HEIGHT / 2, z: foot.z, scale: 1 }
+    const colliders = shape.colliders.map(c => world.createCollider(monumentColliderDesc(c, origin, turn).desc))
+    return { shape, world, colliders }
+  }
+
+  it('is put back on top of the stone, not left inside it', async () => {
+    for (const look of [0, 1, 2] as const) for (const wet of [false, true]) {
+      const { shape, world, colliders } = await stone(look, wet)
+      const c = shape.aperture.centre
+      // Where the rebuild leaves it: on the ground, or on the sea 1.2 m under the deck.
+      const low = foot.y + (wet ? -1.2 : -3.5) + REST
+      const spots = { deck: place(3, 9, low), 'front ramp or causeway': place(1, ARCH_DECK_FRONT + 4, low), leg: place(ARCH_OPENING_WIDTH / 2 + 1.5, c[2], low) }
+      for (const [name, at] of Object.entries(spots)) {
+        const label = `look ${look}, ${wet ? 'wet' : 'dry'}, ${name}`
+        const seat = seatOnStone(colliders, at, REST, foot.y, through, wet)
+        expect(seat, label).not.toBeNull()
+        expect(seat!.y, label).toBeGreaterThan(at.y)
+        expect(colliders.some(stone => stone.containsPoint(seat!)), label).toBe(false)
+        // It stands on something: stone right under its wheels, and settled there it is left alone.
+        const down = new RAPIER.Ray(seat!, { x: 0, y: -1, z: 0 })
+        const gaps = colliders.map(stone => stone.castRay(down, 5, true)).filter(gap => gap >= 0)
+        expect(Math.min(...gaps), label).toBeCloseTo(REST, 2)
+        expect(seatOnStone(colliders, seat!, REST, foot.y, through, wet), label).toBeNull()
+      }
+      world.free()
+    }
+  })
+
+  it('is left where it is when it is not on the arch', async () => {
+    const { world, colliders } = await stone(2, false)
+    expect(seatOnStone(colliders, place(0, 120, foot.y - 3.5 + REST), REST, foot.y, through, false)).toBeNull()
+    expect(seatOnStone(colliders, { x: NaN, y: 0, z: 0 }, REST, foot.y, through, false)).toBeNull()
+    world.free()
+  })
+})
+
+describe('the vehicle over the far view', () => {
+  it('is drawn after the sheet, and in its own order again afterwards', () => {
+    const SHEET = 1000
+    const mesh = (order: number, transparent = false) => {
+      const m = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ transparent }))
+      m.renderOrder = order
+      return m
+    }
+    const vehicle = new THREE.Group(), body = mesh(0), trim = mesh(2), under = mesh(-1), glass = mesh(3, true), other = mesh(0)
+    vehicle.add(body, trim, under, glass)
+    const over = new DrawnOver(SHEET)
+    over.raise([vehicle])
+    over.raise([vehicle])
+    expect(Math.min(body.renderOrder, trim.renderOrder, under.renderOrder)).toBeGreaterThan(SHEET)
+    expect(under.renderOrder).toBeLessThan(body.renderOrder)
+    expect(body.renderOrder).toBeLessThan(trim.renderOrder)
+    // A group's order would carry its glass and flame along; those are drawn later as they are.
+    expect([vehicle.renderOrder, glass.renderOrder, other.renderOrder]).toEqual([0, 3, 0])
+    // A part that leaves the vehicle, one that joins it and one its owner gives a new order.
+    vehicle.remove(trim)
+    const late = mesh(1)
+    vehicle.add(late)
+    body.renderOrder = 4
+    over.raise([vehicle])
+    expect(Math.min(body.renderOrder, late.renderOrder)).toBeGreaterThan(SHEET)
+    over.restore()
+    expect([body, trim, under, glass, late].map(m => m.renderOrder)).toEqual([4, 2, -1, 3, 1])
   })
 })

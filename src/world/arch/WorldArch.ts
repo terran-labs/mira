@@ -25,7 +25,9 @@ import { params } from '../../../shared/params'
 import type { RecipeId } from '../../../shared/recipes'
 import type { Game, System } from '../../core/Game'
 import { RAPIER } from '../../core/physics'
+import { headingOf } from '../../core/worldEntry'
 import { orthonormalPortalFrame } from '../../gear/portal/portalMath'
+import type { Vehicle } from '../../vehicles/Vehicle'
 import { setCurveOwner } from '../curve'
 import { monumentColliderDesc } from '../terrain/MonumentSystem'
 import type { Terrain } from '../Terrain'
@@ -34,7 +36,9 @@ import { archSun } from './archClock'
 import { archDesignation } from './archGlyphs'
 import { type ArchMaterial, createArchMaterial } from './archMaterial'
 import { type BuiltArch, buildArch } from './archMesh'
+import { seatOnStone } from './archStanding'
 import { ARCH_OPENING_HEIGHT, type ArchDestination, archFacePose, type ArchLook, type ArchSite, type ArchStepPlate, type PortalPose } from './contract'
+import { ARCH_SHEET_ORDER, DrawnOver } from './drawnOver'
 import { type HoldBackend, HoldPipelines } from './holdPipelines'
 import { archDestinations, archLook, worldArch } from './params'
 
@@ -48,6 +52,8 @@ const RELEASE_SECONDS = 0.6
 const SUN_LOOK_SECONDS = 0.25
 /** The far sun is moved in the picture when it has turned this far, as a cosine (2 degrees). */
 const SUN_STEP = Math.cos(2 * Math.PI / 180)
+/** Opaque parts of a vehicle's lamps that every vehicle shares, in the scene and not in the vehicle (vehicles/effects). */
+const SHARED_LAMPS: readonly string[] = ['headlamps', 'headlamp-pods', 'vehicle-lamps']
 
 export interface WorldArchOptions {
   game: Game
@@ -60,6 +66,8 @@ export interface WorldArchOptions {
   hour?(destination: ArchDestination): number
   /** Warm a destination's room and ground (the crossing's `prepare`). */
   prepare?(destination: ArchDestination): void
+  /** The player's vehicle now. */
+  vehicle?(): Vehicle | undefined
 }
 
 type SitedTerrain = Terrain & { worldArchSite?: () => ArchSite | null }
@@ -98,6 +106,11 @@ export class WorldArch implements System {
   private readonly lock = new THREE.Matrix4()
   /** The far world's pipelines, while the vehicle is held. */
   private hold: HoldPipelines | null = null
+  /** The vehicle's draw order, from a crossing to the end of its dissolve. */
+  private over: DrawnOver | null = null
+  private lamps: THREE.Object3D[] = []
+  /** The arch was built since the last physics step: a vehicle may be inside it. */
+  private built = false
   /** The far sun the picture was last drawn with, and the far site it was found for. */
   private farSun: readonly [number, number, number] | null = null
   private farSunSite: ArchSite | null = null
@@ -130,6 +143,12 @@ export class WorldArch implements System {
     if (off) this.unsubscribe.push(off)
     this.rebuild()
   }
+
+  /**
+   * Where the arch standing now is, or null when there is none. The terrain's own answer moves
+   * with the room's sea level, and the stone only with the next rebuild: what a driver meets is this.
+   */
+  get standing(): ArchSite | null { return this.arch ? this.site : null }
 
   /** The destination shown now, or null when there is no arch here. */
   destination(): ArchDestination | null {
@@ -196,6 +215,9 @@ export class WorldArch implements System {
       this.hold?.stop()
       const opening = this.view?.apertureMesh
       this.hold = new HoldPipelines(this.game.renderer.backend as unknown as HoldBackend, this.game.scene, object => object === opening)
+      this.over?.restore()
+      this.over = new DrawnOver(ARCH_SHEET_ORDER)
+      this.lamps = this.game.scene.children.filter(object => SHARED_LAMPS.includes(object.name))
       return
     }
     this.hold?.stop()
@@ -207,7 +229,14 @@ export class WorldArch implements System {
     if (this.view) {
       this.view.release(RELEASE_SECONDS)
       this.handingBack = true
-    }
+    } else this.settleOrder()
+  }
+
+  /** The far view is off the vehicle: its parts are drawn in their own order again. */
+  private settleOrder(): void {
+    this.over?.restore()
+    this.over = null
+    this.lamps = []
   }
 
   /** False while the held vehicle's new world still has graphics pipelines to build. */
@@ -215,6 +244,24 @@ export class WorldArch implements System {
 
   prepareWorldDraw(): void {
     this.hold?.beforeDraw(this.terrain.ready !== false)
+    if (!this.over) return
+    const vehicle = this.options.vehicle?.()
+    if (vehicle) this.over.raise([vehicle.object, ...this.lamps])
+  }
+
+  /**
+   * Before the first physics step on a rebuilt ground. The rebuild puts a vehicle back by the
+   * terrain's height, which under the deck is metres down in the stone: put it back on the stone.
+   */
+  fixedUpdate(): void {
+    if (!this.built) return
+    this.built = false
+    // A crossing sets its own vehicle down.
+    const vehicle = this.filling ? undefined : this.options.vehicle?.(), site = this.site
+    if (!vehicle || !site) return
+    const { p, n } = site.pose
+    const seat = seatOnStone(this.colliders, vehicle.body.translation(), vehicle.restHeight(), p[1] - ARCH_OPENING_HEIGHT / 2, { x: n[0], z: n[2] }, site.wet)
+    if (seat) vehicle.teleport(new THREE.Vector3(seat.x, seat.y, seat.z), headingOf(vehicle.body.rotation()))
   }
 
   update(dt: number): void {
@@ -236,6 +283,7 @@ export class WorldArch implements System {
     if (!view) return
     if (this.handingBack && !view.isReleasing) {
       this.handingBack = false
+      this.settleOrder()
       // The new world's arch, built when its ground came in, shows its own destination from here.
       if (this.arch) this.showDestination()
       else { this.removeShared(); return }
@@ -347,6 +395,7 @@ export class WorldArch implements System {
     this.disposed = true
     this.hold?.stop()
     this.hold = null
+    this.settleOrder()
     for (const off of this.unsubscribe) off()
     this.unsubscribe.length = 0
     this.removeArch()
@@ -399,6 +448,7 @@ export class WorldArch implements System {
       // The description comes placed at the origin given.
       this.colliders.push(this.game.world.createCollider(monumentColliderDesc(spec, origin, yaw).desc))
     }
+    this.built = true
 
     // The opening: the aperture's centre (half the stone's depth in) on the arch's own axes.
     const c = arch.aperture.centre
