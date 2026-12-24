@@ -617,8 +617,11 @@ export function createWeatherMap(
     place(done.value, resize)
     return true
   }
-  /** A change in play: a slice a frame, or all at once as it always was for the older settings without weather.shared. */
-  const change = (targetCells = resolveCells(), resize = false, stepped = sharedWeather()) => {
+  /**
+   * A change in play: a slice a frame, or all at once as it always was for the older settings without weather.shared.
+   * Never all at once where systems travel, before it or after: that is two layouts and every one of the past rain.
+   */
+  const change = (targetCells = resolveCells(), resize = false, stepped = sharedWeather() || moving !== null || track() !== null) => {
     if (disposed || !(terrain.size > 0)) return
     if (stepped && version > 0) job = { steps: work(targetCells, false), cells: targetCells, ms: 0, resize: resize && (!job || job.resize) }
     else build(targetCells, resize)

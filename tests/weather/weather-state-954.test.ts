@@ -336,7 +336,7 @@ describe('the version a history is keyed to', () => {
     set(weatherShared, 1)
     const w = world(); w.state.update()
     let version = w.state.version
-    for (const s of [1 / 120, 1 / 30, 0.2]) { w.tick(s); w.state.update() }
+    for (const s of [1 / 120, 1 / 30, 0.2, 0.7, 1.5]) { w.tick(s); w.state.update() }
     expect(w.state.version).toBe(version)
     for (const s of [600, -3]) { w.tick(s); w.state.update(); w.tick(1 / 60); w.state.update(); expect(w.state.version, `${s} s`).toBe(++version) }
     // A deck that stands still has nowhere to jump to.

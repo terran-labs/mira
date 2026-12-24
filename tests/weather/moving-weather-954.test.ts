@@ -15,7 +15,7 @@ import { postCloudFogBridge } from '../../src/fx/post/params'
 import { createFogCloudBridge } from '../../src/world/weather/fogBridge'
 import { type FogMap, buildFogMap } from '../../src/world/weather/fogMap'
 import { type ColumnTable, type MovingWeather, movingSteps } from '../../src/world/weather/movingWeather'
-import { weatherSystemSpeed } from '../../src/world/weather/params'
+import { weatherOrographic, weatherSystemSpeed } from '../../src/world/weather/params'
 import { runSteps } from '../../src/world/weather/steps'
 import { placeSystems, sampleSystems } from '../../src/world/weather/synoptic'
 import { createWeatherMap, weatherLayerSteps } from '../../src/world/weather/weatherMap'
@@ -33,7 +33,7 @@ function until(done: () => boolean): number {
   throw new Error('still not done after 20,000 goes')
 }
 
-afterEach(() => { vi.restoreAllMocks(); for (const p of [weatherSystemSpeed, weatherSynoptic, postCloudFogBridge]) p.value = p.def.default })
+afterEach(() => { vi.restoreAllMocks(); for (const p of [weatherSystemSpeed, weatherSynoptic, weatherOrographic, postCloudFogBridge]) p.value = p.def.default })
 
 /** Moving weather by itself, joined at `t`. Look 6 is storm cells, 3 a great spiral, 0 fronts and a volcano's plume. */
 const CELLS = 128
@@ -195,6 +195,21 @@ describe('the map in play while they travel', () => {
     const b = enter()
     expectSame(a, b)
     a.wm.dispose(); b.wm.dispose()
+  })
+
+  // Laid out at once it is two maps and some thirty of past rain in one frame: a freeze for every tick of a slider.
+  it('is never laid out whole in a frame of play, whichever weather setting is moved', () => {
+    room.now = T0; set(weatherSynoptic, 1); set(weatherSystemSpeed, 4)
+    const a = enter()
+    for (const change of [() => set(weatherOrographic, 0.5), () => set(weatherOrographic, 0.4), () => set(weatherSynoptic, 0)]) {
+      const { version } = a.wm
+      change()
+      expect([a.wm.building, a.wm.version]).toEqual([true, version])
+      a.settle()
+      expect(a.wm.version).toBe(version + 1)
+    }
+    expect(a.wm.moving).toBe(null)
+    a.wm.dispose()
   })
 
   it('takes up and gives back the fog\'s share as it goes, and is the still weather again when turned off', () => {
