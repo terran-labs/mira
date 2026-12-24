@@ -91,7 +91,7 @@ import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, alpineRevision, currentTerrainSetting
 /** A landlocked world's sea, metres: under any ground or carve. */
 const LANDLOCKED_SEA = -10_000
 import { paletteFor } from './palettes'
-import { bakeMapColours, MAP_GRID, type MapSurface } from './mapColours'
+import { MAP_GRID, mapColourSteps, type MapSurface } from './mapColours'
 import { type SurfaceInput, type SurfaceKind, classifySurface } from './surface'
 import { LOOK_KALRAITH, kalraithObsidianZone } from './regionalGeology'
 import { materializationPointOf, spawnPointAt } from './spawn'
@@ -1342,6 +1342,8 @@ export class ProceduralTerrain implements Terrain {
       longFrames.end('terrain.collider.replace', colliderStart)
     }
     stage('collider')
+    // The maps go on showing the ground they show until a reshape has done the rest, and then take it whole (#542).
+    this.mapHold = !reshaping ? -1 : this.mapHold < 0 ? this.version : this.mapHold
     this.version++
     console.info(`terrain regenerated: seed ${this.seed}, ${this.lastGenerateMs.toFixed(0)} ms${ready ? ' off the main thread' : ''}`)
     // Its listeners are told, with the ground it replaced (regeneratedByReshape, groundRiseAt).
@@ -1449,7 +1451,7 @@ export class ProceduralTerrain implements Terrain {
     mark = performance.now()
     const coverStart = longFrames.start()
     try {
-      this.cover.rebuild()
+      this.cover.rebuild(reshaping)
     } finally {
       longFrames.end('terrain.rebuild.cover', coverStart)
     }
@@ -1469,9 +1471,9 @@ export class ProceduralTerrain implements Terrain {
     this.benthic.rebuild(); yield
     this.seabed.rebuild(); yield
     this.sunken.rebuild(); yield
-    this.caves.rebuild(); yield
+    this.caves.rebuild(changed); yield
     this.arches.rebuild(); yield
-    this.caverns.rebuild(); yield
+    this.caverns.rebuild(changed); yield
     this.rtin.rebuild(); yield
     this.buildSkyAccess(changed); yield
     this.cascadeFerns.rebuild(); yield
@@ -1487,7 +1489,12 @@ export class ProceduralTerrain implements Terrain {
     this.fireFlora = undefined; yield
     this.refreshFauna(changed); yield
     this.marsPebbles.rebuild()
-    if (this.byReshape) for (const l of this.pictures) { yield; l() }
+    if (!this.byReshape) return
+    yield
+    const grid = this.mapGrid && (yield* this.mapSteps())
+    this.mapHold = -1
+    if (grid) { this.mapGrid = grid; this.mapKey = this.mapColourKey(); this.mapLayers = undefined }
+    for (const l of this.pictures) { yield; l() }
   }
 
   wrapPosition(p: { x: number; z: number }): boolean {
@@ -1950,8 +1957,7 @@ export class ProceduralTerrain implements Terrain {
   mapColourAt(x: number, z: number, layers?: MapSurface): number {
     const key = this.mapColourKey()
     if (key !== this.mapKey || layers !== this.mapLayers) {
-      const sea = this.seaHere(), lava = (worldSeaKind.value as number) === 0
-      this.mapGrid = bakeMapColours(this.data, this.sampler, { sea, lava, frozen: this.iceTop > -Infinity, snow: this.snowHeight() }, this.waterRivers(sea), layers)
+      this.mapGrid = drain(this.mapSteps(layers))
       this.mapKey = key
       this.mapLayers = layers
     }
@@ -1961,6 +1967,12 @@ export class ProceduralTerrain implements Terrain {
     const ix = Math.min(n - 1, Math.floor((wx * invSize + 0.5) * n)), iz = Math.min(n - 1, Math.floor((wz * invSize + 0.5) * n))
     return this.mapGrid![iz * n + ix]
   }
+  private mapSteps(layers?: MapSurface): Generator<undefined, Uint32Array> {
+    const sea = this.seaHere(), lava = (worldSeaKind.value as number) === 0
+    return mapColourSteps(this.data, this.sampler, { sea, lava, frozen: this.iceTop > -Infinity, snow: this.snowHeight() }, this.waterRivers(sea), layers)
+  }
+  /** The version whose ground the maps still show, while a reshape is under way; -1 when they are up to date. */
+  private mapHold = -1
   private mapColourKeyVer = -1
   private mapColourKeySea = Number.NaN
   private mapColourKeyKind = -1
@@ -1968,14 +1980,14 @@ export class ProceduralTerrain implements Terrain {
   private mapColourKeyStr = ''
   /** See Terrain.mapColourKey: the inputs of mapColourAt's bake, read without baking. */
   mapColourKey(): string {
-    const sea = seaLevel(), kind = worldSeaKind.value as number, ice = this.iceTop
+    const sea = seaLevel(), kind = worldSeaKind.value as number, ice = this.iceTop, version = this.mapHold < 0 ? this.version : this.mapHold
     if (
-      this.version !== this.mapColourKeyVer || sea !== this.mapColourKeySea
+      version !== this.mapColourKeyVer || sea !== this.mapColourKeySea
       || kind !== this.mapColourKeyKind || ice !== this.mapColourKeyIce
     ) {
-      this.mapColourKeyVer = this.version; this.mapColourKeySea = sea
+      this.mapColourKeyVer = version; this.mapColourKeySea = sea
       this.mapColourKeyKind = kind; this.mapColourKeyIce = ice
-      this.mapColourKeyStr = `${this.version}:${sea}:${kind}:${ice}`
+      this.mapColourKeyStr = `${version}:${sea}:${kind}:${ice}`
     }
     return this.mapColourKeyStr
   }

@@ -1319,7 +1319,6 @@ export class LakeFloorScenery implements System {
     if (this.logMesh) {
       this.group.remove(this.logMesh)
       this.logMesh.geometry.dispose()
-      this.logMesh.dispose()
       retire(this.logMesh)
       this.logMesh = null
     }

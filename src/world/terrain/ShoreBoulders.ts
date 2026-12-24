@@ -2,6 +2,7 @@
 import * as THREE from 'three/webgpu'
 import { terrainSierraShoreNear, terrainSierraShoreStones } from '../../../shared/previewParams'
 import { nearestImage } from '../../../shared/wrap'
+import { retire } from '../../core/retire'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
@@ -204,7 +205,7 @@ export class ShoreBoulders {
   clear(): void {
     for (const batch of this.batches.values()) for (const { mesh } of batch.levels) {
       this.group.remove(mesh)
-      deferTextureDispose(mesh)
+      retire(mesh)
       deferTextureDispose(mesh.geometry)
     }
     this.batches.clear()

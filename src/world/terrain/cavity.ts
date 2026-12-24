@@ -18,6 +18,7 @@
  *
  * Plain numbers: no renderer.
  */
+import { drain } from '../../core/sliced'
 import type { TerrainData } from './generate'
 
 /** The darkest the baked occlusion goes. */
@@ -79,6 +80,11 @@ function boxMean(src: Float32Array, n: number, r: number, tmp: Float32Array, out
 
 /** Bake the occlusion and the signed cavity of a terrain's heights. 9 ms for the default 512 by 512 island on an M2 Max at a load of 12 (best of five, 8 December 2026). */
 export function bakeCavity(data: Pick<TerrainData, 'resolution' | 'heights' | 'cell'>): CavityField {
+  return drain(cavitySteps(data))
+}
+
+/** The same, a radius a step (#542): a brush stroke bakes it while somebody plays. */
+function* cavitySteps(data: Pick<TerrainData, 'resolution' | 'heights' | 'cell'>): Generator<undefined, CavityField> {
   const row = data.resolution, n = row - 1, count = n * n
   const h = new Float32Array(count), tmp = new Float32Array(count), mean = new Float32Array(count), colSum = new Float64Array(n)
   const ao = new Float32Array(count), cavity = new Float32Array(count)
@@ -88,6 +94,7 @@ export function bakeCavity(data: Pick<TerrainData, 'resolution' | 'heights' | 'c
   for (const [r, share] of CAVITY_RADII) {
     const radius = Math.min(r, (n - 1) >> 1)
     if (radius < 1) continue
+    yield
     boxMean(h, n, radius, tmp, mean, colSum)
     const perSlope = 1 / (radius * data.cell), sign = r <= 5 ? share / fine : 0
     for (let i = 0; i < count; i++) {
@@ -116,6 +123,11 @@ export function cachedCavity(data: Pick<TerrainData, 'resolution' | 'heights' | 
     CAVITY_CACHE.set(data.heights, field)
   }
   return field
+}
+
+/** Bake ahead what cachedCavity will be asked for, a part a step. */
+export function* cachedCavitySteps(data: Pick<TerrainData, 'resolution' | 'heights' | 'cell'>): Generator<undefined> {
+  if (!CAVITY_CACHE.has(data.heights)) CAVITY_CACHE.set(data.heights, yield* cavitySteps(data))
 }
 
 /** Bilinear read of the baked signed cavity (-1 crest .. 1 crevice) at wrapped world (x, z). */

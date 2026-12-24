@@ -36,7 +36,7 @@ const nextFrame = (): Promise<void> => new Promise(resolve => {
 })
 
 /** Run `job` a few milliseconds per frame. Resolves when it is done. */
-export async function runSliced(job: Iterator<SliceStep>, budgetMs = 6): Promise<void> {
+export async function runSliced(job: Iterator<SliceStep, unknown>, budgetMs = 6): Promise<void> {
   const budget = Number.isFinite(budgetMs) && budgetMs > 0 ? budgetMs : 6
   await nextFrame()
   let start = performance.now()
@@ -52,7 +52,7 @@ export async function runSliced(job: Iterator<SliceStep>, budgetMs = 6): Promise
   }
 }
 
-/** Run `job` to the end now. Promises it yields are not waited for. */
-export function drain(job: Iterator<SliceStep>): void {
-  while (!job.next().done) { /* Each step does its own work. */ }
+/** Run `job` to the end now, for what it returns. Promises it yields are not waited for. */
+export function drain<T = void>(job: Iterator<SliceStep, T>): T {
+  for (;;) { const step = job.next(); if (step.done) return step.value }
 }
