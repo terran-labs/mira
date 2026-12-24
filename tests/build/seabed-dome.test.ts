@@ -17,7 +17,7 @@ import * as THREE from 'three/webgpu'
 import { initPhysics } from '../../src/core/physics'
 import { Input } from '../../src/core/Input'
 import { params } from '../../shared/params'
-import { createVehicle, VEHICLE_KINDS, type VehicleKind } from '../../src/vehicles'
+import { canonicalVehicleKind, createVehicle, VEHICLE_KINDS, type VehicleKind } from '../../src/vehicles'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { buoyancyOf, canLeaveAirPocket, hasWaterContact } from '../../src/vehicles/buoyancy'
 import { cameraSubmersion } from '../../src/audio'
@@ -149,7 +149,7 @@ describe('inside the dome a vehicle is dry, and nothing moves it', () => {
 })
 
 /** The moonpool route: the floor behind the ramp's top, the ramp down through the moonpool, out over the sea floor. */
-const OUT: P[] = [[0, FLOOR + 0.02, -15], [0, FLOOR + 0.02, SEABED.topZ], [0, 0.1, SEABED.toeZ], [0, 0, SEABED.toeZ + 14]]
+const OUT: P[] = [[0, FLOOR + 0.02, -12.5], [0, FLOOR + 0.02, SEABED.topZ], [0, 0.1, SEABED.toeZ], [0, 0, SEABED.toeZ + 14]]
 const IN: P[] = [...OUT].reverse() as P[]
 
 /**
@@ -157,7 +157,8 @@ const IN: P[] = [...OUT].reverse() as P[]
  * it walks the sea floor. Taken from the numbers, so a new vehicle joins without an edit. A diver
  * (the hovercraft's submarine mode) leaves on its dive controls, which this driver does not steer.
  */
-const WALKERS = VEHICLES.filter(([kind]) => canLeaveAirPocket(kind) && buoyancyOf(kind) < 1)
+// The kind as built: a hidden kind is built as the buggy (canonicalVehicleKind).
+const WALKERS = VEHICLES.filter(([kind]) => canLeaveAirPocket(canonicalVehicleKind(kind)) && buoyancyOf(canonicalVehicleKind(kind)) < 1)
 
 describe('inside a pocket the swap offers only a vehicle that could leave', () => {
   it('floaters are refused, walkers are offered', () => {

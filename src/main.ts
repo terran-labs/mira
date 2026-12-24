@@ -983,7 +983,7 @@ async function main(): Promise<void> {
   ;(shell as unknown as { setSwapRefusal?: (refuse: (kind: VehicleKind) => string | null) => void }).setSwapRefusal?.(kind => {
     if (!DRY_POCKETS.count) return null
     const p = slot.current.body.translation()
-    if (Number.isNaN(pocketSurface(p.x, p.y, p.z)) || canLeaveAirPocket(kind)) return null
+    if (Number.isNaN(pocketSurface(p.x, p.y, p.z)) || canLeaveAirPocket(canonicalVehicleKind(kind))) return null
     const name = VEHICLE_KINDS.find(v => v.kind === canonicalVehicleKind(kind))?.name ?? 'That vehicle'
     return `${name} floats, so it could not get back out of this dome. Pick one that sinks or dives.`
   })
