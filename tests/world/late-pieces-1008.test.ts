@@ -52,6 +52,8 @@ afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 describe('pieces that could not be fetched arrive later (#1008)', () => {
   it.each(['cyber', 'omega'] as const)('%s: the stand-in becomes the real body without moving the truck', async kind => {
     const h = harness()
+    // The player's own truck, in view: it is never out of sight, so the body has to mount there (#1025's exception).
+    ;(h.game as unknown as { worldInView: boolean }).worldInView = true
     const truck = createVehicle(h.game, h.terrain, kind, new THREE.Vector3(0, 1.8, 0), 0.4, 0, true) as Vehicle & { bodyReady: boolean }
     const pose = () => JSON.stringify([truck.body.translation(), truck.body.rotation(), truck.body.linvel(), truck.body.numColliders(), truck.body.mass()])
     await vi.waitFor(() => expect(net.asked).toEqual([kind]), 20_000); await settle()

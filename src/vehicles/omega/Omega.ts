@@ -79,6 +79,7 @@ import { LEGACY_REAR_FADE, OMEGA_BUILDS, OMEGA_HUB_Z, OMEGA_KIND, omegaBuild, om
 import { OmegaWheels, POD_RADIUS } from './omegaWheels'
 import { OmegaLinkage, type LinkWheel } from './omegaLinkage'
 import { loadOmegaGlb } from './omegaGlb'
+import { trackUnseenBody } from '../unseenBody'
 import { loadTrackPod, TRACK_POD_TARGET_LENGTH } from '../trackPod'
 
 /** Ride and arrival own their silhouettes. Keep them out of both disposal and the
@@ -206,6 +207,9 @@ const SEAL: SealPath = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, grounded: true, 
 function solarLaboratoryVisit(): boolean {
   try { return typeof location !== 'undefined' && new URLSearchParams(location.search).has('forge') } catch { return false }
 }
+
+/** Sculpted shapes already loaded, by build id. They are shared sources: a mount copies from them. */
+const loadedShapes = new Map<number, readonly [THREE.Object3D, THREE.Object3D | null]>()
 
 export class Omega extends Vehicle {
   readonly kind = OMEGA_KIND
@@ -461,13 +465,29 @@ export class Omega extends Vehicle {
       if (this.linkage) this.linkage.object.visible = next === 0
     })
     this.placeWheels(1)
-    this.sculpting = typeof window === 'undefined' ? Promise.resolve(false) : this.sculpt()
+    // A truck built after its shape has arrived (every truck after the first of its build) mounts
+    // here, before its first frame, so its stand-in is never drawn at all (#1025).
+    const loaded = build.gear === 'tracks' ? undefined : loadedShapes.get(build.id)
+    let early = false
+    if (loaded) {
+      try {
+        this.mountSculpted(loaded[0], undefined, loaded[1])
+        early = this.craft.sculpted
+      } catch (err) { console.warn('Omega mesh failed to mount at build; loading it again', err) }
+    }
+    this.sculpting = early || typeof window === 'undefined' ? Promise.resolve(early) : this.sculpt()
+    // The covered entry waits for every body in the room, whatever its configuration (#1025).
+    if (typeof window !== 'undefined') trackUnseenBody(this.sculpting)
   }
 
   /** Fetch the sculpted body and mount it over the box build; false if the box build stays. */
-  private async sculpt(): Promise<boolean> {
+  private async sculpt(again = false): Promise<boolean> {
     const fetched = await Promise.all([
-      import('./stockBase').then(module => module.loadOmegaShape(this.build.id)),
+      import('./stockBase').then(module => module.loadOmegaShape(this.build.id)).then(shape => {
+        // Only the sculpted shape is kept: a generated fallback leaves the next truck free to ask again.
+        if (shape[0].name === 'omega-hybrid-source') loadedShapes.set(this.build.id, shape)
+        return shape
+      }),
       this.build.gear === 'tracks'
         ? loadTrackPod('compact').catch(err => {
           console.warn('Shared track pod could not be built; keeping fallback pod', err)
@@ -482,7 +502,9 @@ export class Omega extends Vehicle {
     if (!fetched || this.gone) return false
     const [[baseScene, deltaScene], pod] = fetched
     try {
-      // The mount validates required nodes before replacing the fallback.
+      if (!again || !this.isLocal) return await this.mountSculptedUnseen(baseScene, pod ?? undefined, deltaScene)
+      // The player has been driving the box build for want of its files (#1008), and their own truck is
+      // never out of sight: waiting for that would leave them in the box for the rest of the visit.
       this.mountSculpted(baseScene, pod ?? undefined, deltaScene)
       return true
     } catch (err) {
@@ -495,7 +517,23 @@ export class Omega extends Vehicle {
   private retryBody(): void {
     if (performance.now() < this.bodyRetryAt) return
     this.bodyRetryAt = Infinity
-    this.sculpting = this.sculpt()
+    this.sculpting = this.sculpt(true)
+  }
+
+  /** The sculpted body arrives after the truck is built, and never replaces the box build in view (#1025),
+   *  except on the player's own truck once files that were out of reach can be fetched (#1008). */
+  override readonly mountsUnseen = true
+
+  /**
+   * Mount the sculpted body while the truck cannot be seen: at once when it is parked, covered or
+   * culled, otherwise the first moment it is. True once mounted; false if the truck went first.
+   * The bug this prevents: a hitch and a pop when a Behemoth first appears in play.
+   */
+  mountSculptedUnseen(baseScene: THREE.Object3D, trackPodScene?: THREE.Object3D, deltaScene?: THREE.Object3D | null): Promise<boolean> {
+    if (this.gone) return Promise.resolve(false)
+    // The mount validates required nodes before replacing the fallback.
+    return this.whenUnseen(() => { if (!this.gone) this.mountSculpted(baseScene, trackPodScene, deltaScene) })
+      .then(ran => ran && !this.gone)
   }
 
   private attachFallbackShowroom(): (reason?: 'remount') => void {
@@ -591,9 +629,9 @@ export class Omega extends Vehicle {
   setTyreBumpScale(scale: number): void { setTyreBumpScale(scale) }
 
   /** True once the sculpted meshes show. */
-  get bodyReady(): boolean { return this.craft.sculpted }
+  override get bodyReady(): boolean { return this.craft.sculpted }
   /** Wait for the sculpted meshes before a covered warm-up draws the truck; false if it keeps the box build. */
-  waitForCoveredBody(): Promise<boolean> { return this.sculpting.then(ok => ok && !this.gone) }
+  override waitForCoveredBody(): Promise<boolean> { return this.sculpting.then(ok => ok && !this.gone) }
 
   protected override bodyMass(): number { return this.massUnits }
   protected override applyColors(): void { this.craft?.setColors(this.colors.body, this.colors.accent, this.colors.trim) }

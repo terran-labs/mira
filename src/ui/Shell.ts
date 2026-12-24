@@ -1795,6 +1795,15 @@ export class Shell implements System {
       ? resolveVehicleConfig(canonical, requestedConfig)
       : carryOverVehicleConfig(this.activeVehicleKind, this.activeVehicleConfig, canonical, savedTarget)
     if (sameKind && config === this.activeVehicleConfig) return
+    // A vehicle whose body is still on its way is built parked first, and the switch follows once
+    // the body has mounted out of sight: the player never drives a stand-in that then changes
+    // (#1025). The latest choice wins; an earlier one still waiting is dropped.
+    const turn = ++this.vehiclePrepareTurn
+    const body = this.vehicleSwap ? this.vehiclePrepare?.(kind, config) : null
+    if (body) {
+      void body.then(() => { if (turn === this.vehiclePrepareTurn) this.switchVehicle(kind, requestedConfig) })
+      return
+    }
     const nextConfigs = { ...(this.choice.vehicleConfigs ?? {}) }
     if (config > 0) nextConfigs[kind] = config; else delete nextConfigs[kind]
     const savedConfigs = Object.keys(nextConfigs).length ? nextConfigs : undefined
@@ -1849,6 +1858,10 @@ export class Shell implements System {
   private vehicleSwap?: (kind: VehicleKind, config?: number) => Vehicle | null
   /** main.ts hands over the in-place vehicle swap. Without it the selector reloads the page. */
   setVehicleSwap(swap: (kind: VehicleKind, config?: number) => Vehicle | null): void { this.vehicleSwap = swap }
+  private vehiclePrepare?: (kind: VehicleKind, config?: number) => Promise<void> | null
+  private vehiclePrepareTurn = 0
+  /** How the game readies a vehicle before a switch: null when it can be shown now (VehicleSwapper.prepare). */
+  setVehiclePrepare(prepare: (kind: VehicleKind, config?: number) => Promise<void> | null): void { this.vehiclePrepare = prepare }
   setLoadingMessages(messages: string[]): void { bootLoading?.setMessages(messages) }
   setParamPanel(panel: ParamPanel): void { this.paramPanel = panel }
   showPanel(id: string): void {

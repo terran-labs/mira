@@ -513,6 +513,16 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   and arrival effects. Later poses submit only the vehicles on that target. Pinning the
   level still permits this post change. Manual level changes use the settings veil
   (`src/core/Game.ts`, issue #408, 7 December 2026).
+- **An instanced mesh with more than 8 vertex buffers is drawn once under the cover, an empty
+  one too.** three (0.187.0, `Instance.js`, `canReferenceInstanceData`) shares one shader graph
+  between instanced meshes only while the geometry's attributes and the instance matrix fit in
+  8 vertex buffers. Past that it builds a graph for each mesh, for the picture and for each sun
+  cascade. The Alpine cliff shell has 9 with the instance matrix, so each of its four distance
+  batches has graphs of its own, and a batch with no instance is not drawn. Every such batch is
+  listed for the covered draw and given one piece when empty (`prepareCoveredDraw` in
+  `src/world/terrain/TerrainOutcroppings.ts`; held by `tests/world/outcrop-covered-1045.test.ts`).
+  Source: the production probe of v26.12.2400 on WebGPU, which saw the farthest batch build three
+  graphs at the vehicle switch (`#1045`, 24 December 2026).
 - Covered entry allows 15 seconds without progress. It prepares nearby player and bot
   vehicles and their equipment first, followed by the current world and its arrival effects.
   Distant vehicle models and alternate quality settings follow. The budget after nearby
@@ -520,6 +530,11 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   The game checks the deadline when the driver returns. WebGL finishes the RTT, TAAU
   resolve, GTAO, SSS and SSGI links before a target change can delete their programs
   (`src/core/Game.ts`, `src/core/coveredPipelines.ts`).
+- **An entry in the dark prepares shadows too (24 December 2026, `#1046`).** The game draws no sun
+  shadow maps while the sun is down (`#808`). Every draw made only to prepare shaders (the covered
+  entry, a quality change behind its veil, a climb) draws them anyway at zero strength, so no
+  caster's shadow shader is left to build in play when the light returns (`Game.preparingDraws`,
+  `src/world/Environment.ts`, held by `tests/sky/night-lighting-pacing-808.test.ts`).
 - **Planet selection (owner, 6 December 2026, issue #406).** The galaxy camera has the
   screen through its flight to the selected planet. Keep the game canvas hidden and its
   loop throttled during that flight. Apply the destination world, join its room and warm its
@@ -639,7 +654,7 @@ The next cold entry update defers helper passes through covered pipeline discove
 
 Room connection can overlap the descent after Play, including the return to the same planet. The lobby leaves the room socket closed until Play (#151, 13 December 2026).
 
-Opening a world's card fetches the code only that world's plants need (Fire and Mire; the other worlds need nothing more), so a lobby that then loses its connection can still open the whole world. An idle lobby fetches nothing, nothing is built or drawn before Play, and the Alpine ground pack is left out for its size. A plant grove, a Cyber or Omega body or an Alpine ground pack that could not be fetched is asked for again every five seconds in play (`src/core/pieceRetry.ts`). A piece that arrives late builds its materials in view, a departure from section 6 limited to a world entered while its files were out of reach (#1008, 24 December 2026).
+Opening a world's card fetches the code only that world's plants need (Fire and Mire; the other worlds need nothing more), so a lobby that then loses its connection can still open the whole world. An idle lobby fetches nothing, nothing is built or drawn before Play, and the Alpine ground pack is left out for its size. A plant grove, a Cyber or Omega body or an Alpine ground pack that could not be fetched is asked for again every five seconds in play (`src/core/pieceRetry.ts`). A piece that arrives late, the player's own truck body included, builds its materials in view, a departure from section 6 limited to a world entered while its files were out of reach (#1008, 24 December 2026).
 
 ## 8. Measuring
 
