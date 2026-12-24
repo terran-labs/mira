@@ -1145,7 +1145,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         headings.set(v.id,heading)
         return { id: v.id, x: v.x, y: v.y, z: v.z, vx, vz, turn: heading.turn, hull: v.hull || (v.radius ?? SHIELD_DEFAULT_VEHICLE_RADIUS) }
       })
-      companions = flock.map(({ pose, member: { spec } }) => ({ x: pose.x, z: pose.z, radius: spec.species.radius*spec.scale }))
+      companions = flock.map(({ pose, ride, member: { spec } }) => ({ x: pose.x, z: pose.z, ownX: pose.x-(ride?.x ?? 0), ownZ: pose.z-(ride?.z ?? 0), radius: spec.species.radius*spec.scale }))
       stepHerd(goatHerd); goatBatch.sync()
     }
     if (!group.visible) return
