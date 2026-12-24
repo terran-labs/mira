@@ -123,6 +123,30 @@ function spray(out: MeshOut, root: Vec, tip: Vec, width: number, roll: number, t
   out.quad(first, first + 1, first + 3, first + 2)
 }
 
+/** Flare the collar into the wood and leave a sliver of sapwood at the break. */
+function stub(out: MeshOut, root: Vec, tip: Vec, a: number, look: RedwoodLook) {
+  const axis = norm(sub(tip, root))
+  const side = radial(a + Math.PI / 2)
+  const up = cross(axis, side)
+  const tint = barkTint(look, a, root.y, 0)
+  const sides = 7
+  const cap = out.vertex(add(tip, axis, -0.028), axis, 1.41, [1, 1, 0.87], barkUV('redwood', 0.42, 0.4), 0)
+  for (let j = 0; j <= sides; j++) {
+    const angle = tau * j / sides
+    const n = add(add(v3(0, 0, 0), side, Math.cos(angle)), up, Math.sin(angle))
+    const split = 0.056 * Math.sin(3 * angle + a)
+    const u = 0.25 + 0.43 * j / sides
+    const k = out.vertex(add(add(root, axis, -0.1), n, 0.28), norm(add(n, axis, 1.35)), 0.77, tint, barkUV('redwood', u, 0.24), 0)
+    out.vertex(add(add(root, axis, 0.32), n, 0.125), norm(add(n, axis, 0.2)), 0.86, tint, barkUV('redwood', u, 0.29), 0)
+    out.vertex(add(add(tip, axis, split), n, 0.061), n, 0.95, tint, barkUV('redwood', u, 0.4), 0)
+    if (j) {
+      out.quad(k - 3, k, k + 1, k - 2)
+      out.quad(k - 2, k + 1, k + 2, k - 1)
+      out.tri(k - 1, k + 2, cap)
+    }
+  }
+}
+
 /** Mid is permanent. Detail fills the same boughs, hero emits their union for the lab. */
 export function redwoodTree(form: RedwoodForm, seed: number, level: ConiferLevel | 'far', look: RedwoodLook = DEFAULT_REDWOOD_LOOK) {
   const { foliage, spread } = REDWOOD_LOOKS[look]
@@ -214,12 +238,17 @@ export function redwoodTree(form: RedwoodForm, seed: number, level: ConiferLevel
   if (detail) {
     for (let i = 0; i < 9; i++) {
       const y = young ? 3 + random() * 7 : 6 + random() * 21, a = random() * tau
-      const root = add(tree.axis(y), radial(a), tree.radius(y) - 0.15)
+      const root = add(tree.surface(y, a - 0.009 * y), radial(a), -0.16)
       const tip = add(root, v3(Math.cos(a), 0.4, Math.sin(a)), 0.5 + random() * 0.8)
-      limb(out, crown, [root, tip], 0.13, 0.045, 'redwood')
+      stub(out, root, tip, a, look)
       if (i % 3 === 0) for (const turn of [-0.6, 0, 0.6]) {
-        leafCard(out, { center: root, radius: v3(2, 2, 2) }, 'pine', tip,
-          add(radial(a + turn), v3(0, 1, 0), random()), 1.2, 0.44, turn, 0.13, 0.92)
+        const bud = add(tip, norm(sub(root, tip)), 0.13)
+        const shoot = norm(add(radial(a + turn), v3(0, 1, 0), random()))
+        // The card fades near the lens. Give it a short woody rachis
+        // that stays attached to the side of the stub through that fade.
+        limb(out, crown, [bud, add(bud, shoot, 0.3)], 0.017, 0.005, 'redwood')
+        leafCard(out, { center: root, radius: v3(2, 2, 2) }, 'pine', bud,
+          shoot, 1.2, 0.44, turn, 0.13, 0.92)
       }
     }
   }

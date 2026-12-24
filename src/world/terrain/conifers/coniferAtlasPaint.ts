@@ -220,12 +220,24 @@ function drawFlatSpray(c: Canvas, tile: Rect, seed: number, opts: {
   for (let x = x0; x < x1; x += 4) c.stroke(tile, x, axisY(x), x + 4, axisY(x + 4), 3.2 * (1 - 0.6 * (x - x0) / length), 3 * (1 - 0.6 * (x + 4 - x0) / length), opts.wood, opts.wood, 0.85)
 }
 
+// A patch of crumbly soil in the unused corner of the redwood gutter.
+// Four texels separate it from the bark at the closest point.
+export function rootSoilUV(u: number, v: number): [number, number] {
+  return [(BARK.redwood.x + 2 + 12 * u) / ATLAS_W, (BARK.redwood.y + 2 + 12 * v) / ATLAS_H]
+}
+
 // Long, interlaced fibres. Both axes repeat at the UV insets, with a gutter
 // on either side so a mip crossing a sector still sees bark.
 function drawRedwoodBark(c: Canvas, tile: Rect): void {
   const w = tile.w * c.res, h = tile.h * c.res
   const heart = srgb(0x402722), crest = srgb(0xa67962), grey = srgb(0x968c81)
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (x < 16 * c.res && y < 16 * c.res) {
+      const i = (tile.y * c.res + y) * c.W + tile.x * c.res + x
+      const grit = 0.9 + 0.72 * pperlin((x / c.res - 2) * 0.5, (y / c.res - 2) * 0.5, 1050, 6, 6)
+      c.r[i] = 0.43 * grit; c.g[i] = 0.31 * grit; c.b[i] = 0.22 * grit; c.a[i] = 1
+      continue
+    }
     const u = ((x + 0.5) / c.res - REDWOOD_GUTTER) / (tile.w - 2 * REDWOOD_GUTTER)
     const v = ((y + 0.5) / c.res - REDWOOD_GUTTER) / (tile.h - 2 * REDWOOD_GUTTER)
     // Long sheets of bark split around one another. Pull the finer strands
