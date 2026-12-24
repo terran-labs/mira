@@ -3,7 +3,7 @@ import * as THREE from 'three/webgpu'
 import { wovenWool } from './yetiWool'
 import type { ShieldEllipsoid } from '../worldFauna/batch'
 import { grip, restOf, skinPlacer } from '../worldFauna/skin'
-import { joint, sides, smooth } from '../worldFauna/sculpt'
+import { joint, scenery, sides, smooth } from '../worldFauna/sculpt'
 import type { YetiSkeleton } from './yetiSkeleton'
 
 const V = THREE.Vector3
@@ -80,14 +80,18 @@ export function makePack(b: YetiSkeleton, width: number, mobile: boolean, detail
   const offset = -.236
   b.seat.position.set(-.46 * width + offset, .088, 0)
   const bones: THREE.Object3D[] = [b.ribs, b.chest, load]
-  const loops: { start: number; rows: number; cols: number }[][] = [[], []]
+  // The rig tests follow these edges to check both seams and strain through each pose.
+  const loops: { start: number; rows: number; cols: number }[][] = [[], [], []]
   const skeleton = new THREE.Skeleton(bones as THREE.Bone[], bones.map(j => restOf(j, b.root).invert()))
   const cloth = wovenWool(mobile, { dyedVertices: true })
+  const plain = scenery(new THREE.MeshStandardNodeMaterial({
+    side: THREE.DoubleSide, roughness: .95, vertexColors: true,
+  }), mobile)
   const meshes: THREE.SkinnedMesh[] = []
   const triangles = [0, 0, 0]
   const fit = (skin: THREE.BufferGeometry, level: number) => {
-    if (level === 2) return
-    const simple = level === 1 || (mobile && !detail)
+    const far = level === 2
+    const simple = level > 0 || (mobile && !detail)
     const positions: number[] = [], slots: number[] = [], weights: number[] = []
     const colors: number[] = [], coords: number[] = [], indices: number[] = []
     const shares = new Map<THREE.Object3D, number>()
@@ -122,16 +126,16 @@ export function makePack(b: YetiSkeleton, width: number, mobile: boolean, detail
     const onSkin = fitter(skin)
     const border = (_t: number, u: number) => u === 0 || u === 1 ? reed : u === .5 ? wool : cream
     for (const s of sides) {
-      const rows = guides.length * (simple ? 1 : 2), cols = simple ? 1 : 5
+      const rows = guides.length * (far ? .5 : simple ? 1 : 2), cols = simple ? 1 : 5
       loops[level].push({ start: positions.length / 3, rows, cols })
       strip(rows, cols, shoulder(s, width, simple), border, 2.62, breadth)
     }
     // The left end of a broad belt threads through a folded loop on the right.
-    strip(simple ? 6 : 14, simple ? 1 : 4, (t, u) => {
+    strip(far ? 4 : simple ? 6 : 14, simple ? 1 : 4, (t, u) => {
       const z = (t - .5) * .798 * width
       const a = Math.atan2(-.135 + (u - .5) * .118, .52 * width * Math.sqrt(1 - (z / (.595 * width)) ** 2))
       // The six straight spans of the middle tie cut inside the fitted arc.
-      return onSkin(a, z, .063 + (simple ? .012 : .014 * sin(PI * u)))
+      return onSkin(a, z, .063 + (far ? .026 : simple ? .012 : .014 * sin(PI * u)))
     }, border, .81, .118)
     if (!simple) strip(6, 4, (t, u) => onSkin(-.425 + .38 * t, (u - .5) * .085, .075 + .046 * sin(PI * t)), () => cream, .23, .085)
 
@@ -150,10 +154,15 @@ export function makePack(b: YetiSkeleton, width: number, mobile: boolean, detail
       const v = 2 * u - 1
       return new V(x0 + back + reach * v*v, y + .018 * v*v, half * sin(v * PI / 2))
     }
-    const segments = simple ? 6 : 18
-    strip(6, segments, curve, (t, u) => u === 0 || u === 1 ? reed : t < .4 ? ash : wool, .82, .96, true)
-    strip(segments, simple ? 4 : 8, (t, u) => {
+    const segments = far ? 4 : simple ? 6 : 18
+    // Keep the seat beneath the child and its widest row behind the hips.
+    // A narrow pale edge replaces the round roll once the weave is too small to read.
+    const seatRows = [0, 1/6, 4/6, 1]
+    const seat = (t: number, u: number) => curve(far ? seatRows[Math.round(3*t)] : t, u)
+    strip(far ? 3 : 6, segments, seat, (t, u) => u === 0 || u === 1 ? reed : t < .4 ? ash : wool, .82, .96, true)
+    strip(segments, far ? 1 : simple ? 4 : 8, (t, u) => {
       const p = curve(1, t), v = t * 2 - 1
+      if (far) { p.y += .037 * u; return p }
       const outward = new V(-Math.cos(v * PI / 2), 0, v).normalize()
       p.y += .037 * sin(u * 2 * PI)
       return p.addScaledVector(outward, .037 * Math.cos(u * 2 * PI))
@@ -162,7 +171,7 @@ export function makePack(b: YetiSkeleton, width: number, mobile: boolean, detail
       const band = shoulder(s, width, simple)
       // Stitch a short folded tab from the very end of the roll to the
       // outside of the band. Wrap its join flat with a turn of pale yarn.
-      strip(simple ? 2 : 5, simple ? 1 : 3, (t, u) => {
+      strip(far ? 1 : simple ? 2 : 5, simple ? 1 : 3, (t, u) => {
         const start = curve(1, (1 + s * (.94 + .12 * (u - .5))) * .5)
         const end = band((6.65 + .73 * (u - .5)) / guides.length, .54, .009)
         return start.lerp(end, t)
@@ -171,8 +180,9 @@ export function makePack(b: YetiSkeleton, width: number, mobile: boolean, detail
         (_t, u) => u === .5 ? wool : cream, .146, breadth)
       // The load bears on the lower corner of the pouch, under the thigh.
       // Sink the last stitch into the return side of the closed loop.
-      strip(simple ? 3 : 6, simple ? 1 : 3, (t, u) => {
-        const start = curve((2 + u) / 6, s > 0 ? 1 : 0)
+      strip(far ? 1 : simple ? 3 : 6, simple ? 1 : 3, (t, u) => {
+        const edge = s > 0 ? 1 : 0
+        const start = far ? curve(1/6, edge).lerp(curve(4/6, edge), (1 + u) / 3) : curve((2 + u) / 6, edge)
         const end = band((9.28 - .65 * u) / guides.length, .44, .011)
         start.lerp(end, t)
         start.z += s * .085 * sin(PI * t)
@@ -188,8 +198,8 @@ export function makePack(b: YetiSkeleton, width: number, mobile: boolean, detail
     geo.setIndex(indices)
     geo.computeVertexNormals()
     triangles[level] = indices.length / 3
-    const mesh = new THREE.SkinnedMesh(geo, cloth)
-    mesh.name = b.root.name + (level ? ', middle wool pack' : ', near wool pack')
+    const mesh = new THREE.SkinnedMesh(geo, far ? plain : cloth)
+    mesh.name = b.root.name + ', ' + ['near', 'middle', 'far'][level] + ' wool pack'
     mesh.bind(skeleton, new THREE.Matrix4())
     mesh.frustumCulled = false
     mesh.castShadow = mesh.receiveShadow = !mobile
@@ -236,6 +246,7 @@ export function makePack(b: YetiSkeleton, width: number, mobile: boolean, detail
       for (const mesh of meshes) { mesh.removeFromParent(); mesh.geometry.dispose() }
       skeleton.dispose()
       cloth.dispose()
+      plain.dispose()
     },
   }
 }
