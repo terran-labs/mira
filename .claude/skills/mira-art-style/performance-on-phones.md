@@ -40,7 +40,7 @@ Pixels and full-screen passes are dear. Shape, vertex work and a good silhouette
 | 2 | Groves, clearings, big things bringing small things | A world that looks grown | Nothing in a frame; done when the world is built | all |
 | 3 | One palette per world, ground colour at every root | Everything belongs | Vertex work. Grass does it inside its 0.5 to 1.2 ms; trees not measured | all |
 | 4 | Colour, age and shade in the vertices | Coat pattern, depth in folds, worn edges | Nothing extra; the channel is already there | near, middle, far |
-| 5 | Planted feet, body on the slope, attention | Weight and intent | CPU only, not measured | all; see N9 |
+| 5 | Planted feet, body on the slope, a gaze that chooses | Weight and intent | CPU only, not measured | all; see N9 |
 | 6 | One skin with shared weights | Necks, shoulders and hips that move like flesh | The same shader work as now, up to 8 more bones an animal; not measured | near, middle |
 | 7 | Few motions with different timing and strength | A crowd that is not a chorus line | A few numbers each | all |
 | 8 | Small glowing parts that tint their neighbours | Night comes alive | Vertex work; bloom is already paid for | near, middle; a point of light far |
@@ -68,7 +68,7 @@ What animals use now, counted from the generators on 24 December 2026:
 | Mule deer, buck | 21,424 | 6,588 | about 4,500 | about 1,800 | 24 |
 | Mule deer, fawn | 25,958 | 7,123 | about 5,000 | about 1,500 | 24 |
 
-The fawn is the smallest deer and the most expensive. That is a fault to fix when deer are rebuilt, not a precedent.
+The fawn is the smallest deer and the most expensive. The cottontail, chipmunk and beavers on beta are over 12,000 near on desktop as well. Those are faults to fix when each is rebuilt, not precedents.
 
 **N23. Limits for ordinary creatures. New in this guide, for the owner's approval.** Near 12,000 on desktop and 5,000 on a phone, middle 3,000, far 1,300. These are family C's own numbers, rounded. Only a creature the owner names is a hero.
 

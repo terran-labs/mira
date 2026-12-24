@@ -22,12 +22,13 @@ Open this for any surface: fur, skin, stone, bark, water's edge, glow, glass, fi
 
 1. **Pattern in the vertices.** Dark roots, pale tips, saddle, belly, stockings. It costs nothing extra and is there at every distance.
 2. **A shaped outline.** Beard, skirt and crest are modelled into the body skin, so the coat has thickness from the side.
-3. **One small generated hair texture,** 256 pixels, shared by every animal. Off phones it also raises fine relief (`furPixels` in `sculpt.ts`).
-4. **Real tufts, near only.** Family C draws all of them near on desktop, 19 per cent near on a phone, 4 per cent in the middle and none far.
+3. **Shading that reads as soft.** Light wraps a little past the edge, a faint fuzz brightens the outline, and deep folds keep the coat's own colour instead of going grey. Do this at every distance; it is the default coat.
+4. **One small generated hair texture,** 256 pixels, shared by every animal. Off phones it also raises fine relief (`furPixels` in `sculpt.ts`).
+5. **Real tufts, near only.** Family C draws all of them near on desktop, 19 per cent near on a phone, 4 per cent in the middle and none far.
 
 Hair lies along the body and is combed by gravity and movement. It crosses joints instead of stopping at them. Scatter it by surface area so that thin legs are not bald and the chest is not a brush.
 
-Do not stack see-through shells of fur on a phone. Each shell shades the same pixels again, and pixels are the most expensive thing the phone draws. Nobody has measured shells in Mira, so a proposal to use them starts with a measurement.
+Do not stack see-through shells of fur on a phone. Each shell shades the same pixels again, and pixels are the most expensive thing the phone draws. The phone figures we found are from demos with one animal and no world round it. If you want to try them, use a few on the nearest animal only, with hard cutout edges in place of blending, and measure one animal before you promise a herd.
 
 Wool drawn as hard flat plates is a fail at any distance.
 
@@ -54,7 +55,9 @@ The owner: "I love it when vegetation glows." And: "There should be small glowin
 **N14. Light that has a source and a reason. New in this guide, for the owner's approval.**
 - Bark, trunk, stem and leaf blade never emit. Tips, veins, buds, gills, spores and cores do.
 - As a starting figure, not a measurement: at night no more than about a fifth of the plant you can see is lit, and the rest is as dark as the ground beside it.
-- The light touches its neighbours. Tint the bark next to it, and lay a soft pool of the same colour on the ground with the map that already lays shade there (`puddles` in `vegBlend.ts`).
+- The light touches its neighbours. Tint the bark next to it, and lay a soft pool of the same colour on the ground, painted into a ground map when the world is built (`puddles` in `vegBlend.ts` already lays shade this way).
+- **Never a real light in each plant.** I Was a Teenage Exocolonist tried it: 1,600 lights and about one frame a second. It kept colour only in the glowing parts, painted a few pools on the ground, and ran at 60.
+- Set the strength against the lit ground beside it at night, then check it again at noon.
 - Each world's glow has its own colour and cause, from its own ground and chemistry. No default cyan and violet: that is Avatar's palette, not ours.
 
 ## Transparency and water

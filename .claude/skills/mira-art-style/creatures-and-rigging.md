@@ -16,11 +16,12 @@ Read this before you copy anything. It was checked in the code on 24 December 20
 
 - **No land animal is smoothly skinned.** `src/world/creatures/worldFauna/batch.ts` draws each one as a `SkinnedMesh` with a skeleton, but `merge()` gives every vertex one bone at full weight (lines 79 to 83). Each animal is a set of stiff pieces that overlap.
 - **Goat family C is built the same way.** Its neck is one stiff piece turning at the withers, its head another turning at the poll, each leg four stiff pieces. It looks solved because the pieces overlap further and long hair covers the joins. C is the example for form, coat and proportion. It is not the example for rigging.
+- **The shared rig layer is being built once,** on `feat/1065-creature-skin`: the rest pose, the shared skin, the neck, spine and tail chain, and hooves that meet the slope. Use it. Do not start a second one, and do not edit `batch.ts`, `sculpt.ts`, `rig.ts` or `pose.ts` without asking its builder.
 - **The machinery for a real skin already exists.** Every vertex already carries four bone slots and four weights, and three's shader already sums all four for every vertex (`Skinning.js`, `getSkinnedPosition`). Blended weights need no new shader, draw call, pipeline or vertex buffer.
-- **The bones are already paid for.** Every deer and every goat has 24 today, one for each stiff piece (counted from the generators). A full skeleton for a hoofed animal is 31.
+- **The bones are already paid for.** Every deer and every goat has 24 today, one for each stiff piece (counted from the generators). A rabbit with 18 parts and a chipmunk with 12 are already padded to 24. A full skeleton for a hoofed animal is 31.
 - **Legs and feet are good.** Two-bone inverse kinematics, a cannon and planted footfalls (`rig.ts`, `pose.ts`). Keep them.
 - **Rey** (`src/vehicles/rey/`) has 12 joints. Only the seam between boot and shin shares weights (#905). There are no neck, spine, wrist, finger, jaw or eyelid joints.
-- **Sea animals bend in the vertex shader** as one welded body: whale sharks (`src/world/water/whaleSharks/shape.ts`), mantas (`src/world/water/AbyssalFauna.ts`). That is right for a body that only waves. They need no skeleton.
+- **Sea animals bend in the vertex shader** as one welded body: whale sharks (`src/world/water/whaleSharks/shape.ts`), mantas (`src/world/water/AbyssalFauna.ts`). That is right for a body that only waves. They need no skeleton. Dolphins and whales built from stiff parts would be better and cheaper this way.
 
 ## Form comes first
 
@@ -70,10 +71,12 @@ Build bodies with `loft()` in `src/world/creatures/worldFauna/sculpt.ts`. It swe
 | Hind leg: thigh, gaskin, cannon, hoof, twice | 8 | Leg: thigh, shin, foot, toes, twice | 8 |
 | **Total** | **31** | **Total** | **31** |
 
-- **The ceiling is 32 bones for any animal that shares a batch.** The code pads every skeleton in a batch to the largest one, so that they share one pipeline (`batch.ts`, lines 124 to 134, #762). One animal with 60 bones makes a chipmunk pay for 60.
-- A long tail or neck may take a bone from the ears or toes. A creature that truly needs more gets its own batch and a measured reason.
-- Going from 24 to 32 adds 512 bytes of matrices for each animal drawn. **The frame cost on a phone has not been measured.** The first build measures it.
+- **The ceiling is 32 bones for any animal that shares a batch,** until the rig layer's own measurement says otherwise.
+- The code pads every skeleton in a batch to the largest one, so that they share one pipeline (`batch.ts`, lines 124 to 134, #762). One animal with 60 bones makes a chipmunk pay for 60.
+- A long tail or neck may take a bone from the ears or toes. A creature that truly needs more gets its own batch and a measured reason. The octopus, at 43, is one.
+- Going from 24 to 32 adds 512 bytes of matrices for each animal drawn. **The frame cost on a phone has not been measured.** The rig builder has been asked to measure 24, 32, 48 and 64 bones on a desktop Mac. The phone still has to be measured after that.
 - The skeleton is the same at every distance. Only the skin over it gets simpler.
+- Wings are not covered yet. A folding wing needs its own layout, agreed before the first bird is rebuilt.
 
 ### N3. Weights and the rest pose
 
@@ -87,11 +90,11 @@ Build bodies with `loft()` in `src/world/creatures/worldFauna/sculpt.ts`. It swe
 - Far shapes may drop to two bones, then one. The shader costs the same; this only saves build work.
 - Weights come from the generator: `loft()` already knows how far along its line each ring sits, so it can write the weights as it writes the ring. Nobody paints them.
 
-**The rest pose.** Today each piece is modelled in its own bone's space, so its bind matrices are identity and there is no rest pose to undo. A shared skin is modelled in the animal's own space, standing square, and each bone stores the inverse of where it stood. In code:
+**The rest pose.** Today each piece is modelled in its own bone's space, so its bind matrices are identity and there is no rest pose to undo. A shared skin is modelled in the animal's own space, standing square, and each bone stores the inverse of where it stood. In code, for whoever builds or reviews the layer:
 
 1. `sculpt.ts`: let a loft take a chain of bones with their positions along it, and return `skinIndex` and `skinWeight`.
 2. `batch.ts` `merge()`: carry those through instead of writing `1`. `build()`: give the skeleton real inverse bind matrices in place of `IDENTITY`.
-3. `batch.ts` `fitEllipsoid()`: it reads only the first bone of each vertex, so it must sum all four. `tests/world/creatures-shield.test.ts` reads them the same way.
+3. Everything that places a vertex by its first bone alone must sum all four: `fitEllipsoid()` in `batch.ts`, the ground shade, `tests/world/creatures-shield.test.ts` and the `creatures-model` tests on the cast branch.
 4. `sync()` hides a part by shrinking its bone to nothing. On a shared skin that would drag its neighbours in, so hide only stiff parts that way.
 5. Keep the bind mode, the padding, the warm-up copies and `matrixWorldAutoUpdate = false`. Each one fixed a real fault (#762, #833).
 
@@ -103,7 +106,7 @@ Build bodies with `loft()` in `src/world/creatures/worldFauna/sculpt.ts`. It swe
 - the goat still matches the approved family C frames when it stands still;
 - bones, triangles and frame cost are reported at each distance on a phone, against family C as it is now.
 
-Deer, bears, Yeti and Rey follow once the owner has seen the goat. Do not start four rigs at once and learn the same lesson four times.
+Every animal that uses the shared layer waits until the owner has seen the goat: deer, bears, Yeti and the rest. Four builders should not learn the same lesson four times on the same code. **Rey does not wait.** His rig is separate code in `src/vehicles/rey/`, so he can be rebuilt alongside.
 
 ## Levels of detail
 
