@@ -236,7 +236,7 @@ const REY_BOARD: Accessory = {
  * Rey's wave (N): an action, not a switch. It raises a hand for a moment and every player in
  * the room sees it (#889). It is only a pose: it never moves or slows the rider.
  */
-const REY_WAVE: Accessory = {
+export const REY_WAVE: Accessory = {
   id: 'wave', name: 'Wave', cap: 'N', code: 'KeyN',
   title: 'Wave: raise a hand to say hello. Everyone nearby sees it. N waves.',
   reasons: { 'In Zorb': 'There is no room to wave inside the Zorb.' },
