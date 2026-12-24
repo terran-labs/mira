@@ -92,8 +92,8 @@ A running worker keeps the code it started with: `drain`, then start a new `work
 ## Two heavy.py files, on purpose
 
 `tools/nexus/heavy.py` and the trunk's `tools/heavy.py` share a history and must not be merged into
-one by accident. The trunk's file runs the release Mac: it is 746 lines and carries what that
+one by accident. The trunk's file runs the release Mac: it carries what that
 machine needs and Nexus does not, such as the release hold and the idle-job report added for
-#918. The file here is the 514 line copy installed on Nexus on 23 December 2026, where slots come
-from `nexus-lanes.sh` and `nexus-alone.py` holds them for a cost run. 254 lines differ between
-them. Change the Nexus file only for Nexus, and test it there.
+#918. The file here is the copy installed on Nexus on 23 December 2026, where slots come
+from `nexus-lanes.sh` and `nexus-alone.py` holds them for a cost run. The two differ in
+hundreds of lines. Change the Nexus file only for Nexus, and test it there.

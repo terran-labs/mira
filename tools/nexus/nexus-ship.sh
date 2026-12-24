@@ -3,9 +3,9 @@
 # Prints the local bundle for node_transfer and its path on Nexus.
 set -eu
 [ $# -gt 0 ] || { echo "usage: nexus-ship.sh <branch on origin>..."; exit 2; }
-cd /Users/vtn/dev/Syn3h
+cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"  # the checkout this script is in
 git fetch -q origin
-OUT="/Users/vtn/dev/Syn3h/.runtime/nexus"; mkdir -p "$OUT"
+OUT="$PWD/.runtime/nexus"; mkdir -p "$OUT"
 FILE="$OUT/$(printf '%s' "$1" | tr '/' '-')-$(date +%H%M%S).bundle"
 REFS=(); for b in "$@"; do REFS+=("refs/remotes/origin/${b#origin/}"); git rev-parse -q --verify "refs/remotes/origin/${b#origin/}" >/dev/null || { echo "origin has no branch $b: push it first"; exit 1; }; done
 # Nexus was set up with main at 24be4cdb1 and release/beta-3527 at 031574f57.

@@ -307,7 +307,7 @@ def room(kind, live, fresh, box, memory):
 def orphans(seen):
     """Settle jobs whose worker died: note the result of one that ended, put one that was cut off back in the
     line once, and leave one that still runs alone. `seen` holds when each was first found without a worker."""
-    table = dict(l.strip().split(None, 1) for l in subprocess.run(['ps', '-Ao', 'pid=,args=', '-ww'], capture_output=True, text=True).stdout.splitlines() if ' ' in l.strip())
+    table = dict(l.strip().split(None, 1) for l in subprocess.run(['ps', '-U', str(os.getuid()), '-o', 'pid=,args=', '-ww'], capture_output=True, text=True).stdout.splitlines() if ' ' in l.strip())
     for j in jobs(RUNNING):
         jid = j['id']
         kind = j.get('type') or kind_of(j['kind'], j['args'])
@@ -386,7 +386,11 @@ def work(hours, memory):
             for jid, (job, child, log, _) in list(live.items()):
                 if job['type'] == 'cost' and release:  # a release does not wait for a measurement: it runs again later
                     os.killpg(child.pid, signal.SIGTERM)
-                    child.wait()
+                    try:
+                        child.wait(timeout=40)
+                    except subprocess.TimeoutExpired:  # the release does not wait for a job that ignores the request
+                        os.killpg(child.pid, signal.SIGKILL)
+                        child.wait()
                     del live[jid]
                     put(WAITING / f'{jid}.json', {k: v for k, v in job.items() if k not in ('worker', 'pid', 'started')})
                     (RUNNING / f'{jid}.json').unlink(missing_ok=True)

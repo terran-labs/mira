@@ -9,7 +9,12 @@ import sys
 import time
 import uuid
 
-root = Path(os.environ.get('MIRA_HEAVY_ROOT', '/tmp/syn3h-heavy-v2'))
+# No default folder: the runner scripts always name the lane, and a bare call once kept its lock and owner
+# files in the /tmp that every user of the box shares.
+if not os.environ.get('MIRA_HEAVY_ROOT'):
+    print('heavy: MIRA_HEAVY_ROOT is not set; name a lane folder such as ~/mira-locks/suite', file=sys.stderr)
+    sys.exit(2)
+root = Path(os.environ['MIRA_HEAVY_ROOT'])
 root.mkdir(parents=True, exist_ok=True)
 slots = int(os.environ.get('MIRA_HEAVY_SLOTS', '3'))
 fast_slots = int(os.environ.get('MIRA_HEAVY_FAST_SLOTS', '2'))
