@@ -665,6 +665,22 @@ Enforced today, so a change need not re-prove it:
   after deliberate entry, and external reference meshes stay outside git in `/tmp/`.
 
 <!-- generated:buildSize (from LIMITS in tools/build-size-check.mjs; do not edit, run: node tools/living-docs.mjs sync) -->
+| In deployed `dist/` (excluding `.map` and frozen `v/`) | Limit | In `tools/build-size-check.mjs` |
+|---|---|---|
+| Everything deployed, raw | `<= 23.5 MiB` | `LIMITS.maxTotalRawBytes` |
+| Everything deployed, gzip | `<= 10.5 MiB` | `LIMITS.maxTotalGzipBytes` |
+| Video and animation binaries (`.mp4`, `.mov`, `.webm`, `.avi`, `.gif`) | `0` | `VIDEO_RE` |
+| Any other GLB, or one that is uncompressed, Draco or textured | `0` | `inspectVehicleGlb` |
+| The generated share card | `<= 320 KiB` | `LIMITS.maxShareCardBytes` |
+| Any other image | `<= 250 KiB` | `LIMITS.maxImageBytes` |
+| One vehicle GLB under `assets/vehicles/` | `<= 250 KiB` | `LIMITS.maxVehicleGlbBytes` |
+| All vehicle GLBs together | `<= 1.2 MiB` | `LIMITS.maxTotalVehicleGlbBytes` |
+| One mobile (512 px) terrain KTX2 pack | `<= 600 KiB` | `LIMITS.maxTerrainKtx2MobileBytes` |
+| One desktop (1024 px) terrain KTX2 pack | `<= 1.5 MiB` | `LIMITS.maxTerrainKtx2DesktopBytes` |
+| All terrain KTX2 packs together | `<= 2.5 MiB` | `LIMITS.maxTotalTerrainKtx2Bytes` |
+| One terrain cliff GLB | `<= 100 KiB` | `LIMITS.maxTerrainCliffGlbBytes` |
+| The terrain cliff KTX2 | `<= 600 KiB` | `LIMITS.maxTerrainCliffKtx2Bytes` |
+| The terrain cliff kit together | `<= 750 KiB` | `LIMITS.maxTotalTerrainCliffKitBytes` |
 <!-- /generated:buildSize -->
 
 Done, for a change that adds, moves or removes cost (each from a rule above or in `AGENTS.md`):
