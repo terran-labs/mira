@@ -63,7 +63,7 @@ import {
 import { acesToSrgbF16, enableF16, useShaderF16 } from '../../core/shaderF16'
 import { liveGrade } from '../../world/terrain/caves/skyAccessParams'
 import { BLOOM_MIPS, fastBloom } from './FastBloomNode'
-import { CLOUD_SUN_TRIGGER_LO, cloudCompositeHdr, cloudHdrBackgroundScale, coveredSunKept, shaftShadeShareCpu, sierraCloudEdgeRadiance, sunProbeCloudOpen } from './sunGlare'
+import { CLOUD_SUN_TRIGGER_LO, cloudCompositeHdr, cloudHdrBackgroundScale, coveredSunKept, shaftSeenStep, shaftShadeShareCpu, sierraCloudEdgeRadiance, sunProbeCloudOpen } from './sunGlare'
 import { effectiveAoScale, effectiveCloudScale } from '../../core/captureLimits'
 import { PreparedGTAONode } from './PreparedGTAONode'
 import { BilateralAONode, bilateralAoSample, heatShimmerFactor, setTemporalDitherActive, submergedAoFactor, temporalDitherOffset } from './aoFilter'
@@ -651,6 +651,8 @@ export class PostChain {
     invShaftReach: uniform(1 / 0.05),
     /** Share of the ridge's shade with the sun's disc covered (x), and what plain view of it adds (y) (#823). */
     shadeSeen: uniform(new THREE.Vector2(1, 0)),
+    /** How far this frame moves the shade's eased reading of the disc (sunGlare.ts shaftSeenStep). */
+    seenStep: uniform(1),
     /** Swing at a fully edged path (post.gapShafts times post.gapContrast). */
     gapGain: uniform(1),
     /** Share of the forward glow the rays carry at this sun height (skyMath.rayGlowShare). */
@@ -724,6 +726,11 @@ export class PostChain {
   private hasPrev = false
   /** 0 to 1, jumps to 1 when the watched vehicle goes under and decays over about 0.7 s. */
   private lastAt = 0
+  /** Seconds since the last frame, and whether the view was cut, for what eases over time. */
+  private frameDt = 0
+  private viewCut = true
+  /** The graph whose sun probe ran last frame: its eased reading is only good from one frame to the next. */
+  private seenGraph: Built | null = null
   private readonly grade: Grade = { gain: [1, 1, 1], lift: [0, 0, 0], contrast: 0, saturation: 1 }
   private readonly gradeOpts = { contrast: 0, saturation: 0, warmth: 0 }
   private readonly godRayTuning: GodRayTuning = { amount: 0, air: 0, beams: 1, corona: 1, warmth: 1, shade: 1, ceiling: 1, length: 0.9, physical: null }
@@ -1210,6 +1217,9 @@ export class PostChain {
     const warmShafts = this.covered ? 1 : 0
     updateFocusPass(built.maskTex, warmShafts || (sunLit && (reworkShaftsActive || debugView === 3) ? 1 : 0))
     updateFocusPass(built.sunSeenTex, warmShafts || (sunLit && (reworkShaftsActive || u.glare.value > 0 || u.flare.value > 0 || debugView === 3) ? 1 : 0))
+    const seenRuns = built.sunSeenTex?.autoUpdate ? built : null
+    u.seenStep.value = shaftSeenStep(this.frameDt, P.postShaftShadeEase.value, this.covered || this.viewCut || this.seenGraph !== seenRuns)
+    this.seenGraph = this.covered ? null : seenRuns
     updateFocusPass(built.raysTex, warmShafts || (sunLit && reworkShaftsActive ? 1 : 0))
     updateFocusPass(built.raysFirstTex, warmShafts || (sunLit && reworkShaftsActive ? 1 : 0))
     // In air the blur is neither redrawn nor read (the composite branches on the same strength).
@@ -1898,6 +1908,8 @@ export class PostChain {
     const seatChanged = cameraMode !== this.prevCameraMode
     const jumped = !this.hasPrev || seatChanged || dt > 0.25 || posDeltaSq > 1600 || rotDot < 0.9
     this.prevCameraMode = cameraMode
+    this.frameDt = dt
+    this.viewCut = jumped
     // On Zero-MRT tiers (no per-object velocity buffer), a stationary camera has zero motion blur.
     const stillNoMrt = !jumped && !this.built?.hasVelocityMrt && posDeltaSq < 1e-8 && rotDot > 0.9999999
     if (jumped && this.built) this.resetHistory(this.built)
@@ -3027,6 +3039,8 @@ export class PostChain {
       // in-air HDR sun light (gba), once a frame in a 2x1 pass: reads full-res depth at SUN_TAPS
       // sunflower points over the disc via a TSL Loop (#151, #445). The second texel is the disc as
       // the depth alone sees it, terrain and objects over it but not cloud, for the glare (#792).
+      // Last frame's probe, copied below: a pass cannot read the target it draws.
+      const seenHistory = shaftsOn && shaftRework ? new THREE.RenderTarget(2, 1, { type: THREE.HalfFloatType, depthBuffer: false }) : null
       const sunSeen = Fn(() => {
         const sum = float(0).toVar()
         const invAspect = u.invAspect
@@ -3058,17 +3072,33 @@ export class PostChain {
           const sunInAir = float(1).sub(screenMedium(u.sunUv, u.projInv, u.camWorld, float(0)))
           const sunLightAir = min(rawSun.mul(u.exposure), vec3(SHAFT_CLAMP)).mul(sunInAir).toVar()
           out.assign(vec4(seenVal, sunLightAir.r, sunLightAir.g, sunLightAir.b))
+        }).Else(() => {
+          // The depth's reading eased over time (g), for the ridge's shade: it reaches 45 degrees round the
+          // sun, and a cliff crossing the disc in a few frames stepped the whole sky with it (#823).
+          if (seenHistory) out.y.assign(mix(texture(seenHistory.texture).sample(vec2(SUN_PROBE_DEPTH_U, 0.5)).level(float(0)).g, depthSeen, u.seenStep))
         })
         return out
       })
       const sunSeenTex: N = rtt(sunSeen(), 2, 1, { type: THREE.HalfFloatType, depthBuffer: false })
       disposables.push(sunSeenTex)
       sunSeenRef = sunSeenTex
+      if (seenHistory) {
+        disposables.push(seenHistory)
+        const drawProbe = sunSeenTex.updateBefore.bind(sunSeenTex)
+        let ready = false
+        sunSeenTex.updateBefore = (frame: N) => {
+          const due = sunSeenTex.autoUpdate || sunSeenTex.textureNeedsUpdate
+          if (!ready) { frame.renderer.initRenderTarget(seenHistory); ready = true }
+          drawProbe(frame)
+          if (due) frame.renderer.copyTextureToTexture(sunSeenTex.renderTarget.texture, seenHistory.texture)
+        }
+      }
       const sunProbe = sunSeenTex.sample(vec2(SUN_PROBE_SEEN_U, 0.5))
       // The disc as the depth sees it, for the glare (#792): cloud already takes the sun's glow away where
       // it covers it (the dome's own subtraction, the volume's transmittance), so a glare that also answered
       // to cloud took it twice and dug a dark well round a sun hidden in solid cloud.
-      const sunDepthSeen = sunSeenTex.sample(vec2(SUN_PROBE_DEPTH_U, 0.5)).r
+      // Its g is the same reading eased over time, for the ridge's shade (#823).
+      const sunDepthProbe = sunSeenTex.sample(vec2(SUN_PROBE_DEPTH_U, 0.5))
 
       let maskTex: N = null
       let raysTex: N = null
@@ -3214,8 +3244,8 @@ export class PostChain {
             const inAir = float(1).sub(postWaterMedium(ctx.pw, float(0))).toVar()
             If(inAir.greaterThan(0.001), () => {
               const at = ctx.p
-              const discSeen = sunDepthSeen.toVar()
-              const glareRaw = u.glare.mul(float(1).sub(discSeen)).mul(inAir).toVar()
+              const discProbe = sunDepthProbe.toVar()
+              const glareRaw = u.glare.mul(float(1).sub(discProbe.r)).mul(inAir).toVar()
               const glareActive = glareRaw.greaterThan(0.0005).toVar()
               let cosSun: N = null
               let reworkInCone: N = null
@@ -3284,7 +3314,7 @@ export class PostChain {
                       If(share.greaterThan(0.0005), () => {
                         // Whole while the sun shows in a gap, so its rays stay bold (#494); eased as land
                         // covers the disc, where the same shade is one wide smudge (#823).
-                        const shadeShare = u.shadeSeen.x.add(u.shadeSeen.y.mul(discSeen))
+                        const shadeShare = u.shadeSeen.x.add(u.shadeSeen.y.mul(discProbe.g))
                         const shaded = float(1).sub(godRayShade(vec3(1), blurred, share, cosSun, this.godRays).r)
                         kept.assign(coveredSunKept(kept, float(1).sub(shaded.mul(shadeShare))))
                       })

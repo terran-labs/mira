@@ -138,7 +138,8 @@ describe('PostChain sunProbeOn vs shaftsOn split (Wave 39A, #151 / #445)', () =>
     expect(mediumWithShafts.built.hasMask).toBe(true)
     expect(mediumWithShafts.built.hasRaysFirst).toBe(true)
     expect(mediumWithShafts.built.hasRays).toBe(true)
-    expect(mediumWithShafts.built.disposables).toBe(medium.built.disposables + 3)
+    // The mask, both blurs, and the 2x1 copy of the probe the ridge shade eases from (#823).
+    expect(mediumWithShafts.built.disposables).toBe(medium.built.disposables + 4)
 
     expect(medium.wgslF32.fragment.length).toBeLessThan(mediumWithShafts.wgslF32.fragment.length - 3500)
     expect(medium.wgslF16.fragment.length).toBeLessThan(mediumWithShafts.wgslF16.fragment.length - 3500)

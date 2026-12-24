@@ -115,6 +115,16 @@ export function shaftShadeShareCpu(covered: number, seen: number): number {
   return c + (1 - c) * Math.min(1, Math.max(0, Number.isFinite(seen) ? seen : 0))
 }
 
+/**
+ * How far one frame moves the shade's reading of the disc toward what the probe sees now: `ease` seconds
+ * to cover about two thirds of a change (post.shaftShadeEase), the same at any frame rate. 1, at once, on a
+ * `fresh` reading (a cut, or a probe that did not run last frame), so nothing eases in from an old view.
+ */
+export function shaftSeenStep(dt: number, ease: number, fresh: boolean): number {
+  if (fresh || !(ease > 1e-3) || !Number.isFinite(dt)) return 1
+  return 1 - Math.exp(-Math.max(0, dt) / ease)
+}
+
 /** CPU mirror of cloudSolarExcessTrans. */
 export function cloudSolarExcessTransCpu(opacity: number): number {
   const a = Number.isFinite(opacity) ? Math.min(1, Math.max(0, opacity)) : 0
