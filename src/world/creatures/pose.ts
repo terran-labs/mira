@@ -130,6 +130,9 @@ function footfall(member: CreatureMember, leg: CreatureLeg, foot: number, k: num
 export type CreatureGround = (x: number, z: number) => number
 export interface CreatureSeat { x: number; z: number; hx: number; hz: number }
 
+/** The seat `s` metres along a path. */
+export function seatOnPath(path: CreaturePath, s: number, out: CreatureSeat): void { pathAt(path, s, out) }
+
 /** The seat at the start or the end of a path. */
 export function pathSeat(path: CreaturePath, end: boolean, out: CreatureSeat): CreatureSeat {
   pathAt(path, end ? path.length : 0, out)
@@ -259,6 +262,8 @@ export function settlePose(member: CreatureMember, ground: CreatureGround, out: 
   }
   foreX = foreN > 0 ? foreX * scale / foreN : 0
   hindX = hindN > 0 ? hindX * scale / hindN : 0
+  // A biped balances between its chest and its tail root, not between two pairs of legs.
+  if (species.trunk) { foreX = species.trunk.fore * scale; hindX = species.trunk.aft * scale }
   half = Math.max(.02, 1.6 * scale * half / count)
   const mid = (foreX + hindX) * .5
   const fore = ground(out.x + foreX * out.hx, out.z + foreX * out.hz)
@@ -266,8 +271,9 @@ export function settlePose(member: CreatureMember, ground: CreatureGround, out: 
   const right = ground(out.x + mid * out.hx - half * out.hz, out.z + mid * out.hz + half * out.hx)
   const left = ground(out.x + mid * out.hx + half * out.hz, out.z + mid * out.hz - half * out.hx)
   const spanX = foreX - hindX
-  out.pitch = (Math.abs(spanX) > 1e-6 ? Math.max(-.42, Math.min(.42, Math.atan2(fore - hind, spanX))) : 0) + rock
-  out.roll = Math.max(-.2, Math.min(.2, .6 * Math.atan2(left - right, 2 * half)))
+  const lean = species.tilt?.pitch ?? .42, bank = species.tilt?.roll ?? .2
+  out.pitch = (Math.abs(spanX) > 1e-6 ? Math.max(-lean, Math.min(lean, Math.atan2(fore - hind, spanX))) : 0) + rock
+  out.roll = Math.max(-bank, Math.min(bank, .6 * Math.atan2(left - right, 2 * half)))
   out.y = (fore + hind + left + right) * .25 + bob
 
   // No leg may be asked to reach further than its bones: lower the body until all can. Feet
@@ -383,6 +389,55 @@ export function creatureStanding(plan: CreaturePlan, group: number, index: numbe
   }
   pathSeat(member.legs[arrived].path, true, out)
   return until
+}
+
+const legSpan = (leg: CreatureLeg) => leg.pre + leg.move + leg.post
+
+/** What an animal is in the middle of: a leg, `into` seconds after it began, and the seat it set off from. */
+export interface CreatureStep { leg: CreatureLeg; into: number; from: CreatureSeat }
+
+/** The step of its round a member is taking at room time `t`, or nothing while it stands, with its seat in `out`. */
+export function roundStep(herd: CreatureGroup, index: number, t: number, out: CreatureSeat): CreatureStep | undefined {
+  const member = herd.members[index], { legs } = member
+  if (!legs.length) { out.x = member.x; out.z = member.z; out.hx = member.hx; out.hz = member.hz; return }
+  const clock = mod(t + herd.phase, herd.cycle)
+  let arrived = 0, since = Infinity
+  for (let i = 0; i < legs.length; i++) {
+    const leg = legs[i], into = mod(clock - leg.start, herd.cycle), before = legs[(i + legs.length - 1) % legs.length]
+    if (into < legSpan(leg)) return { leg, into, from: pathSeat(leg.turn ? leg.path : before.path, !leg.turn, { x: 0, z: 0, hx: 1, hz: 0 }) }
+    const turn = leg.turn, turning = turn ? mod(clock - turn.start, herd.cycle) : Infinity
+    if (turn && turning < legSpan(turn)) return { leg: turn, into: turning, from: pathSeat(before.path, true, { x: 0, z: 0, hx: 1, hz: 0 }) }
+    if (into - legSpan(leg) < since) { since = into - legSpan(leg); arrived = i }
+  }
+  // Turned and about to leave, it already faces the way it goes.
+  const next = legs[(arrived + 1) % legs.length]
+  const turned = next.turn && mod(next.start - clock, herd.cycle) < mod(next.turn.start - clock, herd.cycle)
+  pathSeat(turned ? next.path : legs[arrived].path, !turned, out)
+}
+
+/** A seat of the round and when, in seconds after the time asked about, the member is standing on it. */
+export interface CreatureRest { seat: CreatureSeat; arrive: number; leave: number }
+
+/** The next `count` seats a member stands on from room time `t`, the one it is on or walking to first. */
+export function roundRests(herd: CreatureGroup, index: number, t: number, count: number): CreatureRest[] {
+  const { legs } = herd.members[index], rests: CreatureRest[] = []
+  if (!legs.length || !Number.isFinite(t)) return rests
+  const clock = mod(t + herd.phase, herd.cycle)
+  // The leg it last set off on: the one whose start is the shortest while ago.
+  let last = 0, ago = Infinity
+  for (let i = 0; i < legs.length; i++) {
+    const since = mod(clock - (legs[i].turn ?? legs[i]).start, herd.cycle)
+    if (since < ago) { ago = since; last = i }
+  }
+  let begun = -ago
+  for (let k = 0; k < Math.min(count, legs.length); k++) {
+    const leg = legs[(last + k) % legs.length], next = legs[(last + k + 1) % legs.length]
+    const first = (leg.turn ?? leg).start, over = begun + mod((next.turn ?? next).start - first, herd.cycle)
+    const arrive = begun + mod(leg.start - first, herd.cycle) + legSpan(leg)
+    rests.push({ seat: pathSeat(leg.path, true, { x: 0, z: 0, hx: 1, hz: 0 }), arrive: Math.max(0, arrive), leave: over })
+    begun = over
+  }
+  return rests
 }
 
 /** The furthest a leg is asked to straighten, as a share of its bones. */

@@ -187,6 +187,13 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // scaled by the level, and the shade under each planted hoof is drawn from High.
   'fauna.range': [0.5, 0.6, 0.8, 1, 1, 1.2],
   'fauna.detail': [0, 0, 0, 1, 1, 1],
+  // Glacial's Yeti family and polar bears (issue 1012, src/world/creatures/glacialFauna/): every one is
+  // always drawn, because the family is the same for everyone in a room. A level decides only how close
+  // one must be for its full coat (tufts and wet eyes, two draws) and where the plain distant form begins.
+  'fauna.residentNear': [0, 0, 8, 16, 20, 26],
+  'fauna.residentMid': [14, 20, 32, 55, 70, 90],
+  // Mountain goats of the nearest band (issue 820): fewer goats at the lowest levels, never plainer ones.
+  'fauna.goatsDrawn': [2, 3, 4, 4, 4, 4],
   'water.whaleSharkDrawn': [0, 2, 4, 6, 6, 6],
   'water.whaleSharkNear': [0, 0, 40, 60, 60, 60],
   'water.whaleSharkMid': [90, 90, 120, 160, 160, 160],
@@ -311,6 +318,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // the reach of the fine boulder form. Both set instance counts and block levels, so a change of
   // level builds nothing.
   'terrain.sierraShoreStones': [0.3, 0.5, 0.75, D, D, D],
+  // Bench ground on granite shelves and goat ledges (#820, src/world/terrain/alpineGeo/benchGround.ts):
+  // one texture read and a few noise lookups on Alpine ground near a bench. Off at Minimal and Low;
+  // a uniform, so a change of level builds nothing.
+  'terrain.benchGround': [0, 0, D, D, D, D],
   'terrain.sierraShoreNear': [15, 25, 40, D, D, D],
   // Ground cover. The numbers are Vegetation's COVER_LEVELS rows (src/world/terrain/groundcover.ts);
   // the shared amount, terrain.groundCover, is a world parameter and is not touched.
@@ -366,6 +377,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'water.rippleSize': [64, 64, 64, 96, 128, 128],
   'water.seabedLife': [0, 0, 0.25, 0.35, 0.55, D],
   'fauna.range': [0.35, 0.45, 0.6, 0.8, 1, 1],
+  'fauna.residentNear': [0, 0, 0, 8, 12, 16],
+  'fauna.residentMid': [10, 14, 20, 30, 42, 55],
   'water.whaleSharkDrawn': [0, 0, 2, 4, 6, 6],
   'water.whaleSharkNear': [0, 0, 0, 40, 60, 60],
   'water.whaleSharkMid': [90, 90, 90, 120, 160, 160],

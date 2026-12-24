@@ -1,0 +1,119 @@
+import { cyclePhaseFromSolarHour } from '../../sky/dayCycle'
+import { creaturePose, newCreaturePose, type CreatureGround, type CreaturePose } from '../pose'
+import { at } from './habitat'
+import type { BearLook, ElkLook } from './models'
+import type { ValleyPlan } from './plan'
+
+// Names only, for the wildlife sound lane (#849).
+export const ALPINE_BIG_SOUNDS = ['bear.sniff', 'bear.dig', 'bear.rub', 'bear.sit', 'cub.play',
+  'elk.chew', 'elk.drink', 'calf.trot'] as const
+
+const mod = (x: number, n: number) => ((x % n) + n) % n
+function smooth(f: number) {
+  const x = Math.min(1, Math.max(0, f))
+  return x * x * (3 - 2 * x)
+}
+const during = (t: number, from: number, to: number, fade = 1) => smooth(Math.min(t - from, to - t) / fade)
+
+// Centre the walk to water at sunset. Between trips leave the adults grazing
+// and let the calves repeat their lap. A fixed sun still has a living herd.
+export function herdClock(t: number, hour: number, dayLength: number) {
+  if (!(dayLength > 0)) return mod(t, 144)
+  const since = mod(cyclePhaseFromSolarHour(hour) - cyclePhaseFromSolarHour(18), 1)
+  const seconds = mod(since * Math.max(144, dayLength) + 61, Math.max(144, dayLength))
+  if (seconds < 144) return seconds
+  // Only complete play sessions fit. All four have the same planted pose
+  // at the beginning and end of this interval.
+  const extra = dayLength - 144
+  const repeats = Math.floor(extra / 45)
+  return repeats ? mod(seconds - 144, extra / repeats) * 36 / (extra / repeats) : 0
+}
+
+export function newFrame() {
+  const bear: BearLook = { stand: 0, sit: 0, roll: 0, scratch: 0, sniff: 0, blink: 0, yaw: 0 }
+  const elk: ElkLook = { graze: 0, listen: 0, bugle: 0, lie: 0, chew: 0, blink: 0, yaw: 0 }
+  return { body: newCreaturePose(4), bear, elk, dig: 0, play: 0, climb: 0 }
+}
+export type Frame = ReturnType<typeof newFrame>
+export interface Gaze { side: number; weight: number }
+
+// When a cub scrambles up, its planted paws have a second surface. Follow
+// the mother's rump up to her back and use the same foot solver throughout.
+export function cubGround(plan: ValleyPlan, land: CreatureGround): CreatureGround {
+  if (!plan.sites.bears) return land
+  const mother = at(plan.sites.bears, 10)
+  return (x, z) => {
+    const dx = x - mother.x, dz = z - mother.z
+    // Her body tilts with the slope she stands on, and so does the back under their paws.
+    return land(x, z) + .95 * smooth((1.48 - Math.sqrt(dx * dx + dz * dz)) / 1.09)
+  }
+}
+
+function paw(body: CreaturePose, i: number, forward: number, up: number) {
+  if (up <= 0) return
+  const p = body.feet[i]
+  p.stance = 0
+  p.lift = up
+  p.x += forward * body.hx
+  p.z += forward * body.hz
+  p.y += up
+}
+
+export function bearPose(plan: ValleyPlan, i: number, t: number, ground: CreatureGround, out: Frame, gaze?: Gaze) {
+  const group = plan.plan.groups[plan.bears]
+  const time = mod(t + group.phase, group.cycle)
+  const { body, bear } = out
+  creaturePose(plan.plan, plan.bears, i, t, ground, body)
+  const phase = group.members[i].seed % 500 / 100, interest = gaze?.weight ?? 0
+  const rub = i ? 0 : during(time, 7, 19, 1.65)
+  const sniff = i ? 0 : during(time, 20, 30, 1.6)
+  const visitor = interest * Math.max(during(time, 20, 30, 2), during(time, 48, 53), during(time, 74, 79))
+  const side = i === 1 ? -1 : 1
+  const play = i ? during(time, 6, 23, 2) : 0
+  out.play = play
+  out.climb = i ? during(time, 54 + 23 * (i - 1), 73 + 23 * (i - 1)) : 0
+  out.dig = i ? 0 : during(time, 49, 64, 2) * (1 - interest)
+  const scrape = t * 5.4 + phase
+  const lean = play * (.5 + .5 * Math.sin(2.3 * t + side))
+  bear.stand = Math.max(rub, .64 * sniff, visitor, i ? during(time, 14, 18) * .45 : 0)
+  bear.sit = i ? 0 : during(time, 95, 100, 1.35)
+  bear.roll = i ? during(time, i === 1 ? 18 : 8, i === 1 ? 23 : 13, 1.7) : 0
+  bear.scratch = rub * Math.sin(4.38 * t) * (.75 + .25 * Math.sin(1.7 * t))
+  bear.sniff = Math.max(interest, sniff, rub, lean, .12 + .12 * Math.sin(2.75 * t + phase))
+  bear.blink = Math.max(smooth((Math.cos(1.2 * t + phase) - .972) / .028), rub * (.72 + .27 * Math.sin(2.2 * t)))
+  bear.yaw = .79 * (gaze?.side ?? 0) * interest +
+    (1 - interest) * (.31 * Math.sin(.72 * t + phase) + .22 * bear.scratch + .24 * lean * side)
+  // She levels her back before the first cub is on it and keeps scraping. Its paws are planted
+  // on a level back (cubGround), so any lean would leave them in the air.
+  body.pitch -= .31 * out.dig * (1 - smooth((time - 52) / 2))
+  body.roll += .13 * lean * side
+  if (out.dig) {
+    for (let k = 0; k < 2; k++) {
+      const u = scrape + k * Math.PI
+      const lift = .5 + .5 * Math.sin(u)
+      paw(body, k, out.dig * .18 * Math.cos(u), out.dig * (.025 + .16 * lift))
+    }
+  } else if (play) {
+    const pat = lean * (1 - bear.roll) * (1 - bear.stand)
+    paw(body, i - 1, .14 * pat, .23 * pat)
+  }
+}
+
+export function elkPose(plan: ValleyPlan, i: number, t: number, clock: number, land: CreatureGround, out: Frame, gaze?: Gaze) {
+  const { body, elk } = out
+  creaturePose(plan.plan, plan.elk, i, clock, land, body)
+  const phase = plan.plan.groups[plan.elk].members[i].seed % 700 / 100
+  const interest = gaze?.weight ?? 0
+  const bite = .5 + .5 * Math.sin(.61 * t + phase)
+  const sip = .5 + .5 * Math.sin(.85 * t + phase)
+  // At a meadow loop boundary the time since arrival wraps. Blend by the
+  // actual step times so a grazer doesn't jerk upright as the clock wraps.
+  const graze = i < 2 ? 1 - during(clock, 38 + 3.6 * i, 129 - 3.6 * i, 2)
+    : (1 - during(clock, 3, 28, 2)) * (1 - during(clock, 39 + 3.6 * i, 129 - 3.6 * i, 2))
+  const drink = body.drink * (.78 + .22 * sip)
+  elk.graze = Math.max(drink, graze * (i ? .78 + .22 * bite : .14 * bite)) * (1 - interest)
+  elk.listen = (1 - elk.graze) * Math.max(interest, i ? .21 * bite : .78 + .21 * bite)
+  elk.yaw = (.27 * Math.sin(.48 * t + phase) * (1 - interest) + .69 * (gaze?.side ?? 0) * interest) * (1 - .75 * drink)
+  elk.chew = elk.graze * (.5 + .5 * Math.cos(t * 5.1 + phase))
+  elk.blink = smooth((Math.cos(1.4 * t + phase) - .972) / .028)
+}

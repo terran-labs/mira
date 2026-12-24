@@ -253,6 +253,11 @@ export interface System {
   precompileMeshes?(): Iterable<THREE.Mesh>
   /** Dormant local effects needed on both the initial and reduced entry targets. */
   precompileFirstMeshes?(): Iterable<THREE.Mesh>
+  /**
+   * Hidden meshes whose shaders take the longest to build. They start with the very first covered draw, beside the
+   * visible world's: the wait at the end of entry is as long as the last build to finish (#1019).
+   */
+  precompileLongestMeshes?(): Iterable<THREE.Mesh>
   /** World-space fixtures that depend on the vehicle currently being prepared. */
   precompileVehicleMeshes?(vehicleRoot?: THREE.Object3D): Iterable<THREE.Mesh>
   /** Already-planted scenery a live quality change can reveal at this camera. */
@@ -2187,6 +2192,11 @@ export class Game {
           expose(vehicleRoot ? system.precompileVehicleMeshes?.(vehicleRoot)
             : view === 'quality' ? system.precompileQualityMeshes?.() : system.precompileMeshes?.())
           if (view === 'entry') expose(system.precompileFirstMeshes?.())
+        }
+        if (view === 'settled' && discover) for (const system of this.systems) {
+          const longest = [...system.precompileLongestMeshes?.() ?? []]
+          expose(longest)
+          for (const mesh of longest) if (mesh.frustumCulled) { mesh.frustumCulled = false; culled.push(mesh) }
         }
         if (omit) for (const unit of omit) {
           layerMasks.push(unit.layers.mask)

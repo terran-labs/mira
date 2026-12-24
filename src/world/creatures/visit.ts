@@ -12,11 +12,11 @@
  * It is curiosity, never alarm: the animal walks at its ordinary pace, stops well short of the
  * person and is in no hurry to leave. Nothing here can make an animal run.
  */
-import { legOn, sideTrip, turnOnSpot, type CreatureGroup, type CreatureLeg } from './plan'
+import { legOn, sideTrip, turnOnSpot, type CreatureGroup, type CreatureLeg, type CreaturePath, type MemberSpec } from './plan'
 import {
   ASIDE_WALK, ASIDE_WALK_PER_SCALE, CREATURE_ASIDE, CREATURE_TRIP_LIMITS, CREATURE_VISIT, VISIT_FAR, VISIT_KEEPS, VISIT_NEAR,
 } from '../../../shared/creatureEvents'
-import { pathSeat, settlePose, standPose, walkPose, type CreatureGround, type CreaturePose, type CreatureSeat } from './pose'
+import { pathSeat, settlePose, standPose, walkPose, type CreatureGround, type CreaturePose, type CreatureSeat, type CreatureStep } from './pose'
 
 export interface CreatureVisit {
   member: number
@@ -35,6 +35,12 @@ export interface CreatureVisit {
   face?: CreatureLeg
   /** Whether it looks at the person it walked toward. An animal stepping aside does not. */
   gaze: boolean
+  /** The seat of its round it ends on, when that is not `home`: its group has moved on (makeWay.ts). */
+  rejoin?: CreatureSeat
+  /** What it was in the middle of when this trip began, and pulls up from first. */
+  halt?: CreatureStep
+  /** The trip this one broke off, which is what it was doing until `start`. */
+  prior?: CreatureVisit
 }
 
 // How close a visiting animal comes to the person it is curious about, and the nearest and
@@ -62,6 +68,18 @@ export const VISIT_TRIP = { rest: 7, least: CREATURE_TRIP_LIMITS[CREATURE_VISIT]
 export const ASIDE_TRIP = { rest: 5, least: CREATURE_TRIP_LIMITS[CREATURE_ASIDE].least, gaze: false } as const
 
 /**
+ * The turn that brings an animal at the end of `path` round to the way it faces on `seat`. Within a
+ * hair of that already, the path is made to arrive on it exactly, so its feet land where they stood.
+ */
+export function arriveFacing(path: CreaturePath, spec: MemberSpec, seat: CreatureSeat, returned: CreatureSeat): CreatureLeg | undefined {
+  const face = turnOnSpot(spec, seat.x, seat.z, returned.hx, returned.hz, seat.hx, seat.hz, 0)
+  if (!face) {
+    path.hx[path.n - 1] = returned.hx = seat.hx; path.hz[path.n - 1] = returned.hz = seat.hz
+  }
+  return face
+}
+
+/**
  * Plan a walk for member `index` from the seat `home` to (tx, tz) and back, starting at room
  * time `start` with `spare` seconds before it must be standing on `home` again. It stands at
  * the far end for up to `rest` seconds and no fewer than `least`.
@@ -77,7 +95,7 @@ export function planTrip(group: CreatureGroup, index: number, home: CreatureSeat
   const returned = pathSeat(backPath, true, { x: 0, z: 0, hx: 1, hz: 0 })
   const gait = spec.species.walk, pace = .9 * gait.speed * scale
   const out = legOn(outPath, gait, scale, pace, 0), back = legOn(backPath, gait, scale, pace, 0)
-  const face = turnOnSpot(spec, home.x, home.z, returned.hx, returned.hz, home.hx, home.hz, 0)
+  const face = arriveFacing(backPath, spec, home, returned)
   const moving = span(out) + span(back) + (face ? span(face) : 0)
   const hold = Math.min(rest, spare - moving)
   if (hold < least) return
@@ -170,11 +188,21 @@ export function asideTarget(group: CreatureGroup, index: number, home: CreatureS
  * stands looking), or -1 when `t` is outside the visit and the shared round applies.
  */
 export function visitPose(group: CreatureGroup, visit: CreatureVisit, t: number, ground: CreatureGround, out: CreaturePose): number {
-  if (!Number.isFinite(t) || t < visit.start || t >= visit.end) return -1
+  if (!Number.isFinite(t) || t >= visit.end) return -1
+  if (t < visit.start) return visit.prior ? visitPose(group, visit.prior, t, ground, out) : -1
   const member = group.members[visit.member]
   out.graze = out.look = out.rest = out.drink = 0
   out.since = 0; out.until = 0
   let into = t - visit.start, alert = 0
+  if (visit.halt) {
+    const { leg, into: begun, from } = visit.halt
+    if (into < span(leg) - begun) {
+      walkPose(member, leg, begun + into, from, ground, out)
+      settlePose(member, ground, out)
+      return 0
+    }
+    into -= span(leg) - begun
+  }
   if (into < span(visit.out)) {
     walkPose(member, visit.out, into, visit.home, ground, out)
     alert = visit.gaze ? Math.min(1, into / 1.5) * .6 : 0
@@ -188,7 +216,7 @@ export function visitPose(group: CreatureGroup, visit: CreatureVisit, t: number,
     alert = visit.gaze ? Math.max(0, 1 - into / 1.2) * .6 : 0
   } else if (visit.face) {
     walkPose(member, visit.face, into - span(visit.back), visit.returned, ground, out)
-  } else standPose(member, visit.home, ground, out)
+  } else standPose(member, visit.rejoin ?? visit.home, ground, out)
   settlePose(member, ground, out)
   return alert
 }

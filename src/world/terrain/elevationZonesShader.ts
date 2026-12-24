@@ -45,6 +45,13 @@ export const zoneSnowOn = defineParam({
 export const zoneTalusAmount = defineParam({
   ...G, id: 'zones.talus', label: 'Talus and scree below the walls', default: 1, min: 0, max: 1, step: 0.05,
 })
+/**
+ * Broken rock, scree and gravel on what a granite fissure laid bare (#820, alpineGeo/fissureDressing.ts):
+ * 0 leaves a cleft's floor and a gully's bed as the meadow round them, 1 the full dressing.
+ */
+export const zoneFissureBed = defineParam({
+  ...G, id: 'zones.fissureBed', label: 'Broken rock on cleft floors and gully beds', default: 1, min: 0, max: 1, step: 0.05,
+})
 /** Wind scour on exposed ridges and windward faces: 0 none, 1 bare granite on every crest. */
 export const zoneWindScour = defineParam({
   ...G, id: 'zones.windScour', label: 'Wind scour on ridges', default: 0.75, min: 0, max: 1, step: 0.05,
@@ -298,7 +305,8 @@ const stoneCells = Fn(([at, size]: [GroundNode, GroundNode]) => {
  * Returns vec4(colour, amount).
  */
 export function zoneTalus(p: GroundNode, eye: GroundNode, weights: GroundNode, normal: GroundNode, cavity: GroundNode,
-  mid: GroundNode, fine: GroundNode, cells = true, scour: GroundNode = float(0), footprint: GroundNode = float(0)): GroundNode {
+  mid: GroundNode, fine: GroundNode, cells = true, scour: GroundNode = float(0), footprint: GroundNode = float(0),
+  bed: GroundNode = float(0)): GroundNode {
   return Fn(() => {
     const w = vec4(weights)
     const up = vec3(normal)
@@ -309,7 +317,8 @@ export function zoneTalus(p: GroundNode, eye: GroundNode, weights: GroundNode, n
     const foot = float(1).add(smoothstep(0.0, 0.3, max(float(cavity), float(0))).mul(0.2))
     // Stony fell-field on gentle ground only where wind scours it bare, and toward the top of the band (w.w, snow).
     const fell = w.z.mul(float(1).sub(smoothstep(0.1, 0.2, slope))).mul(max(float(scour), w.w)).mul(0.95)
-    const amount = max(scree.mul(foot).mul(max(w.y.mul(0.9), w.z)), fell).min(1).toVar()
+    // A fissure's bed (#820) is broken rock whatever its slope or band: `bed` is fissureBedAmount.
+    const amount = max(max(scree.mul(foot).mul(max(w.y.mul(0.9), w.z)), fell), float(bed)).min(1).toVar()
     const col = vec3(0.3, 0.29, 0.27).toVar()
     If(amount.greaterThan(0.002), () => {
       const xz = vec2(float(vec3(p).x), float(vec3(p).z)).toVar()
@@ -385,4 +394,15 @@ export function zoneTalus(p: GroundNode, eye: GroundNode, weights: GroundNode, n
     })
     return vec4(col, amount)
   })()
+}
+
+/**
+ * How much of a pixel is a fissure's broken bed (#820), 0..1, from the per-cell bed mask the fissure
+ * dressing writes into the terrain's rock-mask channel (alpineGeo/fissureDressing.ts). The mask is one
+ * value per 4 m cell, so the shared mid and fine fields break its edge: grass patches and the wet line
+ * end in ragged tongues, never on the grid. No noise of its own and no texture.
+ */
+export function fissureBedAmount(mask: GroundNode, mid: GroundNode, fine: GroundNode): GroundNode {
+  return smoothstep(0.32, 0.62, float(mask).add(float(mid).mul(0.16)).add(float(fine).mul(0.1)))
+    .mul(smoothstep(0.02, 0.12, float(mask)))
 }
