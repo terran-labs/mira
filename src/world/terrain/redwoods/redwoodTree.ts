@@ -93,19 +93,25 @@ function column(out: MeshOut, tree: ReturnType<typeof trunk>, look: RedwoodLook,
   }
 }
 
-// Two crossed sprays per distant limb. The branch axis and envelope are
-// those of the folded cards, but each plane needs only two triangles.
-function distantSpray(out: MeshOut, root: Vec, tip: Vec, width: number, tone: number) {
+/** One feathered shoot. Attach its centreline to the limb, then twist
+ * the tip down independently of the neighbouring sprays. */
+function spray(out: MeshOut, root: Vec, tip: Vec, width: number, roll: number, tone: number) {
   const d = norm(sub(tip, root))
   const side = norm(cross(d, v3(0, 1, 0)))
-  const n = norm(v3(d.x, 0.48, d.z))
-  for (const axis of [side, cross(d, side)]) {
-    const first = out.position.length / 3
-    for (const [i, p] of [root, tip].entries()) for (const j of [-1, 1]) {
-      out.vertex(add(p, axis, j * width), n, tone * (i ? 1.04 : 0.54), [1, 1, 1], sprayUV('pine', i, (j + 1) / 2), 1)
+  const up = cross(side, d)
+  const first = out.position.length / 3
+  for (const [i, p] of [root, tip].entries()) {
+    const angle = roll * (i ? 1.22 : 0.78)
+    const across = add(v3(0, 0, 0), side, Math.cos(angle))
+    const axis = add(across, up, Math.sin(angle))
+    for (const hand of [-1, 1]) {
+      const q = add(p, axis, hand * width * (i ? 0.83 : 1))
+      const n = norm(v3(q.x, 3 + (q.y - 37) * 0.15, q.z))
+      const depth = smooth(0.8, 6, Math.hypot(q.x, q.z))
+      out.vertex(q, n, tone * (0.57 + depth * 0.37 + i * 0.13), [1, 1, 1], sprayUV('pine', i, (hand + 1) / 2), 1)
     }
-    out.quad(first, first + 1, first + 3, first + 2)
   }
+  out.quad(first, first + 1, first + 3, first + 2)
 }
 
 /** Mid is permanent. Detail fills the same boughs, hero emits their union for the lab. */
@@ -160,38 +166,39 @@ export function redwoodTree(form: RedwoodForm, seed: number, level: ConiferLevel
       if (base && !far && d.x < -0.77) limb(out, crown, [root, elbow], 0.28, 0.14, 'redwood')
       continue
     }
+    // Keep spray variation off the limb random stream. The four distant
+    // planes and the smaller shoots share the same stem, elbow and tip.
+    const width = reach * spread
     if (far) {
-      distantSpray(out, root, end, reach * 0.32 * spread, foliage)
-      distantSpray(out, elbow, arch, reach * 0.29 * spread, foliage)
+      for (const hand of [-1, 1]) {
+        const outer = add(add(end, side, hand * reach * 0.15), v3(0, -1, 0), reach * 0.08)
+        spray(out, root, outer, width * 0.36, hand * 0.72, foliage)
+        const hanging = add(add(arch, side, hand * reach * 0.31), v3(0, -1, 0), reach * 0.23)
+        spray(out, elbow, hanging, width * 0.29, hand * 1.18, foliage)
+      }
       continue
     }
-    if (base) {
-      limb(out, crown, [root, elbow, arch, end], huge ? 0.46 : 0.19 - t * 0.1, 0.018, 'redwood')
-      // The tile itself leaves a bare twig at the root. Start the two main
-      // sprays at the trunk, or the inner half of each bough goes bald.
-      const width = reach * (young ? 0.52 : 0.39) * spread
-      const shoot = sub(end, root)
-      leafCard(out, crown, 'pine', root, shoot, len(shoot), width, 0.28 * Math.sin(i), 0.04, foliage)
-      leafCard(out, crown, 'pine', root, shoot, len(shoot), width * 0.93, 1.33, 0.11, foliage)
-      if (!young) {
-        // Clothe the inner bough in overlapping secondary sprays. Vary their
-        // rolls so light passes through gaps instead of a row of flat planes.
-        for (const hand of [-1, 1]) {
-          const offset = add(sub(arch, root), side, hand * reach * 0.27)
-          const branchlet = add(offset, v3(0, 1, 0), hand * 0.53 + Math.sin(i))
-          leafCard(out, crown, 'pine', root, branchlet, len(branchlet), width, hand * 0.88, 0.08, foliage)
-        }
-      }
+    if (base) limb(out, crown, [root, elbow, arch, end], huge ? 0.46 : 0.19 - t * 0.1, 0.018, 'redwood')
+    const shoots = rng(seed * 173 + i)
+    const pairs = young ? 8 : 12
+    // Each old folded card paid for four separate two-triangle shoots.
+    // Alternate flat sprays with hanging ones. The last four pairs fill
+    // only the near crown and never change the position of a base spray.
+    for (let j = 0; j < pairs + (detail ? 4 : 0); j++) {
+      const fine = j >= pairs
+      const f = fine ? 0.52 + (j - pairs) * 0.105 : (j + 0.25) / pairs
       for (const hand of [-1, 1]) {
-        const fork = add(add(arch, side, hand * reach * 0.35), v3(0, -1, 0), reach * 0.09)
-        const dir = sub(fork, elbow)
-        leafCard(out, crown, 'pine', elbow, dir, len(dir), width * 0.79, hand * 0.74, 0.16, foliage)
-      }
-    }
-    if (detail) {
-      for (const hand of [-1, 1]) {
-        const fork = add(sub(end, arch), side, hand * reach * 0.19)
-        leafCard(out, crown, 'pine', arch, fork, len(fork), reach * 0.14, hand * 0.48, 0.19, foliage)
+        const u = f + 0.02 * shoots()
+        const p = u < 0.42 ? add(root, sub(elbow, root), u / 0.42)
+          : u < 0.79 ? add(elbow, sub(arch, elbow), (u - 0.42) / 0.37)
+            : add(arch, sub(end, arch), (u - 0.79) / 0.21)
+        const hanging = j % 3 === 1
+        const span = reach * (fine ? 0.21 : 0.43) * (0.74 + 0.36 * shoots()) * (1 - 0.56 * u ** 3)
+        const front = Math.min(span * (0.42 + 0.44 * shoots()), reach * (1.02 - u))
+        const outer = add(add(p, d, front), side, hand * span * (hanging ? 0.45 : 0.83))
+        const tip = add(outer, v3(0, -1, 0), span * ((hanging ? 0.78 : 0.16) + 0.31 * shoots()))
+        const roll = hand * ((hanging ? 0.98 : 0.08) + 0.66 * shoots())
+        if (fine || base) spray(out, p, tip, Math.min(1.42, span * 0.55 * spread), roll, foliage)
       }
     }
   }
