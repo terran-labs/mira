@@ -115,18 +115,22 @@ describe('Production Hybrid Hero Cliff Kit (#762)', () => {
     expect(totalBytes, 'total Alpine Hero Cliff Kit raw bytes').toBeLessThanOrEqual(650 * 1024)
   })
 
-  it('makes zero lazy hero cliff kit requests on non-cliff biomes or Alpine revision 0', () => {
+  it('makes zero lazy hero cliff kit requests on Volcanic worlds or Alpine revision 0', () => {
     resetHeroCliffKitStateForTest()
     const fakeWorld = { createCollider: () => ({ isValid: () => false }), removeCollider: () => {} } as unknown as import('@dimforge/rapier3d-compat').World
 
     applyPlanet('volcanic', 1, { nameSeed: 1, fresh: true })
-    const volcData = generateTerrain(1, currentTerrainSettings())
-    const volcSys = new TerrainOutcroppings(new THREE.Scene(), fakeWorld, new HeightSampler(volcData), new THREE.PerspectiveCamera(), DEFAULT_OUTCROP_RECIPES, true)
-    try {
-      expect(volcSys.active).toBe(false)
-      expect(heroCliffKitLoadCount('alpine')).toBe(0)
-    } finally {
-      volcSys.dispose()
+    // New Fire worlds generate their own columns. Neither those nor legacy
+    // worlds without basalt should request the Alpine kit.
+    for (const volcanicBasalt of [0, 1]) {
+      const volcData = generateTerrain(1, { ...currentTerrainSettings(), volcanicBasalt })
+      const volcSys = new TerrainOutcroppings(new THREE.Scene(), fakeWorld, new HeightSampler(volcData), new THREE.PerspectiveCamera(), DEFAULT_OUTCROP_RECIPES, true)
+      try {
+        if (!volcanicBasalt) expect(volcSys.active).toBe(false)
+        expect(heroCliffKitLoadCount('alpine')).toBe(0)
+      } finally {
+        volcSys.dispose()
+      }
     }
 
     applyPlanet('alpine', 373048, { nameSeed: 1, fresh: true })
