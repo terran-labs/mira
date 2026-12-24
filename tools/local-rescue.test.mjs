@@ -154,13 +154,13 @@ function setUp(name) {
 
 /**
  * Takes one file out of git. Only the two commands that make ids can read it from now on, so whatever else
- * looks inside a closed commit fails. While `broken` is there, git patch-id says nothing and ends with that number.
+ * looks inside a closed commit fails. While `broken` is there, git patch-id does what that file says.
  */
 function hide({ at, repo, bin }, blob) {
   const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim(), dir = blob.slice(0, 2), vault = join(at, 'vault')
   mkdirSync(join(vault, dir), { recursive: true })
   renameSync(join(repo, '.git/objects', dir, blob.slice(2)), join(vault, dir, blob.slice(2)))
-  writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase " $* " in\n*" patch-id "*) [ -e "${at}/broken" ] && { cat > /dev/null; exit $(cat "${at}/broken"); } ;;\n*" diff-tree "*|*" --objects "*) export GIT_ALTERNATE_OBJECT_DIRECTORIES="${vault}" ;;\nesac\nexec "${real}" "$@"\n`)
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase " $* " in\n*" patch-id "*) [ -e "${at}/broken" ] && . "${at}/broken" ;;\n*" diff-tree "*|*" --objects "*) export GIT_ALTERNATE_OBJECT_DIRECTORIES="${vault}" ;;\nesac\nexec "${real}" "$@"\n`)
   chmodSync(join(bin, 'git'), 0o755)
 }
 
@@ -625,7 +625,7 @@ test('commits of a closed worktree, and all that stands on them, are counted and
   const good = tool(), seen = ({ record }) => record.rows.map((r) => [r.path && dirname(r.path) === at ? r.path.slice(at.length + 1) : null, r.branch ?? r.ref, r.closed, r.unpushed, r.push]).sort()
   assert.deepEqual([good.status, good.record.ok, good.stderr], [0, true, ''])
   assert.deepEqual(seen(good), [[null, 'refs/tags/carries-too', true, 3, 'held'], [null, 'fix/70-middle', true, 1, 'held'], [null, 'fix/72-open', false, 1, 'ready'], ['on-top', 'fix/71-carries', true, 3, 'held'], ['shut', null, true, 2, 'held'], ['shut-branch', null, true, 1, 'held']].sort())
-  assert.deepEqual(good.record.closed, { places: 2, worktrees: 2, commits: 4, files: 1, bytes: 7, copies: 0, withCopies: 0, without: 0, fileCopies: 0 })
+  assert.deepEqual(good.record.closed, { places: 2, worktrees: 2, commits: 4, files: 1, bytes: 7, copies: 0, withCopies: 0, without: 2, fileCopies: 0 })
   for (const r of good.record.rows.filter((r) => r.closed)) assert.deepEqual([r.pushCommand, r.lastCommitAt, r.heldBecause], [null, null, [shut, named].includes(r.path) ? null : 'it stands on commits of a closed place or on copies of them, so its own are only counted too'])
 
   // Without a good list nobody knows what is closed, so nothing is read or sent and the last good list stays.
@@ -673,40 +673,46 @@ test('copies of closed commits are found by ids alone and stay here, and what on
   // A commit that a closed worktree stood on once, and left to a branch.
   write('src/left.ts', 'x\n', still); within(still)('add', '-A'); within(still)('commit', '-qm', 'left'); within(still)('branch', 'fix/86-left'); within(still)('reset', '-q', '--hard', 'HEAD~1')
   // One stash entry made in a closed worktree on a pushed commit, and one made elsewhere. This throwaway repository's own stash.
-  write('src/a.ts', 'theirs\n', still); within(still)('stash', 'push', '-q'); write('src/a.ts', 'mine\n', like); within(like)('stash', 'push', '-q')
+  write('src/a.ts', 'theirs\n', still); within(still)('stash', 'push', '-q'); write('src/a.ts', 'mine\n', like); within(like)('stash', 'push', '-qu') // no new file, so git adds an empty commit without a parent
   const branch = (name, files, from = main) => { git('checkout', '-q', '-b', name, from); for (const [path, data] of Object.entries(files)) write(path, data); git('add', '-A'); git('commit', '-qm', name); return git('rev-parse', 'HEAD') }
   branch('fix/80-picked', { 'src/long.ts': text({ 22: 'mine' }) }); git('cherry-pick', '-n', closed[0]); git('commit', '-qm', 'said in other words')
   branch('fix/81-on-it', { 'src/on.ts': 'x\n' }, 'fix/80-picked')
   branch('fix/82-squashed', { 'src/long.ts': text({ 2: 'shut', 12: 'shut', 22: 'mine' }), 'src/other-name.ts': 'as they wrote it\n' })
   const open = { 'fix/83-changed': branch('fix/83-changed', { 'src/long.ts': text({ 2: 'shut', 12: 'shut', 22: 'mine' }), 'src/whole.ts': 'as I wrote it\n' }),
     'fix/84-same-picture': branch('fix/84-same-picture', { 'src/p.gif': 'GIF8\0mine' }), 'fix/85-old-version': branch('fix/85-old-version', { 'src/again.ts': 'as it was\n' }) }
+  // Bug: commits on top of a closed one were held, and a copy of them was not (the reviewer, 24 December 2026).
+  const onTop = [branch('fix/87-on-top', { 'src/long.ts': text({ 2: 'shut', 17: 'on top' }) }, closed[0]), (write('src/own.ts', 'on top of theirs\n'), git('add', '-A'), git('commit', '-qm', 'own'), git('rev-parse', 'HEAD'))]
+  for (const name of ['fix/83-changed', 'fix/82-squashed']) git('merge', '-q', '-m', 'taken in', name) // one that may go, and one with a copy in it
+  branch('fix/88-top-picked', { 'src/long.ts': text({ 17: 'on top' }) }); branch('fix/89-top-squashed', { 'src/on.ts': 'mine\n', 'src/taken.ts': 'on top of theirs\n' })
   git('checkout', '-q', 'main'); write('renamed.ts', 'as they wrote it\n', like); write('mine.ts', 'my own\n', like)
-  const patches = closed.map((c) => execFileSync('sh', ['-c', `git diff-tree -p --full-index ${c} | git patch-id --stable`], { cwd: here.repo, env, encoding: 'utf8' }).split(' ')[0]), whole = inShut('rev-parse', 'HEAD:src/whole.ts')
+  const patches = [...closed, ...onTop].map((c) => execFileSync('sh', ['-c', `git diff-tree -p --full-index ${c} | git patch-id --stable`], { cwd: here.repo, env, encoding: 'utf8' }).split(' ')[0]), whole = inShut('rev-parse', 'HEAD:src/whole.ts')
   assert.ok(patches.every((p) => /^\w{40}$/.test(p)))
   hide(here, whole)
   writeFileSync(join(at, 'local-rescue-skip.txt'), `${shut}\n${still}\n`)
 
   const before = remote(), good = tool(), shown = (r) => Object.fromEntries(r.record.rows.map((x) => [x.branch ?? x.ref ?? x.path.slice(at.length + 1), x.closed ? x.unpushed : 'open']))
   assert.deepEqual([good.status, good.stderr], [0, ''])
-  assert.deepEqual(shown(good), { shut: 4, like: 'open', 'stash@{0}': 'open', 'stash@{1}': 2, 'fix/80-picked': 2, 'fix/81-on-it': 3, 'fix/82-squashed': 1, 'fix/83-changed': 'open', 'fix/84-same-picture': 'open', 'fix/85-old-version': 'open', 'fix/86-left': 1 })
-  assert.deepEqual(good.record.closed, { places: 2, worktrees: 2, commits: 7, files: 0, bytes: 0, copies: 2, withCopies: 4, without: 2, fileCopies: 0 })
-  assert.match(good.stdout, /closed places: 2, with 2 worktrees, 7 commits .* Copies elsewhere: 2 commits, which keep 4 here/)
+  assert.deepEqual(shown(good), { shut: 4, like: 'open', 'stash@{0}': 'open', 'stash@{1}': 2, 'fix/80-picked': 2, 'fix/81-on-it': 3, 'fix/82-squashed': 1, 'fix/83-changed': 'open', 'fix/84-same-picture': 'open', 'fix/85-old-version': 'open', 'fix/86-left': 1, 'fix/87-on-top': 7, 'fix/88-top-picked': 1, 'fix/89-top-squashed': 1 })
+  assert.deepEqual(good.record.closed, { places: 2, worktrees: 2, commits: 11, files: 0, bytes: 0, copies: 4, withCopies: 6, without: 4, fileCopies: 0 })
+  assert.match(good.stdout, /^ {2}closed places: 2, with 2 worktrees, 11 commits and 0 files, .*\n {2}copies elsewhere: 4 commits, which keep 6 here, and 0 uncommitted files\n/m)
   assert.match(good.stdout, /not recognised: a copy that was changed in every file it took/)
 
   // Bug: a comparison that failed read as "no copies".
-  for (const [ends, why] of [['3', 'did not finish'], ['0', 'left a commit out']]) {
-    writeFileSync(join(at, 'broken'), ends)
+  const short = open['fix/83-changed'].slice(0, 9), reflog = join(here.repo, '.git/worktrees/still/logs/HEAD')
+  for (const [does, why] of [['cat > /dev/null; exit 3', 'copies of closed commits could not be looked for: git patch-id did not finish'], ['cat > /dev/null; exit 0', 'copies of closed commits could not be looked for: git patch-id left a closed commit out'],
+    [`"${here.git('--exec-path')}/git" patch-id --stable | grep -v ' ${short}'; exit 0`, `copies of closed commits could not be looked for: git patch-id left ${short} out`], [null, 'the commits of a closed place could not be listed']]) {
+    if (does) writeFileSync(join(at, 'broken'), does); else { rmSync(join(at, 'broken')); chmodSync(reflog, 0o000) }
     const failed = tool('--backup')
-    assert.deepEqual([failed.status, failed.stdout, failed.stderr], [1, '', `PROBLEM  nothing was searched or sent, because copies of closed commits could not be looked for: git patch-id ${why}\n`])
+    assert.deepEqual([failed.status, failed.stdout, failed.stderr], [1, '', `PROBLEM  nothing was searched or sent, because ${why}\n`])
     assert.deepEqual([failed.record.ok, failed.record.goodAt, failed.record.rows, readdirSync(nexus)], [false, good.record.goodAt, good.record.rows, []])
   }
-  rmSync(join(at, 'broken'))
+  chmodSync(reflog, 0o600)
 
   const saved = tool('--backup'), later = tool(), row = (r, name) => r.record.rows.find((x) => (x.branch ?? x.ref ?? x.path) === name)
   assert.equal(saved.status, 1)
   assert.doesNotMatch(saved.stderr, /PROBLEM/)
   assert.deepEqual(saved.record.rows.filter((x) => x.bundledAt).map((x) => x.branch ?? x.ref).sort(), [...Object.keys(open), 'stash@{0}'])
-  for (const line of [/the 2 commits of fix\/80-picked: it stands on/, /the 1 commits of fix\/82-squashed: it stands on/, /the 2 commits of stash@\{1\}: it stands on/, /1 files in .*\/like that are copies of files of a closed place/]) assert.match(saved.stderr, line)
+  for (const line of [/the 2 commits of fix\/80-picked: it stands on/, /the 1 commits of fix\/82-squashed: it stands on/, /the 2 commits of stash@\{1\}: it stands on/, /the 7 commits of fix\/87-on-top: it stands on/, /the 1 commits of fix\/88-top-picked: it stands on/, /the 1 commits of fix\/89-top-squashed: it stands on/, /1 files in .*\/like that are copies of files of a closed place/]) assert.match(saved.stderr, line)
   const tars = readdirSync(join(nexus, 'mira-rescue'), { recursive: true }).filter((f) => f.endsWith('.tgz'))
   assert.deepEqual(tars.flatMap((f) => execFileSync('tar', ['-tzf', join(nexus, 'mira-rescue', f)], { encoding: 'utf8' }).trim().split('\n')), ['mine.ts'])
   for (const r of [saved, later]) assert.deepEqual([row(r, like).skipped.closedCopies, Boolean(row(r, like).copiedAt), r.record.closed.fileCopies], [1, true, 1])
@@ -714,6 +720,6 @@ test('copies of closed commits are found by ids alone and stay here, and what on
   assert.deepEqual(remote(), { ...before, 'fix/83-changed': open['fix/83-changed'], 'fix/85-old-version': open['fix/85-old-version'] })
   // Neither an id nor a name from in there may stay behind.
   const all = [good, saved, later].map((r) => r.stdout + r.stderr + JSON.stringify(r.record)).join(), index = readFileSync(join(at, 'record-index.json'), 'utf8')
-  for (const word of [...patches, whole, 'whole.ts', 'other-name.ts']) assert.ok(!(all + index).includes(word), word)
+  for (const word of [...patches, whole, 'whole.ts', 'other-name.ts', 'own.ts', 'taken.ts']) assert.ok(!(all + index).includes(word), word)
   assert.ok(!all.includes('renamed.ts'))
 })

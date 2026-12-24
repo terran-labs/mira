@@ -50,15 +50,15 @@
 // A worktree on that list is closed with every unpushed commit its reflog says it stood on, and with every
 // stash entry made on a commit it stood on: they are counted, and never searched, bundled or pushed. So is
 // every branch, worktree, stash entry or tag that stands on one of them or on a copy of one, with all its
-// commits and files. Such a row is `closed` in the record. A copy is a commit with the same patch id, or with
-// a file just as a closed commit left it and origin never had it. The ids are made by git alone and stay in
-// memory. A backup also leaves out an uncommitted file that is such a copy. What this cannot recognise, the
-// output says each time.
+// commits and files. Such a row is `closed` in the record. A copy is a commit with the same patch id as one
+// of all these, or with a file just as one of them left it and origin never had it. The ids are made by git
+// alone and stay in memory. A backup also leaves out an uncommitted file that is such a copy. What this
+// cannot recognise, the output says each time.
 // The list is private like the record. When it is missing or wrong, or the copies cannot be looked for, this
 // tool searches and sends nothing, in every mode, keeps the last good record and ends 1.
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { accessSync, constants, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { getPriority, loadavg, setPriority, tmpdir } from 'node:os'
 import { dirname, extname, join, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -436,20 +436,30 @@ async function filesOf(main, commits, without) {
   return new Set(r.out.split('\n').filter(Boolean))
 }
 
+const EMPTY = '4b825dc642cb6eb9a060e54bf8d69288fbee4904' // git's tree without a file
+
 /**
  * Which of the `open` commits are copies of `closed` ones: git's patch ids agree, or one brings a file just as
- * a closed commit left it. A version that `origin` has counts for nothing. One round only: the other files of a
- * copy are not looked for elsewhere. Also returns those file ids, and how many closed commits have no patch id.
+ * a closed commit left it. A version that `origin` has counts for nothing. Nor does one that a held branch only
+ * took in from an open one, whose commits are `within`. One round only: the other files of a copy are not
+ * looked for elsewhere. Also returns those file ids, and how many closed commits have no patch id.
  */
-async function copiesOf(main, closed, open, origin) {
+async function copiesOf(main, closed, open, within, origin) {
   const parents = (c) => open.get(c)?.parents ?? closed.get(c), ids = await patchIds(main, [...closed.keys(), ...open.keys()])
-  // A merge has no patch of its own, nor has a commit that changes nothing. Any other without an id was not compared.
+  // A merge has no patch of its own, nor has a commit that changes nothing: `git stash -u` without a new file
+  // makes one with no parent. Any other without an id was not compared.
   const none = [...closed.keys(), ...open.keys()].filter((c) => !ids.has(c)), single = none.filter((c) => parents(c).length < 2)
-  const trees = (await git(main, ['cat-file', '--batch-check=%(objectname)'], { input: single.flatMap((c) => [`${c}^{tree}`, `${c}^^{tree}`]).join('\n') + '\n' })).split('\n')
-  if (single.some((c, i) => trees[2 * i] !== trees[2 * i + 1])) throw new Error('git patch-id left a commit out')
+  const trees = (await git(main, ['cat-file', '--batch-check=%(objectname)'], { input: single.flatMap((c) => [`${c}^{tree}`, parents(c).length ? `${c}^^{tree}` : EMPTY]).join('\n') + '\n' })).split('\n')
+  const lost = single.find((c, i) => trees[2 * i] !== trees[2 * i + 1])
+  if (lost) throw new Error(`git patch-id left ${open.has(lost) ? lost.slice(0, 9) : 'a closed commit'} out`)
   const patches = new Set([...closed.keys()].filter((c) => ids.has(c)).map((c) => ids.get(c)))
-  let files = await filesOf(main, closed.keys(), origin.map((t) => `^${t}`))
-  // The line above leaves out what origin's newest trees hold. All it ever held takes long, so only when something would match.
+  // Git lists all that a commit's folder holds. So the open commits are taken off only for those that took them
+  // in: off all, they would hide a closed file that one of them has a copy of.
+  const lines = new Map([...closed].map(([c, from]) => [c, { parents: from }])), not = (commits) => [...commits].map((c) => `^${c}`)
+  const took = new Set([...closed.keys()].filter((c) => within.size && [...unpushedFrom(c, lines)].some((k) => closed.get(k).some((p) => within.has(p)))))
+  let files = await filesOf(main, [...closed.keys()].filter((c) => !took.has(c)), not(origin))
+  if (took.size) for (const f of await filesOf(main, took, not([...origin, ...within]))) files.add(f)
+  // That leaves out what origin's newest trees hold. All it ever held takes long, so only when something would match.
   if (BACKUP || [...open.values()].some((c) => c.adds.some((a) => files.has(a.blob)))) {
     const there = origin.length ? await filesOf(main, origin, []) : new Set()
     files = new Set([...files].filter((f) => !there.has(f)))
@@ -485,31 +495,38 @@ async function survey(main, only, index, save, places) {
   // below, but git still knows where it stood.
   const real = (path) => (existsSync(path) ? realpathSync.native(path) : path), tips = [...heads.values(), ...loose, ...others.values()], shut = new Map(), never = new Set()
   const theirs = all.filter((w) => placeOf(real(w.path), places)), folders = gitFolders(main), stood = new Set(theirs.map((w) => heads.get(w.branch) ?? w.head).filter(Boolean))
-  for (const w of theirs) for (const c of (await git(main, [`--git-dir=${folders.get(w.path)}`, 'log', '-g', '--format=%H', 'HEAD'])).split('\n').filter(Boolean)) stood.add(c)
   const graph = new Map(), shutAll = () => {
     for (const tip of new Set([...tips, ...stood])) {
       const reached = unpushedFrom(tip, graph)
       if ([...reached].some((c) => never.has(c))) shut.set(tip, reached)
     }
-    return new Set([...shut.values()].flatMap((s) => [...s])).size
+    return new Set([...shut.values()].flatMap((s) => [...s]))
   }
-  if (stood.size) {
+  if (theirs.length) try {
+    for (const w of theirs) {
+      const own = `${folders.get(w.path)}`, reflog = join(own, 'logs', 'HEAD')
+      if (existsSync(reflog)) accessSync(reflog, constants.R_OK) // git takes one it cannot read for an empty one
+      for (const c of (await git(main, [`--git-dir=${own}`, 'log', '-g', '--format=%H', 'HEAD'])).split('\n').filter(Boolean)) stood.add(c)
+    }
     const lines = (await git(main, ['rev-list', '--parents', '--stdin'], { input: [...tips, ...stood, ...notThere].join('\n') + '\n' })).split('\n').filter(Boolean)
     for (const [hash, ...parents] of lines.map((l) => l.split(' '))) graph.set(hash, { parents })
     const made = [...others].filter(([ref, at]) => ref.startsWith('stash@') && stood.has(graph.get(at)?.parents[0])).map(([, at]) => at)
     for (const tip of [...stood, ...made]) for (const c of unpushedFrom(tip, graph)) never.add(c)
-  }
-  const keptHere = shutAll()
+  } catch { throw new Error('nothing was searched or sent, because the commits of a closed place could not be listed') } // git's own words may name it
+  const first = shutAll()
   // The tips by name, not --branches: a builder may commit between two of these commands.
   const log = (...how) => git(main, ['-c', 'core.quotePath=false', '-c', 'log.showRoot=true', 'log', ...how, '--stdin'], { input: [...tips.filter((t) => !shut.has(t)), ...notThere].join('\n') + '\n' })
   const commits = parseCommits(await log('--format=%x01%H %ct %P', '--raw', '-c', '--no-abbrev', '--no-renames'))
   // Then the copies among the others, by ids alone, before anything searches a file or reads a message.
+  // Compared with every commit the rule keeps here, also those on top of a closed one. A held branch may have
+  // taken in an open one, whose commits are its own and may go.
+  const kept = new Map([...first].filter((c) => !commits.has(c)).map((c) => [c, graph.get(c).parents]))
   let copied = { files: new Set(), copies: [], without: 0 }
-  if (never.size) try { copied = await copiesOf(main, new Map([...never].map((c) => [c, graph.get(c).parents])), commits, [...onOrigin]) } catch (e) {
+  if (kept.size) try { copied = await copiesOf(main, kept, commits, new Set([...first].filter((c) => commits.has(c))), [...onOrigin]) } catch (e) {
     throw new Error(`nothing was searched or sent, because copies of closed commits could not be looked for: ${e.message}`)
   }
   for (const c of copied.copies) never.add(c)
-  const withCopies = shutAll(), open = new Set(tips.filter((t) => !shut.has(t)).flatMap((t) => [...unpushedFrom(t, commits)]))
+  const second = shutAll(), open = new Set(tips.filter((t) => !shut.has(t)).flatMap((t) => [...unpushedFrom(t, commits)]))
   for (const c of commits.keys()) if (!open.has(c)) commits.delete(c)
   const stands = (w) => shut.has(heads.get(w.branch) ?? w.head) // an edited file there is a closed one with a change in it
   const closed = [join(real(main), '.runtime'), ...places, ...worktrees.filter((w) => stands(w) && !theirs.includes(w)).map((w) => real(w.path))]
@@ -602,9 +619,9 @@ async function survey(main, only, index, save, places) {
     })
   }
   // What the rule keeps on this disk only, each commit once: those of the listed places and of what stands on them.
-  const kept = rows.filter((r) => r.closed).flatMap((r) => Object.values(r.skipped?.places ?? {})), sum = (what) => kept.reduce((n, k) => n + k[what], 0)
+  const counted = rows.filter((r) => r.closed).flatMap((r) => Object.values(r.skipped?.places ?? {})), sum = (what) => counted.reduce((n, k) => n + k[what], 0)
   // `copies` are the commits that match a closed one, `withCopies` all that stay here because of them.
-  const byRule = { places: places.length, worktrees: theirs.length, commits: keptHere, files: sum('files'), bytes: sum('bytes'), copies: copied.copies.length, withCopies: withCopies - keptHere, without: copied.without }
+  const byRule = { places: places.length, worktrees: theirs.length, commits: kept.size, files: sum('files'), bytes: sum('bytes'), copies: copied.copies.length, withCopies: [...second].filter((c) => !open.has(c) && !kept.has(c)).length, without: copied.without }
   return { rows, byRule, problems, notWorktrees, unreadable, total: worktrees.length, read: read.size, origin, looked: reach, unseen, closed, closedFiles: copied.files, lasting: [...origin?.tips ?? []].filter(([r, tip]) => /^(main|release\/.+)$/.test(r) && onOrigin.has(tip)).map(([, tip]) => tip) }
 }
 
@@ -863,7 +880,8 @@ async function main() {
   if (unseen) console.log(`  not compared: ${unseen} branches deleted on origin whose last commit was never on this Mac. A part of one of them would not be noticed`)
   console.log(`  ${rows.filter((r) => r.bundledAt).length} have their commits saved on Nexus, ${rows.filter((r) => r.unpushed && !r.bundledAt && !r.bundleHeld).length} have not, ${rows.filter((r) => r.bundleHeld).length} must stay on this Mac`)
   byRule.fileCopies = sum((r) => r.skipped?.closedCopies ?? 0)
-  console.log(`  closed places: ${byRule.places}, with ${byRule.worktrees} worktrees, ${byRule.commits} commits${flag('--commits') ? '' : ` and ${byRule.files} files, ${Math.ceil(byRule.bytes / MB)} MB,`} that stay on this Mac only. Copies elsewhere: ${byRule.copies} commits, which keep ${byRule.withCopies} here, and ${byRule.fileCopies} uncommitted files`)
+  console.log(`  closed places: ${byRule.places}, with ${byRule.worktrees} worktrees, ${byRule.commits} commits${flag('--commits') ? '' : ` and ${byRule.files} files, ${Math.ceil(byRule.bytes / MB)} MB,`} that stay on this Mac only`)
+  console.log(`  copies elsewhere: ${byRule.copies} commits, which keep ${byRule.withCopies} here${flag('--commits') ? '' : `, and ${byRule.fileCopies} uncommitted files`}`)
   if (byRule.places) console.log(`    not recognised: a copy that was changed in every file it took, or of a file that was never committed there${byRule.without ? `. ${byRule.without} of these commits are merges or change nothing, so a copy of one shows by its files alone` : ''}. An uncommitted copy is found by a backup only`)
   if (rows.some((r) => r.ref)) console.log(`  ${rows.filter((r) => r.ref).length} of them are no branch: ${rows.filter((r) => r.ref).map((r) => r.ref).join(', ')}`)
   if (!flag('--commits')) {
