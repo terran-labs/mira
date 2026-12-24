@@ -12,7 +12,7 @@ import { SCATTER, type ScatterKind, type ScatterStamp } from '../world/terrain/s
 /** How thickly a scatter brush plants, 0..1 (each stamp's density). Same default on every channel. */
 export const scatterDensity = defineParam({ id: 'build.scatterDensity', label: 'Scatter brush density', group: 'World', scope: 'client', default: 0.6, min: 0.05, max: 1, step: 0.05 })
 
-export interface ScatterBrush { readonly scatter: ScatterKind; readonly name: string; readonly blurb: string; readonly icon: string }
+export interface ScatterBrush { readonly scatter: ScatterKind; readonly name: string; readonly blurb: string; readonly icon: string; /** Not a path brush (pathBrushes.ts). */ readonly path?: undefined }
 
 export const SCATTER_BRUSHES: readonly ScatterBrush[] = [
   { scatter: SCATTER.trees, name: 'Plant trees', blurb: 'Grow this world\'s own trees under the brush. They keep off roads, pads, bases and water.', icon: 'M12 2l-6 9h4l-5 7h6v4h2v-4h6l-5-7h4z' },

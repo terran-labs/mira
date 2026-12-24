@@ -38,11 +38,13 @@ import { params, worldNameSeed, worldSeed } from '../shared/params'
 import { buildModeEnabled } from '../shared/previewParams'
 import { BuildMode } from './build/BuildMode'
 import { landInPlay } from './build/landStore'
+import { pathsInPlay } from './build/pathStore'
 import { setSculptSource } from './world/terrain/sculpt'
 import { scatterKindsFor, setScatterKeepOutSource, setScatterSource } from './world/terrain/scatter'
 import { hasGroundFlora } from './world/terrain/flora'
 import { currentTerrainSettings } from './world/terrain/settings'
 import { keepOutFor, scatterInPlay } from './build/scatterStore'
+import { setPathsSource } from './world/terrain/playerPaths'
 import { worldArrivalCourt, worldSpaceBases } from '../shared/previewParams'
 import { shareLocation } from './ui/players/shareLocation'
 import { pwaInstall } from './ui/pwa/install'
@@ -337,6 +339,7 @@ async function main(): Promise<void> {
 
     // Ground the player shaped by hand in this world is part of its generation (#542).
     setSculptSource(() => landInPlay(`${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`, roomHumans()))
+    setPathsSource(() => pathsInPlay(`${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`, roomHumans()))
     setScatterSource(() => scatterInPlay(`${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`, roomHumans()))
     setScatterKeepOutSource(() => keepOutFor(`${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`))
     terrain = createTerrain(game, worldSeed.value)

@@ -81,6 +81,7 @@ import { alpineAscentActive, alpineAscentRoute, alpineLandscapeEnabled, alpineVa
 import { HeightSampler, sealSeam } from './sampler'
 import { currentSculpt, sculptKey } from './sculpt'
 import { currentKeepOut, currentScatter, keepOutKey, scatterKey } from './scatter'
+import { currentPaths, hasPaths, pathsKey, pathTuning } from './playerPaths'
 import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, alpineRevision, currentTerrainSettings, isLandlocked, terrainRoadStyle, worldSeaKind } from './settings'
 
 /** A landlocked world's sea, metres: under any ground or carve. */
@@ -715,7 +716,7 @@ export class ProceduralTerrain implements Terrain {
     try {
       longFrames.event('terrain.generate')
       const t = performance.now()
-      const data = generateTerrain(this.seed, currentTerrainSettings(), { sculpt: currentSculpt(), scatter: currentScatter(), scatterKeepOut: currentKeepOut() })
+      const data = generateTerrain(this.seed, currentTerrainSettings(), { sculpt: currentSculpt(), ...(hasPaths(currentPaths()) ? { paths: currentPaths(), pathTuning: pathTuning() } : {}), scatter: currentScatter(), scatterKeepOut: currentKeepOut() })
       configureWorldWater(data.size, this.seed)
       this.syncSurfBreaks(data)
       // The far row and column are the image of the first: make them identical so the
@@ -1087,8 +1088,11 @@ export class ProceduralTerrain implements Terrain {
     }
     return this.worker
   }
-  /** A world is its seed, its settings and any ground the player shaped by hand (sculpt.ts). */
-  private static key(seed: number, settings: TerrainSettings): string { return `${seed | 0}:${JSON.stringify(settings)}:${sculptKey(currentSculpt())}${scatterKey(currentScatter())}${keepOutKey(currentScatter(), currentKeepOut())}` }
+  /** A world is its seed, its settings, any ground the player shaped by hand (sculpt.ts), any roads and rivers they laid (playerPaths.ts) and any plants they painted (scatter.ts). */
+  private static key(seed: number, settings: TerrainSettings): string {
+    const paths = pathsKey(currentPaths())
+    return `${seed | 0}:${JSON.stringify(settings)}:${sculptKey(currentSculpt())}${paths ? `:${paths}` : ''}${scatterKey(currentScatter())}${keepOutKey(currentScatter(), currentKeepOut())}`
+  }
 
   /**
    * Start generating a world off the main thread before it is asked for: the shell calls this
@@ -1113,7 +1117,7 @@ export class ProceduralTerrain implements Terrain {
       const rtinLevels = rtinOn.value > 0.5 ? levelsDownTo(rtinFinest) : undefined
       // Any failure leaves the world to be generated on the main thread (rebuildSteps); a worker
       // that could not run or went silent is not used again.
-      const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels, currentSculpt(), currentScatter(), currentKeepOut()).then(result => {
+      const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels, currentSculpt(), currentPaths(), currentScatter(), currentKeepOut()).then(result => {
         this.preparing.delete(key)
         if ('data' in result) {
           // Two worlds at most: the one being entered and perhaps the room's own.

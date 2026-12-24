@@ -24,6 +24,7 @@
  */
 import { hasPonds, pondPass, sculptPass, type SculptStamp } from './sculpt'
 import { scatterPass, type KeepOut, type ScatterStamp } from './scatter'
+import { hasPaths, playerRiversPass, playerRoadsPass, type PathTuning, type PlayerPaths } from './playerPaths'
 import { createPfbmRow, createPperlinRow, fillPperlinRow, hash2, perlin, pfbm, pfbmAtX, phash2, pperlin, pperlinAtX, preparePfbmRow, preparePperlinRow, pridged, ridged, rng, smoothstep, subSeed, type PperlinRow } from './noise'
 import { type LavaFeatures, type Vent, summitLakeDepth, LAKE_DEPTH, lavaPass, ventsPass } from './lava'
 import { forestPass } from './forest'
@@ -387,6 +388,9 @@ export interface GenerateOptions {
   scatter?: readonly ScatterStamp[]
   /** Ground painted trees keep off that the terrain does not hold: the player's built pieces (scatter.ts). */
   scatterKeepOut?: readonly KeepOut[]
+  /** Roads and rivers the player laid (playerPaths.ts), with the tuning they are laid by. */
+  paths?: PlayerPaths
+  pathTuning?: PathTuning
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1592,8 +1596,26 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
       passes = [...passes.slice(0, pour), pondPass(options.sculpt), ...passes.slice(pour)]
     }
   }
+  if (hasPaths(options.paths) && !options.passes) {
+    const paths = options.paths
+    if (paths.r.length) {
+      // Straight after the world's own roads, so they are graded and painted with them and the
+      // water, bases and forest that follow keep clear of them; else after the first shaping.
+      const roads = passes.indexOf(roadsPass)
+      const at = roads >= 0 ? roads + 1 : 1
+      passes = [...passes.slice(0, at), playerRoadsPass(paths), ...passes.slice(at)]
+    }
+    if (paths.s.length) {
+      // Once the world's own rivers, lakes, cascades and the player's ponds exist (a river ends in
+      // them), and before anything is built or grown beside it.
+      const after = Math.max(...[lavaPass, inlandLakesPass, archipelagoCascadesPass].map(p => passes.indexOf(p)), ...passes.map((p, i) => p.name === 'ponds' ? i : -1))
+      const forest = passes.indexOf(forestPass)
+      const at = after >= 0 ? after + 1 : forest >= 0 ? forest : passes.length
+      passes = [...passes.slice(0, at), playerRiversPass(paths, options.pathTuning), ...passes.slice(at)]
+    }
+  }
   if (options.scatter?.length && !options.passes) {
-    // After the forest, once every generated plant stands; else last.
+    // Last: straight after the forest (every world ends with it), once every generated plant stands.
     const forest = passes.indexOf(forestPass)
     const at = forest >= 0 ? forest + 1 : passes.length
     passes = [...passes.slice(0, at), scatterPass(options.scatter, options.scatterKeepOut ?? []), ...passes.slice(at)]
