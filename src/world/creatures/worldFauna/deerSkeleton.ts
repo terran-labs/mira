@@ -16,11 +16,20 @@ export function deerSkeleton(root: THREE.Group, legs: readonly LegSpec[], height
   const upper = joint(middle, 'Upper neck', .126, .164)
   const head = joint(upper, 'Poll', .166, .126)
   const jaw = joint(head, 'Mandible', .03, -.05)
-  const lids = joint(head, 'Eyelids', .067, -.005)
   const gaze = joint(head, 'Gaze', .067, -.005)
+  // The four lids pivot on the two centres of the eyes. The globe itself
+  // follows the small upward roll of the lower lid without changing shape.
+  const lids = sides.map(s => {
+    const side = s < 0 ? 'Left' : 'Right'
+    const socket = joint(gaze, side + ' orbit', 0, 0, s*.098)
+    socket.rotation.y = s*.18
+    return {
+      upper: joint(socket, side + ' upper lid'),
+      lower: joint(socket, side + ' lower lid'),
+    }
+  })
   const ears = sides.map(s => joint(head, s < 0 ? 'Left ear' : 'Right ear', -.078, .05, s * .063))
   const tail = joint(pelvis, 'Tail', -.14, .08)
-  const tip = joint(tail, 'Tail tip', -.05, -.08)
   const limbs = legs.map(spec => {
     const name = (spec.hipZ < 0 ? 'Left ' : 'Right ') + (spec.fore ? 'fore ' : 'hind ')
     const blade = spec.fore ? joint(chest, name + 'blade', .04, .085, Math.sign(spec.hipZ) * .083) : undefined
@@ -38,17 +47,19 @@ export function deerSkeleton(root: THREE.Group, legs: readonly LegSpec[], height
     limb.cannon.attach(limb.foot)
     return limb
   })
-  return { trunk, pelvis, loin, chest, base, middle, upper, head, jaw, lids, gaze, ears, tail, tip, limbs }
+  return { trunk, pelvis, loin, chest, base, middle, upper, head, jaw, lids, gaze, ears, tail, limbs }
 }
+
+// Latitude of each open margin above or below the equator, in radians.
+export const lidArc = { top: Math.asin(.6), bottom: .84 }
 
 export type DeerSkeleton = ReturnType<typeof deerSkeleton>
 
 /** Use the room's time throughout, including follow-through. The same pose can be
  * sampled out of order by the shield fit, the laboratory and a late joiner. */
 export function deerMotion(root: THREE.Group, b: DeerSkeleton, lip: THREE.Vector3, land: Ground, kind: string, offset: number) {
-  const { pelvis, loin, chest, base, middle, upper, head, jaw, lids, gaze, ears, tail, tip, limbs } = b
+  const { pelvis, loin, chest, base, middle, upper, head, jaw, lids, gaze, ears, tail, limbs } = b
   const neck = new Chain([base, middle, upper], head, [1.64, .94, .85], [.69, .21, .10])
-  const flag = new Chain([tail, tip], new THREE.Group(), [.88, .67], [.61, .39])
   const standing = chest.position.clone()
   const give = { joint: chest, rest: standing.clone(), most: .115 }
   const where = new THREE.Vector3(), parent = new THREE.Quaternion(), wanted = new THREE.Quaternion()
@@ -120,11 +131,12 @@ export function deerMotion(root: THREE.Group, b: DeerSkeleton, lip: THREE.Vector
     jaw.rotation.set(.024 * bite * Math.cos(chew), .021 * bite * Math.sin(chew),
       -.022 * bite * (1 + Math.sin(chew)) + .024 * swallow)
     const blink = near ? smooth(Math.cos(1.21 * t + .34 * Math.sin(.62 * t)), .987, .9998) : 0
-    // Leave the globe whole. Unfold the lid from its upper edge, with the
-    // dark lower margin travelling over the eye to meet the lower rim.
-    const close = blink + (1 - blink) * .38 * rest
-    lids.scale.y = 1 + 3.6 * close
-    lids.position.y = -.005 - .036 * (lids.scale.y - 1)
+    const close = blink + (1 - blink) * .45 * rest
+    const arc = (lidArc.top + lidArc.bottom) * close
+    for (const [i,pair] of lids.entries()) {
+      pair.upper.rotation.x = sides[i] * .75 * arc
+      pair.lower.rotation.x = -sides[i] * .25 * arc
+    }
     gaze.rotation.set(0, .032 * lookAt(0,look.gaze?.eyes), near ? -.32 * angles.z : 0)
     for (const [i, ear] of ears.entries()) {
       const listen = Math.max(0, Math.sin(.86 * t + 2.9 * i + offset)) ** 8
@@ -134,11 +146,9 @@ export function deerMotion(root: THREE.Group, b: DeerSkeleton, lip: THREE.Vector
         near ? s * (.2 * alert - .42 * listen - (.21 * dip + .43 * listening) * i + .35 * play * (1 - i)) + .25 * lookAt(.25) : 0, 0)
       limitTurn(ear.quaternion, .82)
     }
-    flag.trail(t, .105, (time, out) => {
-      if (far) return
-      out.x = .37 * Math.max(0, Math.sin(1.56 * time + .41 * Math.sin(.59 * time))) ** 22
-        + .38 * play * Math.sin(time * 7) + .11 * sway
-      out.z = -.18 * pace - .24 * play
-    })
+    const lag = t - .055
+    tail.rotation.x = far ? 0 : .37 * Math.max(0, Math.sin(1.56 * lag + .41 * Math.sin(.59 * lag))) ** 22
+      + .38 * play * Math.sin(lag * 7) + .11 * sway
+    tail.rotation.z = far ? 0 : -.18 * pace - .24 * play
   }
 }

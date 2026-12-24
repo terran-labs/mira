@@ -3,8 +3,8 @@ import * as THREE from 'three/webgpu'
 import { placeOf } from '../chain'
 import type { LegSpec } from '../plan'
 import type { CreatureRig } from '../rig'
-import { deerMotion, deerSkeleton, type DeerSkeleton } from './deerSkeleton'
-import { fixed, growFrom, strand, type Hold } from './skin'
+import { deerMotion, deerSkeleton, lidArc, type DeerSkeleton } from './deerSkeleton'
+import { fixed, grip, growFrom, restOf, strand, type Hold } from './skin'
 import { color, mix, randomStream, Sculpt, sides, smooth, type Coat, type Ground, type Paint, type Socket } from './sculpt'
 
 const V = (x: number, y: number, z = 0) => new THREE.Vector3(x, y, z)
@@ -92,9 +92,80 @@ function deerLeg(ctx: Coat, body: Sculpt, socket: Socket, root: THREE.Group, spe
   hoof.finish(true)
 }
 
+// Weld only for smoothing. The leg needs its own coat coordinates, but
+// the two copies of a socket vertex must stay together when the limb bends.
+function roundSockets(surface: THREE.BufferGeometry, hold: Hold) {
+  const { position, normal, skinIndex, skinWeight } = surface.attributes
+  const triangles = surface.index!.array
+  const seam = new Map<number, number>()
+  const same = new Int32Array(position.count).fill(-1)
+  const amount = new Float32Array(position.count)
+  const joints: number[] = []
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i), y = position.getY(i), z = position.getZ(i)
+    const edge = Math.abs(x - (x > 0 ? .29 : -.315))
+    const blend = smooth(y,.505,.646)*(1-smooth(y,.772,.95))*(1-smooth(edge,.125,.25))
+    if (!blend) continue
+    const key = (Math.round(x*1e5)*1e5+Math.round(y*1e5))*1e5 + Math.round(z*1e5)
+    const joint = seam.get(key) ?? i
+    seam.set(key,joint)
+    same[i] = joint
+    amount[i] = blend
+    joints.push(i)
+  }
+
+  // A ring grafted to a curved belly has an inside edge far below its
+  // outside edge. Spread this change of direction across the neighbouring rings.
+  const sums = new Float32Array(4*position.count)
+  for (let pass = 0; pass < 3; pass++) {
+    sums.fill(0)
+    for (let k = 0; k < triangles.length; k++) {
+      const v = same[triangles[k]]
+      if (v < 0) continue
+      const j = k-k%3, a = triangles[j+(k+1)%3], b = triangles[j+(k+2)%3]
+      sums[4*v] += position.getX(a)+position.getX(b)
+      sums[4*v+1] += position.getY(a)+position.getY(b)
+      sums[4*v+2] += position.getZ(a)+position.getZ(b)
+      sums[4*v+3] += 2
+    }
+    for (const i of joints) {
+      const j = 4*same[i], count = sums[j+3]
+      if (!count) continue
+      for (let k = 0; k < 3; k++) {
+        const from = position.getComponent(i,k)
+        position.setComponent(i,k,from + .54*amount[i]*(sums[j+k]/count-from))
+      }
+    }
+  }
+  const p = V(0,0), slots: number[] = [], weights: number[] = []
+  const shares = new Map<THREE.Object3D,number>()
+  const saved = normal.array.slice()
+  surface.computeVertexNormals()
+  sums.fill(0)
+  for (const i of joints) {
+    const j = 4*same[i]
+    sums[j] += normal.getX(i)
+    sums[j+1] += normal.getY(i)
+    sums[j+2] += normal.getZ(i)
+  }
+  normal.array.set(saved)
+  for (const i of joints) {
+    p.fromArray(sums,4*same[i]).normalize()
+    normal.setXYZ(i,p.x,p.y,p.z)
+    shares.clear()
+    slots.length = weights.length = 0
+    hold.weigh(p.fromBufferAttribute(position,i),1,shares)
+    grip(shares,hold.bones,slots,weights)
+    for (let j = 0; j < 4; j++) {
+      skinIndex.setComponent(i,j,slots[j])
+      skinWeight.setComponent(i,j,weights[j])
+    }
+  }
+}
+
 // A few short guard hairs along the outline. Sample the finished skin by area
 // so extra rings in the cheek or a spotted coat don't multiply the hair count.
-function coatDetail(seed: number, fawn: boolean, mobile: boolean) {
+function coatDetail(seed: number, fawn: boolean, mobile: boolean, skin: Hold) {
   const random = randomStream(seed)
   const spots: THREE.Vector3[] = []
   if (fawn) {
@@ -108,6 +179,7 @@ function coatDetail(seed: number, fawn: boolean, mobile: boolean) {
     }
   }
   return (surface: THREE.BufferGeometry, level: number) => {
+    roundSockets(surface,skin)
     const attrs = surface.attributes as Record<string,THREE.BufferAttribute>
     const { position, normal, color, skinIndex } = attrs
     const tri = surface.index!.array
@@ -223,18 +295,20 @@ function coatDetail(seed: number, fawn: boolean, mobile: boolean) {
 }
 
 function hide(ctx: Coat, root: THREE.Group, b: DeerSkeleton, legs: readonly LegSpec[], coat: THREE.Color, bulk: number, kind: string) {
-  const { pelvis, loin, chest, base, middle, upper, head, tail, tip } = b
+  const { pelvis, chest, base, middle, upper, head, tail } = b
   const buck = kind === 'buck', fawn = kind === 'fawn'
   const forward = V(1,0)
   const back = strand(root, pelvis, [
-    { bone: loin, at: V(-.195,.86), way: forward, soft: .23 },
-    { bone: chest, at: V(.066,.88), way: forward, soft: .205 },
+    // The loin still steers the chest. Blending the barrel straight from
+    // pelvis to chest frees a skin slot for the paired eyelids.
+    { bone: chest, at: V(-.071,.88), way: forward, soft: .35 },
     { bone: base, at: V(.34,.964), way: V(.85,.72), soft: .244 },
     { bone: middle, at: V(.408,1.105), way: V(.71,.94), soft: .156 },
     { bone: upper, at: V(.501,1.21), way: V(.84,.66), soft: .17 },
     { bone: head, at: V(.595,1.30), way: V(1,.34), soft: .15 },
   ])
-  const body = new Sculpt(ctx, root, 'Mule deer', false, pelt(back,legs,b.limbs))
+  const skin = pelt(back,legs,b.limbs)
+  const body = new Sculpt(ctx, root, 'Mule deer', false, skin)
   const sockets = legs.map(({ fore, hipX, hipZ }) => {
     const s = Math.sign(hipZ)
     return { at: V(hipX + (fore ? -.052 : .064), .726, .137*s),
@@ -278,12 +352,11 @@ function hide(ctx: Coat, root: THREE.Group, b: DeerSkeleton, legs: readonly LegS
     const brow = mix(hide, ivory, .9*(1-smooth(eye,.57,1.69)))
     const face = mix(brow, dark, .91*(1-smooth(eye,.27,.62)))
     return mix(face,ash,.58*smooth(x,.785,.925))
-  }, { rings: 21, nearRings: 30, steps: 3, fixedUp: [0,1,0], sockets })
+  }, { rings: 21, nearRings: ctx.mobile ? 29 : 30, steps: 3, fixedUp: [0,1,0], sockets })
   legs.forEach((spec,i) => deerLeg(ctx, body, sockets[i], root, spec, b.limbs[i], coat))
-  body.finish(true,coatDetail(Math.floor(ctx.random()*0x7fffffff),fawn,ctx.mobile))
+  body.finish(true,coatDetail(Math.floor(ctx.random()*0x7fffffff),fawn,ctx.mobile,skin))
   const flag = new Sculpt(ctx, tail, 'Black-tipped flag', false, strand(root,pelvis,[
     { bone: tail, at: V(-.514,.939), way: V(-1,-.28), soft: .086 },
-    { bone: tip, at: V(-.56,.86), way: V(-.16,-1), soft: .061 },
   ]))
   flag.loft([[.027,-.007,0,.021],[-.026,-.019,0,.033],[-.05,-.077,0,.031],
     [-.053,-.134,0,.024],[-.047,-.18,0,.005]],
@@ -307,8 +380,53 @@ function forkedAntler(head: Sculpt, side: number, variation: number) {
   head.oval([-.063,.129,side*.078],[.031,.017,.028],0x795b3f,.13,7,true)
 }
 
+// A strip on the same sphere as the eye. Its far edge is buried in the
+// socket. Only the narrow leading margin is dark. Keep the open shell thin,
+// with the same fur shader and a colour sampled from the pale eye surround.
+function eyelid(ctx: Coat, root: THREE.Group, pivot: THREE.Group, s: number, upper: boolean, coat: THREE.Color) {
+  const columns = ctx.mobile ? 5 : 9
+  const angles = ctx.mobile ? [0,.065,.54,1.04,1.65] : [0,.045,.30,.61,.93,1.26,1.65]
+  const count = (columns+1)*angles.length
+  const position: number[] = [], normals: number[] = [], colours: number[] = [], uv: number[] = []
+  const triangles: number[] = [], weights = new Float32Array(4*count)
+  const margin = upper ? lidArc.top : lidArc.bottom, sign = upper ? 1 : -1
+  const shade = mix(coat,ivory,.57)
+  for (let j = 0; j < angles.length; j++) {
+    // Overlap the margins by less than a millimetre when closed so there
+    // is no line of polished cornea between the two runs of eyelashes.
+    const a = margin + angles[j] - .014
+    for (let i = 0; i <= columns; i++) {
+      const t = Math.PI * (i/columns - .5)
+      const x = Math.sin(t), r = Math.cos(t)
+      const y = sign*r*Math.sin(a), z = s*r*Math.cos(a)
+      const radius = upper ? .033 : .0325
+      position.push(.039*x,radius*y,radius*z)
+      normals.push(x,y,z)
+      colours.push(...(j ? shade : dark).toArray())
+      uv.push(x*.15,angles[j]*.1)
+      const k = j*(columns+1)+i
+      weights[4*k] = 1
+      if (i && j) {
+        const l = k-1, b = k-columns-1
+        if (sign === s) triangles.push(b-1,b,k,b-1,k,l)
+        else triangles.push(b-1,k,b,b-1,l,k)
+      }
+    }
+  }
+  const shell = new THREE.BufferGeometry()
+  shell.setAttribute('position',new THREE.Float32BufferAttribute(position,3))
+  shell.setAttribute('normal',new THREE.Float32BufferAttribute(normals,3))
+  shell.setAttribute('color',new THREE.Float32BufferAttribute(colours,3))
+  shell.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2))
+  shell.setAttribute('skinIndex',new THREE.Uint16BufferAttribute(new Uint16Array(4*count),4))
+  shell.setAttribute('skinWeight',new THREE.BufferAttribute(weights,4))
+  shell.setIndex(triangles)
+  const frame = restOf(pivot,root)
+  ctx.batch!.add(pivot,false,[shell,undefined,undefined],{root,frame,bones:[pivot],rests:[frame]})
+}
+
 function face(ctx: Coat, root: THREE.Group, b: DeerSkeleton, coat: THREE.Color, kind: string) {
-  const { head, ears, jaw, lids, gaze } = b
+  const { head, ears, jaw, lids } = b
   const fawn = kind === 'fawn'
   const snub = (rows: number[][]) => rows.map(([x,...rest]) => [muzzleX(x,fawn),...rest])
   const bone = fixed(root, head)
@@ -324,22 +442,19 @@ function face(ctx: Coat, root: THREE.Group, b: DeerSkeleton, coat: THREE.Color, 
   snout.loft(snub([[.221,-.097,0,.025,.044],[.246,-.092,0,.036,.057],
     [.269,-.098,0,.036,.056],[.282,-.104,0,.026,.047],[.287,-.111,0,.014,.034]]),
   (p,h) => mix(black,ash,.12*(1+h)), {rings: 10, steps: 1, fixedUp:[0,1,0]})
-  const eyes = new Sculpt(ctx, gaze, 'Cinnamon eyes', true, fixed(root,gaze))
-  const eyelids = new Sculpt(ctx, lids, 'Upper lids', false, fixed(root,lids))
   for (const [i,s] of sides.entries()) {
     if (rack) forkedAntler(rack,s,.955+.09*ctx.random())
     snout.tube(snub([[.241,-.097,s*.056,.002],[.255,-.084,s*.057,.008],
       [.273,-.085,s*.052,.007],[.282,-.098,s*.046,.002]]),black,5,1)
-    // The dark margin is painted onto the moving lid. Its top stays under the brow.
-    eyes.loft([[-.038,0,s*.102,.004,.005],[-.022,.002,s*.108,.023,.017],
-      [.002,.001,s*.107,.028,.02],[.023,-.002,s*.1,.022,.017],[.037,-.005,s*.09,.004,.005]],
-    p => mix(black,chocolate,.79*smooth(Math.abs(p.y),.007,.022)),{rings:10,steps:2})
-    // A small catchlight sits on the convex polished surface, inside the lid.
-    eyes.loft([[.002,.008,s*.125,.001],[.006,.008,s*.125,.0036],[.01,.008,s*.124,.001]],
-      0xfff4d9,{rings:5,steps:1,near:true})
-    eyelids.loft([[-.039,.024,s*.103,.005,.006],[-.021,.028,s*.12,.007,.012],
-      [.003,.029,s*.122,.007,.013],[.022,.026,s*.114,.008,.01],[.037,.02,s*.094,.006,.006]],
-    (p,h) => mix(dark,coat,smooth(h,-1,-.43)), {rings:6,steps:1,near:true,fixedUp:[0,1,0]})
+    const pair = lids[i]
+    const eyes = new Sculpt(ctx,pair.lower,'Cinnamon eye',true,fixed(root,pair.lower))
+    eyes.loft([[-.036,0,0,.002],[-.024,0,0,.021],[0,0,0,.029],[.024,0,0,.021],[.036,0,0,.002]],
+      p => mix(black,chocolate,.78*smooth(Math.abs(p.y),.006,.021)),{rings:10,steps:2})
+    eyes.loft([[.001,.008,s*.027,.001],[.005,.008,s*.027,.0034],[.009,.008,s*.026,.001]],
+      0xfff4d9,{rings:5,steps:1,near:'only'})
+    eyes.finish()
+    eyelid(ctx,root,pair.upper,s,true,coat)
+    eyelid(ctx,root,pair.lower,s,false,coat)
     const pivot = ears[i]
     const ear = new Sculpt(ctx,pivot,'Listening ear',false,strand(root, head, [
       { bone: pivot, at: V(.588,1.417,s*.091), way: V(-.36,.66,s), soft: .11 },
@@ -358,8 +473,6 @@ function face(ctx: Coat, root: THREE.Group, b: DeerSkeleton, coat: THREE.Color, 
   rack?.finish()
   snout.finish()
   lower.finish()
-  eyes.finish()
-  eyelids.finish()
   return V(muzzleX(.28,fawn),-.13)
 }
 
