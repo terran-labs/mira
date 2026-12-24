@@ -59,11 +59,15 @@ function kindOf(c: CavernPlacement): string {
 /** A triangle soup in world metres with a coarse plan grid over it, for sight lines. */
 class Soup {
   readonly tris: number[] = []
+  /** Which mesh each triangle came from, for the report. */
+  readonly tags: string[] = []
+  tag = 'terrain'
   private bins = new Map<number, number[]>()
   private static readonly BIN = 2
   add(ax: number, ay: number, az: number, bx: number, by: number, bz: number, cx: number, cy: number, cz: number): void {
     const t = this.tris.length / 9
     this.tris.push(ax, ay, az, bx, by, bz, cx, cy, cz)
+    this.tags.push(this.tag)
     const B = Soup.BIN
     const i0 = Math.floor(Math.min(ax, bx, cx) / B), i1 = Math.floor(Math.max(ax, bx, cx) / B)
     const j0 = Math.floor(Math.min(az, bz, cz) / B), j1 = Math.floor(Math.max(az, bz, cz) / B)
@@ -74,7 +78,8 @@ class Soup {
       list.push(t)
     }
   }
-  addMesh(positions: ArrayLike<number>, indices: ArrayLike<number>, ox: number, oz: number): void {
+  addMesh(tag: string, positions: ArrayLike<number>, indices: ArrayLike<number>, ox: number, oz: number): void {
+    this.tag = tag
     for (let k = 0; k < indices.length; k += 3) {
       const a = indices[k] * 3, b = indices[k + 1] * 3, c = indices[k + 2] * 3
       this.add(positions[a] + ox, positions[a + 1], positions[a + 2] + oz, positions[b] + ox, positions[b + 1], positions[b + 2] + oz,
@@ -82,12 +87,13 @@ class Soup {
     }
   }
   /**
-   * The first surface a line from (ox, oy, oz) along the unit direction meets within `far` metres:
-   * its distance and whether its front is toward the line's start. Null when it meets nothing.
+   * The first surface a line from (ox, oy, oz) along the unit direction meets between `near` and `far`
+   * metres: its distance, whether its front is toward the line's start, and the mesh it belongs to.
+   * Null when it meets nothing.
    */
-  cast(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, far: number): { t: number; front: boolean } | null {
+  cast(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, far: number, near = 1e-4): { t: number; front: boolean; tag: string } | null {
     const B = Soup.BIN
-    let bestT = Infinity, bestFront = false
+    let bestT = Infinity, bestFront = false, bestTri = -1
     const seen = new Set<number>()
     // Walk the plan bins the line passes over, in steps no longer than a bin.
     const planLen = Math.hypot(dx, dz) * far
@@ -121,14 +127,15 @@ class Soup {
           const bv = (dx * qx + dy * qy + dz * qz) * inv
           if (bv < -1e-7 || bu + bv > 1 + 1e-7) continue
           const dist = (e2x * qx + e2y * qy + e2z * qz) * inv
-          if (dist <= 1e-4 || dist > far || dist >= bestT) continue
+          if (dist <= near || dist > far || dist >= bestT) continue
           bestT = dist
+          bestTri = t
           // Front faces are wound counter-clockwise seen from the air: det > 0 means the line meets the front.
           bestFront = det > 0
         }
       }
     }
-    return bestT < Infinity ? { t: bestT, front: bestFront } : null
+    return bestT < Infinity ? { t: bestT, front: bestFront, tag: this.tags[bestTri] } : null
   }
 }
 
@@ -147,7 +154,14 @@ function mouthsOf(c: CavernPlacement): Mouth[] {
   return out
 }
 
-interface Fault { kind: 'see-through' | 'no-ground'; x: number; y: number; z: number }
+interface Fault { kind: 'see-through' | 'no-ground'; x: number; y: number; z: number; what?: string }
+
+/**
+ * Two skins lying on each other (a floor over the bed it was cut into) show the lower one's back for
+ * a few centimetres before the upper one's front. The eye never sees that: only a back with nothing
+ * drawn this close behind it is a way through.
+ */
+const LAP = 0.75
 
 /** Everything drawn round one cave: the terrain's cells that no cave draws itself, and the cave's own meshes. */
 function soupFor(data: TerrainData, c: CavernPlacement, volume: CavernVolume, holes: Uint8Array | null, collider: boolean): Soup {
@@ -176,12 +190,12 @@ function soupFor(data: TerrainData, c: CavernPlacement, volume: CavernVolume, ho
     // Physics: the ground's own triangles for a real opening (collider.ts uses the skin as built), and the cave's list.
     if (c.realHole) {
       const skin = realHoleSkinFor(data, c)
-      if (skin) soup.addMesh(skin.positions, skin.indices, 0, 0)
+      if (skin) soup.addMesh('ring', skin.positions, skin.indices, 0, 0)
     }
-    soup.addMesh(volume.collider.vertices, volume.collider.indices, c.centreX, c.centreZ)
+    soup.addMesh('cave collider', volume.collider.vertices, volume.collider.indices, c.centreX, c.centreZ)
   } else {
-    soup.addMesh(volume.ground.positions, volume.ground.indices, c.centreX, c.centreZ)
-    soup.addMesh(volume.rock.positions, volume.rock.indices, c.centreX, c.centreZ)
+    soup.addMesh('cave ground', volume.ground.positions, volume.ground.indices, c.centreX, c.centreZ)
+    soup.addMesh('cave rock', volume.rock.positions, volume.rock.indices, c.centreX, c.centreZ)
   }
   return soup
 }
@@ -213,12 +227,17 @@ function walkMouth(data: TerrainData, soup: Soup, m: Mouth): Fault[] {
         const ux = dx / len, uy = dy / len, uz = dz / len
         const hit = soup.cast(ex, ey, ez, ux, uy, uz, 300)
         if (hit) {
-          if (!hit.front) faults.push({ kind: 'see-through', x: ex + ux * hit.t, y: ey + uy * hit.t, z: ez + uz * hit.t })
+          if (!hit.front) {
+            const behind = soup.cast(ex, ey, ez, ux, uy, uz, hit.t + LAP, hit.t + 1e-3)
+            if (!behind || !behind.front) {
+              faults.push({ kind: 'see-through', x: ex + ux * hit.t, y: ey + uy * hit.t, z: ez + uz * hit.t, what: `back of ${hit.tag}` })
+            }
+          }
           continue
         }
         // Nothing met: fair only if the line ends in the open (out of a through tunnel's far mouth).
         const fx = ex + ux * 300, fy = ey + uy * 300, fz = ez + uz * 300
-        if (fy < terrainSurfaceAt(data, fx, fz) - 0.5) faults.push({ kind: 'see-through', x, y: ty, z })
+        if (fy < terrainSurfaceAt(data, fx, fz) - 0.5) faults.push({ kind: 'see-through', x, y: ty, z, what: 'nothing met' })
       }
     }
   }
@@ -286,7 +305,13 @@ describe('a hole in the ground at a cave mouth (#817)', () => {
                 lines.push(`${planet} ${seed} ${kind} mouth (${m.x.toFixed(1)}, ${m.floor.toFixed(1)}, ${m.z.toFixed(1)}) ${voxel} m ${collider ? 'collider' : 'drawn'}: `
                   + `${faults.filter(q => q.kind === 'see-through').length} see-through, ${faults.filter(q => q.kind === 'no-ground').length} no-ground; `
                   + `first ${f.kind} at (${f.x.toFixed(2)}, ${f.y.toFixed(2)}, ${f.z.toFixed(2)})`)
-                if (REPORT) for (const q of faults.slice(0, 40)) lines.push(`    ${q.kind} (${q.x.toFixed(2)}, ${q.y.toFixed(2)}, ${q.z.toFixed(2)})`)
+                if (REPORT) {
+                  const by = new Map<string, number>()
+                  for (const q of faults) by.set(q.what ?? q.kind, (by.get(q.what ?? q.kind) ?? 0) + 1)
+                  lines.push(`    ${[...by].map(([k, v]) => `${k}: ${v}`).join(', ')}`)
+                  for (const q of faults.filter(q => q.kind === 'no-ground').slice(0, 8)) lines.push(`    no-ground (${q.x.toFixed(2)}, ${q.y.toFixed(2)}, ${q.z.toFixed(2)})`)
+                  for (const q of faults.filter(q => q.kind === 'see-through').slice(0, 6)) lines.push(`    ${q.what} (${q.x.toFixed(2)}, ${q.y.toFixed(2)}, ${q.z.toFixed(2)})`)
+                }
               }
             }
           }
@@ -306,12 +331,19 @@ describe('a hole in the ground at a cave mouth (#817)', () => {
                 ? openEdges(volume.collider.vertices, volume.collider.indices, c.centreX, c.centreZ, 1e-4)
                 : openEdges(volume.rock.positions, volume.rock.indices, 0, 0, 0)
               let unmatched = 0
-              for (const k of groundOpen.keys()) if (!caveOpen.has(k)) unmatched++
-              for (const k of caveOpen.keys()) if (!groundOpen.has(k)) unmatched++
+              const onlyGround: string[] = [], onlyCave: string[] = []
+              for (const k of groundOpen.keys()) if (!caveOpen.has(k)) { unmatched++; onlyGround.push(k) }
+              for (const k of caveOpen.keys()) if (!groundOpen.has(k)) { unmatched++; onlyCave.push(k) }
               if (unmatched) {
                 seamFaults += unmatched
                 lines.push(`${planet} ${seed} ${kind} at (${c.centreX.toFixed(0)}, ${c.centreZ.toFixed(0)}) ${voxel} m ${collider ? 'collider' : 'drawn'}: `
                   + `${unmatched} seam edges not shared (ground open ${groundOpen.size}, cave open ${caveOpen.size})`)
+                if (REPORT) {
+                  // Drawn edges are in the cave's frame: add its centre to read them in the world.
+                  lines.push(`    centre (${c.centreX}, ${c.centreZ}); ground only ${onlyGround.length}, cave only ${onlyCave.length}`)
+                  for (const k of onlyGround.slice(0, 8)) lines.push(`    ground only ${k}`)
+                  for (const k of onlyCave.slice(0, 12)) lines.push(`    cave only ${k}`)
+                }
               }
             }
           }
