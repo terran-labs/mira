@@ -663,7 +663,7 @@ export class Shell implements System {
     this.element.querySelector('.galaxy-ui')!.append(totals)
     this.lobbyTotals = mountLobbyTotals(totals)
     this.abort.signal.addEventListener('abort', () => this.lobbyTotals.dispose(), { once: true })
-    this.game.input.onHorn = () => this.audio.horn()
+    this.game.input.onHorn = down => { if (down) this.audio.hornDown(); else this.audio.hornUp() }
     this.toastStack = new ToastStack(this.element.querySelector<HTMLElement>('.shell-toast')!, text => { shellMsgEl.textContent = text })
     // The world's composition, named once as its music comes in (#848). Keyed, so a change of world replaces it.
     this.audio.onNowPlaying = title => this.toast(`Now playing: ${title}`, { key: 'music', durationMs: 5000 })
@@ -1372,7 +1372,7 @@ export class Shell implements System {
     document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement !== canvas) this.game.input.mouseFire = false }, { signal })
     for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) canvas.addEventListener(name, () => { this.game.input.mouseFire = false }, { signal })
     window.addEventListener('blur', () => { this.game.input.mouseFire = false }, { signal })
-    // On touch, a tap on your own vehicle sounds its horn (#847).
+    // On touch, a finger on your own vehicle sounds its horn for as long as it stays (#847, #1039).
     mountHornTap(canvas, {
       active: () => this.playing && !this.userPaused && !this.game.input.suspended && !this.game.input.typing,
       camera: () => this.game.camera,
@@ -1383,7 +1383,7 @@ export class Shell implements System {
         target.position = v.object.position; target.radius = v.hullPlanRadius()
         return target
       },
-      horn: () => this.game.input.requestHorn(),
+      horn: down => { if (down) this.game.input.pressHorn('touch'); else this.game.input.releaseHorn('touch') },
     }, signal, new Vector3())
   }
   private updateRoomLabels(): void {
