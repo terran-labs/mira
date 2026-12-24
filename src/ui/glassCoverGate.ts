@@ -4,16 +4,16 @@
  *
  * Only a change the player made may. The Auto governor writes post settings too (it fades post
  * effects, then lowers post.taauScale a step at a time), and on a Pixel 11 Pro at Cinematic one
- * such step raised the cover over a moving vehicle for about 20 s (24 December 2026). A governor
- * step never covers the game: if the graph it lands on has no glass prepared, the post chain
+ * such step raised the cover over a moving vehicle for about 20 s (24 December 2026, #929). No
+ * governor step, down or up, covers the game: if the graph it lands on has no glass prepared, the post chain
  * draws it without the glass shader and the interface keeps its CSS glass.
  *
  * A preset writes several parameters in one turn, so changes are gathered and judged once in a
  * microtask, before the next draw.
  */
 export interface GlassCoverGate {
-  /** A post.* parameter changed. `byGovernorInPlay` is QualityController.governorStepInPlay at that moment. */
-  postChanged(byGovernorInPlay: boolean): void
+  /** A post.* parameter changed. `byGovernor` is QualityController.governorWriting at that moment. */
+  postChanged(byGovernor: boolean): void
 }
 
 export function createGlassCoverGate(host: {
@@ -26,8 +26,8 @@ export function createGlassCoverGate(host: {
 }, defer: (run: () => void) => void = queueMicrotask): GlassCoverGate {
   let queued = false, playerChanged = false
   return {
-    postChanged(byGovernorInPlay) {
-      if (!byGovernorInPlay) playerChanged = true
+    postChanged(byGovernor) {
+      if (!byGovernor) playerChanged = true
       if (queued) return
       queued = true
       defer(() => {

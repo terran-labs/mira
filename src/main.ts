@@ -261,7 +261,7 @@ async function main(): Promise<void> {
   })
   const materialChanged = params.onChange((id) => {
     if (id.startsWith('post.') && post && glass && shell.playing && driveGlassActive()) {
-      glassCover.postChanged(game.quality?.governorStepInPlay === true)
+      glassCover.postChanged(game.quality?.governorWriting === true)
       return
     }
     if (id !== glassStyle.def.id && id !== 'gfx.quality') return

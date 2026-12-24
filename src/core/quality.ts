@@ -1740,7 +1740,7 @@ export class QualityController implements QualitySource {
       return
     }
     const change = this.governor.noteThermalHeadroom(headroom)
-    if (change) { this.lastReason = change.reason; this.apply('governor') }
+    if (change) { this.lastReason = change.reason; this.governorApply() }
   }
   governor: QualityGovernor
   private readonly history = new PerformanceHistory()
@@ -1750,7 +1750,7 @@ export class QualityController implements QualitySource {
   private displayFrame: number | null = null
   private environment: (() => PerformanceEnvironment) | null = null
   private readonly onGameMode = () => {
-    if (this.governor.setGameMode(androidGameMode())) this.apply('governor')
+    if (this.governor.setGameMode(androidGameMode())) this.governorApply()
   }
   private readonly onVisibility = () => {
     if (!document.hidden) this.onGameMode()
@@ -1851,7 +1851,7 @@ export class QualityController implements QualitySource {
       step: (level: QualityLevel) => {
         while (level !== this.governor.level) {
           this.lastReason = this.governor.replayLevelBoundary(level > this.governor.level).reason
-          this.apply('governor', false)
+          this.governorApply(false)
         }
       },
       restore: () => {
@@ -2037,7 +2037,7 @@ export class QualityController implements QualitySource {
     }
   }
   /** A covered moment outside the lobby and menus, such as a respawn: a pending level climb may build its shaders now. */
-  noteCovered() { const change = this.governor.applyPendingClimb(); if (change) { this.lastReason = change.reason; this.apply('governor', true) } }
+  noteCovered() { const change = this.governor.applyPendingClimb(); if (change) { this.lastReason = change.reason; this.governorApply(true) } }
   /**
    * Set by Game, which takes a covered climb itself as a job in slices (Game.takeCoveredClimb):
    * frame() then leaves a pending climb pending instead of applying it on one covered frame.
@@ -2047,7 +2047,7 @@ export class QualityController implements QualitySource {
   /** Take the pending climb now, as frame() takes it at a covered moment. */
   takePendingClimb(): GovernorChange | null {
     const change = this.governor.applyPendingClimb()
-    if (change) { this.lastReason = change.reason; this.apply('governor', true) }
+    if (change) { this.lastReason = change.reason; this.governorApply(true) }
     return change
   }
   /**
@@ -2059,7 +2059,7 @@ export class QualityController implements QualitySource {
     if (counted) this.governor.noteAbandon(to)
     const change = this.governor.reset(level, 'climb-abandoned')
     this.lastReason = change.reason
-    this.apply('governor', true)
+    this.governorApply(true)
   }
   private hasManualPostEffects(): boolean {
     for (const id of MANUAL_POST_IDS) {
@@ -2198,7 +2198,7 @@ export class QualityController implements QualitySource {
     this.unsubscribeThermal = onThermal(status => {
       if (this.disposed || !thermalGuard.value) return
       const change = this.governor.noteThermal(status)
-      if (change) { this.lastReason = change.reason; this.apply('governor') }
+      if (change) { this.lastReason = change.reason; this.governorApply() }
     })
     if (hasThermalHeadroom()) {
       this.pollThermalHeadroom()
@@ -2226,7 +2226,7 @@ export class QualityController implements QualitySource {
     const change = this.governor.prepareEntryThermal(status)
     if (!change) return false
     this.lastReason = change.reason
-    this.apply('governor')
+    this.governorApply()
     return true
   }
   /**
@@ -2317,20 +2317,27 @@ export class QualityController implements QualitySource {
   private apply(by: 'player' | 'governor' | 'start' = 'governor', covered = by !== 'governor') {
     const start = longFrames.start()
     longFrames.event('Quality apply: ' + by)
-    const inPlay = by === 'governor' && !covered
-    if (inPlay) this.governorSteps++
-    try { this.applySettings(by, covered) } finally {
-      if (inPlay) this.governorSteps--
-      longFrames.end('Quality apply', start)
-    }
+    try { this.applySettings(by, covered) } finally { longFrames.end('Quality apply', start) }
   }
-  private governorSteps = 0
+  private governorWrites = 0
   /**
-   * True while the Auto governor is writing a step's settings in play, with nothing covering the
-   * game. A listener that sees a parameter change now must not raise a cover for it: the player
-   * did not ask for this change (the glass cover over a taauScale step, 24 December 2026).
+   * Every write the governor makes on its own account goes through here: a step down or up, a
+   * thermal or game-mode step, a climb taken at a covered moment, an abandoned climb, and the
+   * level values of a module that loaded late. Changes the player asked for (a level, Auto, a
+   * resolution, a frame cap, clearing overrides) call apply() directly and are not marked.
    */
-  get governorStepInPlay(): boolean { return this.governorSteps > 0 }
+  private byGovernor<T>(run: () => T): T {
+    this.governorWrites++
+    try { return run() } finally { this.governorWrites-- }
+  }
+  private governorApply(covered = false): void { this.byGovernor(() => this.apply('governor', covered)) }
+  /**
+   * True while the governor is writing settings the player did not ask for. Parameter listeners
+   * run inside the write (params.set calls them synchronously), so one that reads this at the
+   * change knows whose it is. Such a change must never raise a cover over the game (the glass
+   * cover over a taauScale step, #929).
+   */
+  get governorWriting(): boolean { return this.governorWrites > 0 }
 
   private warmedVehicleShading = new Set<number>()
   /** Record a vehicle shading tier compiled behind cover so uncovered Auto drops may safely use it (#408). */
@@ -2477,14 +2484,14 @@ export class QualityController implements QualitySource {
       for (const store of [this.store, this.session]) { storageWrite(store, LEVEL_KEY, null); storageWrite(store, MANUAL_KEY, null) }
     }
     // Parameters of modules that loaded after the last level change get their level value now.
-    if (this.appliedIds.size < PRESET_IDS.length && this.writePreset()) this.publishQuality()
+    if (this.appliedIds.size < PRESET_IDS.length && this.byGovernor(() => this.writePreset())) this.publishQuality()
     // ?freeze=1 (core/flashSwitches.ts): no governor step at all, and the render scale stays put.
     if (!this.loading && !flashSwitches.freeze) {
       const moved = this.governor.setDevicePixelRatio(window.devicePixelRatio || 1) ?? this.governor.setViewport(window.innerWidth, window.innerHeight)
       let change = this.governor.sample(metrics.frameMs, judge && !hidden, metrics.physicsMs) ?? moved
       const covered = !change && !judge
       if (covered && !this.holdPendingClimb) change = this.governor.applyPendingClimb()
-      if (change) { this.lastReason = change.reason; this.apply('governor', covered) }
+      if (change) { this.lastReason = change.reason; this.governorApply(covered) }
     }
     const g=this.governor
     const eligible=!wasLoading&&!this.loading&&judge&&!hidden
@@ -2495,7 +2502,7 @@ export class QualityController implements QualitySource {
     const sampled = this.history.sample(metrics,eligible,sq,this.readBots)
     if (sampled && !this.loading && !flashSwitches.freeze && thermalGuard.value && this.history.latestThermalHeadroom !== null) {
       const thChange = this.governor.noteThermalHeadroom(this.history.latestThermalHeadroom)
-      if (thChange) { this.lastReason = thChange.reason; this.apply('governor') }
+      if (thChange) { this.lastReason = thChange.reason; this.governorApply() }
     }
     if(sampled||counted||botChanges!==this.botChangesSeen)this.publishPerformance()
     this.botChangesSeen=botChanges
