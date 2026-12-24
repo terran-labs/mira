@@ -83,6 +83,7 @@ const BRUSHES: readonly Brush[] = [
   { kind: SCULPT.carve, name: 'Carve valleys', blurb: 'Dig the ground away. Below sea level the water comes in.', icon: 'M2 6h4l4 10 3-5 3 5 2-10h4M2 20h20' },
   { kind: SCULPT.level, name: 'Level ground', blurb: 'Flatten to the height where the stroke began. Good under a base.', icon: 'M3 14h18M3 14l3-5M21 14l-3-5M6 9h12M7 18h10' },
   { kind: SCULPT.smooth, name: 'Smooth', blurb: 'Soften sharp edges and steps.', icon: 'M2 16c4 0 4-7 8-7s4 7 8 7 4-3 4-3' },
+  { kind: SCULPT.pond, name: 'Pour a pond', blurb: 'Fill the hollow under the brush. The surface finds its own level and never climbs a bank.', icon: 'M12 3c3 4 5 6.5 5 9a5 5 0 0 1-10 0c0-2.5 2-5 5-9zM3 20c2 0 2-1.5 4.5-1.5S10 20 12 20s2-1.5 4.5-1.5S19 20 21 20' },
 ]
 const LAND = 'Land'
 type DockGroup = PieceGroup | typeof LAND
@@ -652,8 +653,10 @@ export class BuildMode {
     stroke.x = hit.x
     stroke.z = hit.z
     const t = this.brush.kind
-    const a = t === SCULPT.level ? stroke.level : t === SCULPT.smooth ? 0.8 : this.brushStrength
+    const a = t === SCULPT.level ? stroke.level : t === SCULPT.smooth ? 0.8 : t === SCULPT.pond ? 0 : this.brushStrength
     this.setLand([...this.land, { t, x: hit.x, z: hit.z, r: this.brushRadius, a }])
+    // A pond is poured once per press, not smeared along a drag.
+    if (t === SCULPT.pond) this.stroke = null
     this.renderState()
   }
 
@@ -920,6 +923,7 @@ export class BuildMode {
       action = 'Shape'
       can = !!hit && this.land.length < MAX_STAMPS
       text = this.land.length >= MAX_STAMPS ? 'This world has all the shaping it can hold. Undo or clear some.'
+        : this.brush.kind === SCULPT.pond ? `${touch ? 'Tap a hollow, then press Shape.' : 'Click a hollow.'} Carve one first on high ground. Ponds keep clear of roads.`
         : touch ? 'Tap the ground, then press Shape.' : 'Click or drag on the ground. The wheel changes the brush width.'
     } else if (this.tool === 'erase') {
       action = 'Remove'

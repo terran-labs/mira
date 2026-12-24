@@ -1138,7 +1138,8 @@ async function main(): Promise<void> {
     look: () => terrain.baseLook?.() ?? 0,
     worldKey: () => `${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`,
     playing: () => buildModeEnabled.value && shell.playing && !shell.transitioning && !game.input.suspended,
-    touch: () => shell.touch.available,
+    // A touch-first device keeps its sticks and taps to place. A laptop with a touchscreen builds with the mouse.
+    touch: () => matchMedia('(pointer: coarse)').matches,
     setPlayerBases: placements => terrain.setPlayerBases?.(placements),
     setPreview: placement => terrain.setBasePreview?.(placement),
     movePreview: (x, y, z, yaw) => terrain.moveBasePreview?.(x, y, z, yaw),

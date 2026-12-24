@@ -22,7 +22,7 @@
  * Rapier or the DOM, so it runs in tests, a worker or a server unchanged. See noise.ts for
  * the determinism rules this file must follow.
  */
-import { sculptPass, type SculptStamp } from './sculpt'
+import { hasPonds, pondPass, sculptPass, type SculptStamp } from './sculpt'
 import { createPfbmRow, createPperlinRow, fillPperlinRow, hash2, perlin, pfbm, pfbmAtX, phash2, pperlin, pperlinAtX, preparePfbmRow, preparePperlinRow, pridged, ridged, rng, smoothstep, subSeed, type PperlinRow } from './noise'
 import { type LavaFeatures, type Vent, summitLakeDepth, LAKE_DEPTH, lavaPass, ventsPass } from './lava'
 import { forestPass } from './forest'
@@ -1577,6 +1577,13 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
     const roads = passes.indexOf(roadsPass)
     const at = roads > 0 ? roads : 1
     passes = [...passes.slice(0, at), sculptPass(options.sculpt), ...passes.slice(at)]
+    if (hasPonds(options.sculpt)) {
+      // After the world's own lakes and pools, which reset and fill the list a pond joins.
+      const after = Math.max(passes.indexOf(lavaPass), passes.indexOf(inlandLakesPass))
+      const forest = passes.indexOf(forestPass)
+      const pour = after >= 0 ? after + 1 : forest >= 0 ? forest : passes.length
+      passes = [...passes.slice(0, pour), pondPass(options.sculpt), ...passes.slice(pour)]
+    }
   }
   for (const pass of passes) {
     t = now()

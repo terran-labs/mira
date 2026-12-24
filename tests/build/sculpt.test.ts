@@ -3,13 +3,14 @@
  *  - a world with no stamps is exactly the world the seed makes;
  *  - a shaped world is still finite and still wraps: its last row and column equal its first;
  *  - raise lifts, carve digs and level reaches the height asked for at the brush centre;
- *  - junk in storage never reaches the ground.
+ *  - junk in storage never reaches the ground;
+ *  - a pond stands in its hollow below the lowest point of its rim, never on a road or a dry planet.
  */
 import { describe, expect, it } from 'vitest'
 import { generateTerrain, terrainChecksum, type TerrainData } from '../../src/world/terrain/generate'
 import { sealSeam } from '../../src/world/terrain/sampler'
 import { defaultTerrainSettings } from '../../src/world/terrain/settings'
-import { SCULPT, applySculpt, parseSculpt, sculptKey, type SculptStamp } from '../../src/world/terrain/sculpt'
+import { SCULPT, applyPonds, applySculpt, parseSculpt, sculptKey, type SculptStamp } from '../../src/world/terrain/sculpt'
 
 function flat(n = 65, cell = 4): TerrainData {
   return { resolution: n, cell, size: (n - 1) * cell, heights: new Float32Array(n * n).fill(10) } as unknown as TerrainData
@@ -60,5 +61,57 @@ describe('hand-shaped ground', () => {
     const kept = parseSculpt([{ t: 0, x: 1, z: 2, r: 9999, a: 3 }, { t: 9, x: 0, z: 0, r: 5, a: 1 }, { t: 1, x: Number.NaN, z: 0, r: 5, a: 1 }, null])
     expect(kept.length).toBe(1)
     expect(kept[0].r).toBeLessThanOrEqual(160)
+  })
+})
+
+describe('a poured pond', () => {
+  const world = (dry = 0): TerrainData => {
+    const d = flat(129)
+    return Object.assign(d, {
+      seed: 5, settings: { dry }, roadDist: new Float32Array(d.heights.length).fill(999),
+      lava: { lake: null, rivers: [], pools: [] },
+    }) as TerrainData
+  }
+  const rimMin = (d: TerrainData, x: number, z: number, r: number) => {
+    let low = Infinity
+    for (let k = 0; k < 64; k++) low = Math.min(low, at(d, x + Math.cos(k / 64 * Math.PI * 2) * r, z + Math.sin(k / 64 * Math.PI * 2) * r))
+    return low
+  }
+
+  it('stands in its hollow, below the lowest point of its rim, even on a slope', () => {
+    const d = world()
+    // A slope falling to the east, with a hollow carved into it.
+    const n = d.resolution
+    for (let i = 0; i < n - 1; i++) for (let j = 0; j < n - 1; j++) d.heights[i * n + j] = 40 - Math.abs(j - n / 2) * 0.2
+    applySculpt(d, [{ t: SCULPT.carve, x: 40, z: 0, r: 40, a: 10 }])
+    applyPonds(d, [{ t: SCULPT.pond, x: 40, z: 0, r: 36, a: 0 }])
+    expect(d.lava.pools.length).toBe(1)
+    const pool = d.lava.pools[0]
+    expect(pool.surface).toBeLessThan(rimMin(d, 40, 0, pool.radius))
+    expect(at(d, 40, 0)).toBeLessThan(pool.surface - 1)
+    expect(d.heights.every(Number.isFinite)).toBe(true)
+    for (let i = 0; i < n; i++) expect(d.heights[i * n + n - 1]).toBe(d.heights[i * n])
+  })
+
+  it('pours nothing on a dry planet or across a road', () => {
+    const dry = world(1)
+    applyPonds(dry, [{ t: SCULPT.pond, x: 0, z: 0, r: 30, a: 0 }])
+    expect(dry.lava.pools).toEqual([])
+    const road = world()
+    const before = at(road, 0, 0)
+    road.roadDist[Math.round(road.resolution / 2) * road.resolution + Math.round(road.resolution / 2) + 3] = 0
+    applyPonds(road, [{ t: SCULPT.pond, x: 0, z: 0, r: 30, a: 0 }])
+    expect(road.lava.pools).toEqual([])
+    expect(at(road, 0, 0)).toBe(before)
+  })
+
+  it('joins a generated world as one of its pools and leaves an unpoured world alone', () => {
+    const settings = defaultTerrainSettings()
+    const plain = generateTerrain(7, settings)
+    const stamps: SculptStamp[] = [{ t: SCULPT.carve, x: 300, z: -200, r: 70, a: 14 }, { t: SCULPT.pond, x: 300, z: -200, r: 50, a: 0 }]
+    const poured = generateTerrain(7, settings, { sculpt: stamps })
+    expect(poured.heights.every(Number.isFinite)).toBe(true)
+    expect(poured.lava.pools.length).toBeGreaterThanOrEqual(plain.lava.pools.length)
+    for (const pool of poured.lava.pools) expect(Number.isFinite(pool.surface)).toBe(true)
   })
 })

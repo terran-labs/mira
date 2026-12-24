@@ -10,6 +10,8 @@
  */
 export const MAX_BUILD_PIECES = 240
 export const MAX_BUILD_STAMPS = 1500
+/** Poured ponds among the stamps (sculpt.ts, MAX_PONDS): the terrain makes no more than this many. */
+export const MAX_BUILD_PONDS = 24
 export const BUILD_PIECES_PER_PART = 40
 export const BUILD_STAMPS_PER_PART = 150
 /** Whole sends of one half a player may make in ten seconds. */
@@ -77,11 +79,13 @@ export function cleanBuildPieces(raw: unknown): WirePiece[] {
 export function cleanBuildStamps(raw: unknown): WireStamp[] {
   if (!Array.isArray(raw)) return []
   const out: WireStamp[] = []
+  let ponds = 0
   for (const item of raw) {
     if (out.length >= MAX_BUILD_STAMPS) break
     if (!Array.isArray(item) || item.length !== 5) continue
     const [t, x, z, r, a] = item as unknown[]
-    if (t !== 0 && t !== 1 && t !== 2 && t !== 3) continue
+    if (t !== 0 && t !== 1 && t !== 2 && t !== 3 && t !== 4) continue
+    if (t === 4 && ++ponds > MAX_BUILD_PONDS) continue
     if (!within(x, FAR) || !within(z, FAR) || !num(r) || !within(a, 4000)) continue
     out.push([t, round(x, 1), round(z, 1), round(Math.max(8, Math.min(160, r)), 1), round(Math.max(-2000, a), 1)])
   }

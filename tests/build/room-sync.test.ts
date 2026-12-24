@@ -12,12 +12,12 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { type Peer, Room } from '../../server/room'
 import { PROTOCOL_VERSION, type ServerMessage } from '../../shared/protocol'
 import {
-  BUILD_FINISHES, BUILD_KINDS, BUILD_SENDS_PER_10S, MAX_BUILD_PIECES, MAX_BUILD_STAMPS, buildParts, cleanBuildPieces, cleanBuildStamps,
+  BUILD_FINISHES, BUILD_KINDS, BUILD_SENDS_PER_10S, MAX_BUILD_PIECES, MAX_BUILD_PONDS, MAX_BUILD_STAMPS, buildParts, cleanBuildPieces, cleanBuildStamps,
 } from '../../shared/buildState'
-import { PIECE_KINDS } from '../../src/build/playerBase'
+import { MAX_PIECES, PIECE_KINDS } from '../../src/build/playerBase'
 import { RoomBuild } from '../../src/build/roomBuild'
 import { ARCH_PALETTES } from '../../src/world/architecture/grammar'
-import { SCULPT, type SculptStamp } from '../../src/world/terrain/sculpt'
+import { MAX_BRUSH, MAX_PONDS, MAX_STAMPS, MIN_BRUSH, SCULPT, parseSculpt, type SculptStamp } from '../../src/world/terrain/sculpt'
 
 class FakePeer implements Peer {
   json: ServerMessage[] = []
@@ -154,6 +154,17 @@ describe('a room carries its host\'s build', () => {
   it('knows exactly the kinds and finishes the game builds', () => {
     expect(Object.fromEntries(PIECE_KINDS.map(k => [k.id, k.form ?? 'piece']))).toEqual({ ...BUILD_KINDS })
     expect([...BUILD_FINISHES].sort()).toEqual(Object.keys(ARCH_PALETTES).sort())
+    // Every stamp kind the game makes passes the room, with the game's own limits.
+    expect(MAX_BUILD_STAMPS).toBe(MAX_STAMPS)
+    expect(MAX_BUILD_PONDS).toBe(MAX_PONDS)
+    expect(MAX_BUILD_PIECES).toBe(MAX_PIECES)
+    for (const t of Object.values(SCULPT)) {
+      const kept = cleanBuildStamps([[t, 10, -10, 9999, 2], [t, 10, -10, 0, 2]])
+      expect(kept.map(s => s[3])).toEqual([MAX_BRUSH, MIN_BRUSH])
+      expect(parseSculpt(kept.map(([t, x, z, r, a]) => ({ t, x, z, r, a }))).length).toBe(2)
+    }
+    const ponds = Array.from({ length: MAX_PONDS + 9 }, (_, i) => [SCULPT.pond, i, 0, 30, 0])
+    expect(cleanBuildStamps([...ponds, [SCULPT.raise, 0, 0, 30, 2]]).length).toBe(MAX_PONDS + 1)
   })
 
   it('fits every part of a full world under the room\'s message limit', () => {
