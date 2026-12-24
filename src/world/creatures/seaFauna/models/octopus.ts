@@ -5,8 +5,8 @@ const links = ['a','b','c','d','e'] as const
 // Distances along an extended arm. The short last links put the tightest
 // part of a coil at the tip while keeping each pivot on the local X axis.
 const stations = [0,.118,.214,.290,.351,.400]
-const radii = [.044,.033,.025,.019,.014,.009]
-const turns = [-.42,.22,.58,.86]
+const radii = [.044,.033,.024,.0165,.0095,.0026]
+const turns = [-.35,.15,.40,.55]
 type Link = typeof links[number]
 type Arm = `arm${0|1|2|3|4|5|6|7}${Link}`
 const arm = (k: number, part: Link) => `arm${k}${part}` as Arm
@@ -22,7 +22,7 @@ export function octopusJoints(root: THREE.Group, scale = 1) {
     a.rotation.y = -theta
     arms[arm(k,'a')] = a
     let previous = a
-    const sweep = (k%2 ? 1 : -1) * (1+.18*Math.sin(2.4*k+.3))
+    const sweep = (k%2 ? 1 : -1) * (1+.1*Math.sin(2.4*k+.3))
     for (const [i,link] of links.slice(1).entries()) {
       previous = joint(previous, arm(k,link), stations[i+1]-stations[i])
       previous.rotation.y = sweep*turns[i]
@@ -49,16 +49,29 @@ function sleeve(n: number, k: number, level: number, mobile: boolean, paint: Ski
   const r = radii[n], end = radii[n+1]
   const positions: number[] = [], normals: number[] = [], colors: number[] = [], indices: number[] = []
   const last = n === links.length-1
-  const d = stations[n+1]-stations[n]-(last ? end : 0)
+  // A cubic through the two pivots, with each tangent bisecting the
+  // adjacent joint turn. The rig still owns all changes in heading.
+  const side = k%2 ? 1 : -1
+  const incoming = side*Math.tan((turns[n-1] ?? 0)/2)
+  const outgoing = -side*Math.tan((turns[n] ?? turns[n-1])/2)
+  const d = stations[n+1]-stations[n]-(last ? end/Math.hypot(1,outgoing) : 0)
   const angle = (k+.5)*Math.PI/4
   const cos = Math.cos(angle), sin = Math.sin(angle)
   function point(x: number, y: number, z: number, nx: number, ny: number, nz: number, cup: number) {
-    const along = .05 + stations[n] + x
-    const shade = paint(along*cos-z*sin, y-.03, along*sin+z*cos, ny)
+    const u = Math.min(d,Math.max(0,x)), t = u/d
+    const tangent = incoming*(1-t)-outgoing*t
+    const offset = d*t*(1-t)*tangent
+    const slope = (1-2*t)*tangent-t*(1-t)*(incoming+outgoing)
+    const inv = 1/Math.hypot(1,slope)
+    // Rotate the whole ring, caps and normals into the local cross section.
+    const px = u+((x-u)-z*slope)*inv
+    const pz = offset+((x-u)*slope+z)*inv
+    const along = .05 + stations[n] + px
+    const shade = paint(along*cos-pz*sin, y-.03, along*sin+pz*cos, ny)
     // The two rows of cups sit in one pale band that survives at distance.
     shade.lerp(cream,.68*smooth(-ny,.21,.85)).lerp(cream,cup)
-    positions.push(x,y,z)
-    normals.push(nx,ny,nz)
+    positions.push(px,y,pz)
+    normals.push((nx-slope*nz)*inv,ny,(slope*nx+nz)*inv)
     shade.multiplyScalar(1.34).toArray(colors,colors.length)
   }
   function ring(x: number, radius: number, slope: number, suction: number) {
@@ -114,7 +127,7 @@ export function octopusSkin(ctx: Coat, j: OctopusJoints, coat: 0 | 1) {
   mantle.loft([
     [-.22,.059,0,.009],[-.207,.059,0,.052,.052],[-.169,.057,0,.092,.093],[-.11,.05,0,.111,.108],
     [-.055,.033,0,.102,.099],[-.015,.014,0,.079,.08],[.017,0,0,.059,.059],[.042,-.003,0,.012],
-  ], (p, top) => spots(p.x-.03,p.y+.03,p.z,top), { ...skin, rings: 24 })
+  ], (p, top) => spots(p.x-.03,p.y+.03,p.z,top), { ...skin, rings: 22 })
   head.loft([
     [-.09,.018,0,.019],[-.059,.008,0,.06,.068],[-.01,0,0,.068,.088],
     [.038,-.002,0,.075,.095],[.079,-.012,0,.055,.073],[.099,-.019,0,.015,.031],
@@ -122,6 +135,10 @@ export function octopusSkin(ctx: Coat, j: OctopusJoints, coat: 0 | 1) {
   head.loft([
     [-.05,-.016,.057,.023],[-.009,-.024,.078,.018],[.024,-.031,.087,.011],[.036,-.033,.09,.014],
   ], (_, top, _side, t) => mix(sand, chocolate, smooth(t, .93, 1)), { ...skin, rings: 9 })
+  // A thin skirt bridges the moving bases. It belongs to the arm crown
+  // so a lifted arm cannot pull the whole web up off the sand.
+  head.loft([[0,-.06,0,.051],[0,-.039,0,.129],[0,-.009,0,.061]],
+    p => spots(p.x,p.y,p.z,(p.y+.039)/.021), { rings:12,steps:2 })
   const eyes = coat === 0 ? new Sculpt(ctx, j.head, 'Octopus eyes', true) : undefined
   for (const s of sides) {
     head.loft([[-.023,.023,s*.049,.012],[.007,.041,s*.058,.044,.038],
