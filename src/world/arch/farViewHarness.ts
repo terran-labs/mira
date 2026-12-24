@@ -7,6 +7,9 @@
  * far view, not the near ground or the monolith. No interface is drawn.
  *
  *   ?near=alpine&nearSeed=4&far=desert&farSeed=7&level=0..5&dist=38&side=6&eye=2.4&fill=0
+ *   ?held=1 stands a plain vehicle in the doorway, drawn as the crossing draws it, with an orange post and
+ *   an orange pane of the near world between it and the eye: with fill=1 no orange may show.
+ *   ?filling=1 opens the view out over 0.18 s, holds it, dissolves it and starts again, as a crossing does.
  *   &tier=0|1|2   force a tier; without it the tier is the quality level's own for this device's profile
  *   &change=archipelago:3   after the first world is ready, change destination (to capture the swap)
  *   &hold=1   never generate the ground: the sky-and-haze view shown before it arrives
@@ -20,7 +23,7 @@ import * as THREE from 'three/webgpu'
 import { presetCell, resolvedQualityProfile, type QualityLevel } from '../../core/quality'
 import { ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, type ArchSite, type FarViewTier } from './contract'
 import { archFarPaint, archFarView, farViewPaintBytes, farViewTier } from './farViewParams'
-import { FarView } from './FarView'
+import { ARCH_SHEET_ORDER, ARCH_SHEET_WIPE_ORDER, FarView } from './FarView'
 import { buildFarMesh, farMeshIndices } from './farMesh'
 import { buildFarWorld, farHeightAt, farRecipe, farSeaDip, type FarWorld } from './farWorld'
 
@@ -162,6 +165,20 @@ place(dist)
 const levelPoint = new THREE.Vector3()
 view.fill = num('fill', 0)
 view.dissolve = num('dissolve', 0)
+if (q.has('held')) {
+  const solid = new THREE.MeshStandardMaterial({ color: 0x2f6fd0, roughness: 0.4 }), glass = new THREE.MeshStandardMaterial({ color: 0xbfe8ff, transparent: true, opacity: 0.45 })
+  const post = new THREE.MeshBasicMaterial({ color: 0xff7a00 }), pane = new THREE.MeshBasicMaterial({ color: 0xff7a00, transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide })
+  const add = (mesh: THREE.Mesh, across: number, up: number, out: number, order: number): void => {
+    mesh.position.set(p[0] + right.x * across + n[0] * out, sillY + up, p[2] + right.z * across + n[2] * out)
+    mesh.quaternion.copy(frame.quaternion); mesh.renderOrder = order
+    scene.add(mesh)
+  }
+  // Half through the doorway, its nose in the far world.
+  add(new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.9, 4.6), solid), 0, 0.85, 0, ARCH_SHEET_ORDER + 1)
+  add(new THREE.Mesh(new THREE.SphereGeometry(0.95, 24, 16), glass), 0, 1.5, 0, ARCH_SHEET_WIPE_ORDER + 60)
+  add(new THREE.Mesh(new THREE.BoxGeometry(0.25, 5, 0.25), post), -1.9, 1.5, 4.5, 0)
+  add(new THREE.Mesh(new THREE.PlaneGeometry(3, 1.6), pane), 2, 1.2, 4.5, 2)
+}
 
 const change = q.get('change')
 let changed = false, readyAt = 0, last = performance.now(), worst = 0, frames = 0
@@ -171,6 +188,11 @@ renderer.setAnimationLoop(() => {
   // ?drive=1 walks the eye in toward the frame and back, to judge how the view turns and slides.
   if (q.has('drive')) place(dist * (0.55 + 0.45 * Math.cos(now * 0.0005)))
   const t0 = performance.now()
+  if (q.has('filling') && view.ready) {
+    const at = (now / 1000) % 4
+    if (at < 2) view.fill = Math.min(1, at / 0.18)
+    else if (view.fill > 0 && !view.isReleasing) view.release(0.6)
+  }
   view.update(camera, nearSite.pose, dt)
   renderer.render(scene, camera)
   if (frames++ > 20) worst = Math.max(worst, performance.now() - t0)

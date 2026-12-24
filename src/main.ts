@@ -1021,7 +1021,6 @@ async function main(): Promise<void> {
   let archStagedBefore: boolean | undefined
   // A staged rebuild does a few milliseconds of work a frame, to keep the lobby smooth over it.
   // Under a held crossing the picture stands still and the time is the driver's.
-  const archPace = terrain as typeof terrain & { stagedBudgetMs?: number | undefined }
   archTransit = new ArchTransit({
     now: () => performance.now(),
     vehicle: () => (shell.playing && !shell.transitioning ? slot.current : undefined),
@@ -1056,7 +1055,7 @@ async function main(): Promise<void> {
       // The rebuild runs in slices with worker heights while the far view covers it.
       archStagedBefore = terrain.staged === true
       terrain.staged = true
-      archPace.stagedBudgetMs = ARCH_HOLD_SLICE_MS
+      terrain.stagedBudgetMs = ARCH_HOLD_SLICE_MS
       sessionNetwork.switchRoom(room, () => {
         applyPlanet(destination.recipe, destination.seed, { nameSeed, source: 'preset', resetWorld: true, fresh: archFresh(destination), timeOfDay })
         params.set(worldSpaceBases.def.id, spaceBases, 'preset')
@@ -1079,7 +1078,7 @@ async function main(): Promise<void> {
       worldArchSystem.fill(on, destination, front)
       if (on || archStagedBefore === undefined) return
       terrain.staged = archStagedBefore
-      archPace.stagedBudgetMs = undefined
+      terrain.stagedBudgetMs = undefined
       archStagedBefore = undefined
     },
     onArrive: rotation => {
