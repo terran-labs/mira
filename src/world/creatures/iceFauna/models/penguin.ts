@@ -47,7 +47,7 @@ export const buildPenguin: IceBuilder<PenguinPose> = (ctx, scale = 1) => {
     const front = smooth(p.x+.012-Math.max(0,p.y-.085)*.55,-.023,.023)
     const bib = smooth(.194-.047*(p.z/.106)**2-p.y,-.014,.014)
     return mix(night,snow,front*bib)
-  },{grain:.08,rings:14,nearRings:17,steps:3,fixedUp:[-1,0,0],sockets:limbs.flatMap(l=>[l.shoulder,l.heel])})
+  },{grain:.08,rings:17,steps:3,fixedUp:[-1,0,0],sockets:limbs.flatMap(l=>[l.shoulder,l.heel])})
   suit.over(fixed(root,head)).loft([[.098,.288,0,.026,.031],[.139,.29,0,.018,.024],
     [.176,.289,0,.011,.014],[.191,.284,0,.004]],
   (_,top,side,t) => mix(night,horn,smooth(t,.56,1)*(.65-.31*top+.04*side)),{grain:.08,rings:8})
@@ -55,8 +55,8 @@ export const buildPenguin: IceBuilder<PenguinPose> = (ctx, scale = 1) => {
     [.184,.276,0,.004,.009]],0xb86748,{grain:.08,rings:7,near:true})
   const glass = new Sculpt(ctx,eyes,'White eye rings',true)
   for (const {s,wing,tip,foot,shoulder,heel} of limbs) {
-    glass.loft([[-.003,-.001,s*.077,.018],[0,0,s*.082,.016],[.002,.0005,s*.086,.01],
-      [.003,.001,s*.088,.002]],(_, _top, _side, t) => t < .48 ? snow : night,
+    glass.loft([[-.003,-.001,s*.077,.021],[0,0,s*.083,.018],[.002,.0005,s*.086,.0095],
+      [.003,.001,s*.088,.002]],(_, _top, _side, t) => t < .57 ? snow : night,
     {axis:[1,0,0],rings:10,steps:2,near:true})
     suit.over(strand(root,coat,[
       {bone:wing,at:shoulder.at,way:shoulder.way,soft:.029},
@@ -83,14 +83,19 @@ export const buildPenguin: IceBuilder<PenguinPose> = (ctx, scale = 1) => {
       const gait = unit(p.gait)*(1-smooth(prone,0,.5))
       // One step per 16 cm, measured from the distance along the file. Transfer weight before lifting a foot.
       const stride = p.stride*.5, rock = Math.sin(stride*2*Math.PI)*gait
-      body.rotation.set(.115*rock,0,-Math.PI/2*prone)
-      body.position.set(0,.012*rock*rock-.161*smooth(prone,.3,1),.022*rock)
+      const angle = Math.PI/2*prone
+      body.rotation.set(.115*rock,0,-angle)
+      body.position.set(0,.012*rock*rock,.022*rock)
       tail.rotation.z = .08*prone-.08*gait
       neck.spread(-.91*signed(p.headYaw),1.42*prone+1.03*call-signed(p.headPitch)*.8,
         .37*signed(p.headRoll)-.105*rock)
       throat.position.y = .092+.023*call
       eyes.scale.y = 1-.97*unit(p.blink)
       jaw.rotation.z = -.35*unit(p.bill)
+      // Follow the lower outline from the webbed toes to the broadest part of the bib.
+      // The two feet push at different angles, so either one can be the last to leave the ice.
+      const sin = Math.sin(angle), cos = Math.cos(angle)
+      let depth = Math.max(.157*sin+.075*cos, .112*sin+.181*cos)
       for (const {s,wing,tip,foot} of limbs) {
         const phase = stride+(s>0 ? 0 : .5), u = phase-Math.floor(phase)
         const flight = Math.max(0,2*u-1)
@@ -104,6 +109,8 @@ export const buildPenguin: IceBuilder<PenguinPose> = (ctx, scale = 1) => {
         } else {
           foot.position.set(-.02,-.244,s*.058)
           foot.rotation.set(0,0,-1.48*prone+s*.42*prone*unit(p.kick)*Math.sin(p.kickPhase))
+          const toe = angle-foot.rotation.z
+          depth = Math.max(depth,.244*cos-.02*sin+.131*Math.sin(toe)+.068*Math.cos(toe))
         }
         const spread = Math.max(unit(p.flipperSpread),.66*call)
         // Turn each blade flat before the belly meets the ice, with the tip trailing behind.
@@ -113,6 +120,7 @@ export const buildPenguin: IceBuilder<PenguinPose> = (ctx, scale = 1) => {
         wing.rotation.set(-s*sweep,s*roll,-.12*s*rock)
         tip.rotation.set(s*.14*spread,s*.15*stroke,-.08*call)
       }
+      if (prone && !gait) body.position.y = depth-STAND
     },
   } }
 }
