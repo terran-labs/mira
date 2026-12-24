@@ -997,15 +997,20 @@ async function main(): Promise<void> {
   game.add(whaleSharks, 'Whale sharks')
   // The people in the room, for anything on land that must treat every player alike (#762).
   const landPeople: WorldPerson[] = []
+  // Entries are reused: the landmark's chorus reads this list every frame (#939).
+  const putPerson = (idx: number, id: number, p: { x: number; y: number; z: number }) => {
+    const entry = landPeople[idx]
+    if (entry) { entry.id = id; entry.x = p.x; entry.y = p.y; entry.z = p.z }
+    else landPeople[idx] = { id, x: p.x, y: p.y, z: p.z }
+  }
   setWorldPeople(() => {
-    landPeople.length = 0
-    const p = slot.current.body.translation()
-    landPeople.push({ id: net?.id ?? 0, x: p.x, y: p.y, z: p.z })
+    let n = 0
+    putPerson(n++, net?.id ?? 0, slot.current.body.translation())
     if (net) for (const [id, r] of net.remotes) {
       if (isBotId(id)) continue
-      const q = r.vehicle.body.translation()
-      landPeople.push({ id, x: q.x, y: q.y, z: q.z })
+      putPerson(n++, id, r.vehicle.body.translation())
     }
+    landPeople.length = n
     return landPeople
   })
   // Every vehicle, bots included: an animal makes room for anything that passes close and fast,

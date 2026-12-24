@@ -24,9 +24,10 @@ import { MONUMENT_ACCENT_HEX, type MonumentCollider, type ShapeMesh, buildMonume
 import { type ArchitecturePlacement, worldArchitecture } from './architectureLayout'
 import { architectureFinish, structureDetail, structureInlay, structurePolish } from './architectureFinish'
 import { buildArchitectureShape } from './architectureShapes'
-import { landmarkResonance, stepResonance } from './landmarkResonance'
+import { chorusLight, countGathered, landmarkResonance, stepChorus, stepResonance } from './landmarkResonance'
 import { clearSanctuary, sanctuaryVisit } from './sanctuaryVisit'
-import { monumentPhenomena } from '../../../shared/previewParams'
+import { landmarkChorus, monumentPhenomena } from '../../../shared/previewParams'
+import { worldPeople } from '../people'
 import { landmarkAnswer } from '../../audio/params'
 import { freezeMatrix } from '../staticMatrix'
 import { conduitGlow, wakeFlare } from './bioGlow'
@@ -658,6 +659,8 @@ export class Monument implements System {
   private warmRevision = 0
   private disposed = false
   private placement: MonumentPlacement | null = null
+  /** Who is counted at the landmark, for the gather ring's leave band (landmarkResonance.ts). */
+  private readonly gathered = new Map<number, boolean>()
   private mainColliderSpecs: MonumentCollider[] = []
   private mainYaw = 0
   private colliders: PlacedCollider[] = []
@@ -1123,6 +1126,9 @@ export class Monument implements System {
     landmarkResonance.active = false
     clearSanctuary()
     landmarkResonance.swell = 0
+    landmarkResonance.gathered = 0
+    landmarkResonance.chorus = 1
+    this.gathered.clear()
     this.lastPlaceX = NaN
   }
 
@@ -1880,8 +1886,14 @@ export class Monument implements System {
     r.x = this.mainGroup.position.x; r.z = this.mainGroup.position.z
     stepResonance(r, dt, cam.x, cam.y, cam.z, this.lastCamera)
     r.clock = this.clock.value
+    // The chorus (#939): count the people gathered here, the same on every client, from each
+    // person's vehicle and not this camera. Off, the count is 0 and the chorus rests on 1.
+    const chorusOn = landmarkChorus.value > 0 && eff > 0
+    if (!chorusOn && this.gathered.size) this.gathered.clear()
+    stepChorus(r, dt, chorusOn ? countGathered(r, worldPeople(), this.sampler.data.size, this.gathered) : 0)
     const lift = r.swell * Math.max(0, Math.min(2, landmarkAnswer.value)) * Math.min(1, eff) * 0.9
-    this.fxColor.value.copy(this.accent).multiplyScalar(1 + lift)
+    // The private swell answers this player; the chorus is shared, whatever the camera's distance.
+    this.fxColor.value.copy(this.accent).multiplyScalar(1 + lift + chorusLight(r.chorus) * Math.min(1, eff))
     const visit = sanctuaryVisit
     this.pillar.value = monumentPhenomena.value && visit.effect === 5 ? visit.strength : 0
     this.bolt.value = monumentPhenomena.value && visit.effect === 3 ? Math.max(0, 1 - visit.elapsed * 2) : 0

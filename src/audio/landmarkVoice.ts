@@ -17,13 +17,20 @@
  *   4 tones x 2 sines -> tone weights -> lowpass -> body ---------------+- stereo pan -> output
  *   3 overtone sines  -> weights ----------------------> shimmer -------+
  *   flutter sine (4.3 Hz) -> depth -> shimmer.gain
+ *   chorus voices two and three, 2 sines each -> gains -> lowpass ------+   (#939, silent at
+ *   chorus overtone sine -> gain <- depth <- flutter sine (5.1 Hz) -----+    zero gain when alone)
+ *
+ * The chorus (`world.landmarkChorus`): each extra person gathered at the landmark fades in one
+ * more voice, every one an octave doubling of a tone the chord already sings, at or above the
+ * chord so a phone speaker can play it. Its voices sit beside the chord's gain and not under it,
+ * so the sanctuary's pillar does not multiply them, and they are silent in a vacuum.
  *
  * The chord and thunder follow World volume, master volume, mute and the underwater lowpass.
  * Silent when `world.monumentEffect` is 0, outside the game (the
  * lobby), and when the landmark is out of range.
  */
 import { nearestImage } from '../../shared/wrap'
-import { BREATH_RATE, type LandmarkResonance } from '../world/terrain/landmarkResonance'
+import { BREATH_RATE, chorusVoice, type LandmarkResonance } from '../world/terrain/landmarkResonance'
 import { monumentPhenomena } from '../../shared/previewParams'
 import { sanctuaryVisit } from '../world/terrain/sanctuaryVisit'
 import { IdlePlug, unit } from './Engine'
@@ -60,6 +67,13 @@ const BASE = 0.15
 /** dB the chord is down at the edge of its range before the last fade. */
 const EDGE_DB = 22
 const EDGE_DECAY = (-EDGE_DB / 20) * Math.LN10
+/**
+ * The chorus voices' levels as shares of the chord's own gain: voice two, voice three, overtone.
+ * They sum to what CHORUS_CAP leaves above the solo chord, so four people reach the cap exactly.
+ */
+const CHORUS_WEIGHTS = [0.16, 0.14, 0.11]
+/** Chord plus chorus never exceeds the solo chord times this (about 3 dB), whoever gathers. */
+const CHORUS_CAP = 1.41
 const INV_FADE_BAND = 1 / 0.3
 const INV_PAN_SPAN = 1 / 26
 
@@ -76,6 +90,8 @@ export interface LandmarkChord {
   beats: number[]
   /** The overtone shimmer (Hz). */
   shimmer: number[]
+  /** The chorus (Hz): voice two, voice three and the overtone, each an octave doubling of a tone. */
+  chorus: number[]
 }
 
 /** The chord of a landmark of biome `kind` with seed `seed`. Always finite and audible. */
@@ -97,7 +113,9 @@ export function landmarkChord(kind: number, seed: number): LandmarkChord {
     0.12 + 0.3 * hash(s + 5),
   ]
   const shimmer = [t1 * 4, t2 * 4, t3 * 3]
-  return { tones, beats, shimmer }
+  // An octave above the second and third tones as voiced, and two above the top tone.
+  const chorus = [t1 * 2, t2 * 2, t3 * 4]
+  return { tones, beats, shimmer, chorus }
 }
 
 /**
@@ -174,6 +192,39 @@ export function landmarkMix(
   return out
 }
 
+export interface LandmarkChorusMix {
+  /** Gains of voice two, voice three and the overtone. */
+  two: number
+  three: number
+  overtone: number
+}
+
+/**
+ * What the chorus voices should do. `baseGain` is the chord's own gain from `landmarkMix`, before
+ * the sanctuary; `finalGain` is the chord's gain after the pillar has multiplied it. The cap is
+ * applied after the sanctuary: chord plus chorus stays within the larger of what sounds without
+ * the chorus and the solo chord times CHORUS_CAP, so a pillar and a crowd do not stack.
+ * `transmission` is the air's (0 in a vacuum, where the chorus is light only). Pure and finite.
+ */
+export function landmarkChorusMix(
+  s: LandmarkResonance,
+  baseGain: number, finalGain: number, transmission: number,
+  out: LandmarkChorusMix = { two: 0, three: 0, overtone: 0 },
+): LandmarkChorusMix {
+  const base = Number.isFinite(baseGain) && baseGain > 0 ? baseGain : 0
+  const air = Number.isFinite(transmission) ? Math.max(0, Math.min(1, transmission)) : 0
+  const two = chorusVoice(s.chorus, 2) * CHORUS_WEIGHTS[0]
+  const three = chorusVoice(s.chorus, 3) * CHORUS_WEIGHTS[1]
+  const overtone = chorusVoice(s.chorus, 4) * CHORUS_WEIGHTS[2]
+  const want = base * (two + three + overtone)
+  if (!(want > 0) || !(air > 0)) { out.two = 0; out.three = 0; out.overtone = 0; return out }
+  const sounding = Number.isFinite(finalGain) && finalGain > base ? finalGain : base
+  const room = Math.max(0, CHORUS_CAP * base - sounding)
+  const k = base * air * (want > room ? room / want : 1)
+  out.two = two * k; out.three = three * k; out.overtone = overtone * k
+  return out
+}
+
 /** The sharp attack dies away before the lower, slower second peak. */
 export function scheduleSanctuaryThunder(gain: AudioParam, now: number) {
   gain.cancelScheduledValues(now)
@@ -190,6 +241,13 @@ export class LandmarkVoice {
   private readonly sources: OscillatorNode[] = []
   private readonly tones: OscillatorNode[] = []
   private readonly sparkles: OscillatorNode[] = []
+  /** The chorus: two sines each for voices two and three, then the overtone's one. */
+  private readonly choir: OscillatorNode[] = []
+  private readonly choirGains: GainNode[] = []
+  private readonly choirFilter: BiquadFilterNode
+  private readonly choirFlutter: GainNode
+  private readonly lastChoir = [0, 0, 0]
+  private readonly choirMix: LandmarkChorusMix = { two: 0, three: 0, overtone: 0 }
   private readonly filter: BiquadFilterNode
   private readonly body: GainNode
   private readonly shimmer: GainNode
@@ -247,6 +305,23 @@ export class LandmarkVoice {
     wobble.connect(this.flutter).connect(this.shimmer.gain)
     this.filter.connect(this.body).connect(this.pan)
     this.shimmer.connect(this.pan)
+    // The chorus (#939), built here with the rest and held at zero gain until people gather.
+    this.choirFilter = own(context.createBiquadFilter()); this.choirFilter.type = 'lowpass'; this.choirFilter.Q.value = 0.5; this.choirFilter.frequency.value = 420
+    this.choirFlutter = own(context.createGain()); this.choirFlutter.gain.value = 0
+    for (let i = 0; i < 3; i++) {
+      const gain = own(context.createGain()); gain.gain.value = 0
+      // Half each for a pair, so a voice's two sines peak at its gain.
+      const sines = i < 2 ? 2 : 1
+      for (let j = 0; j < sines; j++) {
+        const o = osc(chord.chorus[i])
+        if (sines === 2) { const half = own(context.createGain()); half.gain.value = 0.5; o.connect(half).connect(gain) } else o.connect(gain)
+        this.choir.push(o)
+      }
+      gain.connect(i < 2 ? this.choirFilter : this.pan)
+      this.choirGains.push(gain)
+    }
+    this.choirFilter.connect(this.pan)
+    osc(5.1).connect(this.choirFlutter).connect(this.choirGains[2].gain)
     this.outputPlug = new IdlePlug(this.pan, output, 2.6)
     this.tune(chord, true)
     for (const o of this.sources) o.start()
@@ -263,6 +338,12 @@ export class LandmarkVoice {
       set(this.tones[i * 2 + 1].frequency, chord.tones[i] - chord.beats[i] / 2)
     }
     for (let i = 0; i < 3; i++) set(this.sparkles[i].frequency, chord.shimmer[i] * (1 + (i - 1) * 0.0015))
+    // The chorus pairs beat as slowly as the tones they double.
+    for (let i = 0; i < 2; i++) {
+      set(this.choir[i * 2].frequency, chord.chorus[i] + chord.beats[i + 1] / 2)
+      set(this.choir[i * 2 + 1].frequency, chord.chorus[i] - chord.beats[i + 1] / 2)
+    }
+    set(this.choir[4].frequency, chord.chorus[2])
   }
 
   /**
@@ -293,6 +374,7 @@ export class LandmarkVoice {
     this.right.y = 2 * (q.x * q.y + q.w * q.z)
     this.right.z = 2 * (q.x * q.z - q.w * q.y)
     const mix = landmarkMix(s, position.x, position.y, position.z, this.right, enabled, undefined, undefined, undefined, this.last, worldSize)
+    const soloGain = mix.gain
     const strike = Boolean(enabled && phenomena && visit.effect === 3 && visit.elapsed < 0.5)
     if (strike && !this.striking && this.thunder) {
       if (!this.thunderLevel) {
@@ -319,12 +401,17 @@ export class LandmarkVoice {
       mix.gain *= 1 + strength
       mix.shimmer *= 1 + 3 * strength
     }
+    // The chorus is capped after the sanctuary has had its say, and is silent in a vacuum.
+    const choir = landmarkChorusMix(s, soloGain, mix.gain, Math.min(1, safeTransmission), this.choirMix)
+    choir.two *= safeWorldLevel; choir.three *= safeWorldLevel; choir.overtone *= safeWorldLevel
+    const choirLevel = choir.two + choir.three + choir.overtone
     mix.gain *= safeWorldLevel
     mix.shimmer *= safeWorldLevel
     const cutoffHz = clampAudioHz(this.context, mix.cutoff, 1)
     mix.cutoff = cutoffHz
     const audible = mix.gain > 1e-4 || this.lastGain > 1e-4 || mix.shimmer > 1e-4 || this.lastShimmer > 1e-4 || this.striking
-    this.outputPlug.step(mix.gain + mix.shimmer + (this.striking ? 1 : 0), now)
+    this.outputPlug.step(mix.gain + mix.shimmer + choirLevel + (this.striking ? 1 : 0), now)
+    this.setChoir(0, choir.two, now); this.setChoir(1, choir.three, now); this.setChoir(2, choir.overtone, now)
     if (!(Math.abs(mix.gain - this.lastGain) <= 1e-4)) { this.lastGain = mix.gain; this.body.gain.setTargetAtTime(mix.gain, now, 0.25) }
     if (!(Math.abs(mix.shimmer - this.lastShimmer) <= 1e-4)) {
       this.lastShimmer = mix.shimmer
@@ -332,10 +419,24 @@ export class LandmarkVoice {
       this.flutter.gain.setTargetAtTime(mix.shimmer * 0.35, now, 0.2)
     }
     if (audible) {
-      if (!(Math.abs(cutoffHz - this.lastCutoff) <= 0.5)) { this.lastCutoff = cutoffHz; this.filter.frequency.setTargetAtTime(cutoffHz, now, 0.3) }
+      if (!(Math.abs(cutoffHz - this.lastCutoff) <= 0.5)) {
+        this.lastCutoff = cutoffHz
+        this.filter.frequency.setTargetAtTime(cutoffHz, now, 0.3)
+        this.choirFilter.frequency.setTargetAtTime(cutoffHz, now, 0.3)
+      }
       if (!(Math.abs(mix.pan - this.lastPan) <= 1e-3)) { this.lastPan = mix.pan; this.pan.pan.setTargetAtTime(mix.pan, now, 0.3) }
     }
     return mix
+  }
+
+  /** Move one chorus voice towards its gain; never a step, and exactly zero when it should rest. */
+  private setChoir(i: number, gain: number, now: number): void {
+    const last = this.lastChoir[i]
+    // A finer step than the chord's: a chorus voice is a small share of it, smaller still far off.
+    if (Math.abs(gain - last) <= 1e-5 && !(gain === 0 && last !== 0)) return
+    this.lastChoir[i] = gain
+    this.choirGains[i].gain.setTargetAtTime(gain, now, 0.25)
+    if (i === 2) this.choirFlutter.gain.setTargetAtTime(gain * 0.35, now, 0.25)
   }
 
   private disconnectThunder(): void {
