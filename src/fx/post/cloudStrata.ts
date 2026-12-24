@@ -57,7 +57,7 @@ import {
   postCloudBillowDomes, postCloudBillowLumps, postCloudBody, postCloudBodySun, postCloudSelfShadow, postCloudSilverEdge,
 } from './params'
 import {
-  BASE_DARK, BLEED_LESS, CELL_FADE, CELL_MIDDLE, FILL_LESS, FOLD_FROM, FOLD_SKY, FOLD_SUN, FOLD_TO, FOLD_WEIGHTS, HEAD_GAIN,
+  BASE_DARK, BLEED_LESS, CELL_FADE, CELL_MIDDLE, FILL_LESS, FOLD_FLAT, FOLD_FROM, FOLD_SKY, FOLD_SUN, FOLD_TO, FOLD_WEIGHTS, HEAD_GAIN,
   LOW_KEEPS, LOW_SUN_FROM, LOW_SUN_TO, NEAR_LEAST, NEAR_MOST, NEAR_TAP, OVER_LESS, RIM_CAP, RIM_GAIN, RIM_PHASE, SHADE_SOFT, SOLID_FROM, SOLID_TO, STEP_FADE, SUN_TAPS,
   type Arithmetic, carve, cloudShapeStep, solidShare,
 } from './cloudRelief'
@@ -866,7 +866,8 @@ export function cloudVolumeStrata(
         const shape = shapeNode.sample(place).level(float(0)).toVar()
         let need: N = needed
         // The cells, each size flattened to its middle as a pixel or a step outgrows it: for the eye and the sun taps alike.
-        const steady: N = lumpy || fold ? mix(vec3(CELL_MIDDLE), shape.gba, vec3(1).sub(clamp(cellBlur.mul(vec3(...CELL_FADE)), 0, 1))).toVar() : null
+        const keep: N = lumpy || fold ? vec3(1).sub(clamp(cellBlur.mul(vec3(...CELL_FADE)), 0, 1)).toVar() : null
+        const steady: N = lumpy ? mix(vec3(CELL_MIDDLE), shape.gba, keep).toVar() : null
         if (domed) {
           // Domed heads over a flat base, and lumps on them, from the cell sizes this read already holds. Only ever
           // carved away, so a clear sky stays clear, and by a share of the room this column has, so thin cloud is
@@ -874,7 +875,8 @@ export function cloudVolumeStrata(
           const cells: readonly [N, N, N] = lumpy ? [shape.g, steady.y, steady.z] : [shape.g, null, null]
           need = needed.add(carve<N>(NODES, needed, w, cells, billowDomes, lumpy ? billowLumps : null)).toVar()
         }
-        if (fold) fold.assign(smoothstep(FOLD_FROM, FOLD_TO, dot(steady, vec3(...FOLD_WEIGHTS))).oneMinus())
+        // The shade in a fold fades to the average fold's, not to the fold of an average cell, which is far darker.
+        if (fold) fold.assign(mix(float(FOLD_FLAT), smoothstep(FOLD_FROM, FOLD_TO, dot(shape.gba, vec3(...FOLD_WEIGHTS))).oneMinus(), dot(keep, vec3(...FOLD_WEIGHTS))))
         const tapSoft: N = relief && coarse ? softness.y : null
         if (useF16) {
           const dense = (cloudAtlasShapeF16({

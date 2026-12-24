@@ -102,6 +102,12 @@ export function cloudCarve(needed: number, within: number, cells: readonly [numb
 
 /** Cell sizes that make a fold, and the values between which a sample goes from the bottom of one to open. */
 export const FOLD_WEIGHTS = [0.45, 0.35, 0.2] as const, FOLD_FROM = 0.38, FOLD_TO = 0.6
+/**
+ * The shade that folds too fine to see fade to: the average of the folds one does see (0.32 to 0.34 in a fine march
+ * over Alpine, 25 to 50 degrees up, #954). Cells flattened to CELL_MIDDLE would shade as a fold of 0.57, so distant
+ * cloud, and cloud marched in fewer steps, would come out darker.
+ */
+export const FOLD_FLAT = 0.33
 
 /** With self-shadow, how much deeper than its own edge a sun tap must be to count in full. */
 export const SHADE_SOFT = 0.2
