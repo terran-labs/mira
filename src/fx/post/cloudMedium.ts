@@ -65,36 +65,41 @@ export function cloudSolidityNode(cover: N, kind: N, moisture: N, density: N, th
   return float(1).sub(exp(clamp(cover, 0, 1).mul(depth).negate()))
 }
 
-// The deck there is now -----------------------------------------------------------------------
+// The deck everybody shares -------------------------------------------------------------------
 
-const setting = (id: string, usual: number): number => { const v = params.get(id)?.value; return typeof v === 'number' && Number.isFinite(v) ? v : usual }
+const world = (id: string, usual: number): number => { const v = params.get(id)?.value; return typeof v === 'number' && Number.isFinite(v) ? v : usual }
 
-/** The low deck's density and thickness in metres under the settings of the moment, as cloudStrata.ts works them out for a deck it marches. */
-export function deckMedium(out = { density: 0, thickness: 0 }): { density: number; thickness: number } {
-  const air = Math.max(0, Math.min(2.2, atmosphereValue())), drawn = postClouds.value
-  const body = cloudShapeStep(postCloudShape.value) ? postCloudBody.value : 0
-  out.density = cloudBodyDensity(setting('weather.cloudDensity', 0.4) * Math.min(1, air) * drawn, body, Math.min(1, air) * Math.min(1, drawn))
-  out.thickness = deckThickness(postCloudDepth.value, strataFor(Math.round(setting('terrain.look', 2)), air), postCloudBillow.value)
+/**
+ * The low deck's density and its thickness in metres as every player in a room has them: the world's own settings,
+ * and the registry default of each cloud setting a player may hold at another value (weatherState.ts, WHO AGREES).
+ * What one player's sliders make of the deck is in cloudStrata.ts, for the march alone.
+ */
+export function sharedDeck(out = { density: 0, thickness: 0 }): { density: number; thickness: number } {
+  const air = Math.max(0, Math.min(2.2, atmosphereValue())), drawn = postClouds.def.default
+  const body = cloudShapeStep(postCloudShape.def.default) ? postCloudBody.def.default : 0
+  out.density = cloudBodyDensity(world('weather.cloudDensity', 0.4) * Math.min(1, air) * drawn, body, Math.min(1, air) * Math.min(1, drawn))
+  out.thickness = deckThickness(postCloudDepth.def.default, strataFor(Math.round(world('terrain.look', 2)), air), postCloudBillow.def.default)
   return out
 }
-const now = { density: 0, thickness: 0 }
-const densityNow = uniform(0).setGroup(renderGroup).onRenderUpdate(() => deckMedium(now).density) as N
-const thicknessNow = uniform(0).setGroup(renderGroup).onRenderUpdate(() => deckMedium(now).thickness) as N
+const shared = { density: 0, thickness: 0 }
+const sharedDensity = uniform(0).setGroup(renderGroup).onRenderUpdate(() => sharedDeck(shared).density) as N
+const sharedThickness = uniform(0).setGroup(renderGroup).onRenderUpdate(() => sharedDeck(shared).thickness) as N
 
 /**
  * How much of the sky the deck takes where the weather map's cover is `cover` (cloudLook.ts localCover, 0 to
  * COVER_MOST), for numbers and for nodes: the share of the shape noise that clears it low in the deck, times how
- * solid a cloud there is. `kind` and `moisture` are the map's there, fair-weather cumulus and dry if not given.
- * Made for weatherState.ts setCloudBody, which hands the result to every slice as `solid`.
+ * solid a cloud there is. `kind` and `moisture` are the map's there. This is the CloudBody that weatherState.ts
+ * setCloudBody takes, which hands the result to every slice as `solid`.
  *
- * TODO(954, merge): call setCloudBody(cloudBody) here once weatherState.ts is on this branch.
+ * TODO(954, merge): call setCloudBody(cloudBody) here once weatherState.ts is on this branch, and have the sky
+ * import this file: the body cannot be set once a shader holds one.
  */
 export const cloudBody = {
-  number(cover: number, kind = 0.5, moisture = 0): number {
-    const deck = deckMedium(now)
+  number(cover: number, kind: number, moisture: number): number {
+    const deck = sharedDeck(shared)
     return Math.max(0, Math.min(1, cover)) * COVER_FILL * cloudSolidity(1, kind, moisture, deck.density, deck.thickness)
   },
-  node(cover: N, kind: N = float(0.5), moisture: N = float(0)): N {
-    return clamp(cover, 0, 1).mul(COVER_FILL).mul(cloudSolidityNode(float(1), kind, moisture, densityNow, thicknessNow))
+  node(cover: N, kind: N, moisture: N): N {
+    return clamp(cover, 0, 1).mul(COVER_FILL).mul(cloudSolidityNode(float(1), kind, moisture, sharedDensity, sharedThickness))
   },
 }

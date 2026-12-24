@@ -3,9 +3,11 @@
  * a heavy deck is never made heavier, and with the settings at 0 the deck keeps its own density.
  */
 import { describe, expect, it } from 'vitest'
+import { params } from '../../shared/params'
 import { bakeCloudShape } from '../../src/fx/post/cloudAtlas'
 import { kindTop } from '../../src/fx/post/cloudLook'
 import { BODY_DENSITY, CLOUD_EXTINCTION, DENSITY_FOOT, DENSITY_RISE, cloudBody, cloudBodyDensity, cloudSolidity } from '../../src/fx/post/cloudMedium'
+import { postCloudBillow, postCloudBody, postCloudDepth, postCloudShape, postClouds } from '../../src/fx/post/params'
 import { cloudCarve, cloudShapeStep, sunTaps } from '../../src/fx/post/cloudRelief'
 import { CREASE_CUT, EXTINCTION } from '../../src/fx/post/cloudStrata'
 
@@ -52,13 +54,23 @@ describe('cloud relief (#954)', () => {
   })
 
   it('never tells a painted deck there is more cloud than the weather map has', () => {
-    expect(cloudBody.number(0)).toBe(0)
+    expect(cloudBody.number(0, 0.5, 0.5)).toBe(0)
     let last = 0
     for (const cover of [0.1, 0.3, 0.5, 0.8]) {
-      const solid = cloudBody.number(cover)
+      const solid = cloudBody.number(cover, 0.5, 0.5)
       expect(solid).toBeGreaterThan(last)
       expect(solid).toBeLessThanOrEqual(cover)
       last = solid
+    }
+  })
+
+  it('gives every player the same shared cloud whatever they set their own to', () => {
+    const before = cloudBody.number(0.5, 0.5, 0.5)
+    try {
+      for (const [id, value] of [['post.clouds', 0.3], ['post.cloudDepth', 400], ['post.cloudBillow', 0], ['post.cloudShape', 3], ['post.cloudBody', 0.5]] as const) expect(params.set(id, value), id).toBe(true)
+      expect(cloudBody.number(0.5, 0.5, 0.5)).toBe(before)
+    } finally {
+      for (const p of [postClouds, postCloudDepth, postCloudBillow, postCloudShape, postCloudBody]) params.set(p.def.id, p.def.default)
     }
   })
 
