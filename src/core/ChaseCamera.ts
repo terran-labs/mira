@@ -32,6 +32,14 @@ export {
 import { copyCurveState, curveOffset, curveOffsetAt, curveRadius, curveParam } from '../world/curve'
 import { rigidCurve } from '../../shared/previewParams'
 
+/** The inverse of placeCurvedCamera: the arm in the target's tangent frame, from where the lens stands over the curve. */
+export function unplaceCurvedCamera(target: THREE.Vector3, eye: THREE.Vector3, radius: number): void {
+  const dx = eye.x - target.x, dz = eye.z - target.z, arc = Math.hypot(dx, dz)
+  if (!Number.isFinite(radius) || !Number.isFinite(arc + eye.y) || !arc) return
+  const radial = radius + eye.y, scale = radial * Math.sin(arc / radius) / arc
+  eye.set(target.x + dx * scale, radial * Math.cos(arc / radius) - radius, target.z + dz * scale)
+}
+
 /** Express a camera arm in the target tangent frame as a ground arc and radial altitude. */
 export function placeCurvedCamera(target: THREE.Vector3, eye: THREE.Vector3, radius: number): void {
   if (!Number.isFinite(radius) || !Number.isFinite(eye.x + eye.y + eye.z + target.x + target.z)) return
@@ -1148,12 +1156,22 @@ export class ChaseCamera implements System {
     }
   }
 
+  /** The planet's radius as the camera arm is laid over it, or Infinity where the arm is straight. */
+  private armRadius(): number {
+    const mode = normalizeCameraMode(camMode.value)
+    return rigidCurve.value && (mode === CAMERA_MODE.orbit || mode === CAMERA_MODE.ride) ? curveRadius(this.terrain.size, curveParam.value) : Infinity
+  }
+
   /**
    * Hold the camera still in its vehicle's own frame, with every smoothing state kept (#993: the
    * vehicle stands while a world loads round it, and frames are still drawn). While held the
    * camera follows the vehicle rigidly, whatever moves it, and no time passes for its springs.
    * `carry` may be called while held. Letting go resumes from the kept state with no catching up;
    * letting go without a carry is safe, and `snapBehind` after it starts afresh.
+   *
+   * The lens is kept with the planet's curve taken out and put back each held frame, because
+   * that allowance depends on height above the sea: a vehicle whose ground is swapped for
+   * ground at another height (#993) keeps its size on screen.
    */
   hold(on: boolean): void {
     if (this.held === on) return
@@ -1162,7 +1180,9 @@ export class ChaseCamera implements System {
     if (!on || !target) return
     const camera = this.game.camera
     this.heldTurn.copy(target.quaternion).invert()
-    this.heldAt.copy(camera.position).sub(target.position).applyQuaternion(this.heldTurn)
+    this.heldAt.copy(camera.position)
+    unplaceCurvedCamera(target.position, this.heldAt, this.armRadius())
+    this.heldAt.sub(target.position).applyQuaternion(this.heldTurn)
     this.heldTurn.multiply(camera.quaternion)
   }
 
@@ -1870,6 +1890,7 @@ export class ChaseCamera implements System {
     if (this.held) {
       // Rigid in the vehicle's frame; whatever moved the vehicle is taken as accounted for.
       camera.position.copy(this.heldAt).applyQuaternion(target.quaternion).add(target.position)
+      placeCurvedCamera(target.position, camera.position, this.armRadius())
       camera.quaternion.copy(target.quaternion).multiply(this.heldTurn)
       this.previousTarget = target; this.previousPosition.copy(target.position)
       this.lastTeleportVehicle = vehicle; this.lastTeleportSeq = vehicle?.teleportSeq ?? 0
