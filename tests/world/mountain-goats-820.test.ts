@@ -759,6 +759,48 @@ it('come down beside a vehicle that lifted them and then stopped, and do not han
   expect(lifted, 'picked up at all').toBeGreaterThan(5)
 })
 
+it('do not float home into a vehicle that has stopped where they stood', () => {
+  // Two of them, one behind the other. The first has the goat out over the drop in its bubble; the second stops on its place and never comes near it.
+  let left = 0
+  for (const scale of [1, .5]) for (const width of [2.4, 40]) for (const place of [-.6, 0, .6]) for (const later of [.5, 1.5]) {
+    const ride = newBubbleRide(), pose = Object.assign(newCreaturePose(4), { z: place, hx: 1, hz: 0 }), height = (z: number) => Math.abs(z) > width / 2 ? -20 : 0
+    const speed = 6, wide = 3.6, hull = 1.9
+    let first: number | undefined
+    stand(pose, scale)
+    for (let k = 0; k < 40 / FRAME; k++) {
+      const x = speed * (k * FRAME - 4), behind = Math.min(0, x - speed * later - wide - hull)
+      stepBubbleRide(ride, pose, { radius: MOUNTAIN_GOAT.radius * scale, scale, ahead: 2.4, pace: 1, least: .5, field: true },
+        [{ id: 7, x, y: 0, z: 0, vx: speed, vz: 0, hull: wide }, { id: 8, x: behind, y: 0, z: 0, vx: behind < 0 ? speed : 0, vz: 0, hull }], FRAME, (a, b) => b - a, (_, dz) => height(place + dz) - height(place))
+      if (behind === 0) first ??= ride.lift > 0 ? ride.id : 0
+    }
+    if (first === 7) left++
+    const label = `a goat of ${scale}, ${place} m off the middle of a ledge of ${width} m, the second ${later} s behind`
+    expect(ride.lift, `still in the air, ${label}`).toBe(0)
+    expect(Math.hypot(ride.x, place + ride.z), `metres from the middle of the one that stopped, ${label}`).toBeGreaterThan(.75 * hull)
+    expect(Math.abs(place + ride.z), `metres off the middle of its ledge, ${label}`).toBeLessThan(width / 2)
+  }
+  expect(left, 'up in the bubble for the first as the second stops').toBeGreaterThan(3)
+})
+
+it('do not squeeze between two vehicles parked side by side, nor tread on the spot there', () => {
+  for (const scale of [1, .5]) for (const hull of [2, 3.6]) for (const apart of [1, 1.8, 2.2, 2.6]) for (const turned of [false, true]) for (const aside of [0, .4]) {
+    const own = hull + 1.5, ride = newBubbleRide(), pose = Object.assign(newCreaturePose(4), { x: own, z: aside, hx: 1, hz: 0 }), parked = [-1, 1].map((s, i) => ({ id: 7 + i, x: 0, y: 0, z: s * apart * hull / 2, vx: 0, vz: 0, hull }))
+    if (turned) parked.reverse()
+    Object.assign(ride, { x: -2 * own, px: own, pz: aside })
+    for (const hoof of ride.hooves) hoof.x = ride.x
+    let nearest = Infinity, trod = 0, x = 0, z = 0
+    for (let k = 0; k < 50 / FRAME; k++) {
+      const was = { x: ride.x, z: ride.z }
+      stepBubbleRide(ride, pose, { radius: MOUNTAIN_GOAT.radius * scale, scale, ahead: 2.4, pace: 1, least: .5, field: true }, parked, FRAME, (a, b) => b - a, () => 0)
+      if (!ride.lift) nearest = Math.min(nearest, ...parked.map(v => Math.hypot(own + ride.x, aside + ride.z - v.z)))
+      if (k < 40 / FRAME) { x = ride.x; z = ride.z } else trod += Math.hypot(ride.x - was.x, ride.z - was.z)
+    }
+    const label = `a goat of ${scale}, two hulls of ${hull} m ${apart} of that apart, its place ${aside} m aside`
+    expect(nearest, `metres on its feet from the middle of either, ${label}`).toBeGreaterThan(hull)
+    expect(trod - Math.hypot(ride.x - x, ride.z - z), `metres walked to get nowhere, ${label}`).toBeLessThan(.3)
+  }
+})
+
 it('turn before they walk, whichever way they stood', () => {
   // With time to spare, out of a slow vehicle's way and home again. None goes at a walk with its side or its back to the way it goes.
   for (const scale of [1, .5]) for (const line of [-1, .1, 1]) for (const face of [0, .8, 1.6, 3.1, 4.7]) {
@@ -776,7 +818,8 @@ it('turn before they walk, whichever way they stood', () => {
     }
     const label = `a goat of ${scale} that faced ${face}, a vehicle ${line} m off it`
     expect(moved, `metres it made way, ${label}`).toBeGreaterThan(.6)
-    expect(fastest, `metres a second, sideways or backwards on its way home, ${label}`).toBeLessThan(.5)
+    // Its own walk home is .7 for a grown one, and slower on a kid's legs.
+    expect(fastest, `metres a second, sideways or backwards on its way home, ${label}`).toBeLessThan(.5 * Math.sqrt(scale))
   }
 })
 

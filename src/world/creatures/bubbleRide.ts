@@ -126,8 +126,8 @@ const LAST = .5, GENTLY = 3
 const STEP = .18, RISE = .1
 /** The fastest a bubble goes, metres a second, and how long it keeps hold once the goat could stand clear by itself, seconds. */
 const OUT = 9, HOLD = .5
-/** How high it floats, metres, and how fast it comes down into a drop it is carried over, metres a second. */
-const LIFT = .3, SINK = 1.2
+/** How high it floats, metres, how fast it is raised to that, comes down into a drop it is carried over, and goes up a step in the rock, metres a second. */
+const LIFT = .3, RAISE = 1, SINK = 1.2, CLIMB = 4
 /** How close two of them stand side by side, as a share of the room their bodies take. */
 const ABREAST = .9
 /** The tightest circle a goat supposes a vehicle will go on round, one over metres. */
@@ -190,10 +190,13 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
     for (const v of vehicles) {
       if (!(Math.hypot(v.vx, v.vz) < goat.least) || Math.abs(v.y - at.y) > 2.5) continue
       const cx = delta(at.x, v.x), cz = delta(at.z, v.z), room = v.hull + .95 * goat.radius, from = Math.atan2(ride.z - cz, ride.x - cx)
+      // Not the way round that begins over the edge it stands at.
+      const rx = ride.x - cx, rz = ride.z - cz, off = Math.max(.01, Math.hypot(rx, rz)), edge = poorFooting(ride.x, ride.z)
+      const brink = (x: number, z: number) => { const s = .1 * Math.sign((z - cz) * rx - (x - cx) * rz) / off; return !edge && poorFooting(ride.x - rz * s, ride.z + rx * s) }
       for (let k = 0; k < 16; k++) {
         const x = cx + room * Math.cos(from + k * Math.PI / 8), z = cz + room * Math.sin(from + k * Math.PI / 8)
         if (taken(x, z) || poorFooting(x, z) || Math.hypot(x, z) > 2 * STRAY) continue
-        const far = Math.hypot(x - ride.x, z - ride.z), over = taken((x + ride.x) / 2, (z + ride.z) / 2), cost = far + (busy(x, z) ? 100 : 0) + (over ? 10 : 0)
+        const far = Math.hypot(x - ride.x, z - ride.z), over = taken((x + ride.x) / 2, (z + ride.z) / 2), cost = far + (busy(x, z) ? 100 : 0) + (over ? 10 : 0) + (brink(x, z) ? 20 : 0)
         if (cost < least) { least = cost; found = { x, z, far, over } }
       }
     }
@@ -327,6 +330,11 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
   // One that is on its way somewhere goes back to its own line as soon as it is past: that was chosen for its footing.
   const staying = !pushed && (wait || ride.rest < (ride.round && at.speed > STROLL ? 0 : LINGER))
   if (staying) { tx = ride.x; tz = ride.z }
+  // Nor does its bubble take it home into a vehicle that has stopped there: it is set down on the nearest free footing.
+  if (!pushed && !staying && ride.carried && taken(0, 0)) {
+    const free = taken(ride.x, ride.z) || poorFooting(ride.x, ride.z) ? outside(() => false) : undefined
+    tx = free?.x ?? ride.x; tz = free?.z ?? ride.z
+  }
   // The bubble lets go as soon as the goat can manage by itself. It has it over any ground it could not stand
   // on, there and back, and until it is down. Its own place it chose for itself.
   ride.idle = late ? 0 : ride.idle + dt
@@ -338,10 +346,14 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
   const wasUp = ride.lift > 0, wasX = ride.x, wasZ = ride.z, back = (seeks || (!pushed && !staying)) && !ride.carried
   let gx = tx - wasX, gz = tz - wasZ, gap = Math.hypot(gx, gz)
   // On its way back, or to better ground, it goes along the circle about a parked vehicle that is in between.
+  let turned = false
   if (back) for (const v of vehicles) {
     if (!(Math.hypot(v.vx, v.vz) < goat.least) || Math.abs(v.y - at.y) > 2.5) continue
     const rx = wasX - delta(at.x, v.x), rz = wasZ - delta(at.z, v.z), far = Math.max(.01, Math.hypot(rx, rz)), on = (gz * rx - gx * rz) / far
-    if (far > v.hull + .5 * goat.radius + .05 || rx * gx + rz * gz >= 0) continue
+    if (far > v.hull + .5 * goat.radius + .05 || rx * gx + rz * gz >= 0 || (gap < .3 && !taken(0, 0))) continue
+    // Where two of them stand in its way it does not squeeze between: it waits there for one to leave.
+    if (turned) { gx = gz = gap = 0; break }
+    turned = true
     // Until it is past it; or, where that has taken its place, as near to that as it gets.
     if (taken(0, 0)) gap = Math.abs(on)
     gx = -rz / far * Math.sign(on || 1) * gap; gz = rx / far * Math.sign(on || 1) * gap
@@ -350,6 +362,12 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
   const c = Math.cos(ride.turn), s = Math.sin(ride.turn), facing = ((at.hx * c - at.hz * s) * gx + (at.hx * s + at.hz * c) * gz) / Math.max(.001, gap)
   let speed = !pushed ? BACK * goat.pace * Math.sqrt(goat.scale) : ride.carried ? Math.min(top, Math.max(pace, 1.5 * gap / Math.max(.12, soonest))) : going
   if (!ride.carried && at.speed < STILL * goat.scale && facing < .7) speed = Math.min(speed, Math.max(EDGES * Math.sqrt(goat.scale), pushed ? 1.1 * gap / Math.max(.05, due) : 0))
+  // Its bubble rises with the rock under it: at a step in that it goes slower, sooner than shoot up it.
+  if (pushed && ride.carried) for (let k = 0; k < 6; k++) {
+    const go = Math.min(1, speed * dt / Math.max(.001, gap))
+    if (floor(wasX + gx * go, wasZ + gz * go) - (wasUp ? ride.y : rise(wasX, wasZ)) <= CLIMB * dt) break
+    speed *= .7
+  }
   const reach = speed * dt
   if (gap <= reach) { ride.x += gx; ride.z += gz } else { ride.x += gx / gap * reach; ride.z += gz / gap * reach }
   // With its place taken there is nowhere to get to: it goes as far as there is ground, and stands there.
@@ -357,7 +375,7 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
   // One walking where there is no footing to go round by, and about to walk into a parked vehicle, has its bubble there as before a driven one.
   if (goat.field && !ride.carried && at.speed > STROLL && vehicles.some(v => Math.hypot(v.vx, v.vz) < goat.least && Math.abs(v.y - at.y) <= 2.5
     && Math.hypot(delta(v.x, at.x) + ride.x, delta(v.z, at.z) + ride.z) < v.hull - TOUCH)) { ride.carried = true; ride.idle = 0 }
-  ride.lift += ((ride.carried ? LIFT : 0) - ride.lift) * Math.min(1, dt * 7)
+  ride.lift += Math.min(RAISE * dt, ((ride.carried ? LIFT : 0) - ride.lift) * Math.min(1, dt * 7))
   if (!ride.carried && ride.lift < .004) ride.lift = 0
   // From the ground it was picked up off it goes level out over a drop, and then gently down.
   ride.y = ride.lift > 0 ? Math.max(floor(ride.x, ride.z), (wasUp ? ride.y : rise(wasX, wasZ)) - SINK * dt) : 0
