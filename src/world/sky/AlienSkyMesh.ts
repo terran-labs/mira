@@ -33,7 +33,8 @@ import {
 } from 'three/tsl'
 import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburst'
 import { FLAT_CLOUD_MOON, SIERRA_CLOUD_FILL } from '../../fx/post/cloudLook'
-import { cloudSolarExcessTrans, sierraCloudEdgeRadiance } from '../../fx/post/sunGlare'
+import { CLOUD_SUN_TRIGGER_LO, cloudCompositeHdr, cloudSolarExcessTrans, sierraCloudEdgeRadiance } from '../../fx/post/sunGlare'
+import { createPaintedDeck } from './paintedDeck'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../weather/haze'
 import { skyAuroraActivity, skyAuroraConfluence, skyBodyNightLift, skyBodyTerminatorSoftness, skyIonosphereAurora, skyLimbShafts, skyOrbitalStars, skyPlanetaryAtmo, skySunLook } from '../../../shared/previewParams'
 import { cloudSpeed, skyIonoLayers, skyUnderwaterSun, skyViewLut } from './skyParams'
@@ -1073,6 +1074,8 @@ export class AlienSkyMesh extends Mesh {
   cloudDomeBlend = 0
   // The reflection capture forces cloudLayerVisible and always sees the whole dome.
   private readonly cloudVisibility = uniform(1).setGroup(renderGroup).onRenderUpdate(() => this.cloudLayerVisible ? 1 : this.cloudDomeBlend)
+  /** The march's deck painted on the dome where no level marches it (sky.paintedDeck, paintedDeck.ts, issue 954). */
+  readonly paintedDeck = createPaintedDeck()
 
 
   /**
@@ -1930,7 +1933,23 @@ export class AlienSkyMesh extends Mesh {
         const coverage = this.cloudCoverage as N
         const elevationU = this.cloudElevation as N
         // Skip shell ray-sphere math on every sky pixel when volumetric clouds replace the dome layer.
-        If(coverage.greaterThan(0.0).and(this.cloudVisibility.greaterThan(0)), () => {
+        // The painted deck (sky.paintedDeck above 0, issue 954): the march's own deck in place of the dome's
+        // noise clouds, composited as the post chain composites the volume, so both levels show one sky.
+        const paintedMode = this.paintedDeck.mode as N
+        If(paintedMode.greaterThan(0.5).and(coverage.greaterThan(0.0)).and(this.cloudVisibility.greaterThan(0)), () => {
+          const painted = (this.paintedDeck.node(direction, cameraPosition, this.haze as never) as N).mul(this.cloudVisibility).toVar()
+          If(painted.a.greaterThan(0.0005), () => {
+            // Thin Alpine edges take the sky behind them (PostChain's backdrop composite, issue 800).
+            const daylight = this.cloudGlacialDaylight as N
+            If(daylight.greaterThan(0.001).and(painted.a.lessThan(0.60)).and(direction.y.greaterThan(0.015)).and(cosTheta.lessThan(0.9975)), () => {
+              If(max(texColor.r, max(texColor.g, texColor.b)).lessThanEqual(CLOUD_SUN_TRIGGER_LO), () => {
+                painted.rgb.assign(sierraCloudEdgeRadiance(painted.rgb, texColor.mul(painted.a), painted.a, daylight))
+              })
+            })
+            texColor.assign(cloudCompositeHdr(texColor, painted))
+          })
+        })
+        If(paintedMode.lessThan(0.5).and(coverage.greaterThan(0.0)).and(this.cloudVisibility.greaterThan(0)), () => {
           // The layer's shell round the planet (atmoNodes.cloudShellNode): in view wherever the ray meets it.
           const shell = cloudShellNode(direction)
           If(select(atmoOn, shell.fade, direction.y).greaterThan(0.0), () => {
