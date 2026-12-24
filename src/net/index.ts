@@ -107,7 +107,7 @@ import { ServerClock } from './Clock'
 import { Connection, closePreconnectedSocket, preconnectRoomSocket, serverUrl } from './Connection'
 import { VehicleNameplates as NameTags, type NameplateInfo as TagInfo } from '../ui/nameplates/VehicleNameplates'
 import { terrainOcclusion } from '../ui/nameplates/terrain'
-import { planetDayLength } from '../world/sky/dayCycle'
+import { currentHour, planetDayLength } from '../world/sky/dayCycle'
 import { currentPlanet } from '../world/planets'
 import { applyRoomWorld, netExtrapolate, netInterpDelay, netMaxDelay, netProxyBlend, netProxyRadius, netSendRate } from './params'
 import { createWorldEntry, reseatPosition, seatAfterRebuild } from '../core/worldEntry'
@@ -1009,6 +1009,7 @@ export class NetClient implements System {
       if (this.connected) this.placeArrivalAfterWelcome()
       else {
         this.arrivalSpawnNeeded = false
+        this.droveBeforeRoom = true
         if (!this.ctx.restoreArrivalPose?.(true)) {
           this.ctx.onFreshArrival?.()
           seatAfterRebuild(this.ctx.player, this.ctx.terrain, true, this.slot)
@@ -2223,8 +2224,19 @@ export class NetClient implements System {
   private shareClock(): void {
     if (this.clockShared || !this.clock.synced) return
     this.clockShared = true
+    const hour = currentHour()
     for (const use of this.clockUsers.splice(0)) use(this.roomNow)
+    // A world already being driven when its room arrived (#1008) anchored its day on this device's
+    // clock, which may be minutes from the room's: a minute is hours of a short day. The hour on
+    // screen is this world's hour, so its host sets it again on the room's clock and no sky leaps.
+    if (this.droveBeforeRoom && this.game.host === this.id) {
+      const step = Math.abs(currentHour() - hour)
+      if (Math.min(step, 24 - step) > 0.02) params.set('sun.timeOfDay', hour, 'preset')
+    }
   }
+
+  /** The player was seated and driving before any room answered. */
+  private droveBeforeRoom = false
 
   private botMatchKey = 'unset'
   private botMatchIt: Vehicle | null = null

@@ -9,7 +9,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
 import { CLOSE_ROOM_UNAVAILABLE, PROTOCOL_VERSION } from '../../shared/protocol'
+import { params } from '../../shared/params'
 import { NetClient } from '../../src/net'
+import { bindDayClock, currentHour, setDayClock } from '../../src/world/sky/dayCycle'
 import { emptyInputLike } from './helpers'
 
 function makeNetHarness(room: string) {
@@ -168,6 +170,42 @@ describe('a world opened alone becomes shared in place', () => {
       expect(refusals).toEqual([])
     } finally {
       net.dispose()
+    }
+  })
+
+  it('keeps the hour on screen when this device\'s clock is minutes from the room\'s', () => {
+    vi.useFakeTimers({ now: 1_798_000_000_000 })
+    setDayClock(() => Date.now() / 1000)
+    const unbind = bindDayClock()
+    const { net, sockets } = makeNetHarness(own)
+    try {
+      net.onRoomClock(setDayClock)
+      params.set('sun.dayLength', 720, 'preset')
+      params.set('sun.timeOfDay', 9, 'preset')
+      net.conn.open()
+      net.finishArrivalPlacement()
+      const before = currentHour()
+      net.shareInto(shared)
+      const socket = sockets.at(-1)!
+      socket.onopen?.()
+      // The room took the world as sent, and its clock is three minutes ahead of this device.
+      const roomSeconds = () => Date.now() / 1000 + 180
+      const message = JSON.parse(welcome(shared))
+      socket.onmessage?.({ data: JSON.stringify({ ...message, params: hello(socket).params, serverTime: roomSeconds() }) })
+      net.update(1.1)
+      const ping = socket.sent.filter((m): m is string => typeof m === 'string').map(m => JSON.parse(m)).find(m => m.type === 'ping')
+      expect(ping).toBeTruthy()
+      socket.onmessage?.({ data: JSON.stringify({ type: 'pong', t: ping.t, serverTime: roomSeconds() }) })
+      net.update(0.1)
+      expect(net.clock.synced).toBe(true)
+      expect(net.clock.now()).toBeCloseTo(roomSeconds(), 0)
+      const step = Math.abs(currentHour() - before)
+      expect(Math.min(step, 24 - step)).toBeLessThan(0.1)
+    } finally {
+      net.dispose()
+      unbind()
+      setDayClock(() => Date.now() / 1000)
+      vi.useRealTimers()
     }
   })
 
