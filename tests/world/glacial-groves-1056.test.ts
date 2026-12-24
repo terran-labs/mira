@@ -208,7 +208,8 @@ describe('Groves: plants gather with open ground between (#1056)', () => {
           const tip = pigment.getW(i)
           const packed = glow.getW(i)
           expect(tip, label).toBeGreaterThanOrEqual(0)
-          expect(tip, label).toBeLessThanOrEqual(1)
+          // A needle's or an icicle's ramp is steeper than 1, never wild.
+          expect(tip, label).toBeLessThanOrEqual(1.5)
           // The species survives interpolation: every vertex sits inside its own whole number.
           expect(Math.floor(packed), label).toBe(species.indexOf(v.kind))
           expect(packed - Math.floor(packed), label).toBeGreaterThanOrEqual(CORE_BASE - 1e-6)

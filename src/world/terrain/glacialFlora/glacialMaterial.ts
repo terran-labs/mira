@@ -61,7 +61,7 @@ export const glacialBodyTone = defineParam<number>({
  *   3. delete the `lights` uniform, the `only` argument and the two `mix` lines at the end of
  *      createGlacialFloraMaterial, leaving `colorNode = small.color` and `emissiveNode = small.emissive`;
  *   4. delete `flora.glacialLight` above and its line in applyGlacialLight.
- *   5. delete whichever of `veinLines` and `cracks` the chosen take does not call.
+ *   5. delete whichever of `veinLines`, `sepalVeins` and `cracks` the chosen take does not call.
  * Nothing in `surface`, `smallLook` or the chosen take reads anything the deleted parts make.
  * `createGlacialFloraMaterial(atlas, take)` already builds exactly that shader for one take, and
  * tests/world/glacial-groves-1056.test.ts builds all of them and reports their size.
@@ -167,6 +167,29 @@ function veinLines(s: Surface, far: N, own: N): N {
 }
 
 /**
+ * A Sunrose sepal's veins: one midrib and five side veins that leave it at uneven heights on
+ * alternate sides, curve toward the tip and thin to nothing before the edge. Drawn, because the
+ * atlas's own vessels are evenly spaced chevrons, which read as a circuit board when lit. A
+ * sepal's uv runs 0 to 1 across it, 0.5 on its midline, and 0 to 1 from heart to tip.
+ */
+function sepalVeins(s: Surface): N {
+  const t = s.coord.y
+  const across = s.coord.x.sub(0.5)
+  const side = (from: number, turn: 1 | -1, reach: number, rise: number): N => {
+    const out = across.mul(turn)
+    const spent = out.div(reach).oneMinus().saturate()
+    const off = t.sub(from).sub(out.mul(rise)).sub(out.mul(out).mul(1.6)).abs()
+    return soft(off.div(spent.mul(0.015).add(0.001)).oneMinus()).mul(spent).mul(step(0, out))
+  }
+  return soft(across.abs().div(t.mul(-0.022).add(0.03)).oneMinus())
+    .max(side(0.16, 1, 0.34, 0.5))
+    .max(side(0.27, -1, 0.4, 0.62))
+    .max(side(0.41, 1, 0.3, 0.45))
+    .max(side(0.5, -1, 0.26, 0.7))
+    .max(side(0.66, 1, 0.2, 0.55))
+}
+
+/**
  * Heartwood showing through bark: five narrow cracks, each in a groove between two ribs, widest
  * and brightest at its top where a branch forks off and fading down the trunk. None is longer
  * than about a quarter of it. From far each shrinks to the fork itself, a point.
@@ -193,7 +216,7 @@ function cracks(s: Surface, far: N, own: N): N {
  * 0 to 1 and the plant's alone.
  */
 const TAKES: Record<1 | 2 | 3, { gain: number; mask: (s: Surface, far: N, own: N) => N }> = {
-  // Tips: the last fifth of a part that ends in a light, fading softly toward its base. A far
+  // Tips: the last tenth of a part that ends in a light, fading softly toward its base. A far
   // tip is brighter for the pixels it has lost.
   1: {
     gain: 1.6,
@@ -203,14 +226,17 @@ const TAKES: Record<1 | 2 | 3, { gain: number; mask: (s: Surface, far: N, own: N
     },
   },
   // Veins: on bark the drawn lines, gone by LINE_FAR but for a glow where they gather at the
-  // crown; on a leaf the atlas's own vessels, squared to their fine centres, which its mips
+  // crown; on a Sunrose's sepal its drawn midrib and side veins, a glow at the heart from far;
+  // on any other leaf the atlas's own vessels, squared to their fine centres, which its mips
   // already average with distance.
   2: {
     gain: 0.9,
     mask: (s, far, own) => {
       const thread = s.coord.w.negate().max(0)
       const bark = veinLines(s, far, own).mul(far.oneMinus()).add(smoothstep(0.7, 1, thread).mul(far).mul(0.12))
-      return thread.mul(mix(s.map.r.mul(s.map.r).mul(2.8), bark, s.bark))
+      // Only a sepal's vein mask is a whole 1 (glacialSpecies.ts).
+      const leaf = mix(s.map.r.mul(s.map.r).mul(2.8), mix(sepalVeins(s), float(0.1), far).mul(1.1), step(0.9, s.leaf))
+      return thread.mul(mix(leaf, bark, s.bark))
     },
   },
   // Core: seen into. Through a bud's wall where it faces the eye, dark toward its outline, and

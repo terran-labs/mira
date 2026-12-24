@@ -20,10 +20,11 @@ export const CORE_SPAN = 0.5
 /**
  * A tip's light begins where the mask passes this (#1056). A part that ends in a light carries a
  * straight ramp along its length, `lit(strength) * t`, which any mesh however coarse holds
- * exactly: at full strength the light is the last fifth of the part, fading softly toward its
- * base, and a weaker tip is both shorter and dimmer.
+ * exactly: at full strength the light is the last tenth of the part, fading softly toward its
+ * base, and a weaker tip is both shorter and dimmer. A part too thin to show a tenth of itself,
+ * a needle or an icicle, takes a steeper ramp (above 1) and is lit further down.
  */
-export const TIP_FROM = 0.8
+export const TIP_FROM = 0.9
 const lit = (strength: number) => TIP_FROM + (1 - TIP_FROM) * strength
 
 /**
@@ -82,6 +83,8 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
       tint: color(hue),
       light: color(hue, shine),
       tip: 1,
+      // An anther stands in front of the lit heart and catches a little of it.
+      core: 0.18,
     }))
   }
 
@@ -184,9 +187,10 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
             tint: color(l % 3 ? 0x064366 : 0x34799a).lerp(color(0xe7ffff), v),
             light: color(0x56ecff, 0.28 * v),
             vein: 0.5,
-            // Every third blade of a lit spray ends in a light, each at its own strength: a few
-            // points in a cluster, one of them left in the far mesh.
-            tip: litTwig && l % 3 === 0 ? lit(0.5 + 0.125 * ((l * 7 + j * 3 + i) % 5)) * v : 0,
+            // Every third blade of a lit spray ends in a light, each over its own length, a
+            // seventh to a third of the blade: a few points in a cluster, one of them left in
+            // the far mesh.
+            tip: litTwig && l % 3 === 0 ? (1.05 + 0.0625 * ((l * 7 + j * 3 + i) % 5)) * v : 0,
             thread: litTwig ? 0.2 + 0.5 * (1 - v) : 0,
           }))
         }
@@ -199,7 +203,9 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
               tint: color(v ? 0xa8faff : 0x26558e),
               light: color(0x4cdcff, 0.57 * v),
               vein: 0.35,
-              tip: litTwig ? v : 0,
+              // One icicle of every twig ends in a faint pale drop, and all three of a lit twig's
+              // in a brighter one, so a tree takes part close up.
+              tip: (litTwig ? 1.1 : l === 0 ? 0.97 : 0) * v,
             }))
           }
       }
@@ -211,10 +217,10 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
         a = (i * tau) / 9 + 0.37 * whorl
       const length = 2.18 - 0.47 * whorl + 0.19 * random()
       const lift = 0.44 + 0.49 * whorl + 0.25 * random()
-      // Most sepals end in a light, each at its own strength. Their own stream, so the choice is
+      // More than half the sepals end in a light, each at its own strength. Their own stream, so the choice is
       // the same at every level of detail and moves nothing else. The far mesh keeps a third.
       const own = rng(seed + 104729 * (i + 1))
-      const litSepal = own() < 0.78 && (tier !== 2 || i % 3 === 0)
+      const litSepal = own() < 0.6 && (tier !== 2 || i % 3 === 0)
       const glint = lit(0.45 + 0.55 * own())
       patch(pick(16, 8, 4), pick(12, 6, 2), (u, t) => {
         const s = cos(tau * u),
