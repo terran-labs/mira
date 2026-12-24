@@ -17,11 +17,9 @@
  * approach's mouth on six of the eight, by design. So the checksums are gone and the reload is
  * held where that ground moved and at the places a player parks.
  *
- * Worlds: seeds 1 and 373048 at relief 0, 1 and 2, on the settings the checksums were taken on.
- * Relief 3 is ground from before Sierra as well (Sierra is relief 4) and the checksums covered
- * it; the commit that rewrote this file called it Sierra's own ground, which was wrong. Its two
- * worlds are left out only to keep the file's seconds down, since the reload they would hold is
- * the same code on the same kind of ground.
+ * Worlds: seeds 1 and 373048 at relief 0 to 3, the eight worlds and settings the checksums were
+ * taken on. Relief 3 is ground from before Sierra as well (Sierra is relief 4); the commit that
+ * rewrote this file called it Sierra's own ground and left it out, which was wrong.
  *
  * The old ground itself is not kept anywhere to load. Today's ground taken as having moved 3 m
  * either way under the saved vehicle stands in for it: what the reload must survive is a
@@ -49,10 +47,19 @@ import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { defaultTerrainSettings, KIND_ALPINE, LOOK_ALPINE } from '../../src/world/terrain/settings'
 import { harness } from '../vehicles2/harness'
 
-beforeAll(initPhysics)
+beforeAll(async () => {
+  await initPhysics()
+  // Rapier reads its clock from the global object, which it looks for once, at its first step, and
+  // takes `window` where there is one. Each test below stands a bare EventTarget in for `window`
+  // (the resume session listens on it), so a first step taken after that finds a global with no
+  // `performance` and the step traps ("RuntimeError: unreachable"). One step of an empty world
+  // here settles the lookup on the real global first, as the earlier tests of
+  // tests/vehicles2/no-reset.test.ts happen to do for its resume test.
+  harness(9.81, false)
+})
 afterEach(() => { vi.unstubAllGlobals() })
 
-const SAVED: ReadonlyArray<[seed: number, relief: number]> = [[1, 0], [1, 1], [1, 2], [373048, 0], [373048, 1], [373048, 2]]
+const SAVED: ReadonlyArray<[seed: number, relief: number]> = [[1, 0], [1, 1], [1, 2], [1, 3], [373048, 0], [373048, 1], [373048, 2], [373048, 3]]
 /** How far the ground is taken to have risen or fallen under a saved vehicle, metres. */
 const MOVED = 3
 /** Depth of the hollow taken as flooded, metres. */
