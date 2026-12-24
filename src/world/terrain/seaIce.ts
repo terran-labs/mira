@@ -9,7 +9,7 @@
  * Inland Alpine ice uses the same material and friction with its own clipped surfaces.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, attribute, cameraPosition, color, dot, float, mix, positionLocal, positionWorld, select, smoothstep, texture, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
+import { Fn, If, Loop, abs, attribute, cameraPosition, color, dot, float, mix, positionLocal, positionWorld, select, smoothstep, uniform, uniformArray, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, fastNoise3, useShaderF16 } from '../../core/shaderF16'
 import { params } from '../../../shared/params'
 import { longFrames } from '../../core/longFrames'
@@ -69,27 +69,61 @@ export function createSeaIceCollider(world: RAPIER.World, data: TerrainData, cen
 }
 
 
-/** Solid ice everywhere: the lead field before a world with leads sets one. */
-const NO_LEADS = (() => {
-  const tex = new THREE.DataTexture(new Float32Array([48]), 1, 1, THREE.RedFormat, THREE.FloatType)
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping
-  tex.needsUpdate = true
-  return tex
-})()
-/** The open leads' signed edge distance over the world tile (seaLeads.ts bakeLeadField), shared by every sea-ice material. */
-const leadField = texture(NO_LEADS)
-const leadTile = uniform(2048)
+/**
+ * Open leads (#892) for the ice's look: the capsules nearest the camera, already shifted to the
+ * image of the wrapping tile nearest it, as uniforms. No texture: the ice reads no texture at all
+ * (#813, tests/water/frozen-shore-813.test.ts). The edge distance is evaluated exactly per
+ * fragment over at most LEAD_SLOTS capsules, so the rim is smooth at any distance.
+ */
+export const LEAD_SLOTS = 24
+const leadEnds = uniformArray(Array.from({ length: LEAD_SLOTS }, () => new THREE.Vector4()), 'vec4')
+const leadRadii = uniformArray(Array.from({ length: LEAD_SLOTS }, () => new THREE.Vector4()), 'vec4')
+const leadCount = uniform(0, 'int')
 const leadShelf = uniform(10)
+const slotScratch: { d: number; c: number; ox: number; oz: number }[] = []
+const byDistance = (a: { d: number }, b: { d: number }): number => a.d - b.d
 
 /**
- * Show a world's open leads on the ice (#892), or none with `field` null. The texture is the
- * caller's: it is disposed by whoever baked it, after calling this with null.
+ * Point the ice's lead uniforms at the capsules nearest (camX, camZ): call once a frame (cheap: one
+ * pass over the plan's capsules). `caps` is [ax, az, bx, bz, outer radius] runs; an empty array shows none.
  */
-export function setSeaLeadField(field: THREE.Texture | null, tile: number, shelf: number): void {
-  leadField.value = field ?? NO_LEADS
-  leadTile.value = tile > 0 ? tile : 2048
+export function updateSeaLeadSlots(caps: Float64Array, shelf: number, size: number, camX: number, camZ: number): void {
+  const n = caps.length / 5
+  // Entries are kept and reused, so a frame allocates nothing once the plan's size is reached.
+  while (slotScratch.length < n) slotScratch.push({ d: 0, c: 0, ox: 0, oz: 0 })
+  for (let c = 0; c < n; c++) {
+    const k = c * 5, mx = (caps[k] + caps[k + 2]) / 2, mz = (caps[k + 1] + caps[k + 3]) / 2
+    const ox = size > 0 ? size * Math.round((camX - mx) / size) : 0, oz = size > 0 ? size * Math.round((camZ - mz) / size) : 0
+    const dx = mx + ox - camX, dz = mz + oz - camZ
+    const e = slotScratch[c]
+    e.d = dx * dx + dz * dz; e.c = c; e.ox = ox; e.oz = oz
+  }
+  const live = slotScratch.length === n ? slotScratch : slotScratch.slice(0, n)
+  if (n > LEAD_SLOTS) live.sort(byDistance)
+  const count = Math.min(LEAD_SLOTS, n)
+  const ends = leadEnds.array as THREE.Vector4[], radii = leadRadii.array as THREE.Vector4[]
+  for (let i = 0; i < count; i++) {
+    const { c, ox, oz } = live[i], k = c * 5
+    ends[i].set(caps[k] + ox, caps[k + 1] + oz, caps[k + 2] + ox, caps[k + 3] + oz)
+    radii[i].set(caps[k + 4], 0, 0, 0)
+  }
+  leadCount.value = count
   leadShelf.value = shelf > 0 ? shelf : 10
 }
+
+/** Signed distance to the nearest lead's outer shelf edge in the slots, metres (+ on the ice; 48 with none near). */
+const leadEdge = Fn(([p]: [THREE.Node<'vec2'>]) => {
+  const best = float(48).toVar()
+  Loop(leadCount, ({ i }: { i: THREE.Node<'int'> }) => {
+    const e = leadEnds.element(i) as unknown as THREE.Node<'vec4'>
+    const a = e.xy, ab = e.zw.sub(a)
+    const ap = p.sub(a)
+    const t = dot(ap, ab).div(dot(ab, ab).max(1e-6)).clamp(0, 1)
+    const d = ap.sub(ab.mul(t)).length().sub((leadRadii.element(i) as unknown as THREE.Node<'vec4'>).x)
+    best.assign(best.min(d))
+  })
+  return best
+})
 
 /**
  * The ice sheet's look, from the driver's seat to the horizon. All generated from world
@@ -291,8 +325,7 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
   // Inside: the submerged shelf of pale ice going blue and then black as it drops away, under calm
   // glassy water. At the edge: a thin dark wet line, and on the ice a few metres of brash and snow
   // piled along the lip, broken up by the ice's own grain so the rim is never a clean cut-out.
-  const leadUv = positionWorld.xz.add(leadTile.mul(0.5)).div(leadTile)
-  const sd = texture(leadField, leadUv).r.add(grain.mul(18)).toVar()
+  const sd = leadEdge(positionWorld.xz).add(grain.mul(18)).toVar()
   const sunk = smoothstep(0, leadShelf.negate(), sd).toVar()
   const wetWater = float(1).sub(smoothstep(-0.6, 0.15, sd)).toVar()
   const shelfCol = mix(vec3(0.42, 0.62, 0.7), vec3(0.008, 0.026, 0.045), sunk.mul(sunk).mul(0.6).add(sunk.mul(0.4)))

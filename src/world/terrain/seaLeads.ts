@@ -19,7 +19,6 @@
  * hashing and + - * / sqrt only, so every client plans the same leads bit for bit. Leads keep to
  * water deep enough for whales and well away from land, spawn pads, roads and bases.
  */
-import * as THREE from 'three/webgpu'
 import { hash2, subSeed } from './noise'
 import type { TerrainData } from './generate'
 
@@ -336,29 +335,3 @@ export function iceTopAt(data: TerrainData, grid: Float32Array, x: number, z: nu
   return h11 + (grid[i + n] - h11) * (1 - fx) + (grid[i + 1] - h11) * (1 - fz)
 }
 
-/** Texels per side of the lead field the ice material samples. */
-export const LEAD_FIELD_TEXELS = 512
-
-/**
- * The lead field for the ice's look: the signed edge distance, clamped to +/- 48 m, on a texture over
- * the world tile (repeat wrapped, as the world is). Generated at run time, never shipped.
- */
-export function bakeLeadField(plan: LeadPlan, texels = LEAD_FIELD_TEXELS): THREE.DataTexture {
-  const data = new Float32Array(texels * texels)
-  const step = plan.size / texels, half = plan.size / 2
-  for (let j = 0; j < texels; j++) {
-    const z = -half + (j + 0.5) * step
-    for (let i = 0; i < texels; i++) {
-      const d = leadEdgeAt(plan, -half + (i + 0.5) * step, z)
-      data[j * texels + i] = d > 48 ? 48 : d < -48 ? -48 : d
-    }
-  }
-  const tex = new THREE.DataTexture(data, texels, texels, THREE.RedFormat, THREE.FloatType)
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping
-  tex.magFilter = THREE.LinearFilter
-  tex.minFilter = THREE.LinearFilter
-  tex.generateMipmaps = false
-  tex.name = 'sea-lead-field'
-  tex.needsUpdate = true
-  return tex
-}

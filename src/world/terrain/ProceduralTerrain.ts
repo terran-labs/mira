@@ -28,8 +28,8 @@ import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
 import { createTerrainColliders, recenterTerrainColliders } from './collider'
 import { adoptRealHoleState, applyRealHoleOpenings, realHoleState, realHoleTrial, supportBelowAt } from './caves/realHoles'
-import { createSeaIceCollider, seaFrozen, setSeaLeadField } from './seaIce'
-import { LEAD_WATER_EPS, bakeLeadField, emptyLeadPlan, iceTopAt, iceTopGrid, planLeads, type LeadPlan } from './seaLeads'
+import { createSeaIceCollider, seaFrozen, updateSeaLeadSlots } from './seaIce'
+import { LEAD_WATER_EPS, emptyLeadPlan, iceTopAt, iceTopGrid, planLeads, type LeadPlan } from './seaLeads'
 import { seaLeadCount, seaLeadLength, seaLeadPools, seaLeadShelf, seaLeadWidth } from '../../../shared/seaLeadParams'
 import { alpineIceLine, alpineIceWaveScale, terrainSnowHeight } from './alpineIce'
 import { lavaSurfaceAt, liquidFlowAt } from './lava'
@@ -524,6 +524,8 @@ export class ProceduralTerrain implements Terrain {
         // (a few hundred objects) and anything new (a joined vehicle, rebuilt particles) is
         // bent too. The sky is left alone. Nothing is touched while the curve is 0.
         updateCurve(game.camera.position, this.size)
+        // The open leads nearest the camera, for the ice's look (#892).
+        updateSeaLeadSlots(this.leadPlan.caps, this.leadPlan.shelf, this.data.size, game.camera.position.x, game.camera.position.z)
         // The caverns nearest the camera, for the shaders' sky access (#715).
         followSkyAccess(game.camera.position.x, game.camera.position.z)
         // After the curve: level of detail also hides chunks that are over the horizon.
@@ -869,7 +871,6 @@ export class ProceduralTerrain implements Terrain {
    */
   private leadPlan: LeadPlan = emptyLeadPlan(1, 0, 10)
   private iceTops: Float32Array | null = null
-  private leadField: THREE.DataTexture | null = null
   private leadKey = ''
   /** Plan the leads again only when the world, the sea level or their shape changes. */
   private syncLeads(frozen: boolean, sea: number): void {
@@ -877,12 +878,8 @@ export class ProceduralTerrain implements Terrain {
     const key = frozen ? `${this.data.seed}|${this.version}|${sea}|${o.leads}|${o.pools}|${o.width}|${o.length}|${o.shelf}` : ''
     if (key === this.leadKey) return
     this.leadKey = key
-    this.leadField?.dispose()
-    this.leadField = null
     this.leadPlan = frozen ? planLeads(this.data, sea, o) : emptyLeadPlan(this.data.size, sea, o.shelf)
     this.iceTops = this.leadPlan.count ? iceTopGrid(this.data, this.leadPlan) : null
-    if (this.iceTops) this.leadField = bakeLeadField(this.leadPlan)
-    setSeaLeadField(this.leadField, this.data.size, o.shelf)
     this.liquidCacheCount = 0
   }
   /** The ice top at (x, z): the sheet, shelving down into each open lead (-Infinity under open water or with no frozen sea). */
@@ -2533,9 +2530,7 @@ export class ProceduralTerrain implements Terrain {
       this.colliders.length = 0
     }
     if (this.ice) { this.game.world.removeCollider(this.ice, false); this.ice = null }
-    setSeaLeadField(null, 0, 0)
-    this.leadField?.dispose()
-    this.leadField = null
+    updateSeaLeadSlots(new Float64Array(0), 0, 0, 0, 0)
     if (getActiveSurfBreaks().breaks === this.activeSurfBreaks) setActiveSurfBreaks([], 2048)
   }
 }
