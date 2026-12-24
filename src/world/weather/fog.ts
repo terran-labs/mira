@@ -23,7 +23,7 @@ import * as THREE from 'three/webgpu'
 import { Fn, If, abs, asin, cameraPosition, cos, cameraWorldMatrix, clamp, min, dot, exp, float, inverseSqrt, max, mix, modelWorldMatrix, output, positionView, positionWorld, renderGroup, select, smoothstep, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { defineParam, params } from '../../../shared/params'
-import { alpineRevisionParam, fogDayDensity, fogNightDensity, fogNightLight, fogValleyFalloff, weatherAlpineValleyMist } from '../../../shared/previewParams'
+import { alpineRevisionParam, fogDayDensity, fogNightDensity, fogNightLight, fogValleyFalloff, mireWetland, weatherAlpineValleyMist } from '../../../shared/previewParams'
 import { seaLevel } from '../seaLevel'
 import { FOG_BANK_ALBEDO, FOG_BANK_LIT_SATURATION, FOG_BANK_SUN_FLOOR, FOG_BANK_SATURATION, FOG_BANK_TAU_MAX, FOG_BANK_WARM } from './fogMap'
 import { atmosphereValue, storminess } from './params'
@@ -189,12 +189,32 @@ export function alpineValleyMistFactorCpu(
   return Math.min(1 - Math.exp(-tau), maxOpacity)
 }
 
+/**
+ * The Mire's wetland air (#919, terrain.mireWetland): the haze that thins with height is made
+ * thicker at the water and lower, and the even distance fog, which has no height in it and
+ * veils a view from high ground as much as one along the flats, is cut to this share. The
+ * world's own sliders still scale all three.
+ */
+export const MIRE_AIR = { haze: 2.2, height: 0.6, uniform: 0.4 } as const
+let lookParam = params.get('terrain.look')
+/** True on the Mire while its wetland look is on. */
+export function mireAirOn(): boolean {
+  if (!(mireWetland.value > 0)) return false
+  if (!lookParam) lookParam = params.get('terrain.look')
+  return Number(lookParam?.value) === 8
+}
+/** The share of `weather.fogDensity` in use: 1 everywhere but the Mire's wetland air. */
+export function uniformFogShareNow(): number {
+  return mireAirOn() ? MIRE_AIR.uniform : 1
+}
+
 /** The haze numbers the shader uses now, from the sliders, storminess and the atmosphere. */
 export function hazeNow(out = { density: 0, height: 70, sea: 0 }): { density: number; height: number; sea: number } {
   const air = Math.max(0, atmosphereValue())
   const s = storminess.value
-  out.density = air > 0 ? hazeDensity.value * fogLighting.densityScale * air * (1 + STORM_THICKEN * s) : 0
-  out.height = hazeHeight.value * (1 + STORM_LIFT * s)
+  const mire = mireAirOn()
+  out.density = air > 0 ? hazeDensity.value * fogLighting.densityScale * air * (1 + STORM_THICKEN * s) * (mire ? MIRE_AIR.haze : 1) : 0
+  out.height = hazeHeight.value * (1 + STORM_LIFT * s) * (mire ? MIRE_AIR.height : 1)
   out.sea = seaLevel()
   return out
 }

@@ -1905,7 +1905,8 @@ function mireReedBeds(): LayerSpec {
       const band = rise < MIRE_REED_BAND.full ? 1 : smooth(MIRE_REED_BAND.top, MIRE_REED_BAND.full, rise)
       if (unit(h, 22) > 0.92 * stand * band) return
       // Tallest at the water's edge, shorter up the bank and at a stand's ragged rim.
-      out.scale = (1.5 + 0.9 * unit(h, 2)) * (0.6 + 0.4 * band) * (0.7 + 0.3 * stand)
+      // The cover's height cap presses tall plants together, so the spread is kept below it.
+      out.scale = (0.55 + 0.75 * unit(h, 2)) * (0.6 + 0.4 * band) * (0.7 + 0.3 * stand)
       out.lx = 0.1 * (unit(h, 7) - 0.5); out.lz = 0.1 * (unit(h, 9) - 0.5)
       setTint(out, unit(h, 4) < 0.3 ? 0xd8c078 : 0xffffff, 0.22, h)
     },

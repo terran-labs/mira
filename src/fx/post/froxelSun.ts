@@ -3,7 +3,7 @@ import { Fn, If, clamp, dot, float, floor, inverseSqrt, ivec2, smoothstep, step,
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { fogDensity } from '../../world/sky/skyParams'
-import { aerialHeightNow, fogLighting } from '../../world/weather/fog'
+import { aerialHeightNow, fogLighting, uniformFogShareNow } from '../../world/weather/fog'
 import { atmoLive } from '../../world/sky/planetaryAtmo'
 import { shaftLook } from '../../world/weather/shaftLooks'
 import type { SunSource } from './PostChain'
@@ -101,7 +101,7 @@ export class FroxelSun {
     const h = Math.max(1, postVolumetricFogHeight.value)
     this.height.value = h
     this.invHeight.value = 1 / h
-    this.weatherSlope.value = weatherExtinctionSlope(fogDensity.value * fogLighting.densityScale * air)
+    this.weatherSlope.value = weatherExtinctionSlope(fogDensity.value * fogLighting.densityScale * uniformFogShareNow() * air)
     this.weatherInvHeight.value = atmoLive.on > 0 ? 1 / aerialHeightNow() : 0
     const casts = air > 0 && strength > 0 && this.sunlight.value.lengthSq() > 0
     if (casts) source.terrainShade?.refresh(dir)
