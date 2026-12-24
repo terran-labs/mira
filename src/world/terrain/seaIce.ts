@@ -74,8 +74,16 @@ export function createSeaIceCollider(world: RAPIER.World, data: TerrainData, cen
  * image of the wrapping tile nearest it, as uniforms. No texture: the ice reads no texture at all
  * (#813, tests/water/frozen-shore-813.test.ts). The edge distance is evaluated exactly per
  * fragment over at most LEAD_SLOTS capsules, so the rim is smooth at any distance.
+ *
+ * LEAD_SLOTS holds every capsule a world plans at the default shape (39 on seed 373048), so at the
+ * defaults nothing is ever left out and nothing pops. Turned up past that, the farthest capsules
+ * drop out: each slot carries a weight that falls from 1 to 0 over the last FADE_BAND metres before
+ * the range of the farthest one kept, so a lead fades away into plain ice at range instead of
+ * vanishing when the set changes.
  */
-export const LEAD_SLOTS = 24
+export const LEAD_SLOTS = 48
+/** Metres over which a lead at the edge of the kept set fades into plain ice. */
+const FADE_BAND = 150
 const leadEnds = uniformArray(Array.from({ length: LEAD_SLOTS }, () => new THREE.Vector4()), 'vec4')
 const leadRadii = uniformArray(Array.from({ length: LEAD_SLOTS }, () => new THREE.Vector4()), 'vec4')
 const leadCount = uniform(0, 'int')
@@ -101,11 +109,15 @@ export function updateSeaLeadSlots(caps: Float64Array, shelf: number, size: numb
   const live = slotScratch.length === n ? slotScratch : slotScratch.slice(0, n)
   if (n > LEAD_SLOTS) live.sort(byDistance)
   const count = Math.min(LEAD_SLOTS, n)
+  // Range of the farthest kept capsule, when some are left out; with all kept, nothing fades.
+  const reach = n > LEAD_SLOTS ? Math.sqrt(live[LEAD_SLOTS].d) : Infinity
   const ends = leadEnds.array as THREE.Vector4[], radii = leadRadii.array as THREE.Vector4[]
   for (let i = 0; i < count; i++) {
     const { c, ox, oz } = live[i], k = c * 5
     ends[i].set(caps[k] + ox, caps[k + 1] + oz, caps[k + 2] + ox, caps[k + 3] + oz)
-    radii[i].set(caps[k + 4], 0, 0, 0)
+    const d = Math.sqrt(live[i].d)
+    const fade = reach === Infinity ? 1 : Math.min(1, Math.max(0, (reach - d) / FADE_BAND))
+    radii[i].set(caps[k + 4], fade * fade * (3 - 2 * fade), 0, 0)
   }
   leadCount.value = count
   leadShelf.value = shelf > 0 ? shelf : 10
@@ -119,7 +131,9 @@ const leadEdge = Fn(([p]: [THREE.Node<'vec2'>]) => {
     const a = e.xy, ab = e.zw.sub(a)
     const ap = p.sub(a)
     const t = dot(ap, ab).div(dot(ab, ab).max(1e-6)).clamp(0, 1)
-    const d = ap.sub(ab.mul(t)).length().sub((leadRadii.element(i) as unknown as THREE.Node<'vec4'>).x)
+    const r = leadRadii.element(i) as unknown as THREE.Node<'vec4'>
+    // A capsule fading out at the edge of the kept set reads as plain ice by its weight's fall (r.y).
+    const d = mix(float(48), ap.sub(ab.mul(t)).length().sub(r.x), r.y)
     best.assign(best.min(d))
   })
   return best
