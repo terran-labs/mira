@@ -132,7 +132,7 @@ const BRUSHES: readonly Brush[] = [
   { kind: SCULPT.carve, name: 'Carve valleys', blurb: 'Dig the ground away. Below sea level the water comes in.', icon: 'M2 6h4l4 10 3-5 3 5 2-10h4M2 20h20' },
   { kind: SCULPT.level, name: 'Level ground', blurb: 'Flatten to the height where the stroke began. Good under a base.', icon: 'M3 14h18M3 14l3-5M21 14l-3-5M6 9h12M7 18h10' },
   { kind: SCULPT.smooth, name: 'Smooth', blurb: 'Soften sharp edges and steps.', icon: 'M2 16c4 0 4-7 8-7s4 7 8 7 4-3 4-3' },
-  { kind: SCULPT.pond, name: 'Pour a pond', blurb: 'Fill the hollow under the brush. The surface finds its own level and never climbs a bank.', icon: 'M12 3c3 4 5 6.5 5 9a5 5 0 0 1-10 0c0-2.5 2-5 5-9zM3 20c2 0 2-1.5 4.5-1.5S10 20 12 20s2-1.5 4.5-1.5S19 20 21 20' },
+  { kind: SCULPT.pond, name: 'Pour a pond', blurb: 'Dig a basin and fill it. The surface finds its own level and never climbs a bank.', icon: 'M12 3c3 4 5 6.5 5 9a5 5 0 0 1-10 0c0-2.5 2-5 5-9zM3 20c2 0 2-1.5 4.5-1.5S10 20 12 20s2-1.5 4.5-1.5S19 20 21 20' },
   // Roads and rivers (pathBrushes.ts): `kind` is unused for them.
   ...PATH_BRUSHES.map(b => ({ ...b, kind: SCULPT.smooth })),
 ]
@@ -165,6 +165,9 @@ const POND_REFUSED: Record<PondRefusal, string> = {
   pad: 'This would flood the arrival pad. Pour it a little further off.',
   road: 'This would flood a road. Pour it further off, or narrow the brush.',
   standing: 'Something stands here, and a pond would drown it. Pour it further off, or narrow the brush.',
+  water: 'There is water here already. Pour it further off, or narrow the brush.',
+  steep: 'This ground is too steep to hold water. Carve a hollow first, or find a gentler slope.',
+  full: 'This world has all the ponds it can hold. Undo or clear some.',
 }
 
 export class BuildMode {
@@ -1339,7 +1342,7 @@ export class BuildMode {
       can = !!hit && this.land.length < MAX_STAMPS && !dry
       text = this.land.length >= MAX_STAMPS ? 'This world has all the shaping it can hold. Undo or clear some.'
         : dry ? POND_REFUSED[dry]
-        : this.sculptKind === SCULPT.pond ? `${touch ? 'Tap a hollow, then press Shape.' : 'Click a hollow.'} Carve one first on high ground.`
+        : this.sculptKind === SCULPT.pond ? `${touch ? 'Tap open ground, then press Shape.' : 'Click open ground.'} The pond digs its own basin.`
         : hit && this.host.groundHeld?.(hit.x, hit.z) ? 'Something stands here, so this ground keeps its shape. Move the brush clear of it.'
         : touch ? 'Tap the ground, then press Shape.' : 'Click or drag on the ground. The wheel changes the brush width.'
     } else if (this.tool === 'erase') {

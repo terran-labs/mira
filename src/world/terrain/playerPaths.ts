@@ -406,6 +406,7 @@ function layRiver(data: TerrainData, sx: number, sz: number, tuning: PathTuning)
     drops: findDrops(points),
     seaMouth: course.end === 'sea' ? true : undefined,
     tributary: course.end === 'river' ? true : undefined,
+    player: true,
     bounds: { minX, maxX, minZ, maxZ },
   }
   if (pushPool) {

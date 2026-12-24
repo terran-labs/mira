@@ -18,13 +18,16 @@
  * A pond stamp ("have water flow around the terrain according to gravity") is not a height
  * change but a pour: the liquid stands in the hollow under the brush, its surface just under
  * the lowest point of the brush's rim, so it never stands higher than the ground that holds it.
+ * On open ground it digs its own basin and grades the bank above it, so a pond can be poured on
+ * any gentle slope; only ground too steep for that needs a hollow carved first.
  * It becomes one of the world's pools, exactly as an inland lake does (inlandLakes.ts), so the
  * surface, the swimming, the wakes and the maps already know it. On a lava planet it is lava.
  */
 import type { TerrainData, TerrainPass } from './generate'
 import { zoneTop } from './elevationZones'
 import { HELD, riverHold, structureHold } from './heldGround'
-import { carveLake } from './inlandLakes'
+import { type InlandLake, carveLake, lakeGround } from './inlandLakes'
+import { isLandlocked } from './settings'
 import { wrapCoord } from '../../../shared/wrap'
 import { PAD_VEGETATION_CLEAR } from './roadConstants'
 
@@ -57,8 +60,35 @@ export function pondCoversPad(data: Pick<TerrainData, 'layout' | 'size'>, x: num
   const radius = Math.max(MIN_POND, r)
   return !!data.layout?.spawns?.some(p => Math.hypot(wrapCoord(x - p.x, data.size), wrapCoord(z - p.z, data.size)) < radius + PAD_VEGETATION_CLEAR + POND_PAD_CLEAR)
 }
-/** What keeps a pond out of a place: an arrival pad, a road, or something that stands there. */
-export type PondRefusal = 'pad' | 'road' | 'standing'
+/** The bank above a pond, rise per metre: a vehicle drives out below about 0.45 (build.riverBankSlope). */
+const POND_BANK = 0.42
+/** How far from its centre a pond may cut that bank back, as a share of its radius. */
+const POND_REACH = 2.5
+/** The deepest a pond may dig, m, or this share of its radius when that is more: past it, the ground is a cliff. */
+const POND_DIG = 10, POND_DIG_SHARE = 0.6
+/** Less than this is not digging, m. */
+const TOUCHED = 0.05
+/**
+ * What keeps a pond out of a place: an arrival pad, a road, something that stands there, water that
+ * is already there, ground too steep to hold it, or a world with all the ponds it can draw.
+ */
+export type PondRefusal = 'pad' | 'road' | 'standing' | 'water' | 'steep' | 'full'
+
+/** The pond a brush of radius `r` pours at (x, z), a place in the tile: its level is just under the lowest point of its rim. */
+function pondLake(data: TerrainData, x: number, z: number, r: number): InlandLake {
+  const { resolution: n, cell, heights, size } = data
+  const m = n - 1, half = size / 2, radius = Math.max(MIN_POND, r)
+  const wrap = (i: number): number => ((i % m) + m) % m
+  let rim = Infinity
+  for (let k = 0; k < 48; k++) {
+    const a = (k / 48) * Math.PI * 2
+    rim = Math.min(rim, heights[wrap(Math.round((z + Math.sin(a) * radius + half) / cell)) * n + wrap(Math.round((x + Math.cos(a) * radius + half) / cell))])
+  }
+  return {
+    x, z, radius, surface: rim - 0.5, depth: Math.max(3, Math.min(14, radius * 0.15)), primary: false,
+    keepAbove: Infinity, bank: { grade: POND_BANK, reach: radius * POND_REACH },
+  }
+}
 /**
  * Why the world pours no pond of radius `r` at (x, z), or null where it does. The pour asks this and
  * so does the build dock while the player aims, so a pond is never refused without a word.
@@ -81,7 +111,31 @@ export function pondRefusal(data: TerrainData, x: number, z: number, r: number):
       if (held && held[i] > HELD) return 'standing'
     }
   }
-  return null
+  if ((data.lava?.pools.filter(p => p.player).length ?? 0) >= MAX_PONDS) return 'full'
+  const lake = pondLake(data, wrapCoord(x, size), wrapCoord(z, size), r)
+  if (!Number.isFinite(lake.surface)) return 'steep'
+  // At the sea's edge there is water already.
+  if (!isLandlocked(data.settings) && lake.surface < 0.3) return 'water'
+  // The dig itself: it may cut a bank back past the brush, so it answers for all the ground it moves.
+  const reach2 = radius * POND_REACH, most = Math.max(POND_DIG, radius * POND_DIG_SHARE)
+  const near = (px: number, pz: number, d: number): boolean => Math.hypot(wrapCoord(px - x, size), wrapCoord(pz - z, size)) < reach2 + d
+  const waters = [...(data.lava.lake ? [data.lava.lake] : []), ...data.lava.pools.filter(p => !p.player)].filter(p => near(p.x, p.z, p.radius + SHORE_REACH))
+  const river = data.lava.rivers.some(v => !v.player && v.points.some(p => near(p.x, p.z, v.width + 40))) ? riverHold(data) : null
+  let no: PondRefusal | null = null
+  lakeGround(data, lake, data.seed, (i, height, d) => {
+    const dug = data.heights[i] - height
+    if (no || dug < TOUCHED) return
+    if (data.roadDist[i] < POND_ROAD_CLEAR) no = 'road'
+    else if (held && held[i] > HELD) no = 'standing'
+    else if (river && river[i] > HELD) no = 'water'
+    // A bank still being cut at the end of its reach would stop in a wall.
+    else if (dug > most || (dug > 1 && d > reach2 - cell * 1.5)) no = 'steep'
+    else for (const w of waters) {
+      const px = (i % n) * cell - half, pz = Math.floor(i / n) * cell - half
+      if (height < w.surface + SHORE_KEEP && Math.hypot(wrapCoord(px - w.x, size), wrapCoord(pz - w.z, size)) < w.radius + SHORE_REACH) { no = 'water'; break }
+    }
+  })
+  return no
 }
 /** Hand shaping never lifts or digs the ground past this many metres from where the planet put it. */
 const MAX_CHANGE = 220
@@ -204,41 +258,14 @@ export function applySculpt(data: TerrainData, stamps: readonly SculptStamp[]): 
  */
 export function applyPonds(data: TerrainData, stamps: readonly SculptStamp[]): void {
   if (data.settings.dry > 0) return
-  const { resolution: n, cell, heights, size } = data
-  const m = n - 1
-  const half = size / 2
-  const wrap = (i: number): number => ((i % m) + m) % m
-  const cellAt = (x: number, z: number): number => wrap(Math.round((z + half) / cell)) * n + wrap(Math.round((x + half) / cell))
-  let made = 0
   for (const stamp of stamps) {
     if (stamp.t !== SCULPT.pond) continue
-    // The pond's centre in the tile, so its carving, its rim and the pool it adds agree (#542).
-    const s = { ...stamp, x: wrapCoord(stamp.x, size), z: wrapCoord(stamp.z, size) }
-    if (made >= MAX_PONDS) break
-    const radius = Math.max(MIN_POND, s.r)
-    // The level the ground can hold: just under the lowest point of the rim.
-    let rim = Infinity
-    for (let k = 0; k < 48; k++) {
-      const a = (k / 48) * Math.PI * 2
-      rim = Math.min(rim, heights[cellAt(s.x + Math.cos(a) * radius, s.z + Math.sin(a) * radius)])
-    }
-    if (!Number.isFinite(rim)) continue
-    if (pondRefusal(data, s.x, s.z, s.r)) continue
-    const surface = rim - 0.5
-    const depth = Math.max(3, Math.min(14, radius * 0.15))
-    carveLake(data, { x: s.x, z: s.z, radius, surface, depth, primary: false, keepAbove: 5 }, data.seed)
-    // A brush on a hilltop holds nothing: only a hollow with ground under the surface is a pond.
-    if (heights[cellAt(s.x, s.z)] > surface - 0.5) {
-      let wet = false
-      for (let k = 0; k < 16 && !wet; k++) {
-        const a = (k / 16) * Math.PI * 2
-        wet = heights[cellAt(s.x + Math.cos(a) * radius * 0.4, s.z + Math.sin(a) * radius * 0.4)] < surface - 0.5
-      }
-      if (!wet) continue
-    }
-    // Into the tile: the water is found by distance to the pool's centre, so a centre past the edge left a dry hole.
-    data.lava.pools.push({ x: wrapCoord(s.x, size), z: wrapCoord(s.z, size), radius, surface, player: true })
-    made++
+    // The pond's centre in the tile: the water is found by distance to it, so a centre past the edge left a dry hole (#542).
+    const x = wrapCoord(stamp.x, data.size), z = wrapCoord(stamp.z, data.size)
+    if (pondRefusal(data, x, z, stamp.r)) continue
+    const lake = pondLake(data, x, z, stamp.r)
+    carveLake(data, lake, data.seed)
+    data.lava.pools.push({ x, z, radius: lake.radius, surface: lake.surface, player: true })
   }
 }
 
