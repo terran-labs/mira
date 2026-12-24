@@ -60,6 +60,7 @@ import * as THREE from 'three/webgpu'
 import { canCreateWebGL2, NoGraphicsError, webgpuUsable } from './graphicsSupport'
 import { type EntryStep, installRenderDiagnostics, recordCoveredVehicleDraw, recordEntryStep, recordEntryWarmIssue, recordStartupGameDraw, recordStartupPhase, recordStartupPrecompile, showRendererLost, startupTiming, timeStartup } from './diagnostics'
 import { shaderWorkCount } from './diagnosticShaders'
+import { PlayPreparation } from './playPreparation'
 import { guardDevice, runGuarded, type GuardedRenderer } from './deviceLoss'
 import { snapshotPixelRatio } from './snapshotScale'
 import { measureCanvasViewport, ViewFit, watchCanvasViewport } from './viewFit'
@@ -1058,11 +1059,27 @@ export class Game {
     try { this.onCaptureEnded?.(reason) } catch (error) { console.error('Ending capture', error) }
   }
 
+  private readonly preparations: PlayPreparation[] = []
+  /**
+   * Build what `look` needs to be drawn beside the frames of play, before it is shown: for a model whose
+   * files arrive after the covered entry is over (#1008). `look` must be out of the scene. True once built.
+   */
+  prepareInPlay(look: THREE.Object3D, expose: (draw: () => void) => void, signal: AbortSignal): Promise<boolean> {
+    const preparation = new PlayPreparation(look, expose, signal)
+    this.preparations.push(preparation)
+    return preparation.done
+  }
+
   // Only a presented world frame selects the diagnostic source. Covered preparation
   // may draw another graph, and switching chains can precede the next actual draw.
   private presentedWorldSurface: { readonly width: number; readonly height: number } | null = null
   private drawPresentedWorld(frameMs: number): void {
-    drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
+    const beside = this.preparations[0]
+    if (!beside) drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
+    else {
+      beside.frame(this.renderer, this.scene, this.camera, () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs))
+      if (beside.over) this.preparations.shift()
+    }
     if (!this.postChain) renderRideHullDirectFallback(this.renderer, this.scene, this.camera)
     this.presentedWorldSurface = this.postChain?.drawnSceneTarget?.() ?? this.canvas
   }

@@ -283,6 +283,24 @@ try {
       console.log(`${view.name} asked for with nothing there:`, JSON.stringify([...missed], null, 1))
       console.log(`${view.name} warnings:`, JSON.stringify([...new Set(warnings)], null, 1))
       console.log(`${view.name} longest frame before anything came back: ${await page.evaluate(() => { const gap = window.__track1008.gap; window.__track1008.gap = 0; return Math.round(gap) })} ms`)
+      // What the renderer builds from here on, and whose it is: a body that arrives in view must have
+      // been built for before it is mounted, so nothing under the player's own vehicle is built.
+      if (switchTo) await page.evaluate(() => {
+        const mira = window.mira, backend = mira.game.renderer.backend
+        const { createNodeBuilder, createRenderPipeline } = backend, log = window.__built1008 = { seen: [], mounted: null }
+        const whose = object => {
+          for (let o = object; o; o = o.parent) {
+            if (o === mira.player.object) return 'truck'
+            if (o.parent === mira.game.scene && o.scale.x === 1e-6) return 'twin'
+          }
+          return 'world'
+        }
+        const note = (what, object, material, waits) => log.seen.push({ at: performance.now(), what, whose: whose(object), name: `${object?.name || object?.type}/${material?.name || material?.type}`, waits })
+        backend.createNodeBuilder = function (...args) { const node = createNodeBuilder.apply(this, args), build = node.build; node.build = function (...rest) { note('shader', this.object, this.material); return build.apply(this, rest) }; return node }
+        backend.createRenderPipeline = function (object, promises) { note('pipeline', object.object, object.material, promises === null || promises === undefined); return createRenderPipeline.call(this, object, promises) }
+        const watch = () => { if (mira.player.bodyReady === true) log.mounted ??= performance.now(); else requestAnimationFrame(watch) }
+        watch()
+      })
       // The page's server and the rooms come back; the player is still in the world.
       away = false
       await startPages()
@@ -294,6 +312,13 @@ try {
       if (switchTo) await arrives(`the ${switchTo}'s real body`, () => window.mira.player.bodyReady === true)
       if (biome === 'alpine') await arrives('the detailed ground', () => window.__miraPbrRocksStats?.ready === true && window.__miraTerrainPbrState().active)
       await sleep(1500)
+      if (switchTo) {
+        const built = await page.evaluate(() => { const { seen, mounted } = window.__built1008; return seen.map(one => ({ ...one, at: mounted === null ? null : Math.round(one.at - mounted) })) })
+        const of = whose => built.filter(one => one.whose === whose), list = ones => JSON.stringify(ones.slice(0, 12).map(one => `${one.at} ms ${one.what} ${one.name}`))
+        const twin = of('twin'), truck = of('truck')
+        console.log(`${view.name} built ahead for the ${switchTo}: ${twin.filter(one => one.what === 'shader').length} shaders, ${twin.filter(one => one.what === 'pipeline').length} pipelines, ${twin.filter(one => one.waits).length} of them waited for; for the rest of the world: ${of('world').length}`)
+        record(`${view.name}: mounting the ${switchTo}'s body builds nothing`, truck.length === 0, truck.length ? list(truck) : 'no shader and no pipeline')
+      }
       console.log(`${view.name} longest frame while the pieces arrived: ${await page.evaluate(() => Math.round(window.__track1008.gap))} ms`)
     }
 

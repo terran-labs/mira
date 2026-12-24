@@ -77,6 +77,28 @@ describe('pieces that could not be fetched arrive later (#1008)', () => {
     truck.dispose()
   }, 60_000)
 
+  it.each(['cyber', 'omega'] as const)('%s: the body mounts only once everything it draws with has been built', async kind => {
+    const h = harness()
+    const looks: THREE.Object3D[] = []
+    let built: (ok: boolean) => void = () => {}
+    Object.assign(h.game, {
+      worldInView: true,
+      prepareInPlay: (look: THREE.Object3D) => { looks.push(look); return new Promise<boolean>(resolve => { built = resolve }) },
+    })
+    const truck = createVehicle(h.game, h.terrain, kind, new THREE.Vector3(0, 1.8, 0), 0.4, 0, true) as Vehicle & { bodyReady: boolean }
+    await vi.waitFor(() => expect(net.asked).toEqual([kind]), 20_000); await settle()
+    net.up = true
+    now += PIECE_RETRY_MS
+    truck.update(1 / 60, 1)
+    await vi.waitFor(() => expect(looks).toHaveLength(1), 20_000)
+    truck.update(1 / 60, 1); await settle()
+    expect(truck.bodyReady, 'mounted before its pipelines were built').toBe(false)
+    expect(looks[0].parent, 'the twin is only in the scene inside a draw').toBeNull()
+    built(true)
+    await vi.waitFor(() => expect(truck.bodyReady).toBe(true), 20_000)
+    truck.dispose()
+  }, 60_000)
+
   it('the ground keeps its generated look, then takes the pack when it can be fetched', async () => {
     const changes: boolean[] = []
     const stop = onTerrainPbrStateChange(() => changes.push(pbrRocksActive('alpine')))

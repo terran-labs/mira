@@ -40,6 +40,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { PIECE_RETRY_MS } from '../../core/pieceRetry'
+import { LateBody } from '../lateBody'
 import type { Game } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../../core/physics'
 import { RayCaster, ShapeCaster } from '../rayCast'
@@ -349,6 +350,7 @@ export class Omega extends Vehicle {
   private sculpting: Promise<boolean>
   /** When to ask again for a body that could not be fetched (#1008); Infinity while there is nothing to ask for. */
   private bodyRetryAt = Infinity
+  private late?: LateBody<Omega>
   private gone = false
 
   constructor(game: Game, terrain: Terrain, position: THREE.Vector3, heading = 0, config = 0) {
@@ -505,7 +507,13 @@ export class Omega extends Vehicle {
       if (!again || !this.isLocal) return await this.mountSculptedUnseen(baseScene, pod ?? undefined, deltaScene)
       // The player has been driving the box build for want of its files (#1008), and their own truck is
       // never out of sight: waiting for that would leave them in the box for the rest of the visit.
+      // Everything the body draws with is built first, so the mount itself builds nothing.
+      const late = this.late = new LateBody<Omega>(this.game, this, (twin, draw) => twin.drawCoveredRunningGear(draw))
+      const built = await late.build(() => new Omega(this.game, this.terrain, this.object.position.clone(), 0, this.config))
+      if (this.gone) return false
+      if (!built) { this.bodyRetryAt = performance.now() + PIECE_RETRY_MS; return false }
       this.mountSculpted(baseScene, pod ?? undefined, deltaScene)
+      late.mounted()
       return true
     } catch (err) {
       console.warn('Omega mesh failed to mount; keeping the box build', err)
@@ -515,6 +523,7 @@ export class Omega extends Vehicle {
 
   /** The box build shows because the body's files could not be fetched: ask again after a pause. Only what is drawn changes. */
   private retryBody(): void {
+    this.late?.update()
     if (performance.now() < this.bodyRetryAt) return
     this.bodyRetryAt = Infinity
     this.sculpting = this.sculpt(true)
@@ -1443,6 +1452,7 @@ export class Omega extends Vehicle {
 
   override dispose(): void {
     this.gone = true
+    this.late?.dispose()
     this.detachDetail()
     detachOverlays(this.object)
     this.detachShowroom?.()

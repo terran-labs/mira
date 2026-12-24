@@ -53,6 +53,7 @@ import { coverFrame, cyberSolarArray, cyberSolarDelay, solarReach } from './sola
 import type { CyberSkin } from './CyberSkin'
 import { loadCyberPieces } from './cyberPieces'
 import { PIECE_RETRY_MS } from '../../core/pieceRetry'
+import { LateBody } from '../lateBody'
 
 function cyberAxlePair(axle: number, front: boolean, steerShare = 1): [WheelSpec, WheelSpec] {
   return [
@@ -481,6 +482,7 @@ export class Cyber extends Vehicle {
   /** When to ask again for a body that could not be fetched (#1008); Infinity while there is nothing to ask for. */
   private bodyRetryAt = Infinity
   private bodyRetried = false
+  private late?: LateBody<Cyber>
   private readonly skinFactory?: SkinFactory
   private disposed = false
   private lastHeadOn: boolean | null = null
@@ -746,14 +748,31 @@ export class Cyber extends Vehicle {
    * the body once they are here. Only what is drawn changes; the chassis, wheels and pose are the same.
    */
   private retryBody(): void {
+    this.late?.update()
     if (performance.now() < this.bodyRetryAt) return
     this.bodyRetryAt = Infinity
-    void loadCyberPieces(this.config).then(() => {
-      if (this.disposed || this.skin || !this.skinFactory) return
+    void this.fetchBody().then(done => { if (!done && !this.disposed) this.bodyRetryAt = performance.now() + PIECE_RETRY_MS })
+  }
+
+  /** False when the body still cannot be fetched, or was not built for. */
+  private async fetchBody(): Promise<boolean> {
+    try { await loadCyberPieces(this.config) } catch { return false }
+    const factory = this.skinFactory
+    if (this.disposed || this.skin || !factory) return true
+    const mount = () => {
+      if (this.disposed || this.skin) return
       // The files are here, so a body that fails now has another fault, which asking again cannot mend.
       this.bodyRetried = true
-      this.attachSkin(this.skinFactory)
-    }, () => { this.bodyRetryAt = performance.now() + PIECE_RETRY_MS })
+      this.attachSkin(factory)
+    }
+    // Only the player's own truck changes in view, since it is never out of sight (#1025), and only once
+    // everything the body draws with is built.
+    if (!this.isLocal) { void this.whenUnseen(mount); return true }
+    const late = this.late = new LateBody<Cyber>(this.game, this, (twin, draw) => twin.drawCoveredParts(draw))
+    if (!await late.build(() => new Cyber(this.game, this.terrain, this.object.position.clone(), 0, factory, this.config))) return false
+    mount()
+    late.mounted()
+    return true
   }
 
   private showBody(): void {
@@ -1643,6 +1662,7 @@ export class Cyber extends Vehicle {
 
   override dispose(): void {
     this.disposed = true
+    this.late?.dispose()
     this.rays.dispose()
     this.shapes.dispose()
     this.skin?.dispose()

@@ -193,6 +193,31 @@ export class CoveredPipelines {
     }
   }
 
+  /**
+   * One ordinary frame of play in which only `owned` objects ask for their pipelines asynchronously
+   * (core/playPreparation.ts). Three skips their draws until the pipelines are here; everything else is
+   * built and drawn as in any frame, on the frame's own clock. Returns how many were asked for.
+   */
+  runBeside(owned: ReadonlySet<object>, draw: () => void): number {
+    const { backend } = this
+    const create = backend.createRenderPipeline
+    const requests: Promise<unknown>[] = []
+    let asked = 0
+    backend.createRenderPipeline = function (object, promises) {
+      if (!owned.has(object.object)) return create.call(this, object, promises)
+      asked++
+      return create.call(this, object, promises ?? requests)
+    }
+    try { draw() }
+    finally {
+      backend.createRenderPipeline = create
+      for (const request of requests) this.pending.push(request.then(() => {}, error => {
+        console.warn('Graphics pipeline requested in play failed', error)
+      }))
+    }
+    return asked
+  }
+
   private failed = false
   async ready(): Promise<boolean> {
     while (this.pending.length > 0) {

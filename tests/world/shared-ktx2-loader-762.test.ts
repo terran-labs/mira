@@ -34,6 +34,7 @@ vi.mock('three/addons/loaders/KTX2Loader.js', () => {
       tracker.detectSupportCalls++
       return this
     }
+    async init() {}
     parse(_buf: ArrayBuffer, onLoad: (tex: THREE.CompressedArrayTexture) => void) {
       tracker.parseCalls++
       if (!this.inited) {
