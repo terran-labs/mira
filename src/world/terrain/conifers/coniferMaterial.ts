@@ -123,7 +123,7 @@ export const FOLIAGE_LIGHT = { sky: uniform(0.16), bounce: uniform(0.3), sheen: 
 const BOUNCE_TINT = vec3(1.0, 0.84, 0.52)
 
 class FoliageLighting extends SubsurfaceLighting {
-  constructor(private readonly leafWeight: Node<'float'>) { super(leafWeight, LEAF_TINT, false) }
+  constructor(private readonly leafWeight: Node<'float'>) { super(leafWeight, LEAF_TINT, false, 'needles') }
 
   override direct(input: Parameters<SubsurfaceLighting['direct']>[0], builder: THREE.NodeBuilder): void {
     super.direct(input, builder)

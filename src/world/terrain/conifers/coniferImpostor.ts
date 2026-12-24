@@ -18,7 +18,7 @@ import {
   normalize, positionLocal, screenCoordinate, sin, texture, uniform, uv, vec2, vec3, vec4, vertexColor, cross,
   length, log2, varyingProperty, round, positionPrevious, ivec2, textureLoad,
 } from 'three/tsl'
-import { CONIFER_ALPHA_CUTOFF } from './coniferAtlas'
+import { CONIFER_ALPHA_CUTOFF, sprayUV } from './coniferAtlas'
 import { LEAF_TINT, useSubsurfaceLighting } from '../surfaceLook'
 
 export const IMPOSTOR_GRID = 8
@@ -169,7 +169,18 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
 
   const colour = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide })
   const tex = texture(sprays, uv())
-  colour.colorNode = tex.rgb.mul(vertexColor())
+  let albedo = tex.rgb
+  if (upright?.some(Boolean)) {
+    // At a metre per texel the coarsest spray mips pull cinnamon from
+    // the adjoining bark tile. Limit the red channel to the needle
+    // palette here, before edge spreading. Keep wood and alpha intact.
+    const [u, v] = sprayUV('pine', 0, 0)
+    const [endU, endV] = sprayUV('pine', 1, 1)
+    const needle = uv().x.greaterThanEqual(u).and(uv().x.lessThanEqual(endU))
+      .and(uv().y.greaterThanEqual(v)).and(uv().y.lessThanEqual(endV))
+    albedo = vec3(needle.select(tex.r.min(tex.g.mul(0.4)), tex.r), tex.g, tex.b)
+  }
+  colour.colorNode = albedo.mul(vertexColor())
   colour.opacityNode = tex.a
   colour.alphaTest = CONIFER_ALPHA_CUTOFF
   const normals = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide })
@@ -340,7 +351,8 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   // (every atlas before redwoods) keeps the one uniform.
   const meshReach = table.some(v => (v.near ?? 0) > 0) ? max(near, pick(v => v.near ?? 0)) : near
   // An upright tree is whole by the middle of the band, where its mesh starts to leave (coniferMaterial.ts leavesLate).
-  const riseBand = table.some(v => v.upright) ? band.mul(pick(v => (v.upright ? 0.5 : 1))) : band
+  const upright = table.some(v => v.upright) ? pick(v => v.upright ? 1 : 0) : float(0)
+  const riseBand = band.mul(upright.mul(-0.5).add(1))
 
   // Three baked views round the true direction, blended by barycentric weight, so the
   // image turns smoothly as you pass instead of snapping every 22 degrees.
@@ -350,7 +362,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   const weights = varyingProperty(views === 3 ? 'vec3' : 'vec2', 'vImpostorWeights')
   const fade = varyingProperty('float', 'vImpostorFade')
   const yawV = varyingProperty('float', 'vImpostorYaw')
-  const level = varyingProperty('float', 'vImpostorLevel')
+  const coverageGain = varyingProperty('float', 'vImpostorCoverage')
   const tint = varyingProperty('float', 'vImpostorTint')
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -426,7 +438,10 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     tint.assign(form.w)
     // Texels per pixel, for keeping the outline as full in small mips as at full size.
     const pixels = radius.mul(height).mul(2).div(dist).mul(400)
-    level.assign(max(float(0), log2(float(atlas.frame).div(max(pixels, 1)))))
+    const level = max(float(0), log2(float(atlas.frame).div(max(pixels, 1))))
+    // The upright bake fills gaps between sprays. A gain of 0.68 gives
+    // it a cutoff near 0.74 at handover. Keep the distant mip boost.
+    coverageGain.assign(level.mul(0.15).add(1).mul(upright.mul(-0.32).add(1)))
     // The motion vectors see the quad where it is drawn now. A billboard turns with the
     // camera, but slowly at the distances impostors are drawn, so this keeps its history.
     if (builder.needsPreviousData()) positionPrevious.assign(world)
@@ -444,7 +459,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   material.colorNode = colorTex.rgb.mul(vec3(tint, tint.mul(0.98), tint.mul(0.94)))
   // Mips average coverage away; give it back so a far crown stays solid.
   // Zero coverage where the mid mesh keeps the pixel; the alpha test drops it.
-  material.opacityNode = fade.lessThan(ditherThreshold()).select(float(0), colorTex.a.mul(float(1).add(level.mul(0.15))))
+  material.opacityNode = fade.lessThan(ditherThreshold()).select(float(0), colorTex.a.mul(coverageGain))
   material.alphaTest = CONIFER_ALPHA_CUTOFF
   material.alphaToCoverage = true
   material.normalNode = Fn(() => {
@@ -455,6 +470,6 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     const world = vec3(c.mul(local.x).add(s.mul(local.z)), local.y, s.mul(local.x).negate().add(c.mul(local.z)))
     return normalize(cameraViewMatrix.mul(vec4(normalize(world), 0)).xyz)
   })()
-  useSubsurfaceLighting(material, normalTex.z, LEAF_TINT, false)
+  useSubsurfaceLighting(material, normalTex.z, LEAF_TINT, false, 'needles')
   return material
 }
