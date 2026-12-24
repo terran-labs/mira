@@ -76,7 +76,7 @@ import { CurvedVelocity } from './CurvedVelocity'
 import { getNormalsOnlyPrePassSkip, getPrePassSkip } from '../../core/prePassSkip'
 import { cloudVolume, sampleCompositeCloud } from './clouds'
 import { CloudTemporal } from './cloudTemporal'
-import { CloudHandover } from './cloudHandover'
+import { CloudHandover, type CloudHandoverFrame } from './cloudHandover'
 import { filterCloudVolume } from './cloudStrata'
 import { sampleCompositeFog, volumetricFog, volumetricFogAmount, volumetricFogSpec } from './volumetricFog'
 import { AlienSkyMesh, rayLight, skyCloudField, skyScatter } from '../../world/sky/AlienSkyMesh'
@@ -558,11 +558,11 @@ interface Built {
 
 /**
  * Whether a frame took so long that the previous picture is no longer trusted (#824). Never under a quarter
- * second, the rule before the setting existed, and a time that is not a number is treated as a gap.
+ * second, the rule before the setting existed. A time that is not a number is no gap, as before the setting.
  */
 export function historyGapExceeded(dt: number, limit: number): boolean {
   const most = Number.isFinite(limit) ? Math.max(0.25, limit) : 0.25
-  return !(dt <= most)
+  return dt > most
 }
 
 export class PostChain {
@@ -650,6 +650,8 @@ export class PostChain {
   readonly cloudHandover = new CloudHandover()
   /** The same fade for the mist volume, stepped in the same frame, so cloud and mist cross a level together. */
   readonly mistHandover = new CloudHandover(false)
+  /** What both are stepped with, filled in each frame: neither keeps it, so a frame makes no garbage. */
+  private readonly handoverFrame: CloudHandoverFrame = { wanted: false, able: false, dt: 0, seconds: 0, snap: false }
   /** Times the march had to leave the picture in one frame while it still showed: a cut the fade could not cover. */
   cloudHandoverCuts = 0
   /** The tier the last frame used, for checks and the lab. */
@@ -1134,21 +1136,18 @@ export class PostChain {
     const newWorld = b.worldRevision !== this.worldRevision
     // Not on a cleared picture history alone: a swap to another graph clears it and the fade must carry on.
     const snap = this.covered || newWorld
-    const handoverDt = (performance.now() - this.lastAt) / 1000
-    const handover = this.cloudHandover.step({
-      wanted: cloudsWanted, able: this.cloudsDrawable(b), dt: handoverDt,
-      seconds: P.postCloudHandover.value, snap,
-    })
+    const asked = this.handoverFrame
+    asked.dt = (performance.now() - this.lastAt) / 1000
+    asked.seconds = P.postCloudHandover.value
+    asked.wanted = cloudsWanted; asked.able = this.cloudsDrawable(b); asked.snap = snap
+    const handover = this.cloudHandover.step(asked)
     // The mist volume crosses on the same clock. Without the volume's sunlight its picture has no weight to
     // fade: it swaps. At a length of 0 nothing crosses: `froxelWanted`, `u.fog` and the beams below then read
     // the settings and the budget alone, as before #954.
     const crossing = froxelBeamsCross()
     const mistAsked = Number(P.postFroxelFog.value) > 0 && Number(P.postFroxelSlices.value) > 0
-    const mist = this.mistHandover.step({
-      wanted: mistAsked,
-      able: effects && !!b.froxelFog, dt: handoverDt,
-      seconds: P.postCloudHandover.value, snap: snap || !spec.froxelSun,
-    })
+    asked.wanted = mistAsked; asked.able = effects && !!b.froxelFog; asked.snap = snap || !spec.froxelSun
+    const mist = this.mistHandover.step(asked)
     // A shed budget has already taken the volume out of the picture (`fade`), so it sleeps, and its own fade is
     // forgotten: when the budget comes back the volume is whole at once under that ramp, never later than it.
     if (!effects) this.mistHandover.reset()
