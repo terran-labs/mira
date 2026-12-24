@@ -1551,7 +1551,7 @@ export class Game {
     this.heldClimbRollback = undefined
     restore?.()
   }
-  /** Stop a covered climb in progress (play resumed, or the world is rebuilt or left); its level goes back. */
+  /** Stop a covered climb in progress (the world is rebuilt or left); its level goes back. */
   abortCoveredClimb(): void { this.climbRun?.abort() }
 
   /**
@@ -1559,7 +1559,7 @@ export class Game {
    * draws, and the next frame is the level it left. One already on its last ordinary frames
    * (settlingQuality) is ready, and stays.
    */
-  private resumePlay(view: ViewState): void { if (view === 'playing' && !this.settlingQuality) this.abortCoveredClimb() }
+  private resumePlay(view: ViewState): void { if (view === 'playing' && !this.settlingQuality) this.climbRun?.abort('resumed') }
 
   private takeCoveredClimb(): Promise<void> {
     return this.runCoveredClimb().catch(error => console.warn('Covered climb failed', error))
@@ -1577,8 +1577,8 @@ export class Game {
    * Where the world is visible behind the menu, the preparation composites off screen so the menu
    * shows a still picture; where the galaxy covers it, the preparation draws to the canvas. Play
    * asked for sooner never waits (#932): the climb stops there and goes back to the level it left,
-   * and Auto tries again at a later covered moment. A world rebuilt or left mid-job stops it the
-   * same way. One climb taken on a single out-of-play frame used to cost a frame of up to half a
+   * and Auto waits longer before it tries again. A world rebuilt or left mid-job stops it the same
+   * way, without the longer wait. One climb taken on a single out-of-play frame used to cost a frame of up to half a
    * second and, on WebGPU, a first frame in play of over a second.
    */
   private async runCoveredClimb(): Promise<void> {
@@ -1711,6 +1711,7 @@ export class Game {
     }
     try {
       const outcome = await run.run(work)
+      if (climbed && (outcome === 'done' || outcome === 'resumed')) q.governor.noteCoveredClimb(to, outcome === 'done')
       if (outcome === 'done') { if (climbed) this.climbStats.taken++ }
       else if (climbed) {
         // Only Auto's own climb goes back: a level the player chose from the menu meanwhile, even
@@ -1721,7 +1722,7 @@ export class Game {
         else goBack()
         this.climbStats.abandoned++
         longFrames.event('Covered climb abandoned')
-        console.warn('Covered climb abandoned:', outcome === 'aborted' ? 'play resumed or the world changed' : 'it failed')
+        console.warn('Covered climb abandoned:', outcome === 'resumed' ? 'play resumed' : outcome === 'aborted' ? 'the world changed' : 'it failed')
       }
     } finally {
       run.abort()

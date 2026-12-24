@@ -6,7 +6,7 @@
  * frame. Resume pressed before it is done aborts it, so nobody ever waits on it (#932), and so
  * does a world that is rebuilt or left mid-job, so no slice runs against a disposed scene.
  */
-export type ClimbOutcome = 'done' | 'aborted' | 'failed'
+export type ClimbOutcome = 'done' | 'resumed' | 'aborted' | 'failed'
 
 /**
  * The highest level a covered climb is prepared for in slices (High). Climbs to Cinematic and
@@ -38,8 +38,8 @@ export class CoveredClimbRun {
   /** Throws once the job must stop; call it between every two steps of the job. */
   check(): void { this.stop.signal.throwIfAborted() }
 
-  /** Play resumed, or the world is being rebuilt or left: the job stops at its next step. */
-  abort(): void { this.end('aborted') }
+  /** The world is being rebuilt or left, or play resumed: the job stops at its next step. */
+  abort(why: 'aborted' | 'resumed' = 'aborted'): void { this.end(why) }
 
   /** Run the job; resolves with why it ended, at once when it is stopped. */
   run(work: (run: CoveredClimbRun) => Promise<void>): Promise<ClimbOutcome> {

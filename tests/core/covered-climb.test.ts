@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Game } from '../../src/core/Game'
 import { CoveredClimbRun } from '../../src/core/coveredClimb'
+import { GOVERNOR, QualityGovernor } from '../../src/core/quality'
 
 beforeEach(() => { vi.useFakeTimers() })
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers() })
@@ -46,7 +47,7 @@ async function climbing() {
   vi.stubGlobal('requestAnimationFrame', (fn: () => void) => setTimeout(fn, 16))
   vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id))
   vi.spyOn(console, 'warn').mockImplementation(() => {})
-  const governor = { level: 1, pendingLevel: 2 as number | null, auto: true, levelPinned: false }
+  const governor = { level: 1, pendingLevel: 2 as number | null, auto: true, levelPinned: false, noteCoveredClimb: vi.fn() }
   const quality = {
     governor, isLoading: false, takePixelRatio() {}, frame: vi.fn(),
     pendingClimbReady: () => governor.pendingLevel !== null,
@@ -79,7 +80,42 @@ it('gives the game back at the old level when Resume interrupts a climb', async 
   expect(quality.abandonClimb).toHaveBeenCalledExactlyOnceWith(1)
   expect(governor.level).toBe(1)
   expect(game.isApplyingQuality).toBe(false) // the next frame draws
-  expect(game.climbJob).toBeNull() // and the next pause may climb again
+  expect(game.climbJob).toBeNull()
+  expect(governor.noteCoveredClimb).toHaveBeenCalledExactlyOnceWith(2, false)
+})
+
+it('does not blame a level for a climb the world ended', async () => {
+  const { game, governor } = await climbing()
+  game.abortCoveredClimb()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(governor.level).toBe(1)
+  expect(governor.noteCoveredClimb).not.toHaveBeenCalled()
+})
+
+it('waits longer after each climb Resume stops, and as before once one finishes', () => {
+  const governor = new QualityGovernor({ level: 1, auto: true, levelPinned: false, devicePixelRatio: 1, resolution: 1 })
+  /** Play with frames to spare until a pause would climb: how long that took, in milliseconds. */
+  const earn = () => {
+    let ms = 0
+    for (; !governor.pendingClimbReady() && ms < 2 * GOVERNOR.maxClimbWaitMs; ms += 8) governor.sample(8)
+    expect(governor.pendingClimbReady()).toBe(true)
+    return ms
+  }
+  const climb = (finished: boolean) => {
+    expect(governor.applyPendingClimb()?.level).toBe(2)
+    governor.noteCoveredClimb(2, finished)
+    governor.reset(1, 'climb-abandoned')
+    expect(governor.pendingClimbReady()).toBe(false) // a pause right after does not try again
+  }
+  const first = earn()
+  climb(false)
+  const second = earn()
+  climb(false)
+  const third = earn()
+  expect(second).toBeGreaterThan(first)
+  expect(third).toBeGreaterThan(second)
+  climb(true)
+  expect(earn()).toBeLessThan(second)
 })
 
 it.each([{ levelPinned: true }, { auto: false }, { level: 3, levelPinned: true }])('keeps what the player chose in the menu during a climb (%o)', async choice => {

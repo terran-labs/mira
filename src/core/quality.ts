@@ -1210,8 +1210,22 @@ export class QualityGovernor {
   climbWaitMs(): number | null {
     const up = this.climbTarget()
     if (!up) return null
-    const wait = up.timing.climbMs * (this.backoff.get(this.climbKey(up)) ?? 1) * (this.calibrating ? GOVERNOR.calibrationFactor : 1)
+    const stopped = up.level !== this.level ? this.stoppedClimbs.get(up.level) ?? 0 : 0
+    const backoff = Math.min(GOVERNOR.maxBackoff, (this.backoff.get(this.climbKey(up)) ?? 1) * 2 ** stopped)
+    const wait = up.timing.climbMs * backoff * (this.calibrating ? GOVERNOR.calibrationFactor : 1)
     return Math.min(GOVERNOR.maxClimbWaitMs, wait)
+  }
+  /** Climbs into each level that Resume has stopped since one last finished. */
+  private readonly stoppedClimbs = new Map<QualityLevel, number>()
+  /**
+   * A covered climb to `level` ended. Stopped by Resume, it doubles the wait before the next try, as
+   * a failed climb does: going back costs a little each time, so a slow device whose player never
+   * stays long in the menu must not pay it at every pause (#932). Finished, it clears that. It is
+   * kept apart from the backoff of a level that proved too slow, which finishing does not disprove.
+   */
+  noteCoveredClimb(level: QualityLevel, finished: boolean): void {
+    if (finished) this.stoppedClimbs.delete(level)
+    else this.stoppedClimbs.set(level, (this.stoppedClimbs.get(level) ?? 0) + 1)
   }
   /** Backoff is kept per rung inside a level, and per level for the climb into it (whatever rung that lands on). */
   private climbKey(up: { level: QualityLevel; rung: number; keySuffix?: string }) { return up.level !== this.level ? `${up.level}:level` : `${up.level}:${up.rung}${up.keySuffix ?? ''}` }
