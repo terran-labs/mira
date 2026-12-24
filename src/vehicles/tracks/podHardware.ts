@@ -134,7 +134,7 @@ function clevis(part: PodPart, top: P2, pin: P2, gap: number, thick = 0.01, wide
   part.plate(ear, [], -gap - thick, -gap, 0)
 }
 
-const take = import.meta.env.DEV && typeof location !== 'undefined'
+const take = typeof location !== 'undefined'
   ? new URLSearchParams(location.search).get('study1065') : null
 
 // The long carrier can carry an open truss, a solid guard with a slot, or two
