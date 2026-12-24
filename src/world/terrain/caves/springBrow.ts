@@ -70,26 +70,37 @@ function bedrock(data: TerrainData, c: CavernPlacement, lip: Lip[], near: boolea
     distance.push(distance[i - 1] + Math.hypot(a.s - b.s, a.t - b.t, a.y - b.y))
   }
   const length = distance[80]
-  const extent = Math.min(37.6, length)
-  const runs = Math.min(8, Math.max(4, Math.ceil(extent / 4.7) + Math.round(survey.jointing)))
+  const runs = Math.min(8, Math.max(4, Math.ceil(length / 4.2)))
   const sides = near ? 10 : 8, segments = near ? 8 : 4
   const positions: number[] = [], indices: number[] = []
-  const edge: number[] = []
-  for (let i = 0; i <= runs; i++) {
-    const offset = i === 0 || i === runs ? 0 : (random() - 0.5) * Math.min(0.94, 4.8 - extent / runs)
-    edge.push((length - extent) / 2 + i * extent / runs + offset)
-  }
+  // Reserve a drift between falls first. Allocate the remaining span to one
+  // off-centre buttress, a short fracture and the independently broken beds.
+  const drift = Math.floor(runs * (0.24 + random() * 0.21))
+  const heavy = random() < 0.5 ? drift : runs - 2
+  const short = heavy === drift ? runs - 2 : drift
+  const span = Array.from({ length: runs }, (_, i) =>
+    i === heavy ? 6 : i === short ? 1.96 : 3.8 + random() * 2.16)
+  const room = Math.max(0, length - 1.6 + (runs - 2) * 0.72 - 7.96)
+  const scale = Math.min(1, room / (span.reduce((a, b) => a + b) - 7.96))
+  for (let i = 0; i < runs; i++) if (i !== heavy && i !== short) span[i] *= scale
+  const spare = length - span.reduce((a, b) => a + b) + (runs - 2) * 0.72
+  const gap = Math.min(2.7, spare)
+  let cursor = (spare - gap) / 2
   const world = { x: 0, z: 0 }
   const rounded = (x: number) => Math.sign(x) * Math.pow(Math.abs(x), 0.57)
   for (let k = 0; k < runs; k++) {
     const first = positions.length / 3
-    const thickness = 1.98 + random() * 0.49
-    const projection = 0.56 + random() * 0.54
-    const dip = survey.across + (random() - 0.5) * 0.32
+    const proud = k === heavy ? 1 : k === short ? 0 : random()
+    const thickness = 1.55 + proud * 0.92
+    const projection = 0.06 + proud * 1.3
+    const dip = survey.across + (random() - 0.5) * 0.66
+    const drop = 0.05 + 0.37 * random() + 0.19 * proud
+    const from = cursor
+    cursor += span[k] + (k === drift ? gap : -0.72)
     const seed = random() * 10
     for (let i = 0; i <= segments; i++) {
       const u = i / segments
-      const d = Math.max(0, Math.min(length, edge[k] - 0.6 + u * (edge[k + 1] - edge[k] + 1.2)))
+      const d = Math.max(0, Math.min(length, from + u * span[k]))
       let m = 0
       while (m < 79 && distance[m + 1] < d) m++
       const f = (d - distance[m]) / Math.max(1e-6, distance[m + 1] - distance[m])
@@ -99,24 +110,31 @@ function bedrock(data: TerrainData, c: CavernPlacement, lip: Lip[], near: boolea
       const roof = a.roof + (b.roof - a.roof) * f
       const angle = (at - 40) * Math.PI / 80
       const side = Math.sin(angle), crown = Math.cos(angle)
-      const seam = 0.86 + 0.14 * smoothstep(0, 0.21, Math.min(u, 1 - u))
+      const buriedEnd = Math.max(k === 0 || k === drift + 1 ? 1 - u : 0,
+        k === drift || k === runs - 1 ? u : 0)
+      const bury = smoothstep(0.54, 1, buriedEnd)
+      const seam = (0.9 + 0.1 * smoothstep(0, 0.17, Math.min(u, 1 - u))) * (1 - 0.54 * bury)
+      const shoulder = smoothstep(0.27, 0.8, Math.abs(side))
+      const tongue = smoothstep(0.18, 1, Math.sin(d * 2.5 + seed) + 0.36 * Math.sin(d * 5.7))
       for (let j = 0; j < sides; j++) {
         const theta = 2 * Math.PI * j / sides
         const ripple = Math.sin(3 * theta + seed + u * 6) * 0.06 + Math.sin(seed - u * 11) * 0.06
         const back = rounded(Math.cos(theta)) * seam
         const outer = rounded(Math.sin(theta)) * seam
-        const s = p.s + (1 + back) * 1.53 - projection * (1 - back) * 0.5 + ripple
+        const lap = smoothstep(-0.15, 0.72, outer) * tongue
+        const s = p.s + (1 + back) * 1.53 - projection * (1 - back) * 0.5 + ripple + lap * 0.84 + bury * 0.67
         const radius = (outer * 0.5 + 0.145) * thickness + dip * (u - 0.5) + ripple
-        let t = p.t + side * radius
+        const inset = smoothstep(0.58, -0.45, outer) * shoulder
+        let t = p.t + side * (radius - inset * 0.78 + 0.67 * bury)
         // Only the underside reaches down to the carved ceiling. Pin the
         // crown to the terrain, even where the meshed ceiling rolls steeply away.
-        const tuck = smoothstep(0, -0.76, outer) * Math.min(0.38, p.y - roof)
+        const tuck = smoothstep(0.18, -0.72, outer) * (Math.min(0.53, p.y - roof) + drop + shoulder * 0.37)
         let y = p.y + crown * (radius - tuck) + survey.along * (s - p.s)
         const { x, z } = toWorld(c, s, t, world)
         const hill = terrainSurfaceAt(data, x, z)
-        y -= smoothstep(0.19, 0.87, back) * Math.max(0, y - hill + 0.52)
+        y -= Math.max(smoothstep(0.19, 0.87, back), lap, bury) * Math.max(0, y - hill + 0.52)
         // Root the terminal joints, even where the valley pitches abruptly down.
-        y -= smoothstep(32, 40, Math.abs(at - 40)) * (1.9 + (1 - back) * 0.35)
+        y -= smoothstep(29, 39, Math.abs(at - 40)) * (2.74 + (1 - back) * 0.46)
         const offset = t - centreline(c, s)
         const lane = Math.max(3.4, CLEAR_LANE_HALF + 0.6)
         if (Math.abs(offset) < lane + 0.8) {
