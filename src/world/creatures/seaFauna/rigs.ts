@@ -10,6 +10,7 @@ import type * as THREE from 'three/webgpu'
 import type { PodMember } from '../swim/plan'
 import type { SwimPose } from '../swim/pose'
 import type { DolphinJoints, TurtleJoints } from './models'
+import { strokePhase, swimWave } from './swimBody'
 
 const TAU = Math.PI * 2
 const clamp01 = (v: number): number => v < 0 ? 0 : v > 1 ? 1 : v
@@ -44,28 +45,18 @@ export function poseDolphin(root: THREE.Object3D, j: DolphinJoints, pose: SwimPo
   // Standing up to look: the track's own climb gives way to nose-to-the-sky.
   const pitch = pose.pitch + (SPYHOP_PITCH - pose.pitch) * pose.upright
   placeRoot(root, pose, x, z, pitch, pose.roll * (1 - pose.upright) + pose.spin + (look.face ?? 0) * pose.upright)
-  const effort = clamp01(0.22 + pose.speed / 5) * (1 - 0.85 * pose.air)
-  // Treading water on the tail takes a quick, small stroke.
-  const beat = member.beat * (0.7 + 0.5 * effort) + 1.3 * pose.upright
-  const w = TAU * (member.sway + beat * t)
-  const a = effort * (1 - 0.45 * pose.upright) + 0.35 * pose.upright
-  j.chest.rotation.z = a * 0.09 * Math.sin(w)
-  j.tail1.rotation.z = a * 0.24 * Math.sin(w - 0.9)
-  // The stock is rigid rings: a sharp turn at one joint shows as a step right round the body.
-  // The two stock joints share the bend evenly and the flukes, which hide theirs, take the rest.
-  j.tail2.rotation.z = a * 0.25 * Math.sin(w - 1.8)
-  j.fluke.rotation.z = a * 0.6 * Math.sin(w - 2.7)
-  // The head holds still against the stroke, lifts for a breath, and arches a little in the air.
-  j.head.rotation.z = -a * 0.07 * Math.sin(w) + 0.12 * pose.breath + 0.1 * pose.air
-  j.head.rotation.y = look.glance
-  // Flippers: spread to steer into a bank, tucked in the air, one folded round the seaweed.
-  const steer = pose.roll * 0.5
-  const tuck = 0.5 * pose.air
-  j.flipperL.rotation.x = -0.18 - steer - tuck - 0.7 * look.carry
-  j.flipperR.rotation.x = 0.18 - steer + tuck
-  // Swept back: positive on the left, whose blade runs to -Z, negative on the right.
-  j.flipperL.rotation.y = 0.2 + 0.3 * pose.air + 0.25 * look.carry
-  j.flipperR.rotation.y = -0.2 - 0.3 * pose.air
+  const speed = clamp01(pose.speed / 5)
+  const drive = .24 + .76 * speed * speed * (3 - 2 * speed)
+  const effort = (drive + (.64 - drive)*pose.upright) * (1 - .94*pose.air)
+  const w = strokePhase(t, member.beat, member.sway)
+  swimWave(j, w, effort, pose.roll, look.glance, .12*pose.breath + .08*pose.air, .35*pose.air)
+  // Fold round the strand on the left. The outer blades follow the chest late.
+  const tuck = .46*pose.air - .09*drive, steer = pose.roll*.62
+  const sweep = .33*pose.air + .26*drive, trail = .17*effort*Math.sin(w - 1.1)
+  j.left.arm.rotation.set(-.13 - steer - tuck - .68*look.carry, sweep + .25*look.carry, 0)
+  j.right.arm.rotation.set(.13 - steer + tuck, -sweep, 0)
+  j.left.tip.rotation.x = -trail - .25*look.carry - .25*steer
+  j.right.tip.rotation.x = trail - .25*steer
 }
 
 /** Where a dolphin holds the strand, in its root frame at unit scale: under the left flipper. */
@@ -95,15 +86,19 @@ export function poseTurtle(root: THREE.Object3D, j: TurtleJoints, pose: SwimPose
   const flap = 0.85 * a * Math.sin(w), sweep = 0.5 * a * Math.cos(w), trail = 0.45 * a * Math.sin(w - 0.9)
   // The left blade runs to -Z: its tip goes down on a negative roll, back on a positive yaw.
   const fold = 0.55 * (pose.rest - 0.7 * pose.afloat)
-  j.foreL.rotation.set(-flap, sweep + 0.12 + fold, 0)
-  j.foreR.rotation.set(flap, -sweep - 0.12 - fold, 0)
-  j.foreBladeL.rotation.set(-trail, 0.2 * a, 0)
-  j.foreBladeR.rotation.set(trail, -0.2 * a, 0)
+  j.foreL.arm.rotation.set(-flap, sweep + 0.12 + fold, 0)
+  j.foreR.arm.rotation.set(flap, -sweep - 0.12 - fold, 0)
+  j.foreL.tip.rotation.set(-trail, 0.2 * a, 0)
+  j.foreR.tip.rotation.set(trail, -0.2 * a, 0)
   const rudder = pose.roll * 0.6
-  j.hindL.rotation.set(-0.1 - 0.12 * a * Math.sin(w + 1.2), rudder, 0)
-  j.hindR.rotation.set(0.1 + 0.12 * a * Math.sin(w + 1.2), rudder, 0)
+  j.hindL.arm.rotation.set(-0.1 - 0.12 * a * Math.sin(w + 1.2), rudder, 0)
+  j.hindR.arm.rotation.set(0.1 + 0.12 * a * Math.sin(w + 1.2), rudder, 0)
+  j.hindL.tip.rotation.x = -.08*a*Math.sin(w+.6)
+  j.hindR.tip.rotation.x = .08*a*Math.sin(w+.6)
   // A bout of breaths: the head comes up, dips, and comes up again while the body stays at the top.
   const lift = pose.breath * (0.6 + 0.4 * Math.sin(1.9 * t + member.sway * TAU))
-  j.neck.rotation.set(0, look.glance * 0.5, 0.6 * lift + 0.05 * Math.sin(w * 0.5))
-  j.head.rotation.set(0, look.glance * 0.5, 0.25 * lift)
+  const sway = .05*Math.sin(w*.5)*(1-pose.rest)
+  j.spine[2].rotation.set(0, look.glance*.24, .31*lift + sway)
+  j.spine[1].rotation.set(0, look.glance*.37, .29*lift)
+  j.spine[0].rotation.set(0, look.glance*.39, .25*lift - .6*sway)
 }

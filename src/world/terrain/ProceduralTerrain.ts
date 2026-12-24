@@ -2109,8 +2109,9 @@ export class ProceduralTerrain implements Terrain {
     const { spot, animal: at } = found
     const why = meetRefused(found.refused)
     if (!spot) return { animal: at, refused: why || 'no place was tried' }
-    const note = spot.by === 'near' ? undefined
+    const widened = spot.by === 'near' ? undefined
       : `${spot.by === 'wide' ? 'nothing fit 20 to 40 m off' : 'nothing level within 60 m, so the flattest footing in reach'}${why ? `: ${why}` : ''}`
+    const note = at.note && widened ? `${at.note}; ${widened}` : at.note ?? widened
     return { position: new THREE.Vector3(spot.x, spot.y, spot.z), heading: spot.heading, animal: at, note }
   }
 

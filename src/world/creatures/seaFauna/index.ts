@@ -63,7 +63,7 @@ export interface SeaFaunaHandle {
   dispose(): void
   /** The lagoon's plan as it stands, for tools, the lab and tests. */
   plan(): TropicSeaPlan
-  /** Where the pod's lead dolphin is at room time `t`, for a visit that starts beside it (`meet.ts`). */
+  /** Where the pod's lead dolphin, or the first turtle, is at room time `t`, for a visit that starts beside it (`meet.ts`). */
   whereabouts?(animal: string, t: number): Whereabouts | undefined
   /** Triangles in the skinned animals at the near, middle and far levels, and per fish per level. */
   triangles(): { animals: readonly number[]; fish: number[][]; eel: number[] }
@@ -114,6 +114,8 @@ interface Dolphin extends Shielded {
   facing: Facing
   /** Height of the body centre above the surface on the frame before, for the splash as it crosses; NaN when unknown. */
   above: number
+  /** On the first submerged frame of re-entry, air has already fallen to zero. */
+  leaping?: boolean
   /** Where it was last drawn (the image nearest the camera). */
   x: number
   z: number
@@ -338,13 +340,19 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
         // game's own splash for a body of this size (crown, mist and a ring on the surface),
         // the one a whale shark's breach uses. Never on a held frame or after a jump in time.
         const above = pose.y - sea.sea
-        if (d.root.visible && dt > 0 && dt < 0.2 && pose.air > 0 && Number.isFinite(d.above) && (above > 0) !== (d.above > 0)) {
+        if (d.root.visible && dt > 0 && dt < 0.2 && (pose.air > 0 || d.leaping) && Number.isFinite(d.above) && (above > 0) !== (d.above > 0)) {
           const rate = (above - d.above) / dt
           splashAt.set(d.x, sea.sea, d.z)
-          splashVelocity.set(pose.hx * pose.speed, rate, pose.hz * pose.speed)
-          bodySplash(game, splashAt, splashVelocity, DOLPHIN_BEAM, DOLPHIN_MASS)
+          const horizontal = Math.sqrt(Math.max(0, pose.speed ** 2 - rate ** 2))
+          splashVelocity.set(pose.hx * horizontal, rate, pose.hz * horizontal)
+          // A flat landing presents the broad flank, a dive only the head.
+          const beam = rate < 0 ? DOLPHIN_BEAM * (1 + Math.cos(pose.pitch) ** 4) : DOLPHIN_BEAM
+          bodySplash(game, splashAt, splashVelocity, beam, DOLPHIN_MASS)
         }
-        d.above = d.root.visible && dt > 0 ? above : d.above
+        if (d.root.visible && dt > 0) {
+          d.above = above
+          d.leaping = pose.air > 0
+        }
         if (!d.root.visible) { d.above = NaN; d.facing.reset(); releaseField(d); continue }
         if (!paused) syncField(d, DOLPHIN_FIELD, d.x, pose.y, d.z, pose.yaw, dt, last, vehicles, mobile || d2 > 55 * 55)
         d.root.userData.level = d2 > (DOLPHIN_MID * reach) ** 2 ? 2 : d2 > (DOLPHIN_NEAR * reach) ** 2 ? 1 : 0
@@ -468,10 +476,12 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
   const handle: SeaFaunaHandle = {
     update,
     plan: current,
+    // The pod's lead, and the first of the turtles, each on the round it is drawn on.
     whereabouts(animal, t) {
       const p = current()
-      if (animal !== 'dolphin' || !p.dolphins.members.length) return undefined
-      const pose = podPose(p.dolphins, p.sea, 0, t, newSwimPose())
+      const round = animal === 'dolphin' ? p.dolphins : animal === 'turtle' ? p.turtles[0] : undefined
+      if (!round?.members.length) return undefined
+      const pose = podPose(round, p.sea, 0, t, newSwimPose())
       return Number.isFinite(pose.x) && Number.isFinite(pose.z) ? { x: pose.x, y: pose.y, z: pose.z, hx: pose.hx, hz: pose.hz, afloat: true } : undefined
     },
     triangles: () => ({ animals: batch.triangles, fish: schools.triangles(), eel: dwellers.eelTriangles() }),
