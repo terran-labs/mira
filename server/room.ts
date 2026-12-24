@@ -21,6 +21,7 @@ import { planetById, recipeKeys, type PlanetRecipe } from '../src/world/planetRe
 import { botManagement, canModerate, type Moderator, type RoomKind } from '../shared/moderation'
 import { cleanDeviceLabel, cleanDeviceModel } from '../shared/device'
 import { BANISH_MS, BanishList, isBanishChoice, type Banish } from './banish'
+import { BellList, cleanDevice, isBellApp, type Bell, type BellRinger } from './arrivalBell'
 import '../shared/previewParams'
 import '../shared/mapParams'
 import '../shared/omegaParams'
@@ -143,6 +144,13 @@ export interface RoomOptions {
   banishes?: unknown
   onBanishes?: (list: Banish[]) => void
   /**
+   * This world's arrival requests (server/arrivalBell.ts, #900), kept apart from the snapshot,
+   * where to save them, and the sender. No sender (no push key): the room offers no bell.
+   */
+  bells?: unknown
+  onBells?: (list: Bell[]) => void
+  ringBell?: BellRinger | null
+  /**
    * Cloudflare Realtime SFU and TURN (server/voiceProvider.ts), or null/absent where voice is
    * not configured or the server's VOICE switch is off: then no room offers voice.
    */
@@ -210,6 +218,8 @@ interface Player {
    * 0 when absent). Only Alpine is versioned so far (terrain.alpineRevision, #762).
    */
   terrainRevision?: number
+  /** The device this connection asked an arrival alert for (#900): its owner is here. */
+  bell?: string
   /** The anonymous id the client sent (server/banish.ts identifies a banished person by it). */
   aid?: string
   populationKey?: string
@@ -447,6 +457,9 @@ export class Room {
   private capturesUnlogged = 0
   private readonly now: () => number
   private readonly banished: BanishList
+  private readonly bells: BellList
+  private readonly onBells?: (list: Bell[]) => void
+  private readonly ringBell: BellRinger | null
   private readonly onBanishes?: (list: Banish[]) => void
   /** Bots' personality overrides by bot id (shared/protocol.ts BOT_TRAITS), kept across host changes. */
   private readonly botTraits = new Map<number, BotTraits>()
@@ -531,6 +544,9 @@ export class Room {
     this.worldChannel = opts.channel ?? 'production'
     this.now = opts.now ?? Date.now
     this.banished = new BanishList(opts.banishes, this.now)
+    this.bells = new BellList(opts.bells, this.now)
+    this.onBells = opts.onBells
+    this.ringBell = opts.ringBell ?? null
     this.onBanishes = opts.onBanishes
     this.analytics = opts.analytics
     this.trackTask = opts.track
@@ -846,6 +862,9 @@ export class Room {
         this.onPortal(peer, player, msg.portal)
         break
       }
+      case 'bell':
+        this.onBell(peer, player, msg)
+        break
       case 'charge': {
         const actor = this.gearActor(player, msg.bot)
         if (actor) this.onCharge(peer, actor, msg.c)
@@ -1631,6 +1650,7 @@ export class Room {
     this.welcome(peer, player, msg.largeWelcome === true, msg.sparseWorld === true)
     logEvent('hello', { room: this.tag, player: info.id, bot: false, players: this.players.size, host: this.host === info.id })
     this.broadcast({ type: 'join', player: info }, peer)
+    this.ringArrival(player)
     // Being "it" by default is news only while a game of tag is on.
     this.broadcast({ type: 'game', game: this.gameState(), event: this.mode === MODE_TAG && this.it === info.id ? 'default' : undefined, actor: this.mode === MODE_TAG ? this.it : 0 })
     this.persist()
@@ -1656,6 +1676,7 @@ export class Room {
       race: this.raceView(),
       botRams: true,
       chargeAim: true,
+      ...(this.offersBell() ? { bell: true as const } : {}),
       creatures: this.liveCreatures(),
       portalSync: true,
       portals: this.livePortals(),
@@ -2717,6 +2738,49 @@ export class Room {
     if (actor.info.role === 'creator' && this.kind() === 'public') logEvent('moderation', { room: this.tag, action, actorRole: 'creator', roomKind: 'public' })
   }
   private saveBanishes(): void { this.onBanishes?.(this.banished.save()) }
+
+  // Arrival alerts (#900, server/arrivalBell.ts)
+
+  /** Private worlds only: a public planet has arrivals all day, and nobody's phone wants that. */
+  private offersBell(): boolean { return this.ringBell !== null && this.kind() !== 'public' }
+  private saveBells(): void { this.onBells?.(this.bells.save()) }
+
+  private onBell(peer: Peer, player: Player, msg: { on?: unknown; device?: unknown; app?: unknown; sandbox?: unknown }): void {
+    if (!this.offersBell() || player.heldUntil) return
+    const device = cleanDevice(msg.device)
+    if (!device) return
+    if (msg.on === true) {
+      const app = isBellApp(msg.app) ? msg.app : 'cc.mira.app'
+      this.bells.ask(device, app, msg.sandbox === true)
+      player.bell = device
+    } else {
+      this.bells.forget(device)
+      if (player.bell === device) player.bell = undefined
+    }
+    this.saveBells()
+    this.sendTo(peer, { type: 'bell', on: this.bells.has(device) })
+  }
+
+  /**
+   * A person just landed: alert each device that asked and whose owner is not here looking. A
+   * bot never reaches this, and an automated page (a check, a capture) alerts nobody.
+   */
+  private ringArrival(arrived: Player): void {
+    const ring = this.ringBell
+    if (!ring || !this.offersBell() || arrived.automated || this.bells.size === 0) return
+    const here = new Set<string>()
+    for (const p of this.players.values()) if (p.bell && (p === arrived || (!p.heldUntil && !this.isPaused(p)))) here.add(p.bell)
+    const due = this.bells.due(here)
+    if (!due.length) return
+    this.saveBells()
+    for (const bell of due) {
+      const task = ring(bell, { room: this.name, name: arrived.info.name }).then(rung => {
+        logEvent('bell_rung', { room: this.tag, rung })
+        if (rung === 'gone' && this.bells.forget(bell.device)) this.saveBells()
+      }, () => {})
+      this.trackTask?.(task)
+    }
+  }
 
   private onShareLocation(peer: Peer, player: Player, share: boolean): void {
     if ((player.shareLocation !== false) === share) return

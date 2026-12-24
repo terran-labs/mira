@@ -671,6 +671,13 @@ export type ClientMessage =
    * to a room whose welcome says `chargeAim`: an older room counts the type as malformed.
    */
   | { type: 'charge'; c: number; bot?: number }
+  /**
+   * Tell this device when someone arrives here while I am away, or stop (#900,
+   * server/arrivalBell.ts). `device` is the push address the app got from Apple, `app` the app's
+   * bundle id, `sandbox` a development build. Sent only to a room whose welcome says `bell`: an
+   * older room counts the type as malformed. Sent again on each return, which renews it.
+   */
+  | { type: 'bell'; on: boolean; device: string; app?: string; sandbox?: boolean }
   /** A human announces their own driving state; lobby spectators default to ineligible. */
   | { type: 'race-ready'; driving: boolean }
   | { type: 'race'; race: RaceUpdate }
@@ -729,6 +736,8 @@ export type ServerMessage =
       botRams?: true
       /** This room relays Plasma Thunder's charge and aim (`charge`). Absent from older rooms. */
       chargeAim?: true
+      /** This room can send arrival alerts (`bell`, #900): a private world on a server holding Apple's push key. */
+      bell?: true
       /** Voice is available in this room (configured and not switched off on the server). */
       voice?: true
       /** Player reporting is available in this room (optional email binding configured on the server). */
@@ -765,6 +774,8 @@ export type ServerMessage =
   | { type: 'portal'; from: number; portal: PortalWire }
   /** Player `from`'s Plasma Thunder charge and aim (shared/chargeAim.ts), relayed; -1 when it ends. Older clients ignore it. */
   | { type: 'charge'; from: number; c: number }
+  /** To the asker only: whether this world now holds an arrival request for that device (#900). */
+  | { type: 'bell'; on: boolean }
   | { type: 'race'; race: RaceState | null }
   | { type: 'game'; game: GameState; event?: TagEvent; actor?: number; target?: number
       /** event 'host': the previous host and why it changed. event 'mute': the new state. */

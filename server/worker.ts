@@ -24,6 +24,8 @@ import {
   POST_MAX_BYTES, postKey, PostLimiter, PRESENCE_SNAPSHOT_MS, readCapped, ROOM_ROWS_PER_MINUTE, RowBudget, type SessionRecord,
 } from './analytics'
 import { PresenceReporter } from './presenceReporter'
+import { apnsConfig, createBellRinger } from './apns'
+import type { BellRinger } from './arrivalBell'
 import { LOBBY_POPULATION_DAY_MS, LobbyPopulationStore, type LobbyPopulation, type PopulationSql } from './lobbyPopulation'
 import {
   PLAYERS_TODAY_HEADER, PLAYERS_TODAY_ID, PLAYERS_TODAY_TIMEOUT_MS, SharedPlayersToday, newPlayerId, playerCookie,
@@ -114,6 +116,13 @@ interface Env {
   CREATOR_KEY_SHA256?: string
   /** Comma-separated names only the creator may take (server/creator.ts); empty is fine. */
   CREATOR_RESERVED_NAMES?: string
+  /**
+   * Apple's push key for arrival alerts (server/apns.ts, #900), as secrets: the .p8 file's text,
+   * its key id and the team id. Any one missing: no room offers the bell and nothing is sent.
+   */
+  APNS_KEY?: string
+  APNS_KEY_ID?: string
+  APNS_TEAM_ID?: string
   /**
    * Public room overflow, deploy-time master switch (wrangler.toml [vars]). Anything but
    * "runtime" means the assignment code never runs: every public arrival goes to its base room
@@ -1064,12 +1073,15 @@ export class RoomDO {
   private reportErrorAt = -Infinity
   /** This world's banishes as stored (server/banish.ts), read before the room is made. */
   private banishes: unknown
+  /** This world's arrival requests as stored (server/arrivalBell.ts, #900), read before the room is made. */
+  private bells: unknown
 
   constructor(private readonly state: DurableObjectState, private readonly env: Env) {
     state.blockConcurrencyWhile(async () => {
       this.snapshot = await state.storage.get<RoomSnapshot>('room')
       // Banishes are kept apart from the snapshot (server/banish.ts): a world's reset never clears them.
       this.banishes = await state.storage.get('banishes')
+      this.bells = await state.storage.get('bells')
       // Which release this object seats, when it is not the deployment's own (#836). Stored, not
       // read from the sockets: the last report of an emptied room has no socket left to ask, and
       // made under the plain name it would erase the current release's room from the counts.
@@ -1783,6 +1795,10 @@ export class RoomDO {
       onPersist: (s) => { this.snapshot = s; void this.state.storage.put('room', s) },
       banishes: this.banishes,
       onBanishes: (list) => void this.state.storage.put('banishes', list),
+      bells: this.bells,
+      onBells: (list) => { this.bells = list; void this.state.storage.put('bells', list) },
+      // No push key, no sender: the room then offers no bell (server/apns.ts).
+      ringBell: this.bellRinger(),
       // No binding, no analytics work at all: no sessions, copies or extra roster saves.
       analytics: this.env.ANALYTICS ? (event, common, extra) => { this.rows.write(event, common, extra) } : undefined,
       creatorKeySha256: this.env.CREATOR_KEY_SHA256, reservedNames: this.env.CREATOR_RESERVED_NAMES,
@@ -1800,6 +1816,13 @@ export class RoomDO {
     }
     this.room = room
     return room
+  }
+
+  private ringer: BellRinger | null | undefined
+  private bellRinger(): BellRinger | null {
+    if (this.ringer !== undefined) return this.ringer
+    const cfg = apnsConfig(this.env)
+    return this.ringer = cfg ? createBellRinger(cfg) : null
   }
 
   private peer(ws: HibernatingWebSocket): Peer {
