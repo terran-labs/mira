@@ -130,7 +130,7 @@ export function livePlume() {
       // individual wisps apart and leaves only a little light at their hems.
       const eddy = fastNoise3(positionLocal.mul(vec3(4.7, 2.4, 4.7))
         .add(vec3(sin(wave), cos(wave), phase.mul(13))))
-      const lace = fireNoise(vec2(u.mul(3.7).add(phase.mul(41)), v.mul(5.4).sub(flow.mul(3.8))))
+      const lace: THREE.Node<'float'> = fireNoise(vec2(u.mul(3.7).add(phase.mul(41)), v.mul(5.4).sub(flow.mul(3.8))))
       const ridge = u.add(eddy.mul(.6).mul(v.add(.17))).abs()
       const heat = float(1).sub(ridge.mul(1.54)).sub(v.mul(.78))
         .add(eddy.mul(.48)).add(lace.sub(.5).mul(.59)).clamp()
