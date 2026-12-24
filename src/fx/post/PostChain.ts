@@ -1793,6 +1793,29 @@ export class PostChain {
   invalidateHistory(): void { this.hasPrev = false }
 
   /**
+   * The camera has been carried by one rigid turn (through a portal or a Farcaster arch) and the
+   * picture went with it: what filled the screen last frame fills it now, in other coordinates.
+   * Every last-frame camera is taken through the turn, so the next frame is drawn against the one
+   * before it and no history is dropped: anti-aliasing, cloud and fog histories carry on, and
+   * motion blur sees only the motion there was. Call it after the camera has been carried and
+   * before the next draw, and only when the picture is continuous. When it is not, the crossing
+   * is a cut: `invalidateHistory`.
+   */
+  carryHistory(turn: THREE.Matrix4): void {
+    if (!this.hasPrev) return
+    const back = this.carryBack.copy(turn).invert()
+    const height = this.prevPos.y
+    this.prevView.multiply(back)
+    this.prevPos.applyMatrix4(turn)
+    this.prevOrientation.premultiply(this.carrySpin.setFromRotationMatrix(turn))
+    this.built?.temporalNode?.carryHistory?.(back)
+    this.built?.froxelFog?.carryHistory(back)
+    this.sharedVelocity.carry(turn, height)
+  }
+  private readonly carryBack = new THREE.Matrix4()
+  private readonly carrySpin = new THREE.Quaternion()
+
+  /**
    * Forget every previous frame (Game.beginCapture, issue 535): the next frame is drawn as after a
    * camera jump, so temporal anti-aliasing, cloud and froxel fog histories are cleared and the
    * previous camera matrices are taken from that frame itself.

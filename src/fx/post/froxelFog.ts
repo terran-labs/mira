@@ -578,6 +578,9 @@ export class FroxelFogNode extends Node {
     this.valid = false
   }
 
+  /** The camera was carried by a rigid turn and the picture with it: `back` is that turn's inverse (PostChain.carryHistory). */
+  carryHistory(back: Matrix4): void { this.prevView.multiply(back) }
+
   dispose(): void {
     this.sun?.dispose()
     deferTextureDispose(this.targets[0])
