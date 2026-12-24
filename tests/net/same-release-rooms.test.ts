@@ -13,8 +13,9 @@
  * - a client that is behind never told why its friends are not there.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import worker, { forgetOwnVersion, RoomDO } from '../../server/worker'
-import { RELEASE_HEADER, releaseRoomId, UNNAMED_RELEASE } from '../../server/registry'
+import worker, { forgetOwnVersion, publicHost, RoomDO, seatRefusal } from '../../server/worker'
+import { RELEASE_HEADER, releaseRoomId, RoomRegistry, UNNAMED_RELEASE } from '../../server/registry'
+import { playerSearchHints } from '../../server/publicSearch'
 import { PROTOCOL_VERSION, releaseOf } from '../../shared/protocol'
 import { serverUrl } from '../../src/net/Connection'
 
@@ -54,7 +55,7 @@ describe('where the room server seats a release', () => {
     const { seated, join } = deployment()
     await join(`room=friends&rel=${CURRENT}`)
     await join(`room=friends&rel=v${CURRENT}`)
-    expect(seated).toEqual([{ id: 'friends', release: null }, { id: 'friends', release: null }])
+    expect(seated.map(s => s.id)).toEqual(['friends', 'friends'])
   })
 
   // Bug this guards against: a tab left open since before this rule, or an old pinned page,
@@ -98,14 +99,110 @@ describe('where the room server seats a release', () => {
   it('ignores a release seat forged by the caller', async () => {
     const { seated, join } = deployment()
     await join(`room=friends&rel=${CURRENT}`, { [RELEASE_HEADER]: `${OLDER} ${CURRENT}` })
-    expect(seated).toEqual([{ id: 'friends', release: null }])
+    expect(seated).toEqual([{ id: 'friends', release: `${CURRENT} ${CURRENT}` }])
   })
 
-  it('seats everyone together when the deployment does not know its own release', async () => {
+  // Bug this guards against: a deploy whose build.json cannot be read for a moment seated every
+  // build in one room on the public game. Refused instead; the client tries again.
+  it('seats nobody on a public address while the deployment cannot tell its own release', async () => {
     const { seated, join } = deployment(null)
+    // Node has no WebSocketPair or status 101; stand both in and read the close code.
+    const closes: number[] = []
+    vi.stubGlobal('WebSocketPair', class { 0 = {}; 1 = { accept() {}, send() {}, close(code: number) { closes.push(code) } } })
+    const OriginalResponse = globalThis.Response
+    vi.stubGlobal('Response', class extends OriginalResponse { constructor(body?: BodyInit | null, init?: ResponseInit) { super(body, init?.status === 101 ? { ...init, status: 200 } : init) } })
     await join(`room=friends&rel=${OLDER}`)
     await join('room=friends')
-    expect(seated).toEqual([{ id: 'friends', release: null }, { id: 'friends', release: null }])
+    expect(seated).toEqual([])
+    expect(closes).toEqual([4005, 4005])
+    expect(publicHost('mira.cc') && publicHost('beta.mira.cc') && publicHost('syn3h.example.workers.dev')).toBe(true)
+    expect(publicHost('127.0.0.1') || publicHost('localhost') || publicHost('notmira.cc')).toBe(false)
+  })
+
+  it('tells the room both releases on every seat, so the room can judge', async () => {
+    const { seated, join } = deployment()
+    await join(`room=friends&rel=${CURRENT}`)
+    expect(seated).toEqual([{ id: 'friends', release: `${CURRENT} ${CURRENT}` }])
+  })
+})
+
+// Bug this guards against: for a few seconds around a deploy, a Worker still on the previous
+// build calls its own release current. It would seat an old client beside players on the new
+// release, or a new client apart from them. The room object runs the new build and refuses both.
+describe('the room is the judge of a seat', () => {
+  const claim = (theirs: string, current: string) => ({ theirs, current })
+  it('accepts what a Worker on its own release sends', () => {
+    expect(seatRefusal(claim(CURRENT, CURRENT), CURRENT, null, true)).toBe(false)
+    expect(seatRefusal(claim(OLDER, CURRENT), CURRENT, OLDER, true)).toBe(false)
+    expect(seatRefusal(claim(OLDER, CURRENT), CURRENT, null, true)).toBe(false) // the first arrival of that release
+  })
+  it('refuses an old client a stale Worker called current', () => {
+    expect(seatRefusal(claim(OLDER, OLDER), CURRENT, null, true)).toBe(true)
+  })
+  it('refuses a current client a stale Worker seated apart', () => {
+    expect(seatRefusal(claim(CURRENT, OLDER), CURRENT, null, true)).toBe(true)
+    expect(seatRefusal(claim(CURRENT, OLDER), CURRENT, CURRENT, true)).toBe(true)
+  })
+  it('never mixes two releases in one room, whatever the Worker says', () => {
+    expect(seatRefusal(claim(CURRENT, CURRENT), null, OLDER, false)).toBe(true)
+    expect(seatRefusal(claim('26.12.2299', CURRENT), CURRENT, OLDER, true)).toBe(true)
+  })
+  it('holds after a rollback too: the room follows what is deployed, not the highest number', () => {
+    expect(seatRefusal(claim(OLDER, OLDER), OLDER, null, true)).toBe(false)
+    expect(seatRefusal(claim(CURRENT, CURRENT), OLDER, null, true)).toBe(true)
+  })
+  it('refuses a seat with no word from the Worker on a public address, and allows it in development', () => {
+    expect(seatRefusal(null, CURRENT, null, true)).toBe(true)
+    expect(seatRefusal(null, CURRENT, null, false)).toBe(false)
+    expect(seatRefusal(null, null, null, true)).toBe(false)
+  })
+
+  it('turns the socket away in the room object itself, and closes one seated before it knew', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const closed: number[] = []
+    const early = { attachment: { room: 'judge', at: 1, rel: OLDER } as unknown, send() {}, close(code: number) { closed.push(code) }, serializeAttachment(v: unknown) { this.attachment = v }, deserializeAttachment() { return this.attachment } }
+    const sockets: unknown[] = [early]
+    const state = {
+      storage: { get: async () => undefined, put: async () => {}, delete: async () => true, deleteAll: async () => {}, setAlarm: async () => {} },
+      waitUntil: () => {}, acceptWebSocket: (ws: unknown) => { sockets.push(ws) }, getWebSockets: () => sockets,
+      blockConcurrencyWhile: async <T>(fn: () => Promise<T>) => fn(),
+    }
+    const env = {
+      ASSETS: { fetch: async () => Response.json({ version: `v${CURRENT}` }) },
+      ROOMS: { idFromName: () => ({}), get: () => ({ fetch: async () => new Response(null, { status: 204 }) }) },
+    }
+    forgetOwnVersion()
+    const room = new RoomDO(state as never, env as never)
+    await new Promise((r) => setTimeout(r, 0))
+    const ask = (header: string) => room.fetch(new Request('https://mira.cc/ws?room=judge', { headers: { Upgrade: 'websocket', [RELEASE_HEADER]: header } }))
+    // Node has no WebSocketPair: a refusal and a seat both need one, so stand one in and watch the close.
+    const pairs: { closed: number | null }[] = []
+    vi.stubGlobal('WebSocketPair', class { 0 = {}; 1: Record<string, unknown>; constructor() { const p = { closed: null as number | null }; pairs.push(p); this[1] = { accept() {}, send() {}, close(code: number) { p.closed = code }, serializeAttachment() {}, deserializeAttachment() { return null } } } })
+    const OriginalResponse = globalThis.Response
+    vi.stubGlobal('Response', class extends OriginalResponse { constructor(body?: BodyInit | null, init?: ResponseInit) { super(body, init?.status === 101 ? { ...init, status: 200 } : init) } })
+    await ask(`${OLDER} ${OLDER}`)
+    expect(pairs.at(-1)?.closed).toBe(4008)
+    expect(sockets).toHaveLength(1)
+    await ask(`${CURRENT} ${CURRENT}`)
+    expect(pairs.at(-1)?.closed).toBeNull()
+    expect(sockets).toHaveLength(2)
+    // The one seated while the object could not tell its release is closed now that it can.
+    expect(closed).toEqual([4008])
+  })
+})
+
+// Bug this guards against: searching the galaxy for a friend's name and being handed the room
+// of a release you are not on. The Worker would seat you in your own release's room of that
+// name, which is empty: a search result that leads nowhere.
+describe('public search', () => {
+  it('never offers a room of another release, as a world or by a player in it', () => {
+    const registry = new RoomRegistry()
+    for (const room of ['public-alpine', 'public-alpine#2'].map(name => releaseRoomId(name, OLDER))) {
+      registry.report(room, 1, 100, 'alpine', 1, 0, 19, 27)
+      registry.reportPublicSearch(room, playerSearchHints('zora'), 100, 12)
+    }
+    expect(registry.publicPlayerCandidates('zora', 100, 12)).toEqual([])
+    expect(registry.searchPublicWorlds('alpine', 100, 12).filter(hit => hit.room.room.includes('@'))).toEqual([])
   })
 })
 
