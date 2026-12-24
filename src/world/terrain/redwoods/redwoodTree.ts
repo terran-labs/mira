@@ -6,6 +6,13 @@ import { leafCard, limb } from '../conifers/broadleafTree'
 
 export type RedwoodForm = 'giant' | 'old' | 'young'
 
+/** The stand renderer uses the light mesh out to this distance for mature
+ * redwoods. Young trees use the ordinary conifer handover. */
+export const REDWOOD_SPECIES = {
+  redwood: { farReach: 120 },
+  redwoodYoung: {},
+} as const
+
 const tau = 2 * Math.PI
 const radial = (a: number) => v3(Math.cos(a), 0, Math.sin(a))
 
@@ -125,8 +132,8 @@ export function redwoodTree(form: RedwoodForm, seed: number, level: ConiferLevel
     const low = i < 7
     const secondary = broken && i >= count - 9
     const high = secondary ? (i - count + 9) / 8 : Math.max(0, (i - 7) / (count - (broken ? 17 : 8)))
-    const start = young ? 11 : torn ? 27 : old ? 28 : 29
-    const rise = young ? 5 : 9
+    const start = young ? 11 : torn ? 23.5 : old ? 24 : 24.8
+    const rise = young ? 5 : 6
     const bottom = start + rise
     const y = secondary ? 51 + high * 10 : low ? start + rise * i / 7
       : bottom + (tree.top - bottom) * high + (1 - high) * Math.sin(t * 32 + phase) * 0.69
@@ -166,6 +173,15 @@ export function redwoodTree(form: RedwoodForm, seed: number, level: ConiferLevel
       const shoot = sub(end, root)
       leafCard(out, crown, 'pine', root, shoot, len(shoot), width, 0.28 * Math.sin(i), 0.04, foliage)
       leafCard(out, crown, 'pine', root, shoot, len(shoot), width * 0.93, 1.33, 0.11, foliage)
+      if (!young) {
+        // Clothe the inner bough in overlapping secondary sprays. Vary their
+        // rolls so light passes through gaps instead of a row of flat planes.
+        for (const hand of [-1, 1]) {
+          const offset = add(sub(arch, root), side, hand * reach * 0.27)
+          const branchlet = add(offset, v3(0, 1, 0), hand * 0.53 + Math.sin(i))
+          leafCard(out, crown, 'pine', root, branchlet, len(branchlet), width, hand * 0.88, 0.08, foliage)
+        }
+      }
       for (const hand of [-1, 1]) {
         const fork = add(add(arch, side, hand * reach * 0.35), v3(0, -1, 0), reach * 0.09)
         const dir = sub(fork, elbow)

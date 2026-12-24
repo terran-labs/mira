@@ -204,6 +204,14 @@ async function main() {
   let sunDir = light === 'back' ? sunFrom(0.35, -1, 0.42) : sunFrom(0.6, 1, 0.75)
   let shadowSpan = 30
 
+  if (tree && (view === 'scale' || view === 'family')) {
+    // Four metres long, the same reference box in each scale study.
+    const box = new THREE.Mesh(new THREE.BoxGeometry(4, 1.6, 1.9),
+      new THREE.MeshStandardNodeMaterial({ color: 0xcb772e, roughness: 0.82 }))
+    box.position.set(view === 'family' ? -25 : 6, 0.8, 0)
+    box.castShadow = box.receiveShadow = true
+    scene.add(box)
+  }
   if (fern) {
     const source = view === 'far' ? largeFern(seed, 'far', look) : view === 'mid' ? mid : hero
     // Cover packs the track foot in alpha. The neutral lab uses just the RGB channels.
@@ -238,6 +246,11 @@ async function main() {
     camera.position.set(0.65, 1.6, view === 'up' ? 3.5 : 6)
     camera.lookAt(0, view === 'up' ? 14 : 1.96, 0)
     shadowSpan = view === 'up' ? 66 : 13
+  } else if (tree && view === 'scale') {
+    place(hero, 0, 0)
+    camera.position.set(0, 1.6, 60)
+    camera.lookAt(0, 26.5, 0)
+    shadowSpan = 68
   } else if (tree && view === 'foot') {
     place(hero, 0, 0)
     camera.position.set(0.5, 1.6, 12)
