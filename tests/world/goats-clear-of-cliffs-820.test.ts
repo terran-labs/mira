@@ -1,8 +1,8 @@
 /**
  * Mountain goats among Alpine's cliffs (#820). What a player would see as a bug: a band that walks into a
  * cliff and grazes inside the rock, or a hoof trail that runs into the wall. The planner was once told of
- * each cliff only as the small circle the bots steer round, and on each of these two worlds one band then
- * spent its day inside the rock.
+ * each cliff only as the small circle the bots steer round, and on each of these worlds one band then
+ * spent its day inside the rock. The last is a world saved before Alpine's second revision, where it was more common.
  */
 import { afterAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -25,9 +25,9 @@ import { TerrainOutcroppings } from '../../src/world/terrain/TerrainOutcroppings
 const TUNING = { bands: goatBands.def.default, scurry: goatScurry.def.default, linger: goatLinger.def.default, pace: goatPace.def.default }
 afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
 
-describe.each([7, 23])('on Alpine seed %i', seed => {
+describe.each([[7, 2], [23, 2], [29, 1]])('on Alpine seed %i, revision %i', (seed, revision) => {
   applyPlanet('alpine', seed, { nameSeed: 1, fresh: true })
-  const data = generateTerrain(seed, currentTerrainSettings()), sampler = new HeightSampler(data)
+  const data = generateTerrain(seed, { ...currentTerrainSettings(), alpineRevision: revision }), sampler = new HeightSampler(data)
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
   // The cliffs as the game builds them. With streamed colliders nothing asks for the physics world.
   const cliffs = new TerrainOutcroppings(new THREE.Scene(), {} as never, sampler, new THREE.PerspectiveCamera(), DEFAULT_OUTCROP_RECIPES, true)
