@@ -60,6 +60,26 @@ export const weatherOrographic = defineParam({
   default: 1, min: 0, max: 1.5, step: 0.05,
 })
 
+/**
+ * One weather for every player and every graphics level (#954, weatherState.ts): the weather map is one
+ * size whatever the level draws, a change in play is built a slice a frame, and cloud drifts on the
+ * room's clock. 0 is the weather as it was.
+ */
+export const weatherShared = defineParam<number>({
+  id: 'weather.shared', label: 'One weather for every player and level (preview)', group, scope: w,
+  default: 0, min: 0, max: 1, step: 1,
+})
+
+/**
+ * The land's weather follows this world's own wind (#954): cloud builds on the slopes that face it, the
+ * lee dries, streets and a volcano's plume run down it, and a hollow open to it holds less fog. 0 keeps
+ * the old set, always toward +x.
+ */
+export const weatherWindTerrain = defineParam<number>({
+  id: 'weather.windTerrain', label: 'Mountain weather follows the wind (preview)', group, scope: w,
+  default: 0, min: 0, max: 1, step: 1,
+})
+
 /** Duration in seconds of each deterministic atmospheric aurora window. */
 export const AURORA_CYCLE_SECONDS = 240
 /** Duration in seconds of each deterministic night comet window. */

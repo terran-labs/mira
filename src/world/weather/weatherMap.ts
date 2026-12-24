@@ -18,32 +18,14 @@
  */
 import * as THREE from 'three/webgpu'
 import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
-import { defineParam, params } from '../../../shared/params'
+import { params } from '../../../shared/params'
 import { strataFor } from '../../fx/post/cloudLook'
 import type { Terrain } from '../Terrain'
 import { seaLevel } from '../seaLevel'
 import { weatherSynoptic } from '../../../shared/previewParams'
-import { weatherOrographic } from './params'
+import { weatherOrographic, weatherShared, weatherWindTerrain } from './params'
 import { placeSystems, sampleSystems } from './synoptic'
 import { WIND_PARAM_IDS, prevailingWindBaseHeading } from './wind'
-
-/**
- * One weather for every player and every graphics level (#954, weatherState.ts): the map is one size
- * whatever the level draws, a change in play is built a slice a frame, and cloud drifts on the room's
- * clock. 0 is the weather as it was.
- */
-export const weatherShared = defineParam<number>({
-  id: 'weather.shared', label: 'One weather for every player and level (preview)', group: 'Weather', scope: 'world',
-  default: 0, min: 0, max: 1, step: 1,
-})
-/**
- * The land's weather follows this world's own wind (#954): cloud builds on the slopes that face it, the
- * lee dries, streets and a volcano's plume run down it. 0 keeps the old set, always toward +x.
- */
-export const weatherWindTerrain = defineParam<number>({
-  id: 'weather.windTerrain', label: 'Mountain weather follows the wind (preview)', group: 'Weather', scope: 'world',
-  default: 0, min: 0, max: 1, step: 1,
-})
 
 /** Cells per side of the map. */
 export const WEATHER_MAP_CELLS = 256
@@ -89,8 +71,14 @@ export interface WeatherMap {
   readonly buildMs: number
   /** Counts builds. After a build the bytes are the map as the ground and seed give it. */
   readonly version: number
+  /** Counts the builds that laid out other weather: every build but one that only changed the map's size. */
+  readonly layout: number
   /** Put back the bytes the last build gave (fogBridge.ts, to take back what it fed). Not a new build. */
   rebuild(): void
+  /** The last step of a build done over several frames: what the fog gives the cloud (fogBridge.ts). */
+  feeder: WeatherFeeder | null
+  /** The bytes came with the feeder's work already in them. */
+  readonly fed: boolean
   /**
    * Work at a build asked for in play, for about `budgetMs`. The map in use is untouched until the new one
    * is whole. True on the call that puts it in place. Costs nothing with no build waiting.
@@ -107,14 +95,20 @@ export interface WeatherMap {
   dispose(): void
 }
 
+/** Changes a map nobody reads yet, a slice at a time. Returns whether it did. */
+export type WeatherFeeder = (map: WeatherMapData) => Generator<void, boolean>
+
 const smooth = (e0: number, e1: number, x: number) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t) }
 
-/** Value noise on the wrapping grid, seeded: 0..1, `lx` by `lz` lattice cells across the tile. */
-function tileNoise(
+/** Rows of plain noise worked between two chances to stop: a small part of a millisecond on a phone. */
+const NOISE_ROWS = 32
+
+/** Value noise on the wrapping grid, seeded: 0..1, `lx` by `lz` lattice cells across the tile. A few rows at a time. */
+function* tileNoise(
   cells: number, lx: number, lz: number, seed: number,
   x0: Int32Array, x1: Int32Array, wx: Float32Array,
   target: Float32Array = new Float32Array(cells * cells), scale = 1, accumulate = false,
-): Float32Array {
+): Generator<void, Float32Array> {
   let s = (Math.imul(Math.abs(Math.floor(seed)) + 1, 0x9e3779b1) ^ Math.imul(lx * 131 + lz, 0x85ebca6b)) >>> 0 || 1
   const g = new Float32Array(lx * lz)
   for (let i = 0; i < g.length; i++) {
@@ -136,6 +130,7 @@ function tileNoise(
         const top = a + (b - a) * w
         target[o] += (top + (c + (d - c) * w - top) * wz) * scale
       }
+      if (z % NOISE_ROWS === NOISE_ROWS - 1) yield
     }
   } else if (scale !== 1) {
     for (let z = 0, o = 0; z < cells; z++) {
@@ -146,6 +141,7 @@ function tileNoise(
         const top = a + (b - a) * w
         target[o] = (top + (c + (d - c) * w - top) * wz) * scale
       }
+      if (z % NOISE_ROWS === NOISE_ROWS - 1) yield
     }
   } else {
     for (let z = 0, o = 0; z < cells; z++) {
@@ -156,6 +152,7 @@ function tileNoise(
         const top = a + (b - a) * w
         target[o] = top + (c + (d - c) * w - top) * wz
       }
+      if (z % NOISE_ROWS === NOISE_ROWS - 1) yield
     }
   }
   return target
@@ -250,7 +247,7 @@ export function computeOrographicFields(
 /** Cells looked upwind from each place: past this a ridge's shadow is under a seventh of its height. */
 export const UPWIND_CELLS = 24
 /** Rows worked between two chances to stop. */
-const SLICE_ROWS = 8
+export const SLICE_ROWS = 8
 
 /**
  * computeOrographicFields for wind from any side (`heading` radians, 0 toward +x, pi / 2 toward +z).
@@ -301,10 +298,11 @@ function* windTerrainSteps(
 
 /** The whole of windTerrainSteps at once. */
 export function computeWindTerrain(heights: Float32Array, cells: number, highest: number, heading: number): { windward: Float32Array; shadow: Float32Array } {
-  return finish(windTerrainSteps(heights, cells, highest, heading))
+  return runSteps(windTerrainSteps(heights, cells, highest, heading))
 }
 
-function finish<T>(steps: Generator<void, T>): T {
+/** A stepped job, all at once. */
+export function runSteps<T>(steps: Generator<void, T>): T {
   for (;;) { const r = steps.next(); if (r.done) return r.value }
 }
 
@@ -312,7 +310,7 @@ function finish<T>(steps: Generator<void, T>): T {
 const STREET_WAYS = [[1, 0], [2, 1], [1, 1], [1, 2], [0, 1], [-1, 2], [-1, 1], [-2, 1]] as const
 
 /** The street noise of tileNoise(3, 14), its rows turned to the nearest way the tile allows (within 14 degrees of the wind). */
-function streetsAlong(cells: number, heading: number, seed: number): Float32Array {
+function* streetsAlong(cells: number, heading: number, seed: number): Generator<void, Float32Array> {
   const c = Math.cos(heading), s = Math.sin(heading)
   let way: readonly [number, number] = STREET_WAYS[0], best = -1
   for (const w of STREET_WAYS) { const d = Math.abs(w[0] * c + w[1] * s) / Math.hypot(w[0], w[1]); if (d > best) { best = d; way = w } }
@@ -321,8 +319,8 @@ function streetsAlong(cells: number, heading: number, seed: number): Float32Arra
   let r = (Math.imul(Math.abs(Math.floor(seed)) + 1, 0x9e3779b1) ^ Math.imul(lx * 131 + lz, 0x85ebca6b)) >>> 0 || 1
   const g = new Float32Array(lx * lz), out = new Float32Array(cells * cells)
   for (let i = 0; i < g.length; i++) { r ^= r << 13; r >>>= 0; r ^= r >>> 17; r ^= r << 5; r >>>= 0; g[i] = r * (1 / 4294967296) }
-  for (let z = 0, o = 0; z < cells; z++) for (let x = 0; x < cells; x++, o++) {
-    const u = (x + 0.5) / cells, v = (z + 0.5) / cells
+  for (let o = 0; o < out.length; o++) {
+    const x = o % cells, z = (o - x) / cells, u = (x + 0.5) / cells, v = (z + 0.5) / cells
     const a = p * u + q * v, b = p * v - q * u
     const fa = (a - Math.floor(a)) * lx, fb = (b - Math.floor(b)) * lz
     const ia = Math.floor(fa), ib = Math.floor(fb), ta = fa - ia, tb = fb - ib
@@ -330,6 +328,7 @@ function streetsAlong(cells: number, heading: number, seed: number): Float32Arra
     const r0 = (ib % lz) * lx, r1 = ((ib + 1) % lz) * lx
     const top = g[r0 + a0] + (g[r0 + a1] - g[r0 + a0]) * wa
     out[o] = top + (g[r1 + a0] + (g[r1 + a1] - g[r1 + a0]) * wa - top) * (tb * tb * (3 - 2 * tb))
+    if (x === cells - 1 && z % SLICE_ROWS === SLICE_ROWS - 1) yield
   }
   return out
 }
@@ -343,10 +342,10 @@ function streetsAlong(cells: number, heading: number, seed: number): Float32Arra
  * without one they run toward +x, as they always did.
  */
 export function buildWeatherMap(ground: WeatherGround, seed: number, look: number, sea = 0, cells = WEATHER_MAP_CELLS, out?: Uint8Array, synoptic = false, orographicStrength = 1, heading?: number): WeatherMapData {
-  return finish(weatherMapSteps(ground, seed, look, sea, cells, out, synoptic, orographicStrength, heading))
+  return runSteps(weatherMapSteps(ground, seed, look, sea, cells, out, synoptic, orographicStrength, heading))
 }
 
-/** buildWeatherMap a slice at a time: it stops after each noise layer and every few rows, and gives the same bytes. */
+/** buildWeatherMap a slice at a time: it stops every few rows, and gives the same bytes. */
 export function* weatherMapSteps(ground: WeatherGround, seed: number, look: number, sea = 0, cells = WEATHER_MAP_CELLS, out?: Uint8Array, synoptic = false, orographicStrength = 1, heading?: number): Generator<void, WeatherMapData> {
   const n = cells, size = ground.size
   const data = out && out.length === n * n * 4 ? out : new Uint8Array(n * n * 4)
@@ -381,24 +380,17 @@ export function* weatherMapSteps(ground: WeatherGround, seed: number, look: numb
 
   const x0 = new Int32Array(n), x1 = new Int32Array(n), wx = new Float32Array(n)
   // Accumulate weighted noise layers directly into shared buffers to eliminate 3x 256 KB allocations.
-  const fieldArr = tileNoise(n, 2, 2, seed, x0, x1, wx, new Float32Array(n * n), 0.5, false)
-  yield
-  tileNoise(n, 5, 5, seed + 11, x0, x1, wx, fieldArr, 0.32, true)
-  yield
-  tileNoise(n, 11, 11, seed + 23, x0, x1, wx, fieldArr, 0.18, true)
-  yield
+  const fieldArr = yield* tileNoise(n, 2, 2, seed, x0, x1, wx, new Float32Array(n * n), 0.5, false)
+  yield* tileNoise(n, 5, 5, seed + 11, x0, x1, wx, fieldArr, 0.32, true)
+  yield* tileNoise(n, 11, 11, seed + 23, x0, x1, wx, fieldArr, 0.18, true)
   // Streets: rows drawn out along the wind.
-  const streets = heading === undefined ? tileNoise(n, 3, 14, seed + 37, x0, x1, wx) : streetsAlong(n, heading, seed + 37)
-  yield
-  const kindArr = tileNoise(n, 3, 3, seed + 53, x0, x1, wx, new Float32Array(n * n), 0.7, false)
-  yield
-  tileNoise(n, 8, 8, seed + 71, x0, x1, wx, kindArr, 0.3, true)
-  yield
-  const moist = tileNoise(n, 4, 4, seed + 97, x0, x1, wx)
-  yield
+  const streets = heading === undefined ? yield* tileNoise(n, 3, 14, seed + 37, x0, x1, wx) : yield* streetsAlong(n, heading, seed + 37)
+  const kindArr = yield* tileNoise(n, 3, 3, seed + 53, x0, x1, wx, new Float32Array(n * n), 0.7, false)
+  yield* tileNoise(n, 8, 8, seed + 71, x0, x1, wx, kindArr, 0.3, true)
+  const moist = yield* tileNoise(n, 4, 4, seed + 97, x0, x1, wx)
   // Coarse regional altitude-regime wave (2x2 periodic) so synoptic worlds exhibit distinct low-stratus,
   // mid-cumulus, and high-base regions instead of clustering cloud kind narrowly around one biome mean (#438).
-  const altRegime = synoptic ? tileNoise(n, 2, 2, seed + 131, x0, x1, wx) : null
+  const altRegime = synoptic ? yield* tileNoise(n, 2, 2, seed + 131, x0, x1, wx) : null
 
   // The planet's usual kind: a sheet where it does not heap, towers where its tops spread.
   const usual = Math.min(1, Math.max(0, 0.1 + 0.42 * Math.min(1, strata.billow) + 0.4 * strata.anvil))
@@ -539,64 +531,88 @@ export function createWeatherMap(
   let cells = resolveCells()
   let data = new Uint8Array(cells * cells * 4)
   /** The bytes as the last build gave them, for taking back what the fog fed. */
-  let built = new Uint8Array(cells * cells * 4)
+  let built = new Uint8Array(0)
   let texture = mapTexture(data, cells, 'Weather map')
   let map: WeatherMapData = { data, cells, size: Math.max(1, terrain.size) }
-  let buildMs = 0, version = 0, revision = 0, disposed = false
+  let buildMs = 0, version = 0, layout = 0, revision = 0, disposed = false, fed = false
+  /** step() put a texture of another size in place, and ensureResolution has not told anyone yet. */
+  let swapped = false
+  /** `fresh` is what the ground, the seed and the settings give; `drawn` has the fog's share in it too. */
+  interface Built { fresh: WeatherMapData; drawn: WeatherMapData; fed: boolean }
   /** A build asked for in play: worked at by step(), into bytes nobody reads yet. */
-  let job: { steps: Generator<void, WeatherMapData>; cells: number; ms: number } | null = null
+  let job: { steps: Generator<void, Built>; cells: number; ms: number; resize: boolean } | null = null
 
   const begin = (targetCells: number) => {
     const seed = Number(params.get('world.seed')?.value ?? 0), look = Math.round(Number(params.get('terrain.look')?.value ?? 2))
     return weatherMapSteps(terrain, seed, look, seaLevel(), targetCells, undefined, weatherSynoptic.value > 0, weatherOrographic.value,
       weatherWindTerrain.value > 0 ? prevailingWindBaseHeading() : undefined)
   }
-  const place = (next: WeatherMapData) => {
-    if (next.cells !== cells) {
+  function* work(targetCells: number, feeder: WeatherFeeder | null): Generator<void, Built> {
+    const fresh = yield* begin(targetCells)
+    if (!feeder) return { fresh, drawn: fresh, fed: false }
+    const drawn = { ...fresh, data: fresh.data.slice() }
+    return { fresh, drawn, fed: yield* feeder(drawn) }
+  }
+  const place = (next: Built, resize: boolean) => {
+    const { fresh, drawn } = next
+    if (fresh.cells !== cells) {
       // WebGPU DataTexture dimensions are immutable once uploaded: swap to a fresh uniquely-versioned
       // DataTexture and defer disposal of the previous one so promotion from 128 -> 256 never submits
       // a destroyed texture before consumers rebind.
       const prev = texture
-      cells = next.cells
+      cells = fresh.cells
       data = new Uint8Array(cells * cells * 4)
       texture = mapTexture(data, cells, 'Weather map')
       deferTextureDispose(prev)
     }
-    built = next.data as Uint8Array<ArrayBuffer>
-    data.set(built)
-    map = { data, cells, size: next.size }
+    built = fresh.data as Uint8Array<ArrayBuffer>
+    data.set(drawn.data)
+    fed = next.fed
+    map = { data, cells, size: fresh.size }
     version++; revision++
+    if (!resize) layout++
     texture.needsUpdate = true
   }
-  const build = (targetCells = resolveCells()) => {
+  const build = (targetCells = resolveCells(), resize = false) => {
     if (disposed || !(terrain.size > 0)) return
+    // Other weather still being built is taken over by this build, whatever this one was asked for.
+    if (job && !job.resize) resize = false
     job = null
     const from = performance.now()
-    place(finish(begin(targetCells)))
+    // The fog's share is given afterwards by the bridge, as it always was.
+    place(runSteps(work(targetCells, null)), resize)
     buildMs = performance.now() - from
     try { performance.measure('weather-map-build', { start: from, duration: buildMs }) } catch { /* an engine without User Timing */ }
   }
+  // On a capture's clock no time passes inside a frame, so a build is whole on its first step: the same in every run.
   const step = (budgetMs = 1): boolean => {
     if (!job || disposed) return false
     const from = performance.now()
     for (;;) {
       const r = job.steps.next(), now = performance.now()
-      if (r.done) { buildMs = job.ms + now - from; job = null; place(r.value); return true }
+      if (r.done) {
+        const { ms, resize } = job
+        buildMs = ms + now - from; job = null
+        swapped ||= r.value.fresh.cells !== cells
+        place(r.value, resize)
+        return true
+      }
       if (now - from >= budgetMs) { job.ms += now - from; return false }
     }
   }
   /** A change in play: a slice a frame with weather.shared, all at once without it. */
-  const change = (targetCells = resolveCells()) => {
+  const change = (targetCells = resolveCells(), resize = false) => {
     if (disposed || !(terrain.size > 0)) return
-    if (weatherShared.value > 0 && version > 0) job = { steps: begin(targetCells), cells: targetCells, ms: 0 }
-    else build(targetCells)
+    if (weatherShared.value > 0 && version > 0) job = { steps: work(targetCells, api.feeder), cells: targetCells, ms: 0, resize: resize && (!job || job.resize) }
+    else build(targetCells, resize)
   }
   const ensureResolution = (): boolean => {
     if (disposed) return false
+    if (swapped) { swapped = false; return true }
     const want = resolveCells()
     if (want <= cells || job?.cells === want) return false
-    build(want)
-    return true
+    change(want, true)
+    return cells === want
   }
   build(cells)
   const unsubscribeTerrain = terrain.onRegenerate?.(() => build()) ?? (() => {})
@@ -606,13 +622,16 @@ export function createWeatherMap(
     else if (id === WIND_PARAM_IDS.direction && weatherWindTerrain.value > 0) change()
   })
   const unsubscribe = () => { unsubscribeTerrain(); unsubscribeSetting() }
-  return {
+  const api: WeatherMap = {
+    feeder: null,
+    get fed() { return fed },
     get texture() { return texture },
     get worldSize() { return map.size },
     get map() { return map },
     get buildMs() { return buildMs },
     get version() { return version },
-    rebuild() { if (disposed || version === 0) return; data.set(built); revision++; texture.needsUpdate = true },
+    get layout() { return layout },
+    rebuild() { if (disposed || version === 0) return; data.set(built); fed = false; revision++; texture.needsUpdate = true },
     step,
     get building() { return job !== null },
     ensureResolution,
@@ -620,4 +639,5 @@ export function createWeatherMap(
     get revision() { return revision },
     dispose() { if (disposed) return; disposed = true; job = null; unsubscribe(); deferTextureDispose(texture) },
   }
+  return api
 }

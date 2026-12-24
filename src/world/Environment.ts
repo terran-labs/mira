@@ -76,6 +76,7 @@ import { curveFactor, lowestHeight, setWorldLowest } from './curve'
 import { seaLevel } from './seaLevel'
 import { advanceCloudDrift } from './weather/clouds'
 import { createWeatherMap, weatherMapTargetCells, type WeatherMap } from './weather/weatherMap'
+import { createWorldWeather } from './weather/weatherState'
 import { atmosphereValue, AURORA_CYCLE_SECONDS, auroraFrequency, nightClouds, rareSkyEnvelope, storminess, sunDogFrequency } from './weather/params'
 import { AURORA_MIN_LEVEL, AURORA_STYLE_STRENGTH, auroraPoleHeading, auroraSeed, auroraStyleFor, turnToward, auroraTonight, auroraWeatherFade, nightNumber, skyAuroraHeight, skyAuroraSpeed, skyAuroraStyle } from './sky/aurora'
 import { sunDogForceFloor, sunDogOccurrence } from './sky/sunDogOccurrence'
@@ -920,6 +921,8 @@ export function createEnvironment(
     sky: cloudSky,
     weatherMap,
   }
+  // One weather (#954): what stands over any place at any time, for whatever draws it or answers to it.
+  const weatherNow = createWorldWeather({ terrain: _terrain, clouds, weatherMap, fog: banks })
 
   // Rebind live shader texture nodes whenever weatherMap upgrades 128 -> 256 so neither
   // cloudShadow nor atmoNodes can submit a deferred-disposed DataTexture.
@@ -1051,6 +1054,9 @@ export function createEnvironment(
     visualClock.update(roomNow, currentHour(roomNow), dt, P.skyResumeSeconds.value)
     if (visualClock.catchingUp !== wasCatchingUp) onVisualResuming?.(visualClock.catchingUp)
     const now = visualClock.now
+    // With weather.shared cloud drifts on the room's clock, the same for every player (#954). Off, the drift above stands.
+    weatherNow.update(now)
+    if (weatherNow.shared) sky.cloudOffset.value.set(weatherNow.drift.x / 1000, weatherNow.drift.z / 1000)
     const camera = game.camera.position
     solarCoordinates(camera.x, camera.z, _terrain.size, P.sunSpatialScale.value, P.sunTilt.value, surfaceObserver)
     hour = wrapHour(visualClock.hour + surfaceObserver.longitude * RAD_TO_HOURS)
@@ -2114,6 +2120,7 @@ export function createEnvironment(
       banks.dispose()
       terrainShade.dispose()
       skyShade.dispose()
+      weatherNow.dispose()
       weatherMap.dispose()
       reflections.dispose()
       if (groundFar !== undefined) setFar(groundFar)

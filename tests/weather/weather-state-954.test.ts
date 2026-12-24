@@ -11,14 +11,16 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { columnSpan } from '../../src/fx/post/cloudColumns'
 import { MOIST_TOP, localCover } from '../../src/fx/post/cloudLook'
-import { buildFogMap } from '../../src/world/weather/fogMap'
+import { postCloudFogBridge } from '../../src/fx/post/params'
+import { createFogCloudBridge } from '../../src/world/weather/fogBridge'
+import { type FogMap, buildFogMap } from '../../src/world/weather/fogMap'
 import {
-  WEATHER_MAP_COARSE_CELLS, buildWeatherMap, computeWindTerrain, createWeatherMap, sampleWeatherMap, weatherMapSteps, weatherShared, weatherWindTerrain,
+  WEATHER_MAP_COARSE_CELLS, buildWeatherMap, computeWindTerrain, createWeatherMap, sampleWeatherMap, weatherMapSteps,
 } from '../../src/world/weather/weatherMap'
 import {
-  type DriftLaw, type WeatherDeck, type WeatherFrame, type WeatherSource, cloudDriftAt, cloudTurnAt, createWeatherState, emptyWeather, weatherAt, weatherColumn, weatherColumnNode,
+  type DriftLaw, type WeatherDeck, type WeatherFrame, type WeatherSource, buildPace, cloudDriftAt, cloudTurnAt, createWeatherState, emptyWeather, weatherAt, weatherColumn, weatherColumnNode,
 } from '../../src/world/weather/weatherState'
-import { weatherOrographic } from '../../src/world/weather/params'
+import { weatherOrographic, weatherShared, weatherWindTerrain } from '../../src/world/weather/params'
 
 const SIZE = 4000
 const HEADINGS = [0, 0.7, Math.PI / 2, 2.4, Math.PI, 4, 5.5]
@@ -39,7 +41,7 @@ function frameFor(seed: number, look: number, heading = 0.7): WeatherFrame {
   }
 }
 
-afterEach(() => { for (const p of [weatherShared, weatherWindTerrain, weatherOrographic]) p.value = p.def.default })
+afterEach(() => { for (const p of [weatherShared, weatherWindTerrain, weatherOrographic, postCloudFogBridge]) p.value = p.def.default })
 
 describe('the weather at a place and time', () => {
   it('is the same for everyone who works it out, and finite and in range on every world', () => {
@@ -169,6 +171,39 @@ describe('the map at run time', () => {
     wm.dispose()
   })
 
+  it('does no work on a frame that ran long, and is never starved by a device that is always slow', () => {
+    const pace = buildPace()
+    for (let i = 0; i < 30; i++) expect(pace(14)).toBeGreaterThan(0)
+    expect(pace(40)).toBe(0)
+    expect(pace(14)).toBeGreaterThan(0)
+    // The device settles at half the speed: the build waits, then goes on.
+    let waited = 0
+    while (pace(28) === 0) waited++
+    expect(waited).toBeGreaterThan(0); expect(waited).toBeLessThan(30)
+    for (let i = 0; i < 100; i++) expect(pace(28)).toBeGreaterThan(0)
+  })
+
+  it('comes out of a build in play with the fog\'s share in it, once, as a world entered that way has it', () => {
+    weatherShared.value = 1; postCloudFogBridge.value = 1
+    const land = { size: SIZE, heightAt: hills.heightAt, onRegenerate: () => () => {} }
+    const banks = (): { map: FogMap; refreshMap(): void } => ({ map: buildFogMap(hills, 0, 7, 64), refreshMap() {} })
+    const played = createWeatherMap(land), fog = banks(), bridge = createFogCloudBridge(fog, played)
+    bridge.update()
+    weatherWindTerrain.value = 1
+    while (!played.step(0)) bridge.update()
+    bridge.update(); bridge.update()
+    const entered = createWeatherMap(land), otherFog = { ...banks(), map: { ...fog.map, data: fog.map.data.slice() } }
+    const unfed = entered.map.data.slice()
+    createFogCloudBridge(otherFog, entered).update()
+    expect(Buffer.from(entered.map.data).equals(Buffer.from(unfed))).toBe(false)
+    expect(Buffer.from(played.map.data).equals(Buffer.from(entered.map.data))).toBe(true)
+    expect(Array.from(fog.map.data)).toEqual(Array.from(otherFog.map.data))
+    // And it can still be taken back.
+    postCloudFogBridge.value = 0; bridge.update()
+    expect(Buffer.from(played.map.data).equals(Buffer.from(unfed))).toBe(true)
+    played.dispose(); entered.dispose()
+  })
+
   it('takes back what the fog fed without a build', () => {
     const wm = createWeatherMap({ size: SIZE, heightAt: hills.heightAt, onRegenerate: () => () => {} })
     const built = wm.map.data.slice(), version = wm.version, revision = wm.revision
@@ -206,9 +241,12 @@ describe('the version a history is keyed to', () => {
     let version = w.state.version
     const once = (change: () => void) => { change(); w.state.update(); w.state.update(); expect(w.state.version).toBe(++version) }
     once(() => w.regenerate())
+    // Another world that also wants another size of map is still another world.
+    once(() => { w.grow(); w.regenerate() })
+    expect(w.wm.map.cells).toBe(256)
     once(() => { weatherOrographic.value = 0.5 })
+    once(() => { weatherShared.value = 1 })
     once(() => { w.law.seed = 8 })
-    weatherShared.value = 1
     once(() => { w.law.storminess = 0.9 })
     w.wm.dispose()
   })

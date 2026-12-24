@@ -12,16 +12,43 @@
  *    so the picture and the answer cannot drift apart.
  *  - Cloud drift and its slow turning over are closed forms of the clock, never sums of frame times.
  *
+ * What moves which counter (consumers key to these, see WeatherState):
+ *
+ *   version    the weather is another weather, all at once: another world or seed; `weather.synoptic`,
+ *              `weather.orographic`, `weather.windTerrain`, or the wind's direction with that last one on;
+ *              a terrain built again; and with `weather.shared` on, cloud speed, storminess, wind direction
+ *              or cloud scale, which move the drift, and that setting itself. Drop or cross-fade a history
+ *              on this and nothing else.
+ *   revision   the maps' bytes changed: any of the map changes above, fog feeding cloud, the same map at
+ *              another size. Upload or work out again what was made from them. NEVER clear a history on it.
+ *   neither    the clock, drift, turnover, the hour, and the sliders a frame reads live (cover, base,
+ *              thickness, fog strength): those are in `frame`, and the picture follows them as it always did.
+ *
+ * To put a cloud noise on the room's clock, wrap the product it already has:
+ *
+ *   import { sharedTurn } from '../../world/weather/weatherState'
+ *   const evolve: N = sharedTurn(time.mul(speed).mul(300))          // cloudStrata.ts, AlienSkyMesh.ts (both places)
+ *   u.slice.add(sharedTurn((time as N).mul(uSpeedRate), 0.004))     // cloudShadow.ts, whose rate holds the 0.004
+ *
+ * With `weather.shared` off that is the product passed in, untouched.
+ *
  * Not for anything a server must agree on to the bit: browsers may differ in the last place of a sine.
  */
 import { Vector4 } from 'three/webgpu'
 import { clamp, float, max, min, mix, renderGroup, smoothstep, uniform } from 'three/tsl'
+import { sunSpatialScale, worldSeed } from '../../../shared/params'
 import { BASE_DIP, BASE_LIFT, OROGRAPHIC_DIP, TOWER_RISE } from '../../fx/post/cloudColumns'
-import { COVER_MOST, KIND_TOP, LIFT_COVER, MOIST_TOP } from '../../fx/post/cloudLook'
+import { COVER_MOST, KIND_TOP, LIFT_COVER, MOIST_TOP, deckThickness, strataFor } from '../../fx/post/cloudLook'
+import { postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudDepth, postCloudWeather } from '../../fx/post/params'
+import { currentHour } from '../sky/dayCycle'
+import { solarCoordinates } from '../sky/skyMath'
+import { sunTilt } from '../sky/skyParams'
+import type { Terrain } from '../Terrain'
 import { CLOUD_STORM_SPEEDUP } from './clouds'
-import { type FogMap, fogHourWeights, sampleFogMap } from './fogMap'
-import { type WeatherMapData, type WeatherSample, sampleWeatherMap, weatherShared } from './weatherMap'
-import { type WindFrame, windAt } from './wind'
+import { type FogMap, fogAllDay, fogBanks, fogCoast, fogHourWeights, fogValley, sampleFogMap } from './fogMap'
+import { atmosphereValue, weatherShared } from './params'
+import { type WeatherMap, type WeatherMapData, type WeatherSample, sampleWeatherMap } from './weatherMap'
+import { type WindFrame, currentWindFrame, prevailingWindBaseHeading, weatherTime, windAt } from './wind'
 
 type N = any // TSL node
 
@@ -39,7 +66,18 @@ interface Arithmetic<T> {
   clamp(v: T, lo: T, hi: T): T
   mix(a: T, b: T, k: T): T
   smooth(lo: number, hi: number, v: T): T
+  body(cover: T): T
 }
+
+/** How solid a cloud is where the cover is `cover`, 0 to COVER_MOST: the same curve for numbers and for nodes. */
+export interface CloudBody { number(cover: number): number; node(cover: N): N }
+/**
+ * The march's own answer to that, for a deck that integrates the column without marching it (#954). Slice
+ * D sets it from cloudRelief.ts as that module loads, before any graph is built. Until then a cloud is as
+ * solid as its cover.
+ */
+let body: CloudBody = { number: cover => cover, node: cover => cover }
+export function setCloudBody(next: CloudBody): void { body = next }
 
 const NUMBERS: Arithmetic<number> = {
   of: v => v,
@@ -50,6 +88,7 @@ const NUMBERS: Arithmetic<number> = {
   clamp: (v, lo, hi) => Math.min(hi, Math.max(lo, v)),
   mix: (a, b, k) => a + (b - a) * k,
   smooth: (lo, hi, v) => { const t = Math.min(1, Math.max(0, (v - lo) / (hi - lo))); return t * t * (3 - 2 * t) },
+  body: cover => body.number(cover),
 }
 
 const NODES: Arithmetic<N> = {
@@ -61,6 +100,7 @@ const NODES: Arithmetic<N> = {
   clamp: (v, lo, hi) => clamp(v, lo, hi),
   mix: (a, b, k) => mix(a, b, k),
   smooth: (lo, hi, v) => smoothstep(float(lo), float(hi), v),
+  body: cover => body.node(cover),
 }
 
 /** What the deck is, the same everywhere on a world at one moment. */
@@ -79,11 +119,13 @@ export interface WeatherDeck<T = number> {
 export interface WeatherColumn<T = number> {
   /** Cover as the march and the cloud shadows draw it, 0 to COVER_MOST. */
   cover: T
+  /** How solid the cloud is at that cover (CloudBody): what a deck drawn without a march covers of the sky. */
+  solid: T
   /** 0 a sheet, 0.5 cumulus, 1 a tower. */
   kind: T
   /** Heights in the world, metres. */
   base: T; top: T
-  /** 0 dry to 1 a downpour. The world's weather, whatever a client's cloud settings draw of it. */
+  /** Rain falling now, 0 dry to 1 a downpour. The world's weather, whatever a client's cloud settings draw of it. */
   rain: T
 }
 
@@ -114,8 +156,10 @@ function column<T>(m: Arithmetic<T>, coverage: T, kindHere: T, moisture: T, lift
       times(m.mul(m.mul(lift, d.amount), plus(times(moisture, 0.65), 0.35)), OROGRAPHIC_DIP),
     ), m.of(-BASE_DIP), m.of(BASE_LIFT)))
   const rise = m.mul(times(tower, TOWER_RISE), d.spread)
+  const cover = m.clamp(shaped, zero, m.of(COVER_MOST))
   return {
-    cover: m.clamp(shaped, zero, m.of(COVER_MOST)),
+    cover,
+    solid: m.body(cover),
     kind,
     base: m.add(d.base, m.mul(shift, d.thickness)),
     top: m.add(d.base, m.mul(m.add(m.add(top0, shift), rise), d.thickness)),
@@ -130,8 +174,17 @@ export function weatherColumn(s: WeatherSample, deck: WeatherDeck): WeatherColum
 }
 
 const deckA = uniform(new Vector4()).setGroup(renderGroup) as N, deckB = uniform(new Vector4()).setGroup(renderGroup) as N
-/** The cloud noise's drift in lattice cells (x, y) and how far it has turned over (z), from the room's clock. */
+/** The cloud noise's drift in lattice cells (x, y) and how far it has turned over (z), from the room's clock; w is 1 with weather.shared on. */
 export const weatherMotion = uniform(new Vector4()).setGroup(renderGroup) as N
+/**
+ * How far cloud noise has turned over: the room clock's, times `scale`, with weather.shared on, and with it
+ * off `today`, the product of page time the caller has always used, untouched (mixed in by exactly 0). A
+ * plain expression, not a branch: a node read in several shader functions must declare nothing in one of
+ * them. See the recipe at the top.
+ */
+export function sharedTurn(today: N, scale = 1): N {
+  return mix(today, weatherMotion.z.mul(scale), weatherMotion.w)
+}
 const DECK_NODES: WeatherDeck<N> = {
   cover: deckA.x, planetCover: deckA.y, amount: deckA.z, usualKind: deckA.w,
   spread: deckB.x, base: deckB.y, thickness: deckB.z,
@@ -145,7 +198,7 @@ export function weatherColumnNode(texel: N): WeatherColumn<N> {
   return column<N>(NODES, texel.r, texel.g, texel.b, texel.a, DECK_NODES)
 }
 
-/** How wet the ground is under `rain`, 0 to 1: a little rain wets it, more makes it no wetter. Shader twin below. */
+/** How wet ground is that has stood under `rain`, 0 to 1: a little rain wets it, more makes it no wetter. Shader twin below. */
 export function wetnessUnder(rain: number): number {
   const dry = 1 - Math.min(1, Math.max(0, rain))
   return 1 - dry * dry * dry
@@ -218,7 +271,10 @@ export interface WeatherFrame {
 }
 
 export interface WeatherAt extends WeatherColumn {
-  /** How wet the ground is, 0 to 1. */
+  /**
+   * How wet the ground is, 0 to 1. Not `rain`: ground stays wet after rain has passed. While the systems
+   * stand still nothing passes, so for now it is where steady rain leaves it.
+   */
   wetness: number
   /** Metres a second. */
   windX: number; windZ: number
@@ -226,7 +282,7 @@ export interface WeatherAt extends WeatherColumn {
   fog: number; fogTop: number
 }
 
-export const emptyWeather = (): WeatherAt => ({ cover: 0, kind: 0, base: 0, top: 0, rain: 0, wetness: 0, windX: 0, windZ: 0, fog: 0, fogTop: 0 })
+export const emptyWeather = (): WeatherAt => ({ cover: 0, solid: 0, kind: 0, base: 0, top: 0, rain: 0, wetness: 0, windX: 0, windZ: 0, fog: 0, fogTop: 0 })
 
 const _sample: WeatherSample = { coverage: 0, kind: 0, moisture: 0, lift: 0 }
 const _fog = { coast: 0, valley: 0, top: 0 }, _hours = { coast: 0, valley: 0 }, _wind = { x: 0, y: 0, z: 0 }
@@ -234,7 +290,7 @@ const _fog = { coast: 0, valley: 0, top: 0 }, _hours = { coast: 0, valley: 0 }, 
 /** The weather at world (x, z) at room second `t`. Wind is felt at height `y`, the sea's unless given. */
 export function weatherAt(f: WeatherFrame, x: number, z: number, t: number, out: WeatherAt = emptyWeather(), y = f.wind.sea): WeatherAt {
   if (!(f.air > 0) || !Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(t)) {
-    out.cover = out.kind = out.rain = out.wetness = out.windX = out.windZ = out.fog = 0
+    out.cover = out.solid = out.kind = out.rain = out.wetness = out.windX = out.windZ = out.fog = 0
     out.base = out.top = f.deck.base; out.fogTop = f.fog?.sea ?? 0
     return out
   }
@@ -260,72 +316,149 @@ export function weatherAt(f: WeatherFrame, x: number, z: number, t: number, out:
 
 /** What the state needs of the world. Read when asked, so it holds no copy that can go stale. */
 export interface WeatherSource {
-  /** Fills in the frame for now. Called at most once a frame. */
+  /** Fills in the frame for now. Called once an update. */
   frame(): WeatherFrame
   law(): DriftLaw
   /** Room seconds. */
   now(): number
   /** The cloud map's own counters (weatherMap.ts). */
-  readonly weatherMap: { readonly version: number; readonly revision: number; readonly map: WeatherMapData; step(budgetMs?: number): boolean }
+  readonly weatherMap: Pick<WeatherMap, 'layout' | 'revision' | 'map' | 'step'>
 }
 
 export interface WeatherState {
   /** weather.shared is on: drift comes from the room's clock. */
   readonly shared: boolean
-  /**
-   * The weather jumped: another world, or a setting that lays it out or moves it anew. Key a history to
-   * this. It does not change for a new size of the same map, fog feeding cloud, or cloud drifting on.
-   */
+  /** The weather jumped. Key a history to this, and to nothing else here (the list at the top of the file). */
   readonly version: number
-  /** The maps' bytes changed: upload or work out again what was made from them. Never a reason to drop a history. */
+  /** The maps' bytes changed. Never a reason to drop a history. */
   readonly revision: number
+  /** This frame's inputs. One object, filled in again by each update. */
   readonly frame: WeatherFrame
   /** Cloud drift now in lattice cells, and the noise's turning over. */
   readonly drift: { readonly x: number; readonly z: number }
   readonly turn: number
+  /** weatherAt for this world, at the last update's time unless given one. */
   at(x: number, z: number, t?: number, out?: WeatherAt, y?: number): WeatherAt
-  /** Once a frame, before anything reads it. True when the cloud map was replaced on this call. */
-  update(): boolean
+  /**
+   * Once a frame, before anything reads it, with the room seconds the sky is drawn for. True when the cloud
+   * map was replaced on this call. `hold` keeps a map build in play from doing any work this frame.
+   */
+  update(now?: number, hold?: boolean): boolean
+  dispose(): void
 }
 
-/** A slice of a map build a frame may spend, milliseconds. */
-export const BUILD_BUDGET_MS = 1
+/** A slice of a map build a frame may spend, milliseconds, and how much longer than usual a frame runs before it may spend none. */
+export const BUILD_BUDGET_MS = 1, BUILD_BUSY = 1.25
+
+/**
+ * What a map build may spend on each frame, given how long the frame before it took (ms): nothing after one
+ * that ran long, so a build waits out a busy stretch. "Long" is against this device's own recent frames, so
+ * a phone that is always slow still gets its map.
+ */
+export function buildPace(): (tookMs: number) => number {
+  let usual = NaN
+  return tookMs => {
+    if (!Number.isFinite(tookMs) || tookMs < 0) return BUILD_BUDGET_MS
+    const took = Math.min(100, tookMs)
+    if (!Number.isFinite(usual)) usual = took
+    const busy = took > usual * BUILD_BUSY + 1
+    usual += (took - usual) * 0.1
+    return busy ? 0 : BUILD_BUDGET_MS
+  }
+}
+
+let active: WeatherState | null = null
+/** The weather of the world in play, for whoever has no path to its Environment. Null in the lobby and in a fixture. */
+export function activeWeather(): WeatherState | null { return active }
 
 export function createWeatherState(source: WeatherSource): WeatherState {
-  let version = 1, frame = source.frame(), turn = 0
+  let version = 1, frame = source.frame(), turn = 0, clock = source.now()
   const drift = { x: 0, z: 0 }
-  const seen = { build: source.weatherMap.version, cells: source.weatherMap.map.cells, law: { ...source.law() } }
-  const update = (): boolean => {
-    const placed = source.weatherMap.step(BUILD_BUDGET_MS)
+  const seen = { layout: source.weatherMap.layout, law: { ...source.law() }, on: weatherShared.value > 0 }
+  const pace = buildPace()
+  let calledAt = NaN
+  const update = (now = source.now(), hold = false): boolean => {
+    clock = now
+    const at = performance.now(), budget = pace(at - calledAt)
+    calledAt = at
+    const placed = !hold && budget > 0 && source.weatherMap.step(budget)
     frame = source.frame()
-    const law = source.law(), t = source.now(), map = source.weatherMap, on = weatherShared.value > 0
-    let jumped = false
-    if (map.version !== seen.build) {
-      // The same weather at another size is not another weather.
-      if (map.map.cells === seen.cells || map.version > seen.build + 1) jumped = true
-      seen.build = map.version; seen.cells = map.map.cells
-    }
+    const law = source.law(), map = source.weatherMap, on = weatherShared.value > 0
+    let jumped = map.layout !== seen.layout
+    seen.layout = map.layout
     const was = seen.law
-    if (law.seed !== was.seed || (on && (law.speed !== was.speed || law.storminess !== was.storminess || law.heading !== was.heading || law.cells !== was.cells))) jumped = true
+    if (on !== seen.on || on && (law.seed !== was.seed || law.speed !== was.speed || law.storminess !== was.storminess || law.heading !== was.heading || law.cells !== was.cells)) jumped = true
     was.seed = law.seed; was.speed = law.speed; was.storminess = law.storminess; was.heading = law.heading; was.cells = law.cells
+    seen.on = on
     if (jumped) version++
-    cloudDriftAt(law, t, drift)
-    turn = cloudTurnAt(law.speed, t)
+    cloudDriftAt(law, clock, drift)
+    turn = cloudTurnAt(law.speed, clock)
     const d = frame.deck
     ;(deckA.value as Vector4).set(d.cover, d.planetCover, d.amount, d.usualKind)
     ;(deckB.value as Vector4).set(d.spread, d.base, d.thickness, 0)
-    ;(weatherMotion.value as Vector4).set(drift.x, drift.z, turn, 0)
+    ;(weatherMotion.value as Vector4).set(drift.x, drift.z, turn, on ? 1 : 0)
     return placed
   }
   update()
-  return {
+  const state: WeatherState = {
     get shared() { return weatherShared.value > 0 },
     get version() { return version },
     get revision() { return source.weatherMap.revision },
     get frame() { return frame },
     drift,
     get turn() { return turn },
-    at: (x, z, t = source.now(), out, y) => weatherAt(frame, x, z, t, out, y),
+    at: (x, z, t = clock, out, y) => weatherAt(frame, x, z, t, out, y),
     update,
+    dispose() { if (active === state) { active = null; (weatherMotion.value as Vector4).set(0, 0, 0, 0) } },
   }
+  active = state
+  return state
+}
+
+/** What Environment hands over: the sky's live cloud settings (Environment.ts CloudInputs), the land and the two maps. */
+export interface WeatherWorld {
+  terrain: Partial<Terrain>
+  clouds: { readonly coverage: number; readonly scale: number; readonly elevation: number; readonly speed: number; readonly atmosphere: number; readonly worldSize: number; readonly look?: number }
+  weatherMap: WeatherMap
+  fog: { readonly map: FogMap | null }
+}
+
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
+const HOURS_PER_RADIAN = 12 / Math.PI
+
+/** The state of the world in play: the deck as cloudStrata.ts lays it out, the wind, the banks and the hour. */
+export function createWorldWeather({ terrain, clouds, weatherMap, fog }: WeatherWorld): WeatherState {
+  const wind = {} as WindFrame, place = { longitude: 0, latitude: 0 }
+  const deck: WeatherDeck = { cover: 0, planetCover: 0, amount: 1, usualKind: 0.5, spread: 0, base: 0, thickness: 0 }
+  const banks = { strength: 0, coast: 0, valley: 0, allDay: 0 }
+  const law: DriftLaw = { speed: 0, storminess: 0, heading: 0, seed: 0, cells: 1 }
+  const frame: WeatherFrame = {
+    map: weatherMap.map, fog: null, deck, air: 0, wind, banks,
+    // A place's own hour (#651): the planet's, moved by how far round it the place stands.
+    hourAt(t, x, z) {
+      solarCoordinates(x, z, clouds.worldSize, sunSpatialScale.value, sunTilt.value, place)
+      return currentHour(t) + place.longitude * HOURS_PER_RADIAN
+    },
+  }
+  return createWeatherState({
+    weatherMap,
+    now: weatherTime,
+    frame() {
+      const strata = strataFor(clouds.look ?? 2, clouds.atmosphere)
+      frame.map = weatherMap.map; frame.fog = fog.map; frame.air = Math.max(0, atmosphereValue())
+      deck.cover = Math.min(1, clouds.coverage * strata.cumulus); deck.planetCover = clouds.coverage
+      deck.amount = clamp01(postCloudWeather.value); deck.spread = clamp01(postCloudBaseSpread.value)
+      deck.usualKind = clamp01(0.1 + 0.42 * Math.min(1, strata.billow) + 0.4 * strata.anvil)
+      deck.base = postCloudBase.value * (0.5 + clouds.elevation)
+      deck.thickness = deckThickness(postCloudDepth.value, strata, postCloudBillow.value)
+      banks.strength = fogBanks.value; banks.coast = fogCoast.value; banks.valley = fogValley.value; banks.allDay = fogAllDay.value
+      currentWindFrame(terrain, wind)
+      return frame
+    },
+    law() {
+      law.speed = clouds.speed; law.storminess = wind.storminess; law.heading = prevailingWindBaseHeading(); law.seed = worldSeed.value | 0
+      law.cells = Math.max(1, Math.round(clouds.worldSize * clouds.scale * (1 / 0.024)))
+      return law
+    },
+  })
 }

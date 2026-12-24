@@ -23,6 +23,8 @@
 import * as THREE from 'three/webgpu'
 import { fogLavaCoast, fogNightBankShare } from '../../../shared/previewParams'
 import { defineParam } from '../../../shared/params'
+import { weatherWindTerrain } from './params'
+import { prevailingWindBaseHeading } from './wind'
 
 const w = 'world' as const
 const group = 'Weather'
@@ -254,8 +256,8 @@ export function buildFogMap(
     lake: { x: number; z: number; radius: number; surface: number }
     arrivals: ReadonlyArray<{ x: number; z: number }>
   },
-  /** The wind's heading (radians, 0 toward +x): a hollow open to it holds less fog (#954). Absent, wind is not counted. */
-  heading?: number,
+  /** The wind's heading (radians, 0 toward +x): a hollow open to it holds less fog (#954). Undefined, wind is not counted. */
+  heading: number | undefined = weatherWindTerrain.value > 0 ? prevailingWindBaseHeading() : undefined,
 ): FogMap {
   const n = cells, size = ground.size, half = size * 0.5, cell = size / n
   const h = new Float32Array(n * n), water = new Uint8Array(n * n), land = new Uint8Array(n * n)
