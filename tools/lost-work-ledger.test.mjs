@@ -165,6 +165,13 @@ test('the local rescue file counts once it has worked, and an edit after the cop
   const mixed = theirs({ files: 5, copiedAt: null })
   assert.deepEqual([mixed.level, mixed.next], ['red', 'Ask the coordinator before anybody commits from /wt/11: 2 of its files must not leave this Mac.'])
   assert.equal(only({ worktrees: shut({ files: 6, copiedAt: null }) }).next, 'Commit and push from /wt/11, or drop it. 4 of its files must stay out of the commit.')
+  // Browser test output is left out of a copy by rule. A row that has some is not done, and one with nothing else asks nobody to commit it.
+  const pictures = (row) => only({ worktrees: worktreesFrom(file({}, { skipped: { testOutput: { '/wt/11/output/playwright': { files: 2, bytes: 9 } } }, ...row }), NOW).map((w) => ({ ...w, issue: 11 })) })
+  assert.deepEqual([pictures({ files: 5 }).level, pictures({ files: 5 }).notes], ['watch', ['2 files of browser test output in output/playwright, never copied.']])
+  assert.match(pictures({ files: 5 }).reasons[0].text, /^3 files, copied/)
+  const alone = pictures({ copiedAt: null, newestEdit: null })
+  assert.deepEqual([alone.level, alone.next], ['watch', 'Nothing to save: what is left there is browser test output. Delete it when nobody needs it.'])
+  assert.equal(pictures({ files: 5, copiedAt: null }).level, 'red')
   // What git ignores is named, a few and a count, and holds no row open.
   const ignores = only({ worktrees: worktreesFrom(file({}, { skipped: { ignored: ['a', 'b', 'c', 'd', 'e', 'f', 'g'], secretLike: [] } }), NOW).map((w) => ({ ...w, issue: 11 })) })
   assert.deepEqual([ignores.level, ignores.notes], ['done', ['Ignored by git, so not copied: a, b, c, d, e, 2 more.']])
@@ -550,9 +557,11 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     assert.deepEqual([asked(null), asked(cut), asked(amended)], [['passed'], ['open'], ['passed']])
     // Bug: a production release put such commits on main, and failures that had been cleared came back.
     const ground = git('rev-parse', 'origin/main'), main = (tip) => git('push', '-q', '--force', 'origin', `${tip}:refs/heads/main`)
-    const shipped = (tip) => { main(tip); try { return asked(null) } finally { main(ground) } }
+    const straight = (tip) => { main(tip); try { return asked(null) } finally { main(ground) } }, shipped = (tip) => straight(git('commit-tree', `${tip}^{tree}`, '-p', ground, '-p', tip, '-m', 'release'))
     // The branch shipped with its fix. Then the failing commit itself, which that pass says nothing about. Then with a pass that holds it.
     assert.deepEqual([shipped(amended), shipped(cut)], [['passed'], ['open']])
+    // A pass on a commit made on main itself is a run of no branch, also when it was once written down as one.
+    assert.deepEqual(straight(amended), ['open'])
     collected({ ...pass(cut), job: '1224-130000-run-ccccccccc' }); assert.deepEqual(shipped(cut), ['passed'])
     // An open failure stays however old it is. Only one that a pass has cleared is let go, after 60 days.
     const kept = (days, ...passes) => {

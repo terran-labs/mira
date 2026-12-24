@@ -48,7 +48,8 @@ export function hiddenFailures(jobs, { settled = {}, proves }) {
  * contains(b, a): b holds a. here(c): this checkout has c. released(c): c is on main or on a train,
  * the ground under many branches and no one branch's own work. branchOf(c, issue): the work branch on
  * origin that holds c, by its tip if one does, else the one for that issue, else the only one.
- * ranOn(c, name): a run on c was a run of that branch: c is its tip, or no other branch holds c.
+ * ranOn(c, name): a run on c was a run of that branch: c is its tip, or no other branch holds c. ground(c): c was
+ * made on main or on a train itself. The work that shipped came in beside that line, by a merge.
  */
 export function commitGraph(root, commits) {
   const git = (args, input) => execFileSync('git', args, { cwd: root, input, encoding: 'utf8', maxBuffer: 256 << 20, timeout: 120_000, stdio: ['pipe', 'pipe', 'ignore'] })
@@ -78,7 +79,8 @@ export function commitGraph(root, commits) {
     return (on.find(([sha]) => sha === commit) ?? on.find(([, name]) => issue && issueOf(name) === issue) ?? (on.length === 1 ? on[0] : null))?.[1] ?? null
   }
   const ranOn = (commit, branch) => { const on = holding(commit); return on.some(([sha, name]) => name === branch && (sha === commit || on.length === 1)) }
-  return { contains, here: (c) => present.has(c), released, branchOf, ranOn }
+  const line = new Set(git(['rev-list', '--first-parent', 'origin/main', ...trains.map(([sha]) => sha)]).split('\n'))
+  return { contains, here: (c) => present.has(c), released, branchOf, ranOn, ground: (c) => line.has(c) }
 }
 
 /**
@@ -105,7 +107,7 @@ export function readHidden(root, folder, { within = null } = {}) {
     // and not of a commit the failed one was built on, which says nothing about it. A pass that was once found
     // to be the branch's own stays that after the branch has shipped, when its commit is the train's too.
     const name = branch(failed)
-    return Boolean(name) && (names.get(pass.job) === name || named(pass) === name || graph.ranOn(pass.tip, name)) && graph.here(pass.tip) && !graph.contains(failed.tip, pass.tip)
+    return Boolean(name) && ((names.get(pass.job) === name && !graph.ground(pass.tip)) || named(pass) === name || graph.ranOn(pass.tip, name)) && graph.here(pass.tip) && !graph.contains(failed.tip, pass.tip)
   }
   const rows = hiddenFailures(jobs, { settled, proves }).map((j) => ({ ...j, branch: branch(j) }))
   return { readAt: usable ? at(record.goodAt) : null, graph, rows, keep: worthKeeping(jobs, rows, graph) }

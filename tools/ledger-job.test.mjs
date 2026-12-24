@@ -55,6 +55,12 @@ test('a turn reads the worktrees only on a quiet Mac, waits an hour after any at
     assert.match(job(['run']).stdout, /reading worktrees, load 3.0[\s\S]*END rc=0/)
     assert.deepEqual(calls().slice(2), [rescue, ledger])
     assert.equal(job(['run']).stdout, '')
+    // Bug: a backup at work on the same record counted as a failure, and the worktrees waited another hour. The next turn reads them.
+    old('worktrees.tried', 'page.tried'); fake('node', `${works}\ncase "$1" in *local-rescue*) exit 75 ;; esac`)
+    assert.match(job(['run']).stdout, /worktrees not read: another run of the rescue is at work\n.*END rc=0\n$/)
+    assert.deepEqual([calls().splice(4), existsSync(join(out, 'worktrees.tried'))], [[collect, rescue, ledger], false])
+    fake('node', works); assert.match(job(['run']).stdout, /reading worktrees[\s\S]*END rc=0/); assert.deepEqual(calls().slice(7), [rescue, ledger])
+    writeFileSync(log, calls().slice(0, 4).join('\n') + '\n')
     // The Mac got busy while the first steps ran: the load is asked for again.
     old('worktrees.tried', 'page.tried'); fake('node', `${works}\necho 40 > "$FAKE_LOAD_FILE"`)
     assert.match(job(['run']).stdout, /START load 3.0[\s\S]*worktrees not read: load 40[\s\S]*END rc=0$/m)

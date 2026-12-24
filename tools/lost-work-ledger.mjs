@@ -129,6 +129,8 @@ export function worktreesFrom(rescue) {
     return { path: r.path ?? `(no worktree) ${r.branch ?? r.ref}`, branch: r.branch, ref: r.ref ?? null, head: r.head, unpushed: r.unpushed, newestCommit: time(r.lastCommitAt ?? r.newestEdit), files: r.files, untracked: r.untracked ?? 0, newestEdit: edited ?? ((!r.unpushed && noted) || null), closed: Boolean(r.closed),
       // Files that are the same as one in a closed place have no place of their own here, only a number.
       places: [...places.map(([place, n]) => ({ place, files: n.files })), ...(r.skipped?.closedCopies ? [{ place: null, files: r.skipped.closedCopies }] : [])],
+      // Browser test output, which the rescue leaves out by rule. Nobody else has it, so the row says so.
+      output: Object.entries(r.skipped?.testOutput ?? {}).map(([folder, n]) => ({ folder: r.path && folder.startsWith(`${r.path}/`) ? folder.slice(r.path.length + 1) : folder, files: n.files })),
       push: r.push, heldBecause: r.heldBecause, skipped: Object.entries(r.skipped ?? {}).filter(([kind, list]) => kind !== 'ignored' && Array.isArray(list)).flatMap(([, list]) => list),
       // A whole path here is a closed place. It counts, and its name stays off the page.
       ignored: { some: (r.skipped?.ignored ?? []).filter((p) => !p.startsWith('/')).slice(0, 5), all: r.skipped?.ignored?.length ?? 0 },

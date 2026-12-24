@@ -13,7 +13,7 @@
 # 24 December 2026, spread over six minutes at a load of 40. Reading the worktrees costs more than all
 # the rest together, so that waits for a one minute load of 12 or less (the coordinator, the same day). A
 # turn with both, not the first one in a new folder: 137 seconds of processor time in 189, less than one core's
-# worth, with 500 git processes, at most four at once.
+# worth, with 500 git processes, at most four at once. After the rescue learnt to look for copies: 165 in 243.
 # While a release holds this Mac or waits at its gate, no turn and no further step of one starts: a gate counts
 # two minutes of a low load, and a turn would keep it waiting. The page's first line then says what it waits for,
 # and the next look is ten minutes later.
@@ -168,7 +168,10 @@ run() {
   if [ $trees = yes ]; then
     touch "$read_trees"
     say "reading worktrees, load $load"
-    low node "$HERE/local-rescue.mjs" --quick --counts --out "$DIR/local-rescue.json" >/dev/null || say "the local rescue failed; the page says how old its record is"
+    low node "$HERE/local-rescue.mjs" --quick --counts --out "$DIR/local-rescue.json" >/dev/null; rc=$?
+    # 75: a backup or another listing is at work on the same record. That is no failure, so the next turn reads.
+    if [ $rc = 75 ]; then rm -f "$read_trees"; say "worktrees not read: another run of the rescue is at work"
+    elif [ $rc != 0 ]; then say "the local rescue failed; the page says how old its record is"; fi
   fi
   yield
   low node "$HERE/lost-work-ledger.mjs" --out "$DIR" "$@"; rc=$?
