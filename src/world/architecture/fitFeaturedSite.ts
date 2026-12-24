@@ -1,4 +1,5 @@
 import { buildArrivalCourtPlan } from './arrivalCourt'
+import { fitHarbourSite } from './harbourSite'
 import { generateWorldSpaceBase } from './archetypes'
 import { fitSpaceBaseDistrict } from './districtLayout'
 import type { FeaturedDesign } from './featuredBase'
@@ -91,6 +92,11 @@ export function fitFeaturedSite(
       avenueTerrainGrid: { baseX: x + data.size / 2, baseZ: z + data.size / 2, yaw, cell: data.cell },
     }
     return { data, sampler, core, plan, x, y, z, yaw, grade: placed.grade }
+  }
+  if (design === 'tropic-harbour') {
+    const found = fitHarbourSite(sampler, seed, sea, (x, z) =>
+      Math.abs(x) < half && Math.abs(z) < half && (!available || available(x, z)))
+    return found && seat(found.core, found.placed, found.yaw)
   }
   let compact: Parameters<typeof seat> | undefined
   let shelves = 0

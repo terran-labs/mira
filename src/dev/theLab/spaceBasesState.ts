@@ -59,6 +59,13 @@ export const SPACE_BASE_DESIGNS: readonly SpaceBaseDesignOption[] = [
     summary: 'Drive-through skylight hangar with a railed roof skybridge and paired geodesic conservatories.',
   },
   {
+    id: 'tropic-harbour',
+    label: 'Trade Wind Harbour',
+    group: 'Sci-Fi Station',
+    defaultBiome: 'archipelago',
+    summary: 'Three tall sails over a lagoon, a beach court and a crescent causeway to a garden dome.',
+  },
+  {
     id: 'celestial-onion-citadel',
     label: 'Celestial Onion Citadel',
     group: 'Desert Sanctuary',

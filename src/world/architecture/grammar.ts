@@ -44,6 +44,7 @@ export type DesertSanctuaryId =
   | 'star-pavilion-biosphere'
 
 export type SpaceBaseArchetypeId = BaseArchetypeId | DesertSanctuaryId
+  | 'tropic-harbour'
 
 export const BASE_ARCHETYPE_IDS: readonly BaseArchetypeId[] = [
   'mire-spire-atrium',
@@ -489,7 +490,25 @@ export interface AvenueTerrainGrid {
   readonly cell: number
 }
 
+/** Raked mast carrying one bellied, opaque membrane high over the road beneath it (Tropic, #542). */
+export interface SailSpec {
+  readonly kind: 'sail'
+  readonly x: number
+  readonly y: number
+  readonly z: number
+  /** Bearing (radians, from +x toward +z) in which the boom, and the mast's rake, point. */
+  readonly heading: number
+  readonly height: number
+  readonly mastRadius: number
+  /** Height (m) above `y` of the membrane's lower edge: its headroom over any road below. */
+  readonly foot: number
+  readonly reach: number
+  readonly belly: number
+  readonly rake: number
+}
+
 export type ArchPrimitive =
+  | SailSpec
   | PlinthSkirtSpec
   | DeckSpec
   | RampSpec

@@ -40,6 +40,7 @@ import {
   rangeInt,
 } from './grammar'
 import { generateDesertSanctuary } from './desertSanctuary'
+import { buildTropicHarbour } from './tropicHarbour'
 
 function angleDist(a: number, b: number): number {
   let d = (a - b) % (Math.PI * 2)
@@ -1193,5 +1194,6 @@ export function generateWorldSpaceBase(
   if (isDesertSanctuary(archetype)) {
     return generateDesertSanctuary(archetype, seed)
   }
+  if (archetype === 'tropic-harbour') return buildTropicHarbour(seed)
   return generateBaseArchetype(archetype, seed, paletteForLook(look))
 }
