@@ -75,6 +75,15 @@ try {
   await a.waitForTimeout(6000)
   const before = await Promise.all(pages.map(sample))
   console.log('BEFORE', JSON.stringify(before))
+  // Count what is built from the call onward, the way tools/gl-error-probe.mjs does: a craft or its
+  // far light built when it appears is a build in view.
+  for (const page of pages) await page.evaluate(() => {
+    const b = window.mira.game.renderer.backend, builder = b.createNodeBuilder, pipeline = b.createRenderPipeline
+    const id = (o, m) => `${o?.name || o?.type}/${m?.name || m?.type}`
+    window.__ufoBuilt = []
+    b.createNodeBuilder = function (...args) { const node = builder.apply(this, args), build = node.build; node.build = function (...x) { window.__ufoBuilt.push('graph ' + id(this.object, this.material)); return build.apply(this, x) }; return node }
+    b.createRenderPipeline = function (ro, ...args) { window.__ufoBuilt.push('pipeline ' + id(ro.object, ro.material)); return pipeline.call(this, ro, ...args) }
+  })
   const called = await a.evaluate(() => window.mira.ufo.call())
   console.log('CALLED', called)
   const trace = []
@@ -98,6 +107,8 @@ try {
   }
   writeFileSync(join(out, 'trace.json'), JSON.stringify(trace))
   const busyOnBob = trace.some(t => t.b.busy)
+  const built = await Promise.all(pages.map(page => page.evaluate(() => window.__ufoBuilt)))
+  console.log('BUILT IN PLAY', JSON.stringify({ alice: built[0].length, bob: built[1].length, alice_what: [...new Set(built[0])], bob_what: [...new Set(built[1])] }))
   console.log('RESULT', JSON.stringify({ called, samples: trace.length, seenBoth, compared, worstGapMetres: +worst.toFixed(2), bobBusy: busyOnBob, bobLightSamples: lights, errors }))
   failed = !called || seenBoth < 20 || worst > 0 || !busyOnBob || errors.length > 0 || (far && lights < 5)
 } catch (e) {
