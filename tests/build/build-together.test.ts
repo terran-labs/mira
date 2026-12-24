@@ -51,7 +51,7 @@ const [PAD, GATE, TERRACE] = ['pad', 'gate', 'terrace'].map(id => PIECE_KINDS.fi
 interface Fold { grid: El }
 interface Dock { toolButtons: Record<string, El>; hint: El; summary: string; shelves: Map<string, Fold>; everyone: { element: El; checked: boolean }; tool: string; kind: unknown; brushRadius: number; choose(k: unknown): void; chooseBrush(b: unknown): void; pick: () => unknown; stroke: unknown }
 
-function player(name: string, token: string, store = new Map<string, string>(), online = true, ground = 30) {
+function player(name: string, token: string, store = new Map<string, string>(), online = true, ground = 30, sea = -Infinity) {
   const mine = { store, frames: [] as (() => void)[] }
   const on = <T>(run: () => T): T => { const was = page; page = mine; try { return run() } finally { page = was } }
   const copy = new RoomBuild()
@@ -65,7 +65,7 @@ function player(name: string, token: string, store = new Map<string, string>(), 
     /** How much it climbs for every metre east. */
     slope: 0,
     /** Where the sea stands at rest, and how far the wave now passing is over that. */
-    sea: -Infinity, wave: 0 }
+    sea, wave: 0 }
   let net: ReturnType<typeof joinRoom> | null = null
   const rebuilt: (() => void)[] = []
   const host: BuildHost = {
@@ -471,15 +471,15 @@ describe('ground that has moved since it was built on', () => {
   })
 
   it('has nothing to do with the waves', () => {
-    const me = player('Me', HOST, undefined, false, -40)
-    Object.assign(me.me, { sea: 0, wave: 0.9 })
+    const me = player('Me', HOST, undefined, false, -40, 0)
+    me.me.wave = 0.9
     play(100, me); me.build(0); me.me.wave = -1.1; me.build(300); play(500, me)
     // Both stand clear of the highest wave, whichever was passing.
     expect(ys(me)).toEqual([1.5, 1.5])
     for (const wave of [1.2, -1.2, 0.4]) { me.me.wave = wave; remake(-40, me); play(200, me); expect(ys(me)).toEqual([1.5, 1.5]) }
     // Their next visit begins on another wave too, and a sea that has risen takes them up.
-    const back = player('Me', HOST, me.store, false, -40)
-    Object.assign(back.me, { sea: 0, wave: -1 }); play(200, back)
+    const back = player('Me', HOST, me.store, false, -40, 0)
+    back.me.wave = -1; play(200, back)
     expect(ys(back)).toEqual([1.5, 1.5])
     back.me.sea = 6; remake(-40, back); play(200, back)
     expect(ys(back)).toEqual([7.5, 7.5])
