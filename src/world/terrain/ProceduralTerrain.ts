@@ -122,7 +122,7 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
 import { createCast, hasCast, type CastHandle } from '../creatures/cast'
-import { meetAtVent, meetFind, meetRefused } from '../creatures/meet'
+import { meetAtVent, meetBand, meetFind, meetRefused } from '../creatures/meet'
 import type { MeetRefusal, MeetStart } from '../Terrain'
 import { dayNow } from '../sky/dayCycle'
 import { hasGlacialBasin } from './worldTraits'
@@ -2243,8 +2243,8 @@ export class ProceduralTerrain implements Terrain {
   }
 
   /**
-   * A start beside one of this world's animals, for `?meet=` (creatures/meet.ts): open ground 20
-   * to 40 m from where it is at this room time where the ground allows it, facing it. An animal of
+   * A start beside one of this world's animals, for `?meet=` (creatures/meet.ts): open ground 8
+   * to 14 m from where it is at this room time where the ground allows it, facing it. An animal of
    * the water is met on the water by a vehicle that `floats`; one that does not is offered dry
    * ground, if any is in reach. Undefined when none lives here; a refusal, with the reason, when
    * one does and nowhere round it is fit to start on.
@@ -2279,8 +2279,9 @@ export class ProceduralTerrain implements Terrain {
     const { spot, animal: at } = found
     const why = meetRefused(found.refused)
     if (!spot) return { animal: at, refused: why || 'no place was tried' }
+    const [from, to] = meetBand(at)
     const note = spot.by === 'near' ? undefined
-      : `${spot.by === 'wide' ? 'nothing fit 20 to 40 m off' : 'nothing level within 60 m, so the flattest footing in reach'}${why ? `: ${why}` : ''}`
+      : `${spot.by === 'wide' ? `nothing fit ${from} to ${to} m off` : 'nothing level within 60 m, so the flattest footing in reach'}${why ? `: ${why}` : ''}`
     return { position: new THREE.Vector3(spot.x, spot.y, spot.z), heading: spot.heading, animal: at, note }
   }
 

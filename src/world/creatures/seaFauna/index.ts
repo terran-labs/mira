@@ -47,7 +47,7 @@ import { Sculpt, color, mix, randomStream, type Coat } from '../worldFauna/sculp
 import { seaSkin } from './skin'
 import { REEF_FISH_LENGTH, dolphinJoints, dolphinSkin, reefFishGeometry, turtleJoints, turtleSkin, type DolphinJoints, type TurtleJoints } from './models'
 import { STRAND_HOLD, poseDolphin, poseTurtle } from './rigs'
-import type { Whereabouts } from '../meet'
+import { swimWhereabouts, type Whereabouts } from '../meet'
 import { ReefSchools, createReefFishMaterial, type ReefFishModel } from './schools'
 import { ReefDwellers } from './dwellers'
 import { DOLPHIN_POD, TURTLES, isTropicSea, planTropicSea, type TropicSeaPlan } from './world'
@@ -480,7 +480,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
       const p = current()
       if (animal !== 'dolphin' || !p.dolphins.members.length) return undefined
       const pose = podPose(p.dolphins, p.sea, 0, t, newSwimPose())
-      return Number.isFinite(pose.x) && Number.isFinite(pose.z) ? { x: pose.x, y: pose.y, z: pose.z, hx: pose.hx, hz: pose.hz, afloat: true } : undefined
+      return swimWhereabouts(pose)
     },
     triangles: () => ({ animals: batch.triangles, fish: schools.triangles(), eel: dwellers.eelTriangles() }),
     dispose(): void {

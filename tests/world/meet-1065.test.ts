@@ -15,7 +15,7 @@ import { goatBands, goatLinger, goatPace, goatScurry } from '../../shared/faunaP
 import { CAST } from '../../src/world/creatures/cast'
 import { planResidents, Residents } from '../../src/world/creatures/glacialFauna/residents'
 import {
-  MEET, MEET_ANIMALS, MEET_DRAUGHT, MEET_FURTHEST, MEET_LEVEL, MEET_NEAREST, MEET_STAND, meetAfloat, meetAnimal, meetAtVent, meetFind,
+  MEET, MEET_ANIMALS, MEET_DRAUGHT, MEET_FURTHEST, MEET_HERD, MEET_LEVEL, MEET_NEAREST, MEET_STAND, MEET_SWIMMER, meetAfloat, meetAnimal, meetAtVent, meetBand, meetFind,
   meetLink, meetRefused, meetStartAt, meetSurface, meetWithin, planWhereabouts, swimWhereabouts,
   type MeetAnimal, type MeetGround, type Whereabouts,
 } from '../../src/world/creatures/meet'
@@ -88,14 +88,14 @@ const facesIt = (animal: Whereabouts, spot: { x: number; z: number; heading: num
 }
 
 describe('the start', () => {
-  it('is 20 to 40 m off on dry, open ground, facing the animal, whichever way the animal faces', () => {
+  it('is 8 to 14 m off on dry, open ground, facing the animal, whichever way the animal faces', () => {
     for (let turn = 0; turn < 12; turn++) {
       const a = turn * Math.PI / 6, animal = { x: 0, y: 0, z: 0, hx: Math.cos(a), hz: Math.sin(a) }
       const spot = meetStartAt(animal, plain)!
       expect(spot, `facing ${turn}`).toBeDefined()
       const d = Math.hypot(spot.x, spot.z)
-      expect(d).toBeGreaterThanOrEqual(20)
-      expect(d).toBeLessThanOrEqual(40)
+      expect(d).toBeGreaterThanOrEqual(8)
+      expect(d).toBeLessThanOrEqual(14)
       expect(spot.x, 'in the lake').toBeLessThanOrEqual(15)
       expect(plain.clear!(spot.x, spot.z, 0), 'in the rock').toBe(true)
       expect(spot.y).toBe(0)
@@ -137,7 +137,7 @@ describe('the start', () => {
 
 describe('the widening', () => {
   const goat = { x: 0, y: 0, z: 0, hx: 1, hz: 0 }
-  it('looks 15 to 60 m off when nothing 20 to 40 m off is fit, and says which rule stood in the way', () => {
+  it('looks out to 60 m when nothing 8 to 14 m off is fit, and says which rule stood in the way', () => {
     // A bench 50 m out; everything nearer is a slope no start is put on by choice.
     const ridge: MeetGround = { ...plain, liquidHeightAt: () => -Infinity, clear: undefined, upAt: (x, z) => Math.hypot(x, z) > 42 ? 1 : .75 }
     const found = meetFind(goat, ridge)!
@@ -165,6 +165,35 @@ describe('the widening', () => {
   })
 })
 
+describe('the room an animal is given', () => {
+  const open: MeetGround = { ...plain, heightAt: () => 0, liquidHeightAt: () => -Infinity, clear: undefined }
+  it('starts no nearer than the distance an animal asks for, and gives a big swimmer 25 to 35 m', () => {
+    const goat = { x: 0, y: 0, z: 0, hx: 1, hz: 0, keep: 11 }
+    expect(meetBand(goat)).toEqual([11, 17])
+    expect(meetStartAt(goat, open)!.distance).toBeGreaterThanOrEqual(11)
+    expect(meetStartAt(goat, open)!.distance).toBeLessThanOrEqual(17)
+    const sea: MeetGround = { ...open, heightAt: () => -9, liquidHeightAt: () => 0 }
+    const whale = swimWhereabouts({ x: 0, y: -2, z: 0, hx: 1, hz: 0 })!
+    expect(meetBand(whale)).toEqual([MEET_SWIMMER, MEET_SWIMMER + 10])
+    const spot = meetStartAt(whale, sea, true)!
+    expect(spot.distance).toBeGreaterThanOrEqual(25)
+    expect(spot.distance).toBeLessThanOrEqual(35)
+    // The wider searches are never nearer than the wanted band: here the sea is ice for 40 m round it.
+    const hole: MeetGround = { ...sea, liquidHeightAt: (x, z) => Math.hypot(x, z) > 40 ? 0 : -Infinity }
+    expect(meetStartAt(whale, hole, true)!.distance).toBeGreaterThan(40)
+  })
+
+  it('keeps 5 m from every other member of the herd', () => {
+    // The herd stands in a line straight ahead of the one asked for, where the start would be.
+    const herd = [8, 9.5, 11, 12.5, 14].map(x => ({ x, z: 0 }))
+    const doe = { x: 0, y: 0, z: 0, hx: 1, hz: 0, herd }
+    const found = meetFind(doe, open)!
+    for (const other of herd) expect(Math.hypot(found.spot!.x - other.x, found.spot!.z - other.z)).toBeGreaterThanOrEqual(MEET_HERD)
+    expect(found.spot!.by).toBe('near')
+    expect(facesIt(doe, found.spot!)).toBeGreaterThan(.999)
+  })
+})
+
 describe('a world that repeats', () => {
   const size = 2048
   const tile: MeetGround = { ...plain, size, liquidHeightAt: () => -Infinity, heightAt: () => 0, clear: undefined }
@@ -175,17 +204,17 @@ describe('a world that repeats', () => {
     for (const v of [found.animal.x, found.animal.z, found.spot!.x, found.spot!.z]) expect(Math.abs(v)).toBeLessThanOrEqual(size / 2)
     expect(wrapDistance(found.animal.x, found.animal.z, far.x, far.z, size)).toBeLessThan(.01)
     const d = wrapDistance(found.animal.x, found.animal.z, found.spot!.x, found.spot!.z, size)
-    expect(d).toBeGreaterThanOrEqual(20)
-    expect(d).toBeLessThanOrEqual(40)
+    expect(d).toBeGreaterThanOrEqual(8)
+    expect(d).toBeLessThanOrEqual(14)
   })
 
   it('starts across the seam from an animal at the edge, still facing it', () => {
     const edge = { x: size / 2 - 5, y: 0, z: 0, hx: 1, hz: 0 }
     const spot = meetStartAt(edge, tile)!
     expect(spot.x).toBeLessThan(0)
-    // The nearest copy of the animal is 20 to 40 m ahead of the vehicle's nose (heading 0 faces -Z).
+    // The nearest copy of the animal is 8 to 14 m ahead of the vehicle's nose (heading 0 faces -Z).
     const dx = wrapDistance(spot.x, 0, edge.x, 0, size)
-    expect(-Math.sin(spot.heading) * -dx).toBeGreaterThan(19)
+    expect(-Math.sin(spot.heading) * -dx).toBeGreaterThan(7.9)
     expect(Math.abs(Math.cos(spot.heading))).toBeLessThan(.01)
   })
 
@@ -257,10 +286,12 @@ describe('in the worlds the table names', () => {
     if (!spot) return got
     expect(Math.abs(spot.x) <= half && Math.abs(spot.z) <= half, `${animal}: the start is outside the world`).toBe(true)
     const d = wrapDistance(at.x, at.z, spot.x, spot.z, home.ground.size!)
-    expect(d).toBeGreaterThanOrEqual(MEET_NEAREST - .01)
+    const [from, to] = meetBand(at)
+    expect(d).toBeGreaterThanOrEqual(from - .01)
     expect(d).toBeLessThanOrEqual(MEET_FURTHEST + .01)
     if (spot.by !== 'flattest') { expect(d).toBeLessThanOrEqual(60.01) }
-    if (spot.by === 'near') { expect(d).toBeGreaterThanOrEqual(19.99); expect(d).toBeLessThanOrEqual(40.01) }
+    if (spot.by === 'near') { expect(d).toBeLessThanOrEqual(to + .01) }
+    for (const other of at.herd ?? []) expect(wrapDistance(other.x, other.z, spot.x, spot.z, home.ground.size!), `${animal}: in among its herd`).toBeGreaterThanOrEqual(MEET_HERD - .01)
     const liquid = home.ground.liquidHeightAt(spot.x, spot.z), bed = home.ground.heightAt(spot.x, spot.z)
     // On the ground or on the water, never under either or inside anything.
     expect(spot.y).toBe(liquid > bed ? liquid : bed)

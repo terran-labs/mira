@@ -52,7 +52,7 @@ export interface SpawnPoint {
 /** A start beside an animal, and where that animal was when it was chosen. */
 export interface MeetStart extends SpawnPoint {
   animal: { x: number; y: number; z: number }
-  /** Why the start is not 20 to 40 m off on level ground, when it is not: for the console line. */
+  /** Why the start is not as near as wanted on level ground, when it is not: for the console line. */
   note?: string
 }
 
