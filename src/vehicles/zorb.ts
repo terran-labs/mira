@@ -51,7 +51,7 @@ import * as THREE from 'three/webgpu'
 import { applyCurve, setCurveOwner, worldCurve } from '../world/curve'
 import {
   Fn, If, abs, atan, cos, dot, exp, float, fwidth, inverseSqrt, length, max, mix, mx_noise_vec3, normalView,
-  positionLocal, positionViewDirection, positionWorld, round, sin, sqrt, time, uniform, vec2, vec3, clamp } from 'three/tsl'
+  positionLocal, positionViewDirection, positionWorld, round, sin, smoothstep, sqrt, time, uniform, vec2, vec3, clamp } from 'three/tsl'
 import { fastFractal3 } from './effects/fastFractal'
 import { defineParam } from '../../shared/params'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../core/physics'
@@ -1353,7 +1353,6 @@ export interface ShieldData {
 const shieldData = (object: THREE.Object3D | null | undefined): ShieldData | undefined =>
   object?.userData.zorbShield as ShieldData | undefined
 
-/** The Ramp.png facing-ratio curve: white below .08, falling to .14 by .78 (sampled from the asset). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const zorbHermite = (x: any, e0: number | any, invSpan: number): THREE.Node<'float'> => {
   const t = clamp(e0 === 0 ? x.mul(invSpan) : x.sub(e0).mul(invSpan), 0, 1).toVar()
@@ -1363,18 +1362,8 @@ const zorbHermite = (x: any, e0: number | any, invSpan: number): THREE.Node<'flo
 const zorbInvHermite = (x: any, e1: number | any, invSpan: number): THREE.Node<'float'> =>
   float(1).sub(zorbHermite(x, e1, invSpan))
 
-const facingRamp = Fn(() => {
-  const out = float(0.14).toVar()
-  const facing = abs(dot(normalView, positionViewDirection)).toVar()
-  If(facing.lessThan(0.78), () => {
-    If(facing.greaterThan(0.08), () => {
-      out.assign(mix(float(0.14), float(1), zorbInvHermite(facing, 0.08, 1 / 0.7)))
-    }).Else(() => {
-      out.assign(1)
-    })
-  })
-  return out
-})
+/** Smoothstep clamps both ends of the original rim curve, including during a fold. */
+const facingRamp = () => mix(float(1), float(.14), smoothstep(float(.08), float(.78), abs(dot(normalView, positionViewDirection))))
 
 /** Half width of a morph front's soft edge, as a fraction of its sweep. */
 const MORPH_EDGE = 0.07
