@@ -38,11 +38,12 @@ import { FaunaBatch } from '../worldFauna/batch'
 import { materials, randomStream, type Coat } from '../worldFauna/sculpt'
 import { iceSkin } from './skin'
 import { LEAD_FILES, crossingPenguinAt, planLeadCrossings, type LeadCrossing } from './leadPenguins'
+import { leadDepthAt, narwhalAt, planNarwhals, type NarwhalPod } from './narwhals'
 import { currentSeaLeads, seaLeadRevision } from '../../terrain/seaIce'
 import { leadEdgeAt, type LeadPlan } from '../../terrain/seaLeads'
-import { buildFox, buildPenguin, buildSeal, type FoxPose, type IceModel, type PenguinPose, type SealPose } from './models'
+import { buildFox, buildNarwhal, buildPenguin, buildSeal, type FoxPose, type IceModel, type PenguinPose, type SealPose, type WhalePose } from './models'
 import { planIce, type IcePlan, type IceWorld } from './plan'
-import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, penguinAt, sealAt, type IceBody } from './pose'
+import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, newWhalePose, penguinAt, sealAt, type IceBody } from './pose'
 
 export interface IceFaunaContext {
   data: TerrainData
@@ -66,6 +67,7 @@ export interface IceFaunaHandle {
 export const PENGUIN_LEVELS = [9, 30, 150] as const
 export const SEAL_LEVELS = [14, 46, 220] as const
 export const FOX_LEVELS = [9, 30, 140] as const
+export const NARWHAL_LEVELS = [16, 50, 240] as const
 /** How close and how slow a person must be before an animal takes an interest. */
 const CURIOUS_RANGE = 14
 const CURIOUS_SPEED = 1.6
@@ -73,6 +75,7 @@ const CURIOUS_SPEED = 1.6
 const SEAL_FIELD = { radius: 1.1, rx: 1.6, ry: 0.5, rz: 0.6 } as const
 const FOX_FIELD = { radius: 0.45, rx: 0.55, ry: 0.32, rz: 0.22 } as const
 const PENGUIN_FIELD = { radius: 0.3, rx: 0.25, ry: 0.42, rz: 0.24 } as const
+const NARWHAL_FIELD = { radius: 1.4, rx: 2.4, ry: 0.65, rz: 0.75 } as const
 const MAX_POOLED_FIELDS = 2
 
 /** The Glacial world. */
@@ -118,6 +121,8 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
   let world!: IceWorld
   let key = NaN, leadKey = -1
   let crossings: LeadCrossing[] = []
+  let pod: NarwhalPod | null = null
+  let leadsNow: LeadPlan | null = null
   const current = (): IcePlan => {
     const ice = worldLavaAltitude.value
     const rev = seaLeadRevision()
@@ -128,6 +133,9 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
       plan = planIce(world)
       // Penguins that cross the open leads (leadPenguins.ts), planned from the leads by query.
       crossings = planLeadCrossings(world, leads)
+      // The narwhal pod: its home found in the plan by query; none when no water is wide and deep enough.
+      pod = planNarwhals(world, leads, data.cell)
+      leadsNow = leads
     }
     return plan
   }
@@ -155,6 +163,8 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
   // Built for the most a crossing can hold, so leads planned anew never build in view.
   const crossers: Animal<PenguinPose>[][] = Array.from({ length: LEAD_FILES }, (_, i) =>
     Array.from({ length: 8 }, (_, k) => make(buildPenguin, crossings[i]?.members[k]?.scale ?? 1, `Lead penguin ${i}.${k}`, newPenguinPose())))
+  // The narwhal pod: three adults and a calf, on the ice skin.
+  const narwhals: Animal<WhalePose>[] = [0, 1, 2, 3].map(m => make(buildNarwhal, pod?.members[m]?.scale ?? (m === 3 ? 0.55 : 1), `Narwhal ${m}`, newWhalePose()))
   const penguins: Animal<PenguinPose>[][] = plan.files.map((f, i) =>
     f.members.map((m, k) => make(buildPenguin, m.scale, `Penguin ${i}.${k}`, newPenguinPose())))
   const seals = plan.seals.map((s, i) => make(buildSeal, s.scale, `Weddell seal ${i}`, newSealPose()))
@@ -210,6 +220,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
   const hide = (a: Animal<unknown>): void => { a.root.visible = false; releaseField(a) }
   const hideAll = (): void => {
     for (const file of [...penguins, ...crossers]) for (const a of file) hide(a)
+    for (const a of narwhals) hide(a)
     for (const a of seals) hide(a)
     for (const a of foxes) hide(a)
     smoothBatch.sync(); furBatch.sync()
@@ -297,6 +308,41 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
         a.model.pose(a.pose, shown)
       }
     }
+    // Narwhals (#1019): the pod's round, and one adult that turns to look at someone waiting quietly
+    // nearby, stops short and holds, and eases back into the round when they go.
+    let looker = -1, lookAt: WorldPerson | undefined
+    if (pod && leadsNow) {
+      let bestD = 25 * 25
+      for (let m = 0; m < 3; m++) {
+        const a = narwhals[m]
+        narwhalAt(pod, m, leadsNow, world, data.cell, shown, a.body, a.pose)
+        const who = slowVisitor(people, a.body.x, a.body.z)
+        if (who) { const d = (who.x - a.body.x) ** 2 + (who.z - a.body.z) ** 2; if (d < bestD) { bestD = d; looker = m; lookAt = who } }
+      }
+    }
+    for (let m = 0; m < narwhals.length; m++) {
+      const a = narwhals[m]
+      if (!pod || !leadsNow || !pod.members[m]) { hide(a); continue }
+      narwhalAt(pod, m, leadsNow, world, data.cell, shown, a.body, a.pose)
+      const wants = m === looker && lookAt ? 1 : 0
+      a.interest += (wants - a.interest) * ease
+      if (a.interest > 0.01 && lookAt) {
+        // Ten metres short of the person, and only where the water is deep enough; otherwise it just turns its head.
+        const dx = a.body.x - lookAt.x, dz = a.body.z - lookAt.z, d = Math.sqrt(dx * dx + dz * dz) || 1
+        const tx = lookAt.x + dx / d * 10, tz = lookAt.z + dz / d * 10
+        const k = leadDepthAt(leadsNow, world, tx, tz, data.cell) > 3.5 && d > 10 ? a.interest : 0
+        a.body.x += (tx - a.body.x) * k; a.body.z += (tz - a.body.z) * k
+        a.body.y += (pod.sea - 1.1 - a.body.y) * a.interest
+        const want = Math.atan2(-(lookAt.z - a.body.z), lookAt.x - a.body.x)
+        a.body.yaw += Math.atan2(Math.sin(want - a.body.yaw), Math.cos(want - a.body.yaw)) * a.interest
+        a.body.pitch *= 1 - a.interest
+        a.pose.stroke *= 1 - 0.8 * a.interest
+        if (a.interest > 0.5) a.body.act = 'look'
+      }
+      if (!place(a, NARWHAL_LEVELS, reach, size)) continue
+      if (!paused) syncField(a, NARWHAL_FIELD, a.body.y, dt, last, vehicles, mobile)
+      a.model.pose(a.pose, shown)
+    }
     // Penguins crossing the leads (#1019): to the edge, queue, in, across, out.
     for (let f = 0; f < crossers.length; f++) {
       const cr = crossings[f]
@@ -362,6 +408,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     for (const file of [...penguins, ...crossers]) for (const a of file) if (a.root.visible) visit(a.x, a.body.y, a.z, 0.3, 2.5, 'penguins', 'penguins', true)
     for (const a of seals) if (a.root.visible) visit(a.x, a.body.y, a.z, 1.4, 4, 'weddell-seals', 'a Weddell seal', true)
     for (const a of foxes) if (a.root.visible) visit(a.x, a.body.y, a.z, 0.45, 3, 'arctic-foxes', 'an arctic fox', true)
+    for (const a of narwhals) if (a.root.visible) visit(a.x, a.body.y, a.z, 2.1, 5, 'narwhals', 'a narwhal', true)
   })
   // The seals on the minimap, where they were last drawn or, out of range, where the plan has them.
   const mark: WildlifeMark = { x: 0, z: 0, heading: 0, kind: 'seal', groupId: 0x1ce }
@@ -381,14 +428,14 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     update,
     plan: current,
     triangles: () => smoothBatch.triangles.map((t, i) => t + furBatch.triangles[i]),
-    animals: () => [...penguins.flat(), ...crossers.flat(), ...seals, ...foxes].map(a => ({ name: a.root.name, act: a.body.act, x: a.x, y: a.body.y, z: a.z, shown: a.root.visible })),
+    animals: () => [...penguins.flat(), ...crossers.flat(), ...narwhals, ...seals, ...foxes].map(a => ({ name: a.root.name, act: a.body.act, x: a.x, y: a.body.y, z: a.z, shown: a.root.visible })),
     dispose(): void {
       if (active === handle) active = null
       disposed = true
       unregisterWildlife()
       unregisterMarks()
       for (const file of [...penguins, ...crossers]) for (const a of file) { a.field?.dispose(); a.field = undefined }
-      for (const a of [...seals, ...foxes]) { a.field?.dispose(); a.field = undefined }
+      for (const a of [...seals, ...foxes, ...narwhals]) { a.field?.dispose(); a.field = undefined }
       for (const field of fieldPool) field.dispose()
       fieldPool.length = 0
       smoothBatch.dispose()

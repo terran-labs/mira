@@ -4,7 +4,7 @@
  * Pure functions of the plan, the world and `t` (the shown room clock), so two players see the same
  * penguin on the same step. Trigonometry lives here, never in the plan.
  */
-import type { FoxPose, PenguinPose, SealPose } from './models/types'
+import type { FoxPose, PenguinPose, SealPose, WhalePose } from './models/types'
 import {
   FOX_TROT, PENGUIN_SLIDE, PENGUIN_WALK, routeAt, type FoxRound, type IceWorld, type PenguinFile, type SealMember,
 } from './plan'
@@ -26,6 +26,10 @@ export const newPenguinPose = (): PenguinPose => ({
 export const newSealPose = (): SealPose => ({
   headYaw: 0, headPitch: 0, headRoll: 0, blink: 0, bend: 0, strokePhase: 0, stroke: 0, arch: 0, foreL: 0, foreR: 0,
   scratch: 0, yawn: 0,
+})
+export const newWhalePose = (): WhalePose => ({
+  headYaw: 0, headPitch: 0, headRoll: 0, blink: 0, strokePhase: 0, stroke: 0, bend: 0, arch: 0, flipperL: 0, flipperR: 0,
+  melon: 0, purse: 0, blowhole: 0,
 })
 export const newFoxPose = (): FoxPose => ({
   headYaw: 0, headPitch: 0, headRoll: 0, blink: 0, stride: 0, gait: 0, crouch: 0, pounce: 0, curl: 0,
