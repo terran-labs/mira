@@ -528,9 +528,10 @@ class TerminatorSunLightNode extends DirectionalLightNode {
       return out
     })()
     const access = caveAccessHere(builder, world)
-    // On a phone the rock in a cave takes no shadow (Caverns.ts), and the sun lit the back wall of a spring's
-    // cave through the hill over it (#819). There it fades over the way in; with shadows, they decide.
-    const cave = shadowed ? null : accessByBuilder.get(builder)
+    // The hill over a spring's cave casts nothing into the sun's shadow maps: the land's own shade keeps the sun
+    // out, and a phone at Medium draws none, so the sun came through the hill and lit the foot of the cave's
+    // back wall (#819). The sun fades over the way in at every level.
+    const cave = accessByBuilder.get(builder)
     const roof = cave?.own && cave.threshold ? float(1).sub(cave.own.mul(smoothstep(0.5, 8, cave.threshold))) : null
     const colour = Fn(() => {
       const out = vec3(plain).toVar()
