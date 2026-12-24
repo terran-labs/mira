@@ -54,11 +54,11 @@ const REST = 0.9
 interface Fold { grid: El }
 interface Dock { toolButtons: Record<string, El>; hint: El; summary: string; shelves: Map<string, Fold>; everyone: { element: El; checked: boolean }; tool: string; kind: unknown; brushRadius: number; choose(k: unknown): void; chooseBrush(b: unknown): void; pick: () => unknown; stroke: unknown }
 
-function player(name: string, token: string, store = new Map<string, string>(), online = true, ground = 30, sea = -Infinity, vehicle = { x: 900, y: 31, z: 900 }) {
+function player(name: string, token: string, store = new Map<string, string>(), online = true, ground = 30, sea = -Infinity) {
   const mine = { store, frames: [] as (() => void)[] }
   const on = <T>(run: () => T): T => { const was = page; page = mine; try { return run() } finally { page = was } }
   const copy = new RoomBuild()
-  const me = { key: KEY, vehicle, bots: [] as { x: number; y: number; z: number }[], reshaped: 0,
+  const me = { key: KEY, vehicle: { x: 900, y: 31, z: 900 }, bots: [] as { x: number; y: number; z: number }[], reshaped: 0,
     /** How high each thing in this player's world stands. */
     standing: [] as number[],
     /** The Build card in the side panel, whether it is open, and whether its camera flies. */
@@ -81,7 +81,7 @@ function player(name: string, token: string, store = new Map<string, string>(), 
     solo: () => !net, reshape: () => { me.reshaped++ }, vehicle: () => me.vehicle, others: () => me.bots, bots: () => me.bots, worldSize: () => 4096,
     // A foundation: the ground it buried is shut in under its floor (built-solid.test.ts asks real ones).
     vehicleRest: () => REST, solidAt: (x, y, z) => Math.hypot(x, z) < 8 && y - REST < (me.standing[0] ?? -Infinity),
-    arriveAt: (x, y, z) => { me.vehicle = { x, y: y + REST, z } },
+    arriveAt: (x, y, z) => { me.vehicle = { x, y: y + REST, z } }, carryTo: y => { me.vehicle = { ...me.vehicle, y } },
   }
   const mode = on(() => new BuildMode(host)), dock = mode as unknown as Dock
   const join = () => { net = joinRoom(room, name, true, token, copy, token.slice(0, 1).repeat(32)) }
@@ -449,20 +449,26 @@ describe('ground that has moved since it was built on', () => {
     expect(me.me.standing).toEqual([40, 40])
   })
 
-  it('is not over the head of whoever comes back to it, whichever of the two is put back first', () => {
-    const me = player('Me', HOST, undefined, false)
-    play(100, me); me.build(0); play(4000, me)
-    // The ground is six metres higher now, and where they had parked on the pad is under it. A reload
-    // sets them on that ground (core/resume.ts), which is inside the pad's foundation.
-    const parked = { x: 2, y: 35.5 + REST, z: 2 }
-    const early = player('Me', HOST, new Map(me.store), false, 36, -Infinity, parked)
-    const late = player('Me', HOST, new Map(me.store), false, 36)
-    play(200, early, late)
-    late.me.vehicle = parked
-    late.on(() => late.mode.arriveClear())
-    for (const who of [early, late]) {
-      expect(ys(who)).toEqual([36])
-      expect(who.me.vehicle).toEqual({ x: 2, y: pieceTops(who.mode.pieces[0])[0].y + REST, z: 2 })
+  it('brings whoever had parked on it with it when they reload, and leaves nobody under its floor', () => {
+    const me = player('Me', HOST), sam = player('Sam', SAM)
+    me.build(0); me.build(60, 0, TERRACE); play(4000, me, sam)
+    const deck = (i: number) => pieceTops(me.mode.pieces[i])[0].y + REST
+    const spots = [{ x: 2, y: deck(0), z: 2 }, { x: 60, y: deck(1), z: 1 }, { x: 30, y: 30 + REST, z: 0 }]
+    me.leave(); play(500, sam)
+    // The ground is six metres higher now. A reload sets the vehicle down where it was, or on the ground
+    // that has risen over it (core/resume.ts), before the room has said what it holds or after.
+    for (const [i, saved] of spots.entries()) for (const online of [false, true]) {
+      const back = player('Me', HOST, new Map(me.store), online, 36)
+      if (!online) play(200, back)
+      back.me.vehicle = { ...saved, y: Math.max(saved.y, 36 + REST) }
+      back.on(() => back.mode.cameBack(saved))
+      play(1500, back, sam)
+      expect(ys(back)).toEqual([36, 36])
+      expect(back.me.vehicle, `${i} ${online}`).toEqual(i < 2 ? { ...saved, y: saved.y + 6 } : { ...saved, y: 36 + REST })
+      // Once driven off, nothing takes them back.
+      back.me.vehicle = { x: 500, y: 40, z: 0 }; back.on(() => { for (const run of back.rebuilt) run() }); play(200, back, sam)
+      expect(back.me.vehicle).toEqual({ x: 500, y: 40, z: 0 })
+      if (online) { back.leave(); play(500, sam) }
     }
   })
 
