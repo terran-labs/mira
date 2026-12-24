@@ -18,6 +18,7 @@ import { Fn, If, attribute, dot, float, fract, inverseSqrt, mix, positionGeometr
 import { fastFractalNoise3, fastNoise3 } from '../../core/shaderF16'
 import { createSoftDepthTexture, particleLightingNodes, softParticleDepthFactor } from '../../fx/softDepth'
 import { worldGravity } from '../../../shared/params'
+import { setRiverBed } from '../water/riverBed'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { nearestImage, wrapCoord } from '../../../shared/wrap'
 import type { System } from '../../core/Game'
@@ -55,7 +56,7 @@ import { VISUAL_DETAIL_MAX, buildBedTexture, buildRiverSurface, buildStillSurfac
 import { LENS_BAND, updateDrawnSea } from '../water/drawnSurface'
 import { setSeaShield } from '../water/seaShield'
 import { WaterfallMist, cascadeSpraySources, fallsFromRivers } from '../water/mist'
-import { type ConfluencePoint, blendCascadeShelves, clipRiverAboveLevel, computeContainedHalfWidths, confluenceLine, createFallMaterial, drapedRivers, IN_STILL, receivingWater, riverCrossing, riverPieces, seatLevel, waterRiverLines } from '../water/falls'
+import { type ConfluencePoint, type ContainedHalfWidth, blendCascadeShelves, clipRiverAboveLevel, computeContainedHalfWidths, confluenceLine, createFallMaterial, drapedRivers, IN_STILL, receivingWater, riverCrossing, riverPieces, seatLevel, waterRiverLines } from '../water/falls'
 import { paletteFor } from './palettes'
 import { retire } from '../../core/retire'
 
@@ -405,6 +406,7 @@ interface PendingWaterRiver {
   riverBlendAt: (x: number, z: number) => number
   spacing: number
   carvedHead: boolean
+  halfWidths?: ContainedHalfWidth[]
 }
 
 /** Keep frozen reaches on the same surveyed mesh and collider. Only
@@ -424,7 +426,7 @@ function frozenRiverMaterial(): THREE.MeshStandardNodeMaterial {
 }
 
 function waterRibbon(ground: Ground, cell: number, seaLevel: number, seated: boolean, v2: boolean, item: PendingWaterRiver): THREE.BufferGeometry {
-  const { river: r, riverLine, riverBlendAt, spacing, carvedHead } = item
+  const { river: r, riverLine, riverBlendAt, spacing, carvedHead, halfWidths } = item
   return buildRiverSurface(
     ground, riverLine, r.width + (v2 ? 2.5 : 1.5),
     slope => riverSpeed(slope, waterRiverMaxSpeed.value), spacing,
@@ -434,7 +436,7 @@ function waterRibbon(ground: Ground, cell: number, seaLevel: number, seated: boo
       alongSurface: true,
       bankTucked: v2,
       waterBanks: { cell, carvedHead },
-      halfWidths: v2 ? computeContainedHalfWidths(ground, riverLine, r.width * 0.5, riverBlendAt, true) : undefined,
+      halfWidths,
     },
   )
 }
@@ -918,6 +920,7 @@ export class Volcanics implements System {
 
   private rebuildSurfaces(qualityOnly: boolean): void {
     this.clear()
+    setRiverBed(this.scene, [], 0, 0)
     const data: TerrainData = this.sampler.data
     const ground: Ground = { size: data.size, heightAt: (x, z) => this.sampler.heightAt(x, z) }
 
@@ -1144,6 +1147,7 @@ export class Volcanics implements System {
       }, -Infinity)
       const drawn: { points: { x: number; y: number; z: number }[]; width: number; drops: RiverDrop[] }[] = []
       const pendingRivers: PendingWaterRiver[] = []
+      const beds: Parameters<typeof setRiverBed>[1][number][] = []
       // The drape physics floats on (ProceduralTerrain.waterRivers): one line for both.
       const lines = drapedRivers(lava, this.sampler, seaLevel, seated)
       const outlets = (data.caverns ?? []).filter(isSpringOutlet)
@@ -1169,7 +1173,8 @@ export class Volcanics implements System {
         // Carved cliff spring outlet sides are real cliff banks. Raising the water vertices
         // to their height makes spikes above the waterline at the carved throat (#572, #705).
         const carvedHead = !!(r.source && outlets.some(o => Math.hypot(r.source!.x - o.centreX, r.source!.z - o.centreZ) < o.clearRadius))
-        const item = { river: r, riverLine, riverBlendAt: v2 ? riverBlendAt : blendAt, spacing, carvedHead }
+        const item = { river: r, riverLine, riverBlendAt: v2 ? riverBlendAt : blendAt, spacing, carvedHead,
+          halfWidths: v2 ? computeContainedHalfWidths(ground, riverLine, r.width * 0.5, riverBlendAt, true) : undefined }
         if (defer) {
           pendingRivers.push(item)
         } else {
@@ -1186,7 +1191,9 @@ export class Volcanics implements System {
           if (liquidSheet !== sheet) sheet.dispose()
         }
         drawn.push({ ...pieces, width: r.width })
+        beds.push(item.halfWidths ? { points: riverLine, width: r.width, halves: item.halfWidths } : { points: pieces.points, width: r.width })
       }
+      setRiverBed(this.scene, beds, data.size, waterRiverMaxSpeed.value, data.settings.look)
       const falls = fallsFromRivers(drawn).filter(fall => fall.y < iceLine)
       if (level >= 3) falls.push(...cascadeSpraySources(drawn, iceLine))
       this.hasFalls = falls.length > 0
@@ -1725,6 +1732,7 @@ export class Volcanics implements System {
 
   dispose(): void {
     this.clear()
+    setRiverBed(this.scene, [], 0, 0)
     this.mist.clear()
     this.geyser.dispose()
     this.fallMaterial.dispose()
