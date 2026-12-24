@@ -129,7 +129,7 @@ export function stepsPerBeat(tune: HornTune, step: number): number {
 
 /** One bot: where its horn is now, or undefined when it has gone or is not to be heard. */
 export type HornPlayer = () => { x: number; y: number; z: number } | undefined
-/** Sound one horn: whose, its two notes as scale degrees, when on the audio clock, for how long, and whether it carries the tune alone. */
+/** Sound one horn: whose, its two notes as scale degrees, when on the audio clock, for how long, and whether it is the only horn on that note. */
 export type HornSound = (player: HornPlayer, degree: number, upper: number, time: number, seconds: number, alone: boolean) => void
 
 /** The most a reply is lifted, and how far under the first bot's horn it may be before it is: 4 dB. */
@@ -185,7 +185,7 @@ export class HornBandPlayer {
       // Together, three horns share the chord on this note: its lower two notes, its upper two, and its outer two.
       else for (let i = 0; i < n && i < 3; i++) {
         const low = i === 1 ? degree + 2 : i === 2 ? degree - 3 : degree
-        sound(this.players[i], low, i === 2 ? degree : low + 2, time, hold, false)
+        sound(this.players[i], low, i === 2 ? degree : low + 2, time, hold, n === 1)
       }
     }
     this.count++
