@@ -23,6 +23,7 @@ export interface Fin {
 export interface Swimmer {
   root: THREE.Group
   /** From the head back to the hinge of the flukes. */
+  shoulder: number
   spine: THREE.Group[]
   stations: number[]
 }
@@ -37,7 +38,7 @@ export function swimSpine(root: THREE.Group, stations: number[], shoulder: numbe
     spine[i] = joint(spine[i + 1], i ? 'neck' + i : 'head', stations[i] - stations[i + 1])
   for (let i = shoulder + 1; i < stations.length; i++)
     spine[i] = joint(spine[i - 1], 'stock' + i, stations[i] - stations[i - 1])
-  return { root, spine, stations }
+  return { root, spine, stations, shoulder }
 }
 
 export function swimArm(chest: THREE.Group, x: number, y: number, z: number, dx: number, dy: number, dz: number) {
@@ -55,8 +56,7 @@ export function strokePhase(t: number, beat: number, offset: number): number {
 /** The wave is an angle along the centreline. Pass the difference to each
  * successive link so the stock bends progressively without winding up. */
 export function swimWave(body: Swimmer, phase: number, effort: number, bank: number, glance: number, lift: number, arch: number) {
-  const { spine, stations } = body
-  const shoulder = spine.findIndex(b => b.parent === body.root)
+  const { spine, stations, shoulder } = body
   const chest = .052 * effort * Math.sin(phase)
   spine[shoulder].rotation.set(0, 0, chest)
   for (let i = shoulder - 1; i >= 0; i--) {
@@ -136,13 +136,13 @@ export function swimBody(ctx: Coat, body: Swimmer, profile: Section[], paint: Pa
       if (ids[k] >= 0) return ids[k]
       let [x, y, h, w] = rows[i]
       let angle = 2*Math.PI*j/around
-      if (flank) {
+      if (flank && x > .3) {
         // Bend a row of samples along the eye streak. Otherwise it jumps a
         // whole row as the colour crosses a coarse section of the face.
         const centre = Math.round(.31*around) * 2*Math.PI/around
         const side = angle > Math.PI ? -1 : 1
         const theta = side > 0 ? angle : 2*Math.PI-angle
-        const target = Math.acos(flank(x))
+        const target = THREE.MathUtils.lerp(centre, Math.acos(flank(x)), smooth(x,.3,.475))
         angle = side * (theta < centre ? theta*target/centre :
           target + (theta-centre)*(Math.PI-target)/(Math.PI-centre))
       }
@@ -156,7 +156,7 @@ export function swimBody(ctx: Coat, body: Swimmer, profile: Section[], paint: Pa
         const along = a*Math.sqrt(1-b*b*.5)
         const station = fin.from + (fin.to-fin.from)*(.5+.5*along)
         ;[x,y,h,w] = section(profile,station)
-        const spread = fin.arm ? .2 : fin.angle === 0 ? .27 : .85
+        const spread = fin.arm ? .2 : fin.angle === 0 ? .27 : .43
         angle = fin.angle + b*Math.sqrt(1-a*a*.5)*spread
       }
       const top = Math.cos(angle), side = Math.sin(angle)
@@ -231,7 +231,7 @@ export function swimBody(ctx: Coat, body: Swimmer, profile: Section[], paint: Pa
     return g
   }
   if (!ctx.batch) throw new Error('A swimming skin needs a fauna batch')
-  const levels = [ctx.mobile ? build(24,2,8) : build(32,3,12), build(20,1,7), build(12,1,4)]
+  const levels = [ctx.mobile ? build(24,2,8) : build(32,3,11), build(20,1,7), build(12,1,4)]
   ctx.batch.add(root, false, levels, { root, frame: new THREE.Matrix4(), bones, rests: bones.map(b => restOf(b,root)) })
   return root
 }

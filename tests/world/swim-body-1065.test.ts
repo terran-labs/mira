@@ -2,10 +2,19 @@ import { expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { dolphinJoints, dolphinSkin } from '../../src/world/creatures/seaFauna/models/dolphin'
 import { poseDolphin } from '../../src/world/creatures/seaFauna/rigs'
-import { newSwimPose } from '../../src/world/creatures/swim/pose'
+import { newSwimPose, podPose } from '../../src/world/creatures/swim/pose'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
+
+import type { Game } from '../../src/core/Game'
+import { createTropicSeaFauna } from '../../src/world/creatures/seaFauna'
+import { applyPlanet } from '../../src/world/planets'
+import { snapSeaLevel } from '../../src/world/seaLevel'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { setBodySplash } from '../../src/world/water/splash'
+import { setDayClock } from '../../src/world/sky/dayCycle'
+import { sharedTerrain } from './sharedTerrain'
 
 const member = { scale:1, right:0, back:0, down:0, group:0, breathLag:0, sway:.13, swayRate:.4, beat:1.81, seed:9 }
 const look = { carry:0, glance:0 }
@@ -66,4 +75,38 @@ it.each([true,false])('holds every vertex through turns, spy-hops and leaps (mob
   }
   batch.dispose()
   palette.dispose()
+})
+
+it('a leap splashes on exit and re-entry, never during a paused redraw', () => {
+  const seed = 373048
+  applyPlanet('archipelago',seed)
+  snapSeaLevel()
+  const game = { scene:new THREE.Scene(), camera:new THREE.PerspectiveCamera(), isPaused:false }
+  const family = createTropicSeaFauna({ data:sharedTerrain(seed,currentTerrainSettings()), game:game as unknown as Game })
+  try {
+    const { dolphins, sea } = family.plan()
+    const leap = dolphins.events.find(e => e.kind === 'leap')!
+    const p = newSwimPose(), splashes: number[] = []
+    let room = leap.start
+    setDayClock(()=>room)
+    setBodySplash(game,(at,v) => {
+      if (Math.hypot(at.x-p.x,at.z-p.z) < .001) splashes.push(Math.sign(v.y))
+    })
+    for (let frame=0; frame<=Math.ceil(leap.duration*30); frame++) {
+      room = leap.start + frame/30
+      podPose(dolphins,sea,leap.member,room,p)
+      game.camera.position.set(p.x,p.y,p.z+4)
+      game.isPaused = false
+      family.update(room)
+      game.isPaused = true
+      family.update(room)
+    }
+    expect(splashes).toEqual([1,-1])
+  } finally {
+    setBodySplash(game,null)
+    setDayClock(()=>Date.now()/1000)
+    family.dispose()
+    applyPlanet('volcanic',1)
+    snapSeaLevel()
+  }
 })

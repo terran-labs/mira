@@ -10,7 +10,6 @@ import type * as THREE from 'three/webgpu'
 import type { PodMember } from '../swim/plan'
 import type { SwimPose } from '../swim/pose'
 import type { DolphinJoints, TurtleJoints } from './models'
-
 import { strokePhase, swimWave } from './swimBody'
 
 const TAU = Math.PI * 2
@@ -52,12 +51,12 @@ export function poseDolphin(root: THREE.Object3D, j: DolphinJoints, pose: SwimPo
   const w = strokePhase(t, member.beat, member.sway)
   swimWave(j, w, effort, pose.roll, look.glance, .12*pose.breath + .08*pose.air, .35*pose.air)
   // Fold round the strand on the left. The outer blades follow the chest late.
-  const tuck = .46*pose.air, steer = pose.roll*.52
-  const sweep = .33*pose.air, trail = .12*effort*Math.sin(w - 1.1)
+  const tuck = .46*pose.air - .09*drive, steer = pose.roll*.62
+  const sweep = .33*pose.air + .26*drive, trail = .17*effort*Math.sin(w - 1.1)
   j.left.arm.rotation.set(-.13 - steer - tuck - .68*look.carry, sweep + .25*look.carry, 0)
   j.right.arm.rotation.set(.13 - steer + tuck, -sweep, 0)
-  j.left.tip.rotation.x = -trail - .25*look.carry
-  j.right.tip.rotation.x = trail
+  j.left.tip.rotation.x = -trail - .25*look.carry - .25*steer
+  j.right.tip.rotation.x = trail - .25*steer
 }
 
 /** Where a dolphin holds the strand, in its root frame at unit scale: under the left flipper. */

@@ -7,7 +7,7 @@ export function dolphinJoints(root: THREE.Group, scale = 1) {
   root.scale.setScalar(scale)
   const body = swimSpine(root, [.43,.335,.24,.13,0,-.14,-.28,-.42,-.56,-.7,-.82,-.91,-1], 3)
   const chest = body.spine[3]
-  const fin = (s: number) => swimArm(chest,.085,-.09,s*.145,-.09,-.06,s*.129)
+  const fin = (s: number) => swimArm(chest,.085,-.076,s*.136,-.09,-.06,s*.129)
   return { ...body, left: fin(-1), right: fin(1) }
 }
 
@@ -16,26 +16,26 @@ export type DolphinSkin = ReturnType<typeof dolphinSkin>
 
 const ink = color(0x192e43), cape = color(0x364d65), silver = color(0x99b6c5), pearl = color(0xffefdd)
 
-const streak = (x: number) => -.52 + .36*smooth(x,.22,.51)
+// The mouth turns upwards beneath the eye. Follow it with a whole row of
+// vertices so the very fine dark line survives the taper into the beak.
+const mouth = (x: number) => -.39 + .26*smooth(x,.51,.68) + .06*smooth(x,.76,.85)
 
-const spinner: Paint = (p, top) => {
-  const x = p.x
-  const back = .46 - .38 * Math.exp(-12 * (x + .06) ** 2) + .25 * smooth(-x,.35,1)
-  const belly = -.58 + .18 * smooth(-x,.3,1) + .15 * smooth(x,.31,.66)
-  // A wide, soft rise from the pale belly into the grey flank, as on the head: a narrow band
-  // followed the mesh and read as a hard line along the body from below (frame 03, e2fe67d50).
-  const flank = mix(pearl, silver, smooth(top, belly-.34, belly+.5))
-  const skin = mix(flank, cape, smooth(top, back-.16, back+.12))
-  const path = streak(x)
-  const stripe = smooth(x,.09,.18) * (1-smooth(x,.48,.55)) * (1-smooth(Math.abs(top-path),.073,.245))
-  const patch = 1-smooth(((x-.497)/.073)**2 + ((top+.135)/.29)**2,.24,1.25)
-  const flankSkin = mix(skin,ink,Math.max(stripe,patch))
-  const chin = mix(pearl,silver,smooth(top,-.95,-.28))
-  const beak = mix(chin,cape,smooth(top,-.38,.42))
-  const smile = 1-smooth(Math.abs(top+.16),.04,.14)
-  return mix(flankSkin,mix(beak,ink,Math.max(smile,.72*smooth(x,.81,.85))),smooth(x,.58,.66))
+function spinner(mark: number): Paint {
+  return (p, top) => {
+    const x = p.x
+    const back = .46 - (.37 + .06*mark)*Math.exp(-10*(x+.12)**2) + .19*smooth(-x,.35,1)
+    const belly = -.54 + .13*smooth(-x,.3,1) + .13*smooth(x,.31,.66)
+    const flank = mix(pearl,silver,smooth(top,belly-.23,belly+.29))
+    const skin = mix(flank,cape,smooth(top,back-.16,back+.13))
+    const chin = mix(pearl,silver,smooth(top,-.88,-.28))
+    const beak = mix(chin,cape,smooth(top,-.24,.47))
+    const lip = (1-smooth(Math.abs(top-mouth(x)),.02,.115))*smooth(x,.47,.53)
+    const crease = smooth(top,.45,.91)*(1-smooth(Math.abs(x-.636),.003,.026))
+    const socket = 1-smooth(((x-.495)/.045)**2 + ((p.y+.018)/.032)**2,.1,1)
+    const mask = Math.max(.54*socket,lip,.3*crease,.62*smooth(x,.81,.846))
+    return mix(mix(skin,beak,smooth(x,.59,.68)),ink,mask)
+  }
 }
-
 
 const fin: Paint = (_, top, side, t) => mix(mix(silver, cape, smooth(top, -.95, .14)), ink,
   .7 * smooth(t, .4, 1) + .28 * Math.abs(side))
@@ -52,33 +52,52 @@ export function dolphinSkin(ctx: Coat, j: DolphinJoints) {
   const pectoral = (s: number): Fin => ({
     from: 14, to: 17, angle: s*.67*Math.PI, paint: fin, ...(s < 0 ? j.left : j.right),
     sections: [
-      [.215,-.091,s*.145,.075,.035],[.2,-.11,s*.184,.071,.026],
+      [.215,-.076,s*.136,.075,.035],[.2,-.11,s*.184,.071,.026],
       [.157,-.137,s*.246,.061,.021],[.096,-.16,s*.301,.044,.015],
       [.032,-.176,s*.339,.024,.009],[-.013,-.178,s*.35,0,0],
     ],
   })
+  const mark = Math.sin(275 * j.root.scale.x)
   const body = swimBody(ctx,j,[
     [-1.052,.001,.004,.006],[-1.042,0,.016,.021],[-1.016,0,.028,.031],
     [-.96,0,.036,.034],[-.919,0,.041,.032],[-.808,0,.061,.04],
-    [-.674,0,.084,.058],[-.56,.002,.101,.077],[-.45,.004,.12,.096],
-    [-.33,.006,.14,.115],[-.207,.008,.158,.134],[-.115,.009,.171,.147],
-    [-.013,.009,.182,.158],[.077,.007,.191,.17],[.14,.005,.195,.174],
-    [.19,.003,.196,.176],[.244,.001,.194,.174],[.293,0,.189,.17],
-    [.408,.002,.17,.151],[.496,.006,.15,.134],[.557,.006,.124,.113],
-    [.596,-.004,.097,.089],[.619,-.022,.068,.064],[.636,-.041,.044,.042],
-    [.651,-.05,.033,.032],[.677,-.05,.03,.027],[.738,-.048,.026,.023],
-    [.795,-.043,.022,.019],[.829,-.04,.018,.016],[.842,-.039,.012,.011],[.848,-.039,.004,.004],
-  ],spinner,[
+    [-.674,.003,.08,.056],[-.56,.005,.099,.074],[-.45,.006,.118,.091],
+    [-.33,.007,.138,.114],[-.207,.008,.157,.134],[-.115,.008,.168,.147],
+    [-.013,.007,.176,.157],[.077,.006,.178,.16],[.14,.006,.176,.159],
+    [.19,.008,.173,.156],[.244,.011,.168,.151],[.293,.014,.161,.146],
+    [.408,.016,.143,.133],[.496,.015,.127,.118],[.557,.011,.11,.102],
+    [.596,.001,.091,.084],[.619,-.012,.074,.07],[.636,-.026,.058,.056],
+    [.651,-.035,.047,.046],[.677,-.039,.038,.036],[.738,-.04,.03,.028],
+    [.795,-.039,.024,.022],[.829,-.037,.019,.017],[.842,-.036,.013,.011],[.848,-.036,.004,.004],
+  ],spinner(mark),[
     fluke(-1),fluke(1),pectoral(-1),pectoral(1),
     { from: 10, to: 13, angle: 0,
       paint: (p,top) => mix(cape,ink,smooth(p.y,.19,.38)*(.82+.18*top)),
       sections: [
-        [-.065,.182,0,.144,.045],[-.074,.208,0,.104,.032],
+        [-.065,.17,0,.144,.045],[-.074,.198,0,.104,.032],
         [-.08,.238,0,.075,.023],[-.104,.289,0,.054,.017],
         [-.14,.339,0,.035,.012],[-.167,.367,0,.018,.007],[-.183,.375,0,0,0],
       ] },
-  ], streak)
+  ], mouth)
   const eyes = new Sculpt(ctx,j.root,'Spinner eyes',true,fixed(j.root,j.spine[0]))
-  for (const s of [-1,1]) eyes.oval([.495,-.022,s*.131], [.024,.016,.011], 0x0c1826, .1, 12)
-  return { body, eyes: eyes.finish() }
+  for (const s of [-1,1]) {
+    // Let the polished dome take its single glint from the sun.
+    eyes.oval([.494,-.018,s*.113], [.018,.012,.008], 0x101e2a, -.08, 12)
+  }
+  // Set the eye in a soft rim that narrows at both corners. The upper lid
+  // follows the slope of the cheek, leaving only the cornea to catch the sun.
+  const eyeSkin = eyes.finish(false, geometry => {
+    const { position, color, normal } = geometry.attributes
+    for (let i = 0; i < position.count; i++) {
+      const x = position.getX(i) - .494, y = position.getY(i) + .018
+      const z = position.getZ(i), rim = smooth(Math.hypot(x/.018,y/.012),.67,1)
+      const tint = mix(ink,silver,.42*rim)
+      if (rim > 0) color.setXYZ(i,tint.r,tint.g,tint.b)
+      const nz = normal.getZ(i)*Math.sign(z)
+      normal.setXY(i,normal.getX(i)+.26*nz,normal.getY(i)-.21*nz)
+      position.setZ(i,z + Math.sign(z)*(-.26*x+.21*y+.002*rim))
+    }
+    geometry.normalizeNormals()
+  })
+  return { body, eyes: eyeSkin }
 }

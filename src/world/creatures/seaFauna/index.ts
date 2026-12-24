@@ -111,6 +111,8 @@ interface Dolphin extends Shielded {
   facing: Facing
   /** Height of the body centre above the surface on the frame before, for the splash as it crosses; NaN when unknown. */
   above: number
+  /** On the first submerged frame of re-entry, air has already fallen to zero. */
+  leaping?: boolean
   /** Where it was last drawn (the image nearest the camera). */
   x: number
   z: number
@@ -335,13 +337,19 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
         // game's own splash for a body of this size (crown, mist and a ring on the surface),
         // the one a whale shark's breach uses. Never on a held frame or after a jump in time.
         const above = pose.y - sea.sea
-        if (d.root.visible && dt > 0 && dt < 0.2 && pose.air > 0 && Number.isFinite(d.above) && (above > 0) !== (d.above > 0)) {
+        if (d.root.visible && dt > 0 && dt < 0.2 && (pose.air > 0 || d.leaping) && Number.isFinite(d.above) && (above > 0) !== (d.above > 0)) {
           const rate = (above - d.above) / dt
           splashAt.set(d.x, sea.sea, d.z)
-          splashVelocity.set(pose.hx * pose.speed, rate, pose.hz * pose.speed)
-          bodySplash(game, splashAt, splashVelocity, DOLPHIN_BEAM, DOLPHIN_MASS)
+          const horizontal = Math.sqrt(Math.max(0, pose.speed ** 2 - rate ** 2))
+          splashVelocity.set(pose.hx * horizontal, rate, pose.hz * horizontal)
+          // A flat landing presents the broad flank, a dive only the head.
+          const beam = rate < 0 ? DOLPHIN_BEAM * (1 + Math.cos(pose.pitch) ** 4) : DOLPHIN_BEAM
+          bodySplash(game, splashAt, splashVelocity, beam, DOLPHIN_MASS)
         }
-        d.above = d.root.visible && dt > 0 ? above : d.above
+        if (d.root.visible && dt > 0) {
+          d.above = above
+          d.leaping = pose.air > 0
+        }
         if (!d.root.visible) { d.above = NaN; d.facing.reset(); releaseField(d); continue }
         if (!paused) syncField(d, DOLPHIN_FIELD, d.x, pose.y, d.z, pose.yaw, dt, last, vehicles, mobile || d2 > 55 * 55)
         d.root.userData.level = d2 > (DOLPHIN_MID * reach) ** 2 ? 2 : d2 > (DOLPHIN_NEAR * reach) ** 2 ? 1 : 0
