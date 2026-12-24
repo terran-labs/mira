@@ -119,8 +119,8 @@ function aim({ at, back, ahead }) {
     }
     found.push({ heading: +heading.toFixed(4), plants, nearest: +nearest.toFixed(1), ahead: open(fx, fz, ahead), behind: open(-fx, -fz, back), clear: +Math.min(99, clear).toFixed(1) })
   }
-  const fit = found.filter((f) => f.ahead >= ahead && f.behind >= back && f.clear >= 5).sort((a, b) => b.plants - a.plants)
-  return { best: fit[0] ?? null, top: found.sort((a, b) => b.plants - a.plants).slice(0, 8), planted: sites.length }
+  const fit = found.filter((f) => f.ahead >= ahead && f.behind >= back && f.clear >= 2).sort((a, b) => b.plants - a.plants)
+  return { best: fit[0] ?? null, widest: found.filter((f) => f.ahead >= ahead && f.behind >= back).sort((a, b) => b.clear - a.clear).slice(0, 5), top: found.sort((a, b) => b.plants - a.plants).slice(0, 8), planted: sites.length }
 }
 
 /** In the page: the whole clip. Frames go to the sink as RGB; the trace comes back. */
@@ -211,8 +211,10 @@ try {
         await page.evaluate(settle, { quiet: 10, max: 60000 })
         const aimed = await page.evaluate(aim, { at: AT, back: SCENE.back + 8, ahead: SCENE.speed * SECONDS + 12 })
         console.log(`${clip}: aim ${JSON.stringify(aimed)}`)
-        if (opt('heading') === undefined && !aimed.best) throw new Error('no open, unplanted line toward the plants from here')
-        const heading = opt('heading') !== undefined ? Number(opt('heading')) : aimed.best.heading
+        // Two metres clear of every trunk if a line offers it; otherwise the widest there is, and the take's own speed check decides.
+        const line = aimed.best ?? aimed.widest[0]
+        if (opt('heading') === undefined && !line) throw new Error('no open line toward the plants from here')
+        const heading = opt('heading') !== undefined ? Number(opt('heading')) : line.heading
         const start = { x: AT.x + Math.sin(heading) * SCENE.back, z: AT.z + Math.cos(heading) * SCENE.back, heading }
         await page.evaluate((r) => window.mira.game.renderer.setPixelRatio(r), size.ratio)
         const wss = new WebSocketServer({ host: '127.0.0.1', port: 0, maxPayload: w * h * 3 + 1024 })
