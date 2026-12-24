@@ -284,40 +284,52 @@ function softenRoots(surface: THREE.BufferGeometry, cub: boolean) {
 // limb, so use their positions on both sides of it, including over the belly.
 // Close spacing lets the shared fur map filter to soft ivory at walking distance.
 function bearCoat(ctx: Coat, b: Build, poll: THREE.Vector3) {
-  const length = .041 * b.shag
   const brisket = b.cub ? .55 : .68
+  const length = .079 * b.shag
   return groom(ctx, {
-    hairs: [2032, 336, 0, 0], length, root: .91, tip: 1.14,
-    under(p, uv) {
+    hairs: [2032, 336, 0, 0], length, root: .96, tip: 1.31,
+    under(p, uv, _normal, shade, level) {
       const { x, y } = p, z = Math.abs(p.z)
       const cheek = Math.max(0, x - poll.x + .09), paw = Math.max(0, .28 - y)
       const flank = Math.max(0, y - .36)
-      const curl = .016 * Math.sin(16 * x + 24 * y + 9 * z) + .007 * Math.sin(37 * y - 31 * z)
-      // The grain runs back over the shoulder, turns down along the thigh,
-      // then shortens over the paws and the bridge of the nose.
-      const down = -6 * y - 4 * x + 4.2 * z + 11 * paw - 13 * cheek
-      const across = x - .22 * y - .95 * flank * flank + .49 * z + curl
-      uv.set(down + 3 * curl, 11 * across)
+      const curl = Math.sin(16 * x + 24 * y + 9 * z)
+      const wave = Math.sin(51 * x - 22 * y + 27 * z + 2 * curl)
+      const tuft = Math.sin(119 * x - 43 * y + 54 * z + 2.4 * wave)
+      // Let the undercoat show between the locks. Keep fine, low contrast
+      // strokes over the face and shorten them again over the paws.
+      const down = -3.2 * y - 2.3 * x + 2.5 * z + 12 * paw - 14 * cheek
+      const across = x - .31 * y - .89 * flank * flank + .49 * z + .019 * curl + .009 * wave
+      uv.set(down + .06 * wave, 6.2 * across + .028 * tuft)
+      const fur = smooth(y, .11, .29) * (1 - smooth(x, poll.x - .19, poll.x + .01))
+      shade.multiplyScalar(1 + (level ? .046 : .13) * fur * (.64 * wave + .36 * tuft))
     },
     thick(p, n) {
-      const bare = smooth(p.x, poll.x - .09, poll.x + .085)
-      const edge = .28 + .86 * Math.abs(n.y) + .58 * Math.abs(n.x)
-      return smooth(p.y, .11, .26) * (1 - bare) * (ctx.mobile ? edge * edge : edge)
+      const mask = smooth(p.y, .14, .3) * (1 - smooth(p.x, poll.x - .12, poll.x + .06))
+      const edge = .35 + .89 * Math.abs(n.y) + .76 * Math.abs(n.x)
+      return mask * (ctx.mobile ? edge * edge : edge)
     },
     lie(p, n, random, along, hair) {
-      // The longest hairs break the contour behind the legs and under the belly.
-      const head = smooth(p.x, poll.x - .24, poll.x + .055)
-      const ruff = smooth(p.x, brisket - .25, brisket) * (1 - head)
-      const lower = 1 - smooth(p.y, brisket - .21, brisket + .16)
+      const crown = smooth(n.y, .36, .92)
+      const head = smooth(p.x, poll.x - .22, poll.x + .035)
+      const ruff = smooth(p.x, brisket - .23, brisket) * (1 - head)
+      const lower = 1 - smooth(p.y, brisket - .18, brisket + .12)
+      const fore = smooth(p.x, .12, .32)
       const trailing = lower * smooth(-n.x, .09, .82)
+      const belly = smooth(-n.y, .27, .92)
       const wave = Math.sin(31 * p.x + 19 * p.y + 7 * Math.sin(11 * p.z))
-      along.set(-.92 + .47 * lower + .12 * wave, -.67 - .55 * lower + .19 * wave,
-        .32 * Math.max(0, n.y) * n.z + .23 * (random() - .5))
+      along.set(-.71 - .27 * crown + .41 * lower + .18 * wave + .21 * (random() - .5),
+        -.96 - .27 * lower, .42 * crown * n.z + .23 * (random() - .5))
       along.addScaledVector(n, -along.dot(n)).normalize()
-      hair.flare = .16 * Math.abs(n.y)
-      hair.spread = .78
-      return length * (1 + .38 * lower + .42 * trailing + .22 * b.ruff * ruff)
-        * (1 - .78 * head) * (.69 + .12 * wave + .45 * random())
+      // Broad roots overlap. A few longer tips stand clear of the rump,
+      // trailing elbows and belly while the muzzle and toes stay close.
+      hair.spread = ctx.mobile ? 1.34 : 1.72
+      hair.flare = .14 + .21 * crown + .14 * belly + .1 * trailing
+      hair.lift = 1.06
+      hair.shade.z *= 1.04
+      const fall = 1 + lower * (.21 + .32 * fore) + .25 * trailing + .26 * belly + .26 * b.ruff * ruff
+      const short = smooth(p.y, .13, .285) * (1 - .83 * head)
+      const variation = random()
+      return Math.min(.093 + .021 * variation, length * fall * (.68 + .11 * wave + .43 * variation)) * short
     },
   })
 }
