@@ -549,6 +549,15 @@ interface Built {
   disposables: Array<{ dispose?(): void }>
 }
 
+/**
+ * Whether a frame took so long that the previous picture is no longer trusted (#824). Never under a quarter
+ * second, the rule before the setting existed, and a time that is not a number is treated as a gap.
+ */
+export function historyGapExceeded(dt: number, limit: number): boolean {
+  const most = Number.isFinite(limit) ? Math.max(0.25, limit) : 0.25
+  return !(dt <= most)
+}
+
 export class PostChain {
   private built: Built | null = null
   private readonly standby = new Map<string, Built>()
@@ -1919,7 +1928,7 @@ export class PostChain {
     if (!this.cameraModeParam) this.cameraModeParam = params.get('camera.mode')
     const cameraMode = this.cameraModeParam?.value
     const seatChanged = cameraMode !== this.prevCameraMode
-    const jumped = !this.hasPrev || seatChanged || dt > 0.25 || posDeltaSq > 1600 || rotDot < 0.9
+    const jumped = !this.hasPrev || seatChanged || historyGapExceeded(dt, P.postHistoryGap.value) || posDeltaSq > 1600 || rotDot < 0.9
     this.prevCameraMode = cameraMode
     this.frameDt = dt
     this.viewCut = jumped
