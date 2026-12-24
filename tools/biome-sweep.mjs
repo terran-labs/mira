@@ -17,6 +17,14 @@
  *     Resume would stop a climb still being prepared, so the menu stays open until its job ends.
  *     Builds until then count as covered; only builds after it are in play. A job still running
  *     after 30 s fails the row.
+ *
+ * The entry "early" is the player who does not wait (#932): Resume is pressed while the climb is
+ * still being prepared, as soon as its first shader is built. The climb must stop and go back to
+ * the level it left, and nothing may be built from the press on. The same climb is then taken again
+ * and left to finish, since an abandoned one leaves some of its shaders behind. It enters at Medium
+ * on WebGPU and Low on WebGL 2: the climb above each is the highest the game prepares in slices
+ * (SLICED_CLIMB_TOP, and WebGL 2's ceiling). A climb that ends before the press fails the row.
+ *
  * The forced diagnostic sweep applies any climb in the middle of play, which production never
  * does; forced from High to Cinematic it builds about 150 shaders that no player can meet. Do not
  * read its climb numbers as freezes.
@@ -30,10 +38,10 @@
  * builds after play resumes are in-play builds. Those under the group "Showroom warm" are the
  * vehicles' staged warm-up (inWorldCheck counts them as preparation); any other is a cold draw.
  *
- *   MIRA_URL=http://127.0.0.1:5491/ node tools/biome-sweep.mjs OUT.json [planet:seed,...] [webgpu,webgl2] [3,0]
+ *   MIRA_URL=http://127.0.0.1:5491/ node tools/biome-sweep.mjs OUT.json [planet:seed,...] [webgpu,webgl2] [3,0,early]
  *
  * Defaults: archipelago:1, alpine:4, volcanic:1, ice:1, moon:1, swamp:1, desert:1, badlands:1,
- * obsidian:1 on both backends from both entries (36 runs, about 1.5 hours). Entries 1 and 2 (Low,
+ * obsidian:1 on both backends from all three entries (54 runs, about 2 hours). Entries 1 and 2 (Low,
  * Medium) step across their boundary both ways. Exits 0; the last
  * line says whether any run was dirty or failed, and OUT.json holds every build.
  */
@@ -45,12 +53,15 @@ const base = (process.env.MIRA_URL ?? '').replace(/\/+$/, '') + '/'
 const out = process.argv[2]
 const WORLDS = (process.argv[3] ?? 'archipelago:1,alpine:4,volcanic:1,ice:1,moon:1,swamp:1,desert:1,badlands:1,obsidian:1').split(',')
 const BACKENDS = (process.argv[4] ?? 'webgpu,webgl2').split(',')
-const ENTRIES = (process.argv[5] ?? '3,0').split(',').map(Number)
+const ENTRIES = (process.argv[5] ?? '3,0,early').split(',').map(e => e === 'early' ? e : Number(e))
 // From Low (1) and Medium (2): across the Low and Medium boundary both ways, where the water's
 // refraction turns on and off (src/world/water/refraction.ts).
 /** Longest a covered climb's job may run behind the open menu. */
 const JOB_CEILING_MS = 30000
 const STEPS = { 3: [2, 1, 0, 1, 2, 3, 4, 5], 0: [1, 2, 3, 4, 5], 1: [0, 1, 2, 3, 2, 1], 2: [1, 0, 1, 2, 3, 2] }
+/** The early entry: where it starts on each backend. Its two steps are the same climb, stopped and then finished. */
+const EARLY_FROM = { webgpu: 2, webgl2: 1 }
+const stepsOf = (entry, backend) => entry === 'early' ? [EARLY_FROM[backend] + 1, EARLY_FROM[backend] + 1] : STEPS[entry]
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 const runs = []
 const save = () => writeFile(out, JSON.stringify(runs, null, 1))
@@ -73,7 +84,7 @@ try {
         window.__sample = game.quality.governor.sample
         game.quality.governor.sample = () => null
         void shell.play(true)
-      }, entry)
+      }, entry === 'early' ? EARLY_FROM[backend] : entry)
       await page.waitForFunction(() => window.miraNet?.isHost && window.mira.shell.playing && !window.mira.shell.transitioning, null, { timeout: 120000 })
       await page.waitForFunction(() => { const { bots, materialize } = window.mira; return bots.vehicles.length === 4 && bots.vehicles.every(v => !materialize.isMaterializing(v)) }, null, { timeout: 150000 })
       Object.assign(run, await page.evaluate(async () => {
@@ -117,7 +128,8 @@ try {
         // Real frames must not move the level between steps: evidence is withheld, as in the lead's manual replay.
         window.__realSample = g.sample; g.sample = () => null
       })
-      for (const level of STEPS[entry]) {
+      for (const [index, level] of stepsOf(entry, backend).entries()) {
+        const early = entry === 'early' && index === 0
         // How production takes this boundary: a drop in play; a climb in play only where the game
         // allows a visible climb (canClimbVisible); otherwise pending until a covered moment.
         const how = await page.evaluate(level => {
@@ -131,7 +143,30 @@ try {
           s.shell.openMenu()
           return 'climb at covered moment'
         }, level)
-        if (how === 'climb at covered moment') {
+        let pressed = null
+        if (early) {
+          if (how !== 'climb at covered moment') throw new Error(`the climb to ${level} was not a covered one (${how})`)
+          pressed = await page.evaluate(async ({ level, ceiling }) => {
+            const { game, shell } = window.mira, from = performance.now()
+            const covered = () => window.__builds.filter(x => x.w === 'covered ' + level).length
+            while (!(game.climbJob && game.quality.governor.level === level && covered())) {
+              if (performance.now() - from > ceiling) return { failure: 'the climb never started building' }
+              await new Promise(requestAnimationFrame)
+            }
+            const abandoned = game.climbStats.abandoned, at = performance.now()
+            // Counted as play from the press itself, not from the first frame of play.
+            window.__window = 'play ' + level
+            shell.play()
+            while (game.climbJob || !shell.playing || shell.transitioning) {
+              if (performance.now() - at > ceiling) return { failure: 'play did not come back' }
+              await new Promise(requestAnimationFrame)
+            }
+            const backMs = Math.round(performance.now() - at)
+            if (game.climbStats.abandoned !== abandoned + 1) return { failure: 'the climb ended before Resume was pressed' }
+            return { climbedForMs: Math.round(at - from), backMs }
+          }, { level, ceiling: JOB_CEILING_MS })
+          if (pressed.failure) throw new Error(pressed.failure)
+        } else if (how === 'climb at covered moment') {
           await page.waitForFunction(level => window.mira.game.quality.governor.level === level, level, { timeout: 20000 }).catch(() => {})
           // Resume stops a climb still being prepared, so wait for the job (Game.climbJob cleared,
           // applyingQuality off) behind the menu. The level alone does not say it is done.
@@ -150,9 +185,11 @@ try {
           window.__builds = []
           return { level, reached: q.governor.level, graphs: builds.filter(x => x.kind === 'graph').length, pipelines: builds.filter(x => x.kind === 'pipeline').length, coveredBuilds: covered.length, builds }
         }, level)
-        row.how = how
+        // A climb stopped by Resume belongs back where it started.
+        row.expected = early ? EARLY_FROM[backend] : level
+        row.how = early ? `Resume pressed ${pressed.climbedForMs} ms into the covered climb, back in play ${pressed.backMs} ms later` : how
         run.steps.push(row)
-        console.log(`${planet} ${backend} entry ${entry} -> ${level} (at ${row.reached}, ${how}${how.includes('covered') ? ', ' + row.coveredBuilds + ' built while covered' : ''}): ${row.graphs} graphs, ${row.pipelines} pipelines in play${row.builds.length ? ': ' + [...new Set(row.builds.map(x => `${x.material} | ${x.object}${x.chain ? ' < ' + x.chain : ''}${x.who ? ' [' + x.who + ']' : ''}`))].slice(0, 6).join('; ') : ''}`)
+        console.log(`${planet} ${backend} entry ${entry} -> ${level} (at ${row.reached}, ${row.how}${row.how.includes('covered') ? ', ' + row.coveredBuilds + ' built while covered' : ''}): ${row.graphs} graphs, ${row.pipelines} pipelines in play${row.builds.length ? ': ' + [...new Set(row.builds.map(x => `${x.material} | ${x.object}${x.chain ? ' < ' + x.chain : ''}${x.who ? ' [' + x.who + ']' : ''}`))].slice(0, 6).join('; ') : ''}`)
       }
     } catch (e) { run.failure = String(e.message ?? e).split('\n')[0]; console.log(`${planet} ${backend} entry ${entry} FAILED: ${run.failure}`) }
     if (run.errors.length) console.log(`${planet} ${backend} entry ${entry} page errors: ${run.errors.slice(0, 2).join(' | ')}`)
@@ -161,5 +198,5 @@ try {
     await ctx.close()
   }
 } finally { await browser.close(); await save() }
-const dirty = runs.filter(r => r.failure || r.steps.length < STEPS[r.entry].length || r.steps.some(s => s.graphs || s.pipelines || s.reached !== s.level))
+const dirty = runs.filter(r => r.failure || r.steps.length < stepsOf(r.entry, r.backend).length || r.steps.some(s => s.graphs || s.pipelines || s.reached !== s.expected))
 console.log(dirty.length ? `DIRTY OR FAILED RUNS: ${dirty.length} of ${runs.length}` : `SWEEP CLEAN: ${runs.length} runs`)
