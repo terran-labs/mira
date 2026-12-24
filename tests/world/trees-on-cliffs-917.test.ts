@@ -3,12 +3,13 @@
 // because placement checked only the root's normal and a rock face has small flat patches a root
 // can land on; and a cull that shifts the other trees' looks or lets rock outcrops move on a world
 // a player has already saved.
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { applyPlanet, applyWorldLink } from '../../src/world/planets'
+import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { forestOccupancy, onCliffFace, plannedTrees, TREE_STRIDE } from '../../src/world/terrain/forest'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { plantAlpineOutcroppings } from '../../src/world/terrain/outcropRecipes'
-import { HeightSampler } from '../../src/world/terrain/sampler'
+import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 
 // Census worlds: the 4242 face that showed the fault, plus Alpine worlds with big granite faces.
@@ -72,4 +73,31 @@ describe('trees on cliffs (#917)', () => {
     expect(plantAlpineOutcroppings(data, sampler)).toEqual(plantAlpineOutcroppings(standing, sampler))
     expect(forestOccupancy(data)).toBe(forestOccupancy(standing))
   }, 60_000)
+
+  it('a world adopted from the terrain worker keeps the plan, so its outcrops match a main-thread build (#866)', async () => {
+    // The first world now comes from the worker at boot (#866, bootTerrain.ts): the same request as
+    // any other world's, without far chunks. The plan must cross with the trees, or the first world
+    // a player opens would place its rocks by the culled forest and differ from every later build.
+    applyPlanet('alpine', 4242, { nameSeed: 1, fresh: true })
+    const settings = { ...currentTerrainSettings(), alpineRevision: 1 }
+    // The production handler, with the structured clone and transfer list a real worker applies.
+    const scope = {
+      onmessage: null as ((event: { data: unknown }) => void) | null,
+      reply: undefined as { data?: TerrainData; error?: string } | undefined,
+      postMessage(reply: { data?: TerrainData; progress?: string }, transfer?: Transferable[]) { if (reply.progress === undefined) scope.reply = structuredClone(reply, { transfer }) },
+    }
+    // No module reset: the worker must read the same parameter registry as the build beside it.
+    vi.stubGlobal('self', scope)
+    try { await import('../../src/world/terrain/terrainWorker') } finally { vi.unstubAllGlobals() }
+    scope.onmessage!({ data: { key: 'boot:4242', seed: 4242, settings } })
+    const adopted = scope.reply?.data
+    if (!adopted) throw new Error(scope.reply?.error ?? 'The terrain worker produced no reply')
+    // What the terrain does when it generates the world itself.
+    const own = generateTerrain(4242, settings)
+    sealSeam(own)
+    applyRealHoleOpenings(own)
+    expect(own.treePlan, 'this world had trees on faces').toBeDefined()
+    expect(adopted.treePlan).toEqual(own.treePlan)
+    expect(plantAlpineOutcroppings(adopted, new HeightSampler(adopted))).toEqual(plantAlpineOutcroppings(own, new HeightSampler(own)))
+  }, 120_000)
 })

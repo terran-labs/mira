@@ -70,6 +70,7 @@ import { ParamPanel } from './ui/ParamPanel'
 import { LobbyAddress } from './ui/LobbyAddress'
 import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from './core/roomAddress'
 import { botIdentity, generateName } from './ui/data/names'
+import { bootLoading } from './ui/LoadingScreen'
 import { attachGameShell, createLobby } from './ui/Shell'
 import { readVehicleChoice, tintFor } from './ui/VehicleChoice'
 import { type VehicleKind, createVehicle } from './vehicles'
@@ -81,6 +82,7 @@ import type { Vehicle } from './vehicles/Vehicle'
 import { createEnvironment } from './world/Environment'
 import { PostChain } from './fx/post/PostChain'
 import { createTerrain } from './world'
+import { settleBootTerrain, startBootTerrain } from './world/terrain/bootTerrain'
 import * as planets from './world/planets'
 import { WaterEffects } from './world/water/WaterEffects'
 import { ThermalPlumes } from './world/weather/ThermalPlumes'
@@ -152,6 +154,9 @@ async function main(): Promise<void> {
   }
   const { saved, freshAlpineSelection } = applyStartWorld(query, reloaded && !localView && !query.has('forge') ? sessionStore() : null,
     navigator.webdriver ? () => 1 : randomSeed, publicWorld, Boolean(publicWorldClaim(room)))
+  // The world to open is known: have the terrain worker generate its ground while the renderer and
+  // physics start (#866). The terrain generates it itself if this does not deliver.
+  const bootTerrain = startBootTerrain(worldSeed.value)
   // Keep the original entry/resume URL until all startup consumers have read it.
   // Record an invite/room-link arrival before LobbyAddress cleans ?room=lobby from the bar (#252).
   if (!reloaded) recordRoomEntry(location.search)
@@ -209,6 +214,8 @@ async function main(): Promise<void> {
   // and reads the material when it is built.
   const mode = query.get('glass')
   const stopMaterial = restoreGlassMaterial(mode === 'inline' || mode === 'target', flashSwitches.uiFlat)
+  // The veil stays up while the first world is built, so the lobby is not seen standing still (#866).
+  bootLoading?.firstWorld.expect()
   const lobby = createLobby(game, physics, query.get('name'))
   const { shell, audio } = lobby
   shell.hasWorldToResume = Boolean(saved)
@@ -312,6 +319,7 @@ async function main(): Promise<void> {
   let camera!: ChaseCamera
   try {
     await game.init(() => physics.ready)
+    bootLoading?.firstWorld.engineReady()
     {
       const onLost = game.renderer.onDeviceLost
       game.renderer.onDeviceLost = (info) => {
@@ -325,7 +333,7 @@ async function main(): Promise<void> {
       ? loadGlass().catch(error => { console.warn('Glass shader unavailable, using CSS', error) })
       : null
 
-    terrain = createTerrain(game, worldSeed.value)
+    terrain = createTerrain(game, worldSeed.value, await settleBootTerrain(bootTerrain))
     // Graphics levels thin out distant terrain on weaker devices.
     game.quality.attachTerrain(terrain)
     environment = game.add(createEnvironment(game, terrain, active => shell.setVisualResuming(active), { deferFogMap: true }), 'Environment and sky')
@@ -1138,6 +1146,8 @@ async function main(): Promise<void> {
   shell.setLobbyAddress(lobbyAddress)
   if (localView && !forgeVisit) shell.restoreLocalReloadView(localView)
   game.start()
+  // After the game's own first frame, which is long too.
+  requestAnimationFrame(() => setTimeout(() => bootLoading?.firstWorld.built()))
   if (showUpdates && !forgeVisit) openUpdatesWhenReady(shell)
 }
 

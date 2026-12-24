@@ -4,8 +4,9 @@
  */
 import type { Game } from '../core/Game'
 import type { Terrain } from './Terrain'
+import type { BootGround } from './terrain/bootTerrain'
 import { ProceduralTerrain } from './terrain/ProceduralTerrain'
 
-export function createTerrain(game: Game, seed: number): Terrain {
-  return new ProceduralTerrain(game, seed)
+export function createTerrain(game: Game, seed: number, boot?: BootGround): Terrain {
+  return new ProceduralTerrain(game, seed, boot)
 }
