@@ -1074,6 +1074,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           else rockTris.push(a, b, d)
         }
         if (worldFrame && vL > 1) splitSeamEdges(rockTris, floorTris)
+        if (vOwn) easeGround(vNor, vOwn, [rockTris, floorTris], v => hillV[v] === 1 && closureV[v] < 2, vox > 1 ? 1 : GROUND_EASE)
         const solidRockIndices = rockTris.length
         for (let i = 0; i < floorTris.length; i++) rockTris.push(floorTris[i])
 
@@ -1245,6 +1246,37 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
   return {
     step,
     finish: () => step(Infinity)!,
+  }
+}
+
+/** How often the open ground by a solved cave's door takes its neighbours' slope into its own, at 1 m. */
+const GROUND_EASE = 3
+
+/**
+ * Ease the slope the open ground by a door is drawn with from triangle to triangle (#819). Where the ground
+ * the water wore flat meets a fold of the old hill the two part along a crease, and turf changed to cliff
+ * along it in one straight line. Only the light and the ground's kind change: no vertex moves, the hill's
+ * edge keeps the terrain's own normals, and walls, brow and everything in under the roof keep theirs.
+ */
+function easeGround(normals: Float32Array, own: Float32Array, lists: readonly number[][], held: (v: number) => boolean, times: number): void {
+  const open = (v: number) => own[v] < 0.01 && normals[v * 3 + 1] > 0.35
+  const sum = new Float32Array(normals.length)
+  for (let k = 0; k < times; k++) {
+    sum.fill(0)
+    for (const tris of lists) for (let i = 0; i < tris.length; i += 3) {
+      const a = tris[i], b = tris[i + 1], d = tris[i + 2]
+      if (!open(a) || !open(b) || !open(d)) continue
+      for (let e = 0; e < 3; e++) {
+        const all = normals[a * 3 + e] + normals[b * 3 + e] + normals[d * 3 + e]
+        sum[a * 3 + e] += all; sum[b * 3 + e] += all; sum[d * 3 + e] += all
+      }
+    }
+    for (let v = 0; v < own.length; v++) {
+      const x = sum[v * 3], y = sum[v * 3 + 1], z = sum[v * 3 + 2]
+      if (y === 0 || held(v)) continue
+      const inv = 1 / Math.sqrt(x * x + y * y + z * z)
+      normals[v * 3] = x * inv; normals[v * 3 + 1] = y * inv; normals[v * 3 + 2] = z * inv
+    }
   }
 }
 
