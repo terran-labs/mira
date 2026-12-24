@@ -18,7 +18,7 @@ import { generateTerrain, type TerrainData } from '../../src/world/terrain/gener
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { createTerrainColliders } from '../../src/world/terrain/collider'
-import type { GraniteShelf } from '../../src/world/terrain/alpineGeo/shelves'
+import { GOAT_LEDGES, type GraniteShelf } from '../../src/world/terrain/alpineGeo/shelves'
 import { harness } from './harness'
 
 beforeAll(initPhysics)
@@ -43,14 +43,17 @@ function worldOf(seed: number) {
   }
   return w
 }
-/** The two benches of a kind with the shortest approaches, from the first worlds in SEEDS that have them. */
+/**
+ * The two shelves with the shortest approaches, or the two widest goat ledges (no approach; the
+ * widest bench is the longest way to its edge), from the first worlds in SEEDS that have them.
+ */
 function sites(kind: 'graniteShelves' | 'goatLedges'): Site[] {
   const out: Site[] = []
   const length = (s: GraniteShelf) => (s.path.length / 4 - s.approachStart) * 2
   for (const seed of SEEDS) {
     if (out.length >= 2) break
     const { data, ground } = worldOf(seed)
-    const benches = [...(data[kind] ?? [])].sort((a, b) => length(a) - length(b))
+    const benches = [...(data[kind] ?? [])].sort(kind === 'goatLedges' ? (a, b) => b.width - a.width || a.x - b.x : (a, b) => length(a) - length(b))
     for (const shelf of benches.slice(0, 2 - out.length)) out.push({ seed, data, ground, shelf, kind: kind === 'goatLedges' ? 'ledge' : 'shelf' })
   }
   return out
@@ -120,11 +123,13 @@ function driveOff(h: ReturnType<typeof harness>, v: ReturnType<typeof createVehi
 }
 
 describe('granite shelves can be driven up, parked on and left (#820)', () => {
-  // Goat ledges (prototype) are 8 m wide on steep rock: a vehicle that drives onto one must leave it.
+  // Goat ledges are benches 12 to 14 m wide on steep rock (GOAT_LEDGES): a vehicle that lands on one must leave it.
   const shelves = sites('graniteShelves'), ledges = sites('goatLedges'), world = [...shelves, ...ledges]
   it('the Alpine worlds have shelves and goat ledges with approaches', () => {
     expect(shelves.length).toBe(2)
     expect(ledges.length).toBe(2)
+    // The ledges driven below are the bench shape as tuned, not a narrower leftover.
+    for (const l of ledges) expect(l.shelf.width).toBeGreaterThanOrEqual(GOAT_LEDGES.minWidth! - 0.5)
   })
   for (const [kind, config, name] of VEHICLES) {
     it(`${name}`, () => {
