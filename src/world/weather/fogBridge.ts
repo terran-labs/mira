@@ -94,20 +94,22 @@ export function feedWeatherFromFog(weather: WeatherMapData, fog: FogMap, air: nu
   if (air > 0) runSteps(feedSteps(weather, fog))
 }
 
+const _at = { coast: 0, valley: 0, top: 0 }, _fed: [number, number, number] = [0, 0, 0]
+/** One cell's bytes, at `o` in `d`, given the share of the fog under it at world (x, z). */
+function feedCell(d: Uint8Array, o: number, fog: FogMap, x: number, z: number): void {
+  sampleFogMap(fog, x, z, _at)
+  const feed = fogFeed(_at.valley, _at.coast)
+  if (feed < 0.004) return
+  fedWeather(d[o] / 255, d[o + 1] / 255, d[o + 2] / 255, feed, _fed)
+  d[o] = Math.round(255 * _fed[0]); d[o + 1] = Math.round(255 * _fed[1]); d[o + 2] = Math.round(255 * _fed[2])
+}
+
 /** feedWeatherFromFog on a world with air, a few rows at a time. */
 function* feedSteps(weather: WeatherMapData, fog: FogMap): Generator<void, void> {
-  const n = weather.cells, d = weather.data, cell = weather.size / n, half = weather.size * 0.5
-  const at = { coast: 0, valley: 0, top: 0 }, fed: [number, number, number] = [0, 0, 0]
+  const n = weather.cells, cell = weather.size / n, half = weather.size * 0.5
   for (let z = 0; z < n; z++) {
     const wz = -half + (z + 0.5) * cell
-    for (let x = 0; x < n; x++) {
-      sampleFogMap(fog, -half + (x + 0.5) * cell, wz, at)
-      const feed = fogFeed(at.valley, at.coast)
-      if (feed < 0.004) continue
-      const o = (z * n + x) * 4
-      fedWeather(d[o] / 255, d[o + 1] / 255, d[o + 2] / 255, feed, fed)
-      d[o] = Math.round(255 * fed[0]); d[o + 1] = Math.round(255 * fed[1]); d[o + 2] = Math.round(255 * fed[2])
-    }
+    for (let x = 0; x < n; x++) feedCell(weather.data, (z * n + x) * 4, fog, -half + (x + 0.5) * cell, wz)
     if (z % SLICE_ROWS === SLICE_ROWS - 1) yield
   }
 }
@@ -137,11 +139,17 @@ export interface BridgeWeather {
   rebuild(): void
   /** Upload the bytes again after they were changed in place. */
   refresh(): void
-  /** The last step of a build done over several frames, and whether the bytes came with it done (weatherMap.ts). */
+  /** What the fog gives a build done over several frames, whether the bytes came with it, and the mist that goes with them (weatherMap.ts). */
   feeder?: WeatherFeeder | null
   readonly fed?: boolean
+  readonly mist?: Float32Array | null
   /** A build asked for in play is not in place yet. */
   readonly building?: boolean
+  /** The systems travel: the map takes its share of the fog as it goes, and its mist changes with this count. */
+  readonly moving?: object | null
+  readonly mistRevision?: number
+  /** Lay moving weather out again, for other fog. */
+  refeed?(atOnce: boolean): void
 }
 
 /**
@@ -150,37 +158,53 @@ export interface BridgeWeather {
  * on the settings change, never in steady play). A map built over several frames in play comes with its
  * share of the fog already in it, and only the mist worked out beside it is copied here; until it is in
  * place the maps stay as they are, whatever changed, so a change never costs a frame the whole coupling.
+ * While the weather's systems travel (movingWeather.ts) the map feeds itself as it goes, and all that is left
+ * to do here is to copy its mist when that has changed.
  */
 export function createFogCloudBridge(fog: BridgeFog, weather: BridgeWeather): { update(): void; readonly on: boolean } {
   let seenFog: FogMap | null = null, seenVersion = -1, seenOn = false, seenAir = NaN
-  /** The mist of a map fed as it was built, until that map is in place. */
-  let staged: { fog: FogMap; mist: Float32Array } | null = null
-  weather.feeder = function* (next) {
-    staged = null
-    const map = fog.map, air = Math.max(0, atmosphereValue())
-    if (!map || !(postCloudFogBridge.value > 0) || !(air > 0)) return false
-    const mist = new Float32Array(map.cells * map.cells)
-    yield* mistSteps(map, next, air, mist, 1, 0)
-    yield* feedSteps(next, map)
-    staged = { fog: map, mist }
-    return true
+  /** The fog the last map fed as it was built took its share from. */
+  let source: FogMap | null = null, seenMist = -1
+  const giving = () => postCloudFogBridge.value > 0 && atmosphereValue() > 0 ? fog.map : null
+  weather.feeder = {
+    *map(next) {
+      const map = source = giving()
+      if (!map) return null
+      const mist = new Float32Array(map.cells * map.cells)
+      yield* mistSteps(map, next, Math.max(0, atmosphereValue()), mist, 1, 0)
+      yield* feedSteps(next, map)
+      return mist
+    },
+    cell(bytes, o, x, z) { const map = giving(); if (map) feedCell(bytes, o, map, x, z) },
+  }
+  const showMist = (map: FogMap, mist: Float32Array | null) => {
+    for (let i = 0, o = 3; o < map.data.length; i++, o += 4) map.data[o] = mist ? mist[i] : 0
+    fog.refreshMap()
   }
   return {
     get on() { return seenOn },
     update() {
       const on = postCloudFogBridge.value > 0, air = Math.max(0, atmosphereValue())
       const map = fog.map
+      if (weather.moving) {
+        const other = map !== seenFog || on !== seenOn || (air > 0) !== (seenAir > 0)
+        const served = weather.version !== seenVersion && source === giving()
+        // The first fog there is comes as the world is entered, all at once. After that, a slice a frame.
+        if (map && other && !served) weather.refeed?.(seenFog === null)
+        seenFog = map; seenVersion = weather.version; seenOn = on; seenAir = air
+        const revision = weather.mistRevision ?? 0
+        if (map && seenMist !== revision) { seenMist = revision; showMist(map, weather.mist ?? null) }
+        return
+      }
+      seenMist = -1
       if (map === seenFog && weather.version === seenVersion && on === seenOn && (air > 0) === (seenAir > 0)) return
       if (weather.building && seenFog && map) return
-      const ready = staged && weather.fed && staged.fog === map && on && air > 0 ? staged : null
-      staged = null
+      const ready = weather.fed && map && source === map && on && air > 0 ? weather.mist : null
       // Weather that was fed must be the ground's own again before it is read or fed a second time.
       const wasFed = weather.fed || (seenOn && seenAir > 0 && weather.version === seenVersion)
       if (wasFed && !ready) weather.rebuild()
-      if (ready) {
-        for (let i = 0; i < ready.mist.length; i++) ready.fog.data[i * 4 + 3] = ready.mist[i]
-        fog.refreshMap()
-      } else if (map) {
+      if (ready && map) showMist(map, ready)
+      else if (map) {
         // The mist reads the weather as built; then the weather takes the fog's moisture.
         writeFogBridge(map, weather.map, air, on)
         fog.refreshMap()

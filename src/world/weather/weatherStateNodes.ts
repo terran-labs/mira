@@ -17,7 +17,7 @@
 import { Vector4 } from 'three/webgpu'
 import { clamp, float, max, min, mix, renderGroup, smoothstep, uniform } from 'three/tsl'
 import { weatherShared } from './params'
-import { type Arithmetic, type WeatherColumn, type WeatherDeck, type WeatherState, cloudBodyForGraph, column } from './weatherState'
+import { type Arithmetic, type WeatherColumn, type WeatherDeck, type WeatherState, cloudBodyForGraph, column, rainLet } from './weatherState'
 
 type N = any // TSL node
 
@@ -57,9 +57,13 @@ export function viewColumnNode(texel: N): WeatherColumn<N> {
   return column<N>(NODES, texel.r, texel.g, texel.b, texel.a, VIEW)
 }
 
-/** weatherState.ts wetnessUnder in a shader. */
-export function wetnessNode(rain: N): N {
-  const dry = max(float(1).sub(rain), 0).toVar()
+/**
+ * How wet the ground is: `rain` as weatherColumnNode has it there, and `soak` the texel of the weather map's
+ * soakTexture (weatherMap.ts) at the same place. While systems stand still the soak is not read.
+ */
+export function wetnessNode(rain: N, soak: N): N {
+  const held = mix(rain, soak.r.mul(rainLet<N>(NODES, SHARED.planetCover)), deckB.w)
+  const dry = max(float(1).sub(held), 0).toVar()
   return float(1).sub(dry.mul(dry).mul(dry))
 }
 
@@ -77,7 +81,7 @@ export function showWeather(state: WeatherState | null, own?: Pick<WeatherDeck, 
   if (!state) { (weatherMotion.value as Vector4).set(0, 0, 0, 0); return }
   const d = state.frame.deck, sky = state.frame.air > 0 ? 1 : 0, mine = own ?? d
   ;(deckA.value as Vector4).set(d.cover * sky, d.planetCover * sky, d.amount, d.usualKind)
-  ;(deckB.value as Vector4).set(d.spread, d.base, d.thickness, 0)
+  ;(deckB.value as Vector4).set(d.spread, d.base, d.thickness, state.frame.moving ? 1 : 0)
   ;(view.value as Vector4).set(mine.amount, mine.spread, mine.base, mine.thickness)
   ;(weatherMotion.value as Vector4).set(state.drift.x, state.drift.z, state.turn, 0)
 }

@@ -13,7 +13,8 @@
  *                 world's highest ground: cap cloud on peaks, calderas and mesas
  *
  * Cloud moves through the map on the wind (the volume's noise drifts; the map does not), as
- * cloud forms on a peak and dissolves beyond it. Generated on the CPU when the terrain is built,
+ * cloud forms on a peak and dissolves beyond it. With `weather.systemSpeed` the lows, fronts and storm
+ * cells travel over the land as well (movingWeather.ts). Generated on the CPU when the terrain is built,
  * in a few milliseconds. Nothing is shipped as an image.
  */
 import * as THREE from 'three/webgpu'
@@ -23,9 +24,10 @@ import { strataFor } from '../../fx/post/cloudLook'
 import type { Terrain } from '../Terrain'
 import { seaLevel } from '../seaLevel'
 import { weatherSynoptic } from '../../../shared/previewParams'
-import { weatherOrographic, weatherShared, weatherWindTerrain } from './params'
+import { weatherDrying, weatherOrographic, weatherShared, weatherSystemSpeed, weatherWetting, weatherWindTerrain } from './params'
 import { placeSystems, sampleSystems } from './synoptic'
-import { WIND_PARAM_IDS, prevailingWindBaseHeading } from './wind'
+import { WIND_PARAM_IDS, prevailingWindBaseHeading, weatherTime } from './wind'
+import { type MovingWeather, SOAK_CELLS, type WeatherTrack, movingSteps } from './movingWeather'
 import { SLICE_ROWS, runSteps, workFor } from './steps'
 import type { WeatherMapData } from './weatherSample'
 
@@ -71,10 +73,11 @@ export interface WeatherMap {
   readonly layout: number
   /** Put back the bytes the last build gave (fogBridge.ts, to take back what it fed). Not a new build. */
   rebuild(): void
-  /** The last step of a build done over several frames: what the fog gives the cloud (fogBridge.ts). */
+  /** What the fog gives the cloud (fogBridge.ts): the last step of a build done over several frames. */
   feeder: WeatherFeeder | null
-  /** The bytes came with the feeder's work already in them. */
+  /** The bytes came with the feeder's work already in them, and this is the mist it made of them. */
   readonly fed: boolean
+  readonly mist: Float32Array | null
   /**
    * Work at a build asked for in play, for about `budgetMs`. The map in use is untouched until the new one
    * is whole. True on the call that puts it in place. Costs nothing with no build waiting.
@@ -82,6 +85,19 @@ export interface WeatherMap {
   step(budgetMs?: number): boolean
   /** A build asked for in play is not in place yet. */
   readonly building: boolean
+  /** Weather whose systems travel (`weather.systemSpeed`), or null while they stand still. */
+  readonly moving: MovingWeather | null
+  /** Counts the changes of moving weather's mist and soak. */
+  readonly mistRevision: number
+  /** The ground's memory of rain as a texture, laid over the tile as the map is: its red channel. All 0 while systems stand still. */
+  readonly soakTexture: THREE.DataTexture
+  /**
+   * Once a frame: carry moving weather to room second `now`. Moves `revision` when the bytes change, about
+   * twice a second. `hold` leaves the next layout alone this frame. Nothing at all while systems stand still.
+   */
+  move(now: number, hold?: boolean): void
+  /** Lay moving weather out again because the fog under it changed: at once, or a slice a frame. */
+  refeed(atOnce: boolean): void
   /** Lazily upgrade to 256x256 if target resolution grew (e.g. clouds, cloud shadows, or limb shafts enabled). */
   ensureResolution(): boolean
   /** Upload the bytes again after they were changed in place. */
@@ -91,11 +107,26 @@ export interface WeatherMap {
   dispose(): void
 }
 
-/** Changes a map nobody reads yet, a slice at a time. Returns whether it did. */
-export type WeatherFeeder = (map: WeatherMapData) => Generator<void, boolean>
+/** Gives a map nobody reads yet its share of the fog. */
+export interface WeatherFeeder {
+  /** The whole map in place, a slice at a time. The mist over the fog's cells that comes of it, or null with no fog to give. */
+  map(map: WeatherMapData): Generator<void, Float32Array | null>
+  /** The same for one cell: the four bytes at `o`, standing over world (x, z). */
+  cell(bytes: Uint8Array, o: number, x: number, z: number): void
+}
+
+/** A world's weather with all that stands still worked out. What is left to say is how far the systems have been carried. */
+export interface WeatherLayers {
+  readonly cells: number
+  readonly size: number
+  /** Write cells `x0` up to `x1` of row `z`, four bytes each from out[o], with the systems carried (ox, oz) tile shares on. */
+  compose(z: number, x0: number, x1: number, ox: number, oz: number, out: Uint8Array, o: number): void
+}
 
 const smooth = (e0: number, e1: number, x: number) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t) }
 
+/** What a frame may spend on the next layout of moving weather, milliseconds. It takes much less: the work is spread over the way there. */
+const MOVE_BUDGET_MS = 1
 /** Rows worked between two chances to stop: of plain noise, and of the land's heights, the dearest thing a build reads. */
 const NOISE_ROWS = 32, GROUND_ROWS = 2
 
@@ -336,8 +367,22 @@ export function buildWeatherMap(ground: WeatherGround, seed: number, look: numbe
 
 /** buildWeatherMap a slice at a time: it stops every few rows, and gives the same bytes. */
 export function* weatherMapSteps(ground: WeatherGround, seed: number, look: number, sea = 0, cells = WEATHER_MAP_CELLS, out?: Uint8Array, synoptic = false, orographicStrength = 1, heading?: number): Generator<void, WeatherMapData> {
+  return yield* composeSteps(yield* weatherLayerSteps(ground, seed, look, sea, cells, synoptic, orographicStrength, heading), out)
+}
+
+/** The map with the systems where the seed put them. */
+function* composeSteps(layers: WeatherLayers, out?: Uint8Array): Generator<void, WeatherMapData> {
+  const n = layers.cells, data = out && out.length === n * n * 4 ? out : new Uint8Array(n * n * 4)
+  for (let z = 0; z < n; z++) {
+    layers.compose(z, 0, n, 0, 0, data, z * n * 4)
+    if (z % SLICE_ROWS === SLICE_ROWS - 1) yield
+  }
+  return { data, cells: n, size: layers.size }
+}
+
+/** All of a world's weather but where its systems have got to, a slice at a time. */
+export function* weatherLayerSteps(ground: WeatherGround, seed: number, look: number, sea = 0, cells = WEATHER_MAP_CELLS, synoptic = false, orographicStrength = 1, heading?: number): Generator<void, WeatherLayers> {
   const n = cells, size = ground.size
-  const data = out && out.length === n * n * 4 ? out : new Uint8Array(n * n * 4)
   const strata = strataFor(look, 1)
   // Two planets on one seed keep different weather.
   seed = Math.abs(Math.floor(seed)) * 31 + Math.max(0, Math.round(look)) * 7919
@@ -390,10 +435,10 @@ export function* weatherMapSteps(ground: WeatherGround, seed: number, look: numb
     x0[x] = (ix + gn) % gn; x1[x] = (ix + 1 + gn) % gn; wx[x] = fx - ix
   }
   const invHeapedSpan = 1 / (0.6 - 0.2), invCoverSpan = 1 / (0.72 - 0.22)
-  for (let z = 0, i = 0, o = 0; z < n; z++) {
+  const compose: WeatherLayers['compose'] = (z, from, to, ox, oz, data, o) => {
     const fz = (z + 0.5) * gscale - 0.5, iz = Math.floor(fz), tz = fz - iz
     const r0 = ((iz + gn) % gn) * gn, r1 = ((iz + 1 + gn) % gn) * gn
-    for (let x = 0; x < n; x++, i++, o += 4) {
+    for (let x = from, i = z * n + from; x < to; x++, i++, o += 4) {
       const c0 = x0[x], c1 = x1[x], tx = wx[x]
       const l0 = lift[r0 + c0] + (lift[r0 + c1] - lift[r0 + c0]) * tx
       const up = l0 + (lift[r1 + c0] + (lift[r1 + c1] - lift[r1 + c0]) * tx - l0) * tz
@@ -406,7 +451,7 @@ export function* weatherMapSteps(ground: WeatherGround, seed: number, look: numb
       const ct = Math.min(1, Math.max(0, (field + (streets[i] - 0.5) * 0.3 * heaped - 0.22) * invCoverSpan))
       const cover = ct * ct * (3 - 2 * ct)
       if (systems) {
-        sampleSystems(systems, (x + 0.5) / n, (z + 0.5) / n, weather)
+        sampleSystems(systems, (x + 0.5) / n, (z + 0.5) / n, weather, ox, oz)
         let ww = 0
         let rs = 0
         if (orographic) {
@@ -450,9 +495,8 @@ export function* weatherMapSteps(ground: WeatherGround, seed: number, look: numb
       data[o + 2] = Math.round(255 * Math.min(1, moist[i] * 0.7 + up * 0.45))
       data[o + 3] = Math.round(255 * up)
     }
-    if (z % SLICE_ROWS === SLICE_ROWS - 1) yield
   }
-  return { data, cells: n, size }
+  return { cells: n, size, compose }
 }
 
 function mapTexture(data: Uint8Array, cells: number, name: string): THREE.DataTexture {
@@ -491,40 +535,59 @@ export function createWeatherMap(
   let texture = mapTexture(data, cells, 'Weather map')
   let map: WeatherMapData = { data, cells, size: Math.max(1, terrain.size) }
   let buildMs = 0, version = 0, layout = 0, revision = 0, disposed = false, fed = false
+  let mist: Float32Array | null = null
+  let moving: MovingWeather | null = null, clock = weatherTime(), mistRevision = 0, seenSoak = -1
+  const soakBytes = new Uint8Array(SOAK_CELLS * SOAK_CELLS * 4), soakTexture = mapTexture(soakBytes, SOAK_CELLS, 'Rain the ground remembers')
   /** step() put a texture of another size in place, and ensureResolution has not told anyone yet. */
   let swapped = false
-  /** `fresh` is what the ground, the seed and the settings give; `drawn` has the fog's share in it too. */
-  interface Built { fresh: WeatherMapData; drawn: WeatherMapData; fed: boolean }
+  /** `fresh` is what the ground, the seed and the settings give, null of moving weather; `drawn` has the fog's share in it too. */
+  interface Built { cells: number; size: number; fresh: Uint8Array | null; drawn: Uint8Array | null; mist: Float32Array | null; moving: MovingWeather | null }
   /** A build asked for in play: worked at by step(), into bytes nobody reads yet. */
   let job: { steps: Generator<void, Built>; cells: number; ms: number; resize: boolean } | null = null
 
   const begin = (targetCells: number) => {
     const seed = Number(params.get('world.seed')?.value ?? 0), look = Math.round(Number(params.get('terrain.look')?.value ?? 2))
-    return weatherMapSteps(terrain, seed, look, seaLevel(), targetCells, undefined, weatherSynoptic.value > 0, weatherOrographic.value,
+    return weatherLayerSteps(terrain, seed, look, seaLevel(), targetCells, weatherSynoptic.value > 0, weatherOrographic.value,
       weatherWindTerrain.value > 0 ? prevailingWindBaseHeading() : undefined)
   }
-  function* work(targetCells: number, feeder: WeatherFeeder | null): Generator<void, Built> {
-    const fresh = yield* begin(targetCells)
-    if (!feeder) return { fresh, drawn: fresh, fed: false }
-    const drawn = { ...fresh, data: fresh.data.slice() }
-    return { fresh, drawn, fed: yield* feeder(drawn) }
+  /** Where the systems go, or null when they stand still or there are none. */
+  const track = (): WeatherTrack | null => weatherSystemSpeed.value > 0 && weatherSynoptic.value > 0
+    ? { speed: weatherSystemSpeed.value, heading: prevailingWindBaseHeading(), wetting: weatherWetting.value, drying: weatherDrying.value } : null
+  /** `whole` is a build done at once: the bridge gives weather that stands still its share of the fog afterwards, as it always did. */
+  function* work(targetCells: number, whole: boolean, known?: WeatherLayers): Generator<void, Built> {
+    const layers = known ?? (yield* begin(targetCells)), way = track(), { size } = layers
+    if (way) return { cells: layers.cells, size, fresh: null, drawn: null, mist: null, moving: yield* movingSteps(layers, way, api?.feeder ?? null, () => clock) }
+    const fresh = (yield* composeSteps(layers)).data
+    if (whole || !api?.feeder) return { cells: layers.cells, size, fresh, drawn: fresh, mist: null, moving: null }
+    const drawn = fresh.slice()
+    return { cells: layers.cells, size, fresh, drawn, mist: yield* api.feeder.map({ data: drawn, cells: layers.cells, size }), moving: null }
+  }
+  /** The soak follows the mist's count. Its texture is uploaded only when it changed. */
+  const showSoak = () => {
+    if (moving && seenSoak === moving.mistRevision) return
+    seenSoak = moving ? moving.mistRevision : -1
+    if (moving) soakBytes.set(moving.soak.data)
+    else soakBytes.fill(0)
+    mistRevision++; soakTexture.needsUpdate = true
   }
   const place = (next: Built, resize: boolean) => {
-    const { fresh, drawn } = next
-    if (fresh.cells !== cells) {
+    if (next.cells !== cells) {
       // WebGPU DataTexture dimensions are immutable once uploaded: swap to a fresh uniquely-versioned
       // DataTexture and defer disposal of the previous one so promotion from 128 -> 256 never submits
       // a destroyed texture before consumers rebind.
       const prev = texture
-      cells = fresh.cells
+      cells = next.cells
       data = new Uint8Array(cells * cells * 4)
       texture = mapTexture(data, cells, 'Weather map')
       deferTextureDispose(prev)
     }
-    built = fresh.data as Uint8Array<ArrayBuffer>
-    data.set(drawn.data)
-    fed = next.fed
-    map = { data, cells, size: fresh.size }
+    const moved = moving !== null
+    moving = next.moving; mist = next.mist; fed = moving !== null || mist !== null
+    built = (next.fresh ?? new Uint8Array(0)) as Uint8Array<ArrayBuffer>
+    if (moving) moving.show(data)
+    else if (next.drawn) data.set(next.drawn)
+    if (moving || moved) { seenSoak = -1; showSoak() }
+    map = { data, cells, size: next.size }
     version++; revision++
     if (!resize) layout++
     texture.needsUpdate = true
@@ -535,8 +598,8 @@ export function createWeatherMap(
     if (job && !job.resize) resize = false
     job = null
     const from = performance.now()
-    // The fog's share is given afterwards by the bridge, as it always was.
-    place(runSteps(work(targetCells, null)), resize)
+    clock = weatherTime()
+    place(runSteps(work(targetCells, true)), resize)
     buildMs = performance.now() - from
     try { performance.measure('weather-map-build', { start: from, duration: buildMs }) } catch { /* an engine without User Timing */ }
   }
@@ -547,15 +610,31 @@ export function createWeatherMap(
     if (!done) return false
     const { ms, resize } = job
     buildMs = ms; job = null
-    swapped ||= done.value.fresh.cells !== cells
+    swapped ||= done.value.cells !== cells
     place(done.value, resize)
     return true
   }
   /** A change in play: a slice a frame, or all at once as it always was for the older settings without weather.shared. */
   const change = (targetCells = resolveCells(), resize = false, stepped = weatherShared.value > 0) => {
     if (disposed || !(terrain.size > 0)) return
-    if (stepped && version > 0) job = { steps: work(targetCells, api.feeder), cells: targetCells, ms: 0, resize: resize && (!job || job.resize) }
+    if (stepped && version > 0) job = { steps: work(targetCells, false), cells: targetCells, ms: 0, resize: resize && (!job || job.resize) }
     else build(targetCells, resize)
+  }
+  /** Lay moving weather out again over the same land: at another moment, or with other fog or ground (`same` weather). */
+  const again = (same: boolean) => {
+    if (!moving || disposed) return
+    // A build already waiting has yet to look at the clock and the fog, or starts over to.
+    if (job) change(job.cells, job.resize, true)
+    else job = { steps: work(cells, false, moving.layers), cells, ms: 0, resize: same }
+  }
+  const move = (now: number, hold = false) => {
+    if (disposed || !Number.isFinite(now)) return
+    clock = now
+    if (!moving) return
+    const went = moving.advance(now, hold || job ? 0 : MOVE_BUDGET_MS, data)
+    if (went === 'lost') { if (!job) again(false) }
+    else if (went === 'shown') { revision++; texture.needsUpdate = true }
+    else showSoak()
   }
   const ensureResolution = (): boolean => {
     if (disposed) return false
@@ -565,30 +644,44 @@ export function createWeatherMap(
     change(want, true)
     return cells === want
   }
+  let api: WeatherMap | null = null
   build(cells)
   const unsubscribeTerrain = terrain.onRegenerate?.(() => build()) ?? (() => {})
   // The settings lay the same world's weather out again, in place.
   const unsubscribeSetting = params.onChange(id => {
     if (id === weatherSynoptic.def.id || id === weatherOrographic.def.id) change()
-    else if (id === weatherWindTerrain.def.id || id === WIND_PARAM_IDS.direction && weatherWindTerrain.value > 0) change(resolveCells(), false, true)
+    else if (id === weatherWindTerrain.def.id || id === weatherSystemSpeed.def.id) change(resolveCells(), false, true)
+    else if (id === WIND_PARAM_IDS.direction && (weatherWindTerrain.value > 0 || weatherSystemSpeed.value > 0)) change(resolveCells(), false, true)
+    else if (id === weatherWetting.def.id || id === weatherDrying.def.id) again(true)
   })
   const unsubscribe = () => { unsubscribeTerrain(); unsubscribeSetting() }
-  const api: WeatherMap = {
+  const made: WeatherMap = {
     feeder: null,
     get fed() { return fed },
+    get mist() { return moving ? moving.mist : mist },
+    get moving() { return moving },
+    get mistRevision() { return mistRevision },
+    soakTexture,
+    move,
+    refeed(atOnce) {
+      if (!moving || disposed) return
+      if (!atOnce || job) { again(true); return }
+      place(runSteps(work(cells, true, moving.layers)), true)
+    },
     get texture() { return texture },
     get worldSize() { return map.size },
     get map() { return map },
     get buildMs() { return buildMs },
     get version() { return version },
     get layout() { return layout },
-    rebuild() { if (disposed || version === 0) return; data.set(built); fed = false; revision++; texture.needsUpdate = true },
+    rebuild() { if (disposed || version === 0 || moving) return; data.set(built); fed = false; revision++; texture.needsUpdate = true },
     step,
     get building() { return job !== null },
     ensureResolution,
     refresh() { if (disposed) return; revision++; texture.needsUpdate = true },
     get revision() { return revision },
-    dispose() { if (disposed) return; disposed = true; job = null; unsubscribe(); deferTextureDispose(texture) },
+    dispose() { if (disposed) return; disposed = true; job = null; moving = null; unsubscribe(); deferTextureDispose(texture); deferTextureDispose(soakTexture) },
   }
-  return api
+  api = made
+  return made
 }

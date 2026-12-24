@@ -377,12 +377,24 @@ export function createFogMapTexture(cells = FOG_MAP_CELLS): THREE.DataTexture {
   return t
 }
 
-/** Copy a map into the fog node's texture (same cell count) and mark it for upload. */
+/** The map each texture holds. */
+const written = new WeakMap<THREE.DataTexture, FogMap>()
+
+/**
+ * Copy a map into the fog node's texture (same cell count) and mark it for upload. Of a map it already holds
+ * only the fourth channel can have changed (fogBridge.ts), so only that is copied again.
+ */
 export function writeFogMap(t: THREE.DataTexture, map: FogMap): void {
   const out = t.image.data as Uint16Array
   const src = map.data
   const len = src.length < out.length ? src.length : out.length
   const toHalfFloat = THREE.DataUtils.toHalfFloat
+  t.needsUpdate = true
+  if (written.get(t) === map) {
+    for (let i = 3; i < len; i += 4) { const v = src[i]; out[i] = v === 0 ? 0 : (v === 1 ? 0x3c00 : toHalfFloat(v)) }
+    return
+  }
+  written.set(t, map)
   for (let i = 0; i < len; i += 4) {
     const v0 = src[i], v1 = src[i + 1], v2 = src[i + 2], v3 = src[i + 3]
     out[i] = v0 === 0 ? 0 : (v0 === 1 ? 0x3c00 : toHalfFloat(v0))
@@ -390,5 +402,4 @@ export function writeFogMap(t: THREE.DataTexture, map: FogMap): void {
     out[i + 2] = v2 === 0 ? 0 : toHalfFloat(v2)
     out[i + 3] = v3 === 0 ? 0 : (v3 === 1 ? 0x3c00 : toHalfFloat(v3))
   }
-  t.needsUpdate = true
 }

@@ -117,9 +117,14 @@ export function placeSystems(seed: number, look: number, peak?: { x: number; z: 
   return { lows, highs, fronts, cells, plume: a.plume > 0 && peak ? { x: peak.x, z: peak.z, strength: a.plume, cos: Math.cos(heading), sin: Math.sin(heading) } : null, background: a.background }
 }
 
-/** The systems' say at a place (x, z in tile shares, any real number: it wraps). */
-export function sampleSystems(sys: SynopticSystems, x: number, z: number, out: SynopticSample = { cover: 0, clear: 0, tower: 0, background: 0 }): SynopticSample {
+/**
+ * The systems' say at a place (x, z in tile shares, any real number: it wraps), once they have been carried
+ * (ox, oz) tile shares on. A plume stays on its peak.
+ */
+export function sampleSystems(sys: SynopticSystems, x: number, z: number, out: SynopticSample = { cover: 0, clear: 0, tower: 0, background: 0 }, ox = 0, oz = 0): SynopticSample {
   let cover = 0, tower = 0, clear = 0
+  const px = x, pz = z
+  x -= ox; z -= oz
   for (const l of sys.lows) {
     const dx = wrap(x - l.x), dz = wrap(z - l.z), d = Math.hypot(dx, dz) / l.r
     if (d >= 1.6) continue
@@ -150,7 +155,7 @@ export function sampleSystems(sys: SynopticSystems, x: number, z: number, out: S
   }
   if (sys.plume) {
     // A wedge that widens and thins downwind from the summit (dx along the wind, dz across it).
-    const ex = wrap(x - sys.plume.x), ez = wrap(z - sys.plume.z), { cos, sin } = sys.plume
+    const ex = wrap(px - sys.plume.x), ez = wrap(pz - sys.plume.z), { cos, sin } = sys.plume
     const dx = ex * cos + ez * sin, dz = ez * cos - ex * sin
     if (dx > -0.03 && dx < 0.45) {
       const half = 0.02 + 0.22 * Math.max(0, dx)

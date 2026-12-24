@@ -26,20 +26,27 @@
  * WHAT MOVES WHICH COUNTER (see WeatherState):
  *
  *   version    the weather is another weather, all at once: another world or seed; `weather.synoptic`,
- *              `weather.orographic`, `weather.windTerrain`, or the wind's direction with that last one on;
- *              a terrain built again; fog banks laid out again; air coming or going; cloud scale; and with
- *              `weather.shared` on, that setting itself, cloud speed, storminess, wind direction, and a step
- *              of the clock (JUMP_FRAME). Drop or cross-fade a history on this and nothing else.
+ *              `weather.orographic`, `weather.windTerrain`, `weather.systemSpeed`, or the wind's direction
+ *              with either of the last two on; a terrain built again; fog banks laid out again; air coming or
+ *              going; cloud scale; with `weather.shared` on, that setting itself, cloud speed, storminess,
+ *              wind direction, and a step of the clock (JUMP_FRAME); and with systems travelling, a clock
+ *              that left them seconds behind. Drop or cross-fade a history on this and nothing else.
  *   revision   the cloud map's bytes changed: any of the map changes above, fog feeding cloud, the same map
- *              at another size. Upload or work out again what was made from them. NEVER clear a history on it.
+ *              at another size, and TWICE A SECOND WHILE SYSTEMS TRAVEL, a little each time. Upload or work
+ *              out again what was made from them. NEVER clear a history on it.
  *   neither    the clock, drift, turnover, the hour, and the sliders a frame reads live (cover, base,
  *              thickness, fog strength): those are in `frame`, and the picture follows them as it always did.
  *
  * WHAT A MAP COSTS THE FRAME IT LANDS ON, however slowly it was built: its own upload, the fog map's, and
  * every reader keyed to `revision` doing its work over (cloudStrata.ts columnExtremes reads the whole map).
+ * While systems travel that is the price of every showing.
  *
- * WHAT IS NOT HERE YET: wetness is a curve of the rain falling now. Nothing lags and nothing dries, so build
- * no drying on it: the two time constants come with systems that move (part c).
+ * SYSTEMS TRAVEL with `weather.systemSpeed` over 0 (movingWeather.ts): lows, highs, fronts and storm cells go
+ * downwind as a closed form of the clock, and cap cloud, windward banks and rain shadows stay on their land.
+ *
+ * RAIN AND WETNESS are two numbers. While systems travel the ground remembers rain, over `weather.wetting`
+ * seconds going up and `weather.drying` coming down. While they stand still nothing passes and nothing dries:
+ * wetness is then only where the rain falling now leaves the ground, so build no drying on it.
  *
  * DRIFT AND TURNOVER are closed forms of the clock, never sums of frame times, and wrap: the drift by whole
  * worlds (`DriftLaw.cells`) and the turn every TURN_REPEAT. Noise that reads them must repeat over the same,
@@ -48,6 +55,7 @@
 import { BASE_DIP, BASE_LIFT, OROGRAPHIC_DIP, TOWER_RISE } from '../../fx/post/cloudColumns'
 import { COVER_MOST, KIND_TOP, LIFT_COVER, MOIST_TOP } from '../../fx/post/cloudLook'
 import { CLOUD_STORM_SPEEDUP } from './clouds'
+import type { MovingWeather } from './movingWeather'
 import { weatherShared } from './params'
 import type { WeatherMap } from './weatherMap'
 import { type FogMap, type WeatherMapData, type WeatherSample, fogHourWeights, sampleFogMap, sampleWeatherMap } from './weatherSample'
@@ -141,6 +149,14 @@ export const RAIN_DRY = 0.35
 const times = <T>(m: Arithmetic<T>, a: T, k: number): T => m.mul(a, m.of(k))
 const plus = <T>(m: Arithmetic<T>, a: T, k: number): T => m.add(a, m.of(k))
 
+/** Rain is the map's, heavy, heaped, moist cloud, times how far the planet's own cover lets any fall. */
+const rainFrom = <T>(m: Arithmetic<T>, coverage: T, kind: T, moisture: T): T => m.mul(
+  m.mul(m.smooth(RAIN_COVER[0], RAIN_COVER[1], coverage), m.smooth(RAIN_KIND[0], RAIN_KIND[1], kind)),
+  plus(m, times(m, moisture, 1 - RAIN_DRY), RAIN_DRY))
+export const rainLet = <T>(m: Arithmetic<T>, planetCover: T): T => m.smooth(RAIN_PLANET[0], RAIN_PLANET[1], planetCover)
+/** The map's rain, before the planet has its say. */
+export function mapRain(coverage: number, kind: number, moisture: number): number { return rainFrom(NUMBERS, coverage, kind, moisture) }
+
 /**
  * The one formula, into `out`. Cover is cloudLook.localCover, base and top are cloudColumns.columnSpan (a test holds
  * them equal); rain is heavy, heaped, moist cloud under a sky that has cloud.
@@ -167,8 +183,7 @@ export function column<T>(m: Arithmetic<T>, coverage: T, kindHere: T, moisture: 
   out.kind = kind
   out.base = m.add(d.base, m.mul(shift, d.thickness))
   out.top = m.add(d.base, m.mul(m.add(m.add(top0, shift), rise), d.thickness))
-  out.rain = m.mul(m.mul(m.smooth(RAIN_COVER[0], RAIN_COVER[1], coverage), m.smooth(RAIN_KIND[0], RAIN_KIND[1], kindHere)),
-    m.mul(plus(m, times(m, moisture, 1 - RAIN_DRY), RAIN_DRY), m.smooth(RAIN_PLANET[0], RAIN_PLANET[1], d.planetCover)))
+  out.rain = m.mul(rainFrom(m, coverage, kindHere, moisture), rainLet(m, d.planetCover))
   return out
 }
 
@@ -239,6 +254,8 @@ export function cloudTurnAt(speed: number, t: number): number {
 /** Everything the answer is worked out from. Pure data, so a test or a tool can ask without a world. */
 export interface WeatherFrame {
   map: WeatherMapData
+  /** The map's own answers for another moment, and what the ground remembers of the rain. Null or absent while systems stand still. */
+  moving?: MovingWeather | null
   fog: FogMap | null
   deck: WeatherDeck
   /** world.atmosphere: with none there is no weather. */
@@ -252,8 +269,8 @@ export interface WeatherFrame {
 
 export interface WeatherAt extends WeatherColumn {
   /**
-   * How wet the ground is, 0 to 1. Kept apart from `rain` because ground stays wet after rain has passed. It
-   * does not yet: while the systems stand still this is only where steady rain leaves it (wetnessUnder).
+   * How wet the ground is, 0 to 1. Kept apart from `rain` because ground stays wet after rain has passed. While
+   * the systems stand still none does, and this is only where steady rain leaves it (wetnessUnder).
    */
   wetness: number
   /** Metres a second. */
@@ -264,18 +281,28 @@ export interface WeatherAt extends WeatherColumn {
 
 export const emptyWeather = (): WeatherAt => ({ cover: 0, solid: 0, kind: 0, base: 0, top: 0, rain: 0, wetness: 0, windX: 0, windZ: 0, fog: 0, fogTop: 0 })
 
-const _sample: WeatherSample = { coverage: 0, kind: 0, moisture: 0, lift: 0 }
+const _sample: WeatherSample = { coverage: 0, kind: 0, moisture: 0, lift: 0 }, _soak: WeatherSample = { ..._sample }
 const _fog = { coast: 0, valley: 0, top: 0 }, _hours = { coast: 0, valley: 0 }, _wind = { x: 0, y: 0, z: 0 }
 
-/** The weather at world (x, z) at room second `t`. Wind is felt at height `y`, the sea's unless given. */
+/**
+ * The weather at world (x, z) at room second `t`. Wind is felt at height `y`, the sea's unless given. Cheap for
+ * the moment that is shown. For another one, with systems travelling, the place is worked out afresh: ask that of
+ * a place or two, not of every wheel.
+ */
 export function weatherAt(f: WeatherFrame, x: number, z: number, t: number, out: WeatherAt = emptyWeather(), y = f.wind.sea): WeatherAt {
   if (!(f.air > 0) || !Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(t)) {
     out.cover = out.solid = out.kind = out.rain = out.wetness = out.windX = out.windZ = out.fog = 0
     out.base = out.top = f.deck.base; out.fogTop = f.fog?.sea ?? 0
     return out
   }
-  weatherColumn(sampleWeatherMap(f.map, x, z, _sample), f.deck, out)
-  out.wetness = wetnessUnder(out.rain)
+  const m = f.moving
+  if (m && !m.shows(t)) {
+    weatherColumn(m.sampleAt(x, z, t, _sample), f.deck, out)
+    out.wetness = wetnessUnder(m.soakAt(x, z, t) * rainLet(NUMBERS, f.deck.planetCover))
+  } else {
+    weatherColumn(sampleWeatherMap(f.map, x, z, _sample), f.deck, out)
+    out.wetness = wetnessUnder(m ? sampleWeatherMap(m.soak, x, z, _soak).coverage * rainLet(NUMBERS, f.deck.planetCover) : out.rain)
+  }
   windAt(f.wind, x, y, z, t, _wind)
   out.windX = _wind.x; out.windZ = _wind.z
   out.fog = 0; out.fogTop = f.fog?.sea ?? 0
@@ -302,7 +329,7 @@ export interface WeatherSource {
   /** Room seconds. */
   now(): number
   /** The cloud map's own counters (weatherMap.ts). */
-  readonly weatherMap: Pick<WeatherMap, 'layout' | 'revision' | 'map' | 'step'>
+  readonly weatherMap: Pick<WeatherMap, 'layout' | 'revision' | 'map' | 'step' | 'move'>
   /** Work at a fog map asked for in play (fogBanks.ts). False with none waiting. */
   stepFog?(budgetMs: number): boolean
   /** Told after every update, and with null when the world is gone: how the shaders hear (weatherStateNodes.ts). */
@@ -350,6 +377,7 @@ export function createWeatherState(source: WeatherSource): WeatherState {
   const seen = { layout: source.weatherMap.layout, fog: frame.fog, air: frame.air > 0, clock: NaN, law: { ...source.law() }, on: weatherShared.value > 0 }
   const update = (now = source.now(), hold = false): boolean => {
     clock = now
+    source.weatherMap.move(now, hold)
     // One map at a time, the fog's first: the cloud's takes its share of the fog as it is built.
     const placed = !hold && !source.stepFog?.(BUILD_BUDGET_MS) && source.weatherMap.step(BUILD_BUDGET_MS)
     frame = source.frame()

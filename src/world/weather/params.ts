@@ -80,6 +80,24 @@ export const weatherWindTerrain = defineParam<number>({
   default: 0, min: 0, max: 1, step: 1,
 })
 
+/**
+ * Weather systems travel (#954, movingWeather.ts): lows, fronts and storm cells go downwind at this many
+ * metres a second on the room's clock, over mountains that keep their own cloud. 0 they stand still, as they did.
+ */
+export const weatherSystemSpeed = defineParam<number>({
+  id: 'weather.systemSpeed', label: 'Weather systems travel (m/s, preview)', group, scope: w,
+  default: 0, min: 0, max: 8, step: 0.25,
+})
+/** While systems travel: seconds for the ground to take up most of the rain that falls on it, and to dry of it. */
+export const weatherWetting = defineParam<number>({
+  id: 'weather.wetting', label: 'Ground wets in (s, preview)', group, scope: w,
+  default: 45, min: 5, max: 600, step: 5,
+})
+export const weatherDrying = defineParam<number>({
+  id: 'weather.drying', label: 'Ground dries in (s, preview)', group, scope: w,
+  default: 240, min: 10, max: 1200, step: 10,
+})
+
 /** Duration in seconds of each deterministic atmospheric aurora window. */
 export const AURORA_CYCLE_SECONDS = 240
 /** Duration in seconds of each deterministic night comet window. */
