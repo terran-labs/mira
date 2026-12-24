@@ -22,6 +22,7 @@ import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
 import { buildArrivalCourtPlan } from '../../src/world/architecture/arrivalCourt'
 import { BASE_ARCHETYPE_IDS, DESERT_SANCTUARY_IDS } from '../../src/world/architecture/grammar'
 import { attachSpaceBaseCollider, buildSpaceBaseGeometry, removeSpaceBaseCollider } from '../../src/world/architecture/meshBuilder'
+import { featured } from '../../src/world/architecture/featuredBase'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planets'
 import { generateTerrain } from '../../src/world/terrain/generate'
@@ -116,7 +117,10 @@ describe('Space Bases active-world gate & Solar Lab workbench (#665)', () => {
   })
 
   it('covers every Space Base design and all 6 fleet vehicles with valid geometry, colliders, and clear apron spawn poses', () => {
-    expect(SPACE_BASE_DESIGN_IDS).toContain('tropic-harbour')
+    // Every id the game can place, however many planets have their own design.
+    const placeable = new Set<string>([...BASE_ARCHETYPE_IDS, ...DESERT_SANCTUARY_IDS, ...Object.values(featured), 'arrival-court'])
+    expect(SPACE_BASE_DESIGNS).toHaveLength(placeable.size)
+    for (const id of placeable) expect(SPACE_BASE_DESIGN_IDS).toContain(id)
     expect(SPACE_BASE_DESIGN_IDS).toContain('arrival-court')
     for (const id of BASE_ARCHETYPE_IDS) expect(SPACE_BASE_DESIGN_IDS).toContain(id)
     for (const id of DESERT_SANCTUARY_IDS) expect(SPACE_BASE_DESIGN_IDS).toContain(id)
