@@ -73,6 +73,11 @@ export const BENCH_TRAVERSES = {
   routeGrade: 0.2,
   routeFace: 1.8,
   routeDepth: 14,
+  /**
+   * A hollow this far under its averaged ground (m) bars a tread: the search reads the averaged ground and a
+   * gully narrower than the blur looked level to it, then the floor could not cross it inside maxFill.
+   */
+  routeDip: 1000,
   routeSteep: 2,
   /**
    * A turn's cost, per metre of the move and per unit of (1 - cos) of its angle to the move before. On an even
@@ -481,7 +486,7 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
     for (let dj = 0; dj < H; dj++) for (let di = 0; di < W; di++) {
       const l = dj * W + di
       face[l] = di < 1 || dj < 1 || di >= W - 1 || dj >= H - 1 ? Infinity : Math.hypot(hs[l + 1] - hs[l - 1], hs[l + W] - hs[l - W]) / (2 * cell)
-      if (!reach[gk[l]] && (face[l] > T.routeFace || Math.abs(heights[gk[l]] - hs[l]) > T.routeDepth)) bar[l] = 1
+      if (!reach[gk[l]] && (face[l] > T.routeFace || Math.abs(heights[gk[l]] - hs[l]) > T.routeDepth || hs[l] - heights[gk[l]] > T.routeDip)) bar[l] = 1
     }
     // Least cost from every reached cell that borders unreached ground.
     // Doubles: with float32 costs a popped key rounded above its stored cost read as stale, and about half the
