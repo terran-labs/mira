@@ -25,7 +25,7 @@ Motion is computed, not recorded. An animal's journey is planned from the world 
 
 ## What the standard adds
 
-**N6. Feet meet the slope. New in this guide, for the owner's approval.** A planted hoof, paw or sole turns to lie on the ground under it, up to about 24 degrees, the limit the body's own pitch uses. Beyond that it stands on its edge or toe, as a goat does. It leaves heel first and lands on the edge that reaches the ground first. Today animals' hooves turn with heading and lift only.
+**N6. Feet meet the slope. New in this guide, for the owner's approval.** A planted hoof, paw or sole turns to lie on the ground under it, up to about 24 degrees, the limit the body's own pitch uses. Beyond that it stands on its edge or toe, as a goat does. It leaves heel first and lands on the edge that reaches the ground first: a small roll for a hoof, a larger one for a paw, a clear push from the toe for a boot. A foothold that is blocked or too steep is refused before the foot sets off, which matters most for goats on ledges. Today animals' hooves turn with heading and lift only.
 
 **N7. Weight you can see. New in this guide, for the owner's approval.**
 - The trunk moves over the feet that carry it before the others lift: a small shift sideways at a walk, more in a heavy animal.
@@ -33,9 +33,10 @@ Motion is computed, not recorded. An animal's journey is planned from the world 
 - A turn starts in the head, passes down the neck, then the chest, then the hips.
 - Heavy animals start slowly, stop slowly and settle after they stop.
 - Breathing moves the ribs, not the whole body. It quickens after a run and slows at rest.
-- Loose parts follow late and stop late: ears, tail, beard, skirt, belly.
+- Loose parts follow late and stop late: ears, tail, beard, skirt, belly. Use a damped spring in its exact form, which behaves the same at any frame rate. Springs only dress the drawing. Feet and body stay a function of the plan and the clock.
+- Size sets the tempo. Work out step time and springiness from leg length, so that a bear is not an enlarged cat.
 
-**N8. Attention has an order. New in this guide, for the owner's approval.** Eyes first, then head, then neck, then body, each starting a little after the last. The gaze lands on something, stays there, and moves on. A turn is shared along the neck, more at the top. Family C already settles its gaze on a view before it moves; keep that.
+**N8. Attention has an order. New in this guide, for the owner's approval.** Eyes first, then head, then neck, then body, each starting a little after the last. Where the head points is decided first, and the neck is solved to reach it. What it looks at comes from a score: interest and distance raise it, and it falls once the animal has had a good look, then recovers. The gaze lands on something, stays there, and moves on. A turn is shared along the neck, more at the top. Family C already settles its gaze on a view before it moves; keep that.
 
 **N9. What each distance keeps. New in this guide, for the owner's approval.**
 
@@ -53,8 +54,9 @@ A lower graphics level brings these distances closer through `fauna.range`. It n
 **N10. Rey: an upright walker with a real spine. New in this guide, for the owner's approval.** The owner asked for "a biped that can actually walk around" (#459). The feet are already right: boots pinned while planted, legs solved, soles on the slope, the pelvis lowered so that both feet reach (`footGait.ts`, `motion.ts`). Keep them. What is missing is everything above the belt:
 - **Spine.** Today it is a pelvis and one rigid torso. Give it three joints that bend toward the path and turn against the hips.
 - **Neck.** Today the head hangs straight off the torso. Give it two joints. Decide where the head points first, then solve the neck to reach it, as The Last Guardian did.
-- **Attention.** Today the head follows steering, stance and aim. Give it something to look at, chosen by interest and distance.
+- **Attention.** Today the head follows steering, stance and aim. Give it something to look at, chosen as in N8. A glance toward nearby riders exists on `feat/888-rey-blink-glance`; start from it.
 - **Arms.** They swing on a formula. Give them an elbow and wrist that follow through, and hands that reach what they touch.
+- **Cost.** Rey is at 8,115 triangles near, cape and tail included. Pay for new joints by moving triangles, not by adding them.
 - **Tail.** Today it is a drawn curve that does not know where the ground is. The owner wants it "hanging down towards the ground most of the time while still remaining expressive". Make it a chain with weight, resting on the ground when low, swinging against the hips and catching his balance.
 
 He is not a lizard on its hind legs. A sprawled walk with a wave through the body belongs to a four-legged lizard, if Mira ever has one.

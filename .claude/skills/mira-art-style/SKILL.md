@@ -41,7 +41,7 @@ Then read the section for your subject in [docs/ART-STYLE.md](../../../docs/ART-
 1. **Generate it.** Meshes, textures and motion are made at run time from code and a seed. No model files, no downloaded meshes, no shipped bitmaps, unless the owner approves that file by name (`AGENTS.md`).
 2. **Nature has no facets.** Rock, plants, animals and hills are smooth, weathered and irregular. The owner, on faceted boulders: "never ever use poly art style for anything" (#821). Sharp planes and crisp bevels belong to monoliths, ramps, bridges and machines.
 3. **Nothing suffers and nothing threatens.** "Animals should never show fear" (`src/world/creatures/plan.ts`). They notice, get curious, step aside. Looks are "super playful and explorational ... Not militant or violent or evil looking" (#542).
-4. **One skin over a real skeleton (N1).** The owner asked for "proper rigging" that does not "just articulate joints in relation to each other" (#1065). No land animal in the game has this yet.
+4. **One skin over a real skeleton (N1).** The owner asked for "proper rigging" that does not "just articulate joints in relation to each other" (#1065). No land animal in the game has this yet. The shared layer for it is being built on `feat/1065-creature-skin`; use that one.
 5. **Planted feet do not move.** A foot stands on one fixed point of the world until it lifts (`src/world/creatures/pose.ts`).
 6. **Plants, roots and rocks belong to the ground they stand in.** "Vegetation needs to blend as absolutely smoothly as possible into the surrounding terrain environment." Grass does this today. Trees do not yet (#1067).
 7. **Glow is small and local.** Tips, veins, a core. Never the whole surface (#1056).

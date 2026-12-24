@@ -32,7 +32,7 @@ The owner decided the look: bark must match the terrain a tree is planted in. **
 
 ### N16. The species gives the grain, the world gives the hue
 
-**New in this guide, for the owner's approval.** Bark, stem, moss, litter and rock on a world come from one palette drawn from that world's ground. A pale glacier grows pale, cold bark. Black basalt grows dark, scorched bark. Tint the whole trunk toward a broad, blurred read of its ground, then lay the species' own pattern over it. Family resemblance comes from the pattern, not from carrying the same brown to every planet.
+**New in this guide, for the owner's approval.** Bark, stem, moss, litter and rock on a world come from one palette drawn from that world's ground. A pale glacier grows pale, cold bark. Black basalt grows dark, scorched bark. Tint the whole trunk toward a broad, blurred read of its ground, then lay the species' own pattern over it. Family resemblance comes from the pattern, not from carrying the same brown to every planet. What settles on a world settles on its plants and rocks too, by the way a surface faces: frost on the glacier, ash by the volcano, silt in the Mire. Choose leaf colour against that world's sky and ground, at noon and at night.
 
 Test: hide the leaves and the glow. The bare trunk should look as if it grew there.
 
@@ -47,23 +47,24 @@ The owner decided the look: "You should also do a better job of distributing thi
 - One density value runs from open ground, through a sparse edge and a dense edge, to the inner grove. Slope, water, roads and exposure shape it.
 - Undergrowth follows the reverse, so it fills clearings and edges.
 - Big things bring their small things: a tree brings its saplings, ferns and fallen branches, a boulder its stones, a stream its pebbles. This happens when the world is built and costs nothing in a frame.
+- The same value paints the ground, so a grove stands on forest floor and still reads as a grove past the last drawn tree.
 - The heart of a grove is old and crowded, the rim young and thin. Leave views through it, and room to drive.
 
 Alpine leaves most of its ground open (#762).
 
 ### N19. One wind, one wake
 
-**New in this guide, for the owner's approval.** Everything that sways reads the same gust pattern, so a gust crosses a field and then the trees. Everything a vehicle can push reads one map of what passed. A few motions, reused with different timing, strength and direction, are enough. Grass has its own gusts and a map of tracks (`groundcover.ts`), sea plants have a wake (`seaWake.ts`), and tropical trees sway on a formula of their own. They do not share.
+**New in this guide, for the owner's approval.** Everything that sways reads the same gust pattern, so a gust crosses a field and then the trees. Everything a vehicle can push reads one map of what passed. A few motions, reused with different timing, strength and direction, are enough. Grass has its own gusts and a map of tracks (`groundcover.ts`), sea plants have a wake (`seaWake.ts`), and tropical trees sway on a formula of their own. The older trees do not sway at all (`trees.ts`). Branches turn about the points where they join: twigs follow the branch, branches the trunk. We generate the tree, so we know every one of those points. This is the largest gap in motion today.
 
 Plants bend on joints and keep their thickness. "This giant sea vegetable is flattening itself like a sheet of paper, which looks ridiculous" (#710).
 
 ### N20. Distant trees keep their fullness
 
-**New in this guide, for the owner's approval.** To make a far version, drop leaves in a fixed random order and enlarge the ones that stay, so the crown covers the same area (Pixar, 2007). It is worked out when the tree is generated and costs nothing in a frame. A tree must never go bald as you drive away.
+**New in this guide, for the owner's approval.** To make a far version, drop leaves in a fixed random order and enlarge the ones that stay, so the crown covers the same area (Pixar, 2007). It is worked out when the tree is generated and costs nothing in a frame. A tree must never go bald as you drive away. Round the crown's normals as if it were one soft mass and darken its inside, both stored in the vertices, so that it does not sparkle. Beyond the last shape, use a baked picture from many angles, as the conifers do. Small plants shrink into the ground at the limit of their range; they do not vanish.
 
 ### N21. Mostly familiar, partly strange
 
-**New in this guide, for the owner's approval.** In any view most plants look like something a hiker would half recognise, and a few are plainly from another world. The strange ones need the plain ones round them. Avatar's makers describe doing the same with ferns.
+**New in this guide, for the owner's approval.** In any view most plants look like something a hiker would half recognise, and a few are plainly from another world. The strange ones need the plain ones round them, as Avatar's makers did with ferns. Give a species one odd thing, on a body that could live, with a reason in its world for having it.
 
 ## Glow in plants
 

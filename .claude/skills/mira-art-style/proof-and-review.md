@@ -19,7 +19,7 @@ Then a clip of each behaviour, on the ground it lives on, slope included.
 
 **N24. The rig sheet. New in this guide, for the owner's approval.** For anything with a skeleton, show it shorn, with no coat, beard or cloth, in one plain colour, in six poses: standing; neck fully down; head turned back over the shoulder; the longest stride; one leg folded as far as it goes; standing across a slope. Beside each, the same pose with the bones drawn. Coat hides faults, so the coat comes off.
 
-**N25. The ground sheet. New in this guide, for the owner's approval.** For anything rooted, show its foot close up on its steepest slope, the same species on two worlds, and the plant at night with its glow off and on.
+**N25. The ground sheet. New in this guide, for the owner's approval.** For anything rooted, show its foot close up on its steepest slope, the same species on two worlds, and the plant at night with its glow off and on. Add a sheet of a dozen seeds. Generated is not finished: somebody looks at every species and keeps the seeds worth shipping.
 
 ## Nothing starts on the first frame
 

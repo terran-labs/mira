@@ -17,9 +17,20 @@ Open this when you want to know why a rule is here or read the original. Gathere
 | One density value from clearing to inner forest, undergrowth on its reverse | N18 | [Horizon Zero Dawn, GDC 2017](https://www.guerrilla-games.com/media/News/Files/GDC2017_VanMuijden_GPUBasedProceduralPlacementInHorizonZeroDawn.pdf) | Read |
 | One source per region for the colour of plants, rock and lichen | N16 | The same slides, "ecotopes" | Read |
 | Big objects bring their small ones, by radius | N18 | [Snowdrop and Pandora's landscape](https://www.massive.se/blog/games-technology/snowdrop/crafting-pandoras-breathtaking-landscape-with-snowdrop/) | Read |
-| Drop leaves in a random order, enlarge the rest | N20 | [Pixar, Stochastic Simplification, 2007](https://graphics.pixar.com/library/StochasticSimplification/paper.pdf) | Read |
-| The head chooses where it points, then the neck is solved to reach it | N10 | The Last Guardian's "Lion Dance Method", as reported by our research pass; link to follow with the full report | In part |
-| A tail that catches its owner's balance | N10 | [Gecko tails](https://pmc.ncbi.nlm.nih.gov/articles/PMC2393739). Taken for the tail only, not the sprawled walk | In part |
+| Drop leaves in a random order, enlarge the rest | N20 | [Pixar, Stochastic Simplification, 2007](https://graphics.pixar.com/library/StochasticSimplification/paper.pdf) | In part |
+| Glow only in the glowing parts, pools painted on the ground, no light in each plant | N14 | [I Was a Teenage Exocolonist](https://northwaygames.com/?p=5850) | Read |
+| Real glowing fungi light at the gill edges and joints only | N14 | [Panellus stipticus](https://en.wikipedia.org/wiki/Panellus_stipticus) | Read, second hand |
+| Glow set against the lit ground at night | N14 | [Far Cry 5, SIGGRAPH 2018](https://www.advances.realtimerendering.com/s2018/The%20Challenges%20of%20Rendering%20an%20Open%20World%20in%20Far%20Cry%205%20%28With%20Notes%29.pdf) | Read |
+| Branches turn about stored joints, slow bend apart from leaf flutter | N19 | Uncharted 4, as above, and [Crysis](https://developer.nvidia.com/gpugems/gpugems3/part-iii-rendering/chapter-16-vegetation-procedural-animation-and-shading-crysis) | Read |
+| Density paints the ground, so a forest does not end at its last drawn tree | N18 | [Serious Sam 4, GDC 2019](https://gpuopen.com/gdc-presentations/2019/gdc-2019-agtd2-4-million-acres-serious-sam-4.pdf) | Read |
+| Far trees as pictures from many angles | N20 | [Impostor Baker, Unreal Engine](https://dev.epicgames.com/documentation/en-us/unreal-engine/impostor-baker-plugin-in-unreal-engine) | Read |
+| Head first, then the neck; attention as a score; footholds refused before the step | N6, N8, N10 | [The Last Guardian's animation talk](https://www.slideshare.net/gendesign/ss-82621799) | A fan translation |
+| Heel and toe; a gait as a few numbers | N6 | [Rune Skovbo Johansen's thesis](https://runevision.com/thesis/rune_skovbo_johansen_thesis.pdf) | In part |
+| Damped springs in their exact form | N7 | [Daniel Holden](https://theorangeduck.com/page/spring-roll-call) | Read |
+| Bigger animals move to a slower beat | N7 | [Spore](https://chrishecker.com/Real-time_Motion_Retargeting_to_Highly_Varied_User-Created_Morphologies) | In part |
+| A soft coat from shading alone | N12 | Uncharted 4's moss, as above, slides 43 to 58 | Read |
+| Shells and strips of fur, near only | N12 | [Fur, 2001](https://www.hhoppe.com/fur.pdf), [a phone demo](https://blog.imaginationtech.com/soft-kitty-overview-latest-opengl-es-3-0-tech-demo-imagination/) | In part; read |
+| A tail that catches its owner's balance | N10 | [Gecko tails](https://pmc.ncbi.nlm.nih.gov/articles/PMC2393739). Taken for the tail only, not the sprawled walk | Read |
 
 ## How Avatar's world was made
 
@@ -36,6 +47,19 @@ The bar, so worth knowing. Lessons, not looks.
 | Plants must take light bounced from the ground, and night needs a floor you can see by. Its ray tracing does not fit a phone | budget | [Snowdrop's ray tracing](https://massive.se/article/snowdrops-ray-tracing-shines-a-light-on-pandora) |
 
 **Keep away from its designs.** Cyan and violet glow over everything, ground that lights under each footstep, orange spirals that snap shut, drifting jellyfish seeds, rows of glowing dots on skin, floating mountains, a willow of glowing strands, six-legged animals. Mira's Glacial and Mire plants start from the same cyan today, and that should change with N14.
+
+**Do not cite the films as proof that generated plants are enough.** One account says Weta grew them by rule, another that much was finished by hand. The lesson we take is that somebody looks at every species.
+
+## Looked at and left out
+
+| Technique | Why not |
+|---|---|
+| Animals that scatter from the wind you make (Ghost of Tsushima) | Animals here never show fear. They may look up, lean or step aside |
+| Motion matching and learned animation | Both need a library of recorded motion, and we ship none |
+| Ray traced bounce light; simulated muscle | Far beyond a phone |
+| Softening an edge by comparing depth, or by dithered depth | A depth read on every pixel. The vertex blend does the same job |
+| Trees with every leaf modelled at any distance | Needs an engine we do not use |
+| A sprawling lizard walk for Rey | He is upright |
 
 ## Our own work
 
