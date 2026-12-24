@@ -40,7 +40,8 @@ export function pufferSkin(ctx: Coat, j: PufferJoints) {
   ], spots, skin)
   for (const s of sides) {
     eyes.oval([.056,.024,s*.043], [.016,.017,.013], 0xf5b94a, 0, 10)
-    eyes.oval([.061,.025,s*.05], [.011,.011,.009], 0x102335, 0, 7)
+    // Stay below Sculpt's 11 mm cutoff even when the mobile oval samples its equator.
+    eyes.oval([.061,.025,s*.05], [.011,.0108,.009], 0x102335, 0, 7)
     eyes.oval([.065,.03,s*.057], [.003,.003,.002], 0xfcffff, 0, 5)
     body.oval([.094,.005+s*.004,0], [.006,.004,.01], s > 0 ? amber : ivory, 0, 5)
     body.loft([[-.052,.007+s*.027,0,.01,.004],[-.057,.007+s*.043,0,.01,.003],
