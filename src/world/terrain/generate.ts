@@ -1581,9 +1581,26 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
     spaceBases: [],
     layout, timings,
   }
-  // Composed through `passesForWorld(data)` from core world traits (rev 0 & rev 1 identical).
-  let passes = options.passes ?? passesForWorld(data)
-  if (options.sculpt?.length && !options.passes) {
+  // Composed through `passesForWorld(data)` from core world traits (rev 0 & rev 1 identical), then the player's own passes.
+  const passes = options.passes ?? playerPasses(passesForWorld(data), options)
+  for (const pass of passes) {
+    t = now()
+    pass.run(data)
+    timings[pass.name] = now() - t
+  }
+  // The sea renderer, maps and vehicle effects use the world's actual dry setting.
+  data.settings.dry = settings.dry
+  return data
+}
+
+/**
+ * A world's passes with what the player made by hand inserted where each belongs (#542): sculpting
+ * and ponds (sculpt.ts), roads and rivers (playerPaths.ts), painted plants (scatter.ts). With none
+ * of these the list is returned unchanged.
+ */
+export function playerPasses(base: TerrainPass[], options: Pick<GenerateOptions, 'sculpt' | 'paths' | 'pathTuning' | 'scatter' | 'scatterKeepOut'>): TerrainPass[] {
+  let passes = base
+  if (options.sculpt?.length) {
     // Before the roads where a world lays them, else straight after its first shaping pass.
     const roads = passes.indexOf(roadsPass)
     const at = roads > 0 ? roads : 1
@@ -1596,13 +1613,15 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
       passes = [...passes.slice(0, pour), pondPass(options.sculpt), ...passes.slice(pour)]
     }
   }
-  if (hasPaths(options.paths) && !options.passes) {
+  if (hasPaths(options.paths)) {
     const paths = options.paths
     if (paths.r.length) {
       // Straight after the world's own roads, so they are graded and painted with them and the
       // water, bases and forest that follow keep clear of them; else after the first shaping.
       const roads = passes.indexOf(roadsPass)
-      const at = roads >= 0 ? roads + 1 : 1
+      // With no road pass of its own (the glacial basin), straight after the player's sculpting, so it never reshapes them.
+      const sculpted = passes.findIndex(p => p.name === 'sculpt')
+      const at = roads >= 0 ? roads + 1 : sculpted >= 0 ? sculpted + 1 : 1
       passes = [...passes.slice(0, at), playerRoadsPass(paths), ...passes.slice(at)]
     }
     if (paths.s.length) {
@@ -1614,20 +1633,13 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
       passes = [...passes.slice(0, at), playerRiversPass(paths, options.pathTuning), ...passes.slice(at)]
     }
   }
-  if (options.scatter?.length && !options.passes) {
+  if (options.scatter?.length) {
     // Last: straight after the forest (every world ends with it), once every generated plant stands.
     const forest = passes.indexOf(forestPass)
     const at = forest >= 0 ? forest + 1 : passes.length
     passes = [...passes.slice(0, at), scatterPass(options.scatter, options.scatterKeepOut ?? []), ...passes.slice(at)]
   }
-  for (const pass of passes) {
-    t = now()
-    pass.run(data)
-    timings[pass.name] = now() - t
-  }
-  // The sea renderer, maps and vehicle effects use the world's actual dry setting.
-  data.settings.dry = settings.dry
-  return data
+  return passes
 }
 
 /** Order-sensitive checksum of the heights, handy for comparing worlds across machines. */
