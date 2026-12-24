@@ -123,7 +123,7 @@ export function createGrove(scene: THREE.Scene, sampler: HeightSampler, keepOut:
         item.d = Math.sqrt(x * x + y * y + z * z)
         if (item.d > LEVELS[p.kind][2] * reach) return
         // The planet falls away with distance, so test the plant where the curve puts it.
-        ball.center.set(item.x, p.y + tallness * .5 - curveDrop(x, z), item.z)
+        ball.center.set(item.x, p.y + tallness * .5 - curveDrop(item.x, item.z), item.z)
         ball.radius = p.radius + tallness * .5 + (item.d < 90 ? SHADOW_MARGIN : 2)
         if (frustum.intersectsSphere(ball)) order.push(item)
       }

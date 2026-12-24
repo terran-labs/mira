@@ -3,6 +3,7 @@ import * as THREE from 'three/webgpu'
 import { afterAll, describe, expect, it } from 'vitest'
 import { wrapDelta } from '../../shared/wrap'
 import { presetCell } from '../../src/core/quality'
+import { curveParam, updateCurve } from '../../src/world/curve'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { BadlandsFlora } from '../../src/world/terrain/badlandsFlora/BadlandsFlora'
@@ -146,6 +147,16 @@ describe('Badlands native plants (#864)', () => {
         expect(grove.stats.draws).toBeLessThanOrEqual(9)
         console.log(`arrival, ${triangles} allowed at reach ${reach}: ${JSON.stringify(grove.stats)}`)
       }
+      // The bug: on the round planet every plant was judged by where the curve puts a point near the
+      // world's middle, so with the pad 830 m from it the whole world stood empty.
+      const flat = grove.stats.plants
+      curveParam.value = .71
+      updateCurve(camera.position, sampler.data.size)
+      camera.position.y += .01
+      grove.update(0, camera)
+      expect(grove.stats.plants, 'plants seen on the round planet').toBeGreaterThan(flat * .5)
+      curveParam.value = curveParam.def.default
+      updateCurve(new THREE.Vector3(), sampler.data.size)
       const still = grove.clocks()
       grove.update(0, camera)
       expect(grove.clocks()).toEqual(still)
