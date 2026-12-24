@@ -2,6 +2,14 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Thursday 24 December: no player is dropped into a world at night (`#1004`)
+
+**Decided** by the owner: "We should also stop dropping players into worlds at night. I know at one point I said we should figure out realistically whether it was day or night on each planet, but it turns out night just isn't as fun to get dropped into."
+
+**What it reverses.** The earlier direction was never written down here; it lived in the code. Each planet kept a real clock: its hour was the Unix time's place in the planet's day (`utcSolarHour` in `src/ui/galaxy/Galaxy.ts`), the lobby turned the planet by it, and Play handed that hour to the new world as `sun.timeOfDay`. The hour also varies round the planet (`sun.spatialScale`, `#651`), so the pad stood at whatever hour its longitude gave. A first arrival was as likely to be at night as in the day.
+
+**What it changes.** The first person into a world sets its clock so the arrival pad stands at `sun.arrivalHour`, a registry setting whose range keeps it in the morning with at least half the daylight ahead (`src/world/sky/arrival.ts`). A player joining an occupied room never moves the sun: it belongs to the room. A reload keeps its saved pose and hour, night included, and so do a saved world and a link that names a time or a world. Night still comes round; nobody starts in it by the game's choice. The same on beta and production. Held by `tests/sky/arrive-in-daylight-1004.test.ts`.
+
 ## Sunday 20 December (14:40 PST): never hold back beta deploys for active players (`#761`)
 
 **Decided** by the owner as a standing order: "NEVER hold back a beta because a player is in it."

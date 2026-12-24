@@ -645,6 +645,8 @@ async function main(): Promise<void> {
   /** Where the location switch's changes go: the room joined now (set in join). */
   let shareTo: ((on: boolean) => void) | null = null
   let sessionResume: ResumeSession | undefined
+  /** The page's first fresh arrival has been placed: its link's hour no longer applies (#1004). */
+  let linkHourSpent = false
   const join = (entry?: { timeOfDay?: number; automatic?: boolean }) => {
     // Launch analytics: how this page ran, measured from the first entry into a world.
     if (!perfFrom) { perfFrom = { at: performance.now(), level: levelNumber(qualityLevel.value) }; installPerfReporting(() => perfFacts(game, perfFrom!.level, (performance.now() - perfFrom!.at) / 1000), () => (performance.now() - perfFrom!.at) / 1000) }
@@ -778,6 +780,14 @@ async function main(): Promise<void> {
       },
       restoreArrivalPose: offline => !preparedArrival && sessionResume?.restoreOnEntry(offline) === true,
       onFreshArrival: () => freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize }),
+      // #1004: a saved world keeps its hour on every entry; a link that names a time or a world
+      // (and the capture rigs' ?autoplay) keeps it for the page's first arrival only, since a
+      // planet picked later in the galaxy is a fresh arrival like any other.
+      keepsArrivalHour: () => {
+        const linked = !linkHourSpent && (query.has('world') || query.has('time') || query.has('autoplay'))
+        linkHourSpent = true
+        return linked || shell.enteringSavedWorld
+      },
       // Room voice (src/voice): mounts into the Chat card's Voice tab for rooms that offer it,
       // off until the player turns it on. The switches are field diagnostics, read once.
       voiceSwitches: voiceSwitches(query),

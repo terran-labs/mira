@@ -23,6 +23,16 @@ export const sunNightShare = defineParam({ id: 'sun.nightShare', label: 'Night s
  */
 export const sunDayEpoch = defineParam({ id: 'sun.dayEpoch', label: 'Day clock anchor (s)', group: 'Sun', scope: w, default: 0, min: 0, max: 1e11, hidden: true })
 
+/**
+ * The local solar hour at the arrival pad when a player is the first into a world (#1004). The
+ * owner, 24 December 2026: "We should also stop dropping players into worlds at night." The first
+ * arrival sets the room's clock to this hour at the pad (sky/arrival.ts); a later joiner never
+ * moves it. The range keeps it in the morning, so at least half the daylight is always ahead.
+ * Here, with the clock's other settings, so the room server validates it. Same default on beta
+ * and production (#680).
+ */
+export const sunArrivalHour = defineParam({ id: 'sun.arrivalHour', label: 'First arrival: local hour at the pad (h)', group: 'Sun', scope: w, default: 9.5, min: 7.5, max: 12, step: 0.25 })
+
 /** Keep a moon's primary meridian facing its parent throughout the orbit. */
 export const lunarLock = defineParam({ id: 'sun.lunarLock', label: 'Tidal locking', group: 'Sun', scope: w, default: false })
 

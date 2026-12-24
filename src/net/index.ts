@@ -108,6 +108,7 @@ import { Connection, closePreconnectedSocket, preconnectRoomSocket, serverUrl } 
 import { VehicleNameplates as NameTags, type NameplateInfo as TagInfo } from '../ui/nameplates/VehicleNameplates'
 import { terrainOcclusion } from '../ui/nameplates/terrain'
 import { planetDayLength } from '../world/sky/dayCycle'
+import { setArrivalClock } from '../world/sky/arrival'
 import { currentPlanet } from '../world/planets'
 import { applyRoomWorld, netExtrapolate, netInterpDelay, netMaxDelay, netProxyBlend, netProxyRadius, netSendRate } from './params'
 import { createWorldEntry, reseatPosition, seatAfterRebuild } from '../core/worldEntry'
@@ -232,6 +233,8 @@ export interface NetContext {
   onPortalTransit?(exitRotation: THREE.Quaternion, exitPosition: THREE.Vector3): void
   /** Reset transient vehicle modes (Zorb, wings, flight, heat) before a fresh spawn arrival. */
   onFreshArrival?(): void
+  /** This arrival names its own hour (a saved world, a link with a time or a world): the clock is left alone (#1004). */
+  keepsArrivalHour?(): boolean
   /** The host changed: the new host's id, the previous host's and why (newer rooms say). Once per change. */
   onHostChange?(id: number, from?: number, reason?: 'left' | 'away' | 'ejected'): void
   /** This player was ejected (or turned away as banished) from this world: the UI takes them to the lobby. */
@@ -1009,11 +1012,24 @@ export class NetClient implements System {
         this.arrivalSpawnNeeded = false
         if (!this.ctx.restoreArrivalPose?.(true)) {
           this.ctx.onFreshArrival?.()
+          this.arriveByDaylight((this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0)).position.x)
           seatAfterRebuild(this.ctx.player, this.ctx.terrain, true, this.slot)
         }
       }
     }
     if (this.pendingPadStack) this.finishPadStack()
+  }
+
+  /**
+   * A fresh arrival (never a reload's restored pose) sets the world's clock to mid-morning at the
+   * pad when nobody else is here to see the sun move (#1004, sky/arrival.ts). In a room with
+   * other people the sun is theirs and stays put. A guest cannot set world settings in any case.
+   */
+  private arriveByDaylight(padX: number): void {
+    let others = 0
+    for (const p of this.players.values()) if (p.id !== this.id && !isBotId(p.id)) others++
+    if (this.connected && !this.isHost) return
+    setArrivalClock(padX, this.ctx.terrain.size, { others, keepsHour: this.ctx.keepsArrivalHour?.() === true })
   }
 
   /**
@@ -2825,6 +2841,7 @@ export class NetClient implements System {
     if (this.ctx.restoreArrivalPose?.(false)) return
     this.ctx.onFreshArrival?.()
     const pad = this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0)
+    this.arriveByDaylight(pad.position.x)
     const occupants: MaterializationOccupant[] = []
     for (const [id, r] of this.remotes) {
       if (!this.shown(id)) continue
