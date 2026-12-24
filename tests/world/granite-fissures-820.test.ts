@@ -16,7 +16,7 @@ import { SHELVES } from '../../src/world/terrain/alpineGeo/shelves'
 import type { GraniteFissure } from '../../src/world/terrain/alpineGeo/fissures'
 import { ROAD_FLAT_HALF } from '../../src/world/terrain/roadConstants'
 
-const SEEDS = [894493, 2024, 4242]
+const SEEDS = [894493, 2024, 4242, 123, 555]
 const worlds = new Map<number, { off: TerrainData; on: TerrainData; saved: TerrainData }>()
 
 beforeAll(() => {
@@ -35,7 +35,8 @@ beforeAll(() => {
  * The widths that matter for a wheel, every 4 m along a fissure, sampled 0.5 m apart on the
  * collider's surface (HeightSampler matches its triangles). A gully: how wide its cut is at half
  * its depth (what the gully adds to the hillside, whose own dips are not its doing). A cleft: how
- * wide its floor is between its walls: out from the line until the ground rises 0.5 m above the floor
+ * wide its floor is between its walls: out from the line until the ground rises 1 m above the floor,
+ * twice a wheel's radius (the floor itself climbs up to 0.6 m between 4 m grid points)
  * (an open side where the hill falls away is an edge, not a trough).
  */
 function widths(off: TerrainData, on: TerrainData, f: GraniteFissure, kind: 'clefts' | 'gullies'): number[] {
@@ -47,10 +48,10 @@ function widths(off: TerrainData, on: TerrainData, f: GraniteFissure, kind: 'cle
     const at = (o: number) => sn.heightAt(cx + nx * o, cz + nz * o)
     if (kind === 'clefts') {
       const floor = p[4 * s + 2]
-      if (Math.abs(at(0) - floor) > 0.5) continue
+      if (Math.abs(at(0) - floor) > 1) continue
       let a = 0, b = 0
-      while (a > -R && at(a - STEP) - floor <= 0.5) a -= STEP
-      while (b < R && at(b + STEP) - floor <= 0.5) b += STEP
+      while (a > -R && at(a - STEP) - floor <= 1) a -= STEP
+      while (b < R && at(b + STEP) - floor <= 1) b += STEP
       out.push(b - a)
     } else {
       const cut = (o: number) => so.heightAt(cx + nx * o, cz + nz * o) - at(o)
