@@ -35,7 +35,7 @@ import { setWaterSplitBed } from '../water/sideOfSurface'
 import type { TerrainData } from './generate'
 import { sampleMagmaGeyser, type MagmaGeyserState } from './geysers'
 import { createLeadWallMaterial, createSeaIceMaterial, seaFrozen, seaLeadEdgeAt, seaLeadOpen, seaLeadRevision, seaLeadShelf, seaLeadWalls, seaLeadsPresent, SEA_ICE_FRICTION } from './seaIce'
-import { WALL_RANGE, wallTileImage } from './seaLeads'
+import { WALL_RANGE, wallTileImage, type ShelfTile } from './seaLeads'
 import { bakeIceShore, iceShoreAttribute } from './iceShore'
 import { AlpineIceGround, alpineIceLine, liquidFallSheetAtIceLine, splitWaterAtIceLine, tuckStreamIce } from './alpineIce'
 import { alpineAscentActive } from './alpineValley'
@@ -488,6 +488,18 @@ interface PendingInland {
   needBankDress: boolean
 }
 
+/**
+ * Is a circle on the ground wholly behind the camera? `dx`, `dz` run from the camera to its centre; `top` and
+ * `bottom` are its heights above the camera; `f` is the way the camera looks. Looking up or down brings what is
+ * above or below into view, so its height counts, and so does the planet's drop at that distance.
+ */
+function behindView(dx: number, dz: number, radius: number, top: number, bottom: number, fx: number, fy: number, fz: number, invR: number): boolean {
+  const hd = dx * fx + dz * fz
+  if (hd >= 0) return false
+  const drop = invR > 0 ? (dx * dx + dz * dz) * 0.5 * invR : 0
+  return hd * 0.75 + (fy >= 0 ? top : bottom - drop) * fy + radius * 1.35 < 0
+}
+
 export class Volcanics implements System {
   private readonly group = new THREE.Group()
   // Both looks of the sea are built once and swapped, so changing the sea is instant.
@@ -564,7 +576,7 @@ export class Volcanics implements System {
    */
   private leadWater?: ReturnType<typeof createWaterSurface>
   private leadClip: Clipmap | null = null
-  private leadShelf: THREE.Mesh | null = null
+  private leadShelf: { mesh: THREE.Mesh; tile: ShelfTile }[] = []
   /** The ice walls at the leads' edges, one mesh per tile, and their shared material (#892). */
   private leadWalls: { mesh: THREE.Mesh; cx: number; cz: number }[] = []
   private leadWallMaterial: THREE.MeshStandardNodeMaterial | null = null
@@ -741,10 +753,10 @@ export class Volcanics implements System {
     if (this.bankEmbers) yield* this.bankEmbers.precompileMeshes()
     // Open leads (#892): their water's pipeline and the shelf, prepared under the cover, never in view.
     if (this.leadClip) { const first = this.leadClip.group.children[0]; if (first instanceof THREE.Mesh) yield first }
-    if (this.leadShelf) yield this.leadShelf
-    // One wall tile prepares the material every tile shares; it is shown only for the build.
-    const wall = this.leadWalls[0]?.mesh
-    if (wall) { const was = wall.visible; wall.visible = true; yield wall; wall.visible = was }
+    // One tile of each prepares the material every tile shares; it is shown only for the build.
+    for (const tile of [this.leadShelf[0]?.mesh, this.leadWalls[0]?.mesh]) {
+      if (tile) { const was = tile.visible; tile.visible = true; yield tile; tile.visible = was }
+    }
   }
 
   prepareClimb(): void {
@@ -1436,10 +1448,13 @@ export class Volcanics implements System {
       syncStaticMeshPosition(this.apron!, outer.x, level, outer.z)
     }
     if (this.leadClip) this.leadClip.update(camX, camZ, level, this.minGroundInSquare)
-    if (this.leadShelf) {
-      // The shelf is planned on the tile; draw the image nearest the camera across the world's seam.
-      const ox = -size * Math.round(camX / size), oz = -size * Math.round(camZ / size)
-      if (this.leadShelf.position.x !== -ox || this.leadShelf.position.z !== -oz) syncStaticMeshPosition(this.leadShelf, -ox, 0, -oz)
+    const curve = this.leadShelf.length ? horizonState().invR : 0, img = this.wallImage
+    for (const { mesh, tile } of this.leadShelf) {
+      wallTileImage(tile, camX, camZ, size, Infinity, img)
+      const x = tile.cx + img.ox, z = tile.cz + img.oz
+      mesh.visible = !overHorizon(x, z, tile.radius, level) &&
+        !(hasFwd && behindView(x - camX, z - camZ, tile.radius, level - camY, tile.bottom - camY, fx, fy, fz, curve))
+      if (mesh.visible && (mesh.position.x !== img.ox || mesh.position.z !== img.oz)) syncStaticMeshPosition(mesh, img.ox, 0, img.oz)
     }
     this.placeLeadWalls(camX, camZ, size)
     if (!samePos || !sameFwd) {
@@ -1461,17 +1476,9 @@ export class Volcanics implements System {
           m.mesh.visible = false
           continue
         }
-        if (hasFwd) {
-          const dx = cx - camX, dz = cz - camZ
-          const hd = dx * fx + dz * fz
-          if (hd < 0) {
-            const drop = invR > 0 ? (dx * dx + dz * dz) * 0.5 * invR : 0
-            const vy = fy >= 0 ? (m.top - camY) * fy : (m.bottom - drop - camY) * fy
-            if (hd * 0.75 + vy + m.radius * 1.35 < 0) {
-              m.mesh.visible = false
-              continue
-            }
-          }
+        if (hasFwd && behindView(cx - camX, cz - camZ, m.radius, m.top - camY, m.bottom - camY, fx, fy, fz, invR)) {
+          m.mesh.visible = false
+          continue
         }
         m.mesh.visible = true
       }
@@ -1528,7 +1535,7 @@ export class Volcanics implements System {
     if (rev === this.leadRev && (this.leadClip !== null) === (seaLeadsPresent() && seaFrozen() && this.clip !== null && this.bed !== null)) return
     this.leadRev = rev
     if (this.leadClip) { this.group.remove(this.leadClip.group); this.leadClip.dispose(); this.leadClip = null }
-    if (this.leadShelf) { this.group.remove(this.leadShelf); this.leadShelf.geometry.dispose(); this.leadShelf = null }
+    this.clearLeadShelf()
     this.clearLeadWalls()
     // The lead water shades its depth from the sea bed, which is built with the sea: no bed, no lead water.
     if (!(seaLeadsPresent() && seaFrozen() && this.clip && this.bed)) return
@@ -1543,19 +1550,27 @@ export class Volcanics implements System {
     this.placedSeaLevel = NaN // place both clipmaps on the next frame
     const shelf = seaLeadShelf()
     if (shelf) {
-      const g = new THREE.BufferGeometry()
-      g.setAttribute('position', new THREE.BufferAttribute(shelf.positions, 3))
-      g.setIndex(new THREE.BufferAttribute(shelf.indices, 1))
-      g.setAttribute('iceShore', iceShoreAttribute(shelf.positions.length / 3))
-      g.computeVertexNormals()
-      g.computeBoundingSphere()
-      const mesh = new THREE.Mesh(g, this.seaIce)
-      mesh.name = 'Sea lead shelf'
-      mesh.receiveShadow = true
-      mesh.frustumCulled = false
-      markStaticCurveTree(mesh)
-      this.leadShelf = mesh
-      this.group.add(mesh)
+      // One set of points for every tile, with normals from the whole surface so no joint shows.
+      const whole = new THREE.BufferGeometry()
+      whole.setAttribute('position', new THREE.BufferAttribute(shelf.positions, 3))
+      whole.setIndex(new THREE.BufferAttribute(shelf.indices, 1))
+      whole.computeVertexNormals()
+      const shore = iceShoreAttribute(shelf.positions.length / 3)
+      for (const tile of shelf.tiles) {
+        const g = new THREE.BufferGeometry()
+        g.setAttribute('position', whole.getAttribute('position'))
+        g.setAttribute('normal', whole.getAttribute('normal'))
+        g.setAttribute('iceShore', shore)
+        g.setIndex(new THREE.BufferAttribute(shelf.indices.slice(tile.start, tile.start + tile.count), 1))
+        g.boundingSphere = new THREE.Sphere(new THREE.Vector3(tile.cx, (seaLevel() + tile.bottom) / 2, tile.cz), Math.hypot(tile.radius, (seaLevel() - tile.bottom) / 2))
+        const mesh = new THREE.Mesh(g, this.seaIce)
+        mesh.name = 'Sea lead shelf'
+        mesh.receiveShadow = true
+        mesh.visible = false
+        markStaticCurveTree(mesh)
+        this.leadShelf.push({ mesh, tile })
+        this.group.add(mesh)
+      }
     }
     const walls = seaLeadWalls()
     if (walls.length) {
@@ -1575,6 +1590,11 @@ export class Volcanics implements System {
         this.group.add(mesh)
       }
     }
+  }
+
+  private clearLeadShelf(): void {
+    for (const { mesh } of this.leadShelf) { this.group.remove(mesh); mesh.geometry.dispose() }
+    this.leadShelf.length = 0
   }
 
   /** Remove the lead walls' meshes (the material is kept for the next plan). */
@@ -1845,7 +1865,7 @@ export class Volcanics implements System {
     this.clip?.dispose()
     this.clip = null
     if (this.leadClip) { this.group.remove(this.leadClip.group); this.leadClip.dispose(); this.leadClip = null }
-    if (this.leadShelf) { this.group.remove(this.leadShelf); this.leadShelf.geometry.dispose(); this.leadShelf = null }
+    this.clearLeadShelf()
     this.clearLeadWalls()
     this.leadRev = -1
     setSeaShield(null)
