@@ -355,9 +355,9 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
   // Pieces at least placeSpacing from every landing first, then the rest: #1009 counts separate places.
   const goals = findTargets().slice(0, T.routeTargets), routed = new Set<number>()
   const spaced = (g: Target) => !traverses.some(t => g.xs.some((x, q) => Math.hypot(wrapD(x - t.x), wrapD(g.zs[q] - t.z)) < T.placeSpacing))
-  for (const { goal, spread } of [...goals.map(goal => ({ goal, spread: true })), ...goals.map(goal => ({ goal, spread: false }))]) {
+  for (const { goal, apart } of [...goals.map(goal => ({ goal, apart: true })), ...goals.map(goal => ({ goal, apart: false }))]) {
     if (traverses.length >= T.maxTraverses) break
-    if (routed.has(goal.id) || reach[goal.k] || (spread && !spaced(goal))) continue
+    if (routed.has(goal.id) || reach[goal.k] || (apart && !spaced(goal))) continue
     routed.add(goal.id)
     goalTop = goal.top
     const best = route(goal)
