@@ -1,6 +1,7 @@
 import type { RecipeId } from '../../../shared/recipes'
 import { archRng, type ArchPalette, type DomeSpec, type SpaceBasePlan } from './grammar'
 import type { BaseDetail, SpaceBaseLod } from './meshBuilder'
+import { railheadDetail } from './aresRailhead'
 
 type Point = [number, number, number]
 type Builder = Parameters<BaseDetail>[0]
@@ -180,6 +181,7 @@ export function gardenDesign(biome: RecipeId, source: SpaceBasePlan) {
   if (!garden) return { plan: source }
   const plan = { ...source, palette: { ...source.palette, ...garden.palette } }
   const detail: BaseDetail = (m, base, lod) => {
+    if (biome === 'ares') railheadDetail(m, base, lod)
     for (const d of base.primitives) {
       // Mire's beacons stand outside the rail. Fork their footings back
       // into the ring fascia without putting a column in the ramp below.
