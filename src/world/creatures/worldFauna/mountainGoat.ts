@@ -258,27 +258,39 @@ export function mountainGoat(ctx: Coat, root: THREE.Group, kind: GoatKind, legs:
     const breath = Math.sin(t * (young ? 2.25 : 1.54) + .31 * Math.sin(t * .52))
     const bite = t * (young ? 8.7 : 6.6) + .35 * Math.sin(t)
     const chew = Math.sin(bite)
-    const gaze = (still * watch(t - .09) + alert * look.turn) * (1 - dip)
+    // The game supplies four stages of a glance. The stand-alone model can
+    // also sample the same idle scan at four offsets on its own clock.
+    const lookAt = look.gaze
+    const idle = lookAt ? .73 * still : still
+    const tracking = idle + alert
+    const gaze = (1 - dip) * (lookAt ? tracking * lookAt.head : still * watch(t - .09) + alert * look.turn)
+    const chestTurn = lookAt ? tracking * lookAt.chest : still * watch(t - .31) + alert * look.turn
     const bounce = young ? play * Math.max(0, Math.sin(t * 3.1)) ** 6 : 0
-    const step = pace * Math.sin(cycle - .6)
+    // Front and rear pairs gather together in a bound. The pose already
+    // lifts and pitches the whole trunk, so only flex the back here.
+    const bound = look.gait?.bound
+    const step = bound ? 0 : pace * Math.sin(cycle - .6)
+    const extend = bound ? pace * Math.cos(cycle - 2 * Math.PI * bound.at) : 0
     pelvis.position.z = -.015 * step
-    pelvis.rotation.set(.039 * step, -.04 * step, .041 * bounce - .024 * dip)
-    loin.rotation.set(-.041 * step, .042 * step, -.046 * dip + .011 * pace * Math.sin(2 * cycle))
-    chest.rotation.set(-.029 * step, .042 * step + .13 * still * watch(t - .31), -.143 * dip)
-    chest.scale.z = 1 + .011 * breath
+    pelvis.rotation.set(.039 * step, -.04 * step, .041 * bounce - .024 * dip + .038 * extend)
+    loin.rotation.set(-.041 * step, .042 * step, -.046 * dip + (bound ? -.083 * extend : .011 * pace * Math.sin(2 * cycle)))
+    chest.rotation.set(-.029 * step, .042 * step + .13 * (1 - dip) * chestTurn, -.143 * dip + .062 * extend)
+    // Scaling just the ribs shears the rotating legs under them. Let the
+    // breast rise instead so the forearm stays the length the solver used.
+    chest.position.y = .015 + .0025 * breath
     for (const { blade } of limbs) {
       if (blade) {
         const side = Math.sign(blade.position.z)
-        blade.rotation.z = side * (-.112 * step + .067 * dip)
+        blade.rotation.z = side * (-.112 * step + .067 * dip) + .11 * extend
         blade.position.y = .12 - .017 * dip * (1 + .63 * side)
       }
     }
     // The breast sinks first. The base slides down and forward between the blades,
     // spreading the reach over the back and the full length of the neck.
     base.position.set(.036 + .078 * dip, bones.withers - .855 - .08 * dip, 0)
-    const nod = pace * (.048 * Math.sin(2 * cycle - .5) - .12)
+    const nod = bound ? -.12 * pace - .069 * extend : pace * (.048 * Math.sin(2 * cycle - .5) - .12)
     const carry = .018 * breath + .145 * alert + .13 * play - .17 * easy + nod
-    const reach = .54 * (still * watch(t - .21) + alert * look.turn)
+    const reach = .54 * (lookAt ? tracking * lookAt.neck : still * watch(t - .21) + alert * look.turn)
     neck.spread((1 - dip) * reach, (carry - .2 * trunk.rotation.z) * (1 - dip) - 1.69 * dip)
     placeOf(chest, root, place, turn)
     aim.set((.22 * play * Math.sin(t * 2) + still * .045 * glance(t)) * (1 - dip),
@@ -293,7 +305,11 @@ export function mountainGoat(ctx: Coat, root: THREE.Group, kind: GoatKind, legs:
       // In the jaw's frame gravity turns against both the neck and the bite. The
       // hanging end trails the chew and footfalls, and gathers against the grass.
       placeOf(jaw, root, place, turn)
-      const swing = .049 * eating * Math.sin(bite - .72) + .097 * pace * Math.sin(2 * cycle - 1.2)
+      // While lifting, let the tip pass through vertical and settle. Use
+      // the eased height for phase, including on the stationary feed loop.
+      const rising = (look.since ?? 0) > 3 && (look.until ?? 0) > 0
+      const settle = rising ? .13 * Math.sin(2 * Math.PI * smooth(dip, 0, .24)) * smooth(look.until ?? 0, 0, .4) : 0
+      const swing = settle + .049 * eating * Math.sin(bite - .72) + .097 * pace * Math.sin(2 * cycle - 1.2)
         - .13 * Math.sin(Math.PI * dip) - .12 * dip
       fall.set(swing, -1, .055 * (watch(t - .26) - watch(t))).normalize().applyQuaternion(turn.invert())
       beardRoot.quaternion.setFromUnitVectors(down, fall)
@@ -304,7 +320,8 @@ export function mountainGoat(ctx: Coat, root: THREE.Group, kind: GoatKind, legs:
         if (Number.isFinite(room)) beardRoot.scale.y = THREE.MathUtils.clamp(room / (.208 * build.beard), .38, 1)
       }
     }
-    eyes.position.x = .047 + .008 * (watch(t) - watch(t - .2))
+    const lead = lookAt ? lookAt.eyes - lookAt.head : watch(t) - watch(t - .2)
+    eyes.rotation.y = .039 * Math.tanh(lead * 3) * (1 - dip)
     const blink = smooth(Math.cos(t * 1.17 + .28 * Math.sin(t * .63)), .991, .9999)
     eyes.scale.y = (1 - .97 * blink) * (1 - .14 * easy)
     for (let i = 0; i < 2; i++) {
