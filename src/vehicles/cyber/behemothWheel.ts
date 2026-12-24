@@ -3,7 +3,7 @@ import { buildCyberWheel } from './stockHardware'
 import type { Point } from '../omega/stockGeometry'
 import { sweptSpokes } from '../skins/spokes'
 
-const take = import.meta.env.DEV && typeof location !== 'undefined'
+const take = typeof location !== 'undefined'
   ? new URLSearchParams(location.search).get('study1065') : null
 const patterns = {
   // A deep web with an exposed outer fastener ring.
