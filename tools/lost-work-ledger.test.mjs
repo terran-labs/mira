@@ -155,6 +155,15 @@ test('the local rescue file counts once it has worked, and an edit after the cop
   assert.deepEqual([behind.level, behind.notes, shut()[0].copied === null], ['watch', ['4 files in .runtime, never opened and never copied.'], false])
   // Their date counts only where nothing else dates the row: notes written all day must not keep a lost commit looking new.
   assert.deepEqual([shut({ files: 0, untracked: 4, newestEdit: null, copiedAt: null })[0].newestEdit, shut({ unpushed: 1, lastCommitAt: iso(NOW - 9 * H), newestEdit: null })[0].newestEdit], [NOW, null])
+  // Bug: a worktree with nothing left but copies of closed files was red, with the advice to commit and push them.
+  const theirs = (row) => only({ worktrees: worktreesFrom(file({}, { skipped: { closedCopies: 2 }, ...row }), NOW).map((w) => ({ ...w, issue: 11 })) })
+  for (const row of [theirs({ copiedAt: null, newestEdit: null }), theirs(), behind]) assert.equal(row.level, 'watch')
+  assert.deepEqual([theirs({ copiedAt: null }).next, theirs().notes], ['Nothing: what is left there must not be committed.', ['2 files here are copies of files of a closed place, never copied.']])
+  // Beside files that were copied they are easily overlooked: the row is not done.
+  assert.deepEqual([theirs({ files: 5 }).level, theirs({ files: 5 }).notes.length], ['watch', 1])
+  const mixed = theirs({ files: 5, copiedAt: null })
+  assert.deepEqual([mixed.level, mixed.next], ['red', 'Ask the coordinator before anybody commits from /wt/11: 2 of its files must not leave this Mac.'])
+  assert.equal(only({ worktrees: shut({ files: 6, copiedAt: null }) }).next, 'Commit and push from /wt/11, or drop it. 4 of its files must stay out of the commit.')
   // What git ignores is named, a few and a count, and holds no row open.
   const ignores = only({ worktrees: worktreesFrom(file({}, { skipped: { ignored: ['a', 'b', 'c', 'd', 'e', 'f', 'g'], secretLike: [] } }), NOW).map((w) => ({ ...w, issue: 11 })) })
   assert.deepEqual([ignores.level, ignores.notes], ['done', ['Ignored by git, so not copied: a, b, c, d, e, 2 more.']])
@@ -461,7 +470,7 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     const row = (path, branch, head, hours, over) => ({ path, branch, head, unpushed: 1, files: 1, untracked: 0, newestEdit: ago(hours), lastCommitAt: ago(hours), ...over })
     const closed = (...args) => ({ ...row(...args), closed: true })
     const rows = [closed(places[0], null, held, 5), closed(places[1], null, held, 200), closed(null, 'secret-c', above[0], 30, { files: 0, unpushed: 2 }), closed('/wt/secret-on', 'secret-d', above[1], 30, { unpushed: 2 }), row(plain, null, 'c'.repeat(40), 30, { unpushed: 0, skipped: { ignored: [places[1], 'cache'] } }), row(null, 'keep/16-copy', copy, 30, { files: 0 })]
-    rescued(rows, { ok: false, closed: { places: 2, commits: 3, files: 3, copies: 1 }, unreadable: [{ path: places[0], why: 'secret-why' }], problem: '1 worktrees could not be read, the first: secret-why' })
+    rescued(rows, { ok: false, closed: { places: 2, commits: 3, files: 3, copies: 1, withCopies: 2, fileCopies: 3 }, unreadable: [{ path: places[0], why: 'secret-why' }], problem: '1 worktrees could not be read, the first: secret-why' })
     const html = () => readFileSync(join(out, 'ledger.html'), 'utf8'), disk = () => data().rows.filter((r) => r.key.startsWith('disk:')), line = () => /id="shut">([^<]*)/.exec(html())[1]
     await ledger()
     // One place from today, one older than a week, and a branch and a worktree that stand on their commits.
@@ -469,10 +478,12 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     assert.deepEqual(data().stoppers.filter((k) => k.startsWith('disk:')), [`disk:${plain}`])
     assert.deepEqual(disk().find((r) => !r.closed).notes, ['Ignored by git, so not copied: cache, 1 more.'])
     assert.match(html(), /The local rescue last worked .* so it is only in the record/)
-    assert.equal(line(), 'Held on purpose, only counted, and no part of the rule: 2 closed places with 3 commits and 3 files that GitHub does not have, and 1 copy of such commits elsewhere on this Mac.')
+    assert.equal(line(), 'Held on purpose, only counted, and no part of the rule: 2 closed places with 3 commits and 3 files that GitHub does not have. Elsewhere on this Mac: 1 copy of such a commit, which keeps 2 commits here, and 3 uncommitted files that are copies.')
     assert.doesNotMatch(html(), /secret-/)
     assert.equal((await ledger('--start')).status, 0)
     assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(out, 'start.json'), 'utf8')).rows), [`disk:${plain}`])
+    // Bug: git's own words about a closed place were quoted whenever they did not say "closed place".
+    rescued(rows, { ok: false, goodAt: ago(0.01), closed: { places: 2, commits: 3, files: 3 }, unreadable: [{ path: '/wt/unread', why: 'index file corrupt' }], problem: 'git log in /r: fatal: not a git repository: secret-why' })
     // One place put for another: as many as before, and the record's marks know nothing about the new one. Until the rescue has read again
     // nothing is opened, so the copy counts as lost.
     writeFileSync(list, [places[0], plain].join('\n')); await ledger()

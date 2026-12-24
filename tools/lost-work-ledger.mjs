@@ -126,7 +126,9 @@ export function worktreesFrom(rescue) {
     // Places the rescue counts and never opens. Their newest file dates a row that nothing else dates. Beside a commit
     // it does not: notes that are written all day would keep a lost commit looking new.
     const places = Object.entries(r.skipped?.places ?? {}), noted = Math.max(0, ...places.map(([, n]) => time(n.newestEdit) ?? 0))
-    return { path: r.path ?? `(no worktree) ${r.branch ?? r.ref}`, branch: r.branch, ref: r.ref ?? null, head: r.head, unpushed: r.unpushed, newestCommit: time(r.lastCommitAt ?? r.newestEdit), files: r.files, untracked: r.untracked ?? 0, newestEdit: edited ?? ((!r.unpushed && noted) || null), closed: Boolean(r.closed), places: places.map(([place, n]) => ({ place, files: n.files })),
+    return { path: r.path ?? `(no worktree) ${r.branch ?? r.ref}`, branch: r.branch, ref: r.ref ?? null, head: r.head, unpushed: r.unpushed, newestCommit: time(r.lastCommitAt ?? r.newestEdit), files: r.files, untracked: r.untracked ?? 0, newestEdit: edited ?? ((!r.unpushed && noted) || null), closed: Boolean(r.closed),
+      // Files that are the same as one in a closed place have no place of their own here, only a number.
+      places: [...places.map(([place, n]) => ({ place, files: n.files })), ...(r.skipped?.closedCopies ? [{ place: null, files: r.skipped.closedCopies }] : [])],
       push: r.push, heldBecause: r.heldBecause, skipped: Object.entries(r.skipped ?? {}).filter(([kind, list]) => kind !== 'ignored' && Array.isArray(list)).flatMap(([, list]) => list),
       // A whole path here is a closed place. It counts, and its name stays off the page.
       ignored: { some: (r.skipped?.ignored ?? []).filter((p) => !p.startsWith('/')).slice(0, 5), all: r.skipped?.ignored?.length ?? 0 },
@@ -273,10 +275,10 @@ async function readRecord({ root, out, state, memory, start }) {
     const [gone, unread] = [file?.notWorktrees, file?.unreadable].map((list) => (list ?? []).filter((w) => !shut(w.path ?? w))), names = (list, name) => (places ? list.map(name).join(', ') : `${list.length}, not named here`)
     if (gone.length) problems.push({ source: name, text: `Nobody can say what changed in these folders, their git link is gone: ${names(gone, (w) => w.path ?? w)}.` })
     if (unread.length) problems.push({ source: name, text: `These worktrees could not be read, so work in them is not on this page: ${names(unread, (w) => `${w.path} (${w.why})`)}.` })
-    // What went wrong in a closed place names it, or the list's own mistake does.
-    const unsaid = file === rescue && (!places || /closed place/.test(file?.problem) || (file?.unreadable ?? []).some((w) => shut(w.path)))
+    // The rescue asks git about closed places too, and git's own words, or the list's mistake, may name one.
+    const unsaid = file === rescue && (!places || places.length > 0)
     // How old the worktree check is has a line of its own on the page: it waits for a quiet Mac.
-    if (file && (!file.ok || (file !== rescue && now - good > 2 * 3_600_000))) problems.push({ source: name, text: `${name} ${good ? `last worked ${age(now - good)} ago` : 'has never worked here'}${unsaid ? '. The reason names a closed place or the list of them, so it is only in the record.' : file.problem ? `: ${file.problem}` : '.'}` })
+    if (file && (!file.ok || (file !== rescue && now - good > 2 * 3_600_000))) problems.push({ source: name, text: `${name} ${good ? `last worked ${age(now - good)} ago` : 'has never worked here'}${unsaid ? '. The reason may name a closed place, so it is only in the record.' : file.problem ? `: ${file.problem}` : '.'}` })
   }
   const jobsFresh = collector?.version === 1 && now - time(collector.goodAt) < 2 * 3_600_000
   record.jobs = jobsFresh ? collector.rows.map((j) => ({ ...j, endedAt: time(j.endedAt) })) : []
@@ -313,7 +315,7 @@ async function readRecord({ root, out, state, memory, start }) {
   // number alone does not show one place put for another, and a file moved into place keeps its mtime, but not its ctime.
   const told = rescue?.closed, marked = Boolean(places && told?.places === places.length && statSync(join(out, 'local-rescue-skip.txt')).ctimeMs < record.treesAt)
   if (rescued && places && !marked) problems.push({ source: 'the closed places', text: 'No commit on this disk was compared with GitHub: the worktrees have not been read since the list of closed places was made or changed.' })
-  record.shut = places?.length || told?.places ? { places: places?.length ?? told.places, ...(marked && { commits: told.commits, files: told.files, copies: told.copies ?? 0 }) } : null
+  record.shut = places?.length || told?.places ? { places: places?.length ?? told.places, ...(marked && { commits: told.commits, files: told.files, copies: told.copies ?? 0, withCopies: told.withCopies ?? 0, fileCopies: told.fileCopies ?? 0 }) } : null
   // The rescue counts commits, and some may have been pushed since: read them again here.
   const loose = marked ? found.filter((w) => w.unpushed && w.head && !w.closed) : []
   try {
