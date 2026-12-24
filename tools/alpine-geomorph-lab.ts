@@ -208,6 +208,19 @@ for (const view of flags.filter(f => f.startsWith('--view='))) {
   const [x, y, z, dx, dz, pitch] = v.map(Number)
   await panorama(`${name}-seed${seed}-${tag}.png`, { x, y: Math.max(y, height(x, z) + 2.2), z }, dx, dz, pitch, 70)
 }
+// --probe=x,z,r: the tallest rise across one 4 m cell within r metres of a point, and where. A
+// rise of tens of metres across one cell is drawn as a flat plane standing on edge.
+for (const probe of flags.filter(f => f.startsWith('--probe='))) {
+  const [qx, qz, qr] = probe.slice(8).split(',').map(Number)
+  let worst = 0, wx = 0, wz = 0, over12 = 0, cells = 0
+  for (let x = qx - qr; x <= qx + qr; x += cell) for (let z = qz - qr; z <= qz + qr; z += cell) {
+    const y = height(x, z), rise = Math.max(Math.abs(height(x + cell, z) - y), Math.abs(height(x, z + cell) - y))
+    cells++
+    if (rise > 12) over12++
+    if (rise > worst) { worst = rise; wx = x; wz = z }
+  }
+  console.log(`probe ${qx},${qz} within ${qr} m: tallest rise across one cell ${worst.toFixed(1)} m at ${wx.toFixed(0)},${wz.toFixed(0)}; ${over12} of ${cells} cells rise over 12 m (72 degrees)`)
+}
 const pad = data.layout.spawns[0]
 // What the player sees on arrival (#1009): four looks from the pad at a driver's eye height. A range
 // that only reads from the air is not one the player has.
@@ -240,6 +253,14 @@ if (flags.includes('--pad')) {
     skies.sort((p, q) => p - q)
     console.log(`padsky: skyline degrees median ${skies[36].toFixed(1)}, upper quarter ${skies[54].toFixed(1)}, top ${skies[71].toFixed(1)}`)
     console.log(`padrock: ${seen} of 72 bearings show rock over the trees; by quarter n ${byQuarter[0]} e ${byQuarter[1]} s ${byQuarter[2]} w ${byQuarter[3]} (of 18 each)`)
+  }
+  // The ground's height along eight bearings from the pad, every 50 m to 600 m: where the walls
+  // stand and how far back, which the two numbers above do not say.
+  for (let a = 0; a < 8; a++) {
+    const dx = Math.sin(a / 8 * Math.PI * 2), dz = -Math.cos(a / 8 * Math.PI * 2)
+    const row: string[] = []
+    for (let r = 50; r <= 600; r += 50) row.push(height(pad.x + dx * r, pad.z + dz * r).toFixed(0).padStart(4))
+    console.log(`padprofile ${['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw'][a].padEnd(2)}:${row.join('')}`)
   }
   for (const [name, dx, dz] of [['n', 0, -1], ['e', 1, 0], ['s', 0, 1], ['w', -1, 0]] as const) {
     await panorama(`pad-${name}-seed${seed}-${tag}.png`, { x: pad.x, y: height(pad.x, pad.z) + 3, z: pad.z }, dx, dz, 0.1, 70)
