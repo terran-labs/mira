@@ -91,7 +91,8 @@ export function buildFernGeometry(near: boolean): THREE.BufferGeometry {
       const rows: number[][] = []
       for (let i = 0; i <= steps; i++) {
         const u = i / steps, fr = frame(u)
-        const half = 0.62 * Math.pow(Math.sin(Math.PI * (0.07 + 0.93 * u)), 0.8) * (1 - 0.25 * u)
+        // Never quite a point: a blade that closes to nothing leaves its last edge vertices without a normal.
+        const half = 0.62 * Math.pow(Math.sin(Math.PI * (0.07 + 0.89 * u)), 0.8) * (1 - 0.25 * u)
         const edge = (s: number) => add(add(fr.p, side, s * half), fr.n, half * 0.34)
         // Each half keeps its own keel vertex so the fold shades as a fold.
         rows.push([vertex(edge(-1), 0.55 + 0.45 * u), vertex(fr.p, 0.25 * u), vertex(edge(1), 0.55 + 0.45 * u), vertex(fr.p, 0.25 * u)])
