@@ -17,8 +17,9 @@
  * What falls is a row of looks.ts. The numbers that differ between worlds are uniforms, so every world
  * draws with the same two shaders and a change of planet builds nothing.
  *
- * It answers the weather at the camera (weatherHere.ts) and never pushes back: no force, no grip, no
- * change to water or ground. With `weather.fall` at 0 there is no mesh and no material.
+ * It answers the world's one weather at the camera (weatherState.ts) and never pushes back: no force, no
+ * grip, no change to water or ground. With `weather.fall` at 0, or at a graphics level that draws none of
+ * it, there is no mesh, no material and no voice.
  */
 import * as THREE from 'three/webgpu'
 import {
@@ -45,13 +46,14 @@ import { terrainLook } from '../../terrain/settings'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { type CockpitVolume, type CutoutSubject, cockpitVolumeOf } from '../../water/vehicleCutout'
 import { prevailingWindBaseHeading, prevailingWindHeading, prevailingWindStrength, weatherTime } from '../wind'
+import { type WeatherState, activeWeather, emptyWeather } from '../weatherState'
 import { type AshField, ashField, ashShare } from './ashFall'
 import { FAR_BOXES, GRADES, type Squalls, VEIL_TALL, VEIL_WIDE, carry, fittedBox, squallShare, squallsAt } from './fallMath'
+import { fallNow } from './fallNow'
 import { type FallLook, type FallPlace, fallAmount, fallLookFor } from './looks'
 import {
   fallCount, fallHold, fallOpacity, fallSize, fallSpeed, fallSquall, fallSquallLength, fallStreak, fallVeilOpacity, fallVeils, weatherFall,
 } from './params'
-import { emptyWeatherHere, fallNow, weatherHere } from './weatherHere'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any // TSL node
@@ -71,8 +73,11 @@ const CURTAIN_SOFT = 14, CURTAIN_FOOT = 10, CURTAIN_HEAD = 30
 export const FLAKE_ORDER = 5, VEIL_ORDER = 4
 
 /** What the system reads of the sky. */
-export type FallSky = Pick<Environment, 'clouds' | 'horizonColor' | 'sunColor' | 'lightDirection'>
-type FallGame = Pick<Game, 'scene' | 'camera'> & { backend?: Game['backend']; quality?: Pick<Game['quality'], 'preparePostChange'> }
+export type FallSky = Pick<Environment, 'horizonColor' | 'sunColor' | 'lightDirection'>
+type FallGame = Pick<Game, 'scene' | 'camera'> & { backend?: Game['backend']; quality?: Pick<Game['quality'], 'preparePostChange'>; readonly isApplyingQuality?: boolean }
+
+/** Added to the preview's number in what is built (`FallingWeather.built`) when the curtains are there too. */
+const WITH_CURTAINS = 10
 
 /** A quad drawn many times. `kind`: rank, layer, speed grade, and one number of its own. */
 function instances(count: number, seedFrom: number, layers: boolean): THREE.InstancedBufferGeometry {
@@ -99,16 +104,17 @@ function instances(count: number, seedFrom: number, layers: boolean): THREE.Inst
 export class FallingWeather implements System {
   private flakes: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.MeshBasicNodeMaterial> | null = null
   private veils: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.MeshBasicNodeMaterial> | null = null
-  /** The preview that is built: `weather.fall` as it was read. */
-  private step = 0
-  /** The preview waiting behind the veil, or -1. */
+  /** What is built: 0 nothing, or the preview's number, and WITH_CURTAINS more with the curtains. */
+  private built = 0
+  /** What waits behind the veil, or -1, and the setting that was last asked for. */
   private queued = -1
+  private setting = 0
   private amount = 0
   private started = false
   private disposed = false
   private readonly last = { x: 0, y: 0, z: 0 }
   private readonly carried = { x: 0, y: 0, z: 0 }
-  private readonly weather = emptyWeatherHere()
+  private readonly here = emptyWeather()
   private readonly place: FallPlace = { rain: 0, cover: 0, base: 0, ash: 0, y: 0, snowLine: Infinity, enclosure: 0, submerged: false }
   /** Where the ash comes from, and the vents it was worked out from: a terrain built again has new ones. */
   private ash: AshField | null = null
@@ -150,12 +156,13 @@ export class FallingWeather implements System {
     private readonly sky: FallSky,
     /** The vehicle the player drives, whose closed cockpit nothing falls into. */
     private readonly vehicle: () => CutoutSubject | null | undefined = () => null,
+    private readonly weather: () => Pick<WeatherState, 'at'> | null = activeWeather,
   ) {
     for (const node of Object.values(this.u)) (node as N).setGroup(renderGroup)
     // Read as the frame is drawn, after the vehicle has moved: a frame late, a fast cockpit lets flakes in.
     const live = (value: THREE.Matrix4 | THREE.Vector4): N => (uniform(value as THREE.Vector4) as N).setGroup(renderGroup).onRenderUpdate(() => { this.refreshCockpit() })
     this.dry = { inverse: live(this.inverse), box: live(this.dryBox), offset: live(this.dryOffset) }
-    this.build(Math.round(weatherFall.value))
+    this.adopt()
   }
 
   /** What is drawn now, for tools and tests. */
@@ -168,15 +175,55 @@ export class FallingWeather implements System {
   /** Whether this page can draw a curtain. The quality table has a column for phones and none for Safari or WebGL 2. */
   private get curtains(): boolean { return this.game.backend !== 'webgl' && midPassCopyAllowed() }
 
-  private build(step: number): void {
-    this.clear()
-    this.step = step
+  /** The preview that is built, 0 for none. */
+  private get step(): number { return this.built % WITH_CURTAINS }
+
+  /**
+   * What should be built, as `built` counts it. A level that draws none of a thing never builds it. One that
+   * was built for a higher level stays, unseen and unheard, so the climb back in play builds nothing in view.
+   */
+  private wanted(): number {
+    const step = Math.round(weatherFall.value), same = step === this.step
+    if (!(step > 0) || !(fallCount.value > 0 || same && this.flakes)) return 0
+    return step + (step >= 2 && this.curtains && (fallVeils.value > 0 || same && this.veils) ? WITH_CURTAINS : 0)
+  }
+
+  /** Take the settings as they stand. Called at the start and behind the veil, never in view. */
+  private readonly adopt = (): void => {
+    this.queued = -1
+    if (this.disposed) return
+    this.setting = Math.round(weatherFall.value)
+    this.build(this.wanted())
+  }
+
+  /** Nothing to do for what is already there: two changes behind one veil build once. */
+  private build(wanted: number): void {
+    if (wanted === this.built) return
+    const step = wanted % WITH_CURTAINS, seed = (worldSeed.value | 0) * 7919 + 977
+    if (step !== this.step) this.clear()
+    this.built = wanted
     fallNow.built = step > 0
     if (step <= 0) return
-    const seed = (worldSeed.value | 0) * 7919 + 977
-    this.flakes = this.add('falling-flakes', instances(fallCount.def.max ?? 8000, seed, true), this.flakeMaterial(step), FLAKE_ORDER)
-    if (step >= 2 && this.curtains) this.veils = this.add('falling-curtains', instances(fallVeils.def.max ?? 32, seed + 1, false), this.veilMaterial(step), VEIL_ORDER)
-    this.started = false
+    if (!this.flakes) {
+      this.flakes = this.add('falling-flakes', instances(fallCount.def.max ?? 8000, seed, true), this.flakeMaterial(step), FLAKE_ORDER)
+      this.started = false
+    }
+    if (wanted >= WITH_CURTAINS) this.veils ??= this.add('falling-curtains', instances(fallVeils.def.max ?? 32, seed + 1, false), this.veilMaterial(step), VEIL_ORDER)
+  }
+
+  /** A climbed level that draws what the one before did not: built now, under the climb's own cover. */
+  prepareClimb(): void { this.adopt() }
+
+  /** Put a change of the settings behind the veil, once. */
+  private follow(): void {
+    const wanted = this.wanted(), setting = Math.round(weatherFall.value)
+    if (wanted === this.built || wanted === this.queued) return
+    // A level on its way up comes to `prepareClimb` in a moment, still covered.
+    if (setting === this.setting && this.game.isApplyingQuality) return
+    this.setting = setting; this.queued = wanted
+    const veil = this.game.quality?.preparePostChange
+    if (veil) veil.call(this.game.quality, 'Applying falling weather', this.adopt)
+    else this.adopt()
   }
 
   private add(name: string, geometry: THREE.InstancedBufferGeometry, material: THREE.MeshBasicNodeMaterial, order: number) {
@@ -201,6 +248,7 @@ export class FallingWeather implements System {
       retire(mesh)
     }
     this.flakes = this.veils = null
+    this.built = 0
     fallNow.amount = 0
     fallNow.look = null
     fallNow.built = false
@@ -210,13 +258,16 @@ export class FallingWeather implements System {
   // Shaders
   // ---------------------------------------------------------------------------------------
 
-  /** 1 outside the driven vehicle's closed cockpit, 0 in it (vehicleCutout.ts cockpitDistance, which keeps to liquid). */
-  private outsideCockpit(at: N): N {
-    const { inverse, box, offset } = this.dry
+  /**
+   * 1 outside the driven vehicle's closed cockpit, 0 in it (vehicleCutout.ts cockpitDistance, which keeps to
+   * liquid). `local` is a place in the vehicle's own frame. Asked of the pixel and never of the flake: at speed
+   * a streak is up to 1.6 m long, and one centred outside the glass would be seen inside the car.
+   */
+  private outsideCockpit(local: N): N {
+    const { box, offset } = this.dry
     return Fn(() => {
       const keep = float(1).toVar()
       If(box.w.greaterThan(0.5), () => {
-        const local = inverse.mul(vec4(at, 1)).xyz
         const q: N = abs(local.sub(offset.xyz)).sub(box.xyz.sub(offset.w)).toVar()
         const d = length(max(q, vec3(0))).add(min(max(q.x, max(q.y, q.z)), 0)).sub(offset.w)
         keep.assign(smoothstep(0, 0.1, d))
@@ -260,7 +311,7 @@ export class FallingWeather implements System {
       If(edge.greaterThan(0.001), () => {
         const amount = this.amountAt(at, step).mul(1.12).toVar()
         const ranked = smoothstep(kind.x, kind.x.add(0.12), amount)
-        out.assign(edge.mul(ranked).mul(step01(u.between.x, at.y)).mul(step01(at.y, u.between.y)).mul(this.outsideCockpit(at)))
+        out.assign(edge.mul(ranked).mul(step01(u.between.x, at.y)).mul(step01(at.y, u.between.y)))
       })
       return out
     })().toVar()
@@ -279,9 +330,12 @@ export class FallingWeather implements System {
     // One that does not show has no area, so it costs no fragment.
     const drawn = step01(0.002, show)
     const corner = positionGeometry as N
-    material.positionNode = at
+    const spot = at
       .add(side.mul(corner.x.mul(wide).mul(2)).mul(drawn))
-      .add(along.mul(corner.y.mul(wide.mul(2).add(run))).mul(drawn))
+      .add(along.mul(corner.y.mul(wide.mul(2).add(run))).mul(drawn)).toVar()
+    material.positionNode = spot
+    // Even across the quad, so what reaches the pixel is its own exact place in the vehicle's frame, with no matrix sum there.
+    const cabin = this.dry.inverse.mul(vec4(spot, 1)).xyz.toVarying('vFallCabin') as N
     const colour = Fn(() => {
       const light = this.lit(toLens.negate()).toVar()
       const rgb = u.colour.mul(light).toVar()
@@ -299,7 +353,7 @@ export class FallingWeather implements System {
     // A soft round, or drawn out, with no edge.
     const r = length(uv().sub(0.5)).mul(2)
     material.colorNode = colour.xyz
-    material.opacityNode = colour.w.mul(float(1).sub(smoothstep(0.08, 1, r)))
+    material.opacityNode = colour.w.mul(float(1).sub(smoothstep(0.08, 1, r))).mul(this.outsideCockpit(cabin))
     return material
   }
 
@@ -370,21 +424,15 @@ export class FallingWeather implements System {
 
   update(dt: number): void {
     if (this.disposed) return
-    const wanted = Math.round(weatherFall.value)
-    if (wanted !== this.step && wanted !== this.queued) {
-      this.queued = wanted
-      const apply = () => { this.queued = -1; if (!this.disposed) this.build(Math.round(weatherFall.value)) }
-      const veil = this.game.quality?.preparePostChange
-      if (veil) veil.call(this.game.quality, 'Applying falling weather', apply)
-      else apply()
-    }
+    this.follow()
     if (!this.flakes) return
-    const look = fallLookFor(recipeIdForLook(terrainLook.value))
-    const cam = this.game.camera.position
-    if (!look || !Number.isFinite(cam.x) || !Number.isFinite(cam.y) || !Number.isFinite(cam.z)) { this.hide(); return }
+    const look = fallLookFor(recipeIdForLook(terrainLook.value)), weather = this.weather()
+    const cam = this.game.camera.position, count = Math.min(fallCount.def.max ?? 0, Math.round(fallCount.value))
+    // None drawn is none heard.
+    if (!look || !weather || !(count > 0) || !Number.isFinite(cam.x) || !Number.isFinite(cam.y) || !Number.isFinite(cam.z)) { this.hide(); return }
     const frame = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 0
     const wrap = this.terrain.wrapSize
-    const w = weatherHere(this.sky.clouds, cam.x, cam.y, cam.z, this.weather)
+    const w = weather.at(cam.x, cam.z, undefined, this.here, cam.y)
 
     // The camera's own speed, which draws the flakes out as it drives through them.
     const dx = cam.x - (wrap ? nearestImage(this.last.x, cam.x, wrap) : this.last.x), dy = cam.y - this.last.y
@@ -415,8 +463,7 @@ export class FallingWeather implements System {
     p.snowLine = line < 1e5 ? line : Infinity
     p.enclosure = cavernAcousticsAt(land, cam, this.cavern).enclosure
     p.submerged = surface > cam.y
-    const count = Math.min(fallCount.def.max ?? 0, Math.round(fallCount.value))
-    const target = count > 0 ? fallAmount(look, p, fallHold.value) : 0
+    const target = fallAmount(look, p, fallHold.value)
     // Full at once when a scene opens or the view is cut; otherwise it comes on and dies away. Under water it is gone.
     this.amount = cut || p.submerged ? target : this.amount + (target - this.amount) * (1 - Math.exp(-frame / EASE_SECONDS))
     this.started = true
@@ -430,7 +477,7 @@ export class FallingWeather implements System {
       here *= squallShare(s, cam.x, cam.z, fallSquall.value)
     }
     this.write(look, box, Math.max(surface, seaLevel()), p.base)
-    this.flakes.geometry.instanceCount = Math.max(1, count)
+    this.flakes.geometry.instanceCount = count
     this.flakes.visible = true
     if (this.veils) {
       // With soft particles switched off there is no soft edge, so there are no curtains.
@@ -459,7 +506,7 @@ export class FallingWeather implements System {
     if (Number.isFinite(sun.r + sun.g + sun.b)) u.sun.value.set(sun.r, sun.g, sun.b).multiplyScalar(look.sun)
     if (Number.isFinite(light.x + light.y + light.z) && light.lengthSq() > 0) u.toLight.value.copy(light).normalize()
     u.between.value.set(Number.isFinite(floor) ? floor : -1e9, look.source !== 'clear' && Number.isFinite(base) ? base : 1e9)
-    u.lean.value.set(this.weather.windX * look.drift, -Math.max(0.5, look.speed * fallSpeed.value) * 2, this.weather.windZ * look.drift).normalize()
+    u.lean.value.set(this.here.windX * look.drift, -Math.max(0.5, look.speed * fallSpeed.value) * 2, this.here.windZ * look.drift).normalize()
   }
 
   private hide(): void {
@@ -482,7 +529,10 @@ export class FallingWeather implements System {
   }
 }
 
-/** See-through, unlit and out of the fog, and drawn once: three draws a two-sided see-through mesh twice unless told. */
+/**
+ * See-through, unlit and out of the fog, and drawn once: three draws a two-sided see-through mesh twice unless told.
+ * The blend stays three's normal one: the curtains' kept velocity (keepVelocity) writes zero and counts on it to leave the rest.
+ */
 function soft(): THREE.MeshBasicNodeMaterial {
   const material = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide })
   material.forceSinglePass = true

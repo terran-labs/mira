@@ -7,13 +7,14 @@
  *   sparse seeded clicks     -> band-pass -> gain -+-> level -> output
  *
  * The clicks ring at the band-pass's own pitch, so a narrow band makes them glass and a wide one makes
- * them drops. It is as loud as what is drawn falling at the camera (weatherHere.ts fallNow), which is
- * already nothing in a cave, under water or above the clouds. Built the first time something falls with
- * the effect on, and never with `weather.fall` at 0.
+ * them drops. It is as loud as what is drawn falling at the camera (fallNow.ts), which is
+ * already nothing in a cave, under water or above the clouds. Built as soon as the mesh is (behind the cover
+ * of the entry or of the settings veil, never at the first flake in play), and never with `weather.fall` at 0
+ * or at a graphics level that draws none of it: what is not seen is not heard.
  */
+import { fallNow } from '../world/weather/fall/fallNow'
 import type { FallLook } from '../world/weather/fall/looks'
 import { fallVolume } from '../world/weather/fall/params'
-import { fallNow } from '../world/weather/fall/weatherHere'
 import { IdlePlug } from './Engine'
 import { kRate } from './kRate'
 import { clampAudioHz } from './nyquist'
@@ -68,8 +69,9 @@ export class FallVoice {
     for (const source of this.sources) source.start()
   }
 
-  /** Once a frame: how hard it falls at the camera, 0 to 1, and what. */
-  update(amount: number, look: FallLook | null, now: number): void {
+  /** Once a mixed frame: as loud as what falls at the camera, or silent where it cannot be heard. */
+  update(heard: boolean, now: number): void {
+    const { amount, look } = fallNow
     if (this.disposed || !Number.isFinite(now)) return
     if (look && look !== this.look) {
       this.look = look
@@ -82,7 +84,7 @@ export class FallVoice {
       // A narrow band passes less of a click, so a glassier grain is turned up to sound as loud.
       this.grainGain.gain.setTargetAtTime(grains * Math.sqrt(1 + grainsQ) * 1.6, now, 0.4)
     }
-    const hard = look && Number.isFinite(amount) ? Math.min(1, Math.max(0, amount)) : 0
+    const hard = heard && look && Number.isFinite(amount) ? Math.min(1, Math.max(0, amount)) : 0
     const target = Math.pow(hard, 0.8) * fallVolume.value * worldVolume.value
     this.plug.step(target, now)
     if (Math.abs(target - this.last) <= 1e-4) return
@@ -100,13 +102,11 @@ export class FallVoice {
 }
 
 /**
- * The one call the mixer makes each frame. Makes the voice when something first falls, keeps it while the
- * effect is on, and drops it when it is switched off. Returns the voice to keep, if there is one.
+ * Makes the voice when there is something to draw and drops it when that is gone. The mixer calls it on every
+ * frame, the covered ones of an entry and a settings change too, so the noise is never made in play.
  */
-export function stepFallVoice(voice: FallVoice | undefined, context: BaseAudioContext, output: AudioNode, heard: boolean, now: number): FallVoice | undefined {
-  if (!fallNow.built) { voice?.dispose(); return undefined }
-  if (!voice && !(heard && fallNow.amount > 0)) return undefined
-  const live = voice ?? new FallVoice(context, output)
-  live.update(heard ? fallNow.amount : 0, fallNow.look, now)
-  return live
+export function keepFallVoice(voice: FallVoice | undefined, context: BaseAudioContext, output: AudioNode): FallVoice | undefined {
+  if (fallNow.built) return voice ?? new FallVoice(context, output)
+  voice?.dispose()
+  return undefined
 }

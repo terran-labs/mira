@@ -112,7 +112,7 @@ export const CLEAR_COVER = [0.25, 0.6] as const
 
 /** What the fall is worked out from at one place. */
 export interface FallPlace {
-  /** The weather there: weatherHere.ts. */
+  /** The weather there: weatherState.ts `at`. */
   rain: number; cover: number
   /** Height it falls from: the cloud's base, or the top of the ash plume. */
   base: number

@@ -64,7 +64,7 @@ const check = (ok, what) => { checks.push({ ok: !!ok, what }); console.log(`${ok
 async function helpers({ fps, epoch }) {
   const s = window.mira, g = s.game, V = g.camera.position.constructor
   const [{ fallNow }, wind, ashFall, { resolvedQualityProfile }, { recipeIdForLook }] = await Promise.all([
-    import('/src/world/weather/fall/weatherHere.ts'), import('/src/world/weather/wind.ts'), import('/src/world/weather/fall/ashFall.ts'),
+    import('/src/world/weather/fall/fallNow.ts'), import('/src/world/weather/wind.ts'), import('/src/world/weather/fall/ashFall.ts'),
     import('/src/core/quality.ts'), import('/shared/recipes.ts'),
   ])
   const pause = ms => new Promise(ok => setTimeout(ok, ms))

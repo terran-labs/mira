@@ -70,7 +70,7 @@ import { Score, biomeSoundscapes, lobbyStyle, scoreConvoy, scoreReportLine, scor
 import { readSavedVariations, setSavedVariationIndex } from './score/soundscapes'
 import { applySubmerge } from './score/ScoreSynth'
 import { WeatherWind } from './weatherWind'
-import { type FallVoice, stepFallVoice } from './fallVoice'
+import { type FallVoice, keepFallVoice } from './fallVoice'
 import { LandmarkVoice } from './landmarkVoice'
 import { landmarkResonance } from '../world/terrain/landmarkResonance'
 import { senseConvoy, senseRelief, type ConvoyVoice } from './scoreSenses'
@@ -188,7 +188,7 @@ export class GameAudio implements System {
   private biomeAmbience?: BiomeAmbience
   private world?: WorldAudio
   private weatherWind?: WeatherWind
-  /** Snow, rain and ash (#954). Absent unless `weather.fall` is on and something has fallen. */
+  /** Snow, rain and ash (#954). Absent unless `weather.fall` is on at a level that draws it. */
   private fallVoice?: FallVoice
   /** The landmark's chord (landmarkVoice.ts). */
   private landmark?: LandmarkVoice
@@ -1541,6 +1541,8 @@ export class GameAudio implements System {
     this.score?.update(heard, now)
   }
   update(): void {
+    // Ahead of the checks: made while an entry or a settings change is still covered, when the mixer rests.
+    if (this.worldOut && this.context && !this.disposed) this.fallVoice = keepFallVoice(this.fallVoice, this.context, this.worldOut)
     // Nothing is scheduled onto a paused clock: it would all fire at once on resume.
     if (!this.context || this.disposed || this.paused || this.hushed || this.loadingHolds > 0) return
     const runEvents = !this.eventsTicked
@@ -1708,7 +1710,7 @@ export class GameAudio implements System {
     }
     if(this.senseFrame++%10===0)this.sense(now,localAlive?this.localVel:undefined)
     const wind=this.weatherWind!.update(this.position,this.rotation,now,this.enabled&&submerged<=0,density,cav.enclosure,worldExtras.ascent,this.worldSize())
-    this.fallVoice=stepFallVoice(this.fallVoice,this.context,this.worldOut!,this.enabled&&submerged<=0,now)
+    this.fallVoice?.update(this.enabled&&submerged<=0,now)
     const biome = recipeIdForLook(params.get('terrain.look')?.value) ?? undefined
     const biomeBedGain = this.score?.soundscape?.ambienceGain ?? 0.7
     this.biomeAmbience?.update(this.enabled && biomeSoundscapes.value && biome ? biome : 'lobby', m.altitude ?? 0, submerged, wind, this.enabled && biomeSoundscapes.value, biomeBedGain, now)

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
 import { RECIPE_IDS } from '../../shared/recipes'
-import { stepFallVoice } from '../../src/audio/fallVoice'
+import { keepFallVoice } from '../../src/audio/fallVoice'
 import { PLANET_LORE } from '../../src/world/planetFacts'
 import { setCopyDeviceForTest } from '../../src/core/midPassCopy'
 import type { Terrain } from '../../src/world/Terrain'
@@ -16,31 +16,33 @@ import { type AshField, ashField, ashShare } from '../../src/world/weather/fall/
 import { type FallSky, FallingWeather } from '../../src/world/weather/fall/FallingWeather'
 import { CARRY_TALL, CARRY_WIDE, FAR_BOXES, GRADES, VEIL_TALL, VEIL_WIDE, carry, fittedBox, squallShare, squallsAt } from '../../src/world/weather/fall/fallMath'
 import { FALL_LOOKS, type FallPlace, fallAmount, fallLookFor } from '../../src/world/weather/fall/looks'
-import { fallHold, weatherFall } from '../../src/world/weather/fall/params'
-import { fallNow } from '../../src/world/weather/fall/weatherHere'
+import { fallNow } from '../../src/world/weather/fall/fallNow'
+import { fallCount, fallHold, fallVeils, weatherFall } from '../../src/world/weather/fall/params'
+import { type WeatherAt, type WeatherState, emptyWeather } from '../../src/world/weather/weatherState'
 import { validateShaderMesh } from '../lib/shaderScope'
 
 const ALPINE = RECIPE_IDS.indexOf('alpine'), MOON = RECIPE_IDS.indexOf('moon')
 const open: FallPlace = { rain: 1, cover: 0.9, base: 300, ash: 1, y: 40, snowLine: Infinity, enclosure: 0, submerged: false }
 
 const made: FallingWeather[] = []
-function world(options: { prepare?: (label: string, apply: () => void) => void; liquid?: number; vehicle?: unknown; backend?: 'webgpu' | 'webgl' } = {}) {
+function world(options: { prepare?: (label: string, apply: () => void) => void; liquid?: number; vehicle?: unknown; backend?: 'webgpu' | 'webgl'; weather?: Partial<WeatherAt> | null } = {}) {
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
   camera.position.set(10, 40, -20)
   const terrain = { size: 2048, wrapSize: 2048, heightAt: () => 0, liquidHeightAt: () => options.liquid ?? -Infinity } as unknown as Terrain
   const sky = {
-    clouds: { coverage: 0.6, density: 1, scale: 1, elevation: 0.5, speed: 0, offset: { x: 0, y: 0 }, atmosphere: 1, worldSize: 2048 },
     horizonColor: new THREE.Color(0.4, 0.5, 0.6), sunColor: new THREE.Color(3, 3, 3), lightDirection: new THREE.Vector3(0, 1, 0),
   } as unknown as FallSky
   const game = { scene, camera, backend: options.backend ?? 'webgpu', ...options.prepare ? { quality: { preparePostChange: options.prepare } } : {} }
-  const fall = new FallingWeather(game as never, terrain, sky, () => (options.vehicle ?? null) as never)
+  const said: WeatherAt = { ...emptyWeather(), rain: 1, cover: 0.7, base: 300, windX: 3, windZ: 1, ...options.weather }
+  const state = { at: (_x: number, _z: number, _t?: number, out = emptyWeather()) => Object.assign(out, said) } as Pick<WeatherState, 'at'>
+  const fall = new FallingWeather(game as never, terrain, sky, () => (options.vehicle ?? null) as never, () => options.weather === null ? null : state)
   made.push(fall)
   return { scene, camera, fall }
 }
 
 afterEach(() => {
   for (const fall of made.splice(0)) fall.dispose()
-  for (const param of [weatherFall, fallHold]) params.set(param.def.id, param.def.default)
+  for (const param of [weatherFall, fallHold, fallCount, fallVeils]) params.set(param.def.id, param.def.default)
   params.set('terrain.look', params.get('terrain.look')!.def.default)
   setCopyDeviceForTest(undefined)
 })
@@ -57,7 +59,7 @@ describe('falling weather switched off', () => {
     expect(trackedAcrossWater().size).toBe(tracked)
     // Not one audio node either: the context is never touched.
     const context = new Proxy({}, { get() { throw new Error('an audio node was made') } }) as BaseAudioContext
-    expect(stepFallVoice(undefined, context, {} as AudioNode, true, 1)).toBeUndefined()
+    expect(keepFallVoice(undefined, context, {} as AudioNode)).toBeUndefined()
   })
 
   it('takes everything with it when it is switched off in play', () => {
@@ -88,6 +90,48 @@ describe('falling weather switched off', () => {
     fall.update(1 / 60)
     waiting.pop()!()
     expect(scene.children).toHaveLength(0)
+  })
+
+  it('builds once for two changes behind one veil', () => {
+    params.set('terrain.look', ALPINE)
+    const waiting: (() => void)[] = []
+    const { fall } = world({ prepare: (_label, apply) => { waiting.push(apply) } })
+    params.set(weatherFall.def.id, 1); fall.update(1 / 60)
+    params.set(weatherFall.def.id, 2); fall.update(1 / 60)
+    expect(waiting).toHaveLength(2)
+    waiting[0]()
+    const built = [...fall.meshes]
+    expect(built).toHaveLength(2)
+    waiting[1]()
+    expect(fall.meshes).toEqual(built)
+  })
+
+  it('is neither built nor heard at a level that draws none, and comes with the climb', () => {
+    params.set('terrain.look', ALPINE); params.set(fallHold.def.id, 1); params.set(weatherFall.def.id, 2)
+    params.set(fallCount.def.id, 0); params.set(fallVeils.def.id, 0)
+    const veil = vi.fn()
+    const { scene, fall } = world({ prepare: veil })
+    fall.update(1 / 60)
+    expect(scene.children).toHaveLength(0)
+    const silent = new Proxy({}, { get() { throw new Error('an audio node was made') } }) as BaseAudioContext
+    expect(keepFallVoice(undefined, silent, {} as AudioNode)).toBeUndefined()
+    // A level with flakes and no curtains, then one with both: each under the climb's own cover.
+    params.set(fallCount.def.id, 900); fall.prepareClimb()
+    expect(fall.meshes.map(m => m.name)).toEqual(['falling-flakes'])
+    params.set(fallVeils.def.id, 8); fall.prepareClimb()
+    const built = [...fall.meshes]
+    expect(built.map(m => m.name)).toEqual(['falling-flakes', 'falling-curtains'])
+    fall.update(1 / 60)
+    expect(fallNow.amount).toBeGreaterThan(0)
+    // Shed in play: unseen and silent at once, but kept, so the climb back in play builds nothing in view.
+    params.set(fallCount.def.id, 0); params.set(fallVeils.def.id, 0)
+    fall.update(1 / 60)
+    expect(built.map(m => m.visible)).toEqual([false, false])
+    expect(fallNow.amount).toBe(0)
+    params.set(fallCount.def.id, 900); params.set(fallVeils.def.id, 8)
+    fall.update(1 / 60)
+    expect(fall.meshes).toEqual(built)
+    expect(veil).not.toHaveBeenCalled()
   })
 })
 
@@ -166,6 +210,24 @@ describe('falling weather', () => {
     moon.fall.update(1 / 60)
     expect(moon.fall.meshes[0].visible).toBe(false)
     expect(fallNow.amount).toBe(0)
+  })
+
+  it('stops at the cloud everyone shares, whatever this player has done to the picture of it', () => {
+    params.set('terrain.look', ALPINE); params.set(fallHold.def.id, 1); params.set(weatherFall.def.id, 1)
+    const slider = params.get('post.cloudBase')!
+    params.set('post.cloudBase', slider.def.max!)
+    try {
+      // The camera is at 40 m.
+      for (const [base, falls] of [[30, false], [300, true]] as const) {
+        const { fall } = world({ weather: { base } })
+        fall.update(1 / 60)
+        expect(fall.meshes[0].visible, `base ${base}`).toBe(falls)
+      }
+    } finally { params.set('post.cloudBase', slider.def.default) }
+    // No world, as in the lobby: no weather to fall.
+    const { fall } = world({ weather: null })
+    fall.update(1 / 60)
+    expect(fall.meshes[0].visible).toBe(false)
   })
 
   it('keeps out of the driven cockpit on dry land, where the water cutout is switched off', () => {
