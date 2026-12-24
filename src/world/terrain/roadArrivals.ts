@@ -151,12 +151,14 @@ const TAUT_SPAN = 40
 const ROUND_TIGHT = 10
 const ROUND_WIDE = 60
 /**
- * A search stops at this much cost (metres of road made dearer by grade, slope across, cutting
- * and company). A trial, 24 December 2026: the dearest road laid on 120 census worlds ends at 3114
- * (Ares), and this is a quarter above it, so no road should move. It stays only if the cold
- * roads pass falls by 5 ms or more on three kinds; otherwise it goes back to no limit.
+ * A road search runs until it has settled everything it can reach. A limit was tried on
+ * 24 December 2026 (stop at 3900 of cost, a quarter above the dearest road laid on the 120 census
+ * worlds, 3114 on Ares) and taken out again: the roads were identical, the points settled fell on
+ * one kind of ten by a tenth of a thousand, and the cold roads pass moved by run to run noise
+ * (two kinds 5 ms down, three 5 ms up). A world is 2048 m across, so a search has covered what
+ * it can reach long before any limit worth setting.
  */
-const SEARCH_REACH = 3900
+const SEARCH_REACH = Infinity
 const DOT_END = 0.92
 const DOT_SEARCH = 0.8
 const DOT_SADDLE = 0.5
