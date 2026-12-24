@@ -2,7 +2,7 @@
 //
 //   cd <the worktree to film> && tools/heavy.sh node <this file> <out> [list,list] [--only=text]
 //
-// Lists: ice, leads, drive, sky. Each opens the worlds it needs, side by side, so a run takes about as long
+// Lists: ice, pod, leads, drive, sky. Each opens the worlds it needs, side by side, so a run takes about as long
 // as its longest world. It starts and stops its own server for the folder it is run from, on a free
 // port, with no room server. Every take is checked by the stage; a refused one fails the run.
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -111,6 +111,31 @@ const LISTS = {
       { file: 'foxes-playing.jpg', need: play, also: mates(play, 1, 8), shows: 'both foxes at their game', offset: [2, 1.2, 4.5], minPixels: 40 },
       { file: 'fox-leaping.jpg', need: at('Arctic fox', 'leap'), shows: 'a pounce into the snow', offset: [.8, .7, 3], minPixels: 50 },
       { file: 'fox-close.jpg', need: at('Arctic fox', 'rest'), shows: 'the near level, coat and face', offset: [1.3, .35, .7], minPixels: 150 },
+    ])
+    return film
+  },
+
+  /** The narwhals (#1019), at the lead width players get; wider only when that world has no home for a pod, and it says so. */
+  async pod(browser, base, folder, size, tag) {
+    const page = await openWorld(browser, { base, planet: 'ice', seed: SEED.ice, ...size })
+    const film = await stageFor(page, folder)
+    let rows = await scanIce(film, page, folder), width = 'as shipped'
+    const whale = act => momentOf(rows, 'Narwhal', act, { dry: false })
+    if (!whale('travel')) {
+      width = 45
+      await page.evaluate(w => window.mira.params.set('sea.leads.width', w), width)
+      await page.waitForTimeout(4000)
+      rows = await scanIce(film, page, folder)
+    }
+    await writeFile(join(folder, `${tag}pod.json`), JSON.stringify({ leadWidth: width }))
+    console.log('POD lead width', width)
+    const travel = whale('travel'), rest = whale('rest'), tusk = whale('tusk') ?? null, others = (m, n) => m ? beside(rows, m, 'Narwhal', 25).slice(0, n) : []
+    await roll(film, tag, [
+      { file: 'narwhal-breathing.jpg', need: whale('breathe'), shows: 'surfacing tusk first, from the bank', offset: [6, 1.6, 8], side: 'air', park: 0 },
+      { file: 'narwhals-resting.jpg', need: rest, also: others(rest, 2), shows: 'the circle, tusks up out of the water', offset: [10, 2.5, 6], side: 'air', fov: 55, minPixels: 40, park: 0 },
+      { file: 'narwhals-tusking.jpg', need: tusk, also: others(tusk, 1), shows: 'two tusks slowly crossing: the greeting', offset: [5, 1.2, 4], side: 'air', fov: 55, park: 0 },
+      { file: 'narwhals-passing.jpg', need: travel, also: others(travel, 1), shows: 'under water, as a diving player sees them', offset: [8, -.8, 5], side: 'water', fov: 60, park: 0 },
+      { file: 'narwhals-from-above.jpg', need: travel, also: others(travel, 1), shows: 'the mottled backs between the ice edges', offset: [-1, 16, 1], side: 'air', fov: 60, minPixels: 40, park: 0 },
     ])
     return film
   },
