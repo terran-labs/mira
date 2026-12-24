@@ -11,6 +11,7 @@ import { AlpineIceGround, STREAM_TUCK, tuckStreamIce } from '../../src/world/ter
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { Volcanics } from '../../src/world/terrain/volcanics'
+import { POOL_EDGE } from '../../src/world/water/bed'
 import { sharedTerrain } from '../world/sharedTerrain'
 
 const saved = params.snapshot('all')
@@ -53,8 +54,8 @@ function streamOnLake(volcanics: Volcanics, ground: Ground) {
   const view = volcanics as unknown as View
   const of = (material: THREE.Material) => view.meshes.filter(m => m.mesh.material === material).map(m => m.mesh.geometry)
   // A spring's pool thins away over its stream at the cave's door (#819), so it wears the streams'
-  // ice, and the stream runs on under it. Its edge value says which it is (surface.ts buildPoolSheet).
-  const pool = (g: THREE.BufferGeometry): boolean => g.getAttribute('edge').getX(0) <= -1
+  // ice, and the stream runs on under it. Its edge value says which it is.
+  const pool = (g: THREE.BufferGeometry): boolean => g.getAttribute('edge').getX(0) === POOL_EDGE
   const pools = of(view.riverIce).filter(pool), running = of(view.riverIce).filter(g => !pool(g))
   const lakes = new AlpineIceGround(), still = new AlpineIceGround(), ice = new AlpineIceGround()
   for (const g of of(view.seaIce)) { lakes.add(g); still.add(g); ice.add(g) }

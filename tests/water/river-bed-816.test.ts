@@ -25,6 +25,26 @@ describe('river sediment', () => {
   })
 })
 
+describe('the bed of a pool in a cave (#819)', () => {
+  it('lies under the water and nowhere on the dry ground round it', () => {
+    const wet = (x: number, z: number) => x > -10 && x < 10 && z > -14 && z < 6
+    const bed = new RiverBed([], 2048, 12, 2, [{ y: 30, x: -20, z: -24, nx: 41, nz: 41, wet }])
+    for (const [ex, ez] of [[0, 0], [2048 + 7, -9]] as const) {
+      bed.update(ex, ez)
+      const origin = bed.rows[0], n = Math.sqrt(bed.rows.length - 1)
+      let under = 0
+      for (let k = 1; k < bed.rows.length; k++) {
+        const x = origin.x + (k - 1) % n * 4, z = origin.y + Math.floor((k - 1) / n) * 4
+        const inside = wet(x - Math.round(x / 2048) * 2048, z)
+        expect(bed.rows[k].x > 0, `${x}, ${z}`).toBe(inside)
+        if (inside) { under++; expect(bed.rows[k].y).toBe(30) }
+      }
+      expect(under).toBe(25)
+      expect(origin.z).toBe(1)
+    }
+  })
+})
+
 describe('the gravel phones read', () => {
   it('is stones on sand and meets itself at every edge', () => {
     const n = 512, px = gravelPixels(n)

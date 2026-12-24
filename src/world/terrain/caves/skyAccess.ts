@@ -57,6 +57,11 @@ export interface Enclosure {
    * roof's top there in world metres (a point above `roof - ROOF_SKIN` is outside, on the hill or the hood).
    */
   column(s: number, t: number, wx: number, wz: number, out: ColumnSample): void
+  /**
+   * Whether air runs from an open column to the passage beside it, both in world metres. Left out where
+   * every such pair is a way in. A side pocket may run close behind the wall of its own valley (#819).
+   */
+  joined?(openX: number, openZ: number, x: number, z: number): boolean
 }
 export interface ColumnSample { kind: ColumnKind; roof: number; crown?: number }
 export const enum ColumnKind { Open = 0, Passage = 1, Rock = 2 }
@@ -113,6 +118,10 @@ export function* buildEnclosureGridSteps(e: Enclosure, out: { grid?: AccessGrid 
     }
     yield
   }
+  const placeX = (k: number) => e.x + (s0 + k % ns * ACCESS_CELL) * e.dirX - (t0 + Math.floor(k / ns) * ACCESS_CELL) * e.dirZ
+  const placeZ = (k: number) => e.z + (s0 + k % ns * ACCESS_CELL) * e.dirZ + (t0 + Math.floor(k / ns) * ACCESS_CELL) * e.dirX
+  /** Whether light and wheels can go from an open cell into the passage cell beside it. */
+  const leads = (open: number, inside: number) => !e.joined || e.joined(placeX(open), placeZ(open), placeX(inside), placeZ(inside))
   // Shortest path from the openings through the passage (8-neighbour, Dijkstra on a binary heap).
   d.fill(Infinity)
   const heap = new MinHeap()
@@ -133,7 +142,7 @@ export function* buildEnclosureGridSteps(e: Enclosure, out: { grid?: AccessGrid 
         const q = jj * ns + ii
         if (kind[q] !== ColumnKind.Passage) continue
         const nd = dk + (di !== 0 && dj !== 0 ? DIAG : ACCESS_CELL)
-        if (nd < d[q]) { d[q] = nd; heap.push(q, nd) }
+        if (nd < d[q] && (kind[k] !== ColumnKind.Open || leads(k, q))) { d[q] = nd; heap.push(q, nd) }
       }
     }
     if (++pops % FLOOD_STEP === 0) yield
@@ -154,7 +163,7 @@ export function* buildEnclosureGridSteps(e: Enclosure, out: { grid?: AccessGrid 
       if (jj < 0 || jj >= nt) continue
       for (let di = -1; di <= 1; di++) {
         const ii = i + di
-        if (ii >= 0 && ii < ns && kind[jj * ns + ii] === ColumnKind.Passage) { beside = true; break }
+        if (ii >= 0 && ii < ns && kind[jj * ns + ii] === ColumnKind.Passage && leads(k, jj * ns + ii)) { beside = true; break }
       }
     }
     if (beside) { away[k] = 0; heap.push(k, 0) }
@@ -227,7 +236,7 @@ export function* buildEnclosureGridSteps(e: Enclosure, out: { grid?: AccessGrid 
  * breadth under the hill, patches of its open face counted as inside and were lit as a cave.
  */
 function roofBetween(ns: number, nt: number, kind: Uint8Array, crown: Float32Array, roof: Float32Array): void {
-  const high = crown.slice()
+  const high = crown.slice(), top = roof.slice()
   for (let j = 0; j < nt; j++) for (let i = 0; i < ns; i++) {
     const k = j * ns + i
     if (kind[k] === ColumnKind.Open) continue
@@ -235,6 +244,12 @@ function roofBetween(ns: number, nt: number, kind: Uint8Array, crown: Float32Arr
       if (i + di < 0 || j + dj < 0 || i + di >= ns || j + dj >= nt) continue
       const c = crown[k + dj * ns + di]
       if (c > high[k]) high[k] = c
+    }
+    if (high[k] === -Infinity) {
+      // No hollow by here: under the hill's lowest corner, or the foot of a sheer wall reads as under cover
+      // where its height leaps between two cells, and wears black and brown teeth.
+      for (let dj = Math.max(-1, -j); dj <= 1 && j + dj < nt; dj++) for (let di = Math.max(-1, -i); di <= 1 && i + di < ns; di++) roof[k] = Math.min(roof[k], top[k + dj * ns + di])
+      continue
     }
     const thick = roof[k] - high[k]
     if (Number.isFinite(thick) && thick > 2 * ROOF_SKIN) roof[k] -= thick / 2 - ROOF_SKIN
@@ -361,8 +376,9 @@ export function cavernEnclosure(data: TerrainData, c: CavernPlacement): Enclosur
   const outside = THRESHOLD_OUTSIDE + THRESHOLD_EDGE
   sMin = Math.min(sMin, (Number.isFinite(c.portal) ? c.portal : 0) - outside)
   if (c.through) sMax = Math.max(sMax, (c.exitPortal ?? endS) + outside)
+  const { solved } = c
   return {
-    x: c.x, z: c.z, dirX: c.dirX, dirZ: c.dirZ, sMin, sMax, tMin, tMax, baseY: c.y, own: c.solved !== undefined,
+    x: c.x, z: c.z, dirX: c.dirX, dirZ: c.dirZ, sMin, sMax, tMin, tMax, baseY: c.y, own: solved !== undefined,
     column(s, t, wx, wz, out) {
       // The hill as it was before the carve: the cavity lies under it.
       const top = cavernRoofAt(data, c, wx, wz)
@@ -391,6 +407,14 @@ export function cavernEnclosure(data: TerrainData, c: CavernPlacement): Enclosur
       out.kind = !covered || skylight ? ColumnKind.Open : inPlan ? ColumnKind.Passage : ColumnKind.Rock
       out.roof = top
     },
+    joined: solved && ((openX, openZ, x, z) => {
+      const roof = cavernRoofAt(data, c, x, z), midX = (openX + x) / 2, midZ = (openZ + z) / 2
+      const openTop = cavernRoofAt(data, c, openX, openZ), midTop = cavernRoofAt(data, c, midX, midZ)
+      for (let y = c.y + 0.5; y < roof && y < solved.top; y += 0.5) {
+        if (solvedRockAt(solved, x, y, z) < 0 && (y > midTop || solvedRockAt(solved, midX, y, midZ) < 0) && (y > openTop || solvedRockAt(solved, openX, y, openZ) < 0)) return true
+      }
+      return false
+    }),
   }
 }
 

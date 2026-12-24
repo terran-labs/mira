@@ -15,7 +15,7 @@
  * Evaluated once per pixel and shared by the sky light, the sky reflection, the night key and the
  * fog (terminatorNodes.ts caches it per shader build).
  */
-import { DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector2, Vector3, Vector4, ClampToEdgeWrapping, type Material, type NodeBuilder } from 'three/webgpu'
+import { Color, DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector2, Vector3, Vector4, ClampToEdgeWrapping, type Material, type NodeBuilder } from 'three/webgpu'
 import { Fn, If, abs, bool, exp, float, max, min, mix, renderGroup, select, smoothstep, texture, uniform, vec2, vec3, wgslFn } from 'three/tsl'
 import { useShaderF16 } from '../../../core/shaderF16'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
@@ -397,6 +397,9 @@ export const openGroundMinimumRadiance: N = uniform(openMinValue).setGroup(rende
   const k = night * exposedForShown(target, liveGrade) / (CAVE_MIN_EDGE * exposure)
   return openMinValue.set(CAVE_MIN_TINT[0] * k, CAVE_MIN_TINT[1] * k, CAVE_MIN_TINT[2] * k)
 })
+
+/** The sun's light on open level ground, black once it has set. ProceduralTerrain.ts sets it once a frame. */
+export const sunOnOpenGround: N = uniform(new Color(0, 0, 0)).setGroup(renderGroup)
 
 /**
  * How much a point is inside a cave, for the walls' minimum: 0 in open air, all of it a short way past

@@ -15,7 +15,7 @@ import { longFrames } from '../../core/longFrames'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, Loop, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, color, cos, dot, float, floor, inverseSqrt, max, min, mix, mod as wrap,
+  Fn, If, Loop, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, color, cos, diffuseColor, dot, float, floor, inverseSqrt, max, min, mix, mod as wrap,
   normalGeometry, normalView, positionView, positionWorld, pow, renderGroup, select, sin, smoothstep, step, texture, time,
   uniform, uniformArray, vec2, vec3, vec4, viewportSize, wgslFn, length, round,
 } from 'three/tsl'
@@ -65,7 +65,7 @@ import {
 } from './macroRelief'
 import { caveAccessAt, caveOwnRockAt, caveThresholdAt, daylightAt } from '../sky/terminatorNodes'
 import { mouthBlendAt, mouthSkyShare, mouthSurface, setMouthPalette } from './caves/mouthBlend'
-import { caveMinimumRadiance, doorwayInside, setTerrainSkyHeight } from './caves/skyAccessNodes'
+import { caveMinimumRadiance, doorwayInside, setTerrainSkyHeight, sunOnOpenGround } from './caves/skyAccessNodes'
 import { graniteSurfaceNodes, outdoorMinimum } from './alpineCliffs/surface'
 import { SNOW_SHARE, SNOW_TINT, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
 import { waterSeaFrozen } from '../water/params'
@@ -2941,6 +2941,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         if (shadeCover) out.assign(shadeCover(p, out))
       }
       if (!biomeLava) {
+        // The mouth's earth first, so a stream's gravel lies on it and runs on into the cave.
+        shadeCaveMouth(out)
         shadeRiverBed(p, out, {
           distance: camDist, normal: surfaceNormal, sun: sunDir, daylight: sunDaylight,
           pixel: pDx.dot(pDx).mul(pDy.dot(pDy)).sqrt().sqrt(), lean: isLeanMobile,
@@ -2964,14 +2966,18 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const caveOwnRock: GroundNode = caveOwnRockAt(p)
   const caveMouth: GroundNode = mouthBlendAt(p, caveThreshold).toVar()
   const caveMouthNatural = () => float(1).sub(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder))).clamp(0, 1)
-  const withCaveMouthColour = (colour: GroundNode): GroundNode => Fn(() => {
+  const shadeCaveMouth = (out: GroundNode): void => {
     // The weights first, at the top level: the shared cave lookup is assigned where it is first built.
     const mouth = vec4(caveMouth).toVar()
-    const out = vec3(colour).toVar()
     If(max(mouth.x, mouth.y).greaterThan(0.001), () => {
       const steep = smoothstep(0.25, 0.65, float(1).sub(vec3(surfaceNormal).y))
       out.assign(mix(out, mouthSurface(out, mouth, steep, caveOwnRock), caveMouthNatural()))
     })
+  }
+  // Everywhere but on lava worlds buildColour has laid it already, under the river's gravel.
+  const withCaveMouthColour = (colour: GroundNode): GroundNode => !biomeLava ? colour : Fn(() => {
+    const out = vec3(colour).toVar()
+    shadeCaveMouth(out)
     return out
   })()
   // Bare earth and stone are matte, as the cave rock is where it meets the ground (rockMaterial.ts, 0.92).
@@ -3083,13 +3089,25 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     return out
   })()
   let curKerbMarkerEmissive: GroundNode = vec3(0)
-  const caveGroundMinimum: GroundNode = Fn(() => {
+  /** What a cave's lava throws on the rock that looks on it, before the rock's own colour. */
+  const CAVE_LAVA_LIGHT = vec3(3, 1.15, 0.24)
+  // Built with each material build, not once: what a pool throws depends on the world's liquid.
+  const caveGroundMinimum = (): GroundNode => Fn(() => {
     const out = vec3(0).toVar()
     // Inside a cave the cave's minimum; in the open at night the open ground's, which is kept above it so
     // a cave always reads darker than outside (#715). Both are on-screen values held through the grade.
     const within = doorwayInside(caveAccessAt(positionWorld), caveThreshold, caveOwnRock).toVar()
     const { form, floor: openFloor } = outdoorMinimum(normalView)
     out.assign(mix(openFloor, caveMinimumRadiance.mul(form), within))
+    // A spring cave's pool lights the rock that looks on it (#819): lava by its own glow, water with the
+    // daylight that comes in at the mouth.
+    if (clipmap) {
+      const lit = float(clipmap.poolLit).toVar()
+      If(lit.greaterThan(0.002), () => {
+        const thrown = biomeLava ? CAVE_LAVA_LIGHT.mul(glow) : sunOnOpenGround.mul(caveAccessAt(positionWorld)).mul(0.55 / Math.PI)
+        out.addAssign(diffuseColor.rgb.mul(thrown).mul(lit))
+      })
+    }
     return out
   })()
   // `contact`: the #685 trial contact from the banks (bankGround), (height, weight, gloss), while they are drawn.
@@ -3122,7 +3140,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // Cave floors never go fully black either (#715): where the terrain's own ground runs inside a cave,
     // the same faint cool minimum as the cave rock, scaled by neither the night level, the depth nor the
     // ground's colour, and nothing in open air.
-    em = em.add(caveGroundMinimum)
+    em = em.add(caveGroundMinimum())
     return em
   }
 

@@ -51,3 +51,14 @@ export const NO_BED = (() => {
   return map
 })()
 
+/**
+ * A cave's pool (#819), in the attributes every inland sheet carries. Its `edge` is this, over twice the
+ * 1e4 of other still water, so whatever reads the edge as a distance finds open water. The shared bed map
+ * holds the hill over the cave, so `flowSpeed`, which still water has no use for, carries the pool's depth.
+ * How much of the sheet is there to see is the second of `confluence`, as on any end that thins away.
+ */
+export const POOL_EDGE = 2.5e4
+/** An `edge` over this is a cave's pool. */
+export const POOL_EDGE_LEAST = 1.7e4
+/** The share of the sun a cave's walls send back, about: water in there mirrors that where it cannot see the sky. */
+export const CAVE_WALL_SHINE = 0.025

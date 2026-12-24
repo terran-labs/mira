@@ -33,7 +33,7 @@ import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { Caverns } from '../../src/world/terrain/caves/Caverns'
 import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
-import { centreline, chamberCentreS, floorAt, toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
+import { centreline, chamberCentreS, floorAt, isSpringOutlet, toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume, cavernRoofAt } from '../../src/world/terrain/caves/cavernVolume'
 import {
   CaveFindsObject, FIND_FAMILIES_PLACED, FIND_SPACING, FINDS_PER_CAVE, buildFindGeometry, createCaveFindMaterial, planCaveFinds,
@@ -325,7 +325,7 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
     }
   })
 
-  it('expands valley-to-valley crystal tunnels to Alpine, Archipelago, Ice, and Mire with dry portals, water safety, and Alpine 373048 outlet preservation (#662)', () => {
+  it('expands valley-to-valley crystal tunnels to Alpine, Archipelago, Ice, and Mire with dry portals, water safety, and a cave of its own for the Alpine 373048 spring (#662)', () => {
     const w = { x: 0, z: 0 }
     for (const [planet, seed] of [['alpine', 7], ['archipelago', 7], ['ice', 7], ['swamp', 7]] as const) {
       const { data, ground } = buildWorld(planet, seed, 1)
@@ -365,11 +365,10 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
       expect(again.caverns!.length).toBe(caverns.length)
     }
 
-    // Alpine 373048 preserves #572 carved cliff spring outlet untouched alongside excavated sea caves.
-    const a373 = buildWorld('alpine', 373048, 1).data
-    expect((a373.caverns ?? []).length).toBeGreaterThanOrEqual(1)
-    expect(a373.caverns![0].outletPilot).toBe(true)
-    expect((a373.caverns ?? []).filter(c => c.outletPilot)).toHaveLength(1)
+    // Alpine 373048's hand-placed outlet (#572) has given way to a cave of its own (#819), beside the excavated ones.
+    const outlets = (buildWorld('alpine', 373048, 1).data.caverns ?? []).filter(isSpringOutlet)
+    expect(outlets.length).toBeGreaterThanOrEqual(1)
+    expect(outlets.every(c => c.solved && !c.outletPilot)).toBe(true)
 
     // Verify unobstructed Rapier drive-through bore + solid exterior mountain roof + zero hanging
     // portal ground triangles on Archipelago 7, Alpine 7, and steep-cliff Ice 7.

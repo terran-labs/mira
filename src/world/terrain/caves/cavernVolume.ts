@@ -74,6 +74,8 @@ export interface CavernRockMesh {
   own?: Float32Array
   /** With `own`: the sky the rock round a point leaves it, on top of the hill's own hollows. */
   shade?: Float32Array
+  /** With `own`: how much of the cave's pool a point looks on, 0 to 1. The pool throws its light there. */
+  lit?: Float32Array
   indices: Uint32Array
 }
 
@@ -422,7 +424,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
   let vVol!: Float32Array, vSkin!: Float32Array, vOcc!: Float32Array, vAo!: Float32Array, vFill!: Float32Array, vMouth!: Float32Array, vGlow!: Float32Array
   let under!: Uint8Array, floorVertex!: Uint8Array
   /** Solved caves only (#819): metres in from daylight by sample, and per vertex how far its own light and ground values replace the heightfield's. */
-  let day: Float32Array | null = null, vOwn: Float32Array | null = null, vShade: Float32Array | null = null
+  let day: Float32Array | null = null, vOwn: Float32Array | null = null, vShade: Float32Array | null = null, vLit: Float32Array | null = null
   let vCursor = 0
 
   const gNx = g.nx, gNz = g.nz
@@ -586,6 +588,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
     vFill = growF(vFill, 1); vMouth = growF(vMouth, 1); vGlow = growF(vGlow, 1); vLift = growF(vLift, 1)
     if (vOwn) vOwn = growF(vOwn, 1)
     if (vShade) vShade = growF(vShade, 1).fill(1, count)
+    if (vLit) vLit = growF(vLit, 1)
     under = growB(under); floorVertex = growB(floorVertex); hillV = growB(hillV); closureV = growB(closureV)
     for (let i = 0; i < added.length; i++) {
       const v = count + i, a = added[i]
@@ -717,6 +720,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
         under = new Uint8Array(count)
         vOwn = c.solved && worldFrame ? new Float32Array(count) : null
         vShade = vOwn ? new Float32Array(count).fill(1) : null
+        vLit = vOwn ? new Float32Array(count) : null
         floorVertex = new Uint8Array(count)
         if (worldFrame) {
           hillV = new Uint8Array(count); closureV = new Uint8Array(count); vLift = new Float32Array(count)
@@ -952,6 +956,9 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             vAo[v] *= shade
             vShade[v] = shade
             vOwn[v] = smoothstep(0, 1.5, deep)
+            // Rock near the pool takes most of what comes off it, and its bed what goes down through it.
+            const over = (y - c.solved!.water) / 7
+            vLit![v] = smoothstep(1.5, 6, deep) * near * (0.72 - 0.08 * nY) / (1 + over * over)
           }
           // A cavern darkens over its first 16 m past the portal; a shallow shelter over most of its roof,
           // and further, so a 10 m overhang reads as a shadowed recess from across a lake (#762).
@@ -1148,6 +1155,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           ao: new Float32Array(rockCount), fill: new Float32Array(rockCount), mouth: new Float32Array(rockCount),
           glow: new Float32Array(rockCount), indices: rockPart.indices,
           own: vOwn ? new Float32Array(rockCount) : undefined, shade: vShade ? new Float32Array(rockCount) : undefined,
+          lit: vLit ? new Float32Array(rockCount) : undefined,
         }
         for (let i = 0; i < rockCount; i++) {
           const v = rockPart.order[i], v3 = v * 3, i3 = i * 3
@@ -1160,6 +1168,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           rock.volcanic[i] = vVol[v]; rock.skin[i] = vSkin[v]; rock.occlusion[i] = vOcc[v]; rock.ao[i] = vAo[v]; rock.fill[i] = vFill[v]; rock.mouth[i] = vMouth[v]; rock.glow[i] = vGlow[v]
           if (rock.own && vOwn) rock.own[i] = vOwn[v]
           if (rock.shade && vShade) rock.shade[i] = vShade[v]
+          if (rock.lit && vLit) rock.lit[i] = vLit[v]
         }
 
         if (real) {

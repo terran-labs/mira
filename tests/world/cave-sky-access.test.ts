@@ -97,6 +97,13 @@ describe('sky access in real caves', () => {
         // Along the floor from each opening toward the deepest point: never rising when no
         // overhead skylight (#805) or interconnecting loop opens a shorter path to the sky.
         const hasSkyOrLoop = Boolean((c.skylights?.length ?? 0) > 0 || (c.loops?.length ?? 0) > 0)
+        if (c.solved) {
+          // A spring cave (#819) has no centreline to walk: its hall, past the threshold, is no brighter than its door.
+          const { mouth, feeder } = c.solved, at = (p: { x: number; z: number }) => skyAccessAt([grids[k]], p.x, c.y + 1, p.z, L, FLOOR)
+          expect(at(feeder)).toBeLessThanOrEqual(at(mouth) + 0.02)
+          deepest = Math.min(deepest, at(feeder))
+          return
+        }
         const walk = (from: number, to: number) => {
           let last = 1
           const step = from < to ? 0.5 : -0.5

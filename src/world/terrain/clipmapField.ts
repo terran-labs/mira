@@ -24,6 +24,8 @@ export const SMOOTH_FLAG = NORMAL_RANGE * NORMAL_RANGE
 export const HOLE_FLAG = 2 ** 22
 /** `userData.clipmapInset` of the doorway of a cave cut from its hill's own rock (#819): an inset that keeps the hill's volcanic share and stands under its own roof. */
 export const INSET_OWN_ROCK = 1.25
+/** Steps in which `insetFrame.w` carries how much of its pool such a cave's rock looks on: `share + 2 * (ao255 + 256 * steps)`. */
+export const POOL_LIT_STEPS = 63
 /**
  * How far a hidden vertex is sunk (m). Its cells are drawn by the inset over it, and the rim cells
  * keep their outer corners, so this only has to put the hidden grid below anything seen through the
@@ -677,12 +679,15 @@ export class ClipmapField {
       // insetFrame.w = share + 2 * round(ao * 255): where the inset stands over a carved pit its own
       // pre-carve occlusion stands in for the atlas's, which describes the pit.
       If(isInset, () => {
-        const code = insetFrame.w.mul(0.5).floor()
-        const share = insetFrame.w.sub(code.mul(2)).clamp(0, 1)
+        const packed = insetFrame.w.mul(0.5).floor().toVar()
+        const share = insetFrame.w.sub(packed.mul(2)).clamp(0, 1)
+        const lit = packed.mul(1 / 256).floor().toVar()
+        const code = packed.sub(lit.mul(256))
         // The doorway of a cave of its hill's own rock is as volcanic as the hill and as dark in its
         // creases, less the sky its own rock takes. Its share is how far in it stands, carried out
-        // past the road distance's cap: no road comes within reach of one.
-        const doorway = vec4(out.x, out.y.mul(code.mul(1 / 255)), out.z, max(out.w, select(share.greaterThan(0), share.add(1).mul(ROAD_DIST_CAP), float(0))))
+        // past the road distance's cap: no road comes within reach of one. Past that again, from 1.5 m
+        // in, is how much of the pool it looks on.
+        const doorway = vec4(out.x, out.y.mul(code.mul(1 / 255)), out.z, max(out.w, select(share.greaterThan(0), share.add(1).add(lit.mul(1 / POOL_LIT_STEPS)).mul(ROAD_DIST_CAP), float(0))))
         out.assign(select(isOwnRock, doorway, mix(vec4(0, code.mul(1 / 255), 0, ROAD_DIST_CAP), out, share)))
       })
       return out
@@ -752,6 +757,8 @@ export class ClipmapField {
       },
       /** On the doorway of a cave cut from its hill's own rock (#819), 0 to 1: how far inside. Elsewhere -1. */
       doorway: select(isOwnRock, clipAttrs.w.mul(1 / ROAD_DIST_CAP).sub(1).clamp(0, 1), float(-1)),
+      /** In such a cave, how much of its pool a point looks on, 0 to 1. Elsewhere 0. */
+      poolLit: select(isOwnRock, clipAttrs.w.mul(1 / ROAD_DIST_CAP).sub(2).clamp(0, 1), float(0)),
       hasMicro: () => this.hasMicro(),
       onMicroEnable: (listener: () => void) => this.onMicroEnable(listener),
     }

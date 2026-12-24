@@ -53,6 +53,7 @@ import { Clipmap, clipmapLayoutFor, clipmapReach } from '../water/clipmap'
 import { qualityLevel } from '../../core/quality'
 import { liquidWaves, type LiquidBody } from '../water/liquidWaves'
 import { surfMaxAmplitude } from '../../../shared/water/surfBreaks'
+import { POOL_EDGE_LEAST } from '../water/bed'
 import { VISUAL_DETAIL_MAX, buildBedTexture, buildPoolSheet, buildRiverSurface, buildStillSurface, createWaterSurface, shoal, type WaterBed } from '../water/surface'
 import { LENS_BAND, updateDrawnSea } from '../water/drawnSurface'
 import { setSeaShield } from '../water/seaShield'
@@ -432,10 +433,11 @@ function frozenRiverMaterial(): THREE.MeshStandardNodeMaterial {
   const frost = fastNoise3(vec3(uv().mul(0.73), 9)).mul(0.22).add(1)
   const interior = edge.sub(1.25)
   const span = interior.div(interior.add(uv().x.abs()).max(0.4))
-  // A spring's pool carries how much of it is left as -1 - share (surface.ts buildPoolSheet).
-  const share = edge.add(1).negate()
-  const inCave = edge.lessThan(-0.5)
-  ice.opacityNode = select(inCave, smoothstep(0, 0.8, share.mul(frost)), smoothstep(0.02, 0.48, depth).mul(smoothstep(0, 0.72, span.mul(frost))))
+  // How much of a cave's pool is there to see (bed.ts POOL_EDGE).
+  const share = attribute<'vec2'>('confluence', 'vec2').y
+  const inCave = edge.greaterThan(POOL_EDGE_LEAST)
+  // A stream comes in over its first two metres, or its snow starts at a ruled line across the pool it leaves.
+  ice.opacityNode = select(inCave, smoothstep(0, 0.8, share.mul(frost)), smoothstep(0.02, 0.48, depth).mul(smoothstep(0, 0.72, span.mul(frost))).mul(smoothstep(0, 2, uv().y)))
   // No snow blows in under the rock, so a cave's pool freezes bare: dark over its deeps, pale where it
   // is thin on its shore, with white cracks and strings of trapped air. Snow white there, it lit the cave.
   const open = vec4(ice.colorNode as THREE.Node<'vec3'>, ice.roughnessNode as THREE.Node<'float'>)
@@ -1272,7 +1274,10 @@ export class Volcanics implements System {
         drawn.push({ ...pieces, drops: pieces.drops.filter(d => riverGrown(r, pieces.points[d.start].x, pieces.points[d.start].z) > 0.45), width: r.width })
         beds.push(item.halfWidths ? { points: riverLine, width: r.width, halves: item.halfWidths, grown: riverLine.map(p => riverGrown(r, p.x, p.z)) } : { points: pieces.points, width: r.width })
       }
-      setRiverBed(this.scene, beds, data.size, waterRiverMaxSpeed.value, data.settings.look)
+      // A spring cave's pool lies on gravel too, back wall to lip (#819): its stream's own bed starts past the
+      // pool, which left the meadow's turf growing under the water in the mouth.
+      const poolBeds = outlets.flatMap(c => c.solved ? [{ y: c.solved.water, x: c.solved.x, z: c.solved.z, nx: c.solved.nx, nz: c.solved.nz, wet: (x: number, z: number) => springPoolBed(c, x, z) !== undefined }] : [])
+      setRiverBed(this.scene, beds, data.size, waterRiverMaxSpeed.value, data.settings.look, poolBeds)
       const falls = fallsFromRivers(drawn).filter(fall => fall.y < iceLine)
       if (level >= 3) falls.push(...cascadeSpraySources(drawn, iceLine))
       this.hasFalls = falls.length > 0

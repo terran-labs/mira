@@ -29,7 +29,7 @@ import {
 } from './params'
 import { clipmapNodes } from './clipmap'
 import { bentGrazing } from '../curve'
-import { NO_BED, type WaterBed } from './bed'
+import { CAVE_WALL_SHINE, NO_BED, POOL_EDGE_LEAST, type WaterBed } from './bed'
 import { aerationLight, riverFlow } from './riverFlow'
 import { cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { waterSurfaceMaterials } from './underwater'
@@ -162,10 +162,8 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
   const churn = vWaterRiverB.x
   const flowSpeed = vWaterRiverA.x
   const edge = vWaterRiverB.y
-  // A cave's pool carries how much of it is there to see in place of an edge, and its depth in place of
-  // a speed: the bed map holds the hill over it (surface.ts buildPoolSheet). Only rivers read either as such.
-  // 0 on such a pool, 1 on all other water.
-  const underSky = step(-0.5, edge)
+  // 1 on a cave's pool, which carries its own depth in place of a speed (bed.ts POOL_EDGE).
+  const cavePool = step(POOL_EDGE_LEAST, edge)
   const riverUv = vWaterRiverB.zw
   const inlandIce = uniform(new THREE.Vector2(0, 0)).setGroup(renderGroup)
 
@@ -432,7 +430,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       hermite(typeof length === 'number' ? float(length) : length, fpGone, invFpSpan)
 
     // Single bilinear bed fetch (no 4-tap triangle split, no 8-tap curvature raymarch).
-    const depth = mix(flowSpeed, vWaterSurfY.sub(bedAt(p.xz)), underSky).toConst()
+    const depth = mix(vWaterSurfY.sub(bedAt(p.xz)), flowSpeed, cavePool).toConst()
     const shoalHere = shoalNode(depth).toConst()
     const grazingHere = bentGrazing(p, cameraPosition).toConst()
 
@@ -647,7 +645,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
 
       const path = sightPath(depth, grazingHere).toConst()
       // How much of a stream is there: its body and foam, then its shine.
-      const riverFade = vec2(max(edge.negate().sub(1), underSky)).toVar()
+      const riverFade = vec2(1).toVar()
       If(uIsRiver, () => {
         const flow = riverFlow(waterNoise3DFn, riverUv, depth, edge, steep, flowSpeed, churn, riverRipple, settle, null, calm ? 0.4 : 1.4).toConst()
         foam.assign(max(foam, flow.x))
@@ -784,7 +782,8 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         // Deep inside roofed sea-grottos and caves the water cannot see the open sky (#715, #724).
         // Slot 0 tracks the cavern nearest the camera and skips on a single uniform branch outside caves.
         const skyOpen = caveSkyAccess(p, 1).toConst()
-        const shine = envSpec.mul(fresnel).add(glint).mul(skyOpen).toConst()
+        // It mirrors the cave's walls there: mirroring nothing, a pool ended in a black band at its far shore.
+        const shine = envSpec.add(sunLightCol.mul(skyOpen.oneMinus().mul(CAVE_WALL_SHINE))).mul(fresnel).add(glint).mul(skyOpen).toConst()
         const body = diffuse.add(aerationLight(foam, current, liquidDaylightNode)).mul(skyOpen).toConst()
         const foamOp = foam.mul(0.9).toConst()
         const opticalGrazing = clearLook ? clearLook.grazing(grazingHere, upNormal, viewDir) : grazingHere

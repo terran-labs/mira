@@ -7,7 +7,9 @@
  *  - a pool nobody can drive to;
  *  - ground that drops a vehicle through the hill over a cave, or through the cave's floor;
  *  - a saved world opened again with its roads, buildings or other caves moved, or a spring with no cave;
- *  - a shelf in the pool that is neither drawn as rock nor known to the game, which wedged a truck.
+ *  - a shelf in the pool that is neither drawn as rock nor known to the game, which wedged a truck;
+ *  - a pool the phone's water draws as dry ground;
+ *  - the open face of a cliff beside a cave drawn black, as if it were under the cave's roof.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
@@ -18,11 +20,15 @@ import { type TerrainData, SPAWN_BLEND_RADIUS, defaultPasses, generateTerrain, p
 import type { CavernPlacement } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { applyRealHoleOpenings, supportBelowAt } from '../../src/world/terrain/caves/realHoles'
+import { buildAccessGrid } from '../../src/world/terrain/caves/skyAccess'
+import { gridDistanceAt } from '../../src/world/terrain/caves/skyAccessParams'
 import { HEAD_REACH } from '../../src/world/terrain/caves/springHead'
 import { type SolvedCave, solvedPlanAt, solvedRockAt } from '../../src/world/terrain/caves/springSolve'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from '../../src/world/terrain/roadConstants'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { POOL_EDGE_LEAST } from '../../src/world/water/bed'
+import { buildPoolSheet, buildStillSurface } from '../../src/world/water/surface'
 
 interface World { name: string; data: TerrainData; caves: (CavernPlacement & { solved: SolvedCave })[]; afterLava: Float32Array }
 
@@ -169,6 +175,36 @@ describe('spring caves in real worlds (#819)', () => {
         expect(off / asked, `${name}, cave ${i}`).toBeLessThan(0.01)
       }
     }
+  })
+
+  it('keeps the dark of a cave off the open hill round it', () => {
+    for (const w of worlds) {
+      const hill = new HeightSampler(w.data)
+      for (const c of w.caves) {
+        const grid = buildAccessGrid(w.data, c), { x, z, nx, nz } = c.solved
+        const dark: string[] = []
+        for (let dz = -12; dz < nz + 12; dz += 0.5) for (let dx = -12; dx < nx + 12; dx += 0.5) {
+          if (solvedPlanAt(c.solved, x + dx, z + dz) < 5) continue
+          const y = hill.heightAt(x + dx, z + dz)
+          if (gridDistanceAt(grid, x + dx, y, z + dz, y) > 0) dark.push(`${x + dx},${z + dz}`)
+        }
+        expect(dark, `${w.name} cave at ${c.x.toFixed(0)}, ${c.z.toFixed(0)}`).toEqual([])
+      }
+    }
+  })
+
+  it('hands every liquid shader a pool it can draw', () => {
+    // Marked by a negative edge, a pool read as a stream's buried skirt on phones, and every cave was dry.
+    const sheet = buildPoolSheet(0, 0, 5, 5, 10, () => 8, x => x < 2 ? 0.5 : 1)!
+    const of = (name: string) => sheet.getAttribute(name)
+    for (let i = 0; i < of('position').count; i++) {
+      expect(of('edge').getX(i), 'far inside its own edge').toBeGreaterThan(POOL_EDGE_LEAST)
+      expect(of('confluence').getX(i), 'still').toBe(1)
+      expect(of('confluence').getY(i), 'how much of it shows').toBe(of('position').getX(i) < 2 ? 0.5 : 1)
+      expect(of('flowSpeed').getX(i), 'its own depth').toBeCloseTo(of('position').getX(i) < 2 ? 1 : 2)
+    }
+    const lake = buildStillSurface({ heightAt: () => 0 }, 0, 5, 0, 10, 2)!
+    expect(Math.max(...lake.getAttribute('edge').array), 'a lake is not taken for one').toBeLessThan(POOL_EDGE_LEAST)
   })
 
   it('gives an older world new springs and moves nothing else', () => {

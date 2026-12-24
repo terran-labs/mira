@@ -1242,10 +1242,12 @@ export function solvedFloorAt(c: SolvedCave, x: number, z: number, from: number)
 /** The seed of a river's cave. */
 export const springSeed = (world: number, river: number): number => subSeed(world, 1900 + river)
 
-/** A mouth worth less than this is not worth having if the hill offers another place. */
-export const PLAIN = 0.15
+/** A mouth worth less than this is too near a plain arch: another place is tried, then other weather. */
+export const PLAIN = 0.18
+/** How often the weather is tried again where every place gave a plain mouth. */
+const AGAIN = 4
 /** What a mouth is worth: its character, less for a hole too small to fold a hill into and for a slot as long as a shed. */
-const worth = ({ character, half, height }: SolvedCave['mouth']): number =>
+export const worth = ({ character, half, height }: SolvedCave['mouth']): number =>
   character - 0.03 * Math.max(0, 8 - half) - 0.03 * Math.max(0, 9 - height) - 0.02 * Math.max(0, half - 16) - 0.03 * Math.max(0, half - 1.6 * height)
 
 /**
@@ -1290,16 +1292,20 @@ export function springSites(
 }
 
 /**
- * Shape the hill at each of `sites` and solve its cave, until one has a mouth of its own; failing
- * that, the least plain of them. `shape` is `shapeHead` with the world's grid and what to keep.
+ * Shape the hill at each of `sites` and solve its cave, until one has a mouth of its own. Where none
+ * has, the best place is worn again by other weather, along other cracks and beds, until it has one.
+ * The owner, 24 December 2026: "every single one is unique", and no more kilns. `shape` is `shapeHead`
+ * with the world's grid and what to keep.
  */
 export function openSpring<T extends SpringSite>(sites: readonly T[], shape: (site: T) => SpringHead<T>): { head: SpringHead<T>; cave: SolvedCave } | undefined {
-  let best: { head: SpringHead<T>; cave: SolvedCave } | undefined
-  for (const site of sites) {
+  let best: { site: T; head: SpringHead<T>; cave: SolvedCave } | undefined
+  const wear = (site: T): boolean => {
     const head = shape(site), cave = solveSpring(head.site, head.heightAt, head.keep)
-    if (!cave) continue
-    if (!best || worth(cave.mouth) > worth(best.cave.mouth)) best = { head, cave }
-    if (worth(best.cave.mouth) >= PLAIN) break
+    if (cave && (!best || worth(cave.mouth) > worth(best.cave.mouth))) best = { site, head, cave }
+    return best !== undefined && worth(best.cave.mouth) >= PLAIN
   }
+  if (sites.some(wear) || !best) return best
+  const { site } = best
+  for (let k = 1; k <= AGAIN; k++) if (wear({ ...site, seed: subSeed(site.seed, k) })) break
   return best
 }

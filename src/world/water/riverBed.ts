@@ -14,6 +14,8 @@ type Point = { x: number; y: number; z: number }
  * `grown`: how much of its width the river has reached at each point, over a headwater (lava.ts riverGrown).
  */
 type Reach = { width: number; points: readonly (Point & { blend?: number })[]; halves?: readonly ContainedHalfWidth[]; grown?: readonly number[] }
+/** A pool in a cave (#819): its water's level, the ground it can cover, and whether there is water at a place. */
+export interface PoolBed { y: number; x: number; z: number; nx: number; nz: number; wet: (x: number, z: number) => boolean }
 /** Soil remains bare just above and outside the water. */
 export const RIVER_MARGIN = 0.85
 export const BANK_RISE = 0.48
@@ -22,9 +24,9 @@ export const BANK_RISE = 0.48
 // Four floats per post, under the 16 KiB uniform limit even on WebGL.
 const N = 29, CELL = 4, MID = (N - 1) / 2
 const fields = new WeakMap<Scene, RiverBed>()
-export function setRiverBed(scene: Scene, reaches: readonly Reach[], size: number, speed: number, look = 2): void {
-  if (!reaches.length) { fields.delete(scene); return }
-  fields.set(scene, new RiverBed(reaches, size, speed, look))
+export function setRiverBed(scene: Scene, reaches: readonly Reach[], size: number, speed: number, look = 2, pools: readonly PoolBed[] = []): void {
+  if (!reaches.length && !pools.length) { fields.delete(scene); return }
+  fields.set(scene, new RiverBed(reaches, size, speed, look, pools))
   anyRiver = true
   drawGravel()
 }
@@ -32,6 +34,22 @@ export function setRiverBed(scene: Scene, reaches: readonly Reach[], size: numbe
 /** The average stone, for ground too far away to draw them one by one. */
 const FAR_STONE = [0.195, 0.182, 0.158] as const
 const ALPINE_LOOK = 2
+
+/** How far inside a pool's edge its posts can tell, metres. */
+const POOL_REACH = 6
+function postsOf(p: PoolBed) {
+  const i = Math.floor(p.x / CELL) - 1, j = Math.floor(p.z / CELL) - 1
+  const wide = Math.ceil(p.nx / CELL) + 3, deep = Math.ceil(p.nz / CELL) + 3
+  const across = 2 * wide + 6, down = 2 * deep + 6, wet = new Uint8Array(across * down), shore = new Float32Array(wide * deep)
+  for (let b = 0; b < down; b++) for (let a = 0; a < across; a++) wet[b * across + a] = p.wet(i * CELL + (a - 3) * 2, j * CELL + (b - 3) * 2) ? 1 : 0
+  for (let b = 0; b < deep; b++) for (let a = 0; a < wide; a++) {
+    const at = (2 * b + 3) * across + 2 * a + 3, inside = wet[at]
+    let least = POOL_REACH
+    for (let v = -3; v <= 3; v++) for (let u = -3; u <= 3; u++) if (wet[at + v * across + u] !== inside) least = Math.min(least, 2 * Math.hypot(u, v) - 1)
+    shore[b * wide + a] = inside ? least : -least
+  }
+  return { y: p.y, i, j, wide, shore }
+}
 
 export class RiverBed {
   readonly rows = Array.from({ length: N * N + 1 }, () => new Vector4())
@@ -42,7 +60,10 @@ export class RiverBed {
   readonly tint = new Vector3(1, 1, 1)
   /** Metres over which the gravel gives way to the ground. Alpine turf ends at a line; softer worlds do not. */
   private readonly soft: number = 0
-  constructor(private readonly reaches: readonly Reach[], private readonly size: number, private readonly speed: number, look = 2) {
+  /** Each pool's posts, on the field's own four metre lattice: how far each is inside the water's edge. */
+  private readonly pools: { y: number; i: number; j: number; wide: number; shore: Float32Array }[]
+  constructor(private readonly reaches: readonly Reach[], private readonly size: number, private readonly speed: number, look = 2, pools: readonly PoolBed[] = []) {
+    this.pools = pools.map(postsOf)
     const { rockDark, rockLight, groundDark, groundLight } = paletteFor(look)
     const rock = new Color(rockDark).lerp(new Color(rockLight), 0.5)
     const luma = Math.max(0.01, rock.r * 0.2126 + rock.g * 0.7152 + rock.b * 0.0722)
@@ -107,6 +128,19 @@ export class RiverBed {
             Math.max(0, Math.min(1, flow + 0.28 * (1 - d / shore) - inside * 1.6)), shore)
           this.rows[0].z = 1
         }
+      }
+    }
+    // Slack water: sand and small stones, wall to wall. Where the stream takes over, whichever is deeper in.
+    const span = Math.round(this.size / CELL)
+    for (const { y, i, j, wide, shore } of this.pools) {
+      const from = i + Math.round((cx - i) / span) * span - (cx - MID), lo = j + Math.round((cz - j) / span) * span - (cz - MID)
+      for (let at = 0; at < shore.length; at++) {
+        const k = from + at % wide, l = lo + Math.floor(at / wide)
+        if (k < 0 || l < 0 || k >= N || l >= N || shore[at] <= -POOL_REACH) continue
+        const row = this.rows[l * N + k + 1]
+        if (shore[at] <= row.x) continue
+        row.set(shore[at], y, 0.3, 0.5)
+        this.rows[0].z = 1
       }
     }
   }

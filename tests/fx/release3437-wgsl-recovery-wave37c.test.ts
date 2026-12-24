@@ -124,6 +124,7 @@ describe('Wave 37C release-3437 WGSL recovery (#151/#445)', () => {
     const rg = new T.PlaneGeometry(10, 10)
     rg.deleteAttribute('normal')
     const n = rg.attributes.position.count
+    rg.setAttribute('flowSpeed', new T.BufferAttribute(new Float32Array(n), 1))
     rg.setAttribute('edge', new T.BufferAttribute(new Float32Array(n).fill(1), 1))
     rg.setAttribute('confluence', new T.BufferAttribute(new Float32Array(n * 2).fill(1), 2))
     const riverMesh = new T.Mesh(rg, river.material)
