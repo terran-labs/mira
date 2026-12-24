@@ -88,3 +88,69 @@ export function uploadLod({ mesh, fade }: LodLevelMesh): boolean {
   }
   return mesh.visible
 }
+
+const pose = new THREE.Matrix4(), size = new THREE.Vector3()
+
+/**
+ * Objects that keep one slot in every level's mesh, because a shader or a spring knows them by it
+ * (`landParting.ts`, `springFlora.ts`). An object is absent from a level's mesh by having no size
+ * there. The meshes hold every object's whole pose when this is made; `first` is the first one's
+ * place in the field. A mesh whose shape has a `lodFade` (`lodWholeShape`) shows both levels
+ * through a hand-over; one without swaps.
+ */
+export class LodSlots {
+  private readonly whole: THREE.Matrix4[] = []
+  private readonly left: Float32Array[]
+  private readonly shown: boolean[]
+
+  constructor(readonly meshes: readonly THREE.InstancedMesh[], private readonly field: LodField, private readonly first: number) {
+    for (let slot = 0; slot < meshes[0].count; slot++) {
+      const matrix = new THREE.Matrix4()
+      meshes[0].getMatrixAt(slot, matrix)
+      this.whole.push(matrix)
+    }
+    this.left = meshes.map(mesh => new Float32Array(mesh.count).fill(1))
+    this.shown = meshes.map(() => false)
+  }
+
+  private write(k: number, slot: number): void {
+    const mesh = this.meshes[k]
+    mesh.setMatrixAt(slot, pose.copy(this.whole[slot]).scale(size.setScalar(this.left[k][slot])))
+    mesh.instanceMatrix.needsUpdate = true
+  }
+
+  /** The object's own pose changed, as when it leans on a spring. */
+  pose(slot: number, matrix: THREE.Matrix4): void {
+    this.whole[slot].copy(matrix)
+    for (let k = 0; k < this.meshes.length; k++) this.write(k, slot)
+  }
+
+  /** Draw one object where its field has it. `left` is how much of it the end of its reach leaves (`lodEdge`): 0 is none. */
+  draw(slot: number, left: number): void {
+    const { level, from, mix } = this.field, i = this.first + slot
+    for (let k = 0; k < this.meshes.length; k++) {
+      const fade = this.meshes[k].geometry.getAttribute('lodFade') as THREE.InstancedBufferAttribute | undefined
+      const leaving = k !== level[i]
+      const drawn = left > 0 && (!leaving || (fade !== undefined && mix[i] < 1 && k === from[i]))
+      const grown = drawn ? Math.fround(left) : 0
+      if (this.left[k][slot] !== grown) {
+        this.left[k][slot] = grown
+        this.write(k, slot)
+      }
+      if (!drawn) continue
+      this.shown[k] = true
+      const share = Math.fround(mix[i] < 1 ? lodFadeValue(mix[i], leaving) : LOD_FADE_SHOWN)
+      if (!fade || fade.array[slot] === share) continue
+      fade.array[slot] = share
+      fade.needsUpdate = true
+    }
+  }
+
+  /** After the last object: show each mesh that holds any. */
+  finish(): void {
+    for (let k = 0; k < this.meshes.length; k++) {
+      this.meshes[k].visible = this.shown[k]
+      this.shown[k] = false
+    }
+  }
+}

@@ -21,6 +21,7 @@ import '../../src/world/terrain/starBloom/StarBlooms'
 import '../../src/world/terrain/mireFlora/grove'
 import '../../src/world/terrain/fireFlora/FireFlora'
 import '../../src/world/terrain/ArchipelagoFerns'
+import '../../src/world/terrain/SucculentGroves'
 
 const FRAME = 1 / 60
 
