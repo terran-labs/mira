@@ -1062,40 +1062,51 @@ export function reeds(): THREE.BufferGeometry {
   return b.build()
 }
 
+/** Where a reed's own colour starts (m): at its foot. Plants are sunk 2 cm (terrain.vegSeat), so nothing hovers. */
+const REED_FOOT = 0.004
+
 /**
- * A reed bed's tussock (#919): a broad stand of stiff upright leaves, a few broken over, with
- * dark seed heads standing among them. Broad enough that neighbouring cells close into one
- * bed along a waterline. `far` is the cheaper shape for the distance: fewer, wider leaves and
- * fewer heads. Leaves take the plant's tint.
+ * A reed bed's tussock (#919): three tufts, the leaves of each springing from one place and
+ * leaning outward, of every height from under half to full, with a seed head standing in each.
+ * About one leaf in four is last year's, pale straw, and half of those are bent over. `far` is the
+ * cheaper shape for the distance: fewer, wider leaves. Leaves take the plant's tint.
+ *
+ * Other plants fade from the ground's colour at the root. A reed stands in wet mud, and the colour
+ * the cover reads for the ground there is the mud's before it is wetted (material.ts, `shoreWet`),
+ * so a faded root came out paler than the mud round it. A reed is its own dark colour to the foot.
  */
 export function reedBed(far = false): THREE.BufferGeometry {
-  const b = new Builder(0.2)
-  const root = C(0x161a0a), mid = C(0x3e4a1c), tip = C(0x8a8444), head = C(0x3e2614)
-  // Last year's leaves: straw, and they keep their own colour whatever the plant's tint.
-  const deadRoot = C(0x4a4026), dead = C(0x8c7a52)
-  const leaves = far ? 15 : 36, wide = far ? 2.4 : 1.25
-  for (let i = 0; i < leaves; i++) {
-    const a = i * 2.4 + 0.2, ring = 0.06 + 0.58 * r01(i, 13)
-    const ox = Math.cos(a + 1.3 * r01(i, 71)) * ring, oz = Math.sin(a + 1.3 * r01(i, 71)) * ring
-    const dx = Math.cos(a), dz = Math.sin(a)
-    const h = 0.62 + 0.38 * r01(i, 37)
-    // One leaf in six is dead straw, and half of those have broken over part way up.
-    const straw = i % 6 === 3, broken = straw && !far && i % 12 === 3
-    const lean = broken ? 0.55 : 0.05 + 0.14 * r01(i, 59)
-    const p0 = [ox, 0, oz]
-    const p1 = [ox + dx * h * lean * 0.25, h * 0.55, oz + dz * h * lean * 0.25]
-    const p2 = [ox + dx * h * lean, broken ? h * 0.72 : h, oz + dz * h * lean]
-    const c0 = straw ? deadRoot : root, c1 = straw ? dead : mid, c2 = straw ? dead : tip, tint = straw ? 0 : 1
-    ribbon(b, p0, p1, 0.017 * wide, 0.014 * wide, c0, c1, 0, 0.5, { tint })
-    ribbon(b, p1, p2, 0.014 * wide, 0.003 * wide, c1, c2, 0.5, 1, { tint })
-  }
-  const heads = far ? 2 : 5
-  for (let i = 0; i < heads; i++) {
-    const a = i * 2.1 + 1, r = 0.05 + 0.36 * r01(i, 23)
-    const x = Math.cos(a) * r, z = Math.sin(a) * r
-    const h = 0.84 + 0.16 * r01(i, 17)
-    stem(b, [[x, 0, z], [x + 0.012, h - 0.17, z]], 0.009 * wide, 0.007 * wide, root, mid, { s1: 0.8 })
-    stem(b, [[x + 0.012, h - 0.17, z], [x + 0.015, h, z]], 0.017 * wide, 0.013 * wide, head, head, { s0: 0.8, s1: 0.95 })
+  const b = new Builder(REED_FOOT)
+  const foot = C(0x241d13), mid = C(0x3e4a1c), tip = C(0x857f42), head = C(0x3e2614)
+  // Last year's leaves keep their own colour whatever the plant's tint.
+  const dead = C(0x7d6c48), deadTip = C(0xab9a70)
+  const leaves = far ? 3 : 7, w = far ? 0.021 : 0.011
+  for (let t = 0; t < 3; t++) {
+    const at = t * 2.1 + 0.4, out = 0.1 + 0.24 * r01(t + 1, 41)
+    const tx = Math.cos(at) * out, tz = Math.sin(at) * out
+    b.blade(tx, tz)
+    for (let i = 0; i < leaves; i++) {
+      const k = t * 7 + i, a = k * 2.4 + 0.3
+      const ox = Math.cos(a), oz = Math.sin(a)
+      // The first leaf stands full height, so both shapes are as tall as the plant is planted.
+      const h = k === 0 ? 1 : 0.42 + 0.55 * r01(k, 37)
+      const straw = k % 4 === 3, bent = straw && k % 8 === 3
+      const lean = k === 0 ? 0.06 : 0.08 + 0.2 * r01(k, 59)
+      const knee = bent ? 0.6 : 0.4
+      const p0 = [tx + ox * 0.03, REED_FOOT, tz + oz * 0.03]
+      const p1 = [p0[0] + ox * h * lean * knee * 0.6, h * knee, p0[2] + oz * h * lean * knee * 0.6]
+      const p2 = bent ? [p1[0] + ox * h * 0.3, h * 0.42, p1[2] + oz * h * 0.3] : [p0[0] + ox * h * lean, h, p0[2] + oz * h * lean]
+      const c1 = straw ? dead : mid, c2 = straw ? deadTip : tip, tint = straw ? 0 : 1
+      ribbon(b, p0, p1, w * 0.6, w, foot, c1, 0, 0.45, { tint })
+      const wx = -oz * w, wz = ox * w
+      b.tri([p1[0] - wx, p1[1], p1[2] - wz], [p1[0] + wx, p1[1], p1[2] + wz], p2, [c1, c1, c2], [0.45, 0.45, 1], tint)
+    }
+    if (far && t === 2) continue
+    // A stalk seen flat, with a seed head that has volume from every side.
+    const h = 0.8 + 0.17 * r01(t + 1, 31), sway = h - 0.16
+    ribbon(b, [tx, REED_FOOT, tz], [tx + 0.02, sway, tz], w * 0.5, w * 0.45, foot, mid, 0, 0.8)
+    if (far) ribbon(b, [tx + 0.02, sway, tz], [tx + 0.024, h, tz], w * 0.8, w * 0.7, head, head, 0.8, 0.95)
+    else stem(b, [[tx + 0.02, sway, tz], [tx + 0.024, h, tz]], w * 1.3, w, head, head, { s0: 0.8, s1: 0.95 })
   }
   return b.build()
 }
@@ -1850,19 +1861,22 @@ function swampLayers(): LayerSpec[] {
       n: 176, spacing: 0.8, shade: true, region: false, shoreMargin: wetland ? MIRE_SEDGE_FROM : undefined, ...grass(6, 0.36, 0x262a10, 0x8a9440, { width: 0.026, curl: 0.1 }),
       grow(c, h, out) {
         const roll = unit(h, 2)
-        // Wetland: sedge stands down to the water in some stretches and leaves the mud bare in the
-        // others, then closes up as the bank climbs.
+        // Wetland: sedge grows in stands with bare mud between, small ones by the water that widen
+        // and run together as the bank climbs. A stand is whole or absent, never thinned to strays.
+        let flats = 0
         if (wetland && c.flow > 0.3) {
-          const flats = smooth(0.3, 0.85, c.flow), rise = c.y - seaLevel()
-          const drift = Math.max(smooth(1.4, 2.8, rise), smooth(MIRE_SEDGE_FROM, 0.7, rise) * smooth(0.5, 0.57, c.patch))
-          if (unit(h, 14) > 1 - flats * (1 - drift)) return
+          flats = smooth(0.3, 0.85, c.flow)
+          const rise = c.y - seaLevel(), from = 0.56 - 0.36 * smooth(0.8, 3, rise)
+          const stand = smooth(from, from + 0.04, c.patch) * smooth(MIRE_SEDGE_FROM, 0.5, rise)
+          if (unit(h, 14) > 1 - flats * (1 - stand)) return
         }
         if (roll > 0.6 + 0.4 * c.flow && roll > 0.6 + 0.4 * smooth(0.4, 0.7, c.patch)) return
         const k = clumped(c, h, out, 2.2)
         if (!k) return
         out.scale = (0.9 + 0.6 * c.flow) * k
         const v = 0.8 + 0.4 * c.clump
-        out.r = v; out.g = v; out.b = v * 0.9
+        // Olive on the mud, where the shipped tips came out lime against it.
+        out.r = v * (1 - 0.12 * flats); out.g = v * (1 - 0.3 * flats); out.b = v * 0.9 * (1 - 0.3 * flats)
       },
     },
     {
@@ -1929,7 +1943,7 @@ function mireReedBeds(): LayerSpec {
       // tussock in six stands nearly at it, and all are shorter up the bank.
       const core = smooth(0.5, 0.66, c.pocket)
       const tall = core > 0.25 && unit(h, 19) < 0.17
-      const share = (tall ? 0.97 : 0.56 + 0.14 * unit(h, 2) + 0.1 * core) * (0.7 + 0.3 * band)
+      const share = (tall ? 0.97 : 0.48 + 0.26 * unit(h, 2) + 0.1 * core) * (0.7 + 0.3 * band)
       // The cover presses every plant under its cap along a tanh curve, so ask for the inverse.
       out.scale = cap * Math.atanh(share)
       out.lx = 0.12 * (unit(h, 7) - 0.5); out.lz = 0.12 * (unit(h, 9) - 0.5)

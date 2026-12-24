@@ -1071,6 +1071,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const glow = uniform(1)
   /** The Mire's wetland ground (#919): 1 on the Mire with terrain.mireWetland on, 0 everywhere else. */
   const mireOn = uniform(0)
+  /** The colour of each of its zones (MIRE_WETLAND, palettes.ts). */
+  const mirePal = { crust: U(MIRE_WETLAND.crust), mud: U(MIRE_WETLAND.mud), turf: U(MIRE_WETLAND.turf) }
   const snowLine = uniform(1e6)
   // Elevation zones (#762, elevationZones.ts): the live snow and ice settings, shares of the summit height.
   // The highest ground: zones are shares of it (setZoneTop; until set, the summit).
@@ -1390,9 +1392,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const h = aboveWaterAt(at).toVar()
           If(h.lessThan(uBlendHi.y).and(h.greaterThan(-MIRE_MUD_DROWNED)), () => {
             const zones = (at === p ? vec4(mireZones) : vec4(mireGroundZones(atN, h, slope, mid))).toVar()
-            const laid = vec3(...MIRE_WETLAND.crust).mul(zones.x)
-              .add(vec3(...MIRE_WETLAND.mud).mul(zones.y))
-              .add(vec3(...MIRE_WETLAND.turf).mul(zones.w))
+            const laid = vec3(mirePal.crust).mul(zones.x)
+              .add(vec3(mirePal.mud).mul(zones.y))
+              .add(vec3(mirePal.turf).mul(zones.w))
               .mul(mid.mul(0.2).add(1))
             const flats = float(1).sub(smoothstep(4, 6, h.add(mid.mul(0.8)).add(big)))
             const dry = smoothstep(-MIRE_MUD_DROWNED, 0, h)
@@ -3925,6 +3927,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     pal.groundDark.value.setHex(from.groundDark)
     pal.groundLight.value.setHex(from.groundLight)
     pal.shore.value.setHex(from.shore)
+    for (const zone of ['crust', 'mud', 'turf'] as const) mirePal[zone].value.setHex(MIRE_WETLAND[zone])
   }
   const stopMireWetland = params.onChange((id) => { if (id === mireWetland.def.id) applyMireWetland() })
 
