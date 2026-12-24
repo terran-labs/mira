@@ -1,5 +1,8 @@
 /**
- * Obsidian residents (issue #863): the Emberling pack, drawn.
+ * Obsidian residents (issue #863): the Emberling pack and the Glasswings, drawn.
+ *
+ * glasswings.ts places three gliders on the shared flight core; this file draws them in the same
+ * batch and coat as the pack, so the whole family is one draw per material per animal.
  *
  * pack.ts decides what every Emberling is doing from the world seed and the room clock; this
  * file builds the five animals, puts them in one shared draw per material (FaunaBatch) and
@@ -44,6 +47,7 @@ import { FaunaBatch } from '../worldFauna/batch'
 import type { WorldFaunaContext } from '../worldFauna'
 import { joint, materials, randomStream } from '../worldFauna/sculpt'
 import { emberling } from './models/emberling'
+import { buildGlasswings, flyerAmong, newGlasswingPose, GLASSWING_CLEARANCE, type Flyer, type GlasswingFlock } from './glasswings'
 import type { EmberlingLook, EmberlingModel } from './models/types'
 import { emberlingPose, newEmberlingFrame, planEmberlings, type EmberlingFrame, type EmberlingPackPlan } from './pack'
 import { EMBERLING_LATE, emberWorld, emberlingHome, emberlingPack } from './species'
@@ -61,7 +65,21 @@ const EASED: readonly (keyof EmberlingLook)[] = [
   'headYaw', 'headPitch', 'tilt', 'neck', 'dip', 'crest', 'tailPitch', 'tailWrap', 'curl', 'fluff', 'arms', 'sleep',
 ]
 
-interface Emberling {
+interface Shielded {
+  shieldState: CreatureShieldState
+  shieldVisual?: CreatureShieldVisual
+  lastShieldPulseSeq?: number
+  shieldRadius: number
+  shieldRx: number
+  shieldRy: number
+  shieldRz: number
+  shieldOffsetX: number
+  shieldOffsetY: number
+}
+/** Anything with a force field: where it is and which way it faces. */
+interface Guarded { shield: Shielded; root: THREE.Object3D; at: { x: number; y: number; z: number; yaw: number } }
+
+interface Emberling extends Shielded {
   member: CreatureMember
   root: THREE.Group
   model: EmberlingModel
@@ -73,15 +91,6 @@ interface Emberling {
   phase: number
   meshes: THREE.Object3D[]
   trip?: CreatureVisit
-  shieldState: CreatureShieldState
-  shieldVisual?: CreatureShieldVisual
-  lastShieldPulseSeq?: number
-  shieldRadius: number
-  shieldRx: number
-  shieldRy: number
-  shieldRz: number
-  shieldOffsetX: number
-  shieldOffsetY: number
 }
 
 export interface ObsidianFaunaHandle {
@@ -89,8 +98,10 @@ export interface ObsidianFaunaHandle {
   dispose(): void
   /** The pack's plan, for tools and tests; absent on a world with no dry glass to live on. */
   emberlings?: EmberlingPackPlan
-  /** Triangles in the near, middle and far levels, all animals. */
-  triangles: readonly number[]
+  /** The gliders and their circuits. */
+  glasswings?: GlasswingFlock
+  /** Triangles of one animal of each kind in its near, middle and far levels. */
+  triangles: { emberling: readonly number[]; glasswing: readonly number[] }
 }
 
 /** True on worlds of black glass and lava. */
@@ -138,7 +149,7 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
     (!pad || dist2W(x, z, pad.x, pad.z) > (PAD_KEEP_OUT + r) ** 2) && (ctx.clear?.(x, z, r) ?? true)
   const world = emberWorld(seed, land, liquid, SEA, keepOut)
   const home = pad ? emberlingHome(seed, pad, world) : undefined
-  if (!home) return { update() {}, dispose() {}, triangles: [0, 0, 0] }
+  if (!home) return { update() {}, dispose() {}, triangles: { emberling: [0, 0, 0], glasswing: [0, 0, 0] } }
 
   const mobile = resolvedQualityProfile() === 'mobile'
   const pack = planEmberlings(world, home)
@@ -162,14 +173,30 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
       shieldRz: .3 * member.spec.scale, shieldOffsetX: 0, shieldOffsetY: .34 * member.spec.scale,
     }
   })
+  const flock = buildGlasswings({ mobile, palette, batch, random: randomStream(seed ^ 0x61a55) }, top,
+    { seed, ground: land, water: liquid, clear: ctx.clear, canopy: GLASSWING_CLEARANCE }, home, seed)
+  const wingShields: Shielded[] = flock.wings.map(() => ({
+    shieldState: createCreatureShieldState(), shieldRadius: 1.6, shieldRx: 1.2, shieldRy: .7, shieldRz: 2.2, shieldOffsetX: 0, shieldOffsetY: 0,
+  }))
+  const wingMeshes: THREE.Object3D[][] = flock.wings.map(() => [])
   batch.build(top, palette.fur, palette.polished, !mobile)
   // Each animal's meshes carry its own pulse of light; the warm-up copies carry none.
+  const levelTriangles = (meshes: readonly THREE.Object3D[]) => ['near', 'middle', 'far'].map(level => meshes
+    .filter(mesh => mesh.name.includes(`, ${level} `))
+    .reduce((sum, mesh) => sum + (mesh as THREE.SkinnedMesh).geometry.index!.count / 3, 0))
   for (const node of top.children) {
     if (!(node as THREE.SkinnedMesh).isSkinnedMesh) continue
     node.userData.glow = 0
     const owner = animals.find(animal => node.name.startsWith(animal.root.name + ','))
     if (owner) owner.meshes.push(node)
+    const wing = flock.wings.findIndex(w => node.name.startsWith(w.root.name + ','))
+    if (wing >= 0) wingMeshes[wing].push(node)
   }
+  const triangles = { emberling: levelTriangles(animals[0].meshes), glasswing: levelTriangles(wingMeshes[0]) }
+  const guarded: Guarded[] = [
+    ...animals.map(animal => ({ shield: animal as Shielded, root: animal.root as THREE.Object3D, at: animal.pose })),
+    ...flock.wings.map((wing, i) => ({ shield: wingShields[i], root: wing.root as THREE.Object3D, at: wing })),
+  ]
 
   // One pooled force field, warmed under the loading cover with the coats.
   const MAX_POOLED_SHIELDS = 2
@@ -207,13 +234,12 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
   const bounceOut = createShieldBounce()
   const cooldowns = new Map<number, number>()
   const fallbackSpeed = (id: number) => calm.get(id)?.speed ?? 0
-  const hideShield = (animal: Emberling) => {
+  const hideShield = (animal: Shielded) => {
     if (!animal.shieldVisual) return
     releaseShield(animal.shieldVisual)
     animal.shieldVisual = undefined
   }
-  const placeShieldActor = (animal: Emberling) => {
-    const { pose } = animal
+  const placeShieldActor = (animal: Shielded, pose: Guarded['at']) => {
     shieldActor.x = pose.x + animal.shieldOffsetX * Math.cos(pose.yaw)
     shieldActor.y = pose.y + animal.shieldOffsetY
     shieldActor.z = pose.z - animal.shieldOffsetX * Math.sin(pose.yaw)
@@ -221,9 +247,9 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
     shieldActor.naturalEscape = false
   }
   let tileX = 0, tileZ = 0
-  const syncShield = (animal: Emberling, dt: number, seconds: number, vehicles: readonly WorldPerson[], cheap: boolean) => {
+  const syncShield = (animal: Shielded, pose: Guarded['at'], dt: number, seconds: number, vehicles: readonly WorldPerson[], cheap: boolean) => {
     if (!(faunaShield.value > 0)) { hideShield(animal); return }
-    placeShieldActor(animal)
+    placeShieldActor(animal, pose)
     if (stepCreatureShield(animal.shieldState, shieldActor, vehicles, seconds, faunaShieldBounce.value, bounceOut, fallbackSpeed, cooldowns, wrapSize)) {
       deflectVehicle(bounceOut.vehicleId, bounceOut.vx, bounceOut.vy, bounceOut.vz, bounceOut.wx, bounceOut.wy, bounceOut.wz)
     }
@@ -232,30 +258,32 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
     if (newPulse) animal.lastShieldPulseSeq = animal.shieldState.pulseSeq
     const visual = animal.shieldVisual ??= acquireShield()
     visual.update(dt, seconds, animal.shieldState, shieldActor.x + tileX, shieldActor.y, shieldActor.z + tileZ,
-      animal.shieldRx, animal.shieldRy, animal.shieldRz, animal.pose.yaw, cheap)
+      animal.shieldRx, animal.shieldRy, animal.shieldRz, pose.yaw, cheap)
     if (!visual.mesh.visible) { releaseShield(visual); animal.shieldVisual = undefined }
   }
   let last = 0
   // A shot is absorbed by the field. The animal inside takes no notice of it at all.
   const unhear = onDisturbance((x, y, z, radius, _source, kind) => {
     if (disposed || kind !== DISTURBANCE_LASER || (game as Game).isPaused || !(faunaShield.value > 0)) return
-    for (const animal of animals) {
-      if (!animal.root.visible) continue
-      placeShieldActor(animal)
-      absorbCreatureShieldLaser(animal.shieldState, shieldActor, x, y, z, radius, last, wrapSize)
+    for (const one of guarded) {
+      if (!one.root.visible) continue
+      placeShieldActor(one.shield, one.at)
+      absorbCreatureShieldLaser(one.shield.shieldState, shieldActor, x, y, z, radius, last, wrapSize)
     }
   })
   let shotDt = 1 / 60, shotNow = 0
   const scanShot = (x: number, y: number, z: number, vx: number, vy: number, vz: number) => {
-    for (const animal of animals) {
-      if (!animal.root.visible) continue
-      placeShieldActor(animal)
-      absorbCreatureShieldShot(animal.shieldState, shieldActor, x, y, z, vx, vy, vz, shotDt, shotNow, wrapSize)
+    for (const one of guarded) {
+      if (!one.root.visible) continue
+      placeShieldActor(one.shield, one.at)
+      absorbCreatureShieldShot(one.shield.shieldState, shieldActor, x, y, z, vx, vy, vz, shotDt, shotNow, wrapSize)
     }
   }
 
   const range = mobile ? 70 : 120, near = mobile ? 4 : 6, mid = mobile ? 12 : 20
   const homeReach = emberlingPack(home).home.radius + 12
+  const wingRange = mobile ? 500 : 900
+  const flyerScratch: Flyer = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 }
   const gaze = { x: 0, z: 0 }
   const standing = { x: 0, z: 0, hx: 1, hz: 0 }
   // The room clock can step when the network first syncs: follow it without a jump unless the
@@ -301,11 +329,13 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
     const simTime = frozen ? last : seconds
     if (!frozen) last = seconds
     const reach = faunaRange.value
-    top.visible = reach > 0 && dist2W(eye.x, eye.z, home!.x, home!.z) < (homeReach + range * reach) ** 2
+    top.visible = reach > 0
     if (!top.visible) {
-      if (!frozen) for (const animal of animals) { hideShield(animal); animal.eased = false }
+      if (!frozen) for (const one of guarded) hideShield(one.shield)
       return
     }
+    // The pack keeps to its home ground: far from it, only the gliders are worth a look.
+    const packNear = dist2W(eye.x, eye.z, home!.x, home!.z) < (homeReach + range * reach) ** 2
     if (hasWrap) {
       const nextX = nearestImage(home!.x, eye.x, wrapSize) - home!.x, nextZ = nearestImage(home!.z, eye.z, wrapSize) - home!.z
       if (nextX !== tileX || nextZ !== tileZ) {
@@ -347,7 +377,7 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
       // person within a stone's throw of the leader. A fast pass is not worth a glance.
       const leader = animals[0].pose
       let guest: WorldPerson | undefined, best = 26 * 26, patient: WorldPerson | undefined
-      if (initialized) for (const person of people) {
+      if (initialized && packNear) for (const person of people) {
         if (!Number.isFinite(person.x + person.z)) continue
         const info = calm.get(person.id)
         if ((info?.speed ?? 0) > 1.5) continue
@@ -369,13 +399,14 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
     const ease = snapped ? 1 : 1 - Math.exp(-9 * dt)
     for (let i = 0; i < animals.length; i++) {
       const animal = animals[i], { member, root, pose, frame, look } = animal
+      if (!packNear) { root.visible = false; hideShield(animal); animal.eased = false; continue }
       emberlingPose(pack, i, shown, land, pose, frame, gazing ? gaze : undefined, animal.trip)
       const distance = dist2W(eye.x, eye.z, pose.x, pose.z) + (eye.y - pose.y) ** 2
       root.visible = distance < (range * reach) ** 2
       root.userData.level = distance > (mid * reach) ** 2 || !close && distance > (near * reach) ** 2 ? 2
         : distance > (near * reach) ** 2 ? 1 : 0
       if (!root.visible) { hideShield(animal); animal.eased = false; continue }
-      if (!paused) syncShield(animal, dt, simTime, vehicles, mobile || distance > 40 * 40)
+      if (!paused) syncShield(animal, pose, dt, simTime, vehicles, mobile || distance > 40 * 40)
       if (!animal.eased) { Object.assign(look, frame.look); animal.eased = true }
       else if (!frozen) for (const key of EASED) look[key] += (frame.look[key] - look[key]) * ease
       if (!frozen) { look.pace = frame.look.pace; look.thrust = frame.look.thrust; look.tailYaw = frame.look.tailYaw; look.armFlap = frame.look.armFlap; look.jaw = frame.look.jaw }
@@ -387,6 +418,21 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
       const glow = (.45 + .4 * breath + .3 * look.crest) * (1 - .6 * look.sleep)
       for (const mesh of animal.meshes) mesh.userData.glow = glow
     }
+    // The gliders. A flyer on a steady course gets company, where that is this client's to decide.
+    const flyer = frozen || creatureRoom() ? undefined : flyerAmong(vehicles, land, flyerScratch)
+    flock.update(shown, dt, frozen, flyer)
+    for (let i = 0; i < flock.wings.length; i++) {
+      const wing = flock.wings[i], shield = wingShields[i]
+      const distance = dist2W(eye.x, eye.z, wing.x, wing.z) + (eye.y - wing.y) ** 2
+      wing.root.visible = distance < (wingRange * reach) ** 2
+      wing.root.userData.level = distance > (90 * reach) ** 2 || !close && distance > (14 * reach) ** 2 ? 2 : distance > (14 * reach) ** 2 ? 1 : 0
+      if (!wing.root.visible) { hideShield(shield); continue }
+      if (!paused) syncShield(shield, wing, dt, simTime, vehicles, mobile || distance > 60 * 60)
+      // Veins of light that swell and fade slowly, each on its own beat, and bank down at the roost.
+      const breath = .5 + .5 * Math.sin(shown * (.37 + .06 * i) + wing.seed * 40)
+      const glow = (.5 + .5 * breath) * (1 - .65 * wing.sleep)
+      for (const mesh of wingMeshes[i]) mesh.userData.glow = glow
+    }
     batch.sync()
   }
 
@@ -394,17 +440,22 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
   const unregisterWildlife = registerWildlifeSource((visit, refX, refZ, queryRadius, wrap) => {
     if (!(faunaRange.value > 0)) return
     const bounded = refX != null && refZ != null && queryRadius != null
+    let packIn = true
     if (bounded) {
       const hx = wrap ? nearestImage(home!.x, refX, wrap) : home!.x, hz = wrap ? nearestImage(home!.z, refZ, wrap) : home!.z
-      if ((hx - refX) ** 2 + (hz - refZ) ** 2 > (homeReach + queryRadius + 6) ** 2) return
+      packIn = (hx - refX) ** 2 + (hz - refZ) ** 2 <= (homeReach + queryRadius + 6) ** 2
     }
     const live = top.visible && Number.isFinite(shown)
     const t = Number.isFinite(shown) ? shown : dayNow()
-    for (let i = 0; i < animals.length; i++) {
+    if (packIn) for (let i = 0; i < animals.length; i++) {
       const animal = animals[i]
       let p = animal.pose
       if (!live || !animal.root.visible) { emberlingPose(pack, i, t, land, scratch, scratchFrame); p = scratch }
       visit(p.x, p.y + animal.shieldOffsetY, p.z, animal.shieldRadius, 3.4, 'obsidian-emberling', 'Emberlings', true)
+    }
+    if (live) for (let i = 0; i < flock.wings.length; i++) {
+      const wing = flock.wings[i]
+      visit(wing.x, wing.y, wing.z, wingShields[i].shieldRadius, 5.4, 'obsidian-glasswing', 'Glasswings', true)
     }
   })
 
@@ -419,11 +470,14 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
     batch.dispose()
     calm.clear()
     cooldowns.clear()
-    for (const animal of animals) {
-      animal.shieldVisual?.dispose()
-      animal.shieldVisual = undefined
-      animal.meshes.length = 0
+    for (const one of guarded) {
+      one.shield.shieldVisual?.dispose()
+      one.shield.shieldVisual = undefined
     }
+    for (const animal of animals) animal.meshes.length = 0
+    for (const meshes of wingMeshes) meshes.length = 0
+    guarded.length = 0
+    flock.wings.length = 0
     for (const pooled of shieldPool) pooled.dispose()
     shieldPool.length = 0
     retire(top)
@@ -454,8 +508,25 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
     }
     animal.root.position.copy(saved)
   }
+  // A Glasswing's field is fitted to it soaring, wings out, and hanging in its cloak.
+  const wingPose = newGlasswingPose()
+  for (let i = 0; i < flock.wings.length; i++) {
+    const wing = flock.wings[i], shield = wingShields[i]
+    wing.root.position.set(0, 0, 0)
+    wing.root.quaternion.identity()
+    const posed = (change: Partial<typeof wingPose>) => () => wing.model.pose({ ...wingPose, ...change }, 0)
+    const fitted = batch.fitEllipsoid(wing.root, [
+      posed({ spread: 1, dihedral: .12 }), posed({ spread: 1, flap: 1 }), posed({ spread: 1, flap: -1 }), posed({ hang: 1, legs: 1, grip: 1 }),
+    ])
+    if (fitted) {
+      shield.shieldOffsetX = fitted.offsetX; shield.shieldOffsetY = fitted.offsetY
+      shield.shieldRx = fitted.rx; shield.shieldRy = fitted.ry; shield.shieldRz = fitted.rz
+      shield.shieldRadius = fitted.radius
+      wing.root.userData.shieldBounds = fitted
+    }
+  }
   update(0)
-  return { update, dispose, emberlings: pack, triangles: batch.triangles }
+  return { update, dispose, emberlings: pack, glasswings: flock, triangles }
 }
 
 /** The Obsidian cast for the lead's mount (creatures/cast.ts): id, matches, create. */

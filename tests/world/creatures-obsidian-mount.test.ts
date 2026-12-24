@@ -60,18 +60,25 @@ describe.each(SEEDS)('the Emberling pack drawn on Obsidian seed %i', seed => {
       const animals = roots()
       expect(animals.length).toBe(5)
       // Per animal, by level: the part contract's budgets (small animal far level under 400).
-      expect(fauna.triangles[0] / 5, 'near triangles each').toBeLessThanOrEqual(6000)
-      expect(fauna.triangles[1] / 5, 'middle triangles each').toBeLessThanOrEqual(1500)
-      expect(fauna.triangles[2] / 5, 'far triangles each').toBeLessThanOrEqual(400)
+      expect(fauna.triangles.emberling[0], 'near triangles each').toBeLessThanOrEqual(6000)
+      expect(fauna.triangles.emberling[1], 'middle triangles each').toBeLessThanOrEqual(1500)
+      expect(fauna.triangles.emberling[2], 'far triangles each').toBeLessThanOrEqual(400)
+      expect(fauna.triangles.emberling[2], 'far triangles each').toBeGreaterThan(0)
+      // A Glasswing is a large animal seen mostly from far off.
+      expect(fauna.triangles.glasswing[0], 'Glasswing near triangles').toBeLessThanOrEqual(7000)
+      expect(fauna.triangles.glasswing[1], 'Glasswing middle triangles').toBeLessThanOrEqual(2000)
+      expect(fauna.triangles.glasswing[2], 'Glasswing far triangles').toBeLessThanOrEqual(500)
+      expect(fauna.triangles.glasswing[2], 'Glasswing far triangles').toBeGreaterThan(0)
       // Standing in the middle of the pack, the five are at most two draws each.
       camera.position.copy(animals[0].position).add(new THREE.Vector3(0, 1, 2))
       fauna.update(1); clock.now += .1; fauna.update(1.1)
       const visible = (scene.getObjectsByProperty('isSkinnedMesh', true) as THREE.SkinnedMesh[]).filter(mesh => mesh.visible)
       expect(visible.length, 'draws').toBeGreaterThan(0)
-      expect(visible.length, 'draws').toBeLessThanOrEqual(10)
+      // Five Emberlings at two draws each close up, three Glasswings at one or two.
+      expect(visible.length, 'draws').toBeLessThanOrEqual(16)
       let seen = 0
       forEachWildlife((x, y, z) => { if (Number.isFinite(x + y + z)) seen++ })
-      expect(seen, 'animals the bots are told of').toBe(5)
+      expect(seen, 'animals the bots are told of').toBe(8)
       expect(wildlifeSourceCount()).toBe(sources + 1)
     } finally { fauna.dispose() }
     expect(wildlifeSourceCount(), 'wildlife sources after dispose').toBe(sources)
