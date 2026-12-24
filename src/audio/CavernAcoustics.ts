@@ -557,7 +557,7 @@ export class CavernAcoustics {
     if (this.disposed) return 0
     let transient = 0
     this.activeDrips.forEach((d) => { transient += d.nodes.length })
-    return this.nodes.length + transient
+    return this.nodes.length + (this.shapeEcho?.nodeCount ?? 0) + transient
   }
 
   private nextRand(): number {

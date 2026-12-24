@@ -569,7 +569,8 @@ export class NetClient implements System {
     // Our horn, told to a room that relays horns (#847). The audio paces it; we only pass it on.
     if (ctx.audio) {
       ctx.audio.onHornSounded = hz => { if (this.connected && this.roomHorn) this.send({ type: 'horn', hz }) }
-      ctx.audio.hornVoice = () => this.hornPlace(this.id)
+      // With the room gone the list of people lingers, and a horn on its own is the plain one.
+      ctx.audio.hornVoice = () => this.connected ? this.hornPlace(this.id) : 0
     }
     this.kind = cleanKind(announcedKind(ctx.kind)) ?? cleanKind((player as VehicleExtras).kind) ?? 'buggy'
     this.vcfg = cleanVehicleConfig((player as VehicleExtras).config)
@@ -2925,9 +2926,10 @@ export class NetClient implements System {
 
   /**
    * A player's place among the people here, by who arrived first (#869). Everyone holds the same
-   * list, so everyone hears the same player on the same part of the chord, and any three people
-   * take its three parts. Room numbers alone would not do: they only climb, so players 1 and 4,
-   * once 2 and 3 have left, would share a part.
+   * list, so everyone hears the same player on the same part of the chord. The first three
+   * people take its three parts and a fourth starts again at the root, so in a bigger room two
+   * people may share a part. Room numbers alone would not do: they only climb, so players 1 and
+   * 4, once 2 and 3 have left, would share one with nobody on the others.
    */
   private hornPlace(id: number): number {
     let place = 0
