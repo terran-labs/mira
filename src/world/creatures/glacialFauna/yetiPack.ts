@@ -103,9 +103,10 @@ export function makePack(b: YetiSkeleton, width: number, mobile: boolean, detail
         colors.push(color.r, color.g, color.b)
         shares.clear()
         const loose = suspended ? smooth(-p.x, .42 * width, .67 * width) : 0
-        // Never inherit a head or sleeve weight. Even the return under
-        // the arm stays with the ribcage when the carrier waves.
-        const ribs = (1 - loose) * (1 - smooth(p.y, 1.62, 1.95))
+        // The return slides with the top of the strap as the chest folds.
+        // Share the bend down to the underarm. A short handoff at the sternum
+        // pulled two rows of the back strap apart in the huddle.
+        const ribs = (1 - loose) * .52 * (1 - smooth(p.y, 1.52, 2.2))
         if (ribs) shares.set(b.ribs, ribs)
         if (1 - loose > ribs) shares.set(b.chest, 1 - loose - ribs)
         if (loose) shares.set(load, loose)

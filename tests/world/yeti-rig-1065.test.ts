@@ -156,7 +156,8 @@ describe('Yeti skin', () => {
         const original = (i: number) => new THREE.Vector3().fromBufferAttribute(rest, i)
         const stretch = (a: number, b: number) => {
           const ratio = edge(a).distanceTo(edge(b)) / original(a).distanceTo(original(b))
-          if (!(Math.abs(1 - ratio) < .12)) throw Error(`Shoulder band stretched to ${ratio} times its length`)
+          if (!(Math.abs(1 - ratio) < .12))
+            throw Error(`Shoulder band edge ${a} to ${b} at level ${level} changed by a factor of ${ratio} in ${JSON.stringify(set)}`)
         }
         for (const { start, rows, cols } of y.pack!.loops[level]) {
           const step = cols + 1
