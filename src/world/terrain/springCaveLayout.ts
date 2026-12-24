@@ -1,11 +1,14 @@
 /**
  * Seed-driven mountain spring cave layout and recessed heightfield chamber pass (#132, #519).
  *
- * Places rocky cavern mouths over selected non-overflow mountain spring origins (`data.lava.rivers`)
- * and carves a full drive-in tunnel and vaulted secret interior chamber with a hidden glowing
- * spring pool into `data.heights` down to the stream bed so `HeightSampler.heightAt`, Rapier
- * HeightField physics, `Vehicle.localSafety()`, and `ChaseCamera` clearance all work natively
- * inside every entrance and chamber (with full clearance for Omega Leviathan).
+ * Chooses non-overflow mountain spring origins (`data.lava.rivers`) and carves each one's pool,
+ * shore and outlet into `data.heights`, so `HeightSampler.heightAt`, the Rapier HeightField,
+ * `Vehicle.localSafety()` and `ChaseCamera` all read the same ground.
+ *
+ * Nothing is built over a spring (#819). The owner, 24 December 2026: "Why do you still have the
+ * Eskimo hut shape for every single cave that water flows out of?" The rock shell that stood here
+ * is gone in every world. The cut under it is unchanged, so saved worlds, links and rooms keep
+ * their ground; `archHeight`, `wallThick` and `roofThick` still size that cut.
  *
  * Pure TypeScript with zero Three.js or Rapier imports so generation matches identically across
  * Web Workers, headless tests, and the server.
@@ -23,19 +26,20 @@ import { KIND_VOLCANIC } from './settings'
 import { planCarvedSpringOutlet, routeCarvedSpringOutlet } from './caves/alpineOutletPilot'
 import { carveCavern } from './caves/cavernLayout'
 import type { CavernPlacement } from './caves/cavernShape'
-import { SPRING_MOUTH_STYLES, type SpringMouthStyle } from './caves/hoodVolume'
 
+/** Showed or hid the rock shell removed for #819. Kept, unread, so worlds and rooms that carry it still load. */
 export const worldSpringCaves = defineParam({
   id: 'world.springCaves',
   label: 'Mountain spring caves',
   group: 'World',
   scope: 'world',
   default: true as boolean,
+  hidden: true,
 })
 
 export const worldSpringCaveGlow = defineParam({
   id: 'world.springCaveGlow',
-  label: 'Spring cave inner glow',
+  label: 'Lava cave glow',
   group: 'World',
   scope: 'world',
   default: 1,
@@ -102,14 +106,6 @@ export interface SpringCavePlacement {
   hot: boolean
   /** Deterministic sub-seed for craggy rock displacement. */
   seed: number
-  /** Seed-selected non-dome geological mouth style for hillside spring grottos (#705). */
-  mouthStyle?: SpringMouthStyle
-  /** Pre-carve hillside height above `y` at the spring mouth `(x, z)` (#705). */
-  preMouthHill?: number
-  /** Pre-carve hillside height above `y` over the interior chamber center `(poolX, poolZ)` (#705). */
-  preBackHill?: number
-  /** Pre-carve cross-slope gradient (dH/dlx) across the spring mouth flanks (#705). */
-  preSideSlope?: number
 }
 
 const MAX_SPRING_CAVES = 6
@@ -289,7 +285,6 @@ export const springCavesPass: TerrainPass = {
       // Lean non-dome rock cover (#705) avoids bulbous exterior roof blisters while keeping solid structural thickness.
       const roofThick = v2 ? 2.6 + next() * 0.8 : 2.3 + next() * 0.7
       const outletHalfWidth = v2 ? 2.6 + next() * 0.6 : undefined
-      const mouthStyle = SPRING_MOUTH_STYLES[((caveSeed >>> 4) + ri) & 3]
 
       const floorY = p0.y - RIVER_LAVA_DEPTH
       const mouthGround = s.heightAt(p0.x, p0.z)
@@ -325,7 +320,6 @@ export const springCavesPass: TerrainPass = {
           clearRadius: Math.max(chamberRadius + wallThick + 4, poolCenterBack + chamberRadius + 4),
           hot,
           seed: caveSeed,
-          mouthStyle,
         }
         const carved = planCarvedSpringOutlet(data, outletCandidate, carvedOutlets, caves)
         if (carved && (carved.outletPilot || canCarveGeneral)) {
@@ -432,11 +426,8 @@ export const springCavesPass: TerrainPass = {
       if (nearCave) continue
 
       const frontSurfaceY = sampleSurfaceAlongRiver(r.points, depthFront)
-      // Capture pre-carve hillside reference heights before springCavesPass lowers data.heights,
-      // and fit chamberHeight to natural hillside overburden so non-dome roofs stay flush with the slope (#705).
-      const preMouthHill = mouthGround - floorY
+      // Fit the hollow to the hill it is cut from, measured before the pass lowers it (#705).
       const preBackHill = s.heightAt(poolX, poolZ) - floorY
-      const preSideSlope = (s.heightAt(p0.x + dirZ * 10, p0.z - dirX * 10) - s.heightAt(p0.x - dirZ * 10, p0.z + dirX * 10)) / 20
       const minChamberH = v2 ? Math.max(11.0, archHeight + 1.2) : archHeight + 1.2
       chamberHeight = Math.max(minChamberH, Math.min(chamberHeight, preBackHill - 0.8))
       const clearRadius = Math.max(chamberRadius + wallThick + 4, Math.max(depthBack, depthFront) + 4)
@@ -464,10 +455,6 @@ export const springCavesPass: TerrainPass = {
         clearRadius,
         hot,
         seed: caveSeed,
-        mouthStyle,
-        preMouthHill,
-        preBackHill,
-        preSideSlope,
       }
       caves.push(spring)
       cavesByRiver.set(r, spring)

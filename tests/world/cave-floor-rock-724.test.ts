@@ -1,7 +1,7 @@
 /**
  * Issue 724: inside a cave the ground is rock. What must stay true, for every kind of enclosed space
  * (hillside caverns, through tunnels, spring outlets, volcano chambers, lava tubes, sea caves, tide
- * grottos and spring hoods) across several worlds:
+ * and grottos) across several worlds:
  *  - a point on the floor inside is inside an enclosure, so marks, sound, grip, impacts and dust read
  *    rock there (`groundAt`); the bug: the heightfield named a cave floor as the hill's grass;
  *  - a point on the hill above the same cave, and open ground away from caves, is not;
@@ -17,7 +17,7 @@ import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { centreline, floorAt, hasChamber, chamberCentreS, type CavernPlacement } from '../../src/world/terrain/caves/cavernShape'
-import { insideEnclosureAt, insideSpringHood } from '../../src/world/terrain/caves/enclosurePlan'
+import { insideEnclosureAt } from '../../src/world/terrain/caves/enclosurePlan'
 import { cavernRoofAt } from '../../src/world/terrain/caves/cavernVolume'
 import { isCoastalGrotto, isSubmergedCavern } from '../../src/world/terrain/caves/seaCaveLayout'
 import { fernSites } from '../../src/world/terrain/ArchipelagoFerns'
@@ -69,12 +69,6 @@ describe('inside a cave the ground is rock (#724)', () => {
           if (roof - y > 3 && insideEnclosureAt(data, p.x, roof + 0.5, p.z)) faults.push(`${kind} at s=${s.toFixed(1)}: hill above reads inside`)
         }
       }
-      for (const h of data.caves ?? []) {
-        const back = h.poolCenterBack * 0.5
-        const x = h.x - h.dirX * back, z = h.z - h.dirZ * back
-        if (insideSpringHood(h, x, h.y + 0.05, z, data.size)) kinds.add('spring-hood')
-        else faults.push(`spring hood at (${h.x.toFixed(0)}, ${h.z.toFixed(0)}): floor not inside`)
-      }
       // Ferns and succulents are never placed inside an enclosure.
       for (const site of fernSites(ground).flat()) {
         if (insideEnclosureAt(data, site.x, site.y + 0.05, site.z)) faults.push(`fern inside a cave at (${site.x.toFixed(0)}, ${site.z.toFixed(0)})`)
@@ -90,7 +84,7 @@ describe('inside a cave the ground is rock (#724)', () => {
     }, 120_000)
   }
   it('the worlds above hold every cave kind', () => {
-    for (const k of ['cavern', 'through-tunnel', 'spring-outlet', 'volcano-chamber', 'lava-tube', 'submarine', 'grotto', 'spring-hood']) {
+    for (const k of ['cavern', 'through-tunnel', 'spring-outlet', 'volcano-chamber', 'lava-tube', 'submarine', 'grotto']) {
       expect([...kinds], k).toContain(k)
     }
   })

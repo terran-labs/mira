@@ -12,7 +12,6 @@ import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { fbm3, noise3 } from '../../src/world/terrain/caves/field'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
-import { buildSpringHood } from '../../src/world/terrain/caves/hoodVolume'
 
 /** noise3 as it was before its cell cache: every call hashes its cell. */
 function noise3Reference(x: number, y: number, z: number, seed: number): number {
@@ -68,16 +67,10 @@ describe('cave noise', () => {
     }
   })
 
-  it('builds continuous spring hoods and valid cavern collision triangles', () => {
+  it('builds valid cavern collision triangles', () => {
     for (const [planet, s] of [['volcanic', 1], ['volcanic', 3]] as const) {
       applyPlanet(planet, s, { nameSeed: 1 }); params.set(terrainCaves.def.id, 1)
       const data = generateTerrain(s, currentTerrainSettings()); sealSeam(data)
-      const ground = new HeightSampler(data)
-      for (const cave of data.caves ?? []) {
-        const m = buildSpringHood(data, ground, cave)
-        expect(m.joinGap).toBeLessThan(0)
-        expectSurface(m.positions, m.indices)
-      }
       for (const c of data.caverns ?? []) {
         const v = buildCavernVolume(data, c)
         expectSurface(v.collider.vertices, v.collider.indices)

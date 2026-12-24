@@ -87,10 +87,9 @@ describe('sky access in real caves', () => {
     it(`on ${planet} ${seed}: 1 in open air, never brighter deeper in, dark at the back`, () => {
       const data = world(planet, seed)
       const caverns = data.caverns ?? []
-      if (caverns.length === 0 && (data.caves?.length ?? 0) === 0) return
+      if (!caverns.length) return
       const grids = buildAccessGrids(data)
-      // Every enclosed space has a grid: each cavern placement, then each welded spring hood.
-      expect(grids.length).toBe(caverns.length + (data.caves?.length ?? 0))
+      expect(grids.length).toBe(caverns.length)
       const w = { x: 0, z: 0 }
       let deepest = 1
       caverns.forEach((c, k) => {
@@ -135,23 +134,6 @@ describe('sky access in real caves', () => {
         } else {
           walk(-c.apron, mid)
         }
-      })
-      // Spring hoods: 1 well out in front of the mouth and above the hill, never brighter walking in.
-      ;(data.caves ?? []).forEach((c, k) => {
-        const g = grids[caverns.length + k]
-        const at = (lz: number) => ({ x: c.x + lz * c.dirX, z: c.z + lz * c.dirZ })
-        const out = at(c.depthFront + 12)
-        expect(skyAccessAt([g], out.x, c.y + 1, out.z, L, FLOOR)).toBe(1)
-        let last = 1
-        for (let lz = c.depthFront + 6; lz >= -c.poolCenterBack; lz -= 0.5) {
-          const p = at(lz)
-          const a = skyAccessAt([g], p.x, c.y + 1.5, p.z, L, FLOOR)
-          expect(a).toBeLessThanOrEqual(last + 0.02)
-          last = Math.min(last, a)
-          deepest = Math.min(deepest, a)
-        }
-        const over = at(-c.poolCenterBack)
-        expect(skyAccessAt([g], over.x, c.y + c.chamberHeight + 30, over.z, L, FLOOR)).toBe(1)
       })
       // At least one cave on the world is genuinely dark inside.
       expect(deepest).toBeLessThan(0.5)
@@ -250,7 +232,7 @@ describe('cave walls never go fully black (#715, the owner 15 December 2026)', (
       const grids = buildAccessGrids(data)
       const caverns = data.caverns ?? []
       grids.forEach((g, k) => {
-        kinds.add(k < caverns.length ? (caverns[k].kind ?? 'cavern') : 'spring hood')
+        kinds.add(caverns[k].kind ?? 'cavern')
         let deepest = 0
         for (let i = 0; i < g.d.length; i++) deepest = Math.max(deepest, g.d[i])
         const access = skyAccess(deepest, caveFalloff.def.default, caveFloor.def.default)

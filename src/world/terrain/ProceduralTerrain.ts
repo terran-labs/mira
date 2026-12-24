@@ -44,9 +44,8 @@ import { SeabedLife } from './SeabedLife'
 import { LakeFloorScenery } from './LakeFloorScenery'
 import { SunkenStructures } from './SunkenStructureSystem'
 import { sunkenGateForceAt } from './sunkenStructures'
-import { springCavePoolSurfaceAt, worldSpringCaves } from './springCaveLayout'
+import { springCavePoolSurfaceAt } from './springCaveLayout'
 import { cavernMagmaPoolSurfaceAt } from './caves/cavernShape'
-import { SpringCaves } from './SpringCaves'
 import { Caverns } from './caves/Caverns'
 import { RtinTerrain } from './rtin/RtinTerrain'
 import { levelsDownTo } from './rtin/rtinMesh'
@@ -325,7 +324,6 @@ export class ProceduralTerrain implements Terrain {
   private readonly benthic: BenthicReef
   private readonly seabed: SeabedLife
   private readonly sunken: SunkenStructures
-  private readonly caves: SpringCaves
   private readonly arches: NaturalArches
   /** The prototype cavern (#288). Builds nothing unless the world has one (terrain.caves). */
   readonly caverns: Caverns
@@ -357,7 +355,6 @@ export class ProceduralTerrain implements Terrain {
   private staticObstacleCache: TerrainStaticObstacle[] = []
   private staticObstacleVer = -1
   private staticObstacleArches = false
-  private staticObstacleCaves = false
   private staticObstacleArchs = false
   private staticObstacleMarsRocks = false
   private staticObstacleOutcroppings = false
@@ -369,7 +366,6 @@ export class ProceduralTerrain implements Terrain {
   private landmarksCache: TerrainLandmark[] = []
   private landmarksVer = -1
   private landmarksArches = false
-  private landmarksCaves = false
   private landmarksArchs = false
   private landmarksGrottosRef: readonly unknown[] | null = null
   private landmarksSunkenRef: readonly unknown[] | null = null
@@ -580,7 +576,6 @@ export class ProceduralTerrain implements Terrain {
             else this.caveRock.skyLight.value.set(0, 0, 0)
             if (caveMouthSky.value > 0) {
               this.caverns?.setMouthSky()
-              this.caves?.setMouthSky()
             }
           }
         }
@@ -613,7 +608,6 @@ export class ProceduralTerrain implements Terrain {
     this.seabed = game.add(new SeabedLife(game.scene, this.sampler, game.camera, game.world, this.look, true), 'Seabed life')
     this.sunken = game.add(new SunkenStructures(game.scene, game.world, this.sampler, game.camera, true), 'Sunken structures')
     this.caveRock = createCaveRock(this.look)
-    this.caves = game.add(new SpringCaves(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, true, true), 'Spring caves')
     this.arches = game.add(new NaturalArches(game.scene, game.world, this.sampler, game.camera, this.look), 'Natural arches')
     this.caverns = game.add(new Caverns(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, Boolean(game.camera), true, () => this.clip?.look.material ?? null), 'Caverns')
     this.rtin = game.add(new RtinTerrain(game.scene, this.sampler, game.camera as THREE.PerspectiveCamera | undefined,
@@ -811,7 +805,6 @@ export class ProceduralTerrain implements Terrain {
     this.spaceBases.syncColliders(px, pz, otherBodies)
     this.benthic.syncColliders(px, pz)
     this.sunken.syncColliders(px, pz)
-    this.caves.syncColliders(px, pz, otherBodies)
     this.arches.syncColliders(px, pz)
     this.caverns.syncColliders(px, pz, otherBodies)
     this.grottos.syncColliders(px, pz, otherBodies)
@@ -1364,7 +1357,6 @@ export class ProceduralTerrain implements Terrain {
       this.benthic.rebuild()
       this.seabed.rebuild()
       this.sunken.rebuild()
-      this.caves.rebuild()
       this.arches.rebuild()
       this.caverns.rebuild()
       this.rtin.rebuild()
@@ -1495,7 +1487,7 @@ export class ProceduralTerrain implements Terrain {
     return nearCavern(this.data, x, z, 0, y)
   }
 
-  /** See Terrain.isInsideEnclosureAt: caverns of every kind and spring hoods (#724). */
+  /** See Terrain.isInsideEnclosureAt: caverns of every kind (#724). */
   isInsideEnclosureAt(x: number, y: number, z: number): boolean {
     return insideEnclosureAt(this.data, x, y, z)
   }
@@ -2028,14 +2020,12 @@ export class ProceduralTerrain implements Terrain {
 
   landmarks(): readonly TerrainLandmark[] {
     const archesOn = Boolean(worldArches.value)
-    const cavesOn = Boolean(worldSpringCaves.value)
     const archsOn = Boolean(worldArchitecture.value)
     const sunkenSites = this.sunken.sites()
     const grottoSites = this.grottos.grottoSites()
     if (
       this.version === this.landmarksVer
       && archesOn === this.landmarksArches
-      && cavesOn === this.landmarksCaves
       && archsOn === this.landmarksArchs
       && sunkenSites === this.landmarksSunkenRef
       && grottoSites === this.landmarksGrottosRef
@@ -2071,9 +2061,6 @@ export class ProceduralTerrain implements Terrain {
         out.push({ x: c.x, z: c.z, kind: 'cavern', feature, passage: c, color })
       }
     }
-    if (cavesOn && this.data.caves) {
-      for (const c of this.data.caves) out.push({ x: c.x, z: c.z, kind: 'cavern', feature: 'spring-cave', passage: c, color: '#b494ff' })
-    }
     // Tier 3: Minor local features (hot spring pools and launch ramps / minor monolith sites).
     for (const p of this.data.lava.pools) {
       if (p.hotSpring) out.push({ x: p.x, z: p.z, kind: 'spring', color: LANDMARK_DEFAULT_COLORS.spring })
@@ -2094,7 +2081,6 @@ export class ProceduralTerrain implements Terrain {
     this.landmarksCache = out
     this.landmarksVer = this.version
     this.landmarksArches = archesOn
-    this.landmarksCaves = cavesOn
     this.landmarksArchs = archsOn
     this.landmarksSunkenRef = sunkenSites
     this.landmarksGrottosRef = grottoSites
@@ -2103,14 +2089,12 @@ export class ProceduralTerrain implements Terrain {
 
   staticObstacles(): readonly TerrainStaticObstacle[] {
     const archesOn = Boolean(worldArches.value)
-    const cavesOn = Boolean(worldSpringCaves.value)
     const archsOn = Boolean(worldArchitecture.value)
     const marsRocksOn = this.marsRocks.active
     const outcroppingsOn = this.outcroppings.active
     if (
       this.version === this.staticObstacleVer
       && archesOn === this.staticObstacleArches
-      && cavesOn === this.staticObstacleCaves
       && archsOn === this.staticObstacleArchs
       && marsRocksOn === this.staticObstacleMarsRocks
       && outcroppingsOn === this.staticObstacleOutcroppings
@@ -2118,16 +2102,6 @@ export class ProceduralTerrain implements Terrain {
     const obs: TerrainStaticObstacle[] = []
     const m = this.data.monument
     if (m) obs.push({ x: m.x, z: m.z, radius: m.radius + 2.5, topY: m.y + 45 })
-    if (cavesOn && this.data.caves) {
-      for (const c of this.data.caves) {
-        // Leave the central cave mouth & secret chamber open for driving; mark side piers and air roof (#519).
-        const topY = c.y + Math.max(c.archHeight, c.chamberHeight) + c.roofThick
-        const off = c.halfWidth + c.wallThick * 0.55
-        obs.push({ x: c.x + c.dirZ * off, z: c.z - c.dirX * off, radius: c.wallThick * 0.65, topY })
-        obs.push({ x: c.x - c.dirZ * off, z: c.z + c.dirX * off, radius: c.wallThick * 0.65, topY })
-        obs.push({ x: c.x, z: c.z, radius: c.halfWidth + c.wallThick, topY: topY + 2, airOnly: true })
-      }
-    }
     if (archesOn && this.data.arches) {
       for (const a of this.data.arches) {
         const topY = a.y + a.archHeight + a.crownThick
@@ -2180,7 +2154,6 @@ export class ProceduralTerrain implements Terrain {
     this.staticObstacleCache = obs
     this.staticObstacleVer = this.version
     this.staticObstacleArches = archesOn
-    this.staticObstacleCaves = cavesOn
     this.staticObstacleArchs = archsOn
     this.staticObstacleMarsRocks = marsRocksOn
     this.staticObstacleOutcroppings = outcroppingsOn
@@ -2241,7 +2214,6 @@ export class ProceduralTerrain implements Terrain {
     this.benthic.setDrawDistance(wideDraw)
     this.seabed.setDrawDistance(wideDraw)
     this.sunken.setDrawDistance(sunkenFar)
-    this.caves.setDrawDistance(objFar)
     this.grottos.setDrawDistance(wideDraw)
     this.biomeFlora.setDrawDistance(wideDraw)
     this.arches.setDrawDistance(objFar)
@@ -2454,7 +2426,6 @@ export class ProceduralTerrain implements Terrain {
     this.game.remove(this.benthic)
     this.game.remove(this.seabed)
     this.game.remove(this.sunken)
-    this.game.remove(this.caves)
     this.game.remove(this.arches)
     this.game.remove(this.caverns)
     this.game.remove(this.rtin)

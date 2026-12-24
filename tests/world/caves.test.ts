@@ -23,14 +23,12 @@ import { defaultPasses, generateTerrain, terrainChecksum } from '../../src/world
 import { sharedTerrain } from './sharedTerrain'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
-import { SpringCaves } from '../../src/world/terrain/SpringCaves'
 import { Caverns } from '../../src/world/terrain/caves/Caverns'
 import { createClipmap } from '../../src/world/terrain/clipmap'
 import { ClipmapField } from '../../src/world/terrain/clipmapField'
 import { cavernPass, nearCavern } from '../../src/world/terrain/caves/cavernLayout'
 import { CAVERN_REACH, FLOOR_LIFT, centreline, chamberCentreS, floorAt, planDistance, toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
-import { buildSpringHood } from '../../src/world/terrain/caves/hoodVolume'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
 import { surfaceNets } from '../../src/world/terrain/caves/surfaceNets'
 
@@ -287,49 +285,23 @@ describe('the cavern volume', () => {
   }
 })
 
-describe('spring caves welded into their slope', () => {
-  it('every hood is valid rock whose edge ends under the ground it joins', () => {
-    let hoods = 0
-    for (const [planet, seed] of [['volcanic', 1], ['volcanic', 3], ['alpine', 1], ['archipelago', 1]] as const) {
-      const { data, ground } = world(planet, seed, 1)
-      for (const cave of data.caves ?? []) {
-        const hood = buildSpringHood(data, ground, cave)
-        const health = meshHealth(hood.positions, hood.normals, hood.indices)
-        expect(health.finite && health.inRange).toBe(true)
-        expect(health.agree).toBeGreaterThan(0.99)
-        expect(hood.indices.length / 3).toBeGreaterThan(300)
-        // Where the hood has become the hill it is on the heightfield's own surface and then
-        // put under it: no edge of rock in the air, on a cliff face either.
-        expect(hood.joinGap).toBeLessThan(-0.05)
-        for (let i = 0; i < hood.skin.length; i++) {
-          if (hood.skin[i] < 0.9999) continue
-          expect(hood.positions[i * 3 + 1]).toBeLessThan(ground.heightAt(hood.positions[i * 3] + cave.x, hood.positions[i * 3 + 2] + cave.z))
-        }
-        hoods++
-      }
-    }
-    expect(hoods).toBeGreaterThan(3)
-  })
-})
-
 describe('rebuilds', () => {
-  it('a cavern and a welded hood leave nothing behind when rebuilt or disposed', () => {
+  it('a cavern leaves nothing behind when rebuilt or disposed', () => {
     const { data, ground } = world('volcanic', 3, 1)
     const scene = new THREE.Scene(), physics = createWorld(9.81)
     const look = createTerrainMaterial(), rock = createCaveRock(look)
     const before = physics.colliders.len()
     const caverns = new Caverns(scene, physics, ground, undefined, look, rock)
-    const springs = new SpringCaves(scene, physics, ground, undefined, look, rock)
     const count = () => ({ colliders: physics.colliders.len(), meshes: scene.children.reduce((sum, group) => sum + group.children.length, 0) })
     const first = count()
     const cavernCount = data.caverns?.length ?? 0
     expect(cavernCount).toBeGreaterThanOrEqual(1)
-    expect(first.colliders).toBe(before + cavernCount + (data.caves?.length ?? 0))
+    expect(first.colliders).toBe(before + cavernCount)
     expect(caverns.stats).toMatchObject({ count: cavernCount })
     expect(caveLevelMeshes(caverns)).toHaveLength(cavernCount * 4)
-    for (let i = 0; i < 3; i++) { caverns.rebuild(); springs.rebuild() }
+    for (let i = 0; i < 3; i++) caverns.rebuild()
     expect(count()).toEqual(first)
-    caverns.dispose(); springs.dispose()
+    caverns.dispose()
     expect(physics.colliders.len()).toBe(before)
     expect(scene.children).toHaveLength(0)
     rock.dispose(); look.dispose(); physics.free()

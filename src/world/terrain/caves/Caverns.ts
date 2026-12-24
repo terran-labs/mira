@@ -28,6 +28,7 @@ import { horizonState, markStaticCurveTree } from '../../curve'
 import { wrapDelta } from '../../../../shared/wrap'
 import type { TerrainMaterial } from '../material'
 import type { HeightSampler } from '../sampler'
+import { worldSpringCaveGlow } from '../springCaveLayout'
 import { smoothstep } from '../noise'
 import { type CavernPlacement, isVolcanoChamber, toLocal } from './cavernShape'
 import { isSubmergedCavern } from './seaCaveLayout'
@@ -1422,8 +1423,9 @@ export class Caverns implements System {
     this.sawUpdate = true
     this.nonUrgentRanThisFrame = false
     if (this.pendingFar.length > 0) this.flushPendingFar()
-    if (Number.isFinite(dt) && dt > 0 && this.hasVolcanoChamber && !(this.sampler.data.caves?.length)) {
-      this.caveRock.clock.value += dt
+    if (this.hasVolcanoChamber) {
+      if (Number.isFinite(dt) && dt > 0) this.caveRock.clock.value += dt
+      this.caveRock.lavaGlow.value = Math.max(0, Math.min(2, worldSpringCaveGlow.value))
     }
     this.place()
   }

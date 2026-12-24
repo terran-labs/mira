@@ -1751,12 +1751,15 @@ class Layer {
     if (caves && caves.length) {
       for (let i = 0; i < caves.length; i++) {
         const c = caves[i]
-        const cr = treadRad + c.clearRadius
-        let dx = cx - c.x
+        // Bare only at the pool's own edge: nothing stands over a spring (#819), and a wider clearing
+        // drew a bald ring round it. The stream beyond is kept clear by its drawn water.
+        const clear = c.poolRadius + 1.5
+        const cr = treadRad + clear
+        let dx = cx - c.poolX
         if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
-        let dz = cz - c.z
+        let dz = cz - c.poolZ
         if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
-        if (dx * dx + dz * dz <= cr * cr) nearCaves.push({ x: c.x, z: c.z, r2: c.clearRadius * c.clearRadius })
+        if (dx * dx + dz * dz <= cr * cr) nearCaves.push({ x: c.poolX, z: c.poolZ, r2: clear * clear })
       }
     }
     const spaceBases = data.spaceBases
