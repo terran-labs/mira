@@ -362,8 +362,11 @@ export class Input {
    * Y on a gamepad. `state.special` is a toggle, so a vehicle that treats the control as a hold
    * (Cyber Standard's thrusters, #970) reads the release here and clears the toggle itself.
    * Touch is not included: its button presses and releases the toggle on its own.
+   * A menu or a text field lets go of both, though the pad is not read again until it closes.
    */
-  specialHeld(): boolean { return this.held('Space') || this.padSpecialWasDown }
+  specialHeld(): boolean {
+    return this.held('Space') || (!this.suspended && !this.typing && this.padSpecialWasDown)
+  }
 
   /** Call once per rendered frame, before the fixed steps. */
   poll(): InputState {
