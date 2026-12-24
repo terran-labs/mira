@@ -585,6 +585,13 @@ export class Volcanics implements System {
   private leadEdgeMaterial: THREE.MeshStandardNodeMaterial | null = null
   private readonly wallImage = { ox: 0, oz: 0 }
   private leadRev = -1
+  /**
+   * Runs a first build of shaders where the player cannot see it: the settings veil in play, at once
+   * under the loading cover (QualityController.preparePostChange, set by the terrain). With none set,
+   * as in a test, the build is direct.
+   */
+  veil?: (label: string, apply: () => void) => void
+  private leadBuildQueued = false
   /** Lake, pools and rivers, with their canonical centres, culling bounds, and whether their uvs are world metres. */
   private readonly meshes: { mesh: THREE.Mesh; x: number; z: number; radius: number; top: number; bottom: number; worldUv: boolean; collider?: RAPIER.Collider }[] = []
   private readonly alpineIceGround = new AlpineIceGround()
@@ -1533,11 +1540,31 @@ export class Volcanics implements System {
    * Build, or remove, the open leads' water and shelf for the current plan (#892). Called when the
    * world is built, under the loading cover, so the lead water's pipeline is prepared with the rest
    * of the world; again only if the leads are planned anew (a change to their shape settings).
+   *
+   * The first leads of a visit make the lead water's shader, the largest on a frozen world, and the
+   * shelf's. A host who freezes the sea, or raises the leads from none, while people are driving
+   * would have them built in view, so that one build goes through `veil` (#1019). Leads planned
+   * again later reuse the built shaders and are swapped at once.
    */
   private syncLeadWater(): void {
-    const rev = seaLeadRevision()
-    if (rev === this.leadRev && (this.leadClip !== null) === (seaLeadsPresent() && seaFrozen() && this.clip !== null && this.bed !== null)) return
-    this.leadRev = rev
+    const wanted = seaLeadsPresent() && seaFrozen() && this.clip !== null && this.bed !== null
+    if (seaLeadRevision() === this.leadRev && (this.leadClip !== null) === wanted) return
+    if (wanted && this.veil && !(this.leadWater && this.leadEdgeMaterial)) {
+      if (this.leadBuildQueued) return
+      this.leadBuildQueued = true
+      // Under the loading cover the veil runs this at once; in play it runs it covered, then prepares what it made.
+      this.veil('Opening the sea ice', () => {
+        this.leadBuildQueued = false
+        if (this.group.parent) this.buildLeadWater()
+      })
+      return
+    }
+    this.buildLeadWater()
+  }
+
+  /** The leads' water, shelf and walls for the plan as it is now, in place of any built before. */
+  private buildLeadWater(): void {
+    this.leadRev = seaLeadRevision()
     if (this.leadClip) { this.group.remove(this.leadClip.group); this.leadClip.dispose(); this.leadClip = null }
     this.clearLeadShelf()
     this.clearLeadWalls()

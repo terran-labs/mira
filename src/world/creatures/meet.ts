@@ -95,7 +95,7 @@ export const meetAtVent = (name: string): boolean => (MEET as Record<string, { a
  * Places the link also accepts that are not animals, such as an ice floe to land on. The terrain
  * answers for each by name at the top of its `meetStart`; none needs a family or a line in MEET.
  */
-export const MEET_PLACES: readonly string[] = []
+export const MEET_PLACES: readonly string[] = ['floe']
 
 /** The link for an animal: what a laboratory stand or the preview page puts after the address. */
 export const meetLink = (animal: MeetAnimal): string => `?planet=${MEET[animal].planet}&seed=${MEET[animal].seed}&meet=${animal}`

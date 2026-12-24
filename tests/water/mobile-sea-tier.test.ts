@@ -186,6 +186,19 @@ it('keeps the phone shader for the water in a lead under the same 50 KB, with no
   }
 }, 60_000)
 
+it('builds the ice of the rings and the plain ice apart (#1019)', () => {
+  // The bug it holds off: each of the two materials carries its own clipmap flag. Under one key they stayed
+  // apart only while their geometries differed; handed one build, the rings would be placed as a plain mesh.
+  const plain = createSeaIceMaterial(), rings = createSeaIceMaterial({ clipmap: true })
+  const whole = createSeaIceMaterial({ leads: false }), wholeRings = createSeaIceMaterial({ clipmap: true, leads: false })
+  try {
+    const keys = [plain, rings, whole, wholeRings].map(m => m.customProgramCacheKey())
+    expect(new Set(keys).size).toBe(4)
+  } finally {
+    for (const m of [plain, rings, whole, wholeRings]) m.dispose()
+  }
+})
+
 it('compiles no code into the ice that it can never use (#1019)', () => {
   // The bug: on a phone Glacial's four ice shaders took two seconds each to load. The sheet carried the light
   // that waves throw on a sea bed, river ice the code that cuts the leads, and the shelf the sheet's whole look.

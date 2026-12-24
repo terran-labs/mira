@@ -425,7 +425,13 @@ export function createSeaIceMaterial(options: { clipmap?: boolean; leads?: boole
   // The sheet floats on the sea and river ice lies above it: no light through water ever falls on either.
   material.userData.neverSubmerged = true
   const cut = options.leads !== false
-  material.customProgramCacheKey = () => cut ? 'sea-ice' : 'sea-ice-whole'
+  // The rings' ice and the plain ice (the apron, a frozen lake) are two materials, each with its own
+  // `isClipmap` below, so each needs its own build of this graph: one handed the other's would read
+  // the other's flag and place its points wrongly. They were kept apart only by the rings' geometry
+  // lacking `groundHeight`. The key says it outright. It names the build, not the shader: the two
+  // still write the same text and share one pipeline, so the flag in the key compiles nothing more.
+  const key = (cut ? 'sea-ice' : 'sea-ice-whole') + (options.clipmap ? ':rings' : '')
+  material.customProgramCacheKey = () => key
   // Uniform-branch clipmap vs plain mesh geometry so the sea-ice horizon apron and clipmap rings
   // share one vertex/fragment program and WebGPU pipeline instead of compiling two ~39 KB copies.
   const isClipmap = uniform(options.clipmap ? 1 : 0)

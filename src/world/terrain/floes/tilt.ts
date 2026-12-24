@@ -1,0 +1,240 @@
+/**
+ * How an ice floe rides and tips under load (issue #1019): three degrees of freedom per floe,
+ * heave and the slope of its top along world x and z, each a damped spring.
+ *
+ * The stiffness is TUNED, not hydrostatic (shared/seaFloeParams.ts says why): a vehicle of the
+ * reference mass parked on the rim leans the slab a stated angle, whatever the slab's size. A load
+ * twice as heavy leans it twice as far, until the low rim is awash (HARD_SLOPE), where the spring
+ * stiffens steeply: the more of a slab is under water the harder it pushes back, so nothing can
+ * turn a floe over.
+ *
+ * Loads are points: a weight in newtons at a place on the slab (a wheel, a track pod, a corner of
+ * a hull, a cushion). This file knows nothing of vehicles; world code turns each vehicle into
+ * points through its wheel contract.
+ *
+ * State is six numbers per floe, in a flat array a simulator can send and a follower can adopt:
+ * heave (m, up), slope x, slope z (rise per metre toward +x and +z), and their three rates.
+ */
+import { FLOE_FREEBOARD, type FloePlan, type FloePose } from './plan'
+import { floeArea, floeInside } from './shape'
+
+export const FLOE_STATE = 6
+/** Past this slope (about 12 degrees) the low rim is awash and the slab stiffens. */
+const HARD_SLOPE = 0.2126
+/** No floe leans or sinks past these, whatever is done to it. */
+export const MAX_SLOPE = 0.36
+export const MAX_HEAVE = 0.6
+/** Below these a floe counts as level and still. */
+const REST_SLOPE = 2e-4, REST_HEAVE = 2e-3
+/** The longest step integrated at once, seconds: longer steps are cut into these. */
+const MAX_STEP = 1 / 120
+const RAD = Math.PI / 180
+
+export interface FloeTuning {
+  /** Lean at the rim under the reference mass, degrees: a giant's, and the smallest floe's. */
+  tipGiant: number
+  tipSmall: number
+  refMass: number
+  /** Seconds a giant takes to rock once. */
+  period: number
+  /** Damping as a share of critical. */
+  damping: number
+  /** A giant's radius, metres: sizes are judged against it. */
+  giantRadius: number
+  /** Gravity, m/s², positive. */
+  gravity: number
+  /** How much a heavier vehicle presses more: load mass = refMass * (mass / refMass) ^ massShare. Absent: 1, its true weight. */
+  massShare?: number
+}
+
+/**
+ * The mass a vehicle presses a floe with. The game's vehicle masses are not real and span 30 to several
+ * hundred, so the true weight would have a Jet throw every floe to its limit and a Buggy barely move
+ * one. Heavier still means further, by a power less than one (shared/seaFloeParams.ts massShare).
+ */
+export function floeLoadMass(mass: number, t: FloeTuning): number {
+  const ref = t.refMass > 0 ? t.refMass : 1, share = t.massShare ?? 1
+  return mass > 0 ? ref * Math.pow(mass / ref, share) : 0
+}
+
+/** Each floe's spring, worked out once from the tuning: tilt and heave stiffness, inertia and damping. */
+export interface FloeSprings {
+  kTilt: Float64Array
+  jTilt: Float64Array
+  cTilt: Float64Array
+  kHeave: Float64Array
+  mHeave: Float64Array
+  cHeave: Float64Array
+}
+
+export function floeSprings(plan: FloePlan, t: FloeTuning): FloeSprings {
+  const n = plan.count
+  const s: FloeSprings = { kTilt: new Float64Array(n), jTilt: new Float64Array(n), cTilt: new Float64Array(n), kHeave: new Float64Array(n), mHeave: new Float64Array(n), cHeave: new Float64Array(n) }
+  const g = t.gravity > 0 ? t.gravity : 9.81
+  const big = Math.max(1, t.giantRadius), small = big * 0.2
+  const zeta = Math.max(0.05, t.damping)
+  for (let i = 0; i < n; i++) {
+    const r = plan.radius[i]
+    const u = Math.min(1, Math.max(0, (r - small) / (big - small)))
+    const tip = (t.tipSmall + (t.tipGiant - t.tipSmall) * u) * RAD
+    // The reference weight on the rim holds the slab at `tip`: K * tan(tip) = m g r. No lean asked for: rigid.
+    const slope = Math.tan(Math.min(tip, 1.2))
+    // The stiffening is counted in, so the stated lean is the lean a player gets.
+    // The rim is taken at the outline's mean radius (the circle of the same area), since the outline is
+    // narrower than its bounding circle: so the lean is met on an average rim, a little more on a long
+    // axis and a little less on a short one.
+    const rim = r * Math.sqrt(floeArea(plan.shape[i]) / Math.PI)
+    const k = slope > 1e-4 ? t.refMass * g * rim / (slope * (1 + slope * slope / (HARD_SLOPE * HARD_SLOPE))) : Infinity
+    const w = 2 * Math.PI / Math.max(1.2, t.period * Math.sqrt(r / big))
+    s.kTilt[i] = k; s.jTilt[i] = k / (w * w); s.cTilt[i] = 2 * zeta * k / w
+    // Heave: the reference weight settles a giant about 4 cm and a small floe more, and it bobs faster than it rocks.
+    const sink = Math.min(0.2, 0.04 * big / r)
+    const kh = t.refMass * g / sink, wh = w * 1.6
+    s.kHeave[i] = kh; s.mHeave[i] = kh / (wh * wh); s.cHeave[i] = 2 * zeta * kh / wh
+  }
+  return s
+}
+
+/** What presses on one floe this step: total weight (N) and its moments about the floe's centre. */
+export interface FloeLoad { force: number; momentX: number; momentZ: number; impulse: number; impulseX: number; impulseZ: number }
+export const newFloeLoad = (): FloeLoad => ({ force: 0, momentX: 0, momentZ: 0, impulse: 0, impulseX: 0, impulseZ: 0 })
+export function clearFloeLoad(l: FloeLoad): void { l.force = 0; l.momentX = 0; l.momentZ = 0; l.impulse = 0; l.impulseX = 0; l.impulseZ = 0 }
+
+const wrapDelta = (d: number, size: number): number => d - size * Math.round(d / size)
+
+/** A point this far below the top, metres, is still on it (a wheel pressed into a step); deeper is under the slab. */
+const UNDER_REACH = 1.2
+
+/** The share of a floe's radius its rim lies at, on average over its outline. */
+export const FLOE_RIM = 0.9
+
+/**
+ * How far a leaning floe's middle rises, metres. A slab leans about its low edge, which the water
+ * holds near the surface while the far side lifts out: without this an 80 m slab leaning 8 degrees
+ * would push its low rim five metres under, and a vehicle parked there would be sunk where it
+ * stood instead of sliding off (seen in the first browser run, 24 December 2026). Smooth through
+ * level, and a pure function of the slopes, so it adds nothing to what the room carries.
+ */
+export function floeLift(plan: FloePlan, state: ArrayLike<number>, i: number): number {
+  const k = i * FLOE_STATE
+  const dip = Math.hypot(state[k + 1], state[k + 2]) * plan.radius[i] * FLOE_RIM
+  return Math.sqrt(dip * dip + FLOE_FREEBOARD * FLOE_FREEBOARD) - FLOE_FREEBOARD
+}
+
+/** The height of the middle of floe `i`'s top, metres: its freeboard, its heave and its lift. */
+export function floeMiddleY(plan: FloePlan, state: ArrayLike<number>, i: number): number {
+  return plan.sea + FLOE_FREEBOARD + state[i * FLOE_STATE] + floeLift(plan, state, i)
+}
+
+/** The floe's top at a world point, metres: the middle of its top, and its slope from there. */
+export function floeTopAt(plan: FloePlan, state: ArrayLike<number>, i: number, pose: FloePose, x: number, z: number): number {
+  const k = i * FLOE_STATE
+  return floeMiddleY(plan, state, i) + state[k + 1] * wrapDelta(x - pose.x, plan.size) + state[k + 2] * wrapDelta(z - pose.z, plan.size)
+}
+
+/** True when (x, z) is over floe `i` at `pose` (inside its outline). */
+export function overFloe(plan: FloePlan, i: number, pose: FloePose, x: number, z: number): boolean {
+  const dx = wrapDelta(x - pose.x, plan.size), dz = wrapDelta(z - pose.z, plan.size), r = plan.radius[i]
+  if (dx * dx + dz * dz > r * r) return false
+  const c = Math.cos(pose.yaw), s = Math.sin(pose.yaw)
+  return floeInside(plan.shape[i], (dx * c + dz * s) / r, (-dx * s + dz * c) / r) >= 0
+}
+
+/**
+ * A point load: `weight` newtons pressing down at world (x, y, z), counted if the point is over
+ * the floe and within `reach` metres of its top (a wheel's bottom, a hull's underside, a cushion's
+ * skirt height). `sink` is the point's downward speed onto the slab, m/s, and `mass` the mass
+ * behind it: a landing adds its momentum once, on the step it arrives (`arriving`). Returns
+ * whether the point is carried by the floe.
+ */
+export function addFloeLoad(load: FloeLoad, plan: FloePlan, state: ArrayLike<number>, i: number, pose: FloePose,
+  x: number, y: number, z: number, weight: number, reach: number, arriving = false, mass = 0, sink = 0): boolean {
+  if (!(weight > 0) || !overFloe(plan, i, pose, x, z)) return false
+  const top = floeTopAt(plan, state, i, pose, x, z)
+  if (!(y - top <= reach && top - y <= UNDER_REACH)) return false
+  const dx = wrapDelta(x - pose.x, plan.size), dz = wrapDelta(z - pose.z, plan.size)
+  load.force += weight; load.momentX += weight * dx; load.momentZ += weight * dz
+  if (arriving && mass > 0 && sink > 0) {
+    const p = mass * Math.min(sink, 30)
+    load.impulse += p; load.impulseX += p * dx; load.impulseZ += p * dz
+  }
+  return true
+}
+
+/**
+ * Advance floe `i` by `dt` seconds under `load` (null: nothing on it). Semi-implicit steps of at
+ * most MAX_STEP, so it is stable at any frame rate. A state that is not finite is set level: a
+ * floe never carries a bad number into the physics world.
+ */
+export function stepFloe(state: Float64Array, springs: FloeSprings, i: number, dt: number, load: FloeLoad | null): void {
+  if (!(dt > 0) || !Number.isFinite(dt)) return
+  const k = i * FLOE_STATE
+  const K = springs.kTilt[i], J = springs.jTilt[i], C = springs.cTilt[i]
+  const Kh = springs.kHeave[i], M = springs.mHeave[i], Ch = springs.cHeave[i]
+  let y = state[k], gx = state[k + 1], gz = state[k + 2], vy = state[k + 3], vx = state[k + 4], vz = state[k + 5]
+  const F = load ? load.force : 0, mx = load ? load.momentX : 0, mz = load ? load.momentZ : 0
+  if (load && load.impulse > 0) {
+    vy -= load.impulse / M
+    if (Number.isFinite(K)) { vx -= load.impulseX / J; vz -= load.impulseZ / J }
+  }
+  const steps = Math.min(64, Math.max(1, Math.ceil(dt / MAX_STEP))), h = dt / steps
+  for (let n = 0; n < steps; n++) {
+    // Heave, stiffening as the top nears the water.
+    const deepY = y / MAX_HEAVE
+    vy += h * (-Kh * y * (1 + 3 * deepY * deepY) - Ch * vy - F) / M
+    y += h * vy
+    if (Number.isFinite(K)) {
+      const hard = 1 + (gx * gx + gz * gz) / (HARD_SLOPE * HARD_SLOPE)
+      // A weight at +x pushes the top down there: the slope toward +x falls.
+      vx += h * (-K * gx * hard - C * vx - mx) / J
+      vz += h * (-K * gz * hard - C * vz - mz) / J
+      gx += h * vx; gz += h * vz
+    } else { gx = 0; gz = 0; vx = 0; vz = 0 }
+  }
+  // Hard limits: a stop, not a bounce.
+  if (y > MAX_HEAVE) { y = MAX_HEAVE; if (vy > 0) vy = 0 } else if (y < -MAX_HEAVE) { y = -MAX_HEAVE; if (vy < 0) vy = 0 }
+  const g2 = gx * gx + gz * gz
+  if (g2 > MAX_SLOPE * MAX_SLOPE) {
+    const f = MAX_SLOPE / Math.sqrt(g2)
+    gx *= f; gz *= f
+    // Drop the rate that points further out.
+    const out = (vx * gx + vz * gz) / (MAX_SLOPE * MAX_SLOPE)
+    if (out > 0) { vx -= out * gx; vz -= out * gz }
+  }
+  if (!Number.isFinite(y + gx + gz + vy + vx + vz)) { y = 0; gx = 0; gz = 0; vy = 0; vx = 0; vz = 0 }
+  state[k] = y; state[k + 1] = gx; state[k + 2] = gz; state[k + 3] = vy; state[k + 4] = vx; state[k + 5] = vz
+}
+
+/** True when floe `i` is level and still: nothing to send, nothing to integrate until it is loaded. */
+export function floeAtRest(state: ArrayLike<number>, i: number): boolean {
+  const k = i * FLOE_STATE
+  return Math.abs(state[k]) < REST_HEAVE && Math.abs(state[k + 1]) < REST_SLOPE && Math.abs(state[k + 2]) < REST_SLOPE
+    && Math.abs(state[k + 3]) < REST_HEAVE && Math.abs(state[k + 4]) < REST_SLOPE && Math.abs(state[k + 5]) < REST_SLOPE
+}
+
+/** Set floe `i` level and still. */
+export function levelFloe(state: Float64Array, i: number): void { state.fill(0, i * FLOE_STATE, (i + 1) * FLOE_STATE) }
+
+/**
+ * The floe's rotation as a quaternion (x, y, z, w) into `out`: its heading about the vertical, then
+ * the lean that lays its top along the two slopes. Its top's normal is (-slopeX, 1, -slopeZ).
+ */
+export function floeRotation(state: ArrayLike<number>, i: number, yaw: number, out: { x: number; y: number; z: number; w: number }): typeof out {
+  const k = i * FLOE_STATE
+  let nx = -state[k + 1], nz = -state[k + 2]
+  const inv = 1 / Math.sqrt(nx * nx + 1 + nz * nz)
+  nx *= inv; nz *= inv
+  const ny = inv
+  // Shortest turn taking +y to the normal: axis (nz, 0, -nx), w = 1 + ny, normalised.
+  let lx = nz, lz = -nx, lw = 1 + ny
+  const l = 1 / Math.sqrt(lx * lx + lz * lz + lw * lw)
+  lx *= l; lz *= l; lw *= l
+  // Heading about +y: positive yaw turns +x toward +z, the sense floePoseAt and overFloe use.
+  const hy = -Math.sin(yaw / 2), hw = Math.cos(yaw / 2)
+  // lean * heading (heading applied first).
+  out.x = lx * hw - lz * hy
+  out.y = lw * hy
+  out.z = lz * hw + lx * hy
+  out.w = lw * hw
+  return out
+}

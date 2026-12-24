@@ -31,6 +31,8 @@ import { adoptRealHoleState, applyRealHoleOpenings, realHoleState, realHoleTrial
 import { createSeaIceCollider, raiseSeaIceCollider, seaFrozen, seaLeadRevision, setSeaLeads, updateSeaLeadSlots } from './seaIce'
 import { LeadKeeper } from './leadKeeper'
 import { LEAD_WATER_EPS, NO_SEA_LEVEL, leadEdgeAt, leadWallTiles, shelfGeometry, iceTopAt, type LeadPlan } from './seaLeads'
+import { activeFloeView, activeFloes, floeArrival } from './floes/mount'
+import type { FloeView } from './floes/Floes'
 import { alpineIceLine, alpineIceWaveScale, terrainSnowHeight } from './alpineIce'
 import { lavaSurfaceAt, liquidFlowAt } from './lava'
 import { magmaGeyserForce } from './geysers'
@@ -632,6 +634,11 @@ export class ProceduralTerrain implements Terrain {
       game.world,
       true,
     ), 'Lava and sea')
+    // The first open leads of a visit build their shaders behind the settings veil, never in view (#1019).
+    this.volcanics.veil = (label, apply) => {
+      if (game.quality) game.quality.preparePostChange(label, apply)
+      else apply()
+    }
     if (this.volcanics.banksWanted) { this.look.setLavaBanks(); this.clip?.look.setLavaBanks() }
     // Slice the field build across the boot world's first frames.
     if (this.needsWaterLevelMap()) this.ensureWaterLevelMap()
@@ -1571,7 +1578,16 @@ export class ProceduralTerrain implements Terrain {
 
   /** See Terrain.groundAt: a cave's floor is rock, whatever the hill over it is (#724). */
   groundAt(x: number, y: number, z: number): SurfaceKind {
-    return insideEnclosureAt(this.data, x, y, z) ? 'rock' : this.surfaceAt(x, z)
+    if (insideEnclosureAt(this.data, x, y, z)) return 'rock'
+    // On an ice floe (#1019) the wheel is on ice, not on the seabed far below it.
+    if (this.iceTop > -Infinity && activeFloes()?.under(x, y, z)) return 'ice'
+    return this.surfaceAt(x, z)
+  }
+
+  /** Tyre grip on top of the surface kind's: a tipped ice floe sheds its grip (#1019, Floes.gripOn). */
+  gripScaleAt(x: number, y: number, z: number): number {
+    if (!(this.iceTop > -Infinity)) return 1
+    return activeFloes()?.gripOn(x, y, z) || 1
   }
 
   renderHeightAt(x: number, z: number): number {
@@ -1582,6 +1598,9 @@ export class ProceduralTerrain implements Terrain {
   /** The frozen sea's open leads (#892), for animals planning against them: see `nearestLead` in seaLeads.ts. Empty when the sea is open. */
   seaLeads(): LeadPlan { return this.leads.plan }
   seaLeadRevision(): number { return seaLeadRevision() }
+  /** The ice floes adrift in that open water (#1019), for maps; null with none (Terrain.seaFloes). */
+  seaFloes(): FloeView | null { return this.iceTop > -Infinity ? activeFloeView() : null }
+  floeTopAt(x: number, z: number): number { return this.iceTop > -Infinity ? activeFloes()?.topAt(x, z) ?? -Infinity : -Infinity }
   /** Frozen sea top height, or -Infinity when the sea is not frozen. */
   get iceSurfaceLevel(): number { return this.iceTop }
 
@@ -2085,6 +2104,11 @@ export class ProceduralTerrain implements Terrain {
    * one does and nowhere round it is fit to start on.
    */
   meetStart(animal: string, floats = false): MeetStart | MeetRefusal | undefined {
+    // A place and not an animal (MEET_PLACES): the widest ice floe (#1019).
+    if (animal === 'floe') {
+      const on = this.iceTop > -Infinity ? floeArrival() : null
+      return on ? { position: new THREE.Vector3(on.x, on.y, on.z), heading: on.heading, animal: on } : undefined
+    }
     if (meetAtVent(animal)) {
       // On the surface straight above the first vent: its animals are on the bed, and the way to them is down.
       // The sea bed is built late in the entry (#151), often after this is asked: its plan is asked for, not its meshes.
