@@ -429,7 +429,11 @@ function pursue(g: Grid, points: number[], sx: number, sz: number, hx: number, h
     const inv = 1 / Math.sqrt(nx * nx + nz * nz)
     hx = nx * inv; hz = nz * inv
     x += hx * ds; z += hz * ds
-    if (clearanceAt(g, x, z) < need - g.cell) return
+    // A smoothed line may cut a cell's width into ground with too little room, but never onto
+    // blocked ground itself: without the first test an animal whose `need` is under a cell
+    // (Glacial's bear cubs and young Yeti, #1012) was never refused anything.
+    const room = clearanceAt(g, x, z)
+    if (room <= 0 || room < need - g.cell) return
     xs.push(x); zs.push(z)
     if (step === limit - 1) return
   }
