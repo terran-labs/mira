@@ -85,7 +85,7 @@ import { createTerrain } from './world'
 import { archDestinationRoom, archHomeWorld, inArchDoorway } from './world/arch/archCrossing'
 import { archHour } from './world/arch/archClock'
 import { archWorldSea, archWorldSettings } from './world/arch/archGround'
-import { ARCH_HOLD_SLICE_MS, ArchTransit } from './world/arch/archTransit'
+import { ARCH_DRIVE_SLICE_MS, ARCH_HOLD_SLICE_MS, ArchTransit } from './world/arch/archTransit'
 import type { ArchDestination, ArchSite, PortalPose } from './world/arch/contract'
 import { worldArch } from './world/arch/params'
 import { WorldArch } from './world/arch/WorldArch'
@@ -395,7 +395,11 @@ async function main(): Promise<void> {
       const byArch = archTransit?.arriving === true
       if (entered && !byArch) freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize })
       if (byArch) archTransit!.onGround()
-      else seatAfterRebuild(slot.current, terrain, entered, 0)
+      else {
+        // One already let go is seated like any other when a room changes the ground under it.
+        archTransit?.onReplaced()
+        seatAfterRebuild(slot.current, terrain, entered, 0)
+      }
       // A room can move the player to another planet without opening the galaxy.
       if (entered && !byArch && shell.playing && !shell.transitioning) {
         shell.onPrepareWorldArrival?.()
@@ -1020,6 +1024,12 @@ async function main(): Promise<void> {
    */
   const archFresh = (destination: ArchDestination): boolean => destination.recipe === 'alpine'
   let archStagedBefore: boolean | undefined
+  /** Any rebuild from here is made as it was before the crossing. One under way keeps its budget. */
+  const archUnstage = (): void => {
+    if (archStagedBefore === undefined) return
+    terrain.staged = archStagedBefore
+    archStagedBefore = undefined
+  }
   // A staged rebuild does a few milliseconds of work a frame, to keep the lobby smooth over it.
   // Under a held crossing the picture stands still and the time is the driver's.
   archTransit = new ArchTransit({
@@ -1058,7 +1068,8 @@ async function main(): Promise<void> {
       // The rebuild runs in slices with worker heights while the far view covers it.
       archStagedBefore = terrain.staged === true
       terrain.staged = true
-      terrain.stagedBudgetMs = ARCH_HOLD_SLICE_MS
+      // Behind a held picture the time is the rebuild's, and once the driver is let go it is the driver's.
+      terrain.stagedBudgetMs = () => (archTransit?.arriving ? ARCH_HOLD_SLICE_MS : ARCH_DRIVE_SLICE_MS)
       sessionNetwork.switchRoom(room, () => {
         applyPlanet(destination.recipe, destination.seed, { nameSeed, source: 'preset', resetWorld: true, fresh: archFresh(destination), timeOfDay })
         params.set(worldSpaceBases.def.id, settings.spaceBases, 'preset')
@@ -1077,13 +1088,19 @@ async function main(): Promise<void> {
     }),
     seatAtPad: () => seatAfterRebuild(slot.current, terrain, true, 0),
     // The far view fills the screen at the crossing and hands back to the real world on release.
-    fillView: (on, destination, front) => {
-      worldArchSystem.fill(on, destination, front)
-      if (on || archStagedBefore === undefined) return
-      terrain.staged = archStagedBefore
+    fillView: (on, destination, front, atOnce) => {
+      worldArchSystem.fill(on, destination, front, atOnce)
+      if (on) return
+      archUnstage()
       terrain.stagedBudgetMs = undefined
-      archStagedBefore = undefined
     },
+    // Let go before the far world is drawn, where the picture can follow and shows the very ground
+    // that stands. A private room is asked first: its friends may have changed that world.
+    canDriveOn: () => worldArchSystem.canDriveOn,
+    asPictured: () => (terrain as { worldArchAsOffered?: boolean }).worldArchAsOffered === true,
+    asksRoom: destination => !joinedRoom || archDestinationRoom(joinedRoom, currentPlanet().id, destination.recipe)?.shared !== 'public',
+    // A ground the room changes now is built in one go, under a paused frame, as when a host changes it in play.
+    driveOn: () => { archUnstage(); worldArchSystem.driveOn() },
     // The camera stands with the held vehicle and goes through the same turn, so it has nothing to catch up on.
     holdCamera: on => camera.hold(on),
     onCarry: (turn, exit) => {

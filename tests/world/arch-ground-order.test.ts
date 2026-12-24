@@ -31,7 +31,7 @@ import { sharedTerrain } from './sharedTerrain'
 type Ground = Pick<ProceduralTerrain, 'worldArchSite'> & {
   data: TerrainData; prepared: Map<string, unknown>; seed: number; sampler: HeightSampler; trees: Pick<Trees, 'rebuildSteps' | 'syncColliders'>; game: { world: RAPIER.World }
   settleGround(): void; rebuildSteps(token: number): Generator<unknown>
-  reseatWorldArch(): void; regenerate(): void; offerWorldArch: ProceduralTerrain['offerWorldArch']
+  reseatWorldArch(): void; regenerate(): void; offerWorldArch: ProceduralTerrain['offerWorldArch']; readonly worldArchAsOffered: boolean
 }
 
 const previous = params.snapshot('world')
@@ -91,7 +91,9 @@ describe('world arch ground (#993)', () => {
 
   /**
    * The place found for a world as its recipe has it is not the place in a room whose host has moved
-   * the sea or the ground. Taken there, two players in one room would drive at two arches.
+   * the sea or the ground. Taken there, two players in one room would drive at two arches. Nor is that
+   * room's ground the one in the picture: a driver let go on it would drive over what they do not see,
+   * and one let go before it is built would have the ground change under them.
    */
   it('ice: a place found for the recipe is not taken in a room with another sea or another ground', () => {
     const seed = canonicalSeed('ice'), there = { recipe: 'ice', seed }
@@ -103,17 +105,26 @@ describe('world arch ground (#993)', () => {
     const fresh = () => structuredClone(sharedTerrain(made, currentTerrainSettings(), { sealed: true }))
     const page = ground(seed, fresh), wrong = { pose: { p: [1, 2, 3], n: [0, 0, 1], up: [0, 1, 0] }, groundY: 0, wet: false } as ArchSite
     const taken = () => { page.rebuildSteps(0).next(); return page.worldArchSite() === wrong }
+    expect(page.worldArchAsOffered).toBe(false)
     page.offerWorldArch('ice', seed, archWorldSettings(there), archWorldSea(there), wrong)
     expect(taken()).toBe(true)
+    expect(page.worldArchAsOffered).toBe(true)
 
     const level = worldLavaAltitude.value as number, frozen = params.get('world.seaFrozen')!.value
     for (const [id, value, back] of [[worldLavaAltitude.def.id, level + 6, level], ['world.seaFrozen', !frozen, frozen], ['world.spaceBases', 1, 2]] as const) {
       params.set(id, value, 'preset'); snapSeaLevel()
+      // Asked for and not built yet, then built.
+      expect(page.worldArchAsOffered, id).toBe(false)
       expect(taken(), id).toBe(false)
+      expect(page.worldArchAsOffered, id).toBe(false)
       params.set(id, back, 'preset'); snapSeaLevel()
+      expect(taken(), id).toBe(true)
+      expect(page.worldArchAsOffered, id).toBe(true)
     }
     made = page.seed = seed + 1
+    expect(page.worldArchAsOffered, 'another seed').toBe(false)
     expect(taken(), 'another seed').toBe(false)
+    expect(page.worldArchAsOffered, 'another seed').toBe(false)
   }, 60_000)
 
   /**
