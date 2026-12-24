@@ -10,7 +10,6 @@
  *  - Ground wets after the rain comes and dries after it has gone, and it is the rain that fell there.
  *  - Turned off, the weather is the weather it was, to the byte, and there is no pass.
  *  - Nothing draws a sky nobody reads, and whoever starts to read it is never shown an old one.
- *  - How finely a device draws the sky is nobody's weather: rain, mist and wet ground are the same.
  */
 import {
   DataTexture, GLSLNodeBuilder, type Material, NodeMaterial, PerspectiveCamera, QuadMesh, Scene, WGSLNodeBuilder, WebGPURenderer,
@@ -25,10 +24,10 @@ import { postCloudFogBridge, postClouds } from '../../src/fx/post/params'
 import { createFogCloudBridge } from '../../src/world/weather/fogBridge'
 import { type FogMap, buildFogMap } from '../../src/world/weather/fogMap'
 import { type ColumnTable, KEY_METRES, type MovingWeather, SOAK_KEYS, type WeatherTrack, movingSteps } from '../../src/world/weather/movingWeather'
-import { adoptSystemSpeed, weatherCapCloud, weatherOrographic, weatherPictureCells, weatherStormCloud, weatherSystemSpeed } from '../../src/world/weather/params'
+import { adoptSystemSpeed, weatherCapCloud, weatherOrographic, weatherStormCloud, weatherSystemSpeed } from '../../src/world/weather/params'
 import { runSteps } from '../../src/world/weather/steps'
 import { SYNOPTIC, placeSystems, sampleSystems } from '../../src/world/weather/synoptic'
-import { WEATHER_MAP_CELLS, WEATHER_MAP_COARSE_CELLS, WEATHER_PICTURE_READERS, createWeatherMap, weatherLayerSteps } from '../../src/world/weather/weatherMap'
+import { WEATHER_MAP_COARSE_CELLS, WEATHER_PICTURE_READERS, createWeatherMap, weatherLayerSteps } from '../../src/world/weather/weatherMap'
 import { type Carry, type WeatherFields, carriedTo, columnSteps, mixCell, mixWeather, slotsOf, systemsAt } from '../../src/world/weather/weatherMix'
 import { createWeatherPass } from '../../src/world/weather/weatherPass'
 import { sampleWeatherMap } from '../../src/world/weather/weatherSample'
@@ -48,7 +47,7 @@ function until(done: () => boolean): number {
   throw new Error('still not done after 20,000 goes')
 }
 
-afterEach(() => { vi.restoreAllMocks(); for (const p of [weatherCapCloud, weatherStormCloud, weatherSystemSpeed, weatherSynoptic, weatherOrographic, weatherPictureCells, postCloudFogBridge, ...READERS]) p.value = p.def.default; adoptSystemSpeed() })
+afterEach(() => { vi.restoreAllMocks(); for (const p of [weatherCapCloud, weatherStormCloud, weatherSystemSpeed, weatherSynoptic, weatherOrographic, postCloudFogBridge, ...READERS]) p.value = p.def.default; adoptSystemSpeed() })
 
 const CELLS = 128, LOOKS = SYNOPTIC.map((_, look) => look)
 const layersOf = (look: number) => runSteps(weatherLayerSteps(hills, 7, look, 0, CELLS, true, 1, 0.7))
@@ -328,8 +327,8 @@ describe('the map in play while they travel', () => {
   // With the timer still, a frame's work is counted in slices: the same run on a busy machine as on a quiet one.
   beforeEach(() => { vi.spyOn(performance, 'now').mockReturnValue(5) })
   /** The coarse map holds all of this as the fine one does, in a quarter of the cells. */
-  function enter(cells = WEATHER_MAP_COARSE_CELLS) {
-    const wm = createWeatherMap(hills, () => cells), fog: { map: FogMap; refreshMap(): void } = { map: buildFogMap(hills, 0, 7, 64), refreshMap() {} }, bridge = createFogCloudBridge(fog, wm)
+  function enter() {
+    const wm = createWeatherMap(hills, () => WEATHER_MAP_COARSE_CELLS), fog: { map: FogMap; refreshMap(): void } = { map: buildFogMap(hills, 0, 7, 64), refreshMap() {} }, bridge = createFogCloudBridge(fog, wm)
     bridge.update()
     const frame = (dt: number) => { room.now += dt; wm.move(room.now); wm.step(); bridge.update() }
     return { wm, fog, frame, play(seconds: number) { for (let i = 0; i < seconds * 64; i++) frame(1 / 64) },
@@ -481,34 +480,5 @@ describe('the map in play while they travel', () => {
     expect(drawn).toHaveLength(unread + 1)
     expect(drawn[unread].target!.texture).toBe(held)
     a.wm.dispose()
-  })
-
-  it('may be drawn with fewer cells, and only the picture is another: whole at once, and nobody\'s rain, mist or wet ground', () => {
-    const { drawn, renderer } = notebook()
-    room.now = T0; set(weatherSynoptic, 1); set(postCloudFogBridge, 1); set(weatherSystemSpeed, 4)
-    const a = enter(WEATHER_MAP_CELLS), wide = () => a.wm.texture.image.width, fine = wide()
-    a.play(1); a.wm.ensureResolution(); a.wm.draw(renderer)
-    const { version, layout, revision, texture: held } = a.wm, bytes = a.wm.map.data.slice(), shader = drawn[drawn.length - 1].material
-    set(weatherPictureCells, 128)
-    expect([wide(), fine]).toEqual([128, 256])
-    // Whoever holds the old texture is told, once, and the new one is drawn before the world is, with no time gone by.
-    expect(a.wm.texture).not.toBe(held)
-    expect([a.wm.ensureResolution(), a.wm.ensureResolution()]).toEqual([true, false])
-    const was = drawn.length
-    a.wm.draw(renderer); a.wm.draw(renderer)
-    expect(drawn).toHaveLength(was + 1)
-    expect(drawn[was].target!.texture).toBe(a.wm.texture)
-    expect(drawn[was].material).toBe(shader)
-    // Nothing is laid out again for it.
-    expect([a.wm.building, a.wm.version, a.wm.layout, a.wm.revision, a.wm.map.cells]).toEqual([false, version, layout, revision, 256])
-    expect(same(a.wm.map.data, bytes)).toBe(true)
-    // It keeps its size when the weather is laid out anew, and a player who draws it finely stands in the same weather.
-    set(weatherOrographic, 0.5); a.settle(); a.play(1)
-    expect(wide()).toBe(128)
-    for (let i = 0; i < 4; i++) a.frame(0)
-    set(weatherPictureCells, 256)
-    const b = enter(WEATHER_MAP_CELLS)
-    expectSame(a, b)
-    a.wm.dispose(); b.wm.dispose()
   })
 })

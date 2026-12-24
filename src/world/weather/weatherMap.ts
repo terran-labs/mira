@@ -25,7 +25,7 @@ import { liftShare, strataFor } from '../../fx/post/cloudLook'
 import type { Terrain } from '../Terrain'
 import { seaLevel } from '../seaLevel'
 import { weatherSynoptic } from '../../../shared/previewParams'
-import { atmosphereValue, sharedWeather, systemSpeed, weatherCapCloud, weatherDrying, weatherOrographic, weatherPictureCells, weatherStormCloud, weatherWetting, weatherWindTerrain } from './params'
+import { atmosphereValue, sharedWeather, systemSpeed, weatherCapCloud, weatherDrying, weatherOrographic, weatherStormCloud, weatherWetting, weatherWindTerrain } from './params'
 import { type SynopticSystems, placeSystems, sampleSystems } from './synoptic'
 import { WIND_PARAM_IDS, prevailingWindBaseHeading, weatherTime } from './wind'
 import { type MovingWeather, SOAK_CELLS, type WeatherTrack, movingSteps } from './movingWeather'
@@ -76,8 +76,7 @@ export interface WeatherGround {
 export interface WeatherMap {
   /**
    * The map as shaders read it. Another object when the resolution goes from 128 to 256 (replaced cleanly), and when
-   * systems start or stop travelling: then it is the pass's target, and has no bytes; and another again when
-   * weather.pictureCells changes. Read it afresh each frame.
+   * systems start or stop travelling: then it is the pass's target, and has no bytes. Read it afresh each frame.
    */
   readonly texture: MapTexture
   /** World tile side (m) the texture covers, centred on the origin. */
@@ -607,7 +606,7 @@ export function createWeatherMap(
   let mist: Float32Array | null = null
   let moving: MovingWeather | null = null, clock = weatherTime(), mistRevision = 0, seenSoak = -1
   /** The speed this map was last asked to go at, and the pass, there for as long as that is over 0 and drawing once `moving` is. */
-  let speed = systemSpeed(), pass: WeatherPass | null = speed > 0 ? createWeatherPass(cells, weatherPictureCells.value) : null
+  let speed = systemSpeed(), pass: WeatherPass | null = speed > 0 ? createWeatherPass(cells) : null
   /** This frame did something for moving weather: that is its share, and no build is worked at. */
   let carried = false
   const soakBytes = new Uint8Array(SOAK_CELLS * SOAK_CELLS * 4), soakTexture = mapTexture(soakBytes, SOAK_CELLS, 'Rain the ground remembers')
@@ -663,7 +662,7 @@ export function createWeatherMap(
     built = (next.fresh ?? new Uint8Array(0)) as Uint8Array<ArrayBuffer>
     if (moving) {
       moving.copy(data)
-      pass ??= createWeatherPass(cells, weatherPictureCells.value)
+      pass ??= createWeatherPass(cells)
       pass.load(moving)
     } else if (next.drawn) data.set(next.drawn)
     if (moving || moved) { seenSoak = -1; showSoak(); swapped = true }
@@ -718,7 +717,7 @@ export function createWeatherMap(
     if (systemSpeed() !== speed) {
       speed = systemSpeed()
       // Here before there is weather for it, so that its shader is built while the veil is still up.
-      if (speed > 0) pass ??= createWeatherPass(cells, weatherPictureCells.value)
+      if (speed > 0) pass ??= createWeatherPass(cells)
       change(resolveCells(), false, true)
     }
     if (!moving) return
@@ -747,8 +746,6 @@ export function createWeatherMap(
     else if (id === weatherWetting.def.id || id === weatherDrying.def.id) again()
     else if (id === weatherCapCloud.def.id) again(weatherStormCloud.value > 0)
     else if (id === weatherStormCloud.def.id && weatherCapCloud.value > 0) again(true)
-    // The same weather in another texture: whoever holds the old one is told as with any other (ensureResolution).
-    else if (id === weatherPictureCells.def.id) { if (pass?.resize(weatherPictureCells.value) && moving) swapped = true }
     // The planet's cover and air are only in the ground's memory where its rain answers to the cover over the place.
     else if (weatherCapCloud.value > 0 && (id === 'weather.cloudCoverage' || id === 'world.atmosphere')) again()
   })
