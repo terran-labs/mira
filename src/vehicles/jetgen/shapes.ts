@@ -181,7 +181,7 @@ export class Builder {
   readonly cockpitPieces: Piece[] = []
   /** The pilot's eye in the vehicle frame, when the design has a cockpit. */
   eye?: [number, number, number]
-  private hull?: { keys: number[][]; bump?: (z: number, angle: number) => number; around: number; exhaust: boolean }
+  private hull?: { keys: number[][]; bump?: (z: number, angle: number) => number; around: number; exhaust: boolean; ferrule: boolean }
   private cut?: { z0: number; z1: number; fraction: number }
   readonly legs: Leg[] = []
   /** Hover thruster ports, on the belly. */
@@ -217,9 +217,13 @@ export class Builder {
    * thruster is then the body itself, with no separate collar. 'main' also hinges the vectoring
    * petals on the lip.
    */
-  body(mat: Mat, keys: number[][], o: { x?: number; mirror?: boolean; seg?: number; around?: number; caps?: [boolean, boolean]; inside?: boolean; bump?: (z: number, angle: number) => number; exhaust?: boolean | 'main' } = {}): void {
+  body(mat: Mat, keys: number[][], o: { x?: number; mirror?: boolean; seg?: number; around?: number; caps?: [boolean, boolean]; inside?: boolean; bump?: (z: number, angle: number) => number; exhaust?: boolean | 'main'; ferrule?: boolean } = {}): void {
     const caps = o.exhaust ? [true, false] : o.caps ?? [true, true], x = o.x ?? 0
-    for (const m of o.mirror ? [false, true] : [false]) this.add(mat, loft(bodyRings(keys, x, this.segs(o.seg ?? 10), this.ring(o.around ?? 28), m, false, o.bump), caps[0], caps[1], o.inside))
+    for (const m of o.mirror ? [false, true] : [false]) {
+      const rings = bodyRings(keys, x, this.segs(o.seg ?? 10), this.ring(o.around ?? 28), m, false, o.bump)
+      if (o.ferrule && this.detail >= .4) this.exhaustSkin(rings)
+      else this.add(mat, loft(rings, caps[0], caps[1], o.inside))
+    }
     if (!o.exhaust) return
     const [z, w, t, b, y, e] = keys[keys.length - 1], k = (dz: number, f: number) => [z + dz, w * f, t * f, b * f, y, e]
     const inner = { x, mirror: o.mirror, around: o.around ?? 28 }
@@ -231,13 +235,20 @@ export class Builder {
     if (o.exhaust === 'main') this.gimbal = { y: y + (t - b) / 2, z, halfWidth: w, halfHeight: (t + b) / 2 }
   }
 
-  /** The main hull. Later calls (canopy, scoop, ports) sit on its surface. */
+  /** Divide the existing skin at the last two stations. The dark thermal
+   * break and turned lip share edges with the cowl, without a second shell. */
+  private exhaustSkin(rings: THREE.Vector3[][], skip?: (j: number, i: number) => boolean): void {
+    this.add('paint', loft(rings.slice(0, -2), true, false, false, { skip }))
+    this.add('dark', loft(rings.slice(-3, -1), false, false))
+    this.add('chrome', loft(rings.slice(-2), false, false))
+  }
+
   /**
    * `intakes` are rows of [angle, z0, z1, halfWidth, height]: each is a bulge of the hull's own
    * skin, rising in a raked face at z0 and fading back into the body behind z1, with a dark
    * mouth set in the face. `exhaust` ends the hull in the main thruster (see body()).
    */
-  fuselage(keys: number[][], o: { intakes?: number[][]; exhaust?: boolean } = {}): void {
+  fuselage(keys: number[][], o: { intakes?: number[][]; exhaust?: boolean; duct?: number } = {}): void {
     const N = (keys.length - 1) * 12; this.fus = Array.from({ length: N + 1 }, (_, j) => cr(keys, j / N))
     const smooth = (v: number) => { const t = Math.min(1, Math.max(0, v)); return t * t * (3 - 2 * t) }
     const intakes = (o.intakes ?? []).map(([deg, z0, z1, halfWidth, height]) => {
@@ -256,8 +267,13 @@ export class Builder {
       return d
     } : undefined
     // The skin itself is built last (flushHull), once a cockpit has had the chance to cut it.
-    this.hull = { keys, bump, around: intakes.length ? 64 : 40, exhaust: Boolean(o.exhaust) }
-    for (const [deg, z0, , halfWidth, height] of o.intakes ?? []) this.mouth(z0, deg, halfWidth, height)
+    const recessed = o.duct !== undefined && this.detail >= .4
+    // Spend a few of the pod's radial samples on the duct walls.
+    this.hull = { keys, bump, around: recessed ? 54 : intakes.length ? 64 : 40, exhaust: Boolean(o.exhaust), ferrule: recessed }
+    for (const [deg, z0, , halfWidth, height] of o.intakes ?? []) {
+      if (recessed) this.duct(z0, deg, halfWidth, height, o.duct!)
+      else this.mouth(z0, deg, halfWidth, height)
+    }
   }
 
   /** Plan outline of a canopy at station z: its half width, the hull's height at that edge and the crown above it. */
@@ -284,7 +300,8 @@ export class Builder {
     }
     const rings = bodyRings(h.keys, 0, this.segs(12), around, false, false, h.bump, angles)
     const skip = (j: number, i: number) => i < inner && rings[j][0].z >= cut.z0 && rings[j + 1][0].z <= cut.z1
-    this.add('paint', loft(rings, true, !h.exhaust, false, { skip }))
+    if (h.ferrule) this.exhaustSkin(rings, skip)
+    else this.add('paint', loft(rings, true, !h.exhaust, false, { skip }))
     if (h.exhaust) {
       // The same open-ended engine as body({ exhaust: 'main' }).
       const [z, w, t, b, y, e] = h.keys[h.keys.length - 1], k = (dz: number, f: number) => [z + dz, w * f, t * f, b * f, y, e]
@@ -479,6 +496,22 @@ export class Builder {
   /** The dark opening of an intake that is part of the hull (see fuselage()). */
   private mouth(z0: number, angleDeg: number, halfWidth: number, height: number): void {
     this.add('dark', loft(this.onSkin(angleDeg)([[z0 - .04, halfWidth * .82, height * .8, 3.6], [z0 + .07, halfWidth * .82, height * .8, 3.6]], .0, .04, 1)))
+  }
+
+  /** Roll the lip back into a narrowing dark passage. Its back wall sits
+   * forward of the hull bulge, so the rising skin cannot plug the opening. */
+  private duct(z: number, angle: number, w: number, h: number, exponent: number): void {
+    const section = this.onSkin(angle)
+    const edge = (dz: number, width: number, height: number) => {
+      const row = [z + dz, w * width, h * height, exponent]
+      return section([row, row], 0, .035, 1)[0]
+    }
+    const rim = edge(-.185, .91, 1.04)
+    const inlet = edge(-.177, .78, .86)
+    const back = edge(-.052, .62, .65)
+    this.add('paint', loft([rim, edge(.055, .95, .9)], false, false))
+    this.add('chrome', loft([rim, inlet], false, false, true))
+    this.add('dark', loft([inlet, back], false, true, true))
   }
 
   /**

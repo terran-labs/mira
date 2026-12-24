@@ -4,10 +4,17 @@ import * as THREE from 'three/webgpu'
 import { fxLuminousEnergy, jetTailFold } from '../../shared/previewParams'
 import { pickEnergyTint } from '../../src/vehicles/effects/energyTint'
 import { RIDE_HULL_LAYER, RideVehicleLook } from '../../src/vehicles/effects/rideVisibility'
-import { GameJet, jetArticulation } from '../../src/vehicles/jetgen/GameJet'
+import { GameJet, jetAirframe, jetArticulation } from '../../src/vehicles/jetgen/GameJet'
 import { Builder, COLLAR, GROUND_Y, PETAL } from '../../src/vehicles/jetgen/shapes'
 import { MK2_FITTINGS } from '../../src/vehicles/jetgen/shipped'
 import { roleOf } from '../../src/vehicles/skins/showroom'
+
+const airframes = jetAirframe.def.choices!
+function buildJet(choice: number): GameJet {
+  const saved = jetAirframe.value
+  jetAirframe.value = choice
+  try { return new GameJet() } finally { jetAirframe.value = saved }
+}
 
 function visibleCost(root: THREE.Object3D) {
   let triangles = 0, draws = 0
@@ -23,8 +30,8 @@ function visibleCost(root: THREE.Object3D) {
 }
 
 describe('approved Mk2 game model', () => {
-  it('meets geometry and draw budgets with gear up, moving and down at every detail level', () => {
-    const jet = new GameJet()
+  it.each(airframes)('airframe %i meets geometry and draw budgets with gear up, moving and down at every detail level', (choice) => {
+    const jet = buildJet(choice)
     for (const gear of [0, .25, .75, 1]) {
       jet.update(gear, .8, new THREE.Vector3(.8, -.3, -.5))
       for (const level of [0, 1, 2] as const) {
@@ -33,7 +40,7 @@ describe('approved Mk2 game model', () => {
         jet.plume.mesh.visible = false
         const cost = visibleCost(jet.object)
         jet.plume.mesh.visible = true
-        expect(cost.triangles).toBeLessThanOrEqual([12000, 2800, 500][level])
+        expect(cost.triangles).toBeLessThanOrEqual([12000, 2500, 500][level])
         // Medium: body and glass (the throat is lit by the plume), plus the moving ring surfaces and the petals with the
         // boom collars, which must still be seen to move at that distance.
         expect(cost.draws).toBeLessThanOrEqual([9, 5, 1][level])
@@ -44,8 +51,8 @@ describe('approved Mk2 game model', () => {
     jet.dispose()
   })
 
-  it('keeps the pilot clear, uses shared materials and preserves the far ring opening', () => {
-    const jet = new GameJet()
+  it.each(airframes)('airframe %i keeps the pilot clear, uses shared materials and preserves the far ring opening', (choice) => {
+    const jet = buildJet(choice)
     expect(jet.near.clearance).toBeGreaterThanOrEqual(.25)
     expect(jet.near.object.userData.cockpit).toBe(true)
     // The close model is drawn inside the jet's scale (jetgen/size.ts): its eye is at design size.
@@ -355,8 +362,8 @@ describe('Mk2 thrust plume', () => {
     expect(jet.plume.levels[3]).toBe(0)
     jet.dispose()
   })
-  it('starts every cone at a real nozzle or hover port of the built model', () => {
-    const jet = new GameJet(), b = new Builder(.6, true, true); jet.design.build(b)
+  it.each(airframes)('airframe %i starts every cone at a real nozzle or hover port of the built model', (choice) => {
+    const jet = buildJet(choice), b = new Builder(.6, true, true); jet.design.build(b)
     // Reading the pieces builds the hull, which is when its nozzle is recorded.
     void b.pieces
     // Rear nozzles: the fittings are the model's own exits.

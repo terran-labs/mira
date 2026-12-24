@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { retire } from '../../core/retire'
-import { MK2_EYE, MK2_FITTINGS, SHIPPED_JET } from './shipped'
+import { MK2_EYE, MK2_FITTINGS, JET_AIRFRAMES } from './shipped'
 import { JetPlume } from './JetPlume'
 import { NextJet } from './NextJet'
 import { jetSilhouetteGeometry, jetSilhouettePaint } from './JetSilhouette'
@@ -21,6 +21,10 @@ import { pickEnergyTint } from '../effects/energyTint'
  * look exceeds the physical vector, so it reads at chase-camera distance.
  */
 export const jetArticulation = defineParam<number>({ id: 'jet.articulation', label: 'Thruster and vane movement (look)', group: 'Jet', scope: 'client', default: 1.5, min: 0, max: 2, step: .05 })
+export const jetAirframe = defineParam<number>({ id: 'jet.airframe', label: 'Jet airframe (next build)', group: 'Jet', scope: 'client', default: 0, min: 0, max: 3, step: 1, choices: [0, 1, 2, 3] })
+// A study link must select the design before the first parked Jet is built.
+const study = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('study1065')
+if (study && /^[0-3]$/.test(study)) jetAirframe.value = Number(study)
 /** 20 degrees, the original's nozzle limit, in radians. */
 const FULL_TRAVEL = .35
 
@@ -37,7 +41,7 @@ type Level = 0 | 1 | 2
  */
 export class GameJet {
   readonly object = new THREE.Group()
-  readonly design = SHIPPED_JET
+  readonly design = JET_AIRFRAMES[jetAirframe.value] ?? JET_AIRFRAMES[0]
   /** Uniform scale from the design to jet.length (./size.ts), applied to the whole model. */
   readonly size = jetScale()
   /** The pilot's eye in the jet's frame, at this size. Known without building the close model. */
@@ -117,7 +121,7 @@ export class GameJet {
   get far(): THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial | THREE.MeshStandardNodeMaterial> {
     if (!this.farModel) {
       this.farPaint.color.set(this.body)
-      const mesh = new THREE.Mesh(jetSilhouetteGeometry(false), this.farPaint)
+      const mesh = new THREE.Mesh(jetSilhouetteGeometry(false, this.design), this.farPaint)
       mesh.name = 'jet-silhouette'
       mesh.receiveShadow = true
       mesh.visible = false
@@ -290,7 +294,7 @@ export class GameJet {
     else if (level === 1) { const jet = this.medium(pose); jet.setThrottle(this.throttle); this.articulate(jet) }
     else {
       const far = this.far
-      const nextGeo = jetSilhouetteGeometry(this.stowFarRing)
+      const nextGeo = jetSilhouetteGeometry(this.stowFarRing, this.design)
       if (far.geometry !== nextGeo) far.geometry = nextGeo
     }
     const created = (level === 0 && !hadNear) || (level === 1 && !hadMed) || (level === 2 && !hadFar)

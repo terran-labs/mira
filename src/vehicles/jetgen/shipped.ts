@@ -72,20 +72,20 @@ export const MK2_FITTINGS = {
  * each one lofted skin from nose to nozzle lip: the four intakes are bulges of the pod's skin
  * and the three thrusters are the open rear ends of their bodies.
  */
-function build(b: Builder): void {
+function build(b: Builder, profile?: Airframe): void {
   const bx = BOOM_X, by = -.03
-  b.fuselage(POD, { intakes: INTAKES, exhaust: true })
+  b.fuselage(POD, { intakes: INTAKES, exhaust: true, duct: profile?.duct })
   // A real cockpit: an opening in the hull, an interior tub and a bubble canopy over the pilot.
   b.cockpit(-2.9, -.7, .6, MK2_EYE, { bulge: .36 })
-  b.body('paint', BOOM, { x: bx, mirror: true, around: 20, exhaust: true })
+  b.body('paint', BOOM, { x: bx, mirror: true, around: 20, exhaust: true, ferrule: !!profile })
   b.surf([[.5, 0, -.4, 2.2, .08], [bx, -.02, -.2, 2.0, .08]], { round: false })
-  b.surf(WING, { tipFrom: .66, tip: 'accent' })
-  b.surf([[1.6, -.05, -1.1, .7, .06], [2.5, .05, -.7, .3, .05]], { tipFrom: .5, tip: 'accent' })
+  b.surf(profile?.wing ?? WING, { tipFrom: profile?.split ?? .66, tip: 'accent' })
+  b.surf(profile?.foreplane ?? [[1.6, -.05, -1.1, .7, .06], [2.5, .05, -.7, .3, .05]], { tipFrom: .5, tip: 'accent' })
 
   // The tail ring: a hexagon with upright flanks. Struts run from each boom to the corners
   // nearest it and take their end position, leading edge and chord from those same corners, so
   // ring and strut always meet exactly. A pointed chrome longeron runs through each joint.
-  const cy = .05, z0 = 2.25, z1 = 2.45, chord = .75, t = .06, r = .95, rLow = r * .95
+  const cy = .05, z0 = 2.25, z1 = 2.45, chord = .75, t = profile?.ring ?? .06, r = .95, rLow = r * .95
   const joint = (x: number, y: number, z: number, c: number) => b.body('chrome', [[z - .26, .003, .003, .003, y, 1.5], [z - .06, .045, .045, .045, y, 1.5], [z + .1, .065, .065, .065, y, 1.5], [z + c - .1, .065, .065, .065, y, 1.5], [z + c + .06, .045, .045, .045, y, 1.5], [z + c + .26, .003, .003, .003, y, 1.5]], { x, mirror: x !== 0, seg: 3, around: 8 })
   const row = (x: number, y: number, z: number) => [x, y, z, chord, t]
   const side = (deg: number, ry: number) => { const a = deg * Math.PI / 180; return [r * Math.cos(a), cy + ry * Math.sin(a)] }
@@ -113,3 +113,42 @@ export const SHIPPED_JET: JetDesign = {
   blurb: 'The Hexring cleaned up: intakes and thrusters lofted into their bodies, six ring joints, shallower wingtips.',
   build,
 }
+
+interface Airframe {
+  name: string
+  wing: number[][]
+  foreplane: number[][]
+  split: number
+  /** Thickness of the folding aerofoil as a fraction of its chord. */
+  ring: number
+  /** Cross section exponent of the inlet lip, from round to rectangular. */
+  duct: number
+}
+
+// Keep the common outer station and its trail, the inner lamp panel and all three
+// engine axes fixed. The same rows drive the pilot's craft and its distant outline.
+const airframes: Airframe[] = [
+  {
+    name: 'Kestrel',
+    wing: [[BOOM_X, -.02, .28, 2.1, .086], [2.06, .04, .05, 1.94, .072], [2.82, .11, -.16, 1.45, .065], [3.36, .08, -.23, .99, .06], WING_TIP],
+    foreplane: [[BOOM_X, -.05, -1.23, .98, .092], [2.19, -.08, -.94, .58, .08], [2.67, -.12, -.59, .28, .068]],
+    split: .71, ring: .105, duct: 3.8,
+  },
+  {
+    name: 'Petrel',
+    wing: [[BOOM_X, -.02, 1.1, 1.27, .1], [2.12, .37, .72, 1.1, .092], [2.72, .43, .28, .92, .08], [3.29, .22, -.07, .82, .071], WING_TIP],
+    foreplane: [[BOOM_X, -.05, -1.1, .75, .1], [2.22, .13, -1.25, .64, .078], [2.79, .07, -1.08, .29, .07]],
+    split: .46, ring: .12, duct: 2.1,
+  },
+  {
+    name: 'Skimmer',
+    wing: [[BOOM_X, -.02, 1.02, 1.41, .09], [2.29, -.12, .67, 1.32, .08], [2.92, -.18, -.5, 1.55, .066], [3.21, -.16, -.75, 1.43, .056], WING_TIP],
+    foreplane: [[BOOM_X, -.05, -1.34, .98, .096], [1.95, -.12, -1.05, .97, .074], [2.5, -.23, -.42, .43, .064]],
+    split: .69, ring: .095, duct: 5,
+  },
+]
+
+export const JET_AIRFRAMES: readonly JetDesign[] = [SHIPPED_JET, ...airframes.map(profile => ({
+  ...SHIPPED_JET, name: profile.name, id: 'hex-' + profile.name.toLowerCase(),
+  build: (b: Builder) => build(b, profile),
+}))]

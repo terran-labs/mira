@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Builder, bodyRings, loft, surfRings, type Mat } from './shapes'
-import { SHIPPED_JET } from './shipped'
+import { SHIPPED_JET, type JetDesign } from './shipped'
 import { silhouetteMaterial } from '../skins/sharedPlain'
 import { setRole } from '../skins/showroom'
 
@@ -56,8 +56,8 @@ class SilhouetteBuilder extends Builder {
   }
 }
 
-function createSilhouetteGeometry(): THREE.BufferGeometry {
-  const builder = new SilhouetteBuilder(); SHIPPED_JET.build(builder)
+function createSilhouetteGeometry(design: JetDesign): THREE.BufferGeometry {
+  const builder = new SilhouetteBuilder(); design.build(builder)
   const parts: THREE.BufferGeometry[] = []
   let stowedCount = 0
   for (let i = 0; i < builder.pieces.length; i++) {
@@ -75,22 +75,25 @@ function createSilhouetteGeometry(): THREE.BufferGeometry {
   return geometry
 }
 
-let silhouetteGeometry: THREE.BufferGeometry | undefined
-
-let submergedGeometry: THREE.BufferGeometry | undefined
+const silhouettes = new WeakMap<JetDesign, { full: THREE.BufferGeometry; stowed?: THREE.BufferGeometry }>()
 
 /** Both draw ranges are shared and immutable, so nearby actors can use different poses. */
-export function jetSilhouetteGeometry(stowed: boolean): THREE.BufferGeometry {
-  const full = silhouetteGeometry ??= createSilhouetteGeometry()
+export function jetSilhouetteGeometry(stowed: boolean, design = SHIPPED_JET): THREE.BufferGeometry {
+  let entry = silhouettes.get(design)
+  if (!entry) {
+    entry = { full: createSilhouetteGeometry(design) }
+    silhouettes.set(design, entry)
+  }
+  const { full } = entry
   if (!stowed) return full
-  if (!submergedGeometry) {
+  if (!entry.stowed) {
     const g = new THREE.BufferGeometry()
     g.setIndex(full.index)
     for (const [name, attribute] of Object.entries(full.attributes)) g.setAttribute(name, attribute)
     g.setDrawRange(0, full.userData.stowedCount)
-    submergedGeometry = g
+    entry.stowed = g
   }
-  return submergedGeometry
+  return entry.stowed
 }
 
 /** The silhouette's paint: the same plain numbers as the closer levels' paint, so the jet does not
