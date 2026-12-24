@@ -3,7 +3,7 @@ import * as THREE from 'three/webgpu'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import {
-  dolphinJoints, dolphinSkin, reefFishGeometry, REEF_FISH_LENGTH,
+  dolphinJoints, dolphinSkin, reefFishGeometry, REEF_FISH_LENGTH, turtleJoints, turtleSkin,
 } from '../../src/world/creatures/seaFauna/models'
 
 type Levels = (THREE.BufferGeometry | undefined)[]
@@ -116,4 +116,13 @@ it.each([0,1,2] as const)('keeps reef fish %i closed with a continuous nose to t
     mesh.dispose()
   }
   console.info('Reef fish', species, totals)
+})
+
+it.each([false, true])('keeps the turtle skinned, smooth and within budget (mobile %s)', mobile => {
+  const ctx = sample(mobile)
+  const joints = turtleJoints(new THREE.Group())
+  const skin = turtleSkin(ctx, joints)
+  check('Green turtle', ctx.batch, joints, skin,
+    ['shell','neck','head','foreL','foreR','foreBladeL','foreBladeR','hindL','hindR'], [8000,3500,900])
+  ctx.palette.dispose()
 })
