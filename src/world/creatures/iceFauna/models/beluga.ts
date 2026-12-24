@@ -69,13 +69,23 @@ export function whale(ctx: Coat, scale: number, tusk?: (skull: Sculpt) => void):
   const lips = joint(head,'lips',tusk ? .749 : .779,-.123)
   const nose = joint(lips,'nose',.016)
   const vent = joint(head,'blowhole',.13,tusk ? .364 : .343)
-  const coat: Paint = p => {
+  const phaseMark = tusk ? 2*Math.PI*ctx.random() : 0
+  const coat: Paint = (p,top) => {
     const { x,y,z } = p
     const patch = Math.cos(11*x + 1.6*Math.sin(16*z))*Math.sin(15*y + 13*z)
-    const mottles = smooth(patch+.26*Math.sin(43*x-28*y),-.23,.38)
-    const back = smooth(y,-.28,.23)*(1-.28*smooth(x,.7,1.7))
-    const skin = tusk ? mix(cream,slate,back*(.45+.55*mottles))
-      : mix(cream,blue,.12+.32*smooth(-y,.047,.42)+.046*patch)
+    let skin
+    if (tusk) {
+      // Broken pale islands on a dark mantle. The cap and ridge stay
+      // dark, with the largest patches just above the pale belly.
+      const fleck = Math.sin(27*x+17*z+phaseMark)*Math.cos(24*y-13*z)
+      const pools = smooth(patch+.51*fleck+.24*Math.sin(6*x+phaseMark),-.42,.45)
+      const edge = top+.13*patch+.1*Math.sin(5*x+phaseMark)
+      const mantle = smooth(edge,-.6,.39)
+      const dark = .72*smooth(x,.93,1.57)+.37*smooth(top,.69,.99)
+      skin = mix(cream,slate,mantle*(.24+.75*pools+dark*(1-pools)))
+    } else {
+      skin = mix(cream,blue,.12+.32*smooth(-y,.047,.42)+.046*patch)
+    }
     if (x < 1.08) return skin
     const socket = Math.hypot((x-eyeX)/.062,(y-eyeY)/.042)
     const lid = (1-smooth(socket,.45,1.55))*(.53-.2*smooth(y,eyeY,eyeY+.05))
@@ -93,7 +103,7 @@ export function whale(ctx: Coat, scale: number, tusk?: (skull: Sculpt) => void):
       [end-(tusk ? .349:.192),.029,s*.617,0,0],
     ],
   })
-  const spread = tusk ? .81 : 1
+  const spread = tusk ? .76 : 1
   const paddles = sides.map(s => ({
     s,...swimArm(chest,.154,-.223,.387*s,-.184,-.101,s*.304*spread),
   }))
@@ -102,7 +112,8 @@ export function whale(ctx: Coat, scale: number, tusk?: (skull: Sculpt) => void):
     sections:[
       [.594,-.223,s*.4,.147,.071],[.519,-.298,s*(.387+.139*spread),.148,.062],
       [.41,-.324,s*(.387+.304*spread),.176,.058],[.316,-.309,s*(.387+.47*spread),.138,.045],
-      [.255,-.255,s*(.387+.553*spread),.081,.029],[.203,-.2,s*(.387+.571*spread),0,0],
+      [.255,tusk ? -.294 : -.255,s*(.387+.553*spread),tusk ? .097 : .081,.029],
+      [tusk ? .24 : .203,tusk ? -.28 : -.2,s*(.387+.571*spread),0,0],
     ],
   }))
   swimBody(ctx,body,[
@@ -121,7 +132,7 @@ export function whale(ctx: Coat, scale: number, tusk?: (skull: Sculpt) => void):
     [1.665,-.099,.123,.15],[tusk ? 1.712 : 1.725,-.113,.087,.111],
     [tusk ? 1.744 : 1.771,-.123,.041,.063],
   ],coat,[lobe(-1),lobe(1),...fins],{
-    detail:[ctx.mobile ? [24,2,7] : [32,3,tusk ? 9 : 10], [20,1,7], [12,1,3]],
+    detail:[ctx.mobile ? [24,2,7] : [32,3,10], [20,1,7], [12,1,3]],
     latitude,contour:sculptCheek,
     flex:melon && {bone:melon,weight:(x,y)=>smooth(x,1.14,1.398)*smooth(y,.015,.273)},
   })
@@ -159,7 +170,11 @@ export function whale(ctx: Coat, scale: number, tusk?: (skull: Sculpt) => void):
   ring.oval([.009,0,0],[.012,.037,.05],mouth,0,8)
   ring.finish()
   const air = new Sculpt(ctx,vent,'Breathing slit',false,fixed(root,vent))
-  air.oval([0,0,0],[.034,.01,.055],slate,0,9)
+  // A shallow crescent in the crown. Both ends tuck under the skin.
+  air.loft([
+    [-.031,-.006,0,.005,.022],[-.015,.003,0,.009,.052],
+    [.006,.002,0,.009,.061],[.021,-.002,0,.006,.046],[.027,-.007,0,.004,.014],
+  ],slate,{rings:9,steps:1,grain:0})
   air.finish()
   return { root, model: {
     length:tusk ? 4.2 : 4, stand:0, nose, halfExtents:new Vector3(tusk ? 3.8 : 2.43,.59,1.06),
