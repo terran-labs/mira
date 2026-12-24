@@ -19,6 +19,12 @@
  * wisps, more than three samples along a sight line, and the march's own haze mix (the dome's
  * haze band is drawn over the painted cloud instead).
  *
+ * The shape noise is the march's own baked atlas (cloudAtlas.ts), shared, never a second copy. It is
+ * baked when the sky is made (covered entry preparation) if a look is chosen, or on the player's own
+ * change of the selector; never while drawing. Until it exists the dome's own clouds are drawn.
+ * It wraps in every direction and a whole number of its tiles spans the world, so a wind drift
+ * that wraps by whole worlds lands on the same noise.
+ *
  * TODO(954, merge): `deckWeather` below reads the weather map directly. Slice A's shader node
  * over the same map (src/world/weather/weatherState.ts) replaces it at merge.
  * TODO(954, merge): the constants under "The march's own numbers" and `deckLightFrame` mirror
@@ -28,14 +34,16 @@
 import { Vector2, Vector3 } from 'three/webgpu'
 import {
   Fn, If, Loop, abs, acos, clamp, dot, exp, float, int, inverseSqrt, length, max, min, mix, pow, renderGroup,
-  select, sin, smoothstep, sqrt, texture, texture3D, time, uniform, vec2, vec3, vec4,
+  select, sin, smoothstep, sqrt, texture, texture3D, time, uniform, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
-import { blankCloudVolume, cloudAtlas } from '../../fx/post/cloudAtlas'
+import { params } from '../../../shared/params'
+import { enableF16, useShaderF16 } from '../../core/shaderF16'
+import { bakedCloudAtlas, blankCloudVolume, cloudAtlas } from '../../fx/post/cloudAtlas'
 import {
   BASE_DIP, BASE_LIFT, OROGRAPHIC_DIP, SHEET_FLATTEN, SHELF_FROM, SHELF_SPAN, TOWER_RISE, TOWER_STRETCH, WEATHER_WARP, WIND_LEAN, columnSpan, warpTiles,
 } from '../../fx/post/cloudColumns'
 import {
-  ATLAS_CELLS_PER_TILE, COVER_FILL, COVER_MOST, DEEP_SHARE, KIND_TOP, LIFT_COVER, MOIST_TOP, MS_ECCENTRICITY, PHASE_BACK, PHASE_BACK_SHARE, PHASE_CAP,
+  ATLAS_CELLS_PER_TILE, COVER_FILL, COVER_MOST, DEEP_SHARE, KIND_TOP, LIFT_COVER, MOIST_TOP, MS_ATTENUATION, MS_ECCENTRICITY, PHASE_BACK, PHASE_BACK_SHARE, PHASE_CAP,
   PHASE_FORWARD, PHASE_SILVER, SIERRA_CLOUD_FILL, SILVER_CAP, SUN_LIFT, cloudNightScattering, cloudPalette, cloudStarlightFill,
   cloudStarlightViewShare, cloudZenith, deckThickness, fullNightMoonShare, layerLightShares, layerSunlight, nightAmbientShare, octaveShare,
   strataAltitudes, strataFor, sunriseGlowGain, type CloudPalette, type CloudSky,
@@ -74,6 +82,106 @@ export const PAINTED_TAPS_2: readonly (readonly [number, number])[] = [[0.2, 0.4
 export const PAINTED_TAPS_3: readonly (readonly [number, number])[] = [[0.14, 0.3], [0.4, 0.35], [0.7, 0.35]]
 /** The tap toward the sun: how many light steps away, and the stretch it stands for (the march's taps, as one). */
 export const PAINTED_SUN_TAP: readonly [number, number] = [0.9, 3]
+
+// The march's f16 steps (cloudStrata.ts cloudAtlasColumnF16, cloudAtlasShapeF16, cloudAtlasDirectF16), word for
+// word under this module's names: they are module-private there. TODO(954, merge): import them once exported.
+const paintedColumnF16 = wgslFn(`
+fn paintedColumnF16(
+  weather : vec4<f32>, hIn : f32, usualKind : f32, weatherAmount : f32, spread : f32,
+  coverBase : f32, coverScale : f32, liftScale : f32, anvilScale : f32, moistScale : f32, blurHalf : f32
+) -> vec4<f32> {
+  let wv = vec4<f16>(weather);
+  let h = f16(hIn);
+  let kind = mix(f16(usualKind), wv.g, f16(weatherAmount));
+  let k2 = kind * 2.0h;
+  let cumulusShare = clamp(k2, 0.0h, 1.0h);
+  let tower = clamp(k2 - 1.0h, 0.0h, 1.0h);
+  let sheet = 1.0h - cumulusShare;
+  let top0 = min(1.0h, mix(f16(${KIND_TOP.sheet}), f16(${KIND_TOP.cumulus}), cumulusShare)
+    + tower * f16(${KIND_TOP.tower - KIND_TOP.cumulus})
+    + wv.b * f16(moistScale));
+  let sp = f16(spread);
+  let liftAmt = wv.a * f16(weatherAmount);
+  let rawShift = sp * ((cumulusShare - tower) * (1.0h - wv.b) * f16(${BASE_LIFT}) - sheet * (wv.b * 0.6h + 0.4h) * f16(${BASE_DIP}) - liftAmt * (wv.b * 0.65h + 0.35h) * f16(${OROGRAPHIC_DIP}));
+  let shift = clamp(rawShift, -sp * f16(${BASE_DIP}), sp * f16(${BASE_LIFT}));
+  let rise = sp * tower * f16(${TOWER_RISE});
+  let hb = h - shift;
+  let top = top0 + rise;
+  if (hb <= 0.0h || hb >= top) { return vec4<f32>(-1.0, hIn, 0.0, f32(kind)); }
+  let baseLocal = f16(coverBase) + wv.r * f16(coverScale) + wv.a * f16(liftScale);
+  if (baseLocal + kind * f16(anvilScale) <= 0.004h) { return vec4<f32>(-1.0, hIn, 0.0, f32(kind)); }
+  let w = hb / top;
+  let t0 = clamp(hb * 12.5h, 0.0h, 1.0h);
+  let t1 = clamp((w - 0.35h) * ${(1 / 0.65).toFixed(6)}h, 0.0h, 1.0h);
+  let profile = (t0 * t0 * (3.0h - t0 * 2.0h)) * (1.0h - t1 * t1 * (3.0h - t1 * 2.0h));
+  let ts = clamp((hb - rise - f16(${SHELF_FROM})) * ${(1 / SHELF_SPAN).toFixed(6)}h, 0.0h, 1.0h);
+  let shelf = ts * ts * (3.0h - ts * 2.0h);
+  let local = clamp(baseLocal + shelf * kind * f16(anvilScale), 0.0h, f16(${COVER_MOST}));
+  if (profile * local <= 0.004h) { return vec4<f32>(-1.0, f32(w), f32(hb), f32(kind)); }
+  let need = 1.0h - local * f16(${COVER_FILL}) + (1.0h - profile) * f16(${PROFILE_CUT}) - f16(blurHalf);
+  if (need >= f16(${1 + CREASE_CUT * 0.5})) { return vec4<f32>(-1.0, f32(w), f32(hb), f32(kind)); }
+  return vec4<f32>(f32(need), f32(w), f32(hb), f32(kind));
+}
+`)
+
+const paintedShapeF16 = wgslFn(`
+fn paintedShapeF16(shape : vec4<f32>, needIn : f32, wIn : f32, blur15 : f32) -> f32 {
+  let sh = vec4<f16>(shape);
+  let need = f16(needIn);
+  if (sh.r + f16(${CREASE_CUT * 0.5}) <= need) { return 0.0; }
+  let cells3 = dot(sh.gba, vec3<f16>(0.625h, 0.25h, 0.125h));
+  let body = sh.r - (1.0h - cells3) * f16(${CREASE_CUT}) + f16(${CREASE_CUT * 0.5});
+  if (body <= need) { return 0.0; }
+  let edge = f16(wIn) * 0.03h + 0.025h + f16(blur15);
+  let t = clamp((body - need) / max(edge, 1e-4h), 0.0h, 1.0h);
+  return f32(t * t * (3.0h - t * 2.0h));
+}
+`)
+
+const paintedDirectF16 = wgslFn(`
+fn paintedDirectF16(
+  tauIn: f32, rhoIn: f32, lowerIn: f32, powderIn: f32, backlitIn: f32,
+  singleIn: vec3<f32>, oct1In: vec3<f32>, oct2In: vec3<f32>, floorIn: vec3<f32>, bleedIn: vec3<f32>
+) -> vec4<f32> {
+  let tau = f16(min(max(tauIn, 0.0), 64.0));
+  let bk = f16(clamp(backlitIn, 0.0, 1.0));
+  var e0: f16 = 1.0h;
+  var e1: f16 = 1.0h;
+  var e2: f16 = 1.0h;
+  var e0Fwd: f16 = 1.0h;
+  if (tau > 0.0001h) {
+    e0 = exp(-tau);
+    e1 = ${MS_ATTENUATION === 0.5 ? 'sqrt(e0)' : `exp(tau * f16(${-MS_ATTENUATION}))`};
+    e2 = ${MS_ATTENUATION === 0.5 ? 'sqrt(e1)' : `exp(tau * f16(${-MS_ATTENUATION * MS_ATTENUATION}))`};
+    e0Fwd = e0;
+    if (bk > 0.001h) {
+      e0Fwd = e0 * exp(-tau * bk * 2.6h);
+    }
+  }
+  let s0 = vec3<f16>(min(singleIn, vec3<f32>(60000.0)));
+  let s1 = vec3<f16>(min(oct1In, vec3<f32>(60000.0)));
+  let s2 = vec3<f16>(min(oct2In, vec3<f32>(60000.0)));
+  let sf = vec3<f16>(min(floorIn, vec3<f32>(60000.0)));
+  let bl = vec3<f16>(min(bleedIn, vec3<f32>(60000.0)));
+  var many = s1 * e1 + s2 * e2 + sf * max(e0, e2 * f16(${DEEP_SHARE}));
+  let powShare = f16(powderIn);
+  if (powShare > 0.001h) {
+    let sugar = 1.0h - exp((tau + f16(rhoIn) * 0.5h) * -2.0h);
+    many = many * (1.0h + (sugar * 1.7h - 1.0h) * powShare);
+  }
+  if (bk > 0.001h) {
+    let ct = clamp((tau - 0.25h) * ${(1 / 1.05).toFixed(6)}h, 0.0h, 1.0h);
+    let coreOcc = ct * ct * (3.0h - ct * 2.0h) * bk;
+    many = many * (1.0h - coreOcc * 0.78h);
+  }
+  let low = f16(lowerIn);
+  let shaded = low * (1.0h - e1);
+  many = many * (1.0h - shaded * f16(${BASE_SHADE}));
+  let ambScale = 1.0h - shaded * f16(${BASE_SHADE * 0.6});
+  let direct = s0 * e0Fwd + many + bl * (low * (1.0h - e2));
+  return vec4<f32>(vec3<f32>(direct), f32(ambScale));
+}
+`)
 
 /** What the deck's placement needs of the live sky (Environment's CloudInputs has all of it). */
 export interface DeckPlacementInputs {
@@ -297,6 +405,9 @@ export interface PaintedDeck {
    * alike wherever the deck is painted.
    */
   opacity(direction: N, origin: N): N
+  /** Bake the shape noise if a look is chosen and it is not baked yet. Called when the sky is made and when the selector changes. */
+  prepare(): void
+  dispose(): void
   /** The main camera's place, kept from the dome's own draw, for a pass whose camera is not the player's. */
   readonly eye: N
 }
@@ -310,14 +421,20 @@ const hermite = (x: N, from: number | N, inv: number | N): N => smoothstep(0, 1,
 const invHermite = (x: N, from: number | N, inv: number | N): N => float(1).sub(hermite(x, from, inv))
 
 export function createPaintedDeck(): PaintedDeck {
-  type Frame = { renderId?: number; camera?: { isPerspectiveCamera?: boolean; parent?: { type?: string } | null; matrixWorld?: { elements: ArrayLike<number> }; position?: { y?: number } } }
+  type Frame = { renderId?: number; camera?: { isPerspectiveCamera?: boolean; parent?: { type?: string } | null; matrixWorld?: { elements: ArrayLike<number> }; position?: { y?: number } } | null }
   const p = {} as DeckPlacement
   const light = createDeckLight()
   const s = { id: -1 as number | undefined, on: 0, invR: 0, radius: 1e6, invThickness: 1, cirrus: 0, speed: 0 }
   const altitude = { mid: 0, cirrus: 0 }
   const weatherNode: N = texture(neutralWeatherTexture())
   const shapeNode: N = texture3D(blankCloudVolume())
-  const deck: PaintedDeck = { source: null, mode: null, node: null as never, opacity: null as never, eye: null }
+  const deck: PaintedDeck = { source: null, mode: null, node: null as never, opacity: null as never, eye: null, prepare: null as never, dispose: null as never }
+  deck.prepare = () => {
+    if (Math.round(skyPaintedDeck.value) > 0) shapeNode.value = cloudAtlas().shape
+  }
+  const unlisten = params.onChange(id => { if (id === skyPaintedDeck.def.id) deck.prepare() })
+  deck.dispose = () => { unlisten() }
+  deck.prepare()
 
   const refresh = (frame?: Frame): typeof s => {
     const id = frame?.renderId
@@ -325,7 +442,9 @@ export function createPaintedDeck(): PaintedDeck {
     s.id = id
     const source = deck.source
     const mode = Math.round(skyPaintedDeck.value)
-    s.on = source && mode > 0 ? mode : 0
+    // Nothing is baked while drawing: without the shape noise (prepare) the dome's own clouds stay.
+    const atlas = mode > 0 ? bakedCloudAtlas() : null
+    s.on = source && atlas ? mode : 0
     if (!source || !s.on) return s
     deckPlacement(source.clouds, undefined, p)
     s.invThickness = 1 / Math.max(1e-6, p.thickness)
@@ -337,8 +456,7 @@ export function createPaintedDeck(): PaintedDeck {
     s.radius = 1 / Math.max(cf, 1e-6)
     deckLightFrame(source, p.thickness, frame?.camera?.position?.y ?? 0, light)
     weatherNode.value = source.clouds.weatherMap?.texture ?? neutralWeatherTexture()
-    // The shape noise is baked the first time a look is chosen (tens of milliseconds, once a page).
-    shapeNode.value = cloudAtlas().shape
+    if (atlas && shapeNode.value !== atlas.shape) shapeNode.value = atlas.shape
     return s
   }
   const num = (read: () => number): N => uniform(0).setGroup(renderGroup).onRenderUpdate((frame: Frame) => { refresh(frame); return read() ?? 0 })
@@ -386,7 +504,9 @@ export function createPaintedDeck(): PaintedDeck {
     return float(1 - g * g).mul(invSqrtD).mul(invSqrtD).mul(invSqrtD)
   }
 
-  const build = (direction: N, origin: N, haze: HazeNodes | undefined, lit: boolean): N => Fn(() => {
+  const build = (direction: N, origin: N, haze: HazeNodes | undefined, lit: boolean): N => Fn((_: unknown[], builder: N) => {
+    const useF16 = useShaderF16(builder)
+    if (useF16) enableF16(builder)
     const out = vec4(0, 0, 0, 0).toVar()
     const centre: N = vec3(origin.x, radius.negate(), origin.z)
 
@@ -424,6 +544,36 @@ export function createPaintedDeck(): PaintedDeck {
       })
       const place01 = horizontal.mul(invTileSize).toVar()
       const weather = deckWeather(place01).toVar()
+      /** The shape noise's place for this column, as the march moves and stretches it. */
+      const shapeAt = (kind: N, sheet: N, tower: N, hb: N): N => {
+        const moved = vec2(0, 0).toVar()
+        If(warp.greaterThan(0.0001), () => {
+          const turn = place01.yx.mul(Math.PI * 2).add(vec2(1.7, 0.4))
+          moved.addAssign(vec2(sin(turn.x), sin(turn.y)).mul(warp))
+        })
+        If(breakup.greaterThan(0.0001), () => {
+          moved.addAssign(vec2(kind.sub(0.5), weather.b.sub(0.5)).mul(WEATHER_WARP).add(vec2(WIND_LEAN[0], WIND_LEAN[1]).mul(hb)).mul(breakup))
+        })
+        const placeXZ = horizontal.mul(tileScale).add(driftTile).add(moved)
+        const upward = float(1).add(breakup.mul(sheet.mul(SHEET_FLATTEN).sub(tower.mul(TOWER_STRETCH))))
+        return shapeNode.sample(vec3(placeXZ.x, lift.mul(tileScale).mul(upward).add(evShape), placeXZ.y)).level(float(0))
+      }
+      if (useF16) {
+        const col = (paintedColumnF16({
+          weather, hIn: h, usualKind, weatherAmount, spread, coverBase, coverScale, liftScale, anvilScale, moistScale,
+          blurHalf: blur ? blur.mul(0.5) : float(0),
+        }) as N).toVar()
+        within.assign(col.y)
+        If(col.x.greaterThanEqual(0), () => {
+          const kind = col.w, k2 = kind.mul(2)
+          const shape = shapeAt(kind, float(1).sub(clamp(k2, 0, 1)), clamp(k2.sub(1), 0, 1), col.z).toVar()
+          const dense = (paintedShapeF16({ shape, needIn: col.x, wIn: col.y, blur15: blur ? blur.mul(1.5) : float(0) }) as N).toVar()
+          If(dense.greaterThan(0), () => {
+            rho.assign(blur ? dense.mul(deckDensity).mul(col.z.min(1).mul(0.6).add(0.7)) : dense.mul(deckDensity))
+          })
+        })
+        return
+      }
       const kind = mix(usualKind, weather.g, weatherAmount).toVar()
       const k2 = kind.mul(2).toVar()
       const cumulusShare = clamp(k2, 0, 1).toVar(), tower = clamp(k2.sub(1), 0, 1).toVar()
@@ -451,18 +601,7 @@ export function createPaintedDeck(): PaintedDeck {
           const baseNeed = float(1).sub(local.mul(COVER_FILL)).add(float(1).sub(profile).mul(PROFILE_CUT))
           const need = (blur ? baseNeed.sub(blur.mul(0.5)) : baseNeed).toVar()
           If(need.lessThan(1 + CREASE_CUT * 0.5), () => {
-            const moved = vec2(0, 0).toVar()
-            If(warp.greaterThan(0.0001), () => {
-              const turn = place01.yx.mul(Math.PI * 2).add(vec2(1.7, 0.4))
-              moved.addAssign(vec2(sin(turn.x), sin(turn.y)).mul(warp))
-            })
-            If(breakup.greaterThan(0.0001), () => {
-              moved.addAssign(vec2(kind.sub(0.5), weather.b.sub(0.5)).mul(WEATHER_WARP).add(vec2(WIND_LEAN[0], WIND_LEAN[1]).mul(hb)).mul(breakup))
-            })
-            const placeXZ = horizontal.mul(tileScale).add(driftTile).add(moved)
-            const upward = float(1).add(breakup.mul(sheet.mul(SHEET_FLATTEN).sub(tower.mul(TOWER_STRETCH))))
-            const place = vec3(placeXZ.x, lift.mul(tileScale).mul(upward).add(evShape), placeXZ.y)
-            const shape = shapeNode.sample(place).level(float(0)).toVar()
+            const shape = shapeAt(kind, sheet, tower, hb).toVar()
             If(shape.r.add(CREASE_CUT * 0.5).greaterThan(need), () => {
               const cells3 = dot(shape.gba, OCTAVE_WEIGHTS)
               const body = shape.r.sub(float(1).sub(cells3).mul(CREASE_CUT)).add(CREASE_CUT * 0.5).toVar()
@@ -613,25 +752,34 @@ export function createPaintedDeck(): PaintedDeck {
                 }).ElseIf(shadowed, () => {
                   tau.mulAssign(0.6)
                 })
-                const e0 = float(1).toVar(), e1 = float(1).toVar(), e2 = float(1).toVar(), e0Fwd = float(1).toVar()
-                If(tau.greaterThan(0.0001), () => {
-                  const e = exp(tau.negate()).toVar()
-                  const half = sqrt(e).toVar()
-                  e0.assign(e); e1.assign(half); e2.assign(sqrt(half))
-                  e0Fwd.assign(select(backlit.greaterThan(0.001), e.mul(exp(tau.mul(backlit).mul(-2.6))), e))
-                })
-                const many = sunOctave1.mul(e1).add(sunOctave2.mul(e2)).add(sunFloor.mul(max(e0, e2.mul(DEEP_SHARE)))).toVar()
-                If(powderShare.greaterThan(0.001), () => {
-                  const sugar = float(1).sub(exp(tau.add(rho.mul(0.5)).mul(-2)))
-                  many.mulAssign(float(1).add(sugar.mul(1.7).sub(1).mul(powderShare)))
-                })
-                If(backlit.greaterThan(0.001), () => {
-                  many.mulAssign(float(1).sub(smoothstep(0.25, 1.3, tau).mul(backlit).mul(0.78)))
-                })
-                const shaded = lower.mul(float(1).sub(e1)).toVar()
-                many.mulAssign(float(1).sub(shaded.mul(BASE_SHADE)))
-                ambient.mulAssign(float(1).sub(shaded.mul(BASE_SHADE * 0.6)))
-                direct.assign(sunSingle.mul(e0Fwd).add(many).add(bleed.mul(lower).mul(float(1).sub(e2))))
+                if (useF16) {
+                  const step = (paintedDirectF16({
+                    tauIn: tau, rhoIn: rho, lowerIn: lower, powderIn: powderShare, backlitIn: backlit,
+                    singleIn: sunSingle, oct1In: sunOctave1, oct2In: sunOctave2, floorIn: sunFloor, bleedIn: bleed,
+                  }) as N).toVar()
+                  ambient.mulAssign(step.w)
+                  direct.assign(step.xyz)
+                } else {
+                  const e0 = float(1).toVar(), e1 = float(1).toVar(), e2 = float(1).toVar(), e0Fwd = float(1).toVar()
+                  If(tau.greaterThan(0.0001), () => {
+                    const e = exp(tau.negate()).toVar()
+                    const half = sqrt(e).toVar()
+                    e0.assign(e); e1.assign(half); e2.assign(sqrt(half))
+                    e0Fwd.assign(select(backlit.greaterThan(0.001), e.mul(exp(tau.mul(backlit).mul(-2.6))), e))
+                  })
+                  const many = sunOctave1.mul(e1).add(sunOctave2.mul(e2)).add(sunFloor.mul(max(e0, e2.mul(DEEP_SHARE)))).toVar()
+                  If(powderShare.greaterThan(0.001), () => {
+                    const sugar = float(1).sub(exp(tau.add(rho.mul(0.5)).mul(-2)))
+                    many.mulAssign(float(1).add(sugar.mul(1.7).sub(1).mul(powderShare)))
+                  })
+                  If(backlit.greaterThan(0.001), () => {
+                    many.mulAssign(float(1).sub(smoothstep(0.25, 1.3, tau).mul(backlit).mul(0.78)))
+                  })
+                  const shaded = lower.mul(float(1).sub(e1)).toVar()
+                  many.mulAssign(float(1).sub(shaded.mul(BASE_SHADE)))
+                  ambient.mulAssign(float(1).sub(shaded.mul(BASE_SHADE * 0.6)))
+                  direct.assign(sunSingle.mul(e0Fwd).add(many).add(bleed.mul(lower).mul(float(1).sub(e2))))
+                }
               })
               const starAdd = starTerm.mul(within.mul(0.55).add(0.45)).mul(albedo.mul(0.45).add(0.55))
               radiance.addAssign(ambient.add(direct).mul(albedo).add(starAdd).mul(alpha).mul(transmission))

@@ -2504,6 +2504,7 @@ export class AlienSkyMesh extends Mesh {
       if (disposed) return
       disposed = true
       unlistenTier()
+      this.paintedDeck.dispose()
       this.disposeViewLut()
       this.skyPlanetAtlas.dispose()
       deferTextureDispose(this.orbitMap)
