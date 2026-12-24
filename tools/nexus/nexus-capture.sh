@@ -29,7 +29,8 @@ while [ $# -gt 0 ]; do case "$1" in
   *) die "unknown option $1" ;;
 esac; done
 [ $# -eq 1 ] || die "give the capture as one quoted command after --"
-case "$NAME" in ''|*/*|.*) die "the name is one folder name" ;; esac
+case "$NAME" in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9._~-]*) die "the name is one folder name" ;; esac
+[ ! -L "$HOME/mira-out/$NAME" ] || die "~/mira-out/$NAME is a link"
 SERVER_PID=""
 finish() { [ -z "$SERVER_PID" ] || { killtree "$SERVER_PID"; wait "$SERVER_PID" 2>/dev/null; say "server $SERVER_PID stopped"; }; drop_tree; }
 trap finish EXIT; trap 'exit 143' TERM INT

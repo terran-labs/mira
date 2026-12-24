@@ -153,6 +153,8 @@ The M5 belongs to other work too:
 - Nothing starts while somebody measures time there: `touch ~/mira-lent/timing` before, remove it afterwards.
 - Never sent: anything that measures time, a build, a smoke test, a film, and a capture whose command or
   script names a path in the Nexus home folder. Put what it needs in `--with` and it can go.
+- A name is one plain folder: letters, digits, dots, dashes and underscores. `add` refuses anything else, and the
+  worker deletes only the folder of a job it made itself, never one that was there before.
 - Everything stays in the home folder. The M5 reaches Nexus by an SSH entry it already had.
 
 `list` says what the M5 is doing and how many of the waiting captures could go there. If it goes silent for ten
@@ -215,7 +217,7 @@ home folder with stand-in scripts and touch nothing real. On Nexus, from a check
     bash tools/nexus/tests/gate.sh "$PWD/tools/nexus/nexus-queue.py"    # ends GATE TEST PASS 12/12
     bash tools/nexus/tests/fast.sh "$PWD/tools/nexus/nexus-queue.py"    # ends FAST TEST PASS 10/10
     bash tools/nexus/tests/stale.sh "$PWD/tools/nexus/nexus-queue.py"   # ends STALE TEST PASS 15/15
-    bash tools/nexus/tests/away.sh "$PWD/tools/nexus/nexus-queue.py"    # ends AWAY TEST PASS 13/13
+    bash tools/nexus/tests/away.sh "$PWD/tools/nexus/nexus-queue.py"    # ends AWAY TEST PASS 16/16
     bash tools/nexus/tests/fetch.sh "$PWD/tools/nexus/nexus-queue.py"   # ends FETCH TEST PASS 3/3
     bash tools/nexus/tests/strays.sh "$PWD/tools/nexus/nexus-queue.py"  # ends STRAYS TEST PASS
     bash tools/nexus/tests/result.sh "$PWD/tools/nexus/nexus-queue.py"  # ends RESULT TEST PASS

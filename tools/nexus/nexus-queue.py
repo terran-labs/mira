@@ -103,6 +103,17 @@ GATE = ROOT / 'gate'  # what holds the line now and since when, written by the w
 LIMIT_S = {'suite': 2 * 3600, 'capture': 2 * 3600, 'film': 3 * 3600, 'cost': 3 * 3600, 'rest': 2 * 3600, 'run': 2 * 3600}
 
 
+# A job's name and its id become folder and file names, here and on a Mac that is not ours: one plain name, never `..`,
+# `/` or a path. The worker on the M5 deletes ~/mira-out/<name> when it is done, and `..` would be the home folder (#1066).
+PLAIN = re.compile(r'[A-Za-z0-9][A-Za-z0-9._~-]{0,119}')
+
+
+def is_folder_name(name):
+    """Whether ~/mira-out/<name> is one plain folder right inside it, and not a link to somewhere else."""
+    out = HOME / 'mira-out'
+    return bool(PLAIN.fullmatch(name)) and (out / name).resolve() == out.resolve() / name
+
+
 def put(path, job):
     draft = path.with_name(f'.{path.name}.{os.getpid()}')
     draft.write_text(json.dumps(job, indent=1))
@@ -178,6 +189,9 @@ def add(kind, args, by=None, base=False, here=False):
         sys.exit(__doc__)
     if kind in ('capture', 'film', 'run') and ('--' not in args or args.index('--') != len(args) - 2):
         sys.exit("a capture, film or run ends with: -- '<one quoted command>'")
+    name = args[1] if kind in ('capture', 'film', 'run') else args[2] if kind == 'cost' and len(args) > 2 and not args[2].startswith('--') else None
+    if name is not None and not is_folder_name(name):
+        sys.exit(f'{name!r} cannot be a name, so nothing was added: it becomes a folder, so letters, digits, dots, dashes and underscores only, a letter or digit first, and no link to somewhere else')
     if kind == 'suite' and len(args) != 1:
         sys.exit('a suite takes the commit and nothing else')
     for script in [b for a, b in zip(args, args[1:]) if a == '--with' and b.endswith(('.mjs', '.js', '.cjs'))]:
@@ -372,7 +386,7 @@ def texts_of(job):
 
 
 def may_be_lent(job):
-    return job['type'] == 'capture' and not job.get('here') and not NOT_LENT.search(f"{job.get('name', '')} {job['args'][-1]}") and not any(ONLY_HERE.search(t) for t in texts_of(job))
+    return job['type'] == 'capture' and not job.get('here') and is_folder_name(job['args'][1]) and not NOT_LENT.search(f"{job.get('name', '')} {job['args'][-1]}") and not any(ONLY_HERE.search(t) for t in texts_of(job))
 
 
 def issues_away():
@@ -862,6 +876,8 @@ def work(hours, memory):
 for folder in (WAITING, RUNNING, DONE, RESULTS):
     folder.mkdir(parents=True, exist_ok=True)
 what, rest = (sys.argv[1] if len(sys.argv) > 1 else ''), sys.argv[2:]
+if what in ('wait', 'drop', 'first', 'next', 'returned', 'lend', 'beat') and rest and not PLAIN.fullmatch(rest[0]):
+    sys.exit(f'{rest[0]!r} is not the id of a job or the name of a machine')
 if what == 'add' and rest:
     by, said = None, set()
     while len(rest) > 2 and rest[0] in ('--by', '--base', '--here'):  # before the kind of job, so a job's own arguments are never read

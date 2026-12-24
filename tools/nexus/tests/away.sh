@@ -5,6 +5,8 @@
 # may not go stays; the commit and the files arrive; the result is where any other would be and says where it was made;
 # the queue's own worker leaves that issue alone and counts the lent job as none of its own; a job whose Mac went
 # silent comes back.
+# And no name can make the worker there delete anything but the folder of a job it made: a capture named `..` would once
+# have taken the whole home folder, on a Mac that is not ours.
 NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; REAL_HOME="$HOME"; N="$(mktemp -d)"; M="$(mktemp -d)"; B="$(mktemp -d)"
 unset NEXUS_BUSY_LIMIT NEXUS_LOAD_LIMIT NEXUS_QUEUE_JOB
 export NEXUS_FAST_SLOTS=0 NEXUS_LOAD_FOR_TEST=5 NEXUS_SILENT_S=12 NEXUS_AWAY_LOOK_S=1 NEXUS_AWAY_EMPTY_S=1 PATH="$B:$PATH"
@@ -29,6 +31,31 @@ Q() { HOME="$N" python3 -I "$NEW" "$@" 2>/dev/null | grep -v -i 'safe-chain\|npm
 Q add --here capture "$C" 901-stays -- 1 > /dev/null; Q add capture "$C" 902-cost -- 1 > /dev/null; Q add capture "$C" 903-far --with "$N/scripts/far.mjs" -- 1 > /dev/null; Q add run "$C" 904-run -- 1 > /dev/null
 O=$(Q add capture "$C" 905-other -- 5 | tail -1); sleep 0.1
 A=$(Q add capture "$C" 900-one --with "$N/scripts/look.mjs" -- 4 | tail -1); sleep 0.1; A2=$(Q add capture "$C" 900-two -- 5 | tail -1)
+# Names that are not one plain folder: refused by add, and never deleted by the worker when they reach it another way.
+mkdir -p "$N/keep" "$N/mira-out" "$M/keep/deep" "$M/mira-out/911-mine"; echo safe | tee "$M/keep/deep/file" > "$M/mira-out/911-mine/file"; ln -s "$N/keep" "$N/mira-out/910-link"; ln -s "$M/keep" "$M/mira-out/910-link"
+for name in .. . / '' "$N/keep" ../keep 909/../.. 910-link '909 b' .909 "909
+b"; do HOME="$N" python3 -I "$NEW" add capture "$C" "$name" -- 1 > /dev/null 2> "$N/said.txt" && echo "added [$name]"; grep -q 'cannot be a name' "$N/said.txt" && echo refused; done > "$N/names.txt"
+HOME="$N" python3 -I "$NEW" drop ../done/x > /dev/null 2>&1 && echo dropped >> "$N/names.txt"
+HOME="$M" python3 -I - "$HERE/nexus-away.py" "$M/keep" > "$M/names.txt" 2>&1 <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location('away', sys.argv[1]); away = importlib.util.module_from_spec(spec); spec.loader.exec_module(away)
+away.PLACE.mkdir(exist_ok=True)
+# It only writes down what it would delete: with the guard broken this test must not become the accident.
+away.shutil.rmtree = lambda path, **_: print('WOULD DELETE', path)
+away.Path.unlink = lambda path, **_: print('WOULD DELETE', path)
+for job, name in [('1', n) for n in ('..', '.', '/', '', sys.argv[2], '../keep', '909/../..', '910-link')] + [(i, '909-ok') for i in ('..', '../keep', sys.argv[2], '/')]:
+    away.clean({'id': job, 'args': ['c', name]})
+    try:
+        away.prepare({'id': job, 'args': ['c', name], 'commits': []})
+        print('PREPARED', job, name)
+    except ValueError:
+        print('refused')
+try:
+    away.prepare({'id': '2', 'args': ['c', '911-mine'], 'commits': []})
+    print('PREPARED over a folder that was there')
+except RuntimeError:
+    print('refused')
+PY
 has() { ls "$N/mira-queue/$1" 2>/dev/null | grep -c "$2"; }
 until_() { local n=0; until eval "$1" || [ $n -gt 100 ]; do sleep 0.3; n=$((n + 1)); done; }
 echo 5 > "$B/cores"; echo 20 > "$B/idle"
@@ -43,6 +70,8 @@ echo 20 > "$B/idle"; echo 90 > "$B/cores"; until_ '[ "$(has done "$O")" = 1 ]'; 
 echo 45 > "$B/idle"; until_ '[ "$(has done "$A2")" = 1 ]'; echo 85 > "$B/idle"
 echo 5 > "$B/cores"; until_ '[ "$(grep -c "cores are busy" "$N/work.log")" = 2 ]'; T1=$(Q add capture "$C" 906-a -- 8 | tail -1); until_ 'grep -q "906-a started" "$M/away.log"'; T2=$(Q add capture "$C" 906-b -- 4 | tail -1)
 until_ 'grep -q "906-b started" "$M/away.log"'; ls "$N/mira-queue/running" > "$N/running-two.txt"; until_ '[ "$(has done "$T2")" = 1 ]'
+# A folder of that name is there already: the job goes back and the folder stays.
+D=$(Q add capture "$C" 911-mine -- 1 | tail -1); until_ 'grep -q "911-mine is here already" "$M/away.log"'
 # Nexus cannot be reached when a job ends there: the result waits and arrives afterwards.
 K=$(Q add capture "$C" 908-cut -- 2 | tail -1); until_ 'grep -q "908-cut started" "$M/away.log"'; touch "$B/cut"; sleep 4; has done "$K" > "$N/cut.txt"; rm "$B/cut"; until_ '[ "$(has done "$K")" = 1 ]'
 # The other Mac dies in the middle of a job.
@@ -58,7 +87,11 @@ read = lambda p: Path(p).read_text()
 done = {p.stem: json.loads(p.read_text()) for p in (n / 'mira-queue/done').glob('*.json')}
 name = {j['name']: j for j in done.values()}
 away, work = read(m / 'away.log'), read(n / 'work.log')
+names, there = read(n / 'names.txt').split('\n'), read(m / 'names.txt').split('\n')
 checks = {
+    'a name that is not one plain folder is refused by add, a link too, and so is an id that is a path': names.count('refused') == 11 and len([x for x in names if x]) == 11,
+    'the worker there refuses it as well and deletes nothing': there.count('refused') == 13 and not any(w in x for x in there for w in ('PREPARED', 'Traceback', 'WOULD DELETE')),
+    'nor does a job fill or delete a folder that was there before it': 'goes back: ' in away and '911-mine is here already' in away and read(m / 'mira-out/911-mine/file').strip() == 'safe' and 'host' not in name['911-mine'],
     'nothing goes while the other Mac is busy or measures time, and list says why': read(n / 'running-busy.txt').strip() == '' and 'M5: 0 running, 20 percent idle, the next one starts at 40' in read(n / 'list-busy.txt'),
     'nothing goes while the other Mac runs on its battery': read(n / 'running-battery.txt').strip() == '' and 'nothing starts on battery power' in read(n / 'list-battery.txt'),
     'an issue on the away list goes first, though another waits longer': name['905-other']['added'] < done[a]['added'] and '900-one started' in away and '905-other' not in away,

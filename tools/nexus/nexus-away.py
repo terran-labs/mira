@@ -23,7 +23,8 @@ LOOK_S = int(os.environ.get('NEXUS_AWAY_LOOK_S') or 15)  # two looks of this len
 EMPTY_S = float(os.environ.get('NEXUS_AWAY_EMPTY_S') or 60)  # nothing to take: ask again after this
 LIMIT_S = 2 * 3600  # nexus-capture.sh stops a capture at its own limit; this covers one that hangs outside it
 TIMING_S = 2 * 3600  # a timing run's mark that is older was forgotten
-PLACE = HOME / 'mira-lent'
+PLACE, OUT = HOME / 'mira-lent', HOME / 'mira-out'
+PLAIN = re.compile(r'[A-Za-z0-9][A-Za-z0-9._~-]{0,119}')
 
 
 def say(text):
@@ -63,10 +64,25 @@ def on_battery():
         return False
 
 
+def inside(parent, name):
+    """parent/name, when that is one plain name right inside parent, and an error for anything else: `..`, `/`, a
+    path, a link to elsewhere. This Mac is not ours, so everything this script writes or deletes goes through here."""
+    if not isinstance(name, str) or not PLAIN.fullmatch(name) or (parent / name).resolve() != parent.resolve() / name:
+        raise ValueError(f'{name!r} is not one plain name inside {parent}')
+    return parent / name
+
+
+def paths(job):
+    """What a job has on this Mac: its files, its log and its pictures."""
+    return inside(PLACE, job['id']), inside(PLACE, job['id'] + '.log'), inside(OUT, job['args'][1])
+
+
 def prepare(job):
     """Fetch the commits and files a job needs. Its arguments, with the files where they are here."""
-    folder = PLACE / job['id']
-    folder.mkdir(parents=True, exist_ok=True)
+    folder, _, pictures = paths(job)
+    if pictures.exists():  # not this job's, so it is not this script's to fill or to delete
+        raise RuntimeError(f'{pictures} is here already')
+    folder.mkdir()
     git = ['git', '-C', str(HOME / 'mira')]
     missing = [c for c in job['commits'] if subprocess.run([*git, 'cat-file', '-e', c + '^{commit}'], capture_output=True).returncode]
     if missing:
@@ -77,16 +93,16 @@ def prepare(job):
             r = subprocess.run([*SSH, NEXUS, 'cat ' + shlex.quote(args[i + 1])], capture_output=True, timeout=120)
             if r.returncode:
                 raise RuntimeError(f'could not fetch {args[i + 1]}')
-            args[i + 1] = str(folder / Path(args[i + 1]).name)
+            args[i + 1] = str(inside(folder, Path(args[i + 1]).name))
             Path(args[i + 1]).write_bytes(r.stdout)
     return args
 
 
 def start(job):
-    log = PLACE / f"{job['id']}.log"
+    args, log = prepare(job), paths(job)[1]
     env = {**os.environ, 'NEXUS_QUEUE_JOB': job['id']}
     with open(log, 'w') as out:
-        child = subprocess.Popen(['bash', str(HOME / 'mira-runner/nexus-capture.sh'), *prepare(job)], stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True, env=env)
+        child = subprocess.Popen(['bash', str(HOME / 'mira-runner/nexus-capture.sh'), *args], stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True, env=env)
     say(f"{job['id']} {job.get('name', '')} started, pid {child.pid}")
     return child, log, time.time()
 
@@ -103,11 +119,16 @@ def stop(child):
         pass
 
 
-def clean(job):
-    """Remove this Mac's copies of a job that Nexus has: its files, its log and its pictures."""
-    shutil.rmtree(PLACE / job['id'], ignore_errors=True)
-    (PLACE / f"{job['id']}.log").unlink(missing_ok=True)
-    shutil.rmtree(HOME / 'mira-out' / job['args'][1], ignore_errors=True)
+def clean(job, ran=True):
+    """Remove this Mac's copies of a job. The pictures only when it ran: prepare() saw that they were not there before."""
+    try:
+        folder, log, pictures = paths(job)
+    except ValueError as e:
+        return say(f'nothing deleted: {e}')
+    shutil.rmtree(folder, ignore_errors=True)
+    log.unlink(missing_ok=True)
+    if ran:
+        shutil.rmtree(pictures, ignore_errors=True)
 
 
 def send(job, code, log):
@@ -119,8 +140,8 @@ def send(job, code, log):
         return True
     if still:
         return False
-    pictures = HOME / 'mira-out' / job['args'][1]
-    if pictures.is_dir():
+    pictures = OUT / job['args'][1]
+    if pictures.is_dir() and not pictures.is_symlink():
         tar = subprocess.run(['tar', '-C', str(pictures.parent), '-cf', '-', pictures.name], capture_output=True)
         if on_nexus('mkdir -p mira-out && tar -C mira-out -xf -', tar.stdout, 600)[0]:
             return False
@@ -180,7 +201,7 @@ def main(host, hours):
                         except Exception as e:  # a commit or a file did not come: Nexus makes this one itself
                             say(f"{job['id']} goes back: {e}")
                             queue('returned', job['id'], 'again')
-                            clean(job)
+                            clean(job, ran=False)
                     else:
                         empty = time.time() + EMPTY_S
                         words += ', nothing to take' if not code else ''
