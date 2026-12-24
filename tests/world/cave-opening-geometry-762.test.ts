@@ -123,7 +123,8 @@ describe('core cave opening geometry and floor seam (#762)', () => {
       const look = createTerrainMaterial()
       const clipMat = new THREE.MeshStandardNodeMaterial({ name: 'terrain-clipmap-stub' })
       const caveRock = createCaveRock(look)
-      const fakeWorld = {} as unknown as import('@dimforge/rapier3d-compat').World
+      // Spring caves build their bed collider with the entry (#819), so the stand-in must accept one.
+      const fakeWorld = { createCollider: () => ({ isValid: () => true }), removeCollider: () => {} } as unknown as import('@dimforge/rapier3d-compat').World
       const caverns = new Caverns(scene, fakeWorld, sampler, camera, look, caveRock, true, false, () => clipMat)
       try {
         let checkedOuter = 0, checkedRock = 0
