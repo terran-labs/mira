@@ -115,6 +115,17 @@ export function wantedLevel(metric: number, reaches: readonly number[], current:
   return held
 }
 
+/** The last share of a kind's reach over which it thins out. */
+const EDGE = 0.15
+
+/**
+ * How much of an object is left at `distance` from the end of its kind's `reach`: whole until the
+ * last stretch, nothing at the end, so a kind thins out object by object and no stand appears at a line.
+ */
+export function lodEdge(distance: number, reach: number): number {
+  return Math.min(1, Math.max(0, (reach - distance) / (reach * EDGE)))
+}
+
 /**
  * The levels of a set of objects of one kind, with the fade each is in.
  *

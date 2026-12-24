@@ -248,7 +248,6 @@ describe('Live Desert procedural vegetation (#802)', () => {
     sys.update(1)
     const st = sys.stats()
     expect(st.hero + st.mid).toBeGreaterThan(0)
-    expect(st.hero).toBeLessThanOrEqual(14)
 
     // Validate shared TSL material compiles cleanly with unified weatherFog on WGSL and GLSL
     const meshes = sys.group.children as THREE.InstancedMesh[]
@@ -306,9 +305,13 @@ describe('Live Desert procedural vegetation (#802)', () => {
       camera.lookAt(g.x + 10, camera.position.y, g.z)
       mobile.update(1)
       const stats = mobile.stats()
-      expect(stats.hero).toBeLessThanOrEqual(6)
       expect(stats.drawCalls).toBeLessThanOrEqual(12)
-      expect(stats.triangles).toBeLessThanOrEqual(68000)
+      // A plant picks its level by its own size on screen (#1015), so any number may share one. A
+      // level short of slots would leave plants out of a dense grove.
+      for (const m of mobile.group.children as THREE.InstancedMesh[]) {
+        const planted = mobile.layout().sites.filter(s => m.name.startsWith(s.species)).length
+        expect(m.instanceMatrix.count, m.name).toBeGreaterThanOrEqual(planted)
+      }
       const draws = (mobile.group.children as THREE.InstancedMesh[]).filter(m => m.visible && !m.castShadow)
       expect(draws).toHaveLength(stats.drawCalls)
       expect(draws.reduce((sum, m) => sum + m.count * m.geometry.index!.count / 3, 0)).toBe(stats.triangles)

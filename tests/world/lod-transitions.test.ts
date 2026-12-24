@@ -12,10 +12,11 @@
  * comes from the kind's own reaches and the registry's fade settings.
  */
 import { describe, expect, it } from 'vitest'
-import { LodField, lodFadeSeconds, lodHysteresis, lodKinds, lodViewFactor, wantedLevel } from '../../src/world/lod/lodTransitions'
+import { lodEdge, LodField, lodFadeSeconds, lodHysteresis, lodKinds, lodViewFactor, wantedLevel } from '../../src/world/lod/lodTransitions'
 import { lodFadeValue } from '../../src/world/lod/lodFadeNode'
 // Importing a system registers its kinds.
 import '../../src/world/terrain/tropicFlora/TropicFlora'
+import '../../src/world/terrain/biomeFlora/BiomeFloraSystem'
 
 const FRAME = 1 / 60
 
@@ -126,6 +127,19 @@ describe('level of detail transitions (#1015)', () => {
     expect(lodViewFactor(80)).toBeCloseTo(1, 6)
     expect(lodViewFactor(40)).toBeLessThan(1)
     expect(lodViewFactor(110)).toBeGreaterThan(1)
+  })
+
+  it('thins a kind out over the end of its reach instead of cutting it off', () => {
+    const reach = 300
+    expect(lodEdge(0, reach)).toBe(1)
+    expect(lodEdge(reach, reach)).toBe(0)
+    for (let d = 1, last = 1; d <= reach; d++) {
+      const left = lodEdge(d, reach)
+      expect(left).toBeLessThanOrEqual(last)
+      // At a metre a step nothing goes from shown to gone.
+      expect(last - left).toBeLessThan(0.1)
+      last = left
+    }
   })
 
   it('never lets the drawn level cast the shadow', () => {
