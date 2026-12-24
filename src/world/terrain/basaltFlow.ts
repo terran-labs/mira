@@ -71,13 +71,14 @@ const makeFlow = (mobile: boolean) => Fn(([p, n, state, foot]: [N, N, N, N]) => 
 const fullFlow = makeFlow(false)
 const phoneFlow = makeFlow(true)
 
-export function basaltFlow(input: BasaltFlowInput): { color: N; tilt: N; roughness: N } {
+export function basaltFlow(input: BasaltFlowInput): { color: N; tilt: N; roughness: N; packed: N } {
   const { bed, packageIndex, massive, thickness, position, normal, color, roughness, mobile, foot } = input
   const state = vec4(fract(bed), packageIndex, massive, thickness)
   const flow: N = (mobile ? phoneFlow : fullFlow)(position, normal, state, foot)
   const slope: N = vec3(flow.y, 0, flow.z)
   const tilt = slope.sub(normal.mul(slope.dot(normal)))
   return {
+    packed: flow,
     color: color.mul(float(1).sub(flow.x)),
     tilt,
     roughness: mobile ? roughness : roughness.add(flow.w).clamp(0, 1),
