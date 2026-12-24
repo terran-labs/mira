@@ -50,7 +50,7 @@ export const WGSL_RESERVED_KEYWORDS: ReadonlySet<string> = new Set([
   'in', 'out',
 ])
 
-type Built = { scene: T.Scene; camera: T.Camera; lightsNode: T.LightsNode; build(): void; fragmentShader: string; vertexShader: string }
+type Built = { scene: T.Scene; camera: T.Camera; lightsNode: T.LightsNode; build(): void; getUniformBufferLimit(): number; fragmentShader: string; vertexShader: string }
 
 /**
  * Vertex and fragment source for a mesh's current material, as the WebGPU or WebGL 2 backend would compile it.
@@ -68,6 +68,8 @@ export function buildStages(mesh: T.Mesh, Builder: typeof T.WGSLNodeBuilder | ty
   scene.add(top, sky)
   try {
     const b = new Builder(mesh, renderer) as unknown as Built
+    // There is no device to ask, and an instanced mesh asks: the limit every WebGPU device grants.
+    b.getUniformBufferLimit = () => 65536
     b.scene = scene; b.camera = camera; b.lightsNode = new T.LightsNode().setLights([sky])
     b.build()
     return { vertex: b.vertexShader, fragment: b.fragmentShader }

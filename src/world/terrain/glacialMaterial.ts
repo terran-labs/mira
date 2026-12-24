@@ -40,7 +40,7 @@ const facetTilt = (id: GroundNode) => vec3(id.mul(31.2).fract().sub(0.5), 0, id.
 // a change to the ground moves the feet with it.
 
 /** Where the glacier lies: x its share of the ground, y the bare share, z and w the phases of its flow. */
-export const glacialSignals = (uv: GroundNode, phases: GroundNode, land: GroundNode): GroundNode => Fn(() => {
+export const glacialSignals = (uv: GroundNode, phases: GroundNode, land: GroundNode) => Fn(() => {
   const field = GLACIAL_FIELD
   const { x: u, y: v } = uv
   const diagonal = u.add(v).mul(field.tau).add(phases.x).toVar()
