@@ -38,7 +38,9 @@ never change).
    Worker, checks it there (settle, frozen versions, full two-player smoke) and at
    https://beta.mira.cc/ (certificate, socket, short public check), and records it in
    `release-notes/betas.tsv` (version, milestone, commit, time, frozen id; commit it with the
-   beta's record). Production is
+   beta's record). Each two-player smoke waits up to ten minutes for half the processor to be idle
+   (on staging, before the deploy), then goes on; `ship.sh` ends with how busy the machine was, and
+   the operator passes those lines on (`tools/smoke-busy.py`, #920). Production is
    not touched and no production tag is made. The Orchestrator tells the Foreman the version and
    the frozen id; the Foreman tells the owner.
 2. **Promote.** Before asking for the owner's words, the coordinator runs

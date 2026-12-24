@@ -663,6 +663,14 @@ class PhaseTests(HeavyCase):
         self.assertEqual((self.root / 'modes').read_text().splitlines(), ['--dry-run', ''])
         self.assertEqual(out.count('GATE PASSED'), 2, 'one gate before the dry run and one before the release')
 
+    def test_a_failed_dry_run_reports_how_busy_the_machine_was(self):
+        load = self.root / 'load'; load.write_text('3.00')
+        ship = self.ship(load, self.fake_release('echo "SMOKE MACHINE smoke start: idle 40%"; echo other; echo "SMOKE MACHINE smoke end: idle 41%"; exit 1'), {'MIRA_SHIP_DRY': '1'})
+        out, _ = ship.communicate(timeout=LIMIT)
+        result = ['dry run failed rc=1', 'SMOKE MACHINE smoke start: idle 40%', 'SMOKE MACHINE smoke end: idle 41%']
+        self.assertEqual((self.root / 'mira-ship-7.done').read_text().splitlines(), result)
+        self.assertIn('DONE: ' + '\n'.join(result), out)
+
     def test_ship_gives_up_at_the_gate_timeout_and_lifts_its_hold(self):
         load = self.root / 'load'; load.write_text('20.00')
         ship = self.ship(load, self.fake_release(), {'MIRA_GATE_TIMEOUT_S': '2'})
