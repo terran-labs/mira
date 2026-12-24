@@ -22,8 +22,11 @@ export function deerSkeleton(root: THREE.Group, legs: readonly LegSpec[], height
   // follows the small upward roll of the lower lid without changing shape.
   const lids = sides.map(s => {
     const side = s < 0 ? 'Left' : 'Right'
-    const socket = joint(gaze, side + ' orbit', 0, 0, s*.098)
+    const socket = joint(gaze, side + ' orbit', 0, 0, s*.099)
     socket.rotation.y = s*.18
+    // A shallow cornea seen edge on. Both lids turn inside the same
+    // fixed frame, so the aperture and the seal are unchanged.
+    socket.scale.z = .62
     return {
       upper: joint(socket, side + ' upper lid'),
       lower: joint(socket, side + ' lower lid'),
@@ -70,12 +73,17 @@ export function deerMotion(root: THREE.Group, b: DeerSkeleton, lip: THREE.Vector
   // with a different phase per animal and a little variation between blinks.
   const count = 640 + Math.round(46 * Math.cos(offset))
   const period = 3600 / count, first = fawn ? 1 : buck ? 3.8 : 2
+  const settle = 7.3 + .6 * Math.cos(offset)
   const glance = (t: number) => .38 * Math.tanh(2.7 * Math.sin(t * .47 + .63 * Math.sin(t * .71)))
   const surface = new THREE.Vector3(), actual = new THREE.Vector3()
   return function animate(t: number, look: DeerLook) {
     const near = !root.userData.level, far = root.userData.level === 2
     const { alert, pace, stride } = look
-    const rest = look.rest * (1 - alert), play = (look.play ?? 0) * (1 - pace)
+    // Listen on arrival, lower the head for a short doze, then look up
+    // again. A posed rest without an arrival time is the doze itself.
+    const age = look.since === undefined ? 2 : look.since - settle
+    const doze = smooth(age,0,2) * (1 - smooth(age,5,7))
+    const rest = look.rest * (1 - alert) * doze, play = (look.play ?? 0) * (1 - pace)
     const dip = look.feed * (1 - alert)
     const gait = look.gait
     const walk = !gait || gait.duty > .5

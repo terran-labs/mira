@@ -341,15 +341,19 @@ function hide(ctx: Coat, root: THREE.Group, b: DeerSkeleton, legs: readonly LegS
     return [pollX+muzzleX(x,fawn),pollY+y+dome,0,h+dome,w]
   })
   body.loft([...trunk,...skull], (p,h,f) => {
-    const x = p.x, eye = ((x-.733)/.064)**2 + ((p.y-1.345)/.044)**2
-    const browArch = (1-smooth(eye,.2,1.2)) * smooth(p.y,1.34,1.369)
-    p.z += Math.sign(p.z)*.009*browArch
+    // Carry the cheek up to the orbit and let it turn with the eye
+    // towards the muzzle. A shallow hollow leaves the cornea clear.
+    const x = p.x, dx = x - .733, dy = p.y - 1.345
+    const eye = (dx/.064)**2 + (dy/.044)**2
+    const socket = .101 + .007*smooth(eye,.08,.61) - .18*dx
+    const side = smooth(Math.abs(f),.22,.74)
+    p.z += (Math.sign(p.z)*socket - p.z) * side * (1-smooth(eye,.61,1.98))
     const ridge = smooth(h,.31,1)
     const chestnut = mix(coat,chocolate,(.16+(buck ? .38 : .21)*smooth(x,.17,.53))*ridge)
     const rump = (1-smooth(x,-.505,-.37)) * (1-smooth(h,.28,.89))
     const pale = (1-smooth(h,-.99,-.62)) * (.57+.38*smooth(x,.43,.65))
     const hide = mix(chestnut,ivory, Math.max(pale,.97*rump))
-    const brow = mix(hide, ivory, .9*(1-smooth(eye,.57,1.69)))
+    const brow = mix(hide, cream, side * (.38 + .35*smooth(dy,-.034,.013)) * (1-smooth(eye,.54,1.30)))
     const face = mix(brow, dark, .91*(1-smooth(eye,.27,.62)))
     return mix(face,ash,.58*smooth(x,.785,.925))
   }, { rings: 21, nearRings: ctx.mobile ? 29 : 30, steps: 3, fixedUp: [0,1,0], sockets })
@@ -390,7 +394,7 @@ function eyelid(ctx: Coat, root: THREE.Group, pivot: THREE.Group, s: number, upp
   const position: number[] = [], normals: number[] = [], colours: number[] = [], uv: number[] = []
   const triangles: number[] = [], weights = new Float32Array(4*count)
   const margin = upper ? lidArc.top : lidArc.bottom, sign = upper ? 1 : -1
-  const shade = mix(coat,ivory,.57)
+  const shade = mix(coat,cream,upper ? .47 : .28)
   for (let j = 0; j < angles.length; j++) {
     // Overlap the margins by less than a millimetre when closed so there
     // is no line of polished cornea between the two runs of eyelashes.
