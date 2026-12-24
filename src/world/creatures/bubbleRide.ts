@@ -116,6 +116,8 @@ const CREEP = 2
 const STROLL = .15
 /** How far inside the room it likes a goat may be left on foot as a vehicle comes past, metres: by any, and by a slow one. */
 const SNUG = .4, BRUSH = .6
+/** How far into the circle about a parked one it may brush on foot, metres: the vehicle does not fill that circle. */
+const TOUCH = .2
 /** How near a slow vehicle has to be before a goat is carried from it, seconds, and how fast it is then carried, metres a second. */
 const LAST = .5, GENTLY = 3
 /** Seconds a hoof is off the ground in a step at unit scale, shorter on shorter legs, and how high it goes, metres. */
@@ -321,18 +323,24 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
   // on, there and back, and until it is down. Its own place it chose for itself.
   ride.idle = late ? 0 : ride.idle + dt
   const away = Math.hypot(ride.x, ride.z) > .3
-  ride.carried = late || (ride.carried && (ride.idle < HOLD || ride.y > floor(ride.x, ride.z) + .05 || (away && ride.idle < ALOFT && spread(ride.x, ride.z) > SETTLES)))
+  ride.carried = late || (ride.carried && (ride.idle < HOLD || ride.y > floor(ride.x, ride.z) + .05 || (away && ride.idle < ALOFT && (spread(ride.x, ride.z) > SETTLES || taken(ride.x, ride.z)))))
     || (goat.field && away && poorFooting(ride.x, ride.z))
   const wasUp = ride.lift > 0, wasX = ride.x, wasZ = ride.z, gx = tx - wasX, gz = tz - wasZ, gap = Math.hypot(gx, gz)
   const reach = (!pushed ? BACK * goat.pace * Math.sqrt(goat.scale) : ride.carried ? Math.min(top, Math.max(pace, 1.5 * gap / Math.max(.12, soonest))) : going) * dt
   if (gap <= reach) { ride.x = tx; ride.z = tz } else { ride.x += gx / gap * reach; ride.z += gz / gap * reach }
+  // One walking where there is no footing to go round by, and about to walk into a parked vehicle, has its bubble there as before a driven one.
+  if (goat.field && !ride.carried && at.speed > STROLL && vehicles.some(v => Math.hypot(v.vx, v.vz) < goat.least && Math.abs(v.y - at.y) <= 2.5
+    && Math.hypot(delta(v.x, at.x) + ride.x, delta(v.z, at.z) + ride.z) < v.hull - TOUCH)) { ride.carried = true; ride.idle = 0 }
   // On its way back it goes round a parked vehicle, and stands beside one that has taken its place until that has gone.
   if (!pushed && !staying && !ride.carried) for (const v of vehicles) {
     if (!(Math.hypot(v.vx, v.vz) < goat.least) || Math.abs(v.y - at.y) > 2.5) continue
     const cx = delta(at.x, v.x), cz = delta(at.z, v.z), room = v.hull + .5 * goat.radius, far = Math.hypot(ride.x - cx, ride.z - cz)
-    if (far >= room || Math.hypot(wasX - cx, wasZ - cz) < room - .1) continue
+    if (far >= room || Math.hypot(wasX - cx, wasZ - cz) < room - .1 - at.speed * dt) continue
     const x = cx + (ride.x - cx) * room / far, z = cz + (ride.z - cz) * room / far
     if (!poorFooting(x, z)) { ride.x = x; ride.z = z }
+    // With nothing to stand on beside it, over it; or it stays on this side, if its place is the one that is taken.
+    else if (taken(0, 0)) { ride.x = wasX; ride.z = wasZ }
+    else if (goat.field) { ride.carried = true; ride.idle = 0 }
   }
   ride.lift += ((ride.carried ? LIFT : 0) - ride.lift) * Math.min(1, dt * 7)
   if (!ride.carried && ride.lift < .004) ride.lift = 0

@@ -191,11 +191,11 @@ export function heedVehicle(group: CreatureGroup, index: number, trip: CreatureV
   const current = whereabouts(group, index, trip, now, at)?.leg
   const rx = at.x - p.x, rz = at.z - p.z, off = Math.sqrt(rx * rx + rz * rz)
   if (off > NEAR + EDGE + FORESIGHT * (speed + STRIDES)) return
-  const slow = speed < least
-  const gone = now + (slow ? 20 : Math.min(PATIENCE, Math.max(0, (rx * p.vx + rz * p.vz) / speed + NEAR) / speed + SPARE))
+  // One that has parked it walks round. It does not wait for that to leave.
+  if (speed < least) return
+  const gone = now + Math.min(PATIENCE, Math.max(0, (rx * p.vx + rz * p.vz) / speed + NEAR) / speed + SPARE)
   const still = trip && !trip.gaze && now >= trip.start ? trip : undefined
   if (still && !current && off < NEAR && creatureStep(group, index, trip, now + 1.75, at)?.leg === still.back && span(still.back) > 0) return gone
-  if (slow) return
   if (parked.length && current && !current.still && !current.gait.bound) for (let ahead = 0; ahead <= SEES; ahead += .5) {
     if (whereabouts(group, index, trip, now + ahead, at)?.leg !== current) break
     const by = parked.find(q => (at.x - q.x) ** 2 + (at.z - q.z) ** 2 < (q.hull + BESIDE) ** 2)

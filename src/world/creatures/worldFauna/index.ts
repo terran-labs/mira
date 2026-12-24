@@ -1006,6 +1006,8 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       // It thinks about it a few times a second, not every frame.
       if (of.sidesteps && !frozen && !planning && !deer.pending && !(deer.trip && shown < deer.trip.start) && shown > (deer.aside ?? 0)) {
         deer.aside = shown+.2
+        const parked = rammers.filter(v => Math.hypot(v.vx,v.vz) < goatHeed.value && Math.abs(v.y-pose.y) < 2.5 && distW(pose.x,pose.z,v.x,v.z) < FURTHEST)
+          .map(v => ({ x: pose.x-dxW(v.x,pose.x), z: pose.z-dxW(v.z,pose.z), hull: v.hull }))
         for (const person of vehicles) {
           if (!Number.isFinite(person.x + person.y + person.z) || (agreeing && !agreeing.speaksFor(person.id))) continue
           // One on the road below, or in the air, is not coming this way.
@@ -1015,8 +1017,6 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
           const going = calm.get(person.id)
           passing.x = pose.x-dx; passing.z = pose.z-dz
           passing.vx = person.vx ?? going?.vx ?? 0; passing.vz = person.vz ?? going?.vz ?? 0
-          const parked = rammers.filter(v => Math.hypot(v.vx,v.vz) < goatHeed.value && Math.abs(v.y-pose.y) < 2.5 && distW(pose.x,pose.z,v.x,v.z) < FURTHEST)
-            .map(v => ({ x: pose.x-dxW(v.x,pose.x), z: pose.z-dxW(v.z,pose.z), hull: v.hull }))
           const gone = heedVehicle(plan.groups[group],index,deer.trip,shown,passing,goatHeed.value,parked)
           if (gone === undefined) continue
           const start = Math.ceil(shown*2)/2+(agreeing ? CREATURE_EVENT_LEAD : 0)
