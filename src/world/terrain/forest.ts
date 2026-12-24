@@ -229,6 +229,29 @@ function nearSea(s: HeightSampler, x: number, z: number, r: number, threshold = 
   return false
 }
 
+/**
+ * #917: a root may stand on a ledge, but not on a cliff face. The normal test sees only the
+ * ground at the root, and a rock face carries flat patches a metre or two across, so a tree
+ * could stand on one in mid-air. Refuse a root when the ground falls away more steeply than
+ * CLIFF_DROP_SLOPE (metres down per metre out) anywhere within CLIFF_DROP_RADIUS. A rise
+ * (the foot of a wall) is allowed: trees grow at the base of cliffs.
+ */
+export const CLIFF_DROP_SLOPE = 1.2
+export const CLIFF_DROP_RADIUS = 8
+const CLIFF_RADII = [CLIFF_DROP_RADIUS / 2, CLIFF_DROP_RADIUS] as const
+const CLIFF_DIRS = Array.from({ length: 16 }, (_, i) => [Math.cos(i * Math.PI / 8), Math.sin(i * Math.PI / 8)] as const)
+
+/** True if the ground drops away steeper than CLIFF_DROP_SLOPE within CLIFF_DROP_RADIUS of (x, y, z). */
+export function onCliffFace(heightAt: (x: number, z: number) => number, x: number, y: number, z: number): boolean {
+  for (let ri = 0; ri < CLIFF_RADII.length; ri++) {
+    const r = CLIFF_RADII[ri], floor = y - CLIFF_DROP_SLOPE * r
+    for (let i = 0; i < CLIFF_DIRS.length; i++) {
+      if (heightAt(x + CLIFF_DIRS[i][0] * r, z + CLIFF_DIRS[i][1] * r) < floor) return true
+    }
+  }
+  return false
+}
+
 /** Distance from (x, z) to the nearest lava river edge, or Infinity if none is near. */
 function riverEdgeDistance(data: TerrainData, x: number, z: number, within: number): number {
   let best = Infinity
@@ -294,6 +317,7 @@ export const forestPass: TerrainPass = {
     const occupancy = structuralOccupancy(spawns === L.spawns ? data : { ...data, layout: { ...L, spawns } })
     const grove = ascent || sierra ? new SceneryOccupancy(data.size) : null
     const s = new HeightSampler(data)
+    const groundAt = (px: number, pz: number) => s.heightAt(px, pz)
     const seed = subSeed(data.seed, 70)
     const maskSeed = subSeed(data.seed, 71)
     // The basin lake's shore, islet and headland sites sit at height 0 by the frame: revisions 0 and 1
@@ -679,6 +703,22 @@ export const forestPass: TerrainPass = {
     }
     if (out.length && data.settings.alpineRelief === 2 && alpineLandscapeEnabled(data)) {
       data.treeOriginalSlots = compactAlpineGroves(out, worldSize, L.islandRadius, seed)
+    }
+    // #917: take trees off cliff faces after everything else is settled. Each tree's look and stem
+    // come from a hash of its slot, and grove selection ranks by slot, so the survivors keep the
+    // slot they had before the cull: every other tree stays exactly as it was.
+    const slots = data.treeOriginalSlots
+    let kept = 0
+    const keptSlots = new Uint16Array(out.length / TREE_STRIDE)
+    for (let i = 0, at = 0; at < out.length; i++, at += TREE_STRIDE) {
+      if (onCliffFace(groundAt, out[at], out[at + 1], out[at + 2])) continue
+      const to = kept * TREE_STRIDE
+      if (to !== at) for (let k = 0; k < TREE_STRIDE; k++) out[to + k] = out[at + k]
+      keptSlots[kept++] = slots ? slots[i] : i
+    }
+    if (kept * TREE_STRIDE < out.length) {
+      out.length = kept * TREE_STRIDE
+      data.treeOriginalSlots = keptSlots.slice(0, kept)
     }
     data.trees = new Float32Array(out)
   },
