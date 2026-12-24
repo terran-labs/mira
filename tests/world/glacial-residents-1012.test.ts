@@ -1,0 +1,187 @@
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { ASIDE_NEAR, ASIDE_SPEED, ASIDE_WALK, ASIDE_WALK_PER_SCALE, BEAR_GROUPS, CREATURE_PLAN_SHAPES, CREATURE_PLANS, CREATURE_SCALE_MAX, YETI_WALKERS } from '../../shared/creatureEvents'
+import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import { wrapDelta } from '../../shared/wrap'
+import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
+import { reachable, surveyResidents, type ResidentSurvey } from '../../src/world/creatures/glacialFauna/habitat'
+import { planResidents, Residents, type Resident, type ResidentPlans } from '../../src/world/creatures/glacialFauna/residents'
+import { bodiesOverlap } from '../../src/world/creatures/plan'
+import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
+import type { WorldPerson } from '../../src/world/people'
+import { settingsForRecipe } from '../../src/world/planetMap'
+import { planetById } from '../../src/world/planetRecipes'
+import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+
+// The bugs this file would catch (#1012; owner, 18 December 2026: "Animals should never show fear"):
+//  - a Yeti or bear that runs, bolts or is shoved along when a vehicle is driven at it;
+//  - one that leaves the ground its round was planned on, so walks off a drop or into a wall;
+//  - a family the room refuses to agree about, because it is not the shape the room was told;
+//  - a home no vehicle can drive to, so nobody ever meets them.
+// Nothing here pins a walking speed or a distance to a number: each bound is taken from the same
+// animal left alone, or from the shared constants the step aside is planned with.
+
+const STEP = .1
+const BASE = 1_800_000_000
+/** The fastest a vehicle is driven at them, m/s, and where it starts from, metres. */
+const CHARGE = 26, RUN_UP = 70
+/** Rise over run between two samples a tenth of a second apart: twice the slope they plan on. */
+const STEEPEST = .6
+
+let data: TerrainData, sampler: HeightSampler, plans: ResidentPlans, survey: ResidentSurvey
+
+beforeAll(() => {
+  const glacial = planetById('ice')!
+  data = generateTerrain(canonicalSeed(glacial.id), settingsForRecipe(glacial))
+  sampler = new HeightSampler(data)
+  survey = surveyResidents(data, sampler)
+  plans = planResidents(data, sampler)
+}, 120_000)
+
+afterEach(() => { setCreatureRoom(undefined); resetCreatureEvents() })
+
+const apart = (ax: number, az: number, bx: number, bz: number) =>
+  Math.hypot(wrapDelta(ax, bx, data.size), wrapDelta(az, bz, data.size))
+
+/** How fast `one` ever moves over a whole round with nobody about, m/s. */
+function ownPace(one: Resident): number {
+  const pose = newCreaturePose(one.member.spec.species.legs.length)
+  const cycle = one.plan.groups[one.group].cycle
+  let fastest = 0, x = NaN, z = NaN
+  for (let t = 0; t <= cycle + STEP; t += STEP) {
+    creaturePose(one.plan, one.group, one.index, BASE + t, one.ground, pose)
+    if (Number.isFinite(x)) fastest = Math.max(fastest, apart(x, z, pose.x, pose.z) / STEP)
+    x = pose.x; z = pose.z
+  }
+  return fastest
+}
+
+describe('Glacial residents (#1012)', () => {
+  it('is the family the room was told about, living where a vehicle can reach', () => {
+    expect(plans.yeti, 'the Yeti family found a home').toBeDefined()
+    expect(plans.yetiPlan.groups.map(g => g.members.length)).toEqual(CREATURE_PLAN_SHAPES[CREATURE_PLANS.glacialYeti])
+    expect(plans.yetiPlan.groups[0].members.length).toBe(YETI_WALKERS)
+    expect(plans.bears.filter(Boolean).length, 'at least one bear group found a shore').toBeGreaterThan(0)
+    plans.bearPlan.groups.forEach((group, g) => {
+      // A group with no home is present and empty; one with a home is whole.
+      if (plans.bears[g]) expect(group.members.length).toBe(BEAR_GROUPS[g])
+      else expect(group.members.length).toBe(0)
+    })
+    for (const home of [plans.yeti, ...plans.bears]) {
+      if (!home) continue
+      expect(reachable(survey.reach, data.size, home.x, home.z), `${home.kind} home can be driven to`).toBe(true)
+      // The room's reach for a step aside assumes no larger animal.
+      for (const m of home.group.members) expect(m.spec.scale).toBeLessThanOrEqual(CREATURE_SCALE_MAX)
+    }
+  })
+
+  it('plans the same residents twice', () => {
+    // Two clients plan from the seed alone. If they differ, players side by side see different Yeti.
+    const again = planResidents(data, new HeightSampler(data))
+    expect(again.yeti && [again.yeti.x, again.yeti.z]).toEqual(plans.yeti && [plans.yeti.x, plans.yeti.z])
+    expect(again.yetiPlan.groups[0].stops).toEqual(plans.yetiPlan.groups[0].stops)
+    expect(again.bearPlan.groups.map(g => g.stops)).toEqual(plans.bearPlan.groups.map(g => g.stops))
+  })
+
+  it('a vehicle driven at each of them never makes one hurry, bolt or leave its ground', () => {
+    const everyone = new Residents(plans, sampler, data.size)
+    expect(everyone.all.length).toBeGreaterThan(YETI_WALKERS)
+    let asides = 0, charges = 0
+    for (const target of everyone.all) {
+      const pace = ownPace(target)
+      const herd = target.plan.groups[target.group]
+      // A step aside is its few paces, plus the room it needs to turn round at the far end (it
+      // walks an arc, it does not spin), plus the half metre its target is rounded and routed by.
+      const { spec } = target.member
+      const stepAside = ASIDE_WALK + ASIDE_WALK_PER_SCALE * spec.scale + 2 * spec.species.turnRadius * spec.scale + .5
+      // Eight charges spread over the round catch it standing, walking, arriving and setting off.
+      for (let k = 0; k < 8; k++) {
+        // A fresh set each time: no trip or cool-down carries over from the last charge.
+        const residents = new Residents(plans, sampler, data.size)
+        const one = residents.all[everyone.all.indexOf(target)]
+        const group = residents.all.filter(r => r.plan === one.plan && r.group === one.group)
+        const alone = newCreaturePose(one.member.spec.species.legs.length)
+        const from = BASE + herd.cycle * (k + .37) / 8
+        creaturePose(one.plan, one.group, one.index, from, one.ground, alone)
+        // Start a run-up away on a bearing that changes with each charge, and steer at the animal
+        // until the vehicle has gone through it, then carry on straight.
+        const bearing = k * 2.399 + target.index
+        const car: WorldPerson = { id: 7, x: alone.x + Math.cos(bearing) * RUN_UP, y: 0, z: alone.z + Math.sin(bearing) * RUN_UP }
+        const vehicles = [car]
+        let hx = -Math.cos(bearing), hz = -Math.sin(bearing), through = false
+        let px = NaN, pz = NaN, py = NaN
+        charges++
+        for (let t = 0; t < 24; t += STEP) {
+          const shown = from + t
+          residents.watch(vehicles, shown, STEP)
+          for (const each of group) residents.advance(each, shown, shown, [], vehicles)
+          const { pose } = one
+          expect(Number.isFinite(pose.x + pose.y + pose.z + pose.hx + pose.hz), 'a finite pose').toBe(true)
+          if (one.trip) asides++
+          const y = one.ground(pose.x, pose.z)
+          if (Number.isFinite(px)) {
+            const moved = apart(px, pz, pose.x, pose.z)
+            const label = `${one.kind} ${one.group}/${one.index}, charge ${k}, ${t.toFixed(1)} s`
+            // Never faster than it walks its own round, charged or not.
+            expect(moved / STEP, `${label}: speed`).toBeLessThanOrEqual(pace * 1.05 + .05)
+            // Never down a drop or up a wall.
+            expect(Math.abs(y - py), `${label}: ground`).toBeLessThanOrEqual(STEEPEST * moved + .08)
+          }
+          px = pose.x; pz = pose.z; py = y
+          // Never further from where it would have been than a step aside takes it.
+          creaturePose(one.plan, one.group, one.index, shown, one.ground, alone)
+          expect(apart(alone.x, alone.z, pose.x, pose.z), `${one.kind} ${one.group}/${one.index}, charge ${k}: strayed`).toBeLessThanOrEqual(stepAside)
+          // Never onto a road, the pad or anything built, which its round keeps clear of.
+          if (one.trip) expect(survey.free(pose.x, pose.z, 0), `${one.kind} ${one.group}/${one.index}, charge ${k}: stepped onto a road or a building`).toBe(true)
+
+          const dx = wrapDelta(car.x, pose.x, data.size), dz = wrapDelta(car.z, pose.z, data.size)
+          const gap = Math.hypot(dx, dz)
+          if (gap < 1.5) through = true
+          if (!through && gap > .01) { hx = dx / gap; hz = dz / gap }
+          car.x += hx * CHARGE * STEP; car.z += hz * CHARGE * STEP
+        }
+        expect(through, 'the vehicle reached the animal').toBe(true)
+        expect(residents.speedOf(car.id)).toBeGreaterThan(ASIDE_SPEED)
+      }
+    }
+    expect(charges).toBe(everyone.all.length * 8)
+    // The charge is close and fast enough to be noticed: somebody standing made room at least once.
+    expect(ASIDE_NEAR).toBeGreaterThan(1.5)
+    expect(asides, 'a standing animal stepped aside at least once').toBeGreaterThan(0)
+  })
+
+  it('nobody walks through a member of their own family', () => {
+    // Ten in a file found this: followers walked the leader's line through whoever stood on it,
+    // for a second or two at a time, fourteen times in one round. Bodies are the planner's own
+    // boxes (plan.ts, bodiesOverlap), a little inside each animal's clearance.
+    for (const home of [plans.yeti, ...plans.bears]) {
+      if (!home) continue
+      const { group } = home, plan = { groups: [group] }
+      const ground = (x: number, z: number) => Math.max(sampler.heightAt(x, z), 0)
+      const poses = group.members.map(member => newCreaturePose(member.spec.species.legs.length))
+      const reach = group.members.map(member => member.spec.species.radius * member.spec.scale * .85)
+      const through = new Map<string, number>()
+      for (let t = 0; t < group.cycle; t += STEP) {
+        for (let m = 0; m < poses.length; m++) creaturePose(plan, 0, m, BASE + t, ground, poses[m])
+        for (let m = 1; m < poses.length; m++) for (let j = 0; j < m; j++) {
+          const a = poses[m], b = poses[j]
+          if (bodiesOverlap(a.x, a.z, a.hx, a.hz, reach[m], b.x, b.z, b.hx, b.hz, reach[j])) through.set(`${m} through ${j}`, (through.get(`${m} through ${j}`) ?? 0) + STEP)
+        }
+      }
+      expect([...through].map(([pair, seconds]) => `${pair} for ${seconds.toFixed(1)} s`), `${home.kind} family of ${group.members.length}`).toEqual([])
+    }
+  })
+
+  it('has no gait faster than a walk to flee with', () => {
+    // An adult's fast gait is its walk. The young toddle to keep up with the file, no faster than
+    // the grown-up ahead of them travels: nobody in a family outruns its leader's walk.
+    for (const home of [plans.yeti, ...plans.bears]) {
+      if (!home) continue
+      const lead = home.group.members[0]
+      const leadPace = Math.max(...lead.legs.map(leg => leg.speed))
+      for (const member of home.group.members) {
+        for (const leg of member.legs) expect(leg.speed).toBeLessThanOrEqual(leadPace * 1.25 + .05)
+      }
+    }
+  })
+})

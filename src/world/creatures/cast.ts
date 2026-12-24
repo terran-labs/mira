@@ -12,11 +12,31 @@
  */
 import type { TerrainData } from '../terrain/generate'
 import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext, type WorldFaunaHandle } from './worldFauna'
+import type { GoatBands } from './worldFauna/goatHabitat'
+import { GLACIAL_RESIDENTS_RECIPE, type GlacialResidentsHandle } from './glacialFauna'
+import { ALPINE_SKY_FAMILY } from './skyFauna/alpineSky'
+import { TROPIC_SEA_FAMILY } from './seaFauna'
 import { ICE_FAMILY } from './iceFauna'
+import { VOLCANIC_CAST } from './volcanicFauna'
+import { OBSIDIAN_CAST } from './obsidianFauna'
+import { DESERT_SEA_FAMILY } from './seaFauna/desert'
+import { MIRE_SEA_FAMILY } from './seaFauna/mire'
+import { BADLANDS_SEA_FAMILY } from './seaFauna/badlands'
+import { DRYLANDS_CAST } from './drylandFauna'
+import { MIRE_CAST } from './mireFauna'
+import { ALPINE_BIG_CAST } from './alpineBig'
+import { ARES_CAST } from './aresFauna'
+import type { Whereabouts } from './meet'
 
 export interface CastMember {
   update(seconds: number): void
   dispose(): void
+  /**
+   * Where one of this family's animals of that name is at room time `t`, from the plan the family
+   * already follows (`meet.ts`). Undefined for a name the family does not hold, or when this
+   * world has none of them.
+   */
+  whereabouts?(animal: string, t: number): Whereabouts | undefined
 }
 
 export interface CastFamily {
@@ -26,13 +46,22 @@ export interface CastFamily {
 }
 
 /** Every family, in mount order. A new family adds its import above and one entry here. */
-export const CAST: readonly CastFamily[] = [ALPINE_FAUNA_RECIPE, ICE_FAMILY]
+export const CAST: readonly CastFamily[] = [
+  ALPINE_FAUNA_RECIPE, GLACIAL_RESIDENTS_RECIPE, ALPINE_SKY_FAMILY, TROPIC_SEA_FAMILY, DESERT_SEA_FAMILY, MIRE_SEA_FAMILY, BADLANDS_SEA_FAMILY,
+  ICE_FAMILY, VOLCANIC_CAST, OBSIDIAN_CAST, DRYLANDS_CAST, MIRE_CAST, ALPINE_BIG_CAST, ARES_CAST,
+]
 
 export interface CastHandle extends CastMember {
   /** The mounted families' ids, in mount order, for tools and tests. */
   readonly ids: readonly string[]
   /** The Alpine valley family's handle when it is mounted (its plans, for tools and the lab). */
   readonly alpine?: WorldFaunaHandle
+  /** Glacial's Yeti family and polar bears when they are mounted (#1012), for tools. */
+  readonly glacial?: GlacialResidentsHandle
+  /** The mountain goats' bands (#820), where a world has them. */
+  goats(): GoatBands | undefined
+  /** Where one animal of that name is at room time `t`: the first mounted family that knows answers. */
+  whereabouts(animal: string, t: number): Whereabouts | undefined
 }
 
 /** True when any family suits this world. */
@@ -48,7 +77,7 @@ export function hasCast(data: Pick<TerrainData, 'settings'>, cast: readonly Cast
 export function createCast(ctx: WorldFaunaContext, cast: readonly CastFamily[] = CAST): CastHandle | undefined {
   const members: CastMember[] = []
   const ids: string[] = []
-  let alpine: WorldFaunaHandle | undefined
+  let alpine: WorldFaunaHandle | undefined, glacial: GlacialResidentsHandle | undefined
   for (let i = 0; i < cast.length; i++) {
     const family = cast[i]
     if (!family.matches(ctx.data)) continue
@@ -57,13 +86,22 @@ export function createCast(ctx: WorldFaunaContext, cast: readonly CastFamily[] =
       members.push(member)
       ids.push(family.id)
       if (family === ALPINE_FAUNA_RECIPE) alpine = member as WorldFaunaHandle
+      if (family === GLACIAL_RESIDENTS_RECIPE) glacial = member as GlacialResidentsHandle
     } catch (error) {
       console.error(`[cast] ${family.id} failed to mount`, error)
     }
   }
   if (!members.length) return undefined
   return {
-    ids, alpine,
+    ids, alpine, glacial,
+    goats: () => alpine?.goats(),
+    whereabouts(animal, t) {
+      for (let i = 0; i < members.length; i++) {
+        const at = members[i].whereabouts?.(animal, t)
+        if (at) return at
+      }
+      return undefined
+    },
     update(seconds) { for (let i = 0; i < members.length; i++) members[i].update(seconds) },
     dispose() { for (let i = 0; i < members.length; i++) members[i].dispose() },
   }

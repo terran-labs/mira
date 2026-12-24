@@ -92,6 +92,8 @@ import { type SurfaceInput, type SurfaceKind, classifySurface } from './surface'
 import { LOOK_KALRAITH, kalraithObsidianZone } from './regionalGeology'
 import { materializationPointOf, spawnPointAt } from './spawn'
 import { GroundCover, coverMergeSupported } from './groundcover'
+import { GoatTrails } from './goatTrails/GoatTrails'
+import { JointSlots } from './goatTrails/JointSlots'
 import { carrySeamShift, resetSeamShift, seamShift } from './seamShift'
 import { Grottos } from './Grottos'
 import { createStarBlooms } from './starBloom/StarBlooms'
@@ -111,6 +113,9 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
 import { createCast, hasCast, type CastHandle } from '../creatures/cast'
+import { meetSpot } from '../creatures/meet'
+import type { MeetStart } from '../Terrain'
+import { dayNow } from '../sky/dayCycle'
 import { hasGlacialBasin } from './worldTraits'
 import { forestOccupancy } from './forest'
 import { SceneryOccupancy } from './sceneryOccupancy'
@@ -242,7 +247,9 @@ export class ProceduralTerrain implements Terrain {
     this.clip = { field, look, holeMask: nodes.holeMask }
     look.setSummit(this.summitHeight())
     look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
+    look.setFissureBeds(!!this.data.graniteFissures)
     look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
+    look.setBenchGround(this.data)
     this.syncFireHistory()
     if (this.look.coverShade) look.setCoverShade(this.look.coverShade)
     look.setDetail(this.detail)
@@ -287,8 +294,12 @@ export class ProceduralTerrain implements Terrain {
     this.followCamera()
     this.volcanics.afterCamera()
     this.fauna?.update(this.game.time)
+    this.goatTrails.update(this.fauna?.goats(), this.game.camera)
+    this.jointSlots.update(this.game.camera)
   }
   private fauna?: CastHandle
+  /** False where a trunk or a rock fills the disc: what the animals plan round, kept for `meetStart`. */
+  private faunaClear?: (x: number, z: number, radius: number) => boolean
 
   private refreshFauna(): void {
     this.fauna?.dispose()
@@ -307,14 +318,28 @@ export class ProceduralTerrain implements Terrain {
     for (const o of this.lakeFloor?.obstacles() ?? []) {
       rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
     }
+    const clear = (x: number, z: number, r: number) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r)
+    this.faunaClear = clear
     this.fauna = createCast({
       data: this.data,
       game: this.game,
       sampler: this.sampler,
       liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
-      clear: (x, z, r) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r),
+      clear,
+      bare: (x, z, r) => clear(x, z, r) && !this.outcroppings?.drawnOver(x, z, r),
+      grassy: (x, z) => this.surfaceAt(x, z) === 'grass',
       lakeHabitat: this.lakeFloor?.habitat(),
+      grove: { waterAt: this.plantWaterAt, grottos: this.grottos.layout() },
     })
+    // Before the cover replants, so the grass leaves the new trails bare in one pass.
+    this.goatTrails?.update(this.fauna?.goats(), this.game.camera)
+  }
+
+  /** The still water level the marsh plants are planted by: each lake's own, NaN in lava and ice.
+   * Whatever sits on those plants plans with this too, or it plans for plants that never grew. */
+  private readonly plantWaterAt = (x: number, z: number): number => {
+    const body = this.liquidBodyAt(x, z)
+    return body?.liquid === 'lava' || body?.frozen ? NaN : this.restSurface
   }
   /** The sea, lava lake, rivers and vents drawn from the generated data. */
   private readonly volcanics: Volcanics
@@ -358,6 +383,10 @@ export class ProceduralTerrain implements Terrain {
   readonly glacialFlora: GlacialFlora
   private readonly marsPebbles: MarsPebbles
   private readonly cover: GroundCover
+  /** Worn paths where the mountain goats walk (#820): a look, and bare ground for the cover. */
+  private readonly goatTrails: GoatTrails
+  /** Narrow open joints across bare granite (#820, fissure option A): a look only. */
+  private readonly jointSlots: JointSlots
   private staticObstacleCache: TerrainStaticObstacle[] = []
   private staticObstacleVer = -1
   private staticObstacleArches = false
@@ -395,8 +424,10 @@ export class ProceduralTerrain implements Terrain {
     this.look = createTerrainMaterial()
     this.look.setSummit(this.summitHeight())
     this.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
+    this.look.setFissureBeds(!!this.data.graniteFissures)
     this.lightLake()
     this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
+    this.look.setBenchGround(this.data)
     this.syncFireHistory()
     this.meshes = this.makeMeshes(true)
     game.scene.add(this.meshes.group)
@@ -419,10 +450,7 @@ export class ProceduralTerrain implements Terrain {
     const isFloraActive = () => !game.isPreEntry?.() && (!isCoveredIdle() || isEntryWarming())
     const ensureStarBlooms = () => {
       if (this.starBlooms !== undefined || !isFloraActive()) return
-      this.starBlooms = createStarBlooms(game.scene, this.sampler, (x, z) => {
-        const body = this.liquidBodyAt(x, z)
-        return body?.liquid === 'lava' || body?.frozen ? NaN : this.restSurface
-      }, this.grottos.layout())
+      this.starBlooms = createStarBlooms(game.scene, this.sampler, this.plantWaterAt, this.grottos.layout())
     }
     const prefetchFireFlora = (): Promise<typeof import('./fireFlora/FireFlora') | undefined> | undefined => {
       if (this.data.settings.look !== 0 || !isFloraActive()) return undefined
@@ -636,11 +664,7 @@ export class ProceduralTerrain implements Terrain {
     this.tropicFlora = game.add(new TropicFlora(game.scene, this.sampler, game.camera, () => game.renderer, game.world), 'Tropic flora')
     this.grottos = game.add(new Grottos(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, true), 'Grottos')
     this.mireFlora = game.add(new MireFlora(game.scene, this.sampler, game.camera,
-      isFloraActive, () => this.grottos.layout(),
-      (x, z) => {
-        const body = this.liquidBodyAt(x, z)
-        return body?.liquid === 'lava' || body?.frozen ? NaN : this.restSurface
-      }, (x, z) => this.liquidHeightAt(x, z), () => this.sunDirScratch.y, game.world), 'Mire flora')
+      isFloraActive, () => this.grottos.layout(), this.plantWaterAt, (x, z) => this.liquidHeightAt(x, z), () => this.sunDirScratch.y, game.world), 'Mire flora')
     this.biomeFlora = game.add(new BiomeFloraSystem(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null), 'Biome flora')
     this.biomeFlora.setRenderer(() => game.renderer)
     this.marsRocks = game.add(new MarsRocks(game.scene, game.world, this.sampler, game.camera, true), 'Mars basalt rocks')
@@ -651,12 +675,16 @@ export class ProceduralTerrain implements Terrain {
     // After the trees and the rocks: the animals plan their routes round both.
     this.refreshFauna()
     this.marsPebbles = game.add(new MarsPebbles(game.scene, this.sampler, game.camera, this.look, () => this.clip?.field ?? null), 'Mars pebbles')
+    this.goatTrails = new GoatTrails(game.scene, this.sampler)
+    this.jointSlots = new JointSlots(game.scene, this.sampler)
+    this.goatTrails.update(this.fauna?.goats(), game.camera)
     this.cover = game.add(new GroundCover(
       game.scene, this.sampler, game.camera,
       () => game.renderer.toneMappingExposure / Math.max(1e-3, dayExposure()),
       this.look,
       () => this.grottos.footprints,
       coverMergeSupported(game.renderer),
+      () => this.goatTrails.map,
     ), 'Ground cover')
     // The cover thins under drawn snow (#807), read with the noise backend surfaceAt uses.
     this.cover.snowF16 = () => {
@@ -1305,8 +1333,10 @@ export class ProceduralTerrain implements Terrain {
     this.starBlooms = null
     this.look.setSummit(this.summitHeight())
     this.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
+    this.look.setFissureBeds(!!this.data.graniteFissures)
     this.lightLake()
     this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
+    this.look.setBenchGround(this.data)
     this.syncFireHistory()
     if (this.clip) {
       const nextMask = realHoleState(this.data) ? this.clip.holeMask : null
@@ -1342,7 +1372,9 @@ export class ProceduralTerrain implements Terrain {
     if (this.data.size === old.size && this.data.resolution === old.resolution) {
       this.clip?.look.setSummit(this.summitHeight())
       this.clip?.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
+      this.clip?.look.setFissureBeds(!!this.data.graniteFissures)
       this.clip?.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
+      this.clip?.look.setBenchGround(this.data)
       for (const _ of this.meshes.updateSteps(this.data)) { yield; if (superseded()) return }
     } else {
       const spanStart = longFrames.start()
@@ -2064,6 +2096,29 @@ export class ProceduralTerrain implements Terrain {
     return { position: new THREE.Vector3(s.x, s.y, s.z), heading: s.heading }
   }
 
+  /**
+   * A start beside one of this world's animals, for `?meet=` (creatures/meet.ts): open ground 20
+   * to 40 m from where it is at this room time, facing it. Undefined when none lives here, or
+   * when nowhere round it is fit to start on.
+   */
+  meetStart(animal: string): MeetStart | undefined {
+    const at = this.fauna?.whereabouts(animal, dayNow())
+    if (!at) return undefined
+    const up = new THREE.Vector3()
+    const spot = meetSpot(at, (x, z) => {
+      const y = this.heightAt(x, z)
+      if (!Number.isFinite(y) || this.liquidKindAt(x, z) === 'lava' || this.liquidHeightAt(x, z) > y + .15) return NaN
+      if (this.normalAt(x, z, up).y < .8) return NaN
+      // Level for a vehicle's length each way, so the start is not on a lip or against a wall.
+      for (let i = 0; i < 4; i++) {
+        const dx = i === 0 ? 3 : i === 1 ? -3 : 0, dz = i === 2 ? 3 : i === 3 ? -3 : 0
+        if (!(Math.abs(this.heightAt(x + dx, z + dz) - y) < 1.6)) return NaN
+      }
+      return this.faunaClear?.(x, z, 4) === false ? NaN : y
+    })
+    return spot && { position: new THREE.Vector3(spot.x, this.heightAt(spot.x, spot.z), spot.z), heading: spot.heading, animal: at }
+  }
+
   thermalVentSites() { return this.seabed.sites }
 
   /** Road centrelines from the roads pass: the volcano road, the rim ring, plain roads. */
@@ -2518,6 +2573,8 @@ export class ProceduralTerrain implements Terrain {
   }
 
   dispose(): void {
+    this.goatTrails.dispose()
+    this.jointSlots.dispose()
     this.disposed = true
     this.starBlooms?.dispose()
     this.fireFlora?.dispose()

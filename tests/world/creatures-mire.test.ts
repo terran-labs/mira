@@ -1,0 +1,150 @@
+import { afterEach, expect, it } from 'vitest'
+import * as T from 'three/webgpu'
+import { params } from '../../shared/params'
+import type { Game, System } from '../../src/core/Game'
+import { qualityLevel, qualityProfile } from '../../src/core/quality'
+import { MIRE_CAST, type MireFamily } from '../../src/world/creatures/mireFauna'
+import { planMire } from '../../src/world/creatures/mireFauna/bank'
+import { ROUND } from '../../src/world/creatures/mireFauna/motion'
+import { disturbanceListeners } from '../../src/world/disturbance'
+import { settingsForRecipe } from '../../src/world/planetMap'
+import { PLANETS } from '../../src/world/planetRecipes'
+import { setDayClock } from '../../src/world/sky/dayCycle'
+import { lavaSurfaceAt } from '../../src/world/terrain/lava'
+import { mireSites } from '../../src/world/terrain/mireFlora/grove'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
+import { worldSeaKind } from '../../src/world/terrain/settings'
+import { wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
+import { wildlifeMarkSourceCount } from '../../src/world/wildlifeMarks'
+import { wrapCoord } from '../../shared/wrap'
+import { sharedTerrain } from './sharedTerrain'
+
+const mire = PLANETS.find(p => p.id === 'swamp')!
+const settings = settingsForRecipe(mire)
+const saved = [qualityProfile,qualityLevel,worldSeaKind].map(p => [p.def.id,p.value] as const)
+afterEach(() => {
+  setDayClock(() => Date.now()/1000)
+  for (const [id,value] of saved) params.set(id,value)
+})
+
+function build(sampler: HeightSampler, mobile: boolean) {
+  params.set(qualityLevel.def.id,mobile ? 2 : 4)
+  params.set(qualityProfile.def.id,mobile ? 1 : 2)
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  camera.position.set(mobile ? 32 : -76,5,mobile ? -36 : 93)
+  const warm = new Set<System>()
+  const game = {scene,camera,isPaused:false,add:(s: System) => warm.add(s),remove:(s: System) => warm.delete(s)}
+  const family = MIRE_CAST.create({sampler,data:sampler.data,game:game as unknown as Game,liquidHeightAt:() => 0})
+  return {family,scene,camera,game,warm}
+}
+
+// Compare local bones, even when the second camera can't see the animal.
+// A camera wrap or a change of mesh must not change what it is doing.
+function bones(family: MireFamily) {
+  const result: number[] = []
+  for (const root of family.roots) root.traverse(node => {
+    node.updateMatrix()
+    result.push(...node.matrix.elements)
+  })
+  return result
+}
+const registrations = () => [wildlifeSourceCount(),wildlifeMarkSourceCount(),disturbanceListeners()]
+
+it.each([373048,1,4242,90210])('keeps the Mire family in step on safe ground through a full round, seed %i',seed => {
+  params.set(worldSeaKind.def.id,1)
+  const sampler = new HeightSampler(sharedTerrain(seed,settings))
+  const {data} = sampler
+  const occupied = structuralOccupancy(data)
+  expect(MIRE_CAST.matches(data)).toBe(true)
+  expect(MIRE_CAST.matches({settings:{...settings,look:0}})).toBe(false)
+  const before = registrations()
+  let now = 1800000000
+  setDayClock(() => now)
+  const phone = build(sampler,true)
+  const desktop = build(sampler,false)
+  const {family,scene,camera,game} = phone
+  try {
+    const {plan,roots} = family
+    expect(plan,'no safe bank').toBeDefined()
+    expect(plan!.frogs.map(p => p.kind)).toEqual(expect.arrayContaining(['lantern','crown']))
+    expect(desktop.family.plan).toEqual(plan)
+    expect(roots.length).toBeGreaterThan(0)
+    const warmed = [...phone.warm].flatMap(w => [...w.precompileMeshes!()])
+    const draws = scene.getObjectsByProperty('isSkinnedMesh',true) as T.SkinnedMesh[]
+    // A separate frog batch must still compile under the loading cover.
+    const ready = new Set(warmed.flatMap(mesh => mesh instanceof T.Mesh ? [mesh.material] : []))
+    for (const draw of draws) expect(ready.has(draw.material)).toBe(true)
+    const last = roots.map(() => new T.Vector3())
+    const turn = roots.map(() => new T.Quaternion())
+    const back = roots[1].getObjectByName('perch')!
+    const foot = new T.Vector3(), seat = new T.Vector3()
+    let passenger = false, swimming = false, maxDraws = 0
+    const start = now-plan!.offset
+    for (let j=0;j<=ROUND*8;j++) {
+      const t = j/8
+      now = start+t
+      camera.position.copy(roots[0].position).add(new T.Vector3(0,1,1))
+      family.update(t+1)
+      if (j%37===0) {
+        desktop.family.update(t+1)
+        expect(bones(desktop.family)).toEqual(bones(family))
+      }
+      scene.updateMatrixWorld(true)
+      maxDraws = Math.max(maxDraws,draws.filter(m => m.visible && m.name!=='Wildlife warm-up').length)
+      for (let i=0; i<roots.length; i++) {
+        const root = roots[i], {x,y,z} = root.position
+        const ground = sampler.heightAt(x,z)
+        root.traverse(node => {
+          if (!node.matrixWorld.elements.every(Number.isFinite)) throw Error('Nonfinite '+root.name+' '+node.name+' at '+t)
+        })
+        if (occupied.overlaps(x,z,.15) || lavaSurfaceAt(data.lava,x,z,-Infinity) >= ground ||
+          y < ground || plan!.water-ground > .7) throw Error(root.name+' outside habitat at '+t+' on '+[x,y,z,ground])
+        // Allow the speed of a short flight, but no step to another location
+        // or instant reversal at a change of activity or the loop boundary.
+        if (j && (last[i].distanceTo(root.position)>1 || turn[i].angleTo(root.quaternion)>.55))
+          throw Error(root.name+' jumped at '+t+' from '+last[i].toArray()+' to '+[x,y,z])
+        last[i].copy(root.position)
+        turn[i].copy(root.quaternion)
+        if (i===0 && y<plan!.water) swimming = true
+      }
+      roots[3].localToWorld(foot.set(-.044,-.568,0))
+      if (foot.distanceTo(back.getWorldPosition(seat))<.002) passenger = true
+    }
+    expect(swimming).toBe(true)
+    expect(passenger,'heron never made contact with the perch').toBe(true)
+    expect(maxDraws).toBeGreaterThan(0)
+    expect(maxDraws).toBeLessThanOrEqual(12)
+    console.info('Mire',seed,'triangles',family.triangles,'peak phone draws',maxDraws)
+    const held = bones(family)
+    now += 17
+    family.update(ROUND+1)
+    expect(bones(family)).toEqual(held)
+    game.isPaused = true
+    family.update(ROUND+18)
+    expect(bones(family)).toEqual(held)
+  } finally {
+    for (const run of [phone,desktop]) {
+      run.family.dispose()
+      expect(run.warm.size).toBe(0)
+      expect(run.scene.children).toHaveLength(0)
+    }
+    expect(registrations()).toEqual(before)
+  }
+})
+
+// Frogs once planned their plants by the sea alone while the grove used each lake's own level.
+// One plant judged differently moves every plant after it, so on half of all worlds the frogs
+// sat in the air 40 to 215 m from any leaf. Seeds 13 and 16 are two of those.
+it.each([13,16])('seats every frog on a plant that grows, on its own side of the seam, seed %i',seed => {
+  const sampler = new HeightSampler(sharedTerrain(seed,settings)), {data} = sampler
+  const waterAt = (x: number, z: number) => lavaSurfaceAt(data.lava,x,z,0)
+  const grottos = [{x:40,z:-60}]
+  const grown = new Set(mireSites(sampler,waterAt,grottos).map(p => p.kind+wrapCoord(p.x,data.size).toFixed(3)+','+wrapCoord(p.z,data.size).toFixed(3)))
+  const {frogs,bank} = planMire({sampler,data,game:{} as Game,liquidHeightAt:waterAt,grove:{waterAt,grottos}})!
+  expect(frogs.length).toBeGreaterThan(0)
+  for (const p of frogs) {
+    expect(grown.has(p.kind+wrapCoord(p.x,data.size).toFixed(3)+','+wrapCoord(p.z,data.size).toFixed(3)),p.kind).toBe(true)
+    expect(Math.max(Math.abs(p.x-bank.x),Math.abs(p.z-bank.z))).toBeLessThanOrEqual(data.size/2)
+  }
+})
