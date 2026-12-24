@@ -1090,7 +1090,7 @@ async function main(): Promise<void> {
       const mine = who === undefined || who === ufoSelf()
       return createOpalVisit({
         ...visit, game, terrain,
-        build: ufoCraft.take, retire: ufoCraft.retire,
+        build: ufoCraft.take, retire: ufoCraft.retire, far: ufoCraft.far,
         player: () => mine ? slot.current?.object : net?.vehicleOf(who)?.object,
         ready: () => shell.playing && !shell.transitioning
           && (!mine || (!materialize.isMaterializing(slot.current) && slot.current?.object.visible === true)),

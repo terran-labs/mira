@@ -11,6 +11,7 @@ import type * as THREE from 'three/webgpu'
 import type { System } from '../../core/Game'
 import type { Craft } from './craft'
 import { OPAL_SHAPES, type OpalVisitChoice } from './motion/opalVisitSwitch'
+import { createVisitBeacon } from './visitBeacon'
 
 interface Kept { craft: Craft; shape: OpalVisitChoice['shape']['id']; out: boolean }
 
@@ -18,6 +19,7 @@ export function createVisitCraft(scene: THREE.Object3D) {
   const kept: Kept[] = []
   let make: ((choice: OpalVisitChoice) => Craft) | undefined
   let disposed = false
+  const beacon = createVisitBeacon(scene)
 
   void Promise.all([import('./craft'), import('./motion/forward')]).then(([{ generateCraft }, { noseForward }]) => {
     if (disposed) return
@@ -37,6 +39,7 @@ export function createVisitCraft(scene: THREE.Object3D) {
   }, () => { /* No craft code: a visit fails to build and ends without a trace. */ })
 
   const meshes = function* (): Iterable<THREE.Mesh> {
+    yield beacon.object as unknown as THREE.Mesh
     for (const entry of kept) if (!entry.out) for (const part of entry.craft.parts) yield part.mesh
   }
 
@@ -61,12 +64,15 @@ export function createVisitCraft(scene: THREE.Object3D) {
       craft.object.visible = false
       scene.add(craft.object)
     },
+    /** The far light for the craft now visiting (motion/opalVisit.ts `far`). */
+    far: beacon.show,
     precompileMeshes: meshes,
     precompileQualityMeshes: meshes,
     dispose(): void {
       disposed = true
+      beacon.dispose()
       for (const entry of kept) { entry.craft.object.removeFromParent(); entry.craft.dispose() }
       kept.length = 0
     },
-  } satisfies System & { take(choice: OpalVisitChoice): Craft; retire(craft: Craft): void }
+  } satisfies System & { take(choice: OpalVisitChoice): Craft; retire(craft: Craft): void; far: unknown }
 }

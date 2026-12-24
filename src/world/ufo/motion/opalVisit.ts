@@ -79,6 +79,11 @@ export interface OpalVisitOptions {
    * False when it could not be sent. Absent on every other client, which only flies records.
    */
   propose?: (draft: VisitDraft) => boolean
+  /**
+   * The light a far player sees in the craft's place: called every frame with the craft's point
+   * and how much of it this viewer is too far away to see, 0..1. Zero when the visit ends.
+   */
+  far?: (x: number, y: number, z: number, level: number, eye: THREE.Vector3) => void
   /** Take the craft back instead of disposing it (a craft built ahead and kept). */
   retire?: (craft: Craft) => void
   choice: OpalVisitChoice
@@ -169,6 +174,7 @@ export function createOpalVisit(o: OpalVisitOptions): System {
       else craft.dispose()
       craft = null
     }
+    o.far?.(0, 0, 0, 0, eye)
     if (held) o.hold?.(false)
     o.onEnd?.()
   }
@@ -515,6 +521,9 @@ export function createOpalVisit(o: OpalVisitOptions): System {
       // A flight from afar is waiting to start: this one fades out before it does.
       const fade = pending && !pending.plan.continued ? visitEase((pending.record.t0 - clock) / pending.fadeFrom) : 1
       const presence = visitPresence(sample.presence * fade, Math.hypot(x - eye.x, z - eye.z), sample.reach, o.terrain.wrapSize)
+      // What distance hides of the hull, the far light shows: one fades as the other comes.
+      const whole = visitEase(sample.presence * fade)
+      o.far?.(x, sample.y, z, Math.max(0, whole - presence), eye)
       craft.object.position.set(x, sample.y, z)
       if (yaw === undefined) yaw = sample.yaw
       const difference = sample.yaw - yaw
