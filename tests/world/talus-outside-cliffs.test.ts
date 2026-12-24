@@ -1,0 +1,109 @@
+import { afterAll, beforeAll, expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { params } from '../../shared/params'
+import { nearestImage } from '../../shared/wrap'
+import { createWorld, initPhysics } from '../../src/core/physics'
+import { qualityProfile } from '../../src/core/quality'
+import { applyPlanet } from '../../src/world/planets'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { DEFAULT_OUTCROP_RECIPES, plantAlpineOutcroppings } from '../../src/world/terrain/outcropRecipes'
+import { composeBands } from '../../src/world/terrain/alpineCliffs/bands'
+import { buildButtress } from '../../src/world/terrain/alpineCliffs/buttress'
+import { outsideCliffs, plantTalus, talusCore } from '../../src/world/terrain/graniteBoulders/talus'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { TerrainOutcroppings } from '../../src/world/terrain/TerrainOutcroppings'
+
+beforeAll(initPhysics)
+afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
+
+// #821: some talus fans were planted inside a neighbouring cliff (5 of 113 fans' stones on these
+// seeds, 60 buried colliders). The fix filters after planting, so it must never move a stone.
+
+/** Brute-force parity against the cliff shell, independent of the grid in outsideCliffs. */
+function insideAny(p: THREE.Vector3, walls: readonly THREE.Matrix4[], shell: THREE.BufferGeometry, reach: number, size: number) {
+  const pos = shell.getAttribute('position'), index = shell.index!
+  const A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3()
+  const e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), h = new THREE.Vector3(), s = new THREE.Vector3(), q = new THREE.Vector3()
+  const dirs = [new THREE.Vector3(0, 1, 0), new THREE.Vector3(0.3, 1, 0.2).normalize(), new THREE.Vector3(-0.25, 1, -0.3).normalize()]
+  for (const m of walls) {
+    const wx = nearestImage(m.elements[12], p.x, size), wz = nearestImage(m.elements[14], p.z, size)
+    const at = new THREE.Vector3(wx, m.elements[13], wz)
+    if (p.distanceTo(at) > reach * m.getMaxScaleOnAxis()) continue
+    const placed = m.clone().setPosition(at), inv = placed.clone().invert()
+    const o = p.clone().applyMatrix4(inv)
+    let odd = 0
+    for (const dir of dirs) {
+      const d = dir.clone().transformDirection(inv)
+      let n = 0
+      for (let i = 0; i < index.count; i += 3) {
+        A.fromBufferAttribute(pos, index.getX(i)); B.fromBufferAttribute(pos, index.getX(i + 1)); C.fromBufferAttribute(pos, index.getX(i + 2))
+        e1.subVectors(B, A); e2.subVectors(C, A); h.crossVectors(d, e2)
+        const det = e1.dot(h); if (Math.abs(det) < 1e-12) continue
+        s.subVectors(o, A); const u = s.dot(h) / det; if (u < 0 || u > 1) continue
+        q.crossVectors(s, e1); const v = d.dot(q) / det; if (v < 0 || u + v > 1) continue
+        if (e2.dot(q) / det > 0) n++
+      }
+      if (n % 2) odd++
+    }
+    if (odd >= 2) return true
+  }
+  return false
+}
+
+it.each([894493, 373048, 4, 7, 12345])('plants no talus inside a cliff and moves none on seed %i', seed => {
+  const previous = qualityProfile.value
+  params.set(qualityProfile.def.id, 2)
+  applyPlanet('alpine', seed, { nameSeed: 1, fresh: true })
+  const data = generateTerrain(seed, currentTerrainSettings())
+  const sampler = new HeightSampler(data)
+  const cliffs = new TerrainOutcroppings(new THREE.Scene(), createWorld(9.81), sampler, new THREE.PerspectiveCamera(), DEFAULT_OUTCROP_RECIPES, false)
+  try {
+    const items = composeBands(sampler, plantAlpineOutcroppings(data, sampler))
+    const shell = buildButtress(0)
+    const t0 = performance.now()
+    const raw = plantTalus(data, sampler, items)
+    const t1 = performance.now()
+    outsideCliffs(raw, items, shell, data.size)
+    const t2 = performance.now()
+    const kept = cliffs.talusStones
+
+    // Filter, never re-plant: survivors are the planted stones, in order, with identical poses.
+    let at = 0
+    for (const stone of kept) {
+      while (at < raw.length && (raw[at].x !== stone.x || raw[at].z !== stone.z)) at++
+      expect(at, 'a kept stone was not planted there').toBeLessThan(raw.length)
+      expect(stone).toEqual(raw[at++])
+    }
+
+    // No kept stone's core inside any cliff, by brute force.
+    let reach = 0
+    const pos = shell.getAttribute('position')
+    for (let i = 0; i < pos.count; i++) reach = Math.max(reach, Math.hypot(pos.getX(i), pos.getY(i), pos.getZ(i)))
+    const walls = items.map(it => new THREE.Matrix4().compose(new THREE.Vector3(it.x, it.y, it.z),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(it.pitch, it.yaw, it.roll, 'YXZ')), new THREE.Vector3(it.sx, it.sy, it.sz)))
+    for (const stone of kept) {
+      if (!stone.solid) continue
+      const c = talusCore(stone)
+      expect(insideAny(new THREE.Vector3(c.x, c.y, c.z), walls, shell, reach, data.size), `solid talus inside a cliff at ${c.x}, ${c.z}`).toBe(false)
+    }
+
+    // Drawn, collided and listed for bots: the same stones.
+    const internal = cliffs as unknown as { solidSpecs: { item: object }[]; talus?: { stats: { boulders: number; cobbles: number } } }
+    const solid = kept.filter(s => s.solid)
+    const talusSpecs = internal.solidSpecs.filter(spec => 'kind' in spec.item)
+    expect(talusSpecs.length).toBe(solid.length)
+    for (const spec of talusSpecs) expect(kept).toContain(spec.item)
+    const obstacles = cliffs.obstacles()
+    for (const s of solid) expect(obstacles.some(o => o.x === s.x && o.z === s.z && o.radius === s.radius)).toBe(true)
+    const keptAt = new Set(kept.map(s => `${s.x},${s.z}`))
+    const dropped = raw.filter(s => !keptAt.has(`${s.x},${s.z}`))
+    for (const s of dropped) if (s.solid) expect(obstacles.some(o => o.x === s.x && o.z === s.z && o.radius === s.radius)).toBe(false)
+    const drawn = internal.talus ? internal.talus.stats.boulders + internal.talus.stats.cobbles : 0
+    expect(drawn).toBe(kept.length)
+
+    console.log(`Talus seed ${seed}: planted ${raw.length}, kept ${kept.length}, dropped ${dropped.length} (${dropped.filter(s => s.solid).length} solid); plant ${(t1 - t0).toFixed(1)} ms, filter ${(t2 - t1).toFixed(1)} ms`)
+  } finally {
+    params.set(qualityProfile.def.id, previous)
+  }
+}, 120_000)
