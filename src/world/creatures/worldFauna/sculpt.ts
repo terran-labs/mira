@@ -288,7 +288,10 @@ export class Sculpt {
     }
     // The middle distance keeps a quarter of the locks, so a shaggy outline does not turn smooth
     // at the step from the near level. The far level is too small on screen to show any.
-    if (shag && level < 2) this.shag(centers, rows, shadeAt, shag, shagDensity * (level ? .25 : this.mobile ? .35 : 1), axis, direction, grain, shagWidth)
+    // A phone affords a third of a desktop's triangles. Spent as whole locks they are few, and few
+    // broad locks read as shards of paper; spent one triangle to a lock they are as many as a
+    // desktop's, and many narrow ones read as hair.
+    if (shag && level < 2) this.shag(centers, rows, shadeAt, shag, shagDensity * (level ? .25 : 1), axis, direction, grain, shagWidth, this.mobile && !level)
     const last = this.b.positions.length / 3 - count - 1
     for (let i = 1; i < count - 1; i++) {
       this.b.indices.push(first, first+i+1, first+i, last, last+i, last+i+1)
@@ -313,7 +316,7 @@ export class Sculpt {
 
   // Locks are laid after the skin so its rings stay contiguous. Each falls the way hair does:
   // down, where the surface lets it, and along the part where the surface faces the sky or the ground.
-  private shag(centers: THREE.Vector3[], rows: number[][], shadeAt: Paint, length: number, density: number, axis: LoftOptions['axis'], direction: number, grain: number, width: number) {
+  private shag(centers: THREE.Vector3[], rows: number[][], shadeAt: Paint, length: number, density: number, axis: LoftOptions['axis'], direction: number, grain: number, width: number, single = false) {
     const n = new V(), flow = new V(), across = new V(), root = new V(), p = new V(), shade = new THREE.Color()
     if (axis) sSide.set(axis[0], axis[1], axis[2]); else sSide.set(0, 0, 1)
     for (let i = 1; i < rows.length - 1; i++) {
@@ -359,9 +362,15 @@ export class Sculpt {
           this.vertex(p, sShade, u0 + f * l * grain * 3, v0 + side * half * grain * 4)
         }
         station(-.06, -.1, w, .78, -1); station(-.06, -.1, w, .78, 1)
-        station(.5, .2, w * .8, .96, -1); station(.5, .2, w * .8, .96, 1)
-        station(1.05, .06, 0, 1.1, 0)
-        this.b.indices.push(idx, idx + 2, idx + 1, idx + 1, idx + 2, idx + 3, idx + 2, idx + 4, idx + 3)
+        if (single) {
+          // One triangle from the root to a tip a little short of a whole lock's, which has a curve to carry its length.
+          station(.85, .12, 0, 1.1, 0)
+          this.b.indices.push(idx, idx + 2, idx + 1)
+        } else {
+          station(.5, .2, w * .8, .96, -1); station(.5, .2, w * .8, .96, 1)
+          station(1.05, .06, 0, 1.1, 0)
+          this.b.indices.push(idx, idx + 2, idx + 1, idx + 1, idx + 2, idx + 3, idx + 2, idx + 4, idx + 3)
+        }
         const normal = n.clone()
         this.b.fringe.push([idx, normal], [idx + 2, normal])
         if (this.b === this.builds[0]) Sculpt.locks++

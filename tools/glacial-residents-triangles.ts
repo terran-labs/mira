@@ -24,7 +24,7 @@ function count(name: string, root: THREE.Object3D) {
     total += g.index.count / 3
     rows.push(`    ${String(g.index.count / 3).padStart(6)}  ${o.name}`)
   })
-  console.log(`${name.padEnd(28)} ${String(total).padStart(6)} triangles, ${parts} parts, of them ${Sculpt.locks * 3} in ${Sculpt.locks} locks of hair`)
+  console.log(`${name.padEnd(28)} ${String(total).padStart(6)} triangles, ${parts} parts, of them ${Sculpt.locks * (mobile ? 1 : 3)} in ${Sculpt.locks} locks of hair`)
   Sculpt.locks = 0
   if (detail) console.log(rows.join('\n'))
 }

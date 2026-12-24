@@ -2,9 +2,10 @@
  * The residents' sculpt: the shared one, built at one of three triangle budgets.
  *
  * Eleven Yeti and six bears are drawn at once. The bears are always built lean; the Yeti, the
- * hero animal the owner asked the comparison for, at the budget the setting names. A creature's
- * near level may not pass 12,000 triangles unless it is a named hero animal, which may go to
- * 35,000 under a budget for the scene (the owner, 24 December 2026). The shapes were modelled at
+ * hero animal the owner asked the comparison for, at the budget the setting names. The owner
+ * agreed on 24 December 2026 that a named hero animal may go to 35,000 triangles at its near
+ * level under a budget for the scene; the 12,000 the lean build keeps to is the figure proposed
+ * for every other creature, which no test or standard holds yet. The shapes were modelled at
  * about 24,000, so one rule here thins every loft, not a hand edit at every call:
  *
  *   0  lean      about 12,000: fewer rings round each part, one step fewer along it, a thin coat of locks
