@@ -570,11 +570,14 @@ export function applyPlayerRoads(data: TerrainData, paths: PlayerPaths): number 
   const h = data.heights
   const standing = structureHold(data), river = riverHold(data)
   const fords = fordsOn(data), onlyRivers = { ...data.lava, lake: null, pools: [] }
+  // 1 where the bed was not laid in full: the ground there is still partly or wholly what it was.
+  const yields = new Float32Array(h.length)
   for (let i = 0; i < h.length; i++) {
     if (fresh[i] >= ROAD_DIST_CAP) continue
     const held = Math.max(standing ? standing[i] : 0, river ? river[i] : 0)
     const join = smooth(ROAD_FLAT_HALF, ROAD_FLAT_HALF + ROAD_SHOULDER, oldDist[i]) * (1 - held)
     h[i] = before[i] + (h[i] - before[i]) * join
+    if (join < 1) yields[i] = 1
     // Where it crosses one of the world's rivers the bed comes up to a ford under it (lava does not ford).
     if (fords && river && river[i] > 0 && fresh[i] < ROAD_FLAT_HALF + 6) {
       const n = data.resolution
@@ -589,10 +592,12 @@ export function applyPlayerRoads(data: TerrainData, paths: PlayerPaths): number 
     oldDist[i * g.n + g.m] = oldDist[i * g.n]
     oldDist[g.m * g.n + i] = oldDist[i]
   }
-  // Where the ground was held, wholly or in part, the road's line is the ground as it now lies.
+  // Beside a world road, a river or a base the bed gives way to the ground, so the line does too:
+  // drivers and bots read their height off it.
   for (const road of roads) {
     for (const p of road.points) {
-      if (holdAt(data, standing, p.x, p.z) > 0 || holdAt(data, river, p.x, p.z) > 0) p.y = groundAt(g, p.x, p.z)
+      const near = data.cell * 0.5
+      if ([[-near, -near], [near, -near], [-near, near], [near, near]].some(([dx, dz]) => holdAt(data, yields, p.x + dx, p.z + dz) > 0)) p.y = groundAt(g, p.x, p.z)
     }
   }
   data.roads.push(...roads)
