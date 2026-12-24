@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { placesToSkip } from './lib/lost-work.mjs'
-import { dueFiles, folderFor, heldBecause, holdsSecret, looksSecret, parseStatus, quickList, searched, sortFile } from './local-rescue.mjs'
+import { dueFiles, folderFor, harmless, heldBecause, holdsSecret, looksSecret, parseStatus, quickList, searched, sortFile } from './local-rescue.mjs'
 
 const TOOL = fileURLToPath(new URL('./local-rescue.mjs', import.meta.url))
 const FAKE_TOKEN = 'ghp_' + 'a1'.repeat(18) // put together here, so no scanner takes this file for a leak
@@ -42,6 +42,9 @@ test('build output is left out; tracked and ordinary files are kept', () => {
   // Bug: 500 MB of build output under other names went along.
   for (const path of ['dist-build1/assets/a.js', '.vite-glass-cache/deps/b.js', '.runtime/7/web/index.js.map']) assert.equal(sort(path), 'buildOutput', path)
   for (const path of ['tests/build/new.test.ts', 'src/cache/tiles.ts', 'src/distant-roof.ts', 'src/world/dist-fade.ts', 'tools/dist-size.mjs', 'src/dist.ts']) assert.equal(sort(path), 'keep', path)
+  for (const path of ['output/playwright/run/film.webm', 'output/playwright/entry.html', 'tools/output/playwright/a.json']) assert.equal(sort(path), 'buildOutput', path)
+  for (const path of ['output/playwright/run/record.mjs', 'output/playwright/look.py', 'output/notes.md', 'src/output/playwright.png', 'myoutput/playwright/a.png']) assert.equal(sort(path), 'keep', path)
+  assert.equal(sort('output/playwright/base.png', true), 'keep')
 })
 
 // Bug: a search passes over a binary, so a token in one was saved without a word (the reviewer, 24 December 2026).
@@ -54,6 +57,24 @@ test('a file goes to the private folder only when a search can see what is in it
   assert.equal(searched('rock.glb', `glTF\x02\0\0\0${FAKE_TOKEN}`), 'secret')
   for (const path of ['a.zip', 'saves.sqlite', 'notes.pdf']) assert.equal(searched(path, 'x'), 'sealed', path)
   assert.equal(searched('shot.png', 'PK\x03\x04\0\0'), 'sealed') // an archive, whatever its name says
+})
+
+// Bug: made-up words from a public test kept four branches on one disk; or a real key passes, because its file is a familiar one.
+test('what looks like a secret passes only when origin has that very value in that file, or by one name in one file', () => {
+  const say = (name, value) => `const ${name} = "${value}"\n`, words = 'made-up-' + 'words-for-a-test', other = 'quite-' + 'another-value', long = 'aB3'.repeat(11)
+  const block = `-----BEGIN ${'PRIVATE'} KEY-----\n`, onMain = `${say('TOKEN', words)}API_TOKEN=${long}one\n${block}`, path = 'tests/net/a.test.ts', no = (text, at = path) => harmless(at, text, onMain)
+  assert.equal(no(`// edited\n${say('TOKEN', words)}`)?.length, 1)
+  assert.equal(no(say('TOKEN', other)), null, 'a changed value')
+  assert.equal(no(say('TOKEN', words) + say('TOKEN', other)), null, 'a new value beside a known one')
+  assert.equal(no(say('TOKEN', other) + say('TOKEN', words)), null, 'a new value before a known one')
+  assert.equal(no(`API_TOKEN=${long}two\n`), null, 'a value that only begins like a known one')
+  assert.equal(no(`${say('TOKEN', words)}${block}`), null, 'a key in a block, of which only the first line is known')
+  assert.equal(harmless(path, say('TOKEN', words), ''), null, 'a file that origin does not have')
+  const count = (name, value) => `{ "${name}": ${value}, "x": 1 }`, stats = 'dashboard/stats.json', presence = 'src/ui/galaxy/presence.ts', option = (name, value) => `fetch(url, { ${name}: '${value}' })`
+  assert.equal(no(count('tokens', '123456789'), stats)?.length, 1)
+  assert.equal(no(option('credentials', 'same-origin'), presence)?.length, 1)
+  for (const [text, at, what] of [[count('tokens', '123456789'), path, 'the count in another file'], [count('tokens', `"${other}"`), stats, 'words in place of the count'], [count('old_tokens', '123456789'), stats, 'a count of another name'],
+    [option('credentials', 'same-origin'), path, 'the option in another file'], [option('credentials', other), presence, 'another value in place of the option'], [count('tokens', '123456789') + say('TOKEN', other), stats, 'a value beside the count']]) assert.equal(no(text, at), null, what)
 })
 
 // Bug: work went to the public repository that should not have, or a branch was forced over another.
@@ -392,6 +413,41 @@ test('backup copies uncommitted files, leaves secrets unread, and sends only wha
   assert.equal(tars().length, 2)
   assert.equal(JSON.parse(readFileSync(join(nexus, 'mira-rescue', `${tars()[1]}.json`), 'utf8')).files['src/new file.ts'].in, tars()[0])
   assert.deepEqual(inside(tars()[1]), ['src/a.ts'])
+})
+
+// Bug: two recordings of a browser test were 86 of the 116 MB on their way to Nexus. And left out without a word, they would look saved.
+test('what a browser test left stays out, its folder is named with count and size, and a script in it is saved', () => {
+  const { repo, nexus, write, tool } = setUp('playwright')
+  write('output/playwright/run/film.webm', Buffer.alloc(3 * 1024 * 1024)); write('output/playwright/entry.html', 'x\n'); write('output/playwright/run/record.mjs', 'hand written\n')
+  const named = `browser test output, not copied: 2 files, 3.0 MB, in ${join(repo, 'output/playwright')}\n`
+  for (const args of [[], ['--counts'], ['--backup']]) {
+    const r = tool(...args)
+    assert.equal(r.status, 0, r.stderr)
+    assert.ok(r.stdout.includes(named), r.stdout)
+    assert.deepEqual(r.record.rows[0].skipped.testOutput, { [join(repo, 'output/playwright')]: { files: 2, bytes: 3 * 1024 * 1024 + 2 } })
+  }
+  const tar = readdirSync(join(nexus, 'mira-rescue'), { recursive: true }).find((f) => f.endsWith('.tgz'))
+  assert.equal(execFileSync('tar', ['-tzf', join(nexus, 'mira-rescue', tar)], { encoding: 'utf8' }), 'output/playwright/run/record.mjs\n')
+})
+
+// Bug: the same, in a real run. And an excuse that nobody sees is a hole: every one is counted, and no value is ever shown.
+test('a branch with a known value is saved and the excuse is named; with a new value beside it, it stays here', () => {
+  const { git, commit, tool, nexus } = setUp('known'), path = 'tests/net/a.test.ts', words = 'made-up-' + 'words-for-a-test', other = 'quite-' + 'another-value', say = (value) => `const TOKEN = "${value}"\n`
+  commit(path, say(words)); git('push', '-q', 'origin', 'main')
+  git('checkout', '-q', '-b', 'fix/1-known'); commit(path, `// edited\n${say(words)}`)
+  git('checkout', '-q', '-b', 'fix/2-new', 'main'); commit(path, say(words) + say(other))
+  git('checkout', '-q', '-b', 'fix/3-elsewhere', 'main'); commit('src/b.ts', `// edited\n${say(words)}`) // the very blob of the first branch
+  const r = tool('--backup'), row = (branch) => r.record.rows.find((x) => x.branch === branch), all = r.stdout + r.stderr + JSON.stringify(r.record)
+  assert.equal(r.status, 1)
+  assert.ok(row('fix/1-known').bundledAt && !row('fix/1-known').bundleHeld, 'the known value held its branch')
+  assert.equal(row('fix/2-new').bundledAt, null)
+  assert.match(row('fix/2-new').bundleHeld, /looks like a secret: tests\/net\/a\.test\.ts/)
+  assert.equal(row('fix/2-new').push, 'held')
+  assert.match(row('fix/3-elsewhere').bundleHeld, /looks like a secret: src\/b\.ts/)
+  assert.ok(all.includes(`allowed: 1 in 1 versions of ${path} that look like a secret and are none: the same file on origin's main has it too`), 'the excuse was not named')
+  assert.deepEqual(r.record.allowed.map((a) => [a.path, a.times, a.versions]), [[path, 1, 1]])
+  assert.ok(![words, other].some((v) => all.includes(v)), 'a value was shown')
+  assert.equal(readdirSync(join(nexus, 'mira-rescue'), { recursive: true }).filter((f) => f.endsWith('.bundle')).length, 1)
 })
 
 // Bug: --backup copied files only, so a commit that no remote has would have ended with this Mac's disk.
