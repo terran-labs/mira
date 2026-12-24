@@ -26,7 +26,7 @@
  *    distance along the path: a planted foot is one fixed world point until it lifts.
  */
 import { hash2, subSeed } from '../terrain/noise'
-import { drinkingPlaces, type DrinkingPlace } from './deerShore'
+import { drinkingPlaces, type DrinkingPlace } from './shore'
 
 /** Everything a ground animal does. There is no fear state because none exists. */
 export const CREATURE_ACTIVITIES = ['graze', 'look', 'rest', 'drink'] as const
@@ -127,8 +127,8 @@ export interface GroupSpec {
   stops: number
   /** Whether one stop is the shore. */
   drinks: boolean
-  /** At the shore each member needs dry footing and water under its muzzle. */
-  shallows?: boolean
+  /** Lip reach in metres at unit scale. Seek dry footing with water this far ahead. */
+  shallows?: number
   /** What it does at its stops, home's first and the rest drawn from them all. Mostly grazing when absent. */
   activities?: readonly CreatureActivity[]
   /** The steepest ground anybody stops on, rise over run across a body's length. They may walk over steeper. */
@@ -358,7 +358,7 @@ const NW = [1, 1, 1, 1, SQRT2, SQRT2, SQRT2, SQRT2]
  * open ground, so paths keep off the edge of a thicket when there is room. Ties break on the
  * cell index, so every engine expands in the same order. A way that costs over `most` is not looked for.
  */
-function search(g: Grid, from: number, need: number, to = -1, most = Infinity): { cost: Float64Array; prev: Int32Array } {
+function search(g: Grid, from: number, need: number, to = -1, most = Infinity, second = to): { cost: Float64Array; prev: Int32Array } {
   const size = g.n * g.n
   const cost = new Float64Array(size).fill(Infinity), prev = new Int32Array(size).fill(-1)
   const heap: number[] = [from]
@@ -381,7 +381,10 @@ function search(g: Grid, from: number, need: number, to = -1, most = Infinity): 
     }
     if (done[top]) continue
     done[top] = 1
-    if (top === to) break
+    if (top === to) {
+      if (done[second]) break
+      to = second
+    }
     const tx = top % g.n, tz = (top - tx) / g.n
     const baseCost = cost[top]
     for (let ni = 0; ni < 8; ni++) {
@@ -785,30 +788,45 @@ function spaceWalkers(built: CreatureMember[], s: number): boolean {
  * checked hoof by hoof. Reverse that line for an arrival so it ends facing the lake.
  * The grid itself stays dry for all other walks, including visits.
  */
-function bankLeg(world: CreatureWorld, spec: GroupSpec, g: Grid, seat: DrinkingPlace,
-  member: MemberSpec, old: CreatureLeg, arriving: boolean): CreatureLeg | undefined {
-  const { species, scale } = member, need = species.radius * scale + .1
+function bankWalks(world: CreatureWorld, spec: GroupSpec, g: Grid, seat: DrinkingPlace,
+  member: CreatureMember, before: number, after: number): CreatureLeg[] | undefined {
+  const { species, scale } = member.spec, need = species.radius * scale + .1
   const x = seat.x - seat.approach * seat.hx, z = seat.z - seat.approach * seat.hz
-  const end = arriving ? 0 : old.path.n - 1
-  const from = cellAt(g, x, z), to = cellAt(g, old.path.x[end], old.path.z[end])
-  if (from < 0 || to < 0 || g.clearance[from] < need) return
-  const found = search(g, from, need, to)
-  const ds = old.path.ds
-  for (const tight of [1, .5, .35]) {
-    const points = route(g, from, to, need, tight === 1, found)
-    if (!points || points.length < 4) return
-    points[0] = x; points[1] = z
-    points[points.length - 2] = old.path.x[end]; points[points.length - 1] = old.path.z[end]
-    const turn = species.turnRadius * scale * tight
-    const path = pursue(g, points, x, z, -seat.hx, -seat.hz, turn, 1.5 * turn, ds, need, 0, seat)
-    if (!path || !even(world, spec, path, species.radius * scale * .3)) continue
-    if (arriving) {
-      path.x.reverse(); path.z.reverse(); path.hx.reverse(); path.hz.reverse()
-      for (let i = 0; i < path.n; i++) { path.hx[i] *= -1; path.hz[i] *= -1 }
-      path.ahead = old.path.ahead
+  const incoming = member.legs[before], outgoing = member.legs[after]
+  const last = outgoing.path.n - 1
+  const from = cellAt(g, x, z)
+  const start = cellAt(g, incoming.path.x[0], incoming.path.z[0])
+  const finish = cellAt(g, outgoing.path.x[last], outgoing.path.z[last])
+  if (from < 0 || start < 0 || finish < 0 || g.clearance[from] < need) return
+  // Both walks start at the same dry approach. Settle both destinations once.
+  const found = search(g, from, need, start, Infinity, finish)
+  const walk = (old: CreatureLeg, to: number, arriving: boolean): CreatureLeg | undefined => {
+    const end = arriving ? 0 : old.path.n - 1
+    const ds = old.path.ds
+    for (const tight of [1, .5, .35]) {
+      const points = route(g, from, to, need, tight === 1, found)
+      if (!points || points.length < 4) return
+      points[0] = x; points[1] = z
+      points[points.length - 2] = old.path.x[end]; points[points.length - 1] = old.path.z[end]
+      const turn = species.turnRadius * scale * tight
+      const path = pursue(g, points, x, z, -seat.hx, -seat.hz, turn, 1.5 * turn, ds, need, 0, seat)
+      if (!path || !even(world, spec, path, species.radius * scale * .3)) continue
+      if (arriving) {
+        path.x.reverse(); path.z.reverse(); path.hx.reverse(); path.hz.reverse()
+        for (let i = 0; i < path.n; i++) { path.hx[i] *= -1; path.hz[i] *= -1 }
+        path.ahead = old.path.ahead
+      }
+      return legOn(path, old.gait, scale, old.speed, old.to)
     }
-    return legOn(path, old.gait, scale, old.speed, old.to)
   }
+  const arrival = walk(incoming, start, true)
+  if (!arrival) return
+  const leaving = walk(outgoing, finish, false)
+  if (!leaving) return
+  const legs = member.legs.slice()
+  legs[before] = arrival
+  legs[after] = leaving
+  return legs
 }
 
 /** Try only the walks either side of the water. Do not redraw any other stop or consume a new seed. */
@@ -816,14 +834,16 @@ function seatAtWater(world: CreatureWorld, spec: GroupSpec, g: Grid, built: Crea
   const s = stops.findIndex(stop => stop.activity === 'drink')
   if (s < 0) return
   const n = stops.length, before = (s + n - 1) % n
-  for (const row of drinkingPlaces(world, spec, g, built, before)) {
+  const rows = drinkingPlaces(world, spec, g, built, before)
+  // An inaccessible bank can offer hundreds of dry rows. At most one
+  // search per member per row, then graze at the original stop.
+  for (let tried = 0; tried < 8; tried++) {
+    const { done, value: row } = rows.next()
+    if (done) break
     const trial: CreatureMember[] = []
     for (const [m, member] of built.entries()) {
-      const legs = member.legs.slice()
-      const arrival = bankLeg(world, spec, g, row[m], member.spec, legs[before], true)
-      const leaving = bankLeg(world, spec, g, row[m], member.spec, legs[s], false)
-      if (!arrival || !leaving) break
-      legs[before] = arrival; legs[s] = leaving
+      const legs = bankWalks(world, spec, g, row[m], member, before, s)
+      if (!legs) break
       // A changed arrival heading changes the turn at the following stop too.
       for (const i of [before, s, (s + 1) % n]) {
         const a = legs[(i + n - 1) % n].path, b = legs[i].path, k = a.n - 1

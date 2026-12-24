@@ -9,8 +9,7 @@ import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
 import { SIERRA_DEER_FAMILY, homeIn, identityFaunaFrame } from '../../src/world/creatures/worldFauna/species'
 import { SIERRA_WORLDS, WATER, sierraWorld } from './sierraWorlds'
 
-// The old stop passed every walkability check while all 24 muzzles were over land.
-// Measure the actual lip on the posed head, independently of the planner's reach.
+// A family can appear to drink from dry grass, stand in the lake or jump between disconnected paths.
 it.each(SIERRA_WORLDS)('drinks over water on planted hooves, Sierra seed %i, revision %i', (seed, revision) => {
   const { ground, frame, pad, trees, inRock } = sierraWorld(seed, revision)
   const world = {
@@ -18,12 +17,21 @@ it.each(SIERRA_WORLDS)('drinks over water on planted hooves, Sierra seed %i, rev
     clear: (x: number, z: number, r: number) => Math.hypot(x - pad.x, z - pad.z) > pad.radius + r
       && !trees.overlaps(x, z, r) && !inRock(x, z, r + .45),
   }
-  const plan = planCreatures(world, [homeIn(frame, SIERRA_DEER_FAMILY)])
+  // A copied group must keep its reach when placed in the world.
+  const plan = planCreatures(world, [homeIn(frame, { ...SIERRA_DEER_FAMILY })])
   const herd = plan.groups[0]
   const stop = herd.stops.findIndex(s => s.activity === 'drink')
   expect(stop, 'a reachable bank').toBeGreaterThanOrEqual(0)
   const time = Math.max(...herd.members.map(m => {
-    const leg = m.legs.find(l => l.to === stop)!
+    const { legs } = m, n = legs.length
+    const arrival = legs.findIndex(l => l.to === stop)
+    // The two routes leave the same bank for different stops. Both must
+    // still join the unmodified walks, as well as one another at the water.
+    for (const i of [arrival, arrival + 1, arrival + 2]) {
+      const a = legs[(i + n - 1) % n].path, b = legs[i % n].path
+      expect(Math.hypot(a.x[a.n-1] - b.x[0], a.z[a.n-1] - b.z[0]), 'broken walk at the bank').toBeLessThan(1e-6)
+    }
+    const leg = legs[arrival]
     return leg.start + leg.pre + leg.move + leg.post
   })) + 3 - herd.phase
   const palette = materials(true), batch = new FaunaBatch(), top = new THREE.Group()
@@ -63,10 +71,11 @@ it.each(SIERRA_WORLDS)('drinks over water on planted hooves, Sierra seed %i, rev
   } finally { batch.dispose(); palette.dispose() }
 })
 
+// Without a suitable bank the deer must browse, with no drinking step or detour.
 it('grazes on the original round when the shore is too shallow to drink from', () => {
   const world = { seed: 5, water: 0, ground: (_x: number, z: number) => .04 * (z + 18) }
   const family = homeIn(identityFaunaFrame(), SIERRA_DEER_FAMILY)
-  const old = planCreatures(world, [{ ...family, shallows: false }]).groups[0]
+  const old = planCreatures(world, [{ ...family, shallows: undefined }]).groups[0]
   const plan = planCreatures(world, [family]), herd = plan.groups[0]
   const stop = old.stops.findIndex(s => s.activity === 'drink')
   expect(stop).toBeGreaterThanOrEqual(0)

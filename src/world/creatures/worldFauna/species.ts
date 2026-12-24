@@ -86,9 +86,7 @@ export function multiLakeFaunaFrame(data: TerrainData, sampler: HeightSampler): 
 
 /** A group's home: its frame-local centre carried into the world, radius unchanged. */
 export function homeIn(frame: FaunaFrame, spec: GroupSpec): GroupSpec {
-  const placed = { ...spec, home: { ...frame.toWorld(spec.home), radius: spec.home.radius } }
-  if (spec === SIERRA_DEER_FAMILY) placed.shallows = true
-  return placed
+  return { ...spec, home: { ...frame.toWorld(spec.home), radius: spec.home.radius } }
 }
 
 // The shoulder pivot sits inside the chest and the hip inside the haunch, so the long bones
@@ -124,7 +122,7 @@ export function padKeepOut(frame: FaunaFrame): { x: number; z: number; radius: n
 }
 
 /** The deer family. `home` is frame-local (and the world at revision 0): see `homeIn`. */
-export const SIERRA_DEER_FAMILY: GroupSpec = {
+export const SIERRA_DEER_FAMILY = {
   id: 1,
   home: { x: 18, z: -6, radius: 44 },
   // The doe leads. Her fawn sets off a moment late and trots to keep up; the buck follows.
@@ -135,9 +133,10 @@ export const SIERRA_DEER_FAMILY: GroupSpec = {
   ],
   stops: 5,
   drinks: true,
+  shallows: .91,
   linger: [16, 32],
   cell: .5,
   reach: 22,
   maxSlope: .36,
   canopy: 5,
-}
+} satisfies GroupSpec
