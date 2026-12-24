@@ -43,6 +43,12 @@ export interface Whereabouts {
   later?: { x: number; y: number; z: number }
   /** What the place is, when it is not simply where the animal stands now: for the console line. */
   note?: string
+  /**
+   * Where it is under the water, when it shows nothing above it for now (a turtle on its dive,
+   * a narwhal pod between crossings): a vehicle that dives starts under the water beside this
+   * place (`meetUnder`), and every other vehicle beside the place above.
+   */
+  below?: Whereabouts
 }
 
 /**
@@ -191,6 +197,14 @@ export const MEET_NEAREST = 6, MEET_SMALL = 5, MEET_BIG = 8, MEET_SWIMMER = 25, 
  * From 25 to 35 m a leap is a splash on the horizon (the lane lead, 24 December 2026).
  */
 export const MEET_SHOW = 12, MEET_SHOW_REACH = 18, MEET_SHOW_FROM = 15, MEET_SHOW_BY = 30
+/**
+ * A start under the water: this far clear of the bed, this far under the surface (the chase
+ * camera rides `MEET_CAMERA_UP` above the hull and stays under it too), no more than this above
+ * or below the animal, and no further out than this past its band, since water hides what is far.
+ */
+export const MEET_OFF_BED = 1.5, MEET_UNDER = 3.5, MEET_DEPTH_APART = 4, MEET_UNDER_PAST = 8
+/** How far from a hot vent its link starts, metres, at the bed (the lane lead, 24 December 2026). */
+export const MEET_VENT = 8, MEET_VENT_REACH = 12
 /** The distances of the second search, to 60 m, and of the last, to 130 m. */
 const WIDE = [11, 13, 16, 19, 22, 26, 30, 34, 38, 44, 50, 56, 60] as const
 const FAR = [75, 90, 110, 130] as const
@@ -293,14 +307,15 @@ export function meetSeesHerd(ground: MeetGround, x: number, y: number, z: number
  * within `MEET_CAMERA_SIDE` of it. Against a bank the camera rides up and looks over the car
  * (the Yeti link, 24 December 2026: the family in the picture and no buggy); among trunks it
  * swings round to the side (the deer link the same day: the buggy side on, the deer at the edge).
+ * `under` the water only the bed can be in the way, not the water's surface.
  */
-export function meetCameraRoom(ground: MeetGround, x: number, y: number, z: number, heading: number): boolean {
+export function meetCameraRoom(ground: MeetGround, x: number, y: number, z: number, heading: number, under = false): boolean {
   const bx = Math.sin(heading), bz = Math.cos(heading), size = ground.size
   for (let back = 1; back <= MEET_CAMERA_CLEAR; back++) {
     const px = size ? wrapCoord(x + bx * back, size) : x + bx * back, pz = size ? wrapCoord(z + bz * back, size) : z + bz * back
-    const under = Math.max(ground.heightAt(px, pz), ground.liquidHeightAt(px, pz))
+    const floor = under ? ground.heightAt(px, pz) : Math.max(ground.heightAt(px, pz), ground.liquidHeightAt(px, pz))
     // Half a metre at the tail, and at the camera a metre under it.
-    if (!(under <= y + .5 + (MEET_CAMERA_UP - 1.5) * back / MEET_CAMERA_BACK)) return false
+    if (!(floor <= y + .5 + (MEET_CAMERA_UP - 1.5) * back / MEET_CAMERA_BACK)) return false
     if (back >= 2 && ground.clear?.(px, pz, MEET_CAMERA_SIDE) === false) return false
   }
   return true
@@ -446,6 +461,48 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, floats = false
     ?? look(all, 'steepest', false, last)
     ?? look(all, 'steepest', false, undefined, false)
   return { animal: at, spot, refused: spot ? spot.by === 'near' ? {} : wanted : last }
+}
+
+/**
+ * A start under the water beside an animal that is under it, for a vehicle that dives: in the
+ * animal's band, level with it or as near that as the water allows, clear of the bed
+ * (`MEET_OFF_BED`) and well under the surface (`MEET_UNDER`), turned so the animal shows left of
+ * the middle, with the bed neither between the camera and the animal nor in the camera's own
+ * room. Undefined where the water round it is too shallow for that or the bed hides it: the
+ * visit then starts on the surface, as for any vehicle that floats.
+ *
+ * It chooses a place and a depth and nothing more. The arrival puts a hovercraft there
+ * (net/index.ts, `submergedStart`), and the craft becomes the submarine by its own rule (#716).
+ */
+export function meetUnder(animal: Whereabouts, ground: MeetGround): { animal: Whereabouts; spot: MeetSpot } | undefined {
+  const now = meetWithin(animal, ground.size)
+  if (!now) return undefined
+  const at = (now.later && meetWithin({ ...now, ...now.later, later: undefined }, ground.size)) ?? now
+  const size = ground.size, half = size ? size / 2 : Infinity, facing = Math.atan2(at.hz, at.hx)
+  const [from, to] = meetBand(at), band = to - from
+  const rings = [from + band / 2, from + band / 4, from + band * 3 / 4, from, to, ...WIDE.filter(radius => radius > to && radius <= to + MEET_UNDER_PAST)]
+  let best: MeetSpot | undefined, least = Infinity
+  for (const radius of rings) {
+    for (let k = 0; k < AROUND; k++) {
+      const turn = (k + 1 >> 1) * (k & 1 ? 1 : -1) * Math.PI * 2 / AROUND
+      const ox = Math.cos(facing + turn) * radius, oz = Math.sin(facing + turn) * radius
+      const x = size ? wrapCoord(at.x + ox, size) : at.x + ox, z = size ? wrapCoord(at.z + oz, size) : at.z + oz
+      if (!(Math.abs(x) <= half && Math.abs(z) <= half)) continue
+      const bed = ground.heightAt(x, z), top = ground.liquidHeightAt(x, z)
+      if (!Number.isFinite(bed) || ground.lavaAt(x, z) || !(top - MEET_UNDER >= bed + MEET_OFF_BED)) continue
+      if (ground.clear?.(x, z, MEET_ROOM) === false) continue
+      // Level with it, or a little above: then held between the bed and the surface.
+      const y = Math.min(top - MEET_UNDER, Math.max(bed + MEET_OFF_BED, at.y + .5))
+      if (Math.abs(y - at.y) > MEET_DEPTH_APART) continue
+      const heading = Math.atan2(ox, oz) - meetAside(radius)
+      if (!meetCameraRoom(ground, x, y, z, heading, true) || !meetSees(ground, x, y, z, heading, at)) continue
+      const cost = Math.abs(turn) * 1.5 + Math.abs(radius - rings[0]) * .15 + Math.abs(y - at.y) * .5
+      if (cost >= least) continue
+      least = cost
+      best = { x, y, z, heading, distance: radius, by: radius > to ? 'wide' : 'near', seen: true }
+    }
+  }
+  return best && { animal: at, spot: best }
 }
 
 /** The start alone: see `meetFind`. */

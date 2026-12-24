@@ -53,11 +53,16 @@ export interface LinkWorld {
   terrain: Pick<Terrain, 'meetStart' | 'startAt' | 'wrapSize' | 'size'>
   /** The vehicle's kind: a hovercraft and a jet float. */
   kind: string
+  /** The vehicle can be started under the water: a hovercraft in a world that allows its submarine mode. */
+  dives?: boolean
   /** This visitor opened the room, or plays alone, and may set its hour. */
   opens: boolean
   /** Set the planet's hour, as the sky card's slider does. */
   setHour(planetHour: number): void
 }
+
+/** A start a link gives: a place and a heading, and whether it is under the water. */
+export type LinkPoint = SpawnPoint & { under?: boolean }
 
 export interface LinkStart {
   /** The link names a start of its own. */
@@ -69,8 +74,11 @@ export interface LinkStart {
    * names a start: `saved`, which does the restoring, is not even asked.
    */
   orSaved(saved: () => boolean): boolean
-  /** The link's start, at the first arrival. Undefined then when the pad is to be used, and always afterwards. */
-  take(world: LinkWorld): SpawnPoint | undefined
+  /**
+   * The link's start, at the first arrival. Undefined then when the pad is to be used, and always
+   * afterwards. `under` when it is a start under the water, whose height the arrival keeps.
+   */
+  take(world: LinkWorld): LinkPoint | undefined
 }
 
 /** Read the link once. `log` is the console. */
@@ -83,9 +91,10 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
   const asks = animal !== undefined || place !== undefined
   let taken = false
 
-  const meet = (name: string, world: LinkWorld): SpawnPoint | undefined => {
+  const meet = (name: string, world: LinkWorld): LinkPoint | undefined => {
     const { terrain, kind } = world, floats = kind === 'hovercraft' || kind === 'jet'
-    let start = terrain.meetStart?.(name, floats)
+    const dives = world.dives === true
+    let start = terrain.meetStart?.(name, floats, dives)
     if (!start) {
       log(`[meet] no ${name} lives in this world; starting at the pad`)
       return undefined
@@ -96,7 +105,7 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
     if (world.opens) {
       for (let round = 0; round < 2; round++) {
         world.setHour(planetHourFor(start.animal.x, terrain.wrapSize ?? terrain.size, hour))
-        start = terrain.meetStart?.(name, floats) ?? start
+        start = terrain.meetStart?.(name, floats, dives) ?? start
       }
       light = `; it is ${clockOf(hour)} by the sun there`
     }

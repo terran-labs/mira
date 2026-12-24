@@ -18,7 +18,7 @@ import type { GameAudio } from '../audio'
 import { roomLabel, canonicalRoom, isDefaultRoom } from '../core/roomAddress'
 import { resumesLegacyAlpineHost } from '../core/startWorld'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
-import { alpineRevisionParam } from '../../shared/previewParams'
+import { alpineRevisionParam, hoverSubMode } from '../../shared/previewParams'
 /** The highest terrain generation revision this client builds for its world's biome (Alpine only so far, #762). */
 const TERRAIN_REVISION = alpineRevisionParam.def.max ?? 0
 import { createdPublicRoom, exactPublicBase, exactPublicRoom } from '../../shared/publicRooms'
@@ -244,8 +244,9 @@ export interface NetContext {
   /**
    * A start that takes the pad's place for this arrival, when the visit asked for one (`?meet=`).
    * The same safe start search runs round it. Undefined, as it nearly always is, means the pad.
+   * A start that is `under` the water keeps its own height, for a hovercraft (`submergedStart`).
    */
-  arrivalStart?(): { position: THREE.Vector3; heading: number } | undefined
+  arrivalStart?(): { position: THREE.Vector3; heading: number; under?: boolean } | undefined
   /** Snap camera and invalidate temporal history after a local Portal Gun transit (#37). */
   onPortalTransit?(exitRotation: THREE.Quaternion, exitPosition: THREE.Vector3): void
   /** Reset transient vehicle modes (Zorb, wings, flight, heat) before a fresh spawn arrival. */
@@ -345,6 +346,12 @@ const SHOVE_REACH = 15
 const RAM_REPEAT = 0.5
 /** Heartbeat interval for a hidden tab, ms. Browsers allow about one timer a second there. */
 const HEARTBEAT_MS = 1000
+/**
+ * A start under the water (`submergedStart`): metres clear of the bed, metres under the surface
+ * (the hull's top must be 1.2 m under for the craft to become the submarine, `hover.sub.autoDepth`,
+ * and it rises a little first), and how near in height another vehicle counts as in the way.
+ */
+const SUBMERGED_OFF_BED = 1, SUBMERGED_UNDER = 2.5, SUBMERGED_APART = 4
 /** A gap this long since our last frame means our main thread, not the network, was slow. */
 const LOCAL_STALL_MS = 250
 
@@ -514,6 +521,7 @@ export class NetClient implements System {
   private pendingPadStack: {
     pad: THREE.Vector3
     heading: number
+    under?: boolean
     expected: Set<number>
     seen: Set<number>
     occupants: MaterializationOccupant[]
@@ -2830,10 +2838,42 @@ export class NetClient implements System {
     return { surfaceY, baseY: surfaceY + this.ctx.player.restHeight() }
   }
 
+  /**
+   * A link's start under the water (`?meet=` for what shows nothing above the surface, #1065):
+   * the one arrival that takes the height its start gives. Only when the start says so, the
+   * vehicle is a hovercraft in a world that allows its submarine mode, the place is water, the
+   * height is clear of the bed and well under the surface, and nobody is there already. Null
+   * otherwise, and the start is then seated on the surface like any other.
+   *
+   * Nothing here sets a mode. A hovercraft whose hull stays under water becomes the submarine by
+   * its own rule within half a second (#716, Hovercraft.heldDeep).
+   */
+  private submergedStart(
+    pad: { position: THREE.Vector3; heading: number; under?: boolean },
+    occupants: readonly MaterializationOccupant[],
+  ): THREE.Vector3 | null {
+    if (!pad.under || this.kind !== 'hovercraft' || !hoverSubMode.value) return null
+    const terrain = this.ctx.terrain, { x, y, z } = pad.position
+    if (terrain.liquidKindAt?.(x, z) !== 'water') return null
+    const bed = terrain.heightAt(x, z), surface = terrain.liquidHeightAt?.(x, z) ?? -Infinity
+    if (!Number.isFinite(y) || !Number.isFinite(bed) || !Number.isFinite(surface)) return null
+    if (!(y >= bed + SUBMERGED_OFF_BED && y <= surface - SUBMERGED_UNDER)) return null
+    const wrap = terrain.wrapSize ?? 0
+    for (const o of occupants) {
+      if (Math.abs(o.y - y) < SUBMERGED_APART && flatDistXZ(o.x, o.z, x, z, wrap) < HUMAN_CLEAR_RADIUS) return null
+    }
+    return new THREE.Vector3(x, y, z)
+  }
+
   private placePlayerAtMaterialization(
-    pad: { position: THREE.Vector3; heading: number },
+    pad: { position: THREE.Vector3; heading: number; under?: boolean },
     occupants: readonly MaterializationOccupant[],
   ): THREE.Vector3 {
+    const deep = this.submergedStart(pad, occupants)
+    if (deep) {
+      this.ctx.player.teleport(deep, pad.heading)
+      return deep
+    }
     const wrap = this.ctx.terrain.wrapSize ?? 0
     const resolved = resolveMaterializationSpot({
       pad: { x: pad.position.x, y: this.ctx.terrain.heightAt(pad.position.x, pad.position.z) + this.ctx.player.restHeight(), z: pad.position.z, heading: pad.heading },
@@ -2889,6 +2929,7 @@ export class NetClient implements System {
       this.pendingPadStack = {
         pad: pad.position.clone(),
         heading: pad.heading,
+        under: 'under' in pad && pad.under === true,
         expected,
         seen: new Set(),
         occupants,
@@ -2901,7 +2942,7 @@ export class NetClient implements System {
     const pending = this.pendingPadStack
     if (!pending) return
     this.pendingPadStack = null
-    const placed = this.placePlayerAtMaterialization({ position: pending.pad, heading: pending.heading }, pending.occupants)
+    const placed = this.placePlayerAtMaterialization({ position: pending.pad, heading: pending.heading, under: pending.under }, pending.occupants)
     this.ctx.audio?.play('materialize', placed)
     if (!this.connected) return
     if (this.heartbeat.paused || this.pauseReason !== null || (typeof document !== 'undefined' && document.hidden)) {

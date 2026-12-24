@@ -47,7 +47,7 @@ import { Sculpt, color, mix, randomStream, type Coat } from '../worldFauna/sculp
 import { seaSkin } from './skin'
 import { REEF_FISH_LENGTH, dolphinJoints, dolphinSkin, reefFishGeometry, turtleJoints, turtleSkin, type DolphinJoints, type TurtleJoints } from './models'
 import { STRAND_HOLD, poseDolphin, poseTurtle } from './rigs'
-import { MEET_NEAREST, MEET_SHOW, MEET_SHOW_BY, MEET_SHOW_FROM, MEET_SHOW_REACH, swimWhereabouts, type Whereabouts } from '../meet'
+import { MEET_BIG, MEET_LATER, MEET_NEAREST, MEET_SHOW, MEET_SHOW_BY, MEET_SHOW_FROM, MEET_SHOW_REACH, swimWhereabouts, type Whereabouts } from '../meet'
 import { nextPodShow } from '../swim/show'
 import { ReefSchools, createReefFishMaterial, type ReefFishModel } from './schools'
 import { ReefDwellers } from './dwellers'
@@ -497,7 +497,12 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
       }
       // Nothing shows soon (a pod at rest, a turtle between its long dives): beside where it is, and the console says when it will.
       const at = swimWhereabouts(podPose(round, p.sea, 0, t, newSwimPose()), animal === 'turtle' ? MEET_NEAREST : undefined)
-      return at && show ? { ...at, note: `it is under the water here; one next ${does} in ${wait} s at ${show.x.toFixed(0)}, ${show.z.toFixed(0)}` } : at
+      if (!at) return undefined
+      const next = show ? `one next ${does} in ${wait} s at ${show.x.toFixed(0)}, ${show.z.toFixed(0)}` : undefined
+      // For a vehicle that dives: beside where it will be when it is first seen, near to, as an animal of the land is met.
+      const then = swimWhereabouts(podPose(round, p.sea, 0, t + MEET_LATER, newSwimPose()), animal === 'turtle' ? MEET_NEAREST : MEET_BIG)
+      const below = then && { ...then, ...(next ? { note: next } : {}) }
+      return { ...at, ...(next ? { note: `it is under the water here; ${next}` } : {}), ...(below ? { below } : {}) }
     },
     triangles: () => ({ animals: batch.triangles, fish: schools.triangles(), eel: dwellers.eelTriangles() }),
     dispose(): void {

@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { NetClient } from '../../src/net'
+import { params } from '../../shared/params'
+import { hoverSubMode } from '../../shared/previewParams'
 
 // Exercise the real network entry points without constructing a renderer or opening sockets.
 function fixture() {
@@ -183,4 +185,63 @@ describe('materialize hold in networking', () => {
     expect((player.body as any).setLinvel).not.toHaveBeenCalled()
   })
 
+})
+
+/**
+ * A link's start under the water (#1065). What must stay true: the arrival takes a start's own
+ * height in that one case only, so no other arrival can be put under water or into the bed.
+ */
+describe('a start under the water', () => {
+  function arrival(kind: string, liquid: 'water' | 'lava' | null = 'water') {
+    const { net, player } = fixture()
+    const teleport = vi.fn()
+    Object.assign(player, { teleport, restHeight: () => 1.2 })
+    Object.assign(net, {
+      kind, slot: 0, conn: { state: 'closed' }, welcomed: false, pendingPadStack: null,
+      ctx: {
+        ...net.ctx,
+        // A sea twenty metres deep.
+        terrain: { heightAt: () => -20, liquidHeightAt: () => 0, liquidKindAt: () => liquid, spawnPoint: () => ({ position: { x: 0, y: 0, z: 0 }, heading: 0 }) },
+        restoreArrivalPose: () => false,
+      },
+    })
+    return (y: number, under: boolean, occupants: unknown[] = []) => {
+      teleport.mockClear()
+      net.placePlayerAtMaterialization({ position: { x: 5, y, z: 7 }, heading: .7, ...(under ? { under } : {}) }, occupants)
+      expect(teleport).toHaveBeenCalledOnce()
+      return { y: teleport.mock.calls[0][0].y as number, heading: teleport.mock.calls[0][1] as number }
+    }
+  }
+  const SURFACE = 1.2
+
+  it('keeps its height for a hovercraft between the bed and the surface', () => {
+    const place = arrival('hovercraft')
+    expect(place(-12, true)).toEqual({ y: -12, heading: .7 })
+    expect(place(-18.5, true).y).toBe(-18.5)
+    expect(place(-3, true).y).toBe(-3)
+  })
+
+  it('seats every other start on the surface', () => {
+    const place = arrival('hovercraft')
+    // A start that does not say it is under the water, whatever height it carries.
+    expect(place(-12, false).y).toBe(SURFACE)
+    // In the bed, and too near the surface for the craft to become the submarine.
+    expect(place(-19.5, true).y).toBe(SURFACE)
+    expect(place(-1, true).y).toBe(SURFACE)
+    expect(place(NaN, true).y).toBe(SURFACE)
+    // Somebody is already there.
+    expect(place(-12, true, [{ x: 5, y: -11, z: 8, human: true }]).y).toBe(SURFACE)
+    // A jet floats and does not dive; a frozen sea is not water to be under.
+    expect(arrival('jet')(-12, true).y).toBe(SURFACE)
+    expect(arrival('hovercraft', null)(-12, true).y).toBe(SURFACE)
+  })
+
+  it('is refused in a world that has turned the submarine off', () => {
+    params.set(hoverSubMode.def.id, 0)
+    try {
+      expect(arrival('hovercraft')(-12, true).y).toBe(SURFACE)
+    } finally {
+      params.set(hoverSubMode.def.id, hoverSubMode.def.default)
+    }
+  })
 })

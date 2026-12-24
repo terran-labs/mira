@@ -44,7 +44,7 @@ import { leadDepthAt, narwhalAt, nextNarwhalMeeting, planNarwhals, type NarwhalP
 import { currentSeaLeads, seaLeadRevision } from '../../terrain/seaIce'
 import { leadEdgeAt, type LeadPlan } from '../../terrain/seaLeads'
 import { seaLevel } from '../../seaLevel'
-import { MEET_SHOW, MEET_SHOW_REACH, MEET_SMALL, type Whereabouts } from '../meet'
+import { MEET_BIG, MEET_LATER, MEET_SHOW, MEET_SHOW_REACH, MEET_SMALL, type Whereabouts } from '../meet'
 import { buildFox, buildNarwhal, buildPenguin, buildSeal, type FoxPose, type IceModel, type PenguinPose, type SealPose, type WhalePose } from './models'
 import { FOXES, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, planIce, type IcePlan, type IceWorld } from './plan'
 import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, newWhalePose, penguinAt, sealAt, type IceBody } from './pose'
@@ -463,7 +463,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     // The first of each kind, placed by the same pose functions that draw it, at any room time.
     whereabouts(animal, t) {
       const p = current(), body = newBody()
-      let note: string | undefined
+      let note: string | undefined, below: Whereabouts | undefined
       if (animal === 'penguin' && p.files[0]) penguinAt(p.files[0], 0, world, t, body, newPenguinPose())
       else if (animal === 'seal' && p.seals[0]) sealAt(p.seals[0], 0, world, t, body, newSealPose())
       else if (animal === 'arctic-fox' && p.foxes[0] && p.files[p.foxes[0].file]) foxAt(p.foxes[0], p.files[p.foxes[0].file], 0, world, t, body, newFoxPose())
@@ -484,15 +484,21 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
         const rise = NARWHAL_BLOW - (t + lead.breathPhase)
         const breath = t + ((rise % lead.breathEvery) + lead.breathEvery) % lead.breathEvery
         narwhalAt(pod, 0, leadsNow, world, data.cell, breath, body, newWhalePose())
-        note = `its lead comes up to breathe here in ${Math.round(breath - t)} s`
-          + (meeting ? `; the pod next crosses tusks in ${Math.round(wait / 60)} min at ${meeting.x.toFixed(0)}, ${meeting.z.toFixed(0)}` : '')
+        const crossing = meeting ? `; the pod next crosses tusks in ${Math.round(wait / 60)} min at ${meeting.x.toFixed(0)}, ${meeting.z.toFixed(0)}` : ''
+        note = `its lead comes up to breathe here in ${Math.round(breath - t)} s${crossing}`
+        // For a vehicle that dives: beside the pod itself, where its lead will be when it is first seen.
+        const deep = newBody()
+        narwhalAt(pod, 0, leadsNow, world, data.cell, t + MEET_LATER, deep, newWhalePose())
+        if (Number.isFinite(deep.x) && Number.isFinite(deep.y) && Number.isFinite(deep.z)) {
+          below = { x: deep.x, y: deep.y, z: deep.z, hx: Math.cos(deep.yaw), hz: -Math.sin(deep.yaw), afloat: true, keep: MEET_BIG, note: `the pod is under the water here${crossing}` }
+        }
       } else return undefined
       if (!Number.isFinite(body.x) || !Number.isFinite(body.y) || !Number.isFinite(body.z)) return undefined
       // rotation.y turns local +X onto the heading, as for every animal here.
       const at = { x: body.x, y: body.y, z: body.z }
       if (animal !== 'narwhal') return { ...at, hx: Math.cos(body.yaw), hz: -Math.sin(body.yaw), ...(animal === 'seal' ? {} : { keep: MEET_SMALL }) }
       // The place is already one in the future, so it is not asked for again ten seconds on.
-      return { ...at, hx: Math.cos(body.yaw), hz: -Math.sin(body.yaw), afloat: true, keep: MEET_SHOW, reach: MEET_SHOW_REACH, later: at, note }
+      return { ...at, hx: Math.cos(body.yaw), hz: -Math.sin(body.yaw), afloat: true, keep: MEET_SHOW, reach: MEET_SHOW_REACH, later: at, note, ...(below ? { below } : {}) }
     },
     nextNarwhalMeeting(now) {
       current()

@@ -16,8 +16,8 @@ import { goatBands, goatLinger, goatPace, goatScurry } from '../../shared/faunaP
 import { CAST } from '../../src/world/creatures/cast'
 import { planResidents, Residents } from '../../src/world/creatures/glacialFauna/residents'
 import {
-  MEET, MEET_ANIMALS, MEET_ASIDE, MEET_BIG, MEET_DRAUGHT, MEET_FURTHEST, MEET_HERD, MEET_LEVEL, MEET_NEAREST, MEET_SHOW, MEET_SHOW_BY, MEET_SHOW_FROM, MEET_SHOW_REACH, MEET_SMALL, MEET_STAND, MEET_SWIMMER, meetAfloat, meetAnimal, meetAside, meetAtVent, meetBand,
-  meetCameraRoom, meetFind, headingOf, meetLink, meetRefused, meetSees, meetSeesHerd, meetStartAt, meetSurface, meetWithin, planWhereabouts, startAsked, startLink, startNear, swimWhereabouts,
+  MEET, MEET_ANIMALS, MEET_ASIDE, MEET_BIG, MEET_DEPTH_APART, MEET_DRAUGHT, MEET_FURTHEST, MEET_HERD, MEET_LEVEL, MEET_NEAREST, MEET_OFF_BED, MEET_UNDER, MEET_VENT, MEET_VENT_REACH, MEET_SHOW, MEET_SHOW_BY, MEET_SHOW_FROM, MEET_SHOW_REACH, MEET_SMALL, MEET_STAND, MEET_SWIMMER, meetAfloat, meetAnimal, meetAside, meetAtVent, meetBand,
+  meetCameraRoom, meetFind, meetUnder, headingOf, meetLink, meetRefused, meetSees, meetSeesHerd, meetStartAt, meetSurface, meetWithin, planWhereabouts, startAsked, startLink, startNear, swimWhereabouts,
   type MeetAnimal, type MeetGround, type Whereabouts,
 } from '../../src/world/creatures/meet'
 import { planTropicSea } from '../../src/world/creatures/seaFauna/world'
@@ -443,6 +443,27 @@ describe('the link', () => {
     expect(lines.join(' ')).toContain('is not a place')
   })
 
+  it('asks for a start under the water only for a vehicle that dives, and hands its depth on', () => {
+    const asked: boolean[] = []
+    const terrain: LinkWorld['terrain'] = {
+      size: 2048, wrapSize: 2048,
+      meetStart: (_animal, _floats, dives) => {
+        asked.push(dives === true)
+        const turtle = { x: 0, y: -10, z: 0 }
+        return dives ? { position: new THREE.Vector3(7, -9, 0), heading: 1, animal: turtle, under: true } : { position: new THREE.Vector3(7, 0, 0), heading: 1, animal: turtle }
+      },
+    }
+    const take = (dives: boolean) => readLinkStart(new URLSearchParams('meet=turtle'), () => {})
+      .take({ terrain, kind: 'hovercraft', dives, opens: false, setHour: () => {} })!
+    const down = take(true)
+    expect(down.under).toBe(true)
+    expect(down.position.y).toBe(-9)
+    const up = take(false)
+    expect(up.under).toBeUndefined()
+    expect(up.position.y).toBe(0)
+    expect(asked).toEqual([true, false])
+  })
+
   it('opens a room of its own, so an old public room cannot put another world under the link', () => {
     for (const animal of MEET_ANIMALS) expect(namesItsOwnWorld(new URLSearchParams(meetLink(animal).slice(1)), MEET[animal].seed), animal).toBe(true)
     expect(namesItsOwnWorld(new URLSearchParams(startLink('ice', 698755, 574, -469, 90).slice(1)), 698755)).toBe(true)
@@ -662,5 +683,60 @@ describe('in the worlds the table names', () => {
       // A dolphin is in open water, so a vehicle that floats starts on it.
       expect(home.ground.liquidHeightAt(got.spot!.x, got.spot!.z)).toBeGreaterThan(home.ground.heightAt(got.spot!.x, got.spot!.z) + MEET_DRAUGHT)
     }
+  })
+})
+
+/**
+ * A start under the water, for the hovercraft beside what shows nothing above it (#1065). The
+ * faults it holds off: a start in the bed or at the surface, where the craft does not become the
+ * submarine; one with the bed between the camera and the animal; and one so far above a bed
+ * animal that it is a speck in the dark.
+ */
+describe('a start under the water', () => {
+  // A sea twenty metres deep with a level bed.
+  const deep: MeetGround = { heightAt: () => -20, liquidHeightAt: () => 0, lavaAt: () => false, upAt: () => 1 }
+
+  it('is beside the animal at its depth, clear of the bed and well under the surface', () => {
+    for (const depth of [-3, -8, -15, -20]) {
+      for (let turn = 0; turn < 6; turn++) {
+        const a = turn * Math.PI / 3, animal: Whereabouts = { x: 0, y: depth, z: 0, hx: Math.cos(a), hz: Math.sin(a), afloat: true, keep: MEET_NEAREST }
+        const found = meetUnder(animal, deep)!
+        expect(found, `depth ${depth}, facing ${turn}`).toBeDefined()
+        const spot = found.spot, d = Math.hypot(spot.x, spot.z)
+        expect(d).toBeGreaterThanOrEqual(6 - 1e-6)
+        expect(d).toBeLessThanOrEqual(9 + 1e-6)
+        expect(spot.y).toBeGreaterThanOrEqual(-20 + MEET_OFF_BED)
+        expect(spot.y).toBeLessThanOrEqual(-MEET_UNDER)
+        expect(Math.abs(spot.y - depth)).toBeLessThanOrEqual(MEET_DEPTH_APART)
+        showsIt(animal, spot)
+        expect(meetSees(deep, spot.x, spot.y, spot.z, spot.heading, animal)).toBe(true)
+      }
+    }
+  })
+
+  it('is not offered where the water is too shallow to be under, or is not water', () => {
+    const shoal: MeetGround = { ...deep, heightAt: () => -4 }
+    expect(meetUnder({ x: 0, y: -3, z: 0, hx: 1, hz: 0, afloat: true }, shoal)).toBeUndefined()
+    expect(meetUnder({ x: 0, y: -8, z: 0, hx: 1, hz: 0, afloat: true }, { ...deep, lavaAt: () => true })).toBeUndefined()
+    expect(meetUnder({ x: 0, y: -8, z: 0, hx: 1, hz: 0, afloat: true }, { ...deep, liquidHeightAt: () => -Infinity })).toBeUndefined()
+  })
+
+  it('keeps the bed out of the line to an animal on it', () => {
+    // A ridge six metres high runs north to south, four to six metres east of an animal on the bed.
+    const ridge: MeetGround = { ...deep, heightAt: (x) => x > 4 && x < 6 ? -14 : -20 }
+    const animal: Whereabouts = { x: 0, y: -20, z: 0, hx: 1, hz: 0, afloat: true, keep: MEET_NEAREST }
+    const spot = meetUnder(animal, ridge)!.spot
+    expect(spot.x, 'behind the ridge').toBeLessThan(4)
+    expect(meetSees(ridge, spot.x, spot.y, spot.z, spot.heading, animal)).toBe(true)
+    expect(meetCameraRoom(ridge, spot.x, spot.y, spot.z, spot.heading, true)).toBe(true)
+  })
+
+  it('starts 8 to 12 m from a hot vent, near the bed', () => {
+    const vent: Whereabouts = { x: 0, y: -18.5, z: 0, hx: 1, hz: 0, afloat: true, keep: MEET_VENT, reach: MEET_VENT_REACH }
+    const spot = meetUnder(vent, deep)!.spot
+    const d = Math.hypot(spot.x, spot.z)
+    expect(d).toBeGreaterThanOrEqual(8 - 1e-6)
+    expect(d).toBeLessThanOrEqual(12 + 1e-6)
+    expect(spot.y).toBeLessThanOrEqual(-20 + MEET_OFF_BED + 2.5)
   })
 })

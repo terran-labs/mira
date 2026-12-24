@@ -111,7 +111,7 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
 import { createCast, hasCast, type CastHandle } from '../creatures/cast'
-import { MEET_LATER, meetAtVent, meetBand, meetFind, meetRefused, startNear, type MeetGround } from '../creatures/meet'
+import { MEET_LATER, MEET_VENT, MEET_VENT_REACH, meetAtVent, meetBand, meetFind, meetRefused, meetUnder, startNear, type MeetGround, type MeetSpot, type Whereabouts } from '../creatures/meet'
 import type { MeetRefusal, MeetStart, StartPlace } from '../Terrain'
 import { dayNow } from '../sky/dayCycle'
 import { hasGlacialBasin } from './worldTraits'
@@ -2082,9 +2082,10 @@ export class ProceduralTerrain implements Terrain {
    * to 14 m from where it is at this room time where the ground allows it, facing it. An animal of
    * the water is met on the water by a vehicle that `floats`; one that does not is offered dry
    * ground, if any is in reach. Undefined when none lives here; a refusal, with the reason, when
-   * one does and nowhere round it is fit to start on.
+   * one does and nowhere round it is fit to start on. A vehicle that `dives` (the hovercraft)
+   * meets what shows nothing above the water under it, beside it and clear of the bed.
    */
-  meetStart(animal: string, floats = false): MeetStart | MeetRefusal | undefined {
+  meetStart(animal: string, floats = false, dives = false): MeetStart | MeetRefusal | undefined {
     if (meetAtVent(animal)) {
       // On the surface straight above the first vent: its animals are on the bed, and the way to them is down.
       // The sea bed is built late in the entry (#151), often after this is asked: its plan is asked for, not its meshes.
@@ -2092,12 +2093,25 @@ export class ProceduralTerrain implements Terrain {
       const surface = site ? this.liquidHeightAt(site.x, site.z) : NaN
       if (!site || !(surface > site.y)) return undefined
       const at = { x: site.x, y: site.y + site.height, z: site.z }
+      if (dives) {
+        // At the bed, 8 to 12 m from the vent and clear of every other of its field: each is a mound 3 m wide.
+        const ground = this.meetGround(), clear = this.startClear, size = this.wrapSize, sites = this.seabed.ventSites()
+        const vent = (x: number, z: number, r: number) => sites.some(s =>
+          Math.hypot(size ? wrapDelta(x, s.x, size) : s.x - x, size ? wrapDelta(z, s.z, size) : s.z - z) < r + 3)
+        const deep = meetUnder(
+          { x: site.x, y: site.y + Math.min(site.height, 1.5), z: site.z, hx: 1, hz: 0, afloat: true, keep: MEET_VENT, reach: MEET_VENT_REACH },
+          { ...ground, clear: (x, z, r) => clear(x, z, r) && !vent(x, z, r) })
+        if (deep) return this.underStart(deep)
+      }
       if (!floats) return { animal: at, refused: 'its vent is on the sea bed, and only a vehicle that floats starts above it' }
       return { position: new THREE.Vector3(site.x, surface, site.z), heading: 0, animal: at }
     }
     const now = dayNow()
     let asked = this.fauna?.whereabouts(animal, now)
     if (!asked) return undefined
+    // Under the water with nothing to show above it: a vehicle that dives is started down beside it.
+    const deep = dives && asked.below ? meetUnder(asked.below, this.meetGround()) : undefined
+    if (deep) return this.underStart(deep)
     // The same question for the moment the arrival's cover lifts: an animal on its round has walked on by then.
     const next = asked.later ? undefined : this.fauna?.whereabouts(animal, now + MEET_LATER)
     if (next) asked = { ...asked, later: { x: next.x, y: next.y, z: next.z } }
@@ -2114,6 +2128,17 @@ export class ProceduralTerrain implements Terrain {
     // What the place is, when the family said (the narwhals' next surfacing), before how it was found.
     const note = at.note && searched ? `${at.note}; ${searched}` : at.note ?? searched
     return { position: new THREE.Vector3(spot.x, spot.y, spot.z), heading: spot.heading, animal: at, note }
+  }
+
+  /** A start under the water (`meetUnder`), as the link is told of it. */
+  private underStart(deep: { animal: Whereabouts; spot: MeetSpot }): MeetStart {
+    const { spot, animal: at } = deep
+    const down = this.liquidHeightAt(spot.x, spot.z) - spot.y
+    const said = `under the water, ${down.toFixed(0)} m down, where the hovercraft becomes the submarine`
+    return {
+      position: new THREE.Vector3(spot.x, spot.y, spot.z), heading: spot.heading, animal: { x: at.x, y: at.y, z: at.z }, under: true,
+      note: at.note ? `${at.note}; ${said}` : said,
+    }
   }
 
   /**

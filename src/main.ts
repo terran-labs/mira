@@ -35,7 +35,7 @@ import { PauseState, type PauseControl } from './core/pause'
 import { cssGlassLine, glassShaderSelected, liquidEligible, liquidSelected, restoreGlassMaterial, liquidQualityHint, setGlassForVisit } from './ui/glassMaterial'
 import { glassStyle } from './ui/inspector/params'
 import { params, worldNameSeed, worldSeed } from '../shared/params'
-import { worldArrivalCourt, worldSpaceBases } from '../shared/previewParams'
+import { hoverSubMode, worldArrivalCourt, worldSpaceBases } from '../shared/previewParams'
 import { shareLocation } from './ui/players/shareLocation'
 import { pwaInstall } from './ui/pwa/install'
 import { BotManager } from './bots/BotManager'
@@ -125,6 +125,8 @@ async function main(): Promise<void> {
     const net = hostControls()
     const start = linkStart.take({
       terrain, kind: slot.current.kind,
+      // Only the hovercraft is started under the water, and only where its submarine mode is allowed.
+      dives: slot.current.kind === 'hovercraft' && !!hoverSubMode.value,
       // The visitor who opens the room, or plays alone, sets its hour, as the sky card's slider would.
       opens: (!net || net.connected === false || net.isHost) && canEditWorld(),
       setHour: hour => params.set('sun.timeOfDay', hour),
