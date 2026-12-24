@@ -19,8 +19,8 @@ import { createCampObjects } from './objects'
 import { glacialDeclinationAt } from './sky'
 
 const fireLook = defineParam({
-  id: 'fauna.yetiFireLook', label: 'Hearth (1 coals, 2 wind, 3 tall)', group: 'World: Animals',
-  scope: 'client', default: 1, min: 1, max: 3, step: 1,
+  id: 'fauna.yetiFireLook', label: 'Hearth (1 coals, 2 gold, 3 spiral)', group: 'World: Animals',
+  scope: 'client', default: 2, min: 1, max: 3, step: 1,
 })
 const empty: CastMember = { update() {}, dispose() {} }
 
