@@ -619,8 +619,11 @@ export class ProceduralTerrain implements Terrain {
     this.caves = game.add(new SpringCaves(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, true, true), 'Spring caves')
     this.arches = game.add(new NaturalArches(game.scene, game.world, this.sampler, game.camera, this.look), 'Natural arches')
     this.caverns = game.add(new Caverns(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, Boolean(game.camera), true, () => this.clip?.look.material ?? null), 'Caverns')
-    // A staged rebuild builds the distant caverns itself, a slice at a time (rebuildSteps, #904).
-    this.caverns.holdFarFlush = () => this.building !== 0
+    // Under the cover of an entry (the shell holds `staged` from before the world changes until
+    // the entry warm-up returns) the distant caverns wait for that warm-up, which builds them one a
+    // turn while the pipelines compile. Left to the game's next update() they were all built in one
+    // frame in front of it: 245 ms on a Pixel 11 Pro (#904).
+    this.caverns.holdFarFlush = () => this.staged || this.building !== 0
     this.rtin = game.add(new RtinTerrain(game.scene, this.sampler, game.camera as THREE.PerspectiveCamera | undefined,
       () => this.clip?.look.material ?? null, () => this.clip?.field.farReach.value ?? 0,
       () => game.renderer?.domElement?.height ?? 900, () => this.terrainWorker()), 'Far terrain')
@@ -1394,10 +1397,6 @@ export class ProceduralTerrain implements Terrain {
     yield
     if (superseded()) return
     mark = performance.now()
-    // The caverns away from the spawn, one a slice (#904). Left to the game's next update() they
-    // were all built in one frame: 245 ms on a Pixel 11 Pro, under the cover but on the main thread.
-    for (const _ of this.caverns.farBuildSteps()) { yield; if (superseded()) return }
-    stage('caverns')
     const coverStart = longFrames.start()
     try {
       this.cover.rebuild()

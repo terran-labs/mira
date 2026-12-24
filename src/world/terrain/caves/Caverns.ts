@@ -967,30 +967,16 @@ export class Caverns implements System {
   }
 
   /**
-   * While this returns true, update() leaves the deferred far volumes to whoever is slicing them
-   * (#904). The terrain sets it for a staged rebuild, which builds them one a slice under the
-   * cover (farBuildSteps) where one update() used to build them all in a single frame.
+   * While this returns true, update() leaves the deferred far volumes for warmCpuDuringBatch(),
+   * which builds them one a turn while the entry's pipelines compile (#904). The terrain sets it
+   * for the time the world is under an entry's cover. Once it is false update() builds whatever is
+   * left, so a warm-up that was skipped or gave up costs a long frame and never a missing cavern.
+   * A cavern a vehicle is near never waits: syncColliders() builds it before the physics step.
    */
   holdFarFlush: (() => boolean) | null = null
 
   /** After deferred far volumes were built: seat them and take up the colliders where they were. */
   private settlePendingFar(): void {
-    this.settlePendingFar()
-  }
-
-  /**
-   * The deferred far volumes, one a step, for the terrain's sliced rebuild (#904). A cavern a
-   * vehicle is near does not wait its turn here: syncColliders() builds it before the physics step.
-   */
-  *farBuildSteps(): Generator<void> {
-    if (!this.pendingFar.length) return
-    const rev = this.warmRevision
-    while (this.pendingFar.length > 0) {
-      const next = this.pendingFar.shift()
-      if (next) this.buildFarEntry(next)
-      yield
-      if (rev !== this.warmRevision) return
-    }
     this.settlePendingFar()
   }
 
