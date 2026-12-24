@@ -274,6 +274,9 @@ export const GEOMORPH = {
    */
   homePeak: 0,
   homeSpread: 1.1,
+  /** A second pair of bodies this many radians either side of the way out (0: none), homeBackSize times the first pair's size. */
+  homeBack: 0,
+  homeBackSize: 1,
   homeWall: 0,
   homeValley: 45,
   /**
@@ -1355,11 +1358,16 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
           }
         }
         let longest = 0
-        for (let side = -1; side <= 1; side += 2) {
-          const u1 = hash2(p * 2 + side, 1, hSeed) / 4294967296, u2 = hash2(p * 2 + side, 2, hSeed) / 4294967296
-          const a = out + side * (T.homeSpread + 0.2 * (u1 - 0.5))
-          const r = T.homePeak * (0.9 + 0.25 * u2)
-          if (r > longest) longest = r
+        // Two either side of the way out and, with homeBack, two more further round toward the
+        // meadow: two bodies show rock in two compass quarters, and a player turning round at the
+        // pad should find it in three. The meadow's own ground stays open whatever is stamped on it.
+        const turns = T.homeBack > 0 ? [T.homeSpread, T.homeBack] : [T.homeSpread]
+        for (let t = 0; t < turns.length; t++) for (let side = -1; side <= 1; side += 2) {
+          const id = p * 4 + t * 2 + (side + 1) / 2
+          const u1 = hash2(id, 1, hSeed) / 4294967296, u2 = hash2(id, 2, hSeed) / 4294967296
+          const a = out + side * (turns[t] + 0.2 * (u1 - 0.5))
+          const r = T.homePeak * (t === 0 ? 1 : T.homeBackSize) * (0.9 + 0.25 * u2)
+          if (t === 0 && r > longest) longest = r
           stamp(pad.x + Math.cos(a) * (clear + r), pad.z + Math.sin(a) * (clear + r), r, 1, 0.3)
         }
         // The valley between them, from the pad to their far side.
