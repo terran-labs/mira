@@ -16,9 +16,9 @@ export function polarBearSkeleton(root: THREE.Group, legs: readonly LegSpec[], h
   const head = joint(upper, 'Poll', .13 * neck, cub ? .02 : -.04)
   head.scale.setScalar(size)
   const jaw = joint(head, 'Jaw', .05, -.07)
-  const lids = joint(head, 'Eyelids', .117, .04)
-  const gaze = joint(head, 'Gaze', .117, .04)
-  const ears = sides.map(s => joint(head, s < 0 ? 'Left ear' : 'Right ear', -.033, .105, s * .111))
+  const lids = joint(head, 'Eyelids', .161, .038)
+  const gaze = joint(head, 'Gaze', .161, .038)
+  const ears = sides.map(s => joint(head, s < 0 ? 'Left ear' : 'Right ear', -.033, .11, s * .127))
   const tail = joint(pelvis, 'Tail', cub ? -.32 : -.35, cub ? .01 : -.02)
   const tip = joint(tail, 'Tail tip', -.05, cub ? -.07 : -.09)
   const limbs = legs.map(spec => {
