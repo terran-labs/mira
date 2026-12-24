@@ -13,8 +13,8 @@
  *
  * The round: the pod swims out along the run and back on two lanes a few metres apart, turning in an
  * easy loop at each end; at the far end it gathers in a loose circle and rests upright with tusks out
- * of the water, two of them slowly crossing tusks, then disperses and swims on. Members breathe on
- * their own staggered rhythm while travelling.
+ * of the water, two of them slowly touching tusks, then disperses and swims on. The leading pair
+ * breathe together on the way, the calf a beat later beside its mother.
  *
  * Every position is a pure function of the lead plan, the world seed and the room clock. Planning uses
  * integer hashing and + - * / sqrt only; trigonometry is in the pose. Acts: 'travel', 'breathe',
@@ -38,10 +38,10 @@ export const NARWHAL_SPEED = 1.5
 /** Body length (m) and the reach of the tusk ahead of the body's centre. */
 export const NARWHAL_HALF = 2.1
 const LANE = 2.4
-/** Nose-up pitch at the top of a breath, radians (about 25 degrees). */
-const BREATH_PITCH = 0.44
+/** Shallow nose-first rise, in radians. */
+const BREATH_PITCH = .225
 /** Where along the tusk (root frame, metres at scale 1) the two greeting tusks cross, and their pitch. */
-const CROSS_AT = 3.1, CROSS_PITCH = 0.7
+const CROSS_AT = 3.1, CROSS_PITCH = .6
 const REST = 46
 const CROSS_HEIGHT = 1
 
@@ -143,15 +143,19 @@ export function planNarwhals(world: IceWorld, leads: LeadPlan | null, cell: numb
     }
   }
   const members: NarwhalMember[] = []
+  const familyBreath = 50 + 40 * unit(hash2(0, 4, seed))
+  const familyPhase = 200 * unit(hash2(0, 5, seed))
   for (let m = 0; m < 4; m++) {
     const calf = m === 3
     members.push({
       scale: calf ? 0.55 : 0.92 + 0.14 * unit(hash2(m, 1, seed)),
-      // Mother (member 0) leads; the calf rides at her side, the others a body length or two behind.
-      back: calf ? 0.6 : m * 5.5 + 1.5 * unit(hash2(m, 2, seed)),
-      lane: calf ? 1.6 : (m % 2 ? -0.8 : 0.8) * unit(hash2(m, 3, seed)),
+      // The adults share a station, including on bends. The calf has
+      // the outside of the turn and surfaces just after its mother.
+      back: calf ? .55 : m === 2 ? 9 + unit(hash2(m, 2, seed)) : 0,
+      lane: calf ? 1.96 : m === 0 ? .48 : m === 1 ? -1.38 : .4 * unit(hash2(m, 3, seed)),
       calf, slot: m,
-      breathEvery: 50 + 40 * unit(hash2(m, 4, seed)), breathPhase: 200 * unit(hash2(m, 5, seed)),
+      breathEvery: m === 2 ? 50 + 40 * unit(hash2(m, 4, seed)) : familyBreath,
+      breathPhase: m === 2 ? 200 * unit(hash2(m, 5, seed)) : familyPhase - (calf ? .8 : m * .22),
     })
   }
   const out = (length + Math.PI * LANE) / NARWHAL_SPEED
@@ -257,16 +261,16 @@ const greet = { x: 0, y: 0, z: 0, hx: 1, hz: 0 }
 
 /**
  * Where a greeting adult holds: the meeting point is above the circle's middle, a metre over the
- * water; each animal's tusk passes through it at CROSS_AT along the tusk with the head pitched up
- * CROSS_PITCH. The second is the first turned half round about the meeting point, so the tusks cross
- * there exactly. The tusk sits 9 cm left of the body's centre line (models/narwhal.ts).
+ * water. The ivory shafts lean against each other there. Their axes
+ * stay a radius to either side so one tooth never spears the other.
  */
 export function greetingPlace(pod: NarwhalPod, slot: number, scale: number): typeof greet {
   lineAt(pod, pod.length, scratch)
   const ex = scratch.hx, ez = scratch.hz
-  const reach = CROSS_AT * scale, flat = reach * Math.cos(CROSS_PITCH), up = reach * Math.sin(CROSS_PITCH)
-  // Right of the heading is (-ez, ex); the tusk is 0.09 m to the left, -0.09 along it.
-  const lat = -0.09 * scale
+  const cos = Math.cos(CROSS_PITCH), sin = Math.sin(CROSS_PITCH)
+  const flat = scale * (CROSS_AT * cos - .017 * sin), up = scale * (CROSS_AT * sin + .017 * cos)
+  // Left tooth, 17 mm high and 90 mm off centre, radius 22 mm at the crossing.
+  const lat = (-.09 + .022) * scale
   const ax = scratch.x - (ex * flat + -ez * lat), az = scratch.z - (ez * flat + ex * lat)
   const my = pod.sea + CROSS_HEIGHT
   greet.y = my - up
@@ -310,7 +314,7 @@ export function narwhalAt(pod: NarwhalPod, m: number, plan: LeadPlan, world: Ice
   let yaw = yawOf(here.hx, here.hz)
   // Depth: cruise three metres down, never deeper than the water allows with a metre and a half to spare.
   const depth = leadDepthAt(plan, world, x, z, cell)
-  const cruise = Math.max(1.0, Math.min(3.0, depth - 1.5))
+  const cruise = Math.min(3, depth - 1.5)
   let y = pod.sea - cruise
   let pitch = 0
   body.act = 'travel'
@@ -321,44 +325,54 @@ export function narwhalAt(pod: NarwhalPod, m: number, plan: LeadPlan, world: Ice
   loopAt(pod,ms+1,member.lane,ahead)
   pose.bend = signedTurn(here.hx*ahead.hz-here.hz*ahead.hx)*(1-resting)
   body.roll = pose.bend*.32
-  // Breathing on its own rhythm while travelling: rise head first, tusk out, a blow, sink away.
   const b = wrap(t + member.breathPhase, member.breathEvery)
   if (b < 7) {
-    // Up nose first at about 25 degrees so the tusk breaks the water well before the head, a blow at
-    // the top, then nose down into the dive.
-    const k = Math.sin(clamp01(b / 7) * Math.PI)
-    y = pod.sea - cruise + (cruise - 0.6) * k
-    pitch = k * BREATH_PITCH * (1 - 2 * ease((b - 3.5) / 2.5))
-    pose.blowhole = ease((b - 2.42) / .16) * ease((4.58 - b) / .16)
-    pose.arch = 0.25 * k
-    if (k > 0.3 && resting === 0) body.act = 'breathe'
+    // Lift the brow, pause with the slit in air and spread the paddles.
+    // The nose tips down while the back still breaks the surface.
+    const rise = ease(b / 2.85) * ease((7 - b) / 2.48)
+    const tip = ease(b / 2.1) * ease((7 - b) / 1.65)
+    const hold = rise * (1 - resting)
+    y += (cruise - .34 * member.scale) * rise
+    pitch = tip * BREATH_PITCH * (1 - 2 * ease((b - 3.57) / 1.58))
+    pose.blowhole = ease((b - 2.78) / .23) * ease((4.28 - b) / .32) * (1 - resting)
+    pose.arch = (.08 + .18 * ease((b - 3.7) / 1.35)) * hold
+    pose.stroke *= 1 - .76 * hold
+    pose.bend *= 1 - hold
+    body.roll *= 1 - hold
+    pose.flipperL = pose.flipperR = .2 + .68 * hold
+    if (rise > .3 && resting === 0) body.act = 'breathe'
   }
   if (resting > 0) {
-    // Gathered in a loose circle at the far end, upright with tusks out of the water.
+    // Place the circle relative to the last heading of the lead. The
+    // adults separate along the lead before they lean their tusks in.
     lineAt(pod, L, scratch)
-    const a = member.slot / pod.members.length * Math.PI * 2 + 0.6
-    const r = member.calf ? 6 : 4.2
-    const cx = scratch.x + Math.cos(a) * r, cz = scratch.z + Math.sin(a) * r
-    x += (cx - x) * resting; z += (cz - z) * resting
-    // Face the circle's middle.
-    yaw = turnTo(yaw, yawOf(scratch.x - cx, scratch.z - cz), resting)
-    const upright = member.calf ? 0.9 : 1.15
-    pitch = pitch + (upright - pitch) * resting
-    y = y + (pod.sea - 1.0 * member.scale - y) * resting
+    const along = m === 0 ? -4.2 : m === 1 ? 4.2 : member.calf ? -3.4 : 0
+    const right = m === 0 ? -2.1 : m === 1 ? .65 : member.calf ? -5 : 4.2
+    const dx = scratch.hx * along - scratch.hz * right
+    const dz = scratch.hz * along + scratch.hx * right
+    x += (scratch.x + dx - x) * resting
+    z += (scratch.z + dz - z) * resting
+    yaw = turnTo(yaw, yawOf(-dx, -dz), resting)
+    pitch += ((member.calf ? .32 : .42) - pitch) * resting
+    y += (pod.sea - .61 * member.scale - y) * resting
+    pose.flipperL = pose.flipperR = pose.flipperL + (.77 - pose.flipperL) * resting
     body.act = 'rest'
-    // Two adults drift to face each other across the middle, close enough that their raised tusks
-    // cross at one point a metre above the water, hold, part and drift back: a slow greeting.
-    if (!member.calf && member.slot < 2) {
-      const w = wrap(u - pod.out, pod.rest)
-      const cross = ease((w - 10) / 8) * ease((36 - w) / 8)
-      if (cross > 0) {
-        const g = greetingPlace(pod, member.slot, member.scale)
-        x += (g.x - x) * cross; z += (g.z - z) * cross; y += (g.y - y) * cross
-        yaw = turnTo(yaw, yawOf(g.hx, g.hz), cross)
-        pitch += (CROSS_PITCH - pitch) * cross
-        if (cross > 0.5) body.act = 'tusk'
+    if (m < 2) {
+      // Ease over twelve seconds, hold for six, then part just as slowly.
+      const w = u - pod.out
+      const contact = ease((w - 8) / 12) * ease((38 - w) / 12)
+      if (contact > 0) {
+        const g = greetingPlace(pod, m, member.scale)
+        x += (g.x - x) * contact; z += (g.z - z) * contact; y += (g.y - y) * contact
+        yaw = turnTo(yaw, yawOf(g.hx, g.hz), contact)
+        pitch += (CROSS_PITCH - pitch) * contact
+        pose.blink += (.49 - pose.blink) * contact
+        pose.stroke *= 1 - .8 * contact
+        if (contact > .5) body.act = 'tusk'
       }
     }
+    // The shelf underneath the resting circle can differ from the lane.
+    y = Math.max(y, pod.sea - leadDepthAt(plan, world, x, z, cell) + 1.5)
   }
   body.x = x; body.z = z; body.y = y
   body.yaw = yaw
