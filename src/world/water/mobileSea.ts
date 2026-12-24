@@ -158,12 +158,11 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
   const flowSpeed = vWaterRiverA.x
   const steep = vWaterRiverA.y
   const settle = vWaterRiverA.z
+  // Mobile water always alpha-blends (no mid-pass refraction copy), so river confluence ends thin out cleanly.
   const thinAttr = vWaterRiverA.w
   const churn = vWaterRiverB.x
   const edge = vWaterRiverB.y
   const riverUv = vWaterRiverB.zw
-  // Mobile water always alpha-blends (no mid-pass refraction copy), so river confluence ends thin out cleanly.
-  const thin: THREE.Node<'float'> = select(uIsRiver, thinAttr, float(1))
   const inlandIce = uniform(new THREE.Vector2(0, 0)).setGroup(renderGroup)
 
   const material = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, fog: true, toneMapped: true })
@@ -576,7 +575,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         })
         // Up close, fine facets break the sun's glint into small ones.
         const fine = resolved(0.16).mul(0.4).toConst()
-        const fold = q.xy.mul(vec2(17, 13)).add(vec2(rzR, rxR).mul(8)).add(q.z.mul(3)).toConst()
+        const fold = q.xy.mul(vec2(17, 13)).add(vec2(rzR, rxR).mul(8)).toConst()
         rxR.addAssign(sin(fold.x).mul(fine))
         rzR.addAssign(sin(fold.y).mul(fine))
       })
@@ -635,14 +634,15 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       const path = sightPath(depth, grazingHere).toConst()
       const riverFade = float(1).toVar(), film = float(1).toVar()
       If(uIsRiver, () => {
-        const flow = riverFlow(waterNoise3DFn, riverUv, depth, edge, steep, flowSpeed, churn, riverRipple, settle, float(0)).toVar()
+        const flow = riverFlow(waterNoise3DFn, riverUv, depth, edge, steep, flowSpeed, churn, riverRipple, settle, null).toVar()
         foam.assign(max(foam, flow.x))
-        riverFade.assign(flow.y.mul(thin))
+        riverFade.assign(flow.y.mul(thinAttr))
         // The shine reaches the edge of the water. Only the body and foam thin out before it.
-        film.assign(flow.z.mul(thin).mul(smoothstep(0.01, 0.14, depth)))
+        film.assign(flow.z.mul(thinAttr).mul(smoothstep(0.01, 0.14, depth)))
       })
 
-      const current = waterModeU.y.mul(float(1).sub(settle)).mul(smoothstep(0.08, 0.58, steep)).toConst()
+      const stream = waterModeU.y.mul(settle.oneMinus()).toConst()
+      const current = stream.mul(smoothstep(0.08, 0.58, steep)).toConst()
       // On Sierra V4, the combined amount is a coverage fraction for the optical terms.
       if (glacialGravel) {
         If(glacialGravel.greaterThan(0.5), () => { foam.assign(foam.clamp(0, 1).mul(mix(float(calmLakeOptics.foamKeep), float(1), waterModeU.y.mul(float(1).sub(settle))))) })
@@ -672,7 +672,6 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       // The resolved share now turns the reflection ray and no longer belongs in its roughness.
       // Where a stream's chop is too fine to draw, its mirror blurs instead: the broad ripples left
       // over would each flip whole between bright sky and dark hillside, in hard-edged bars.
-      const stream = waterModeU.y.mul(settle.oneMinus()).toConst()
       const mirrorRough = lakeRipple ? filteredRoughness(baseR, lost.sub(lakeRipple.z).max(0)).toConst() : rough
       const reflectionRough = mirrorRough.max(stream.mul(riverChop.oneMinus()).mul(0.45)).toConst()
 
@@ -783,7 +782,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         // Clear shallow water has little body to blend, and its shine is not body: fading both
         // together left a stream over its stones with no surface at all. Keep the shine whole.
         If(uIsRiver.and(settle.lessThan(0.99)), () => {
-          const cover = film.mul(inAirSurface).mul(float(1).sub(settle)).toConst()
+          const cover = film.mul(inAirSurface).mul(stream).toConst()
           const veil = max(fresnel, shine.dot(vec3(0.2126, 0.7152, 0.0722)).min(0.9)).mul(cover)
           const whole = float(1).sub(float(1).sub(alpha).mul(float(1).sub(veil))).toConst()
           out.assign(vec4(body.mul(alpha).add(shine.mul(max(cover, alpha))).div(whole.max(0.002)), whole))

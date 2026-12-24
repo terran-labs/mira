@@ -8,7 +8,7 @@ type Scalar = Node<'float'>
 export function riverFlow(
   noise: (v: Node<'vec3'>) => Scalar, uv: Node<'vec2'>,
   depth: Scalar, edge: Scalar, steep: Scalar, speed: Scalar, churn: Scalar,
-  ripple: Scalar, settle: Scalar, fillMouth: Scalar,
+  ripple: Scalar, settle: Scalar, fillMouth: Scalar | null,
 ): Node<'vec3'> {
   const fringe = float(0).toVar(), foam = float(0).toVar()
   If(settle.lessThan(0.998).and(depth.greaterThan(0)), () => {
@@ -38,10 +38,10 @@ export function riverFlow(
   const wet = smoothstep(0.04, 0.85, depth.mul(fringe.mul(0.4).add(1)))
   // End visible water before the buried skirt, even on coarse distant
   // ground. Narrow reaches retain a full core rather than disappearing.
-  const halfWidth = edge.add(abs(uv.x)).max(0.01)
+  const halfWidth = edge.add(abs(uv.x))
   const span = edge.sub(1.25).div(halfWidth.sub(1.25).max(0.4))
   const margin = smoothstep(0, 0.68, span.mul(fringe.mul(0.42).add(1).max(0.6)))
-  const cover = mix(wet, float(1), settle).mul(mix(margin, float(1), settle.mul(fillMouth))).toVar()
+  const cover = mix(wet, float(1), settle).mul(fillMouth ? mix(margin, float(1), settle.mul(fillMouth)) : margin).toVar()
   If(churn.lessThan(-0.5), () => {
     cover.assign(smoothstep(0, 1.4, edge).mul(smoothstep(0, 0.46, depth)))
   })
