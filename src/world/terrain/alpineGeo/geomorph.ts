@@ -172,14 +172,6 @@ export const GEOMORPH = {
   /** How far (m) the wall may stand over the alp's inner edge; the shelf behind it is then that much higher than the ramps arrive. */
   troughOver: 0,
   /**
-   * The grade of a ramp through the trough wall (tangent), 0 for the alp's own. The alp climbs at
-   * alpGrade, 14 degrees, which is the most a Buggy stands on: drawn at that, smoothed and settled,
-   * a ramp came out over the limit as often as under it, and on seed 894493 the only way up from
-   * the pad was the monument's road. At a gentler grade the ramp runs deeper into the massif to
-   * reach the same shelf, as a side valley does, and it is an even slope, with no bank across it.
-   */
-  rampGrade: 0,
-  /**
    * The glaciated range's rock keeps this share of the crag world's own relief: the crag field less
    * its blur over cragRadius metres, added on the rock roof. The drawn profile
    * alone is a tent, and from the pad a tent reads as a dome; the crags' towers and notches are
@@ -1318,21 +1310,13 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         if (t3 > 0.85) t3 = 0.85
         let alp = T.alpGrade * t3 * wHere
         if (alp > T.alpMax) alp = T.alpMax
-        // A ramp reaches the same shelf at its own, gentler grade: further in, through the gap.
-        const gapHere = T.trough > 0 && T.rampGrade > 0 ? 1 - walled : 0
-        if (gapHere > 0) {
-          let deep = alp / (T.rampGrade * wHere)
-          if (deep > 0.85) deep = 0.85
-          if (deep > t3) t3 += (deep - t3) * gapHere
-        }
         // Up the alp two ways, mixed by where on the range it is: an even ramp, or a footslope, a
         // steep bank and a shelf above it. Past its inner edge it goes on rising, gently.
         const along = t < t3 ? t / t3 : 1
         const t1 = T.footShare, t2 = t1 + T.wallShare
         const h1 = T.footRise, h2 = h1 + T.wallRise
         const stepped = along < t1 ? h1 * along / t1 : along < t2 ? h1 + (h2 - h1) * (along - t1) / (t2 - t1) : h2 + (1 - h2) * (along - t2) / (1 - t2)
-        let ramp = smoothstep(-0.25, 0.2, tall)
-        if (gapHere > ramp) ramp = gapHere
+        const ramp = smoothstep(-0.25, 0.2, tall)
         let y = alp * (stepped + (along - stepped) * ramp)
         if (t > t3) y += 0.35 * alp * (t - t3) / (1 - t3)
         // The trough wall: from a scree foot a little way in, up to the shelf in one face. Its
