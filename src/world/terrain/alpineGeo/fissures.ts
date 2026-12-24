@@ -9,11 +9,11 @@
  * enough to turn in. A vehicle that drives in drives out the way it came.
  *
  * A gully is a shallow trough worn down the fall line of an ordinary granite hillside where a joint
- * weathered out: 20 m across, under 2 m deep, sides no steeper than 16 degrees, so it can be crossed
+ * weathered out: 24 m across, under 2 m deep, sides no steeper than 13 degrees, so it can be crossed
  * anywhere and driven along.
  *
  * The safety rule for both (#820): nothing between 0.35 m and 10 m wide anywhere a wheel can reach.
- * A cleft's floor is 12 m wide and a gully's trough is 10.8 m wide at half its depth; both are cut
+ * A cleft's floor is 12 m wide and a gully's trough is about 13 m wide at half its depth; both are cut
  * into the 4 m heightfield, so the collider is exactly the rock that is drawn.
  *
  * They keep clear of what the shelves keep clear of: roads and their shoulders, pads, rivers and
@@ -42,7 +42,7 @@ export interface FissureResult {
 
 export const FISSURES = {
   /** Share of shelves that get a cleft. */
-  cleftShare: 0.6,
+  cleftShare: 1,
   /** Floor half width (m): 12 m of level floor. */
   cleftHalf: 6,
   /** Radius of the turning bowl at the cleft's end (m). */
@@ -61,7 +61,7 @@ export const FISSURES = {
   /** Gully: candidate spacing, share of candidates tried, half width, depth. */
   gullySpacing: 84,
   gullyShare: 0.55,
-  gullyHalf: 10,
+  gullyHalf: 12,
   gullyDepth: 1.8,
   /** Gullies start on ordinary hillside (these gradients) and end where it flattens below this. */
   gullyMinSlope: 0.35,
@@ -155,17 +155,21 @@ export function carveGraniteFissures(grid: FissureGrid, options: FissureOptions)
     }
     return false
   }
+  /** Why the last carve could not change a cell, for the timings' tally. */
+  let blockedBy = ''
   /** May a carve change this cell? */
-  const free = (k: number, roadGap: number, shelfOk = false) =>
-    !touched[k] && (shelfOk || !options.shelfClear?.[k]) && !options.protect?.[k] && !options.water?.[k] &&
-    !(options.roadClear && options.roadClear[k] < roadGap)
+  const free = (k: number, roadGap: number, shelfOk = false) => {
+    blockedBy = touched[k] ? 'fissure' : !shelfOk && options.shelfClear?.[k] ? 'shelf' : options.protect?.[k] ? 'protect'
+      : options.water?.[k] ? 'water' : options.roadClear && options.roadClear[k] < roadGap ? 'road' : ''
+    return !blockedBy
+  }
 
   /**
    * Lower the cells around a line to `target(x, z)` (NaN leaves a cell alone), within `reach` of the
    * box from (x0, z0) to (x1, z1). Returns the change, or undefined (and nothing changed) when a cell
    * it would lower may not be changed.
    */
-  const carve = (x0: number, z0: number, x1: number, z1: number, reach: number, roadGap: number,
+  const carve = (x0: number, z0: number, x1: number, z1: number, reach: number, roadGap: number, maxCut: number,
     target: (x: number, z: number) => number, shelfOk?: (x: number, z: number) => boolean): { cells: Int32Array; before: Float32Array } | undefined => {
     const i0 = Math.floor((Math.min(x0, x1) - reach + half) / cell), i1 = Math.ceil((Math.max(x0, x1) + reach + half) / cell)
     const j0 = Math.floor((Math.min(z0, z1) - reach + half) / cell), j1 = Math.ceil((Math.max(z0, z1) + reach + half) / cell)
@@ -177,7 +181,9 @@ export function carveGraniteFissures(grid: FissureGrid, options: FissureOptions)
       seen.add(k)
       const t = target(i * cell - half, j * cell - half)
       if (!(t < heights[k] - 0.01)) continue
-      if (!free(k, roadGap, shelfOk?.(i * cell - half, j * cell - half)) || kept(i * cell - half, j * cell - half, 0)) return undefined
+      if (!free(k, roadGap, shelfOk?.(i * cell - half, j * cell - half))) return undefined
+      if (kept(i * cell - half, j * cell - half, 0)) { blockedBy = 'kept'; return undefined }
+      if (heights[k] - t > maxCut) { blockedBy = 'deep'; return undefined }
       cells.push(k); before.push(heights[k]); after.push(t)
     }
     for (let q = 0; q < cells.length; q++) heights[cells[q]] = after[q]
@@ -187,7 +193,7 @@ export function carveGraniteFissures(grid: FissureGrid, options: FissureOptions)
     for (let q = c.cells.length - 1; q >= 0; q--) heights[c.cells[q]] = c.before[q]
   }
   const accept = (c: { cells: Int32Array; before: Float32Array }) => {
-    if (newStepAgainstUntouched(heights, n, c.cells, c.before, k => !touched[k], SHELVES.maxStep)) { undo(c); return false }
+    if (newStepAgainstUntouched(heights, n, c.cells, c.before, k => !touched[k], SHELVES.maxStep)) { undo(c); blockedBy = 'step'; return false }
     for (const k of c.cells) touched[k] = 1
     return true
   }
@@ -241,9 +247,11 @@ export function carveGraniteFissures(grid: FissureGrid, options: FissureOptions)
         const a = wrap(x - cx, size) * ux + wrap(z - cz, size) * uz
         return a < hs + 4 && target(x, z) >= floor - 0.01
       }
-      const reach = bowl + F.cleftMaxCut / F.cleftWall + cell
-      const c = carve(cx + ux * hs, cz + uz * hs, cx + ux * length, cz + uz * length, reach, F.roadClear, target, mouth)
-      if (!c) { tally('cleft.blocked'); continue }
+      // Reach wide enough that a wall always meets the hill inside the box: a cell the wall would
+      // still need lowering beyond it is a cut deeper than the cap, and the cleft is refused.
+      const reach = bowl + (F.cleftMaxCut * 1.25) / F.cleftWall + 2 * cell
+      const c = carve(cx + ux * hs, cz + uz * hs, cx + ux * length, cz + uz * length, reach, F.roadClear, F.cleftMaxCut * 1.25, target, mouth)
+      if (!c) { tally(`cleft.blocked.${blockedBy}`); continue }
       if (!accept(c)) { tally('cleft.step'); continue }
       // The line, every 2 m, and its floor kept clear of trees and rocks.
       const count = Math.floor((length - hs) / F.step) + 1
@@ -316,8 +324,8 @@ export function carveGraniteFissures(grid: FissureGrid, options: FissureOptions)
       const d = depthAt(x, z)
       return d > 0.01 ? heights[cellOf(x, z)] - d : NaN
     }
-    const c = carve(bx0, bz0, bx1, bz1, F.gullyHalf + cell, roadGap, target)
-    if (!c) { tally('gully.blocked'); continue }
+    const c = carve(bx0, bz0, bx1, bz1, F.gullyHalf + cell, roadGap, F.gullyDepth + 0.1, target)
+    if (!c) { tally(`gully.blocked.${blockedBy}`); continue }
     if (!accept(c)) { tally('gully.step'); continue }
     const path = new Float32Array(count * 4)
     for (let s = 0; s < count; s++) {
