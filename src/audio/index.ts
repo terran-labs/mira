@@ -914,9 +914,12 @@ export class GameAudio implements System {
       /**
        * Mean square of the speech this listener can hear right now, 0 when it is silenced
        * (muted, voice volume zero, or a Nearby speaker out of range), so a mark never shows
-       * someone talking whom the player cannot hear.
+       * someone talking whom the player cannot hear. The game's own mute and a master volume of
+       * zero count too: they suspend the audio clock, and a stopped analyser keeps handing back
+       * its last block, which would freeze a mark on.
        */
-      level(): number {
+      level: (): number => {
+        if (this.silenced || context.state !== 'running') return 0
         if (targetGain === undefined || targetGain < SPEECH_AUDIBLE_GAIN) return 0
         analyser.getFloatTimeDomainData(samples)
         let energy = 0
