@@ -84,6 +84,8 @@ When a job reaches the front, the worker looks at its commit once more. It ends 
 - a newer job of the same issue, kind and name sits on a later commit. A hash or `-v2` in the name does not
   make it another name; `part1` and `part2` are two names.
 
+Add the same job on the newer commit within two hours and it takes the place the skipped one had in the line.
+
 These always run: a "before", said with `add --base` or by a name with `before`, `base`, `baseline`, `old` or
 `prev` in it; an older commit of a `release/` branch or of `main`; a job for another issue than the branch's;
 a frame cost run; and a job marked `first` or `next`. Held by `tests/stale.sh`.
@@ -91,8 +93,8 @@ a frame cost run; and a job marked `first` or `next`. Held by `tests/stale.sh`.
 ## Eight waiting jobs for one issue
 
 `add` refuses a ninth and prints the eight. Short runs do not count, and neither they nor a release's jobs are
-refused. Several captures fit into one job: they share a worktree and a server, which cost each job 20 to 30
-seconds, and one place in the line.
+refused. Several captures fit into one job: they share one place in the line, and one worktree and server, which
+take 9 seconds in the middle case and 25 in the slowest tenth (148 captures, 24 December 2026).
 
     add capture <commit> 954-storm --limit 1800 -- 'node tools/a.mjs && node tools/b.mjs'
 
@@ -178,7 +180,7 @@ home folder with stand-in scripts and touch nothing real. On Nexus, from a check
     bash tools/nexus/tests/direct.sh "$PWD/tools/nexus/nexus-queue.py"  # ends DIRECT TEST PASS 14/14
     bash tools/nexus/tests/gate.sh "$PWD/tools/nexus/nexus-queue.py"    # ends GATE TEST PASS 12/12
     bash tools/nexus/tests/fast.sh "$PWD/tools/nexus/nexus-queue.py"    # ends FAST TEST PASS 10/10
-    bash tools/nexus/tests/stale.sh "$PWD/tools/nexus/nexus-queue.py"   # ends STALE TEST PASS 14/14
+    bash tools/nexus/tests/stale.sh "$PWD/tools/nexus/nexus-queue.py"   # ends STALE TEST PASS 15/15
     bash tools/nexus/tests/fetch.sh "$PWD/tools/nexus/nexus-queue.py"   # ends FETCH TEST PASS 3/3
     bash tools/nexus/tests/strays.sh "$PWD/tools/nexus/nexus-queue.py"  # ends STRAYS TEST PASS
     bash tools/nexus/tests/result.sh "$PWD/tools/nexus/nexus-queue.py"  # ends RESULT TEST PASS

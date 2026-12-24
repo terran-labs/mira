@@ -38,6 +38,7 @@ PY
 Q stale > "$H/list.txt"
 ( n=0; until [ "$(ls "$H/mira-queue/done" 2>/dev/null | wc -l)" -ge 11 ] || [ $n -gt 120 ]; do sleep 0.5; n=$((n + 1)); done; Q drain ) & Q work --hours 0.05 --memory 60 > "$H/work.log"; wait
 Q wait "$(awk '/^moved/ {print $2}' "$H/ids")" > "$H/told.txt"
+A capture "$C1" 900-look -- 'node a' > "$H/readded"; A capture "$C1" 900-look2 -- 'node a' > /dev/null
 # The cap.
 for i in 1 2 3 4 5 6 7 8; do A capture "$C1" "901-shot$i" -- "node $i" > /dev/null; done
 python3 -I "$NEW" add capture "$C1" 901-shot9 -- 'node 9' > "$H/ninth.txt" 2>&1; echo $? > "$H/ninth.rc"
@@ -53,10 +54,13 @@ done = {p.stem: json.loads(p.read_text()) for p in (h / 'mira-queue/done').glob(
 ids = dict(l.split() for l in read('ids').splitlines())
 rc = lambda name: done.get(ids.get(name, name), {}).get('rc')
 waiting = [json.loads(p.read_text())['name'] for p in (h / 'mira-queue/waiting').glob('*.json')]
+line = [json.loads(p.read_text()) for p in (h / 'mira-queue/waiting').glob('*.json')]
+again, other = [j for j in line if j['name'] == '900-look'], [j for j in line if j['name'] == '900-look2']
 checks = {
     'a capture on a commit its branch has left behind is skipped': rc('moved') == 'stale',
     'and a short run in the fast lane too': rc('shortrun') == 'stale',
     'whoever waits for it is told why and what to do': 'NEXUS SKIPPED stale' in read('told.txt') and 'feat/900 has moved on by 2 commits' in read('told.txt') and '--base' in read('told.txt'),
+    'the same capture on the newer commit takes its place in the line, another one does not': [round(j['added'] - done[ids['moved']]['added']) for j in again] == [0] and all(j['added'] - done[ids['moved']]['added'] > 3 for j in other),
     'a "before" by its name still runs': rc('named') == 0,
     'one declared with --base still runs, and keeps its thread': rc('declared') == 0 and done[ids['declared']].get('by') == 't1',
     'one marked next still runs': rc('asked') == 0,

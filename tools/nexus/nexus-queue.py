@@ -80,6 +80,7 @@ BESIDE_FILM = 2  # captures beside a film
 FAST_SLOTS = int(os.environ.get('NEXUS_FAST_SLOTS') or 1)
 FAST_ASKS_S = 900
 FAST_LIMIT_S = float(os.environ.get('NEXUS_FAST_LIMIT_S') or 300)
+KEEPS_PLACE_S = 2 * 3600  # how long the place of a job skipped as stale waits for the same job on a newer commit
 MOST_WAITING = 8  # jobs of one issue in the ordinary line, checked at `add` (#1066)
 KEEP_FREE = 4  # idle cores we leave alone
 RUNS_PAST_HELD = 2  # so many at once may pass a bigger job that waits for room, or they would keep it waiting
@@ -205,6 +206,15 @@ def add(kind, args, by=None, base=False):
                 continue  # it has just started
             finish(old, None, 'replaced', f"NEXUS REPLACED {old['id']} by the newer {jid}")
             print(f"replaces the older waiting {old['id']}", file=sys.stderr)
+    # A job skipped as stale gives its place to the same job on a newer commit, once. Otherwise a builder who pushes
+    # more often than the line is long would start at the back every time and never see a picture.
+    for old in jobs(DONE)[-400:]:
+        if old.get('rc') == 'stale' and not old.get('kept') and time.time() - old['finished'] < KEEPS_PLACE_S and old['type'] == kind and lane(old) == lane(job) \
+                and VERSION.sub('', old.get('name') or '') == VERSION.sub('', job['name']):
+            job['added'] = min(job['added'], old['added'])
+            put(DONE / f"{old['id']}.json", {**old, 'kept': jid})
+            print(f"keeps the place of {old['id']}, which was skipped as stale", file=sys.stderr)
+            break
     # The cap. A short run does not count and is not refused: the fast lane takes it past the captures anyway.
     same = [j for j in jobs(WAITING) if 'type' in j and lane(j) == lane(job) and not may_be_fast(j)] if job['issues'] or job['branch'] else []
     if len(same) >= MOST_WAITING and not may_be_fast(job) and rank(job, set())[1] != 'release':
@@ -558,7 +568,7 @@ def work(hours, memory):
         except FileNotFoundError:
             return False
         if why:
-            finish(job, None, 'stale', f'NEXUS SKIPPED stale {jid}: {why}. Add it again on the newer commit; to run an older one on purpose, add it with --base')
+            finish(job, None, 'stale', f'NEXUS SKIPPED stale {jid}: {why}. Add it again under the same name on the newer commit within two hours and it keeps its place; to run an older one on purpose, add it with --base')
             return False
         job.pop('aside_since', None)
         job.update(started=time.time(), worker=os.getpid(), **({'fast': True} if fast else {}))
