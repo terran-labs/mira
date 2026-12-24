@@ -225,10 +225,14 @@ export class HoverBody {
       this.sources.push(edge, drive)
       this.torpedo = new Torpedo(this.object, { paint: detailPaint, chrome, edge, drive }, level === 1)
       this.torpedo.pose(0, 0)
-      const parts = [...this.torpedo.fittings]
-      for (const group of this.moving.values()) group.traverse(o => { if (o instanceof T.Mesh) parts.push(o) })
-      this.foldBatch = foldBatch(this.object, parts)
-      this.sources.push(this.foldBatch.mesh.material as T.Material)
+      // The separate Lantern rig poses and replaces individual fittings after
+      // setSubPose. Only GameHover owns the whole assembly through every pose.
+      if (game) {
+        const parts = [...this.torpedo.fittings]
+        for (const group of this.moving.values()) group.traverse(o => { if (o instanceof T.Mesh) parts.push(o) })
+        this.foldBatch = foldBatch(this.object, parts)
+        this.sources.push(this.foldBatch.mesh.material as T.Material)
+      }
     }
     this.object.traverse(o => { if (o instanceof T.Mesh && o.material === this.glow) this.glowMeshes.push(o) })
     if (!game) this.detach = applyShowroom(this.object, noDecoration)
@@ -251,10 +255,13 @@ export class HoverBody {
     hoverBuilds.count++
     // Step the generator's detail down until the level fits its budget, fittings included.
     let built!: HoverBuild
-    const reserve = (this.morph ? fittingTriangles(level === 1) : 0) + (level === 0 && spec.id === 'h4-low' ? 328 : 80)
+    const deployed = this.game && this.morph
+    const reserve = (deployed ? fittingTriangles(level === 1) : 0) + (level === 0 && spec.id === 'h4-low' ? 328 : 80)
     for (const detail of DETAILS[level]) {
       built = spec.build(detail, this.morph); this.detail = detail
-      const total = [...built.builder.pieces.filter(p => p.mat !== 'glow').map(p => p.geometry), ...built.head, ...built.tail].reduce((n, g) => n + count(g), 0)
+      // Only the game submarine spends the retired pad glow allowance on its fittings.
+      const pieces = deployed ? built.builder.pieces.filter(p => p.mat !== 'glow') : built.builder.pieces
+      const total = [...pieces.map(p => p.geometry), ...built.head, ...built.tail].reduce((n, g) => n + count(g), 0)
       if (total + reserve <= R3_BUDGET[level] || detail === DETAILS[level].at(-1)) break
       for (const g of [...built.builder.pieces.map(p => p.geometry), ...built.head, ...built.tail]) g.dispose()
     }

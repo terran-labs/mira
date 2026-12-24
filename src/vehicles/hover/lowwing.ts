@@ -276,7 +276,6 @@ export function ductHoverFar(d: DuctDesign, deployed = false): T.BufferGeometry[
       new T.BoxGeometry(width, .06, chord).rotateY(yaw).translate(x, y, z)
     for (const side of [-1, 1]) {
       pieces.push(
-
         plane(.7, .26, side * 1.04, .215, -1.49, side * -.17),
         new T.CylinderGeometry(.19, .19, .32, 8).rotateX(Math.PI / 2).translate(side * .84, .29, 2),
       )
