@@ -2,8 +2,8 @@
  * Large-mushroom contact psychedelic trip invariants (#801).
  *
  * Physical contact with any large grotto mushroom (`scale >= SOLID_SCALE`) triggers an
- * immediate psychedelic trip of a randomly drawn length (#999: between the registry's
- * shortest and longest) that wears off smoothly even after driving
+ * psychedelic trip of a randomly drawn length (#999: between the registry's shortest and
+ * longest, its strength one curve that peaks at the middle) that wears off smoothly even after driving
  * away, without affecting young/small mushrooms (`scale < SOLID_SCALE`) or corrupting
  * original vehicle paint across repeated bumps, overlapping monolith visits, rebuilds, or
  * vehicle disposal.
@@ -12,7 +12,7 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { Color, Vector3 } from 'three/webgpu'
 import { params } from '../../shared/params'
-import { mushroomSpringUpgrade, mushroomTripMax, mushroomTripMin, scenerySpringPhysics } from '../../shared/previewParams'
+import { mushroomSpringUpgrade, mushroomTripMax, mushroomTripMin, mushroomTripShape, scenerySpringPhysics } from '../../shared/previewParams'
 import { FIXED_DT, RAPIER, initPhysics } from '../../src/core/physics'
 import { Input } from '../../src/core/Input'
 import { createVehicle } from '../../src/vehicles'
@@ -21,11 +21,10 @@ import { Grottos, SOLID_SCALE, worldGrottos } from '../../src/world/terrain/Grot
 import { landmarkResonance } from '../../src/world/terrain/landmarkResonance'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import {
-  MUSHROOM_TRIP_ONSET_SHARE,
-  MUSHROOM_TRIP_RELEASE_SHARE,
   MushroomTrip,
   clearSanctuary,
   localMushroomTrip,
+  mushroomTripEnvelope,
   mushroomTripFor,
   mushroomTripLongest,
   mushroomTripShortest,
@@ -62,6 +61,8 @@ function mireGrottos(world: RAPIER.World) {
 }
 
 const QUICK_TRIP = 5
+/** Steps to the middle of a quick trip, where it is at full strength. */
+const MID_STEPS = Math.round(QUICK_TRIP / 2 / FIXED_DT)
 
 describe('mushroom contact trip (#801)', () => {
   /**
@@ -105,46 +106,78 @@ describe('mushroom contact trip (#801)', () => {
         const trip = new MushroomTrip(() => draw)
         trip.trigger()
         expect(trip.active).toBe(true)
-        expect(trip.strength).toBeGreaterThan(0)
-        expect(trip.strength).toBeLessThan(0.25)
+        expect(trip.strength).toBe(0)
         const { seconds, peak, jump } = runToEnd(trip)
         expect(seconds).toBeGreaterThanOrEqual(shortest - FIXED_DT)
         expect(seconds).toBeLessThanOrEqual(longest + FIXED_DT)
-        // It reaches full strength and, at any length a player would be given, neither
-        // arrives nor leaves with a pop (a one second trip is all ramp, so it is not held to this).
-        expect(peak).toBeCloseTo(1, 5)
-        if (shortest >= QUICK_TRIP) expect(jump).toBeLessThan(0.25)
+        // It reaches full strength and neither arrives nor leaves with a pop.
+        expect(peak).toBeCloseTo(1, 2)
+        expect(jump).toBeLessThan(0.25)
         expect(trip.strength).toBe(0)
         expect(trip.elapsed).toBe(0)
       }
     }
   })
 
-  it('refreshes smoothly on re-contact during wear-off without phase jump or hard pop, and still ends', () => {
+  it('strength is one curve over the whole trip: zero at both ends, peak at the middle (#999)', () => {
+    const shapes = [mushroomTripShape.def.default, mushroomTripShape.def.min!, mushroomTripShape.def.max!]
+    for (const shape of shapes) {
+      // The curve itself: zero at the ends, full at the middle, up then down, the same both ways.
+      expect(mushroomTripEnvelope(0, shape)).toBe(0)
+      expect(mushroomTripEnvelope(1, shape)).toBe(0)
+      expect(mushroomTripEnvelope(0.5, shape)).toBeCloseTo(1, 12)
+      const N = 2000
+      for (let i = 1; i <= N; i++) {
+        const a = mushroomTripEnvelope((i - 1) / N, shape)
+        const b = mushroomTripEnvelope(i / N, shape)
+        if (i <= N / 2) expect(b).toBeGreaterThan(a)
+        else expect(b).toBeLessThan(a)
+        expect(b).toBeCloseTo(mushroomTripEnvelope(1 - i / N, shape), 9)
+      }
+      // Level where it leaves zero, so nothing starts or stops with a kink.
+      expect(mushroomTripEnvelope(1e-6, shape) / 1e-6).toBeLessThan(mushroomTripEnvelope(1e-3, shape) / 1e-3)
+
+      // A trip of any length the registry allows follows that curve by the share of it that has
+      // passed, so the shortest and the longest trip are the same shape stretched.
+      params.set(mushroomTripShape.def.id, shape)
+      for (const draw of [0, 0.37, 1]) {
+        const trip = new MushroomTrip(() => draw)
+        trip.trigger()
+        const duration = trip.duration
+        expect(trip.strength).toBe(0)
+        let last = 0
+        let best = 0
+        let bestAt = 0
+        let seconds = 0
+        while (trip.step(FIXED_DT)) {
+          seconds += FIXED_DT
+          const u = seconds / duration
+          expect(trip.strength).toBeCloseTo(mushroomTripEnvelope(u, shape), 9)
+          if (u < 0.5 - FIXED_DT / duration) expect(trip.strength).toBeGreaterThan(last)
+          if (u > 0.5 + FIXED_DT / duration) expect(trip.strength).toBeLessThan(last)
+          if (trip.strength > best) { best = trip.strength; bestAt = u }
+          last = trip.strength
+        }
+        expect(Math.abs(bestAt - 0.5)).toBeLessThanOrEqual(FIXED_DT / duration)
+        expect(last).toBeLessThan(0.01)
+        expect(trip.strength).toBe(0)
+      }
+    }
+  })
+
+  it('a touch during a trip changes nothing, so its strength cannot jump', () => {
     const trip = new MushroomTrip()
     trip.trigger()
-    const release = trip.duration * MUSHROOM_TRIP_RELEASE_SHARE
-    while (trip.remaining > release * 0.4) trip.step(FIXED_DT)
-    const elapsedBefore = trip.elapsed
-    const strengthBefore = trip.strength
-    expect(strengthBefore).toBeGreaterThan(0.1)
-    expect(strengthBefore).toBeLessThan(0.7)
-
-    // Re-contact keeps continuous elapsed phase and does not snap strength to 1.
+    for (const share of [0.1, 0.5, 0.9]) {
+      while (trip.elapsed < trip.duration * share) trip.step(FIXED_DT)
+      const before = { elapsed: trip.elapsed, remaining: trip.remaining, strength: trip.strength, duration: trip.duration }
+      trip.trigger()
+      expect({ elapsed: trip.elapsed, remaining: trip.remaining, strength: trip.strength, duration: trip.duration }).toEqual(before)
+    }
+    runToEnd(trip)
+    // Once it has ended, the next touch starts a new one.
     trip.trigger()
-    expect(trip.elapsed).toBe(elapsedBefore)
-    expect(trip.strength).toBe(strengthBefore)
-    expect(trip.remaining).toBeGreaterThan(release)
-
-    // Climbs smoothly back to peak over onset without popping.
-    trip.step(FIXED_DT)
-    expect(trip.strength).toBeGreaterThan(strengthBefore)
-    expect(trip.strength - strengthBefore).toBeLessThan(0.25)
-    for (let i = 0; i < Math.ceil(trip.duration * MUSHROOM_TRIP_ONSET_SHARE / FIXED_DT); i++) trip.step(FIXED_DT)
-    expect(trip.strength).toBeCloseTo(1, 5)
-
-    // After the last touch it ends within the longest trip, without a pop on the way out.
-    expect(runToEnd(trip).jump).toBeLessThan(0.25)
+    expect(trip.active).toBe(true)
   })
 
   it('triggers immediately on contact with a large spring mushroom, and ignores small/young mushrooms', () => {
@@ -180,7 +213,7 @@ describe('mushroom contact trip (#801)', () => {
       grottos.interact(body, FIXED_DT)
       const trip = mushroomTripFor(body.handle)
       expect(trip).toBeDefined()
-      expect(trip!.strength).toBeGreaterThan(0)
+      expect(trip!.active).toBe(true)
     } finally {
       grottos.dispose()
       world.free()
@@ -202,7 +235,7 @@ describe('mushroom contact trip (#801)', () => {
       grottos.syncColliders(large.x, large.z)
       world.step()
       grottos.checkColliderContacts(body)
-      expect(mushroomTripFor(body.handle)?.strength ?? 0).toBeGreaterThan(0)
+      expect(mushroomTripFor(body.handle)?.active).toBe(true)
     } finally {
       grottos.dispose()
       world.free()
@@ -234,7 +267,7 @@ describe('mushroom contact trip (#801)', () => {
 
     // Local player bumps a large mushroom -> immediate rainbow + local screen shimmer.
     triggerMushroomTrip(player.body.handle)
-    h.step(player, 40)
+    h.step(player, MID_STEPS)
     expect(player.colors.body).toBe('#901234')
     expect(player.colors.accent).toBe('#987654')
     expect(player.object.userData.vehicleColors.body.getHexString()).not.toBe('901234')
@@ -272,7 +305,7 @@ describe('mushroom contact trip (#801)', () => {
     v.setColors('#2266aa', '#ffee44')
 
     triggerMushroomTrip(v.body.handle)
-    h.step(v, 30)
+    h.step(v, MID_STEPS)
     expect(localMushroomTrip.strength).toBeGreaterThan(0.5)
 
     // clearSanctuary() resets both state and local readout, and next step restores paint.
@@ -284,7 +317,7 @@ describe('mushroom contact trip (#801)', () => {
 
     // Trigger again and dispose vehicle: clears immediately with zero stale state.
     triggerMushroomTrip(v.body.handle)
-    h.step(v, 30)
+    h.step(v, MID_STEPS)
     expect(localMushroomTrip.strength).toBeGreaterThan(0.5)
     v.dispose()
     expect(localMushroomTrip.strength).toBe(0)

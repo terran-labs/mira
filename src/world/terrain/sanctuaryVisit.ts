@@ -1,5 +1,5 @@
 import { params } from '../../../shared/params'
-import { mushroomTripMax, mushroomTripMin } from '../../../shared/previewParams'
+import { mushroomTripMax, mushroomTripMin, mushroomTripShape } from '../../../shared/previewParams'
 
 /** Seconds of activity, in the order offered by the preview selector. */
 const durations = [8, 18, 10, 3, 15, 10]
@@ -7,14 +7,12 @@ const release = 0.8
 const INV_RELEASE = 1 / release
 
 /**
- * Psychedelic trip triggered at once by physical contact with a large mushroom (#801). Each trip
- * draws its own length between the registry's shortest and longest (#999). The envelope keeps
- * the proportions #801 shipped at five seconds (0.35 s in, 3.65 s at full strength, 1 s out) and
- * stretches with the trip, so a long trip eases in and out as gently as it is long.
+ * Psychedelic trip started by physical contact with a large mushroom (#801). Each trip draws its
+ * own length between the registry's shortest and longest, and its strength follows one curve
+ * over that whole length (#999): zero when it starts, full at the middle, zero when it ends, with
+ * no fade of fixed seconds anywhere. A long trip therefore rises and falls as slowly as it is
+ * long. Everything a trip does (the screen shimmer, the vehicle's paint) reads `strength`.
  */
-export const MUSHROOM_TRIP_ONSET_SHARE = 0.07
-export const MUSHROOM_TRIP_RELEASE_SHARE = 0.2
-const MUSHROOM_INITIAL_RAMP = 0.08
 
 /** The registry's shortest and longest trip, in order whichever way round they were set. */
 export function mushroomTripShortest(): number {
@@ -24,9 +22,15 @@ export function mushroomTripLongest(): number {
   return Math.max(mushroomTripMin.value, mushroomTripMax.value)
 }
 
-function smooth01(t: number): number {
-  const c = t <= 0 ? 0 : t >= 1 ? 1 : t
-  return c * c * (3 - 2 * c)
+/**
+ * A trip's strength at `u`, the share of the trip that has passed (0 start, 1 end): sin squared,
+ * raised to `shape`. It is 0 at both ends and 1 at the middle, and level at all three for any
+ * shape above one half, which the registry's range keeps it.
+ */
+export function mushroomTripEnvelope(u: number, shape = mushroomTripShape.value): number {
+  if (!(u > 0 && u < 1)) return 0
+  const s = Math.sin(Math.PI * u)
+  return Math.pow(s * s, shape > 0.5 ? shape : 0.5)
 }
 
 export class MushroomTrip {
@@ -35,10 +39,6 @@ export class MushroomTrip {
   strength = 0
   /** Seconds this trip drew when it started; 0 while there is none. */
   duration = 0
-  private ramp = 0
-  private invOnset = 0
-  private release = 0
-  private invRelease = 0
 
   constructor(private readonly random: () => number = Math.random) {}
 
@@ -47,55 +47,39 @@ export class MushroomTrip {
   }
 
   /**
-   * Trigger a fresh trip of a newly drawn length, or on re-contact refresh the running one
-   * without a phase jump (#801): what is left is topped up to this trip's own peak and fade,
-   * so it never lasts longer than its drawn length after the last touch.
+   * Start a trip of a newly drawn length. A touch while one is running changes nothing: the
+   * trip keeps its one curve, so its strength can never jump, and the next touch after it ends
+   * starts a new one.
    */
   trigger(): void {
-    if (this.remaining <= 0) {
-      const shortest = mushroomTripShortest()
-      const r = this.random()
-      const duration = shortest + (mushroomTripLongest() - shortest) * (r > 0 ? (r < 1 ? r : 1) : 0)
-      this.duration = duration
-      this.invOnset = 1 / (duration * MUSHROOM_TRIP_ONSET_SHARE)
-      this.release = duration * MUSHROOM_TRIP_RELEASE_SHARE
-      this.invRelease = 1 / this.release
-      this.elapsed = 0
-      this.remaining = duration
-      this.ramp = MUSHROOM_INITIAL_RAMP
-      this.strength = smooth01(this.ramp)
-      return
-    }
-    const refresh = this.duration * (1 - MUSHROOM_TRIP_ONSET_SHARE)
-    if (this.remaining < refresh) this.remaining = refresh
+    if (this.remaining > 0) return
+    const shortest = mushroomTripShortest()
+    const r = this.random()
+    this.duration = shortest + (mushroomTripLongest() - shortest) * (r > 0 ? (r < 1 ? r : 1) : 0)
+    this.elapsed = 0
+    this.remaining = this.duration
+    this.strength = 0
   }
 
   step(dt: number): boolean {
     if (this.remaining <= 0) {
-      this.elapsed = this.strength = this.ramp = this.duration = 0
+      this.elapsed = this.strength = this.duration = 0
       return false
     }
     if (!(dt > 0 && Number.isFinite(dt))) return true
     this.elapsed += dt
-    const rem = this.remaining - dt
-    this.remaining = rem > 0 ? rem : 0
-    if (this.remaining === 0) {
-      this.elapsed = this.strength = this.ramp = this.duration = 0
+    const rem = this.duration - this.elapsed
+    if (!(rem > 0)) {
+      this.elapsed = this.remaining = this.strength = this.duration = 0
       return false
     }
-    const tail = this.remaining < this.release ? this.remaining * this.invRelease : 1
-    if (this.ramp < tail) {
-      const next = this.ramp + dt * this.invOnset
-      this.ramp = next < tail ? next : tail
-    } else {
-      this.ramp = tail
-    }
-    this.strength = smooth01(this.ramp)
+    this.remaining = rem
+    this.strength = mushroomTripEnvelope(this.elapsed / this.duration)
     return true
   }
 
   reset(): void {
-    this.elapsed = this.remaining = this.strength = this.ramp = this.duration = 0
+    this.elapsed = this.remaining = this.strength = this.duration = 0
   }
 }
 

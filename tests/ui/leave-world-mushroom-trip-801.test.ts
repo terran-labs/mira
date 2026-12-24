@@ -10,10 +10,10 @@ import {
   triggerMushroomTrip,
 } from '../../src/world/terrain/sanctuaryVisit'
 
-// A five second trip, the length #801 shipped, is at full strength within the 0.4 s stepped below.
+// A one second trip is at full strength at its middle, the 0.5 s stepped below.
 beforeEach(() => {
-  params.set(mushroomTripMin.def.id, 5)
-  params.set(mushroomTripMax.def.id, 5)
+  params.set(mushroomTripMin.def.id, 1)
+  params.set(mushroomTripMax.def.id, 1)
 })
 
 afterEach(() => {
@@ -56,7 +56,7 @@ describe('Leave world clears active #801 mushroom trip', () => {
     const handle = 42
     stepMushroomTrip(handle, 0.016, true)
     triggerMushroomTrip(handle)
-    stepMushroomTrip(handle, 0.4, true)
+    stepMushroomTrip(handle, 0.5, true)
     expect(localMushroomTrip.strength).toBeGreaterThan(0.9)
     expect(mushroomTripFor(handle)?.active).toBe(true)
 
@@ -81,7 +81,7 @@ describe('Leave world clears active #801 mushroom trip', () => {
     const handle = 77
     stepMushroomTrip(handle, 0.016, true)
     triggerMushroomTrip(handle)
-    stepMushroomTrip(handle, 0.4, true)
+    stepMushroomTrip(handle, 0.5, true)
     const strengthBefore = localMushroomTrip.strength
     expect(strengthBefore).toBeGreaterThan(0.9)
 
