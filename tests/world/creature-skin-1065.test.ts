@@ -242,6 +242,27 @@ describe('limbs that grow out of the body', () => {
     }
   })
 
+  it('closes a rigid limb over its own end, with no face from there back to the shoulder', () => {
+    for (const mobile of [false, true]) {
+      const root = new THREE.Group(), body = new Sculpt({ mobile, palette, random: randomStream(3) }, root, 'Wing')
+      const socket: Socket = { at: V(0, .5, .18), way: V(0, 0, 1), along: .08, across: .06 }
+      body.loft([[-.4, .5, 0, .03], [-.3, .5, 0, .18], [0, .5, 0, .2], [.3, .5, 0, .18], [.4, .5, 0, .03]], 0x998877, { rings: 22, steps: 5, sockets: [socket] })
+      body.limb(socket, [[0, .5, .22, .07], [0, .5, .5, .05], [0, .5, .8, .04], [0, .5, 1.1, .03]], 0x776655, { rings: 12, steps: 3, axis: [0, 1, 0] })
+      body.finish()
+      const mesh = root.children.find(node => (node as THREE.Mesh).isMesh) as THREE.Mesh
+      const { position } = mesh.geometry.attributes, index = mesh.geometry.index!.array
+      let end = 0
+      for (let i = 0; i < index.length; i += 3) {
+        const reach = [index[i], index[i + 1], index[i + 2]].map(at => position.getZ(at))
+        // A face at the hand stays at the hand.
+        if (Math.max(...reach) < 1.099) continue
+        expect(Math.min(...reach)).toBeGreaterThan(.9)
+        if (Math.min(...reach) > 1.099) end++
+      }
+      expect(end).toBeGreaterThan(2)
+    }
+  })
+
   it('has one normal where body and limb meet', () => {
     const one = bare(false, true)
     for (const mesh of one.meshes) {
