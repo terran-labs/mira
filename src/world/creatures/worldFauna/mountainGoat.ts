@@ -25,9 +25,9 @@ interface GoatBuild {
 }
 
 const BUILDS: Readonly<Record<GoatKind, GoatBuild>> = {
-  billy: { horn: 1, hornWidth: 1, beard: 1, head: 1.04, muzzle: 1.16, hump: .148, shag: .083 },
-  nanny: { horn: .95, hornWidth: .8, beard: .7, head: 1, muzzle: 1.11, hump: .115, shag: .071 },
-  yearling: { horn: .55, hornWidth: .78, beard: .38, head: 1.06, muzzle: .96, hump: .07, shag: .058 },
+  billy: { horn: .86, hornWidth: 1, beard: 1, head: 1.04, muzzle: 1.04, hump: .148, shag: .083 },
+  nanny: { horn: .79, hornWidth: .8, beard: .7, head: 1, muzzle: 1.01, hump: .115, shag: .071 },
+  yearling: { horn: .55, hornWidth: .78, beard: .38, head: 1.06, muzzle: .9, hump: .07, shag: .058 },
   kid: { horn: .18, hornWidth: .65, beard: 0, head: 1.22, muzzle: .74, hump: .02, shag: .041 },
 }
 
@@ -57,36 +57,36 @@ function goatHead(ctx: Coat, neck: THREE.Group, build: GoatBuild) {
     return [x > .07 ? .07 + (x - .07) * muzzle : x, y * (1 - .38 * (1 - muzzle) * t), z, h * k, w * k]
   })
   face.loft(snout([[-.106, .005, 0, .036, .042], [-.055, .006, 0, .097, .082],
-    [.018, -.003, 0, .105, .091], [.065, -.014, 0, .091, .077], [.108, -.039, 0, .077, .061],
-    [.176, -.077, 0, .067, .051], [.228, -.108, 0, .055, .046], [.258, -.12, 0, .041, .042],
-    [.274, -.125, 0, .022, .028]]), (p, h, f, t) => {
+    [.018, -.003, 0, .117, .099], [.065, -.014, 0, .103, .082], [.108, -.039, 0, .089, .069],
+    [.176, -.077, 0, .071, .058], [.228, -.108, 0, .062, .053], [.258, -.12, 0, .048, .049],
+    [.274, -.125, 0, .032, .034]]), (p, h, f, t) => {
     const cheek = mix(mix(wool, warm, .17 + .32 * smooth(t, .5, .9)), umber, .55 * (1 - smooth(h, -.94, -.04)))
     const bridge = mix(cheek, ivory, smooth(h, .37, 1))
     const lips = mix(bridge, slate, .68 * smooth(t, .8, 1))
     const orbit = ((p.x - .063) / .045) ** 2 + ((p.y - .002) / .032) ** 2
     return mix(lips, slate, .84 * (1 - smooth(orbit, .13, 1.65)) * smooth(Math.abs(f), .5, .9))
-  }, { rings: 16, steps: 2, vertical: true, grain: 1.7 })
-  face.loft(snout([[.014, -.066, 0, .031, .043], [.096, -.103, 0, .033, .051], [.19, -.144, 0, .028, .039],
-    [.241, -.158, 0, .019, .035], [.261, -.151, 0, .01, .017]]), warm, { rings: 10, steps: 1 })
+  }, { rings: 16, steps: 2, vertical: true, grain: 1.7, coat: .018, comb: { locks: 9, drop: .85 } })
+  face.loft(snout([[.014, -.066, 0, .031, .043], [.096, -.103, 0, .043, .057], [.19, -.144, 0, .036, .046],
+    [.241, -.158, 0, .027, .042], [.261, -.151, 0, .01, .017]]), warm, { rings: 10, steps: 1 })
   if (build.beard > 0) {
-    const long = .24 * build.beard
-    face.loft(snout([[.161, -.122, 0, .032, .032], [.146, -.166, 0, .047, .035],
-      [.115, -.166 - long * .53, 0, .03, .022], [.061, -.166 - long, 0, .002, .004]]),
+    const long = .226 * build.beard
+    face.loft(snout([[.174, -.122, 0, .044, .038], [.171, -.172, 0, .056, .041],
+      [.178, -.172 - long * .56, 0, .042, .032], [.168, -.172 - long, 0, .012, .01]]),
     (p, h, f, t) => mix(warm, wool, smooth(t, 0, .7)),
-    { rings: 8, steps: 2, coat: .07 * build.beard, direction: 1, comb: { locks: 18, drop: .4 } })
+    { rings: 8, steps: 2, coat: .093 * build.beard, direction: 1, comb: { locks: 30, drop: .4 } })
   }
   const [nx, ny] = snout([[.266, -.115, 0, 0]])[0]
-  wet.oval([nx, ny, 0], [.027, .022, .039], 0x211e1d, -.39, 10)
+  wet.oval([nx, ny, 0], [.033, .029, .047], 0x161515, -.39, 10)
   for (const s of sides) {
-    glass.oval([0, 0, s * .075], [.024, .014, .011], 0x211b17, -.12, 10)
-    glass.oval([.002, 0, s * .081], [.017, .011, .009], 0x81542a, -.12, 8)
-    glass.oval([.003, 0, s * .087], [.013, .004, .0046], 0x090808, .13, 7)
-    glass.oval([.008, .004, s * .09], [.0025, .0018, .0011], 0xf0faff, 0, 6)
-    face.tube([[.032, .007, s * .089, .001], [.054, .018, s * .085, .004], [.076, .014, s * .078, .0036],
-      [.092, -.002, s * .068, .0005]], slate, 6)
-    wet.oval([nx + .012, ny + .002, s * .03], [.012, .0055, .006], 0x050504, .6, 7)
-    face.tube(snout([[.178, -.121, s * .041, .0007], [.209, -.135, s * .044, .0024],
-      [.246, -.145, s * .039, .0024], [.267, -.14, s * .013, .0011]]).map(([x, y, z, r]) => [x, y, z * blunt, r]), slate, 5)
+    glass.oval([0, 0, s * .081], [.026, .016, .013], 0x211b17, -.12, 10)
+    glass.oval([.002, 0, s * .087], [.018, .012, .01], 0x694827, -.12, 8)
+    glass.oval([.003, 0, s * .093], [.014, .0047, .0057], 0x090808, .13, 7)
+    glass.oval([.008, .004, s * .097], [.003, .0023, .0017], 0xf0faff, 0, 6)
+    face.tube([[.032, .007, s * .097, .001], [.054, .02, s * .093, .004], [.076, .016, s * .085, .0036],
+      [.092, -.002, s * .074, .0005]], slate, 6)
+    wet.oval([nx + .017, ny + .002, s * .037], [.012, .0055, .006], 0x050504, .6, 7)
+    face.tube(snout([[.178, -.133, s * .051, .001], [.209, -.147, s * .052, .0034],
+      [.246, -.152, s * .05, .0033], [.267, -.15, s * .025, .0018]]).map(([x, y, z, r]) => [x, y, z * blunt, r]), slate, 5)
     // Widest at the burr. The tips diverge and hook behind the ears.
     const l = build.horn, w = build.hornWidth
     wet.tube([[-.02, .064, s * .041, .031 * w], [-.026, .098, s * .044, .03 * w],
@@ -96,10 +96,10 @@ function goatHead(ctx: Coat, neck: THREE.Group, build: GoatBuild) {
       [-.026 - .138*l, .098 + .213*l, s * (.044 + .04*l), .008*w],
       [-.026 - .192*l, .098 + .224*l, s * (.044 + .045*l), .0005]],
     (p, h, f, t) => mix(slate, black, .44 + .56 * smooth(t, 0, .57) + .12 * Math.cos(12 * Math.PI * t)), 10, 2)
-    const pivot = joint(head, 'Listening ear', -.063, .039, s * .06)
+    const pivot = joint(head, 'Listening ear', -.068, .045, s * .07)
     const ear = new Sculpt(ctx, pivot, 'Pinna')
-    ear.loft([[0, 0, 0, .01, .012], [-.024, .028, s * .035, .022, .023], [-.042, .056, s * .071, .023, .039],
-      [-.064, .081, s * .102, .015, .029], [-.085, .1, s * .132, .001, .002]],
+    ear.loft([[0, 0, 0, .01, .012], [-.032, .022, s * .035, .022, .028], [-.059, .045, s * .076, .023, .046],
+      [-.092, .064, s * .108, .015, .033], [-.125, .078, s * .139, .001, .002]],
     (p, h, f, t) => mix(ivory, inner, smooth(s * h, .15, .86) * (1 - smooth(t, .55, .9))),
     { rings: 10, steps: 2, grain: 2, axis: [0, 1, 0] })
     ear.finish()
@@ -125,24 +125,24 @@ function goatLeg(ctx: Coat, root: THREE.Group, spec: LegSpec, build: GoatBuild):
   const cannon = joint(root, 'Cannon'), foot = joint(root, 'Hoof')
   const muscle = new Sculpt(ctx, upper, front ? 'Shoulder wool' : 'Haunch wool')
   muscle.loft(front
-    ? [[.0, .15, 0, .06, .03], [.005, .05, 0, .137, .099], [0, -u * .5, 0, .122, .092], [0, -u, 0, .1, .084], [0, -u - .035, 0, .055, .05]]
-    : [[.03, .16, 0, .07, .03], [.03, .05, 0, .155, .104], [.01, -u * .5, 0, .15, .109], [0, -u, 0, .104, .084], [0, -u - .04, 0, .056, .048]],
-  thigh, { rings: 10, steps: 2, coat: shag, direction: 1, comb: { locks: 8, drop: .25 } })
+    ? [[.0, .15, 0, .06, .03], [.005, .05, 0, .137, .099], [0, -u * .5, 0, .122, .092], [0, -u * .85, 0, .117, .095], [0, -u - .071, 0, .067, .06]]
+    : [[.03, .16, 0, .07, .03], [.03, .05, 0, .155, .104], [.01, -u * .5, 0, .15, .109], [0, -u * .84, 0, .124, .101], [0, -u - .073, 0, .067, .061]],
+  thigh, { rings: 10, steps: 2, coat: shag, direction: 1, comb: { locks: 13, drop: .8 } })
   muscle.finish(true)
   const shank = new Sculpt(ctx, lower, front ? 'Forearm wool' : 'Gaskin wool')
   shank.loft(front
-    ? [[0, .035, 0, .07, .06], [0, -.02, 0, .098, .084], [0, -l * .45, 0, .094, .083], [0, -l * .85, 0, .078, .07], [0, -l, 0, .04, .038], [0, -l - .02, 0, .023, .022]]
-    : [[0, .04, 0, .07, .058], [0, -.02, 0, .1, .08], [-.006, -l * .45, 0, .092, .076], [-.008, -l * .85, 0, .07, .062], [0, -l, 0, .042, .038], [0, -l - .022, 0, .025, .023]],
-  breeches, { rings: 10, steps: 2, coat: shag * 1.35, direction: 1, comb: { locks: 8, drop: .3 } })
+    ? [[0, .064, 0, .09, .076], [0, -.02, 0, .105, .092], [0, -l * .45, 0, .087, .077], [0, -l * .85, 0, .066, .06], [0, -l, 0, .056, .05], [0, -l - .036, 0, .035, .032]]
+    : [[0, .07, 0, .092, .078], [0, -.02, 0, .108, .093], [-.006, -l * .45, 0, .087, .074], [-.008, -l * .85, 0, .061, .058], [0, -l, 0, .054, .049], [0, -l - .036, 0, .032, .032]],
+  breeches, { rings: 10, steps: 2, coat: shag * .93, direction: 1, comb: { locks: 14, drop: .75 } })
   shank.finish(true)
   const bone = new Sculpt(ctx, cannon, 'Cannon coat')
-  bone.loft([[0, .02, 0, .034, .032], [0, -.03, 0, .031, .028], [0, -c * .5, 0, .024, .024], [0, -c * .9, 0, .027, .026],
-    [0, -c, 0, .031, .029], [0, -c - .018, 0, .02, .02]], shin, { rings: 8, steps: 1 })
+  bone.loft([[0, .02, 0, .052, .045], [0, -.03, 0, .046, .041], [0, -c * .5, 0, .033, .031], [0, -c * .9, 0, .035, .032],
+    [0, -c, 0, .038, .034], [0, -c - .018, 0, .03, .03]], shin, { rings: 8, steps: 1 })
   bone.finish(true)
   const toes = new Sculpt(ctx, foot, 'Cloven hoof')
-  toes.loft([[-.004, spec.ankle + .016, 0, .028, .026], [.004, spec.ankle - .02, 0, .028, .028], [.012, .03, 0, .024, .028]], shin, { rings: 7, steps: 1 })
+  toes.loft([[-.004, spec.ankle + .016, 0, .035, .031], [.004, spec.ankle - .02, 0, .033, .033], [.012, .03, 0, .024, .028]], shin, { rings: 7, steps: 1 })
   // Wide-set toes with a soft pad between them are how it stands on a slab.
-  splitHoof(toes, 0x181614, 1.5)
+  splitHoof(toes, 0x181614, 1.26)
   toes.finish(true)
   return { upper, lower, cannon, foot }
 }

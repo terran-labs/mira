@@ -247,9 +247,8 @@ export class Sculpt {
           this.b.indices.push(base, base + 1, end, base, end, end - 1)
         }
       }
-      previousRing = start
       if (coat && i && i < rows.length - 1) {
-        const amount = comb ? Math.ceil(comb.locks * (this.mobile ? .36 : 1)) : (this.mobile ? .12 : 1) * count * 2.6
+        const amount = comb ? Math.ceil(comb.locks * (this.mobile ? .74 : 1)) : (this.mobile ? .12 : 1) * count * 2.6
         const spanHalf = next.distanceTo(prev) * .55
         for (let k = 0; k < amount; k++) {
           const t = comb ? (k + this.random()) * tau / amount : this.random() * tau
@@ -261,15 +260,20 @@ export class Sculpt {
             sV0.subVectors(next, prev).addScaledVector(sUp, top * (rows[i+1][3] - rows[i-1][3]))
               .addScaledVector(sSide, flank * (rows[i+1][4] - rows[i-1][4]))
             n.addScaledVector(sTangent, -sV0.dot(n) / Math.max(.001, sV0.dot(sTangent))).normalize()
-            sPt.copy(center).addScaledVector(sUp, top * rh).addScaledVector(sSide, flank * rw)
-              .addScaledVector(sV0, (this.random() - .5) * .46)
-            const length = coat * (.47 + .76 * this.random())
-            const w = length * (.045 + .065 * this.random())
+            // Plant the root on one of the two actual triangles, not the ideal ellipse.
+            // The low ring count on phones otherwise leaves strands floating above a crest.
+            const at = t * count / tau, j = Math.floor(at), x = at - j, y = this.random()
+            const vertices = this.b.positions
+            sPt.fromArray(vertices, 3 * (previousRing + j)).multiplyScalar(1 - Math.max(x, y))
+            sPt.addScaledVector(sV0.fromArray(vertices, 3 * (start + j + 1)), Math.min(x, y))
+            sPt.addScaledVector(sV0.fromArray(vertices, 3 * (x > y ? previousRing + j + 1 : start + j)), Math.abs(x - y))
+            const length = coat * (.45 + .65 * this.random())
+            const w = length * (.037 + .057 * this.random())
             sTip.copy(sTangent).multiplyScalar(direction)
             sTip.y -= comb.drop * (.65 + .7 * this.random())
             sTip.addScaledVector(n, -sTip.dot(n)).normalize()
             sAcross.crossVectors(sTip, n).normalize()
-            sTip.addScaledVector(n, .18 + .16 * this.random()).addScaledVector(sAcross, (this.random() - .5) * .26)
+            sTip.addScaledVector(n, .15 + .145 * this.random()).addScaledVector(sAcross, (this.random() - .5) * .26)
               .multiplyScalar(length).add(sPt)
             const idx = this.b.positions.length / 3
             this.b.fringe.push([idx, n])
@@ -303,6 +307,7 @@ export class Sculpt {
           else this.b.indices.push(idx, idx + 1, idx + 2)
         }
       }
+      previousRing = start
     }
     const last = this.b.positions.length / 3 - count - 1
     for (let i = 1; i < count - 1; i++) {
