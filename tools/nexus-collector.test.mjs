@@ -2,10 +2,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { merge, resultLine, rowOf, stateOf, unreachable, whoQueued } from './nexus-collector.mjs'
+import { failedTests, meantToFail, merge, passedTests, resultLine, rowOf, stateOf, testsNamed, unreachable, whoQueued } from './nexus-collector.mjs'
 
 const T = 1798139594 // 24 December 2026
 const at = (s) => new Date((T + s) * 1000).toISOString()
@@ -57,6 +57,55 @@ test('the thread is named only when the queue recorded it', () => {
   assert.equal(whoQueued(rowOf(job('a', { by: '34a95840' }))), 'thread 34a95840')
 })
 
+const A = 'tests/world/a.test.ts', B = 'tests/world/b.test.ts'
+const ran = (command, ...evidence) => job('a', { args: [command], evidence: [evidence] })
+
+// Bug: a hidden failure was cleared by a later job that never ran the failed file.
+test('the files a command names are read as written, and a script is unreadable', () => {
+  assert.deepEqual(testsNamed('run', [`npx vitest run ${A} -t "a name; with | signs" --maxWorkers 2 2>&1 | tail -5; npx vitest run goats`]), [A, 'goats'])
+  assert.deepEqual(testsNamed('run', ['node --test tools/x.test.mjs']), ['tools/x.test.mjs'])
+  assert.deepEqual(testsNamed('run', ['npx vitest run > out.log']), ['*'])
+  assert.deepEqual(testsNamed('suite', []), ['*'])
+  assert.equal(testsNamed('run', ['bash tools/check.sh']), null)
+})
+
+test('the failed files are those on lines that report a failure', () => {
+  assert.deepEqual(failedTests(ran('', ` FAIL  ${B} > x > y`, ` FAIL  ${B} > x > z`, 'test at tools/x.test.mjs:9:1', ` \u2713 ${A} (3 tests) 5ms`)), [B, 'tools/x.test.mjs'])
+  assert.deepEqual(rowOf(job('a')).failedTests, [])
+})
+
+// Bug: a pass was taken as proof for tests it skipped, for a source it had edited, or for another commit's tests.
+test('a job proves only the files that passed whole, on its own commit', () => {
+  const ticks = [` \u2713 ${A} (3 tests) 5ms`, ` \u2713 ${B} (9 tests | 8 skipped) 5ms`, ' Test Files  2 passed (2)']
+  assert.deepEqual(passedTests(ran(`npx vitest run ${A} ${B} -t x`, ...ticks), 'passed'), [A])
+  assert.deepEqual(passedTests(ran(`npx vitest run ${A} ${B} | tail -5`, ' Test Files  2 passed (2)'), 'passed'), [A, B])
+  assert.deepEqual(passedTests(ran(`npx vitest run ${A} ${B} | tail -5`, ' Test Files  1 passed (1)'), 'passed'), [])
+  assert.deepEqual(passedTests(ran('npx vitest run', ' Test Files  900 passed (900)'), 'passed'), ['*'])
+  assert.deepEqual(passedTests(ran('npx vitest run -t x', ' Test Files  900 passed (900)'), 'passed'), [])
+  assert.deepEqual(passedTests(job('a', { type: 'suite' }), 'passed'), ['*'])
+  for (const first of ["sed -i '' s/a/b/ src/x.ts", 'git checkout abc -- src/x.ts', 'git show abc:src/x.ts > src/x.ts']) assert.deepEqual(passedTests(ran(`${first}; npx vitest run ${A}`, ...ticks), 'passed'), [], first)
+  assert.deepEqual(passedTests(ran('bash tools/check.sh', ...ticks), 'passed'), [])
+  assert.deepEqual(passedTests(ran(`npx vitest run ${A}`, ...ticks), 'failed'), [])
+})
+
+// Bug: a test proved to fail without its fix read as a fault nobody had seen, or a real fault hid behind such a proof.
+test('a failure is on purpose only when the job says so, once for each run that failed', () => {
+  const one = '      Tests  1 failed (1)', two = '      Tests  2 failed | 1 passed (3)'
+  assert.match(meantToFail(ran(`npx vitest run ${A}; echo "== without the fix"; npx vitest run ${A}`, one), 'failed'), /without the fix/)
+  assert.match(meantToFail(ran(`git show HEAD~1:src/x.ts > src/x.ts; npx vitest run ${A}`, one), 'failed'), /^git show/)
+  assert.equal(meantToFail(ran(`echo "== without the fix"; npx vitest run ${A}; npx vitest run ${B}`, one, two), 'failed'), null)
+  assert.equal(meantToFail(ran(`npx vitest run ${A} -t 'draws without the glass'`, ` FAIL  ${A} > draws without the glass at x=1`, one), 'failed'), null)
+  assert.equal(meantToFail(ran(`npx vitest run ${A}`, one), 'failed'), null)
+  assert.equal(meantToFail(ran('echo "should fail"', '      Tests  1 passed (1)'), 'passed'), null)
+})
+
+// Bug: a record written before a field existed was read as if the field were empty.
+test('every row carries the fields the ledger clears a failure by, and the record says which it has', () => {
+  const record = merge(null, { now: T, jobs: [job('a'), job('w', { folder: 'waiting', rc: undefined, finished: undefined })] }, at(0))
+  for (const row of record.rows) for (const field of ['tests', 'failedTests', 'passedTests', 'meantToFail']) assert.ok(field in row, `${row.job} ${field}`)
+  assert.equal(typeof record.fields, 'number')
+})
+
 test('the reader reports every state, writes nothing, and fails when there is no queue', () => {
   const home = mkdtempSync(join(tmpdir(), 'collector-'))
   const read = (since) => spawnSync('python3', ['-I', '-', String(since)], { input: readFileSync(new URL('./lib/nexus-read-queue.py', import.meta.url)), env: { ...process.env, HOME: home }, encoding: 'utf8' })
@@ -73,6 +122,19 @@ test('the reader reports every state, writes nothing, and fails when there is no
     assert.deepEqual(jobs.map((j) => [j.id, j.folder]).sort(), [['d', 'done'], ['nofile', 'done'], ['r', 'running'], ['w', 'waiting']])
     assert.equal(rowOf(jobs.find((j) => j.id === 'd')).text, 'Tests 5 passed (5)')
     assert.match(rowOf(jobs.find((j) => j.id === 'nofile')).text, /result file is missing/)
+    // Bug: a failure written only to the job's own file was missed, or an earlier job's file, left in the same output folder, was read as this one's.
+    mkdirSync(join(home, 'out'))
+    writeFileSync(join(home, 'out', 'mine.log'), `      Tests  1 failed (1)\n FAIL  ${A} > x\n`)
+    writeFileSync(join(home, 'out', 'earlier.log'), ` FAIL  ${B} > y\n`)
+    utimesSync(join(home, 'out', 'mine.log'), T + 5, T + 5)
+    utimesSync(join(home, 'out', 'earlier.log'), T - 500, T - 500)
+    assert.equal(spawnSync('tar', ['-czf', join(home, 'mira-queue', 'results', 'kept.tgz'), '-C', home, 'out']).status, 0)
+    rmSync(join(home, 'out'), { recursive: true })
+    put('done', 'kept', { rc: 0, started: T, finished: T + 9 })
+    writeFileSync(join(home, 'mira-queue', 'results', 'kept.txt'), 'rc=0\n')
+    const kept = rowOf(JSON.parse(read(0).stdout).jobs.find((j) => j.id === 'kept'))
+    assert.deepEqual([kept.state, kept.failedTests], ['failed', [A]])
+    for (const f of ['done/kept.json', 'results/kept.tgz', 'results/kept.txt']) rmSync(join(home, 'mira-queue', f))
     // Bug: every read every minute carried two days of results again.
     assert.deepEqual(JSON.parse(read(Date.now() / 1000 + 60).stdout).jobs.map((j) => j.id).sort(), ['r', 'w'])
     assert.deepEqual(readdirSync(home, { recursive: true }).sort(), before)
