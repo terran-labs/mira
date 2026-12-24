@@ -36,6 +36,15 @@ export function worldIdOf(id: RecipeId): WorldId {
   return (isMergedWorld(id) ? MERGED_WORLDS[id].into : id) as WorldId
 }
 /**
+ * The world a stored look belongs to, or null for a number that is no look. Ask this, never a
+ * look number, when the question is "which world is this": `worldIdForLook(look) === 'ares'` is
+ * true on Mars and on a world saved or linked as the old Badlands alike.
+ */
+export function worldIdForLook(look: unknown): WorldId | null {
+  const id = recipeIdForLook(look)
+  return id ? worldIdOf(id) : null
+}
+/**
  * The worlds. This is the list to read, count and loop over when the question is "which worlds
  * are there". RECIPE_IDS above is longer because it also keeps the ids of merged worlds alive.
  */
