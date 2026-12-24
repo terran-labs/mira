@@ -42,10 +42,12 @@ describe('wildlife voices', () => {
     hear(CREATURE_SOUND_HOOVES, HOOVES_REACH + 5)
     hear(CREATURE_SOUND_LOON, LOON_REACH + 5)
     expect(audio.cue).not.toHaveBeenCalled()
-    hear(CREATURE_SOUND_HOOVES, 20); hear(CREATURE_SOUND_HOOVES, 21)
-    expect(audio.cue).toHaveBeenCalledTimes(1)
+    hear(CREATURE_SOUND_HOOVES, 20)
     expect(audio.cue.mock.calls[0][0]).toBe('hooves')
+    // The position object is reused between sounds, so it is read before the next one arrives.
     expect(audio.cue.mock.calls[0][1].x).toBe(20)
+    hear(CREATURE_SOUND_HOOVES, 21)
+    expect(audio.cue).toHaveBeenCalledTimes(1)
     context.currentTime += 4; hear(CREATURE_SOUND_HOOVES, 21)
     expect(audio.cue).toHaveBeenCalledTimes(2)
     // Across the world's seam the loon is 100 m away, not 3900.
