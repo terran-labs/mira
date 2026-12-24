@@ -183,41 +183,37 @@ const LIP_CUT = 1.6
 export type RiverEnd = 'sea' | 'water' | 'river' | 'pond' | 'length'
 export interface CourseResult { points: { x: number; z: number; g: number }[]; end: RiverEnd; joined?: LavaPool | LavaRiver }
 
+/** What a course walks over: the ground, and where it must stop before stepping on. */
+export interface CourseProbe {
+  ground(x: number, z: number): number
+  /** Called at each point after the source; a result ends the course there. */
+  stop(x: number, z: number, here: number): { end: RiverEnd; joined?: LavaPool | LavaRiver } | null
+}
+
 /**
  * Walk downhill from a source: at each step to the lowest ground STEP away, over a small lip
- * where the ground beyond is lower, until the sea, standing water, another river, a hollow it
- * cannot leave (a pond), or the longest course.
+ * where the ground beyond is lower, until the probe says stop, a hollow it cannot leave (a pond),
+ * or the longest course. The points run on past the tile's edge; the ground wraps.
  */
-export function traceCourse(data: TerrainData, sx: number, sz: number, tuning: PathTuning = DEFAULT_TUNING()): CourseResult {
-  const g = gridOf(data)
-  const sea = isLandlocked(data.settings) ? -Infinity : 0
-  const lava = data.lava
+export function walkCourse(probe: CourseProbe, sx: number, sz: number, maxLength: number): CourseResult {
   const pts: { x: number; z: number; g: number }[] = []
-  let x = sx, z = sz, here = groundAt(g, x, z)
+  let x = sx, z = sz, here = probe.ground(x, z)
   const visited = new Set<number>()
-  const maxSteps = Math.ceil(tuning.length / STEP)
-  // Rivers that existed before this one, to join; never itself.
-  const others = lava.rivers.slice()
+  const maxSteps = Math.ceil(maxLength / STEP)
   for (let step = 0; step <= maxSteps; step++) {
     pts.push({ x, z, g: here })
-    if (here <= sea + 0.2) return { points: pts, end: 'sea' }
     if (step > 0) {
-      const liquid = lavaSurfaceAt(lava, x, z, -Infinity)
-      if (liquid > here + 0.2) {
-        const pool = lava.pools.find(p => Math.hypot(x - p.x, z - p.z) < p.radius) ?? (lava.lake && Math.hypot(x - lava.lake.x, z - lava.lake.z) < lava.lake.radius ? { x: lava.lake.x, z: lava.lake.z, radius: lava.lake.radius, surface: lava.lake.surface } : undefined)
-        return { points: pts, end: 'water', joined: pool }
-      }
-      const host = others.find(r => withinPolyline(r.points, false, x, z, r.width * 0.5 + 2))
-      if (host) return { points: pts, end: 'river', joined: host }
+      const stop = probe.stop(x, z, here)
+      if (stop) return { points: pts, ...stop }
     }
-    const key = Math.round((x + g.half) / STEP) * 100003 + Math.round((z + g.half) / STEP)
+    const key = Math.round(x / STEP) * 100003 + Math.round(z / STEP)
     if (visited.has(key)) return { points: pts, end: 'pond' }
     visited.add(key)
     let bx = x, bz = z, bh = here
     for (let k = 0; k < DIRS; k++) {
       const a = (k / DIRS) * Math.PI * 2
       const cx = x + Math.cos(a) * STEP, cz = z + Math.sin(a) * STEP
-      const ch = groundAt(g, cx, cz)
+      const ch = probe.ground(cx, cz)
       if (ch < bh - 0.02) { bh = ch; bx = cx; bz = cz }
     }
     if (bh >= here - 0.02) {
@@ -227,10 +223,10 @@ export function traceCourse(data: TerrainData, sx: number, sz: number, tuning: P
         for (let k = 0; k < DIRS && !found; k++) {
           const a = (k / DIRS) * Math.PI * 2
           const cx = x + Math.cos(a) * reach, cz = z + Math.sin(a) * reach
-          const ch = groundAt(g, cx, cz)
+          const ch = probe.ground(cx, cz)
           if (ch >= here - 0.05) continue
           let crest = -Infinity
-          for (let t = 1; t < reach / 4; t++) crest = Math.max(crest, groundAt(g, x + Math.cos(a) * t * 4, z + Math.sin(a) * t * 4))
+          for (let t = 1; t < reach / 4; t++) crest = Math.max(crest, probe.ground(x + Math.cos(a) * t * 4, z + Math.sin(a) * t * 4))
           if (crest - here > LIP_CUT) continue
           for (let t = 1; t * STEP < reach; t++) pts.push({ x: x + Math.cos(a) * t * STEP, z: z + Math.sin(a) * t * STEP, g: here })
           bx = cx; bz = cz; bh = ch; found = true
@@ -242,6 +238,28 @@ export function traceCourse(data: TerrainData, sx: number, sz: number, tuning: P
     x = bx; z = bz; here = bh
   }
   return { points: pts, end: 'length' }
+}
+
+/** The course a river takes in a world being generated: to the sea, standing water or another river. */
+export function traceCourse(data: TerrainData, sx: number, sz: number, tuning: PathTuning = DEFAULT_TUNING()): CourseResult {
+  const g = gridOf(data)
+  const sea = isLandlocked(data.settings) ? -Infinity : 0
+  const lava = data.lava
+  // Rivers that existed before this one, to join; never itself.
+  const others = lava.rivers.slice()
+  return walkCourse({
+    ground: (x, z) => groundAt(g, x, z),
+    stop(x, z, here) {
+      if (here <= sea + 0.2) return { end: 'sea' }
+      const liquid = lavaSurfaceAt(lava, x, z, -Infinity)
+      if (liquid > here + 0.2) {
+        const pool = lava.pools.find(p => Math.hypot(x - p.x, z - p.z) < p.radius) ?? (lava.lake && Math.hypot(x - lava.lake.x, z - lava.lake.z) < lava.lake.radius ? { x: lava.lake.x, z: lava.lake.z, radius: lava.lake.radius, surface: lava.lake.surface } : undefined)
+        return { end: 'water', joined: pool }
+      }
+      const host = others.find(r => withinPolyline(r.points, false, x, z, r.width * 0.5 + 2))
+      return host ? { end: 'river', joined: host } : null
+    },
+  }, sx, sz, tuning.length)
 }
 
 /**
