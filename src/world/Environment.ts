@@ -1,7 +1,8 @@
 import { caveToHeadlights, daylightToHeadlights } from './headlightDaylight'
 import { updateShowroomLightUniforms } from '../vehicles/skins/showroomLights'
 import { RIDE_HULL_LAYER } from '../vehicles/effects/rideOverlayState'
-import { lightTwilightReadability, skyFillSaturation } from '../../shared/previewParams'
+import { lightTwilightReadability, skyFillSaturation, skyOvercastAmbient } from '../../shared/previewParams'
+import { applyOvercastAmbient } from './sky/overcastAmbient'
 /**
  * Seam: sky, sun, shadows and fog. Nothing is baked: everything follows one sun direction.
  *
@@ -1681,6 +1682,8 @@ export function createEnvironment(
       skyGround.g += skyFill * MOON_TINT[1] * 0.25
       skyGround.b += skyFill * MOON_TINT[2] * 0.25
     }
+    // Under a cloud deck the fill is the deck's light, not the clear sky's blue (#861). 0 changes nothing.
+    if (skyOvercastAmbient.value > 0) applyOvercastAmbient(hemi.color, sky.cloudCoverage.value, skyOvercastAmbient.value, 1 - night)
     // Without air nothing lights a shadow: a floor of starlight, regolith bounce and the light
     // of a body in the sky keeps it very dark but never black (#510, light.airlessFloor).
     // Under uniform starlight night (#808), hand off smoothly before twilight so Moon is never double-filled.
