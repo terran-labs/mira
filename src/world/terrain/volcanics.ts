@@ -838,6 +838,9 @@ export class Volcanics implements System {
   ): void {
     const mesh = new THREE.Mesh(geometry, material)
     mesh.userData.spacing = spacing
+    // Ice takes the sun's shadows like the snow beside it; water and lava do not (#1026). The sea's rings and
+    // apron follow the same rule, so all the ice keeps to one shader.
+    mesh.receiveShadow = material === this.seaIce || material === this.riverIce
     mesh.renderOrder = (hot ? this.lavaStill.renderOrder : WATER_RENDER_ORDER) + order
     // A river or fall sheet lies at or over still water by its order (RIVER_OVER_STILL, FALL_OVER_RIVER),
     // from above. From under the sea or a still lake it is on the far side of the surface and must draw
@@ -998,11 +1001,13 @@ export class Volcanics implements System {
       const seaOrder = this.seaIsLava ? this.lavaSea.renderOrder : WATER_RENDER_ORDER
       this.clip = new Clipmap(layout, seaMaterial === this.seaIce ? this.seaIceClip : seaMaterial)
       if (seaMaterial === this.seaIce) this.clip.setIceGround(this.sampler)
+      this.clip.receiveShadow = seaMaterial === this.seaIce
       this.clip.renderOrder = seaOrder
       markStaticCurveTree(this.clip.group)
       this.group.add(this.clip.group)
       this.apron = new THREE.Mesh(apronGeometry(ground, clipmapReach(layout)), seaMaterial)
       bakeIceShore(this.apron.geometry)
+      this.apron.receiveShadow = seaMaterial === this.seaIce
       this.apron.renderOrder = seaOrder
       this.apron.frustumCulled = false
       this.apron.matrixAutoUpdate = false
@@ -1686,6 +1691,7 @@ export class Volcanics implements System {
       const clipMat = want === this.seaIce ? this.seaIceClip : want
       if (this.clip.material !== clipMat) {
         this.clip.material = clipMat
+        this.clip.receiveShadow = want === this.seaIce
         this.clip.setIceGround(want === this.seaIce ? this.sampler : undefined)
         markStaticCurveTree(this.clip.group)
       }
@@ -1696,7 +1702,10 @@ export class Volcanics implements System {
         syncStaticMeshPosition(this.apron, this.apron.position.x, level, this.apron.position.z)
       }
       this.apron.renderOrder = this.seaIsLava ? this.lavaSea.renderOrder : WATER_RENDER_ORDER
-      if (this.apron.material !== want) this.apron.material = want
+      if (this.apron.material !== want) {
+        this.apron.material = want
+        this.apron.receiveShadow = want === this.seaIce
+      }
     }
     // Hold lava fissures readable at night while keeping dark basalt crust genuinely low-emissive
     // under high night exposure.
