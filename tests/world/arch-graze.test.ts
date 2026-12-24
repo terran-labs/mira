@@ -72,12 +72,12 @@ function clip(shape: ReturnType<typeof buildArchShape>, kind: VehicleKind, confi
   }
 }
 
-it('glances off the foot of the ring, goes through or stops, and can always drive on', () => {
-  const shape = buildArchShape(2, { look: 2, designation: 'VELMORA-0417', wet: false, groundDrop: DROP, ground: () => -DROP })
+it.each([0, 1, 2] as const)('glances off the foot of the ring, goes through or stops, and can always drive on (look %i)', look => {
+  const shape = buildArchShape(look, { look: 2, designation: 'VELMORA-0417', wet: false, groundDrop: DROP, ground: () => -DROP })
   const faults: string[] = []
   for (const [kind, config, name] of VEHICLES) for (const off of [-1, 0, 1, 2.5]) for (const degrees of [0, 15, -15]) {
     const fault = clip(shape, kind, config, ARCH_SILL_HALF_WIDTH + off, degrees * Math.PI / 180)
     if (fault) faults.push(`${name}, ${off} m past the end of the sill, ${degrees} degrees: ${fault}`)
   }
   expect(faults, faults.join('\n')).toEqual([])
-})
+}, 30_000)
