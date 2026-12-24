@@ -91,7 +91,7 @@ import { seaShieldDistanceNode, seaShieldOpen, seaShieldOpenSoft } from '../../w
 import { flatFromDrawn, inlandAirStop } from '../../world/weather/waterLevelMap'
 import { skyBankFactor, skyBankSeaLift, unifiedFogOn } from '../../world/weather/unifiedFog'
 import { cloudShade } from '../../world/weather/cloudShadow'
-import { mistMatch, setVolumeMistShare, type MistMatch } from '../../world/weather/mistLayer'
+import { mistMatch, type MistMatch } from '../../world/weather/mistLayer'
 import { FroxelFogNode } from './froxelFog'
 import { hasFreshFroxelLamps, setFroxelBeamShare, setFroxelLampsActive, setFroxelVolumeEnabled } from './froxelLamps'
 import { froxelGrid } from './froxelGrid'
@@ -988,7 +988,6 @@ export class PostChain {
         this.setGraphEffectsActive(false)
         this.cloudHandover.reset()
         this.mistHandover.reset()
-        setVolumeMistShare(0)
       } else if (this.built || this.standby.size) {
         this.clearGraphs()
       }
@@ -1137,15 +1136,18 @@ export class PostChain {
       wanted: cloudsWanted, able: this.cloudsDrawable(b), dt: handoverDt,
       seconds: P.postCloudHandover.value, snap,
     })
-    // The mist volume crosses on the same clock. A shed budget has already faded it (`fade`), so it is not
-    // kept drawn through one. Without the volume's sunlight its picture has no weight to fade: it swaps.
+    // The mist volume crosses on the same clock. Without the volume's sunlight its picture has no weight to
+    // fade: it swaps.
     const mist = this.mistHandover.step({
       wanted: Number(P.postFroxelFog.value) > 0 && Number(P.postFroxelSlices.value) > 0,
       able: effects && !!b.froxelFog, dt: handoverDt,
       seconds: P.postCloudHandover.value, snap: snap || !spec.froxelSun,
     })
-    setVolumeMistShare(mist.share)
-    setFroxelBeamShare(spec.froxelSun && P.postCloudHandover.value > 0 ? fade * mist.share : 1)
+    // A shed budget has already taken the volume out of the picture (`fade`), so it sleeps, and its own fade is
+    // forgotten: when the budget comes back the volume is whole at once under that ramp, never later than it.
+    if (!effects) this.mistHandover.reset()
+    // The cones draw whatever part of a beam the volume does not show, through a level step and a shed alike.
+    setFroxelBeamShare(spec.froxelSun ? fade * mist.share : 1)
     const volumeShare = fairShare * handover.share
     if (this.updateCloudPasses(b, handover.draw)) {
       // Within a fade the passes start and stop at a share of 0, where nothing on screen changes: only the
@@ -1916,7 +1918,6 @@ export class PostChain {
     this.setGraphEffectsActive(false)
     this.cloudHandover.reset()
     this.mistHandover.reset()
-    setVolumeMistShare(0)
     const warm = this.warmGraph
     this.warmGraph = undefined
     if (warm && warm !== this.built && !this.standby.has(warm.key)) this.disposeGraph(warm)

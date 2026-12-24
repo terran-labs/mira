@@ -17,6 +17,7 @@ import { float, uniform } from 'three/tsl'
 import { GLASS_FLAT, GLASS_LIQUID, glassStyle, params, type ParamValue } from '../../shared/params'
 import { autoQuality, levelsForProfile, presetFor, qualityProfile, type QualityLevel, type QualityProfile } from '../../src/core/quality'
 import { PostChain, type PostGraphPreset } from '../../src/fx/post/PostChain'
+import { froxelBeamShare } from '../../src/fx/post/froxelLamps'
 import { antialiasFor, drawsEffects } from '../../src/fx/post/gate'
 import type { GlassPost } from '../../src/fx/post/GlassPost'
 import type { FogLayers } from '../../src/world/weather/fog'
@@ -145,14 +146,14 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
       : 1
   }
 
-  /** Draw frames a sixtieth of a second apart until the cloud handover has run to its end (#954). */
-  const finishCloudHandover = (chain: PostChain, draw: () => void) => {
+  /** Draw frames a sixtieth of a second apart until the cloud and mist handovers have run to their end (#954). */
+  const finishHandovers = (chain: PostChain, draw: () => void) => {
     let now = performance.now()
     const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
     try {
-      for (let i = 0; i < 600 && chain.cloudHandover.fading; i++) { now += 1000 / 60; draw() }
+      for (let i = 0; i < 600 && (chain.cloudHandover.fading || chain.mistHandover.fading); i++) { now += 1000 / 60; draw() }
     } finally { clock.mockRestore() }
-    expect(chain.cloudHandover.fading).toBe(false)
+    expect(chain.cloudHandover.fading || chain.mistHandover.fading).toBe(false)
   }
 
   afterEach(() => {
@@ -192,8 +193,6 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
     const renderSpy = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
     const priv = chain as unknown as ChainPriv
     try {
-      // One frame per step, so what a drop turns off must sleep on that frame: no fade (#954).
-      setParam('post.cloudHandover', 0)
       // Level 4 (Desktop Cinematic)
       applyPreset(4, 'desktop')
       chain.render(renderer, scene, camera)
@@ -234,6 +233,10 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
       expect(priv.u.aoActive.value).toBe(0)
       expect(priv.u.bloomAnamorphic.value).toBe(0)
       expect(priv.prePassWanted).toBe(false)
+      // The mist volume is still drawn on the step frame, and sleeps once its fade has run (#954).
+      expect(priv.froxelWanted).toBe(true)
+      finishHandovers(chain, () => chain.render(renderer, scene, camera))
+      expect(chain.builds).toBe(1)
       expect(priv.froxelWanted).toBe(false)
       expect(cinBuilt.aoFilterNode!.shouldDraw()).toBe(false)
       expect(cinBuilt.froxelFog!.active.value).toBe(0)
@@ -257,7 +260,7 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
       expect(volumetricCloudsActive).toBe(true)
       expect(cinBuilt.clouds).toBe(true)
       for (const pass of cinBuilt.cloudPasses) expect(pass.autoUpdate).toBe(true)
-      finishCloudHandover(chain, () => chain.render(renderer, scene, camera))
+      finishHandovers(chain, () => chain.render(renderer, scene, camera))
       expect(chain.builds).toBe(1)
       expect(priv.built).toBe(cinBuilt)
       expect(chain.cloudHandoverCuts).toBe(0)
@@ -335,8 +338,6 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
     const renderSpy = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
     const priv4 = chain4 as unknown as ChainPriv
     try {
-      // One frame per step here too: no fade (#954).
-      setParam('post.cloudHandover', 0)
       applyPreset(4, 'mobile')
       chain4.render(renderer, scene, camera)
       const startBuilt = priv4.built!
@@ -357,7 +358,7 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
       // As on desktop: still drawn on the step frame, asleep once the handover has run (#954).
       expect(volumetricCloudsActive).toBe(true)
       for (const pass of startBuilt.cloudPasses) expect(pass.autoUpdate).toBe(true)
-      finishCloudHandover(chain4, () => chain4.render(renderer, scene, camera))
+      finishHandovers(chain4, () => chain4.render(renderer, scene, camera))
       expect(chain4.builds).toBe(1)
       expect(chain4.activeGraphKey).toBe(startKey)
       expect(chain4.cloudHandoverCuts).toBe(0)
@@ -508,6 +509,50 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
       expect(last).toBe(whole)
       expect(chain.builds).toBe(1)
       expect(priv.built).toBe(built)
+    } finally {
+      chain.dispose()
+    }
+  })
+
+  // Bugs this catches: mist that stays away for most of a second after every shed, and a headlight beam that
+  // dims with the budget, or not, depending on a setting for how long clouds take to cross.
+  it.each([0, 0.6])('brings the mist volume back with the budget after a shed, handover %s s (#954)', (seconds) => {
+    const renderer = makeRenderer(1280, 720)
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(60, 1280 / 720, 0.1, 2000)
+    camera.position.set(0, 50, 0)
+    camera.updateMatrixWorld()
+    let budget = 1
+    const chain = new PostChain(
+      {
+        quality: {
+          get postTier() { return levelsForProfile('desktop')[4].postTier },
+          get postBudget() { return budget },
+          getQualityState: () => ({ level: 4 as QualityLevel }),
+        },
+      },
+      { sunDirection: new THREE.Vector3(0, 0.35, -0.93).normalize(), clouds: makeStubClouds() },
+    )
+    vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const priv = chain as unknown as ChainPriv
+    let now = 1000
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const frame = (share: number) => { budget = share; now += 1000 / 60; chain.render(renderer, scene, camera); return priv.u.fog.value }
+    try {
+      applyPreset(4, 'desktop')
+      setParam('post.cloudHandover', seconds)
+      expect(frame(1)).toBe(1)
+      for (const share of [0.75, 0.5, 0.25]) {
+        expect(frame(share)).toBeCloseTo(share, 6)
+        expect(froxelBeamShare()).toBeCloseTo(share, 6)
+      }
+      expect(frame(0)).toBe(0)
+      expect(priv.froxelWanted).toBe(false)
+      expect(froxelBeamShare()).toBe(0)
+      for (const share of [0.25, 0.5, 1]) {
+        expect(frame(share)).toBeCloseTo(share, 6)
+        expect(froxelBeamShare()).toBeCloseTo(share, 6)
+      }
     } finally {
       chain.dispose()
     }

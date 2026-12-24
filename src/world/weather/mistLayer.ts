@@ -13,12 +13,10 @@
  * (fog.ts aerialDensityNow), which is 0 whenever the planet's own air is drawn. So the scene's shaders are
  * the same at every setting: this is one number, worked out on the CPU.
  */
-import { postMistLevel, postMistMatch, postVolumetricFogDensity } from '../../fx/post/params'
+import { postMistMatch, postVolumetricFogDensity } from '../../fx/post/params'
 import { shaftLook } from './shaftLooks'
 
 export type MistMatch = 0 | 1 | 2
-
-const share01 = (v: number) => (v >= 1 ? 1 : v > 0 ? v : 0)
 
 /** The setting as one of its three values. Anything else reads as 0, the shipped picture. */
 export function mistMatch(value: number = postMistMatch.value): MistMatch {
@@ -30,16 +28,7 @@ export function addedMistDensity(air: number): number {
   return postVolumetricFogDensity.value * Math.max(0, air) * shaftLook().mist
 }
 
-let volumeShare = 0
-/** The volume's share of the picture across a level step (PostChain, cloudHandover.ts): 1 while a level draws it whole. */
-export function setVolumeMistShare(share: number): void { volumeShare = share01(share) }
-
-/**
- * The mist the scene's own fog draws now. A level that asks for less of it than the volume's levels
- * (`post.mistLevel`) takes the rest with the volume's share, so a step to or from it fades.
- */
+/** The mist the scene's own fog draws now: all of it at every level, or none. */
 export function sceneMistDensity(air: number): number {
-  if (mistMatch() !== 1) return 0
-  const level = share01(postMistLevel.value)
-  return addedMistDensity(air) * (level + (1 - level) * volumeShare)
+  return mistMatch() === 1 ? addedMistDensity(air) : 0
 }
