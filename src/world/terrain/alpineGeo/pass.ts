@@ -110,7 +110,7 @@ function linkTreads(data: TerrainData): void {
   const noCut = protect.slice()
   for (let k = 0; k < noCut.length; k++) if (data.roadDist[k] < ROAD_ENVELOPE) noCut[k] = 1
   const seed = data.seed, size = data.size
-  // Reach is measured as #1009 holds the range to: graded road ground counts as absent, so a way up never
+  // Reach is measured as #1009 holds the range to: an upper road may be crossed, not followed, so a way up never
   // hangs on a road or the monument's approach. (The range opens its own ways up from the valley floor,
   // #1009's side valleys and wide trough-wall gaps; the climbs start from what they deliver.)
   const roads = roadGround(data)

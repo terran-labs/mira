@@ -32,6 +32,12 @@ export const BENCH_TRAVERSES = {
   maxCut: 22,
   /** Deepest dip in the floor filled level (m); beyond it the traverse stops (rock breaks away). */
   maxFill: 2,
+  /**
+   * How far the tread's outer edge stands out past the contour the trace follows (m). The rest of the width
+   * is cut into the hill: filling the outer half on a steep face (more than maxFill below the floor) left a
+   * tread of about 8 m that the pad's flood could not cross, and no traverse was ever kept.
+   */
+  lip: 1.5,
   /** Landing radius (m): at least 14 m across, room to turn a Buggy and a view out. */
   landing: 7,
   /** Shortest climb before a landing may end it (m of rise), and longest traverse (m along). */
@@ -54,6 +60,9 @@ export const BENCH_TRAVERSES = {
   landBand: 0.25,
   /** The Buggy's tested climb, for the pad flood. */
   climb: 0.249,
+  /** Roads this high over the pad (m) may be crossed but not followed, for at most roadCross cells in a row. */
+  roadLift: 15,
+  roadCross: 7,
   /**
    * The outer edge breaks away in bites (#1009's review: "bites of 3 to 8 m at irregular spacing"): runs
    * of biteRun to biteRun * 2.3 m, a share biteShare of them bitten 3 to 8 m deep. The inner side cuts in
@@ -99,7 +108,7 @@ export interface TraverseOptions {
   water?: Uint8Array
   /** The landform's bed phase at a point (0 to 1 up through one bed): landings sit on hard tops. */
   bedPhase?: (x: number, z: number, y: number) => number
-  /** Per grid vertex, 1 on ground a road pass graded: the reach flood treats it as absent (#1009's measure). */
+  /** Per grid vertex, 1 on ground a road pass graded: the reach flood crosses but never follows it (#1009). */
   roads?: Uint8Array
   timings?: Record<string, number>
 }
@@ -137,31 +146,29 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
   const fail = (r: string): null => { why[r] = (why[r] ?? 0) + 1; return null }
 
   // Ground joined to a pad within the climb, over cells that themselves hold a vehicle; water impassable.
+  // With `roads`, a road at or above roadLift over the pad may be crossed but not followed: at most
+  // roadCross road cells in a row (#1009's measure, tools/alpine-landform-stats.ts flood(noRoad)), so a way
+  // up never hangs on a road. Valley-floor roads stay open: the pads sit on them.
+  const roadAbove = (options.pads.length ? height(options.pads[0].x, options.pads[0].z) : 0) + T.roadLift
   const flood = (): Uint8Array => {
-    const out = new Uint8Array(n * n), q = new Int32Array(span * span)
+    const out = new Uint8Array(n * n), run = new Uint8Array(n * n), q = new Int32Array(span * span)
     let a = 0, b = 0
     for (const p of options.pads) {
       const k = cellOf(p.x, p.z), i = k % n, j = (k - i) / n
-      if (!options.roads?.[k]) { if (!out[k]) { out[k] = 1; q[b++] = j * span + i } continue }
-      // A pad on a road: start from the open ground round it instead.
-      const r = Math.ceil(48 / cell)
-      for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {
-        if (di * di + dj * dj > r * r) continue
-        const ii = wrapI(i + di), jj = wrapI(j + dj), kk = jj * n + ii
-        if (out[kk] || options.roads[kk] || options.water?.[kk]) continue
-        out[kk] = 1; q[b++] = jj * span + ii
-      }
+      if (!out[k]) { out[k] = 1; q[b++] = j * span + i }
     }
     while (a < b) {
-      const s = q[a++], i = s % span, j = (s - i) / span, y = at(i, j)
+      const s = q[a++], i = s % span, j = (s - i) / span, y = at(i, j), from = j * n + i
       for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
         if (!di && !dj) continue
         const ii = wrapI(i + di), jj = wrapI(j + dj), r = jj * n + ii
-        if (out[r] || options.water?.[r] || options.roads?.[r]) continue
+        if (out[r] || options.water?.[r]) continue
+        const onRoad = options.roads?.[r] && heights[r] >= roadAbove
+        if (onRoad && run[from] >= T.roadCross) continue
         if (Math.abs(heights[r] - y) > T.climb * cell * (di && dj ? Math.SQRT2 : 1)) continue
         const sx = (at(ii + 1, jj) - at(ii - 1, jj)) / (2 * cell), sz = (at(ii, jj + 1) - at(ii, jj - 1)) / (2 * cell)
         if (sx * sx + sz * sz > T.climb * T.climb) continue
-        out[r] = 1; q[b++] = jj * span + ii
+        out[r] = 1; run[r] = onRoad ? run[from] + 1 : 0; q[b++] = jj * span + ii
       }
     }
     return out
@@ -170,7 +177,7 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
   const padY = options.pads.length ? height(options.pads[0].x, options.pads[0].z) : 0
 
   // Starts: reachable ground high enough up, with a face rising behind it.
-  type Start = { x: number; z: number; y: number }
+  type Start = { x: number; z: number; y: number; ux: number; uz: number }
   const starts: Start[] = []
   const steps = Math.max(1, Math.round(size / T.lattice))
   for (let b = 0; b < steps; b++) for (let a = 0; a < steps; a++) {
@@ -178,13 +185,16 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
     if (!reach[cellOf(x, z)]) continue
     const y = height(x, z)
     if (y < padY + T.startRise || kept(x, z, 20)) continue
-    // The face: 16 m uphill (the massif's fall over 80 m) the ground must already be steep.
+    // The face: within 8 to 40 m uphill (the massif's fall over 80 m) the ground must already be steep. A single
+    // point at 16 m missed every face whose foot fell between lattice points (no start on the test's massif).
     const fx = (height(x + 40, z) - height(x - 40, z)) / 80, fz = (height(x, z + 40) - height(x, z - 40)) / 80
     const fs = Math.hypot(fx, fz)
     if (fs < 0.05) continue
     const ux = fx / fs, uz = fz / fs
-    if (gradient(x + ux * 16, z + uz * 16).s < T.minFace) continue
-    starts.push({ x, z, y })
+    let face = false
+    for (let t = 8; t <= 40 && !face; t += 8) face = gradient(x + ux * t, z + uz * t).s >= T.minFace
+    if (!face) continue
+    starts.push({ x, z, y, ux, uz })
   }
   // Highest first: the higher a start, the more of the rock its traverse opens.
   starts.sort((p, q) => q.y - p.y)
@@ -219,7 +229,8 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
     const path = Float32Array.from(best.pts)
     for (let p = 0, q = 0; p < path.length; p += 4, q += 5) {
       const ux = best.shape[q], uz = best.shape[q + 1], hin = best.shape[q + 2], hout = best.shape[q + 3]
-      path[p] += ux * (hin - hout) / 2; path[p + 1] += uz * (hin - hout) / 2; path[p + 3] = (hin + hout) / 2
+      const shift = Math.max(0, hout - T.lip) + (hin - hout) / 2
+      path[p] += ux * shift; path[p + 1] += uz * shift; path[p + 3] = (hin + hout) / 2
     }
     traverses.push({ path, x0: s.x, z0: s.z, x: lx, z: lz, y: best.pts[best.pts.length - 2], end: best.end })
   }
@@ -245,10 +256,13 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
     let runEnd = 0, bite = 0
     let x = s.x, z = s.z, floor = s.y, px = 0, pz = 0, along = 0
     // Walk uphill from the start to the foot of the face, on reachable ground.
-    for (let k = 0; k < 12; k++) {
+    // Walk along the local fall, or the massif's 80 m fall where the ground is level (a flat alp: dividing by
+    // its zero gradient turned every later step into NaN and the trace ran its full length without ending).
+    for (let k = 0; k < 20; k++) {
       const gr = gradient(x, z)
-      if (gr.s >= T.minFace * 0.7 || gr.s < 1e-3) break
-      x += gr.x / gr.s * T.step; z += gr.z / gr.s * T.step
+      if (gr.s >= T.minFace * 0.7) break
+      const local = gr.s > 0.05
+      x += (local ? gr.x / gr.s : s.ux) * T.step; z += (local ? gr.z / gr.s : s.uz) * T.step
       if (!reach[cellOf(x, z)]) break
       floor = height(x, z)
     }
@@ -265,7 +279,7 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
         pts.push(x, z, floor, w / 2); shape.push(u[0], u[1], w / 2, w / 2, 0)
         return { pts, shape, end: 'join' }
       }
-      if (gr.s < T.minFace * 0.5 && along > 8) return fail('flat')
+      if (gr.s < 0.05 || (gr.s < T.minFace * 0.5 && along > 8)) return fail('flat')
       if (gr.s > T.maxFace) return fail('sheer')
       if (kept(x, z, w)) return fail('kept')
       const k = cellOf(x, z)
@@ -273,8 +287,8 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       const c = carvedFloor[k]
       if (c === c && Math.abs(c - floor) > 1) return fail('crossed')
       const ux = gr.x / gr.s, uz = gr.z / gr.s
-      // Inner edge cut depth.
-      if (height(x + ux * w / 2, z + uz * w / 2) - floor > T.maxCut) return fail('deepCut')
+      // Inner edge cut depth: the tread lies inward of the contour but for its lip.
+      if (height(x + ux * (w - T.lip), z + uz * (w - T.lip)) - floor > T.maxCut) return fail('deepCut')
       // Outer edge: the rock breaks away; a dip deeper than maxFill under the floor stops it.
       if (floor - height(x - ux * w / 2, z - uz * w / 2) > T.maxFill + gr.s * w / 2) return fail('dip')
       if (along >= runEnd) {
@@ -337,7 +351,7 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
   function carve(pts: number[], shape: number[]): Done | null {
     const count = pts.length / 4
     let r = 0
-    for (let k = 0; k < count; k++) r = Math.max(r, shape[5 * k + 2], shape[5 * k + 3])
+    for (let k = 0; k < count; k++) r = Math.max(r, shape[5 * k + 2] + shape[5 * k + 3])
     r += T.maxCut / T.wall + cell
     const nearest = new Map<number, { d: number; p: number }>()
     for (let p = 0; p < count; p++) {
@@ -356,8 +370,9 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       const i = k % n, j = (k - i) / n
       const px = pts[4 * p], pz = pts[4 * p + 1], floor = pts[4 * p + 2]
       const ux = shape[5 * p], uz = shape[5 * p + 1], hin = shape[5 * p + 2], hout = shape[5 * p + 3], cross = shape[5 * p + 4]
-      // Offset across the line: positive into the hill.
-      const lat = wrapD(i * cell - half - px) * ux + wrapD(j * cell - half - pz) * uz
+      // Offset across the line, positive into the hill, from the tread's centre: the contour plus the shift
+      // that leaves only the lip outside it.
+      const lat = wrapD(i * cell - half - px) * ux + wrapD(j * cell - half - pz) * uz - Math.max(0, hout - T.lip)
       const inFloor = lat >= 0 ? lat <= hin : -lat <= hout
       const h = heights[k]
       let next = h
@@ -373,9 +388,11 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
         // Beyond the broken outer edge the rock is left as it falls, only trimmed to the floor's level.
         next = floor - hout * cross
       }
+      // Never lower ground a vehicle already reaches (it is gentle already: leave it as it is), nor cut
+      // reserved ground. The floor's cross tilt used to undo whole traverses for a few centimetres on the alp.
+      if (reach[k] && next < h) continue
       if (next === h) continue
-      // Never lower ground a vehicle already reaches by more than a few centimetres, nor cut reserved ground.
-      if ((reach[k] && h - next > 0.05) || options.protect?.[k]) { undo(done); return null }
+      if (options.protect?.[k]) { undo(done); return null }
       done.cells.push(k); done.before.push(h)
       heights[k] = next
       if (inFloor) carvedFloor[k] = next
