@@ -104,6 +104,8 @@ try {
       applyCreatureLegs(rig, member, at)
       batch.sync()
       camera.position.set(i === 5 ? 3.95 : i === 2 ? -1.5 : .49, i === 2 ? 2.69 : .98, i === 5 ? -1.5 : i === 6 ? -4 : 4)
+      camera.zoom = i === 2 || i === 6 ? .9 : 1
+      camera.updateProjectionMatrix()
       camera.lookAt(.11, i === 2 || i === 6 ? .74 : .65, 0)
       renderer.render(scene, camera)
       const point = bone => {

@@ -56,14 +56,22 @@ function goatHead(ctx: Coat, root: THREE.Group, bones: GoatSkeleton, build: Goat
     [.191, -.203, 0, .02, .035], [.216, -.205, 0, .009, .023]]),
   (p, h, f, t) => mix(oat, soot, .78 * smooth(t, .78, 1)), { rings: 10, steps: 1 })
   if (beard) {
-    const fall = .186 * beard
+    const fall = (ctx.mobile ? .179 : .186) * beard
     chin.over(strand(root, jaw, [
       { bone: bones.beardRoot, at: V(.64 + .111 * build.head, withers + .165 - .18 * build.head),
         way: V(-.18, -1), soft: .061 * build.head * beard },
     ])).loft(snout([[.123, -.128, 0, .042, .039], [.111, -.172, 0, .061, .048],
       [.094, -.18 - fall * .41, 0, .046, .037], [.083, -.18 - fall * .77, 0, .021, .018],
       [.077, -.18 - fall, 0, .002, .003]]),
-    (p, h, f, t) => mix(oat, ivory, smooth(t, .05, .83)), { rings: 10, steps: 2 })
+    (p, h, f, t) => mix(oat, ctx.mobile ? wool : ivory, smooth(t, .05, .83)), { rings: 10, steps: 2 })
+    if (ctx.mobile) {
+      // A few uneven locks break up the solid wedge even at phone resolution.
+      for (const [x, z, reach] of [[.067, -.011, .97], [.079, .004, 1.05], [.094, .012, .91]]) {
+        chin.loft([[.11, -.172, z, .016], [.068 + .3 * x, -.18 - .68 * fall, z, .012],
+          [x, -.18 - .186 * beard * reach, z * 1.25, .002]],
+        (p, h) => mix(oat, wool, .52 + .29 * h), { rings: 6, steps: 1, near: true })
+      }
+    }
   }
   for (const s of sides) {
     face.tube(snout([[.219, -.15, s * .032, .001], [.234, -.157, s * .037, .007],
@@ -153,12 +161,12 @@ function goatLeg(ctx: Coat, root: THREE.Group, spec: LegSpec, limb: GoatSkeleton
   // The inside of the socket reaches the belly. Start there and flare out
   // towards the blade. Keep the front and back of each section level: a ring
   // square to the bent leg doubles back on its neighbour above the elbow.
-  const dx = fore ? -.055 : .061, h = fore ? .129 : .14
+  const dx = fore ? -.055 : .061, h = fore ? .126 : .132
   body.limb(socket, [
-    [hipX + .58 * dx, .522, .76 * z, h, .095],
-    [hipX + .87 * dx, .481, .87 * z, h * .93, .092],
-    [hipX + dx, .446, .91 * z, h * .84, .084],
-    [hipX + .91 * dx, .407, .93 * z, .096, .075],
+    [hipX + .62 * dx, .503, .71 * z, h, .113],
+    [hipX + .81 * dx, .467, .85 * z, h * .94, .096],
+    [hipX + .92 * dx, .434, .922 * z, h * .86, .082],
+    [hipX + .87 * dx, .397, .944 * z, .094, .072],
     [hipX + .61 * dx, .352, .96 * z, .081, .064],
     [x + .21 * dx, .299, z, .07, .055],
     [x, wrist.y, z, .056, .049], [x, .225, z, .044, .039],
@@ -201,18 +209,20 @@ function goatBody(ctx: Coat, root: THREE.Group, b: GoatSkeleton, build: GoatBuil
     y + .165 + size * (h - (muzzle - 1) * .154 * smooth(x, .055, .19)), 0, size * r * (1 + .25 * smooth(x, .02, .14)), size * w])
   const sections = [
     [-.565, .711, 0, .035, .035], [-.547, .715, 0, .118, .104], [-.495, .719, 0, .198, .158],
-    [-.394, .718, 0, .238, .195], [-.276, .729, 0, .23, .191], [-.16, .729, 0, .229, .184],
+    [-.394, .718, 0, .238, .195], [-.276, .729, 0, .23, .198], [-.202, .733, 0, .225, .196],
+    [-.128, .733, 0, .232, .192],
     [-.047, .728 + .14 * hump, 0, .247 + .15 * hump, .188], [.068, .723 + .34 * hump, 0, .265 + .36 * hump, .199],
-    [.13, .72 + .42 * hump, 0, .27 + .43 * hump, .199],
-    [.19, .72 + .48 * hump, 0, .272 + .49 * hump, .196],
-    [.254, .72 + .49 * hump, 0, .27 + .5 * hump, .191], [.316, .72 + .46 * hump, 0, .264 + .5 * hump, .185],
+    [.121, .72 + .42 * hump, 0, .27 + .43 * hump, .199],
+    [.17, .72 + .466 * hump, 0, .272 + .478 * hump, .197],
+    [.218, .72 + .49 * hump, 0, .272 + .494 * hump, .195],
+    [.264, .72 + .49 * hump, 0, .269 + .5 * hump, .191], [.316, .72 + .46 * hump, 0, .264 + .5 * hump, .185],
     [.397, y - .040, 0, .27 + .24 * hump, .172], [.46, y - .012, 0, .267, .159],
     [.509, y + .028, 0, .225, .141], [.552, y + .086, 0, .17, .119], ...skull,
   ]
   const sockets = legs.map(({ hipX, hipZ, fore }) => {
     const side = Math.sign(hipZ)
     return { at: V(hipX + (fore ? -.018 : .018), .633, .15 * side),
-      way: V(0, -.77, .64 * side), along: fore ? .163 : .17, across: .158 }
+      way: V(0, -.77, .64 * side), along: fore ? .163 : .183, across: fore ? .158 : .145 }
   })
   body.loft(sections, (p, h, f, t) => {
     const x = (p.x - .64) / size, v = (p.y - y - .165) / size
@@ -223,8 +233,8 @@ function goatBody(ctx: Coat, root: THREE.Group, b: GoatSkeleton, build: GoatBuil
     const under = (1 - smooth(h, -.98, -.08)) * smooth(p.x, -.54, -.31)
     const ridge = mix(wool, ivory, smooth(h, .1, .91))
     const crease = Math.exp(-(((p.x + .17 - h * .088) / .069) ** 2)) * (1 - smooth(h, .1, .8))
-    return mix(mix(mix(ridge, oat, under + .32 * crease), umber, .62 * under * under), face, smooth(t, .49, .7))
-  }, { rings: 22, steps: 2, fixedUp: [0, 1, 0], sockets })
+    return mix(mix(mix(ridge, oat, under + .17 * crease), umber, .62 * under * under), face, smooth(t, .49, .7))
+  }, { rings: 20, steps: 2, fixedUp: [0, 1, 0], sockets })
   legs.forEach((spec, i) => goatLeg(ctx, root, spec, b.limbs[i], body, sockets[i]))
   body.finish(true, comb(ctx, 'back', shag))
   const flag = new Sculpt(ctx, tail, 'Stub tail', false, strand(root, pelvis, [
