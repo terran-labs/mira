@@ -148,6 +148,15 @@ describe.each(['alpine', 'ares', 'volcanic'])('a stroke on %s', planet => {
         expect(remade, `${name} keeps its bodies`).toEqual([])
       }
       expect(standing(shaped.scene, shaped.physics), `${name}, ${strokes[which][0]}`).toEqual(standing(fresh.scene, fresh.physics))
+      // Goats plan round the rock itself: left as it was, they would go round a cliff that has moved or gone, and into one that is new.
+      const cliffs = [shaped.system, fresh.system].filter(s => s instanceof TerrainOutcroppings)
+      if (cliffs.length) {
+        const [kept, made] = cliffs.map(c => cliffs.flatMap(of => of.obstacles()).flatMap(({ x, z }) => Array.from({ length: 48 }, (_, i) => {
+          const a = i * Math.PI / 8, r = 6 + 9 * Math.floor(i / 16)
+          return c.rockOver(x + Math.cos(a) * r, z + Math.sin(a) * r, 1) ? 1 : 0
+        })).join(''))
+        expect(kept === made, `the rock animals keep out of, ${strokes[which][0]}`).toBe(true)
+      }
       shaped.done(); fresh.done()
     }
   })

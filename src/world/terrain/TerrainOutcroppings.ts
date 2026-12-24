@@ -398,6 +398,8 @@ export class TerrainOutcroppings implements System {
     this.lastActive = sites.length > 0
     if (!this.talusStands(debris, changed)) this.setTalus(debris, fallen)
     const shell = assets.geometries[0]
+    // The animals plan round the cliffs that stand now, not those the stroke moved or took away (#820).
+    this.cliffRock = new CliffRock(sites, shell, this.sampler)
     this.setSolids(sites, debris, [shell, shell, shell, shell])
     this.fillBatches(sites, true)
     this.refreshVisibility()
