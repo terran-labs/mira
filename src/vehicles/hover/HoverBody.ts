@@ -14,7 +14,8 @@ import type { HoverBuild } from './kit'
 import { DuctFan } from './DuctFan'
 import { noDecoration } from '../skins/decoration'
 import { applySharedPlainShowroom } from '../skins/sharedPlain'
-import { stage, Torpedo, TORPEDO_AQUA } from './Torpedo'
+import { fittingTriangles, stage, Torpedo, TORPEDO_AQUA } from './Torpedo'
+import { MovingBatch } from '../jetgen/MovingBatch'
 
 /** Triangle budgets per detail level (PATTERN.md rule 4). */
 export const R3_BUDGET = [12000, 2500, 500] as const
@@ -22,7 +23,7 @@ const DETAILS = [[.55, .5, .45, .4], [.16, .13, .1]]
 const count = (g: T.BufferGeometry) => (g.index?.count ?? g.attributes.position.count) / 3
 
 /** Anything that can be built at a detail setting and outlined for the far level. */
-export interface HoverSpec { id: string; paint: number; accent: number; build(detail: number, moving?: boolean): HoverBuild; far(deployed?: boolean): T.BufferGeometry[] }
+export interface HoverSpec { id: string; variant?: string; paint: number; accent: number; build(detail: number, moving?: boolean): HoverBuild; far(deployed?: boolean): T.BufferGeometry[] }
 
 /**
  * Shared geometry for the game. Generating a craft's three levels costs 15 to 40 ms in Node on
@@ -61,6 +62,31 @@ function mergedMaterial(materials: T.MeshStandardMaterial[]): T.MeshStandardNode
   return material
 }
 
+/**
+ * The pads and stern wings already carry packed surface indices. Remap these
+ * once into the folding assembly's palette. The fins and water jets join it
+ * as plain surfaces. Only positions and normals change during deployment.
+ */
+function foldBatch(root: T.Group, parts: T.Mesh[]): MovingBatch {
+  const batch = new MovingBatch(root, parts, 'Lowwing dive surfaces')
+  const ids = new Float32Array(batch.mesh.geometry.attributes.position.count)
+  const palette: T.MeshStandardMaterial[] = []
+  let offset = 0
+  for (const { geometry, material } of parts) {
+    const sources = mergedSurfaces.get(material as T.Material) ?? [material as T.MeshStandardMaterial]
+    const remap = sources.map(m => {
+      const slot = palette.indexOf(m)
+      return slot >= 0 ? slot : palette.push(m) - 1
+    })
+    const local = geometry.getAttribute('surfaceId')
+    const count = geometry.index?.count ?? geometry.attributes.position.count
+    for (let i = 0; i < count; i++) ids[offset++] = remap[local ? local.getX(geometry.index?.getX(i) ?? i) : 0]
+  }
+  batch.mesh.geometry.setAttribute('surfaceId', new T.BufferAttribute(ids, 1))
+  batch.mesh.material = mergedMaterial(palette)
+  return batch
+}
+
 /** A generated hovercraft body at one detail level, on the shared vehicle materials. */
 export class HoverBody {
   readonly object = new T.Group()
@@ -77,6 +103,7 @@ export class HoverBody {
   private readonly wingGroups: { group: T.Group; sign: number }[] = []
   private readonly liftGroups: T.Group[] = []
   private readonly torpedo?: Torpedo
+  private readonly foldBatch?: MovingBatch
   private readonly subColors?: { canopy: T.MeshStandardMaterial; chine: T.MeshStandardMaterial; wingTip: T.MeshStandardMaterial }
   private fold = 0
   private trim = 0
@@ -113,7 +140,7 @@ export class HoverBody {
     this.sources.push(this.paint, this.accent, this.glow, this.head, this.tail)
     this.object.userData.vehicleColors = { body: this.paint.color, accent: this.glow.color }
     if (level === 2) {
-      const key = `${spec.id}:${morph}`
+      const key = `${spec.variant ?? spec.id}:${morph}`
       let far = game ? farCache.get(key) : undefined
       if (!far) {
         const pieces = spec.far(morph)
@@ -150,7 +177,7 @@ export class HoverBody {
     }
     const table: Record<Key, T.MeshStandardMaterial> = { paint: detailPaint, accent: this.accent, chrome, frame, trim, canopy, glow: this.glow, head: this.head, tail: this.tail, chine, wingTip }
     this.thruster.name = 'air-thruster'
-    const cacheKey = `${spec.id}:${level}:${morph}`, hit = game ? levelCache.get(cacheKey) : undefined
+    const cacheKey = `${spec.variant ?? spec.id}:${level}:${morph}`, hit = game ? levelCache.get(cacheKey) : undefined
     if (hit) {
       this.ports = hit.ports; this.beams = hit.beams; this.cockpitClearance = hit.clearance; this.detail = hit.detail
       this.thruster.position.copy(hit.thruster)
@@ -198,6 +225,14 @@ export class HoverBody {
       this.sources.push(edge, drive)
       this.torpedo = new Torpedo(this.object, { paint: detailPaint, chrome, edge, drive }, level === 1)
       this.torpedo.pose(0, 0)
+      // The separate Lantern rig poses and replaces individual fittings after
+      // setSubPose. Only GameHover owns the whole assembly through every pose.
+      if (game) {
+        const parts = [...this.torpedo.fittings]
+        for (const group of this.moving.values()) group.traverse(o => { if (o instanceof T.Mesh) parts.push(o) })
+        this.foldBatch = foldBatch(this.object, parts)
+        this.sources.push(this.foldBatch.mesh.material as T.Material)
+      }
     }
     this.object.traverse(o => { if (o instanceof T.Mesh && o.material === this.glow) this.glowMeshes.push(o) })
     if (!game) this.detach = applyShowroom(this.object, noDecoration)
@@ -220,10 +255,14 @@ export class HoverBody {
     hoverBuilds.count++
     // Step the generator's detail down until the level fits its budget, fittings included.
     let built!: HoverBuild
+    const deployed = this.game && this.morph
+    const reserve = (deployed ? fittingTriangles(level === 1) : 0) + (level === 0 && spec.id === 'h4-low' ? 328 : 80)
     for (const detail of DETAILS[level]) {
       built = spec.build(detail, this.morph); this.detail = detail
-      const total = [...built.builder.pieces.map(p => p.geometry), ...built.head, ...built.tail].reduce((n, g) => n + count(g), 0)
-      if (total + (level === 0 && spec.id === 'h4-low' ? 328 : 80) <= R3_BUDGET[level]) break
+      // Only the game submarine spends the retired pad glow allowance on its fittings.
+      const pieces = deployed ? built.builder.pieces.filter(p => p.mat !== 'glow') : built.builder.pieces
+      const total = [...pieces.map(p => p.geometry), ...built.head, ...built.tail].reduce((n, g) => n + count(g), 0)
+      if (total + reserve <= R3_BUDGET[level] || detail === DETAILS[level].at(-1)) break
       for (const g of [...built.builder.pieces.map(p => p.geometry), ...built.head, ...built.tail]) g.dispose()
     }
     const b = built.builder
@@ -335,6 +374,7 @@ export class HoverBody {
       this.colorSub()
     }
     this.torpedo.pose(fold, trim)
+    this.foldBatch?.update()
   }
 
   spinSub(dt: number, throttle: number): void { this.torpedo?.spin(dt, throttle) }
@@ -391,6 +431,7 @@ export class HoverBody {
   dispose(): void {
     this.fan?.object.dispose()
     this.detach()
+    this.foldBatch?.dispose()
     const geometries = new Set<T.BufferGeometry>(), materials = new Set(this.sources)
     this.object.traverse(o => { if (o instanceof T.Mesh) { geometries.add(o.geometry); for (const m of Array.isArray(o.material) ? o.material : [o.material]) materials.add(m) } })
     // In game use the geometry belongs to the shared cache and outlives this craft.

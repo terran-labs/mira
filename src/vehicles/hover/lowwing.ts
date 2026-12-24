@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { Builder, bodyRings, loft, type Mat } from '../jetgen/shapes'
+import { Builder, bodyRings, loft, surfRings, type Mat } from '../jetgen/shapes'
 import { HOVER_EYE, hoverHull, plugNozzle, type Anchor, type HoverBuild, type HullShape } from './kit'
 import type { HoverSpec } from './HoverBody'
 
@@ -32,12 +32,24 @@ export interface DuctDesign extends HullShape {
   vent: number
   stripe: boolean
   chine: 'chrome' | 'accent' | 'none'
+  span?: { crest: number; elbow: number; sweep: number; reach: number; chord: number }
 }
 
 
 export const LOWWING_EYE: [number, number, number] = [0, .82, -.63]
 export const DUCT_BASE = { shoulder: 1, waist: 1, rear: 1, nose: .54, reach: 0, deck: 1, box: 0, tail: .9, blade: 1, vent: 1, coaming: .09, canopy: { z0: -1.37, z1: .43, width: .55, bulge: .43 } }
 export const LOWWING: DuctDesign = { ...DUCT_BASE, id: 'h4-low', name: 'Lowwing', notes: 'No pylon: the wing lies on the duct cowl and its tips dip to meet the rear quarters. The lowest and cleanest of the five.', paint: 0x15191e, accent: 0x38f5a0, waist: .92, deck: .96, rear: 1.02, canopy: { z0: -1.37, z1: .43, width: .55, bulge: .60 }, head: 'visor', duct: 'slot', wing: 'low', stripe: true, chine: 'accent' }
+
+// The hinge at the crown and all four pad centres stay put. The midspan
+// curves and drooping tips carry the profile through the dive sequence.
+function sweepRows(d: DuctDesign, cowl: number, reach: number, land: number): number[][] {
+  const p = d.span ?? { crest: .22, elbow: .1, sweep: 0, reach: 1, chord: .42 }
+  const end = reach * p.reach
+  return [[0, cowl + .2, 1.34, .5, .07],
+    [.6, cowl + p.crest, 1.38 + p.sweep * .38, p.chord, .06],
+    [end * .9, cowl + p.elbow, 1.47 + p.sweep, .32, .06],
+    [end, land, 1.55 + p.sweep, .24, .06]]
+}
 
 class HoverBuilder extends Builder {
   readonly movingParts = new Map<T.BufferGeometry, string>()
@@ -197,10 +209,11 @@ export function buildDuctHover(d: DuctDesign, detail: number, moving = false): H
     // A short pedestal lifts the wing clear of the cowl so it reads as a wing, not a lid.
     b.surf([[0, cowl - .06, 1.18, .66, .2], [0, cowl + .2, 1.34, .5, .14]], { mat: 'paint', mirror: false, round: false })
     if (rig) rig.partNames = ['wing-R', 'wing-R', 'wing-L', 'wing-L']
-    wing([[0, cowl + .2, 1.34, .5, .07], [.6, cowl + .22, 1.38, .42, .06], [reach * .9, cowl + .1, 1.47, .32, .06], [reach, land, 1.55, .24, .06]])
+    wing(sweepRows(d, cowl, reach, land))
     if (rig) rig.partNames = []
     if (d.stripe) b.surf([[0, cowl + .2, 1.332, .516, .09], [.12, cowl + .204, 1.333, .515, .09]], { mat: 'accent', round: false })
-    anchors.push({ what: 'wing tip', at: [reach * .9, at155[3], 1.6] }, { what: 'wing tip', at: [-reach * .9, at155[3], 1.6] })
+    const span = reach * (d.span?.reach ?? 1)
+    for (const sign of [-1, 1]) anchors.push({ what: 'wing tip', at: [sign * span * .9, at155[3], 1.6 + (d.span?.sweep ?? 0)] })
   }
 
   // Lift ports, each in a blister of the belly with its ring 8 mm proud of the blister.
@@ -208,7 +221,8 @@ export function buildDuctHover(d: DuctDesign, detail: number, moving = false): H
     const x = .96, yb = b.skin(z, x, -1) + .05, drop = .1
     const stem = z < 0 ? 'lift-F' : 'lift-A'
     if (rig) rig.partNames = [stem + 'R', stem + 'L']
-    b.body('paint', [[z - .55, .04, .02, .02, yb, 2.4], [z - .22, .27, .02, drop, yb, 2.8], [z + .22, .27, .02, drop, yb, 2.8], [z + .55, .04, .02, .02, yb, 2.4]], { x, mirror: true, seg: 4, around: 16 })
+    const radius = d.span ? .29 : .27
+    b.body('paint', [[z - .55, .04, .02, .02, yb, 2.4], [z - .22, radius, .02, drop, yb, 2.8], [z + .22, radius, .02, drop, yb, 2.8], [z + .55, .04, .02, .02, yb, 2.4]], { x, mirror: true, seg: 4, around: 16 })
     for (const sx of [1, -1]) {
       const slab = (mat: 'chrome' | 'dark' | 'glow', f: number, depth: number) => {
         const g = loft(bodyRings([[0, .17 * f, .22 * f, .22 * f, 0, 3], [depth, .17 * f, .22 * f, .22 * f, 0, 3]], 0, 1, ring(24)))
@@ -233,7 +247,11 @@ export function buildDuctHover(d: DuctDesign, detail: number, moving = false): H
 
   if (d.chine !== 'none') {
     if (rig) rig.partNames = ['chine']
-    b.body(d.chine, hull.map(([z, w, , , yc, x]) => [z, w + .04, .018, .018, Math.max(.055, yc - .14), x]), { seg: 10, around: 24 })
+    // Sweep a raised rubbing strake up over each pad, tapering through the waist.
+    b.body(d.chine, hull.map(([z, w, , , yc, x]) => {
+      const arch = d.span ? Math.exp(-6 * (Math.abs(z) - 1) ** 2) : 0
+      return [z, w + .04, .018 + .015 * arch, .018, Math.max(.055, yc - .14) + .074 * arch, x]
+    }), { seg: 10, around: 24 })
   }
   b.body('dark', hull.map(([z, w, , , yc, x]) => [z * .97, w * .94, .035, .03, Math.max(.045, yc - .17), x]), { seg: 8, around: 20 })
   return { builder: b, head, tail, beams, anchors, inside, movingParts: rig?.movingParts }
@@ -245,12 +263,19 @@ export function ductHoverFar(d: DuctDesign, deployed = false): T.BufferGeometry[
   const box = (w: number, h: number, l: number, x: number, y: number, z: number, tilt = 0, roll = 0) => new T.BoxGeometry(w, h, l).rotateX(tilt).rotateZ(roll).translate(x, y, z)
   const pieces = [loft(bodyRings(hull, 0, 1, 8)), loft(bodyRings([[c.z0, .03, .03, .02, .47, 2], [(c.z0 + c.z1) / 2 - .1, .52, .1 + c.bulge, .04, .5, 2.6], [c.z1, .04, .03, .02, .56, 2]], 0, 1, 8))]
   pieces.push(box(d.duct === 'slot' ? .9 : .6, d.duct === 'slot' ? .3 : .42, 1.2, 0, .5, 1.3))
+  if (d.wing === 'low') {
+    const rows = sweepRows(d, .54, hull[7][1] * .89, .43)
+    for (const mirror of [false, true]) {
+      const g = loft(surfRings(rows, 3, 4, mirror, false, true, 1).rings)
+      if (deployed) g.translate(0, 0, -1.59).rotateY((mirror ? 1 : -1) * 26 * Math.PI / 180).translate(0, 0, 1.59)
+      pieces.push(g)
+    }
+  }
   if (d.wing === 'low' && deployed) {
     const plane = (width: number, chord: number, x: number, y: number, z: number, yaw: number) =>
       new T.BoxGeometry(width, .06, chord).rotateY(yaw).translate(x, y, z)
     for (const side of [-1, 1]) {
       pieces.push(
-        plane(1.1, .33, side * .52, .78, 1.83, side * -.45),
         plane(.7, .26, side * 1.04, .215, -1.49, side * -.17),
         new T.CylinderGeometry(.19, .19, .32, 8).rotateX(Math.PI / 2).translate(side * .84, .29, 2),
       )
@@ -261,8 +286,7 @@ export function ductHoverFar(d: DuctDesign, deployed = false): T.BufferGeometry[
       new T.Vector3(.04, .5, .5), new T.Vector3(.04, 1.22, 1.12), new T.Vector3(.04, 1.22, 1.36), new T.Vector3(.04, .5, 1.5),
     ]])
     pieces.push(fin)
-  } else if (d.wing === 'low') pieces.push(box(2.2, .06, .4, 0, .78, 1.6))
-  else {
+  } else if (d.wing !== 'low') {
     if (d.wing === 'vee') for (const s of [-1, 1]) pieces.push(box(.08, .8, .46, s * .45, .95, 1.42, .3, -s * .3))
     else pieces.push(box(.1, .8, .5, 0, .95, 1.42, .3))
     pieces.push(box(2.0, .05, .36, 0, top, 1.64))
@@ -273,3 +297,18 @@ export function ductHoverFar(d: DuctDesign, deployed = false): T.BufferGeometry[
 
 /** What the game builds: Lowwing, at whatever detail a level asks for. */
 export const LOWWING_SPEC: HoverSpec = { id: LOWWING.id, paint: LOWWING.paint, accent: LOWWING.accent, build: (detail, moving) => buildDuctHover(LOWWING, detail, moving), far: deployed => ductHoverFar(LOWWING, deployed) }
+
+const lowwingStudies: DuctDesign[] = [
+  { ...LOWWING, name: 'Sunfish', waist: 1.17, stripe: false, vent: 1.28,
+    span: { crest: .16, elbow: .03, sweep: -.28, reach: .99, chord: .62 } },
+  { ...LOWWING, name: 'Tern', waist: .86, vent: 1.13, chine: 'chrome',
+    span: { crest: .45, elbow: .28, sweep: -.035, reach: 1, chord: .36 } },
+  { ...LOWWING, name: 'Nautilus', waist: 1.025, box: .53, vent: 1.36, stripe: false,
+    span: { crest: .075, elbow: .31, sweep: .095, reach: .91, chord: .48 } },
+]
+
+export const LOWWING_FORMS: readonly HoverSpec[] = [LOWWING_SPEC, ...lowwingStudies.map((d): HoverSpec => ({
+  ...LOWWING_SPEC, variant: d.name,
+  build: (detail, moving) => buildDuctHover(d, detail, moving),
+  far: deployed => ductHoverFar(d, deployed),
+}))]

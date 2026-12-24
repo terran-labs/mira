@@ -5,15 +5,17 @@ import { R3_EYE, floating, round3Hull } from '../../src/vehicles/hovergen/round3
 import { R4_DESIGNS, buildRound4, round4Far } from '../../src/vehicles/hovergen/round4'
 import { R3_BUDGET, Round3Hover, type HoverSpec } from '../../src/vehicles/hovergen/Round3Hover'
 import { hover } from '../../src/dev/vehicleLab/exhibits/hover'
+import { LOWWING_FORMS } from '../../src/vehicles/hover/lowwing'
 import { filterDesigns, countStats } from '../../src/dev/vehicleLab/logic'
 
 const specOf = (d: typeof R4_DESIGNS[number]): HoverSpec => ({ id: d.id, paint: d.paint, accent: d.accent, build: detail => buildRound4(d, detail), far: () => round4Far(d) })
 
 describe('hovercraft round four', () => {
-  it('opens by default in the lab and keeps the earlier rounds', async () => {
+  it('opens the newest round and keeps each earlier study selectable', async () => {
     const designs = await hover.designs()
-    expect(filterDesigns(designs).group).toBe('4')
-    expect(filterDesigns(designs).designs).toHaveLength(5)
+    expect(filterDesigns(designs).group).toBe(designs.at(-1)?.group)
+    expect(filterDesigns(designs, '5').designs.map(d => d.name)).toEqual(LOWWING_FORMS.map(d => d.variant ?? 'Lowwing'))
+    expect(filterDesigns(designs, '4').designs.map(d => d.id)).toEqual(R4_DESIGNS.map(d => d.id))
     for (const [group, n] of [['3', 10], ['2', 5], ['1', 5]] as const) expect(filterDesigns(designs, group).designs).toHaveLength(n)
     expect(new Set(R4_DESIGNS.map(d => [d.head, d.duct, d.wing, d.nose, d.shoulder, d.blade].join())).size).toBe(5)
   })

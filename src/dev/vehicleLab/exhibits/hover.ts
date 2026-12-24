@@ -20,24 +20,54 @@ import { R3_DESIGNS, R3_EYE } from '../../../vehicles/hovergen/round3'
 import { Round3Hover, type HoverSpec } from '../../../vehicles/hovergen/Round3Hover'
 import { R4_DESIGNS, buildRound4, round4Far } from '../../../vehicles/hovergen/round4'
 import type { LabExhibit, LabModel } from '../types'
+import { GameHover } from '../../../vehicles/hover/GameHover'
+import { LOWWING_FORMS } from '../../../vehicles/hover/lowwing'
 
 const BANK = 12 * Math.PI / 180
+const dives = LOWWING_FORMS.map(form => ({
+  form, id: 'dive-' + (form.variant ?? 'Lowwing').toLowerCase(), name: form.variant ?? 'Lowwing',
+}))
+
+/** The actual game's hinges, lamps and pad fields, including the deployed detail models. */
+function diveStudy(id: string): LabModel {
+  const { form } = dives.find(d => d.id === id)!
+  const craft = new GameHover(form)
+  craft.attach()
+  let sub = false
+  return {
+    object: craft.object, groundY: -.5, cockpit: { eye: craft.eye.clone() },
+    lods: ['Close', 'Medium', 'Silhouette'], lodDistances: [30, 120],
+    setLod(level) { craft.setLevel(Math.max(0, Math.min(level, 2)) as 0 | 1 | 2) },
+    setColors(body, accent) { craft.setColors(body, accent) },
+    resetColors() { craft.setColors(form.paint, form.accent) },
+    controls: [{ kind: 'toggle', id: 'hover.dive', label: 'Deploy submarine', value: false, onChange: on => { sub = on } }],
+    update(dt, state) {
+      const light = state.headlights ? 1 : 0
+      craft.setSubMode(sub, state.animate ? state.pitch * .25 : 0, dt)
+      craft.update(state.animate ? state.steer : 0, state.animate ? Math.max(0, state.throttle) : .4,
+        state.braking, true, dt, .5, undefined, 0, light, light)
+    },
+    dispose() { craft.dispose() },
+  }
+}
 
 export const hover: LabExhibit = {
   id: 'hover',
   title: 'Mira hovercraft',
   section: 'Design studies',
   groupLabel: 'Round',
-  heading: group => group === '4' ? 'Mira hovercraft: round 4, five variations on the red one\'s duct and intakes with the silver one\'s wing' : group === '3' ? 'Mira hovercraft: round 3, ten explorations with every fitting built into the hull' : group === '2' ? 'Mira hovercraft: round 2, original proportions and buggy details' : 'Mira hovercraft: round 1, five bodies on the current hull\'s footprint',
+  heading: group => group === '5' ? 'Lowwing and three new hulls' : group === '4' ? 'Mira hovercraft: round 4, five variations on the red one\'s duct and intakes with the silver one\'s wing' : group === '3' ? 'Mira hovercraft: round 3, ten explorations with every fitting built into the hull' : group === '2' ? 'Mira hovercraft: round 2, original proportions and buggy details' : 'Mira hovercraft: round 1, five bodies on the current hull\'s footprint',
   async designs() {
     return [
       ...HOVER_DESIGNS.map(d => ({ id: d.id, name: d.name, notes: [d.blurb, 'Fits the current collision hull; four lift ports, one swivelling thruster, glass over the ride camera'], group: '1' })),
       ...HERITAGE_DESIGNS.map(d => ({ id: d.id, name: d.name, notes: [d.notes, 'Sized alongside the 4.01 m long, 2.69 m wide buggy. Shared materials, cockpit and three detail levels.'], group: '2' })),
       ...R3_DESIGNS.map(d => ({ id: d.id, name: d.name, notes: [d.notes, 'Original proportions at buggy size. Lamps, vents and wing supports are part of the hull. Cockpit and three detail levels.'], group: '3' })),
       ...R4_DESIGNS.map(d => ({ id: d.id, name: d.name, notes: [d.notes, 'The deck rises in a coaming round the cockpit. Lamps follow the nose outline, lift ports sit in belly blisters, and the thruster is the end of its cowl, closed behind the glow.'], group: '4' })),
+      ...dives.map(({id, name}) => ({ id, name, notes: ['Deploy the submarine to see the pads retract, the wings sweep back and the bow planes unfold.'], group: '5' })),
     ]
   },
   async build(info) {
+    if (info.group === '5') return diveStudy(info.id)
     if (info.group === '4') {
       const d = R4_DESIGNS.find(x => x.id === info.id)!
       const spec: HoverSpec = { id: d.id, paint: d.paint, accent: d.accent, build: detail => buildRound4(d, detail), far: () => round4Far(d) }

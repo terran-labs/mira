@@ -16,7 +16,7 @@ import { attackAngle, planeCommand } from './hover/hullFluid'
 import { defaultPreset, definePresets } from '../../shared/presets'
 import { Vehicle, type LiquidTransitionFx } from './Vehicle'
 import { GameHover } from './hover/GameHover'
-import { LOWWING_SPEC } from './hover/lowwing'
+import { LOWWING_SPEC, LOWWING_FORMS } from './hover/lowwing'
 import { headsIntoWater, HoverSubPhysics, waterSurface } from './hover/subPhysics'
 import { RayCaster } from './rayCast'
 import { BodyWriter } from './bodyWrite'
@@ -299,6 +299,9 @@ export function padForce(gap: number, rate = 0, scale = 1): number {
  * ship" for now.
  */
 export const HOVER_DESIGN = LOWWING_SPEC
+export const hoverForm = defineParam<number>({ id: 'hover.form', label: 'Lowwing hull (next build)', scope: 'client', group: 'Hovercraft', default: 0, min: 0, max: 3, step: 1, choices: [0, 1, 2, 3] })
+const studyForm = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('study1065')
+if (studyForm && /^[0-3]$/.test(studyForm)) hoverForm.value = Number(studyForm)
 
 const TARGET_NORMAL_Y_RATIO = 0.55 / Math.sqrt(1 - 0.55 * 0.55)
 
@@ -392,7 +395,7 @@ export class Hovercraft extends Vehicle {
   constructor(game: Game, terrain: Terrain, position: THREE.Vector3, heading = 0) {
     super(game,terrain,position,heading)
     this.object.add(this.ridePosition)
-    const study=this.study=new GameHover(HOVER_DESIGN)
+    const study=this.study=new GameHover(LOWWING_FORMS[hoverForm.value] ?? HOVER_DESIGN)
     this.object.add(study.object);study.attach()
     this.ridePosition.position.copy(study.eye)
     // The driver sits in a real cockpit, so the ride camera hides nothing (PATTERN.md rule 3).

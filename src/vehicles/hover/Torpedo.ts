@@ -38,8 +38,8 @@ const foil = (rows: number[][], n = 18, around = 18) => loft(surfRings(rows, n, 
  * the lip and fine at the exit. `hw` and `hh` are the outer half sizes and `e` the section's
  * squareness (2 is round).
  */
-function duct(hw: number, hh: number, length: number, wall: number, e = 2, around = 32): THREE.BufferGeometry {
-  const steps = 16, rings: THREE.Vector3[][] = []
+function duct(hw: number, hh: number, length: number, wall: number, e = 2, around = 32, steps = 16): THREE.BufferGeometry {
+  const rings: THREE.Vector3[][] = []
   // Start and end amidships on the outer skin, where the seam in the normals cannot show.
   for (let k = 0; k <= steps; k++) {
     const a = (Math.PI / 2 + k / steps * Math.PI * 2) % (Math.PI * 2), u = (1 - Math.cos(a)) / 2
@@ -52,9 +52,9 @@ function duct(hw: number, hh: number, length: number, wall: number, e = 2, aroun
 /** A rotor about the z axis: a hub and pitched blades, as one piece. */
 function rotor(radius: number, hub: number, blades: number, pitch: number): THREE.BufferGeometry {
   const chord = radius * .5
-  const parts = [pod([[-hub * 2.4, .004, .004, .004, 0, 2], [-hub * .9, hub, hub, hub, 0, 2], [hub * .9, hub, hub, hub, 0, 2], [hub * 2.6, .004, .004, .004, 0, 2]], 5, 14)]
+  const parts = [pod([[-hub * 2.4, .004, .004, .004, 0, 2], [-hub * .9, hub, hub, hub, 0, 2], [hub * .9, hub, hub, hub, 0, 2], [hub * 2.6, .004, .004, .004, 0, 2]], 1, 8)]
   for (let i = 0; i < blades; i++) {
-    const blade = foil([[0, hub * .6, -chord / 2, chord, .18], [0, (hub + radius) / 2, -chord * .46, chord * .92, .15], [0, radius, -chord * .3, chord * .6, .12]], 6, 10)
+    const blade = foil([[0, hub * .6, -chord / 2, chord, .18], [0, (hub + radius) / 2, -chord * .46, chord * .92, .15], [0, radius, -chord * .3, chord * .6, .12]], 2, 6)
     blade.rotateY(pitch).rotateZ(i * Math.PI * 2 / blades)
     parts.push(blade)
   }
@@ -109,24 +109,45 @@ function mirrorPieces(pieces: Piece[]): Piece[] {
 
 function buildSides(reduced: boolean) {
   const left = buildFittings(reduced)
-  const right = { rings: mirrorPieces(left.rings), planes: mirrorPieces(left.planes), fore: mirrorX(left.fore), aft: mirrorX(left.aft) }
+  const right = { rings: mirrorPieces(left.rings), planes: mirrorPieces(left.planes),
+    fore: left.fore && mirrorX(left.fore), aft: left.aft && mirrorX(left.aft) }
   for (const pieces of [left.lower, left.upper, left.rings, left.planes, right.rings, right.planes]) {
     for (const [shape] of pieces) markSharedGeometry(shape)
   }
-  markSharedGeometry(left.fore); markSharedGeometry(left.aft)
-  markSharedGeometry(right.fore); markSharedGeometry(right.aft)
+  for (const g of [left.fore, left.aft, right.fore, right.aft]) if (g) markSharedGeometry(g)
   return { ...left, right }
 }
 
 // Option 3 from the hover sub study. Both sides and every craft reuse these procedural meshes.
 const geometryCache = new Map<boolean, ReturnType<typeof buildSides>>()
 
+/** Count the same cached parts the model will draw before choosing the hull. */
+export function fittingTriangles(reduced: boolean): number {
+  const g = fittings(reduced)
+  let total = 0
+  const count = (part: THREE.BufferGeometry) => (part.index?.count ?? part.attributes.position.count) / 3
+  for (const [part] of [...g.lower, ...g.upper, ...g.rings, ...g.planes, ...g.right.rings, ...g.right.planes]) total += count(part)
+  for (const rotor of [g.fore, g.aft, g.right.fore, g.right.aft]) if (rotor) total += count(rotor)
+  return total
+}
+
+function fittings(reduced: boolean) {
+  let geometry = geometryCache.get(reduced)
+  if (!geometry) {
+    geometry = buildSides(reduced)
+    geometryCache.set(reduced, geometry)
+  }
+  return geometry
+}
+
 function buildFittings(reduced: boolean) {
-  const fin = (rows: number[][], sections = 18) => foil(rows, reduced ? Math.max(3, Math.floor(sections / 3)) : sections, reduced ? 8 : 18)
+  // At middle distance the open duct and its illuminated bore survive.
+  // The counter-rotating blades and fixed stator are close fittings only.
+  const fin = (rows: number[][], sections = 18) => foil(rows, reduced ? rows.length - 1 : sections === 18 ? 5 : 2, reduced ? 4 : 8)
   const ring = (radius: number, length: number, wall: number, z: number) =>
-    duct(radius, radius, length, wall, 2, reduced ? 12 : 32).translate(0, 0, z)
-  const stator = combine([0, 1, 2].map(i => foil([[0, .04, -.07, .13, .12], [0, .168, -.06, .11, .12]], 4, 10)
-    .rotateZ(i * Math.PI * 2 / 3 + .5)))
+    duct(radius, radius, length, wall, 2, reduced ? 8 : 18, reduced ? 4 : 8).translate(0, 0, z)
+  const stator = reduced ? [] : [0, 1, 2].map(i => foil([[0, .04, -.07, .13, .12], [0, .168, -.06, .11, .12]], 1, 4)
+    .rotateZ(i * Math.PI * 2 / 3 + .5))
   const lower: Piece[] = [
     [fin([[0, 0, 0, 1, .075], [0, .2, .14, .86, .075], [0, .37, .27, .72, .08]]), 'paint'],
   ]
@@ -137,8 +158,8 @@ function buildFittings(reduced: boolean) {
   const rings: Piece[] = [
     [combine([
       ring(.19, .32, .035, -.16),
-      pod([[-.8, .03, .03, .03, 0, 2], [-.5, .055, .055, .055, 0, 2], [.04, .055, .055, .055, 0, 2], [.2, .01, .01, .01, 0, 2]], 6, 16),
-      stator,
+      pod([[-.8, .03, .03, .03, 0, 2], [-.5, .055, .055, .055, 0, 2], [.04, .055, .055, .055, 0, 2], [.2, .01, .01, .01, 0, 2]], reduced ? 1 : 2, reduced ? 6 : 8),
+      ...stator,
     ]), 'paint'],
     [ring(.158, .08, .012, -.04), 'drive'],
   ]
@@ -146,7 +167,7 @@ function buildFittings(reduced: boolean) {
     [fin([[0, 0, 0, .42, .08], [.34, 0, .05, .34, .08], [.7, -.02, .14, .19, .08]]), 'paint'],
     [fin([[.4, -.003, .062, .32, .095], [.705, -.02, .143, .185, .095]], 8), 'edge'],
   ]
-  return { lower, upper, rings, planes, fore: rotor(.15, .058, 5, .62), aft: rotor(.15, .058, 5, -.62) }
+  return { lower, upper, rings, planes, fore: reduced ? undefined : rotor(.15, .058, 5, .62), aft: reduced ? undefined : rotor(.15, .058, 5, -.62) }
 }
 
 export class Torpedo {
@@ -159,12 +180,10 @@ export class Torpedo {
   private lastFold = NaN
   private lastTrim = NaN
 
+  readonly fittings: THREE.Mesh[] = []
+
   constructor(root: THREE.Group, private readonly materials: Record<Surface, THREE.MeshStandardMaterial>, reduced: boolean) {
-    let geometry = geometryCache.get(reduced)
-    if (!geometry) {
-      geometry = buildSides(reduced)
-      geometryCache.set(reduced, geometry)
-    }
+    const geometry = fittings(reduced)
     const add = (name: string, pieces: Piece[], at: Pivot) => {
       const group = new THREE.Group()
       group.name = name
@@ -174,6 +193,7 @@ export class Torpedo {
         const mesh = new THREE.Mesh(shape, materials[surface])
         mesh.castShadow = mesh.receiveShadow = true
         group.add(mesh)
+        this.fittings.push(mesh)
       }
       root.add(group)
       return group
@@ -188,6 +208,7 @@ export class Torpedo {
       const group = this.rings[side], shapes = side ? right : geometry
       // Mirrored, a turn about z runs the other way: the right rotors spin at the opposite rate.
       const turn = side ? -1 : 1
+      if (!shapes.fore || !shapes.aft) continue
       const fore = new THREE.Mesh(shapes.fore, materials.chrome)
       const aft = new THREE.Mesh(shapes.aft, materials.chrome)
       fore.userData.torpedoRotor = 'fore'
