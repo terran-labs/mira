@@ -55,6 +55,8 @@ export interface IceFaunaHandle {
   plan(): IcePlan
   /** Triangles in the batched animals at the near, middle and far levels. */
   triangles(): readonly number[]
+  /** Every animal as last drawn: name, what it is doing, where, and whether it is shown. For tools and capture scripts. */
+  animals(): { name: string; act: string; x: number; y: number; z: number; shown: boolean }[]
 }
 
 /** Distances (metres, before fauna.range) each kind is drawn near, middle and at all. */
@@ -348,6 +350,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     update,
     plan: current,
     triangles: () => smoothBatch.triangles.map((t, i) => t + furBatch.triangles[i]),
+    animals: () => [...penguins.flat(), ...seals, ...foxes].map(a => ({ name: a.root.name, act: a.body.act, x: a.x, y: a.body.y, z: a.z, shown: a.root.visible })),
     dispose(): void {
       if (active === handle) active = null
       disposed = true
