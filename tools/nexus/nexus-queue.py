@@ -77,6 +77,8 @@ HEAD_START_S = 1800  # how much later than another job an accepted one may come 
 # to other people, so a gate on the load alone would have parked the whole line behind a number we do not make.
 BUSY_LIMIT = float(os.environ.get('NEXUS_BUSY_LIMIT') or 0.75 * os.cpu_count())
 LOAD_LIMIT = float(os.environ.get('NEXUS_LOAD_LIMIT') or 2 * os.cpu_count())
+# How long `wait` waits for a release's suite to start before it ends with the reason, so that somebody decides (#1050).
+RELEASE_WAITS_S = float(os.environ.get('NEXUS_RELEASE_WAITS_S') or 900)
 GATE = ROOT / 'gate'  # what holds the line now and since when, written by the worker for `list`
 # Longer than the scripts' own limits, which stop the work itself; this one also covers a wait for a slot.
 LIMIT_S = {'suite': 2 * 3600, 'capture': 2 * 3600, 'film': 3 * 3600, 'cost': 3 * 3600, 'rest': 2 * 3600, 'run': 2 * 3600}
@@ -394,6 +396,30 @@ def holds(box):
     return '+'.join(by), ' and '.join(why)
 
 
+def say_release_waits(jid):
+    """End `wait` with exit 3 and the reason when a release's suite has not started within RELEASE_WAITS_S. The gate
+    holds it like every other job, because the box belongs to other people too; so the release gets a decision
+    instead of a wait without end. The job keeps its place. For any other job, and once it runs, this does nothing."""
+    try:
+        job = json.loads((WAITING / f'{jid}.json').read_text())
+    except FileNotFoundError:
+        return
+    if 'type' not in job or rank(job, set())[0][0] != 0:
+        return
+    try:
+        gate = json.loads(GATE.read_text())
+        why = gate['why'] if time.time() - gate['seen'] < 60 else ''
+    except (OSError, ValueError, KeyError):
+        why = ''
+    order = [j['id'] for j in in_order()[0]]
+    why = why or f"{order.index(jid) if jid in order else 0} jobs go before it and {len([j for j in jobs(RUNNING) if 'type' in j])} are running"
+    print(f"NEXUS RELEASE WAITS {jid} has not started after {RELEASE_WAITS_S / 60:.0f} minutes: {why}.\n"
+          'It keeps its place in the line. Tell the coordinator, who decides:\n'
+          f'  wait on, up to as long again:  python3 ~/mira-runner/nexus-queue.py wait {jid}\n'
+          '  or run this suite on the Mac:  tools/ship.sh ... --beta with MIRA_BETA_SUITE_ON_MAC=<reason> (ops/RELEASE.md)')
+    sys.exit(3)
+
+
 def room(kind, live, fresh, box, memory):
     """'yes' when one more job of this kind fits now beside the kinds in `live`, 'enough' when there are as many
     of its kind as may run together, 'full' when the box has too little left. `fresh` are those started so
@@ -618,9 +644,12 @@ elif what == 'list':
 elif what == 'stale':
     stale(rest[0] if rest else None)
 elif what == 'wait' and rest:
+    asked = time.time()
     while not (DONE / f'{rest[0]}.json').exists():
         if not any((d / f'{rest[0]}.json').exists() for d in (WAITING, RUNNING, DONE)):
             sys.exit(f'no job {rest[0]}')
+        if time.time() - asked > RELEASE_WAITS_S:
+            say_release_waits(rest[0])
         time.sleep(2)
     print((RESULTS / f'{rest[0]}.txt').read_text(), end='')
 elif what == 'drop' and rest:

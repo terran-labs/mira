@@ -49,5 +49,4 @@ fi
 : "${VITEST_MAX_WORKERS:=$_vitest_default}"; : "${VITEST_MAX_THREADS:=$_vitest_default}"; : "${VITEST_MAX_FORKS:=$_vitest_default}"
 export VITEST_MAX_WORKERS VITEST_MAX_THREADS VITEST_MAX_FORKS
 [ "$*" = status ] && exec python3 "$(dirname "$0")/heavy.py" status
-[ -n "${MIRA_HEAVY_BYPASS:-}" ] && exec nice -n 5 "$@"
 exec python3 "$(dirname "$0")/heavy.py" "$@"
