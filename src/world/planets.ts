@@ -49,13 +49,10 @@ export function stampLinkVersion(code: string): string {
 
 /** Use only when an entry creates a world, before it becomes an ordinary versioned link. */
 export function freshAlpineWorldCode(code: string): string {
-  if (!code.startsWith('alpine.')) return code
-  // A code that already names its revision was written before now (a saved or shared world): it opens
-  // the ground it always had, so it gains no link version here. Every caller passes a twinWorldCode,
-  // which never names one (tests/core/start-world.test.ts holds both).
-  if (/(?:~|,)terrain\.alpineRevision=/.test(code)) return code
-  // A fresh world's code is written now, so it carries the current link version (#827).
-  return stampLinkVersion(`${code}${code.includes('~') ? ',' : '~'}terrain.alpineRevision=${ALPINE_SIERRA_REVISION}`)
+  if (code.startsWith('alpine.') && !/(?:~|,)terrain\.alpineRevision=/.test(code)) {
+    code += (code.includes('~') ? ',' : '~') + `terrain.alpineRevision=${ALPINE_SIERRA_REVISION}`
+  }
+  return stampLinkVersion(code)
 }
 
 /** A fresh seed for a newly picked planet. Not used for generation itself, so Math.random is fine. */

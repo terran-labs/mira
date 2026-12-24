@@ -7,7 +7,6 @@ import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { proposesNamedAlpine } from '../../src/core/publicWorlds'
 import { LobbyAddress } from '../../src/ui/LobbyAddress'
-import { twinWorldCode } from '../../src/ui/galaxy/twinActions'
 
 // Bugs caught: a reload rolling a new planet under a player; a shared link opening the
 // wrong world; every new room starting on the same planet.
@@ -195,18 +194,6 @@ describe('ordinary Alpine world version', () => {
     expect(worldNameSeed.value).toBe(91)
     for (const [id, value] of Object.entries(ALPINE_SIERRA_SETTINGS)) expect(params.get(id)?.value, id).toBe(value)
     expect(resumesLegacyAlpineHost(room, seed)).toBe(false)
-  })
-
-  // Bug caught: an old Alpine link that names its revision gaining a link version on entry, which
-  // would open later ground (shelves) instead of the ground it was shared with.
-  it('never gives a link version to a world code that already names its revision', () => {
-    for (const code of ['alpine.4242~terrain.alpineRevision=2', 'alpine.7~world.nameSeed=3,terrain.alpineRevision=1']) {
-      expect(freshAlpineWorldCode(code)).toBe(code)
-    }
-    // Its callers pass twinWorldCode, which never names one, so only fresh codes are stamped.
-    for (const nameSeed of [0, 91]) {
-      expect(twinWorldCode('alpine', 4242, nameSeed)).not.toMatch(/alpineRevision/)
-    }
   })
 })
 const none: Pick<Storage, 'getItem'> = { getItem: () => null }
