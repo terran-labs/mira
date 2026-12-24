@@ -1,4 +1,4 @@
-/** The one material all of Obsidian's native plants wear (issue #864). */
+/** The one material all the native plants of Fire's obsidian country wear (issue #864). */
 import * as T from 'three/webgpu'
 import {
   Fn, attribute, cameraPosition, float, length, mix, modelWorldMatrix, normalViewGeometry,
@@ -17,7 +17,7 @@ export function obsidianSurface(worldSize: number) {
   /** 0 by day, 1 after dark. */
   const night = uniform(0)
   const material = new T.MeshStandardNodeMaterial({ side: T.DoubleSide })
-  material.name = 'Obsidian native plants'
+  material.name = 'Obsidian country plants'
   if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
   const flesh = attribute('flesh', 'vec4')
 

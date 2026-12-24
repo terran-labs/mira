@@ -9,7 +9,10 @@ import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { nearEnclosurePlan } from '../../src/world/terrain/caves/enclosurePlan'
 import { shadowQuality } from '../../src/world/sky/skyParams'
+import { fireRadius, fireSites } from '../../src/world/terrain/fireFlora/layout'
+import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { bankAt } from '../../src/world/terrain/lavaBanks'
+import { WELL_INSIDE, glassCountry } from '../../src/world/terrain/obsidianFlora/country'
 import { createObsidianGrove } from '../../src/world/terrain/obsidianFlora/grove'
 import { ObsidianFlora } from '../../src/world/terrain/obsidianFlora/ObsidianFlora'
 import { growPlant } from '../../src/world/terrain/obsidianFlora/plants'
@@ -24,12 +27,30 @@ import { materializationPointOf } from '../../src/world/terrain/spawn'
 import { validateShaderMesh } from '../lib/shaderScope'
 import { sharedTerrain } from './sharedTerrain'
 
-const SEEDS = [373048, 1, 4242, 90210]
-function world(seed: number, on = 1, planet: 'obsidian' | 'volcanic' = 'obsidian') {
+const SEEDS = [373048, 1]
+/** Obsidian is a region of the Fire world (#1093); `obsidian` is a world saved with the old look. */
+type Planet = 'obsidian' | 'volcanic' | 'alpine'
+const WORLDS: [Planet, number][] = [['obsidian', 373048], ['obsidian', 1], ['volcanic', 373048], ['volcanic', 7]]
+function world(seed: number, on = 1, planet: Planet = 'obsidian') {
   applyPlanet(planet, seed)
   params.set(floraLivingArrival.def.id, on)
   snapSeaLevel()
   return new HeightSampler(sharedTerrain(seed, currentTerrainSettings()))
+}
+/** What Fire's own forest needs to know of the lava to stand where it stands in the game. */
+function fireGround(sampler: HeightSampler) {
+  const { lava, size } = sampler.data
+  return {
+    liquid: (x: number, z: number) => lavaSurfaceAt(lava, x, z, 0),
+    banks: {
+      worldSize: size, strips: lava.rivers.map(r => ({ points: r.points, half: r.width / 2 })),
+      discs: [...lava.pools, ...(lava.lake ? [lava.lake] : [])],
+    },
+  }
+}
+function fireForest(sampler: HeightSampler) {
+  const { liquid, banks } = fireGround(sampler)
+  return fireSites(sampler, liquid, banks).map(p => ({ x: p.x, z: p.z, radius: fireRadius(p.kind, p.scale) }))
 }
 afterAll(() => {
   for (const p of [floraLivingArrival, obsidianFloraReach, obsidianFloraBudget, shadowQuality]) params.set(p.def.id, p.def.default)
@@ -54,16 +75,17 @@ describe('the shapes', () => {
   })
 })
 
-describe.each(SEEDS)('seed', seed => {
+describe.each(WORLDS)('%s, seed %i', (planet, seed) => {
   let sampler: HeightSampler
-  let sites: ReturnType<typeof obsidianPlantSites>
+  let sites: ReturnType<typeof obsidianPlantSites>, forest: ReturnType<typeof fireForest>
   beforeAll(() => {
-    sampler = world(seed)
-    sites = obsidianPlantSites(sampler.data, sampler)
+    sampler = world(seed, 1, planet)
+    forest = fireForest(sampler)
+    sites = obsidianPlantSites(sampler.data, sampler, [], forest)
   })
 
   it('gives every player the same plants, of every kind', () => {
-    expect(obsidianPlantSites(sampler.data, sampler)).toEqual(sites)
+    expect(obsidianPlantSites(sampler.data, sampler, [], forest)).toEqual(sites)
     expect(new Set(sites.map(s => s.kind)).size).toBe(OBSIDIAN_KINDS.length)
   })
 
@@ -110,7 +132,18 @@ describe.each(SEEDS)('seed', seed => {
     expect(wrong).toEqual([])
   })
 
-  it('fills the first view: a flowering globe, globes, reeds and ferns close by on each side of the lane', () => {
+  it('stands plants on black glass only, never on red soil or through a tree or fern that Fire already grows', () => {
+    const { size, settings } = sampler.data, wrong: string[] = []
+    for (const s of sites) {
+      if (!(glassCountry(settings.look, s.x, s.z, size) > WELL_INSIDE)) wrong.push(`${s.kind} off the glass`)
+      if (forest.some(o => wrapDistance(o.x, o.z, s.x, s.z, size) < o.radius + s.radius)) wrong.push(`${s.kind} through a Fire plant`)
+    }
+    expect(wrong).toEqual([])
+    expect(forest.length > 0).toBe(planet === 'volcanic')
+  })
+
+  // Fire's arrival is on its red soil, so only the old look opens on a garden.
+  if (planet === 'obsidian') it('fills the first view: a flowering globe, globes, reeds and ferns close by on each side of the lane', () => {
     const start = materializationPointOf(sampler), f = arrivalForward(start.heading)
     for (const hand of [1, -1]) {
       const seen = sites.filter(s => {
@@ -125,8 +158,8 @@ describe.each(SEEDS)('seed', seed => {
 })
 
 describe('the setting', () => {
-  it('off, and on any other world, grows nothing and loads nothing', async () => {
-    for (const [on, planet] of [[0, 'obsidian'], [1, 'volcanic']] as const) {
+  it('off, and on a world with no obsidian country, grows nothing and loads nothing', async () => {
+    for (const [on, planet] of [[0, 'obsidian'], [0, 'volcanic'], [1, 'alpine']] as const) {
       const sampler = world(1, on, planet), scene = new T.Scene()
       expect(obsidianPlantSites(sampler.data, sampler)).toEqual([])
       const flora = new ObsidianFlora(scene, sampler, new T.PerspectiveCamera(), () => true, () => [])
@@ -142,7 +175,7 @@ describe('the setting', () => {
 
 describe('the arrival view', () => {
   it('keeps to the triangles and draws a desktop at High and a phone at Medium can afford', () => {
-    for (const seed of SEEDS.slice(0, 2)) {
+    for (const seed of SEEDS) {
       const sampler = world(seed), scene = new T.Scene()
       const grove = createObsidianGrove(scene, sampler, [])!
       const start = materializationPointOf(sampler), f = arrivalForward(start.heading)
@@ -177,6 +210,24 @@ describe('the arrival view', () => {
       params.set(shadowQuality.def.id, on)
       grove.update(1 / 60, camera)
       expect(grove.stats().shadows > 0).toBe(on > 0)
+    }
+    grove.dispose()
+  })
+
+  it('grows on Fire itself, the world a new game offers, and keeps to its budget there', () => {
+    const sampler = world(7, 1, 'volcanic'), scene = new T.Scene()
+    const grove = createObsidianGrove(scene, sampler, [], fireGround(sampler))!
+    const spire = grove.sites.find(s => s.kind === 'spire')!
+    for (const [level, profile, triangles] of [[3, 'desktop', 90000], [2, 'mobile', 25000]] as const) {
+      const preset = presetFor(level, profile)
+      for (const p of [obsidianFloraReach, obsidianFloraBudget, shadowQuality]) params.set(p.def.id, preset[p.def.id] as number)
+      const camera = new T.PerspectiveCamera(60, 16 / 9, 0.1, 3000)
+      camera.position.set(spire.x, spire.y + 3, spire.z + 14)
+      camera.lookAt(spire.x, spire.y + 1, spire.z)
+      camera.updateMatrixWorld()
+      grove.update(1 / 60, camera)
+      expect(grove.stats().triangles).toBeGreaterThan(0)
+      expect(grove.stats().triangles).toBeLessThanOrEqual(triangles)
     }
     grove.dispose()
   })

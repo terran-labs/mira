@@ -4,14 +4,13 @@ import type { System } from '../../../core/Game'
 import '../../../../shared/obsidianFloraParams'
 import type { TerrainData } from '../generate'
 import type { HeightSampler } from '../sampler'
-import type { createObsidianGrove } from './grove'
-
-/** palettes.ts: 5 is Obsidian. */
-const LOOK_OBSIDIAN = 5
+import { hasGlassCountry } from './country'
+import type { FireGround, createObsidianGrove } from './grove'
 
 /**
- * Obsidian's native plants (issue #864). Only this lifecycle loads at boot. The plants themselves
- * are fetched on Obsidian alone, and only with `flora.livingArrival` on.
+ * The native plants of Fire's obsidian country (issues #864, #1093). Only this lifecycle loads at boot.
+ * The plants themselves are fetched only where a world has such country (country.ts), and only with
+ * `flora.livingArrival` on.
  *
  * It notices a new world by its terrain data. `rebuild` says the new world's grottos are laid out,
  * so the plants can keep clear of them.
@@ -29,6 +28,7 @@ export class ObsidianFlora implements System {
   constructor(
     private scene: Scene, private sampler: HeightSampler, private camera: Camera,
     private entered: () => boolean, private grottos: () => readonly { x: number; z: number }[],
+    private ground?: () => FireGround,
   ) { this.laid = sampler.data }
 
   /** Triangles, draw calls and shadow draws of the plants now drawn. */
@@ -48,18 +48,25 @@ export class ObsidianFlora implements System {
     this.grove = undefined
   }
 
+  private looked?: { data: TerrainData; glass: boolean }
+  /** Has this world any glass country? Asked every frame, so it is worked out once for each world. */
+  private glassy(data: TerrainData): boolean {
+    if (this.looked?.data !== data) this.looked = { data, glass: hasGlassCountry(data) }
+    return this.looked.glass
+  }
+
   private startLoad(): Promise<void> | undefined {
     const data = this.sampler.data
     if (this.built && this.built !== data) this.clear()
     if (this.built === data || this.laid !== data) return this.loading
-    if (Math.round(data.settings.look) !== LOOK_OBSIDIAN || !((data.settings.livingArrival ?? 0) > 0)) return undefined
+    if (!((data.settings.livingArrival ?? 0) > 0) || !this.glassy(data)) return undefined
     if (!this.entered() || performance.now() < this.retryAt) return undefined
     this.built = data
     const revision = this.revision
     const task = import('./grove').then(({ createObsidianGrove }) => {
       if (revision !== this.revision) return
       if (this.sampler.data !== data || !this.entered()) { this.built = undefined; return }
-      this.grove = createObsidianGrove(this.scene, this.sampler, this.grottos())
+      this.grove = createObsidianGrove(this.scene, this.sampler, this.grottos(), this.ground?.())
     }).catch(err => {
       if (revision === this.revision) {
         this.built = undefined

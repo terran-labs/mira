@@ -1,4 +1,4 @@
-/** Obsidian's native plants as drawn (issue #864): five shapes, three levels of detail each, all instanced. */
+/** The native plants of Fire's obsidian country as drawn (issues #864, #1093): five shapes, three levels of detail each, all instanced. */
 import * as T from 'three/webgpu'
 import { nearestImage } from '../../../../shared/wrap'
 import { obsidianFloraBudget, obsidianFloraReach } from '../../../../shared/obsidianFloraParams'
@@ -6,6 +6,8 @@ import { shadowQuality } from '../../sky/skyParams'
 import { terminatorLive } from '../../sky/terminator'
 import { seaLevel } from '../../seaLevel'
 import { prevailingWindHeading, prevailingWindStrength } from '../../weather/wind'
+import { fireRadius, fireSites } from '../fireFlora/layout'
+import type { BankSources } from '../lavaBanks'
 import type { HeightSampler } from '../sampler'
 import { growPlant, type Tier } from './plants'
 import { OBSIDIAN_KINDS, obsidianPlantSites, type ObsidianKind, type ObsidianSite } from './sites'
@@ -61,8 +63,16 @@ function pose(site: ObsidianSite, sampler: HeightSampler): T.Matrix4 {
   ).setPosition(at)
 }
 
-export function createObsidianGrove(scene: T.Scene, sampler: HeightSampler, grottos: readonly { x: number; z: number }[]) {
-  const sites = obsidianPlantSites(sampler.data, sampler, grottos)
+/** Where the liquid lies now, for laying out Fire's own forest again exactly as it was planted. */
+export interface FireGround { liquid: (x: number, z: number) => number; banks: BankSources }
+
+export function createObsidianGrove(
+  scene: T.Scene, sampler: HeightSampler, grottos: readonly { x: number; z: number }[], ground?: FireGround,
+) {
+  // Fire's own trees, ferns and cycads were there first. The old glass world has none.
+  const forest = ground ? fireSites(sampler, ground.liquid, ground.banks) : []
+  const sites = obsidianPlantSites(sampler.data, sampler, grottos,
+    forest.map(p => ({ x: p.x, z: p.z, radius: fireRadius(p.kind, p.scale) })))
   if (!sites.length) return null
   const size = sampler.data.size, half = size / 2
   const skin = obsidianSurface(size)

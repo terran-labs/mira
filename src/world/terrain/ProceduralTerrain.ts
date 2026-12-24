@@ -634,7 +634,8 @@ export class ProceduralTerrain implements Terrain {
         const body = this.liquidBodyAt(x, z)
         return body?.liquid === 'lava' || body?.frozen ? NaN : this.restSurface
       }, (x, z) => this.liquidHeightAt(x, z), () => this.sunDirScratch.y, game.world), 'Mire flora')
-    this.obsidianFlora = game.add(new ObsidianFlora(game.scene, this.sampler, game.camera, isFloraActive, () => this.grottos.layout()), 'Obsidian flora')
+    this.obsidianFlora = game.add(new ObsidianFlora(game.scene, this.sampler, game.camera, isFloraActive, () => this.grottos.layout(),
+      () => ({ liquid: (x, z) => this.liquidLevelAt(x, z), banks: this.volcanics.banks.current })), 'Obsidian flora')
     this.badlandsFlora = game.add(new BadlandsFlora(game.scene, this.sampler, game.camera, isFloraActive, () => this.grottos.layout(), game.world, () => game.renderer?.coordinateSystem), 'Badlands flora')
     this.biomeFlora = game.add(new BiomeFloraSystem(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null), 'Biome flora')
     this.biomeFlora.setRenderer(() => game.renderer)

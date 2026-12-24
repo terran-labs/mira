@@ -108,7 +108,7 @@ function stream(a: number, b: number, seed: number) {
 }
 
 /**
- * Every plant of a Badlands world. `keepOut` adds discs nothing may touch: the mushroom grottos,
+ * Every plant of a world saved or linked with the old Badlands look: Mars itself stays bare (owner, #864). `keepOut` adds discs nothing may touch: the mushroom grottos,
  * and any animal homes the world gives. Empty on every other world.
  */
 export function badlandsPlantSites(data: TerrainData, sampler: HeightSampler, keepOut: readonly Disc[] = []): PlantSite[] {

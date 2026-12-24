@@ -16,6 +16,10 @@ export interface FireSite {
   yaw: number
 }
 
+/** The room a plant's crown takes, in metres. */
+export const fireRadius = (kind: Species, scale: number) =>
+  scale * (kind === 'araucaria' || kind === 'fern' ? 3 : kind === 'cycad' ? 1.65 : 1)
+
 /** Reservations are local to this layout. These plants never enter the physics forest. */
 export function fireSites(sampler: HeightSampler, liquid: (x: number, z: number) => number, banks: BankSources) {
   const { data } = sampler,
@@ -56,7 +60,7 @@ export function fireSites(sampler: HeightSampler, liquid: (x: number, z: number)
       z = wrapCoord(rawZ, size)
     const tall = kind === 'araucaria' || kind === 'fern'
     const scale = (tall ? 0.85 : 0.68) + random() * 0.52
-    const radius = scale * (tall ? 3 : kind === 'cycad' ? 1.65 : 1)
+    const radius = fireRadius(kind, scale)
     if (planted.overlaps(x, z, radius)) return
     const y = sampler.heightAt(x, z)
     if (!Number.isFinite(y) || y - liquid(x, z) < 1.3 || sampler.normalAt(x, z, normal).y < (tall ? 0.85 : 0.93))

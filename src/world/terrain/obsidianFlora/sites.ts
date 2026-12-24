@@ -1,8 +1,9 @@
 /**
- * Where Obsidian's native plants stand (issue #864).
+ * Where the native plants of Fire's obsidian country stand (issues #864, #1093).
  *
  * A pure function of the world's seed and terrain, the same for every player: integer hashing and
- * + - * / sqrt only (noise.ts). No renderer imports.
+ * + - * / sqrt only (noise.ts), and the region of glass exactly as the terrain itself reads it
+ * (country.ts). No renderer imports.
  *
  * The plants grow in clumps with open floors between them. Three kinds of clump share the four
  * species: a stand of reeds in a hollow, a scatter of silver globes on open shelves, and a bank of
@@ -17,8 +18,8 @@ import { fbm, hash2, rng, subSeed } from '../noise'
 import type { HeightSampler } from '../sampler'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import { materializationPointOf } from '../spawn'
+import { WELL_INSIDE, glassCountry, glassRichness, hasGlassCountry } from './country'
 
-export const LOOK_OBSIDIAN = 5
 export const OBSIDIAN_KINDS = ['spire', 'globe', 'reed', 'fern', 'moss'] as const
 export type ObsidianKind = typeof OBSIDIAN_KINDS[number]
 
@@ -69,6 +70,10 @@ export const SHORE_CLEAR = 3.4
 
 const TAU = 6.283185307179586
 const NONE: readonly { x: number; z: number }[] = []
+const NOTHING: readonly Standing[] = []
+
+/** Something that already stands on the ground, and the room it takes. */
+export interface Standing { x: number; z: number; radius: number }
 
 /** The way the player faces on arrival, as a unit vector. Rounded, so every engine's sine gives the same one. */
 export function arrivalForward(heading: number): { x: number; z: number } {
@@ -79,9 +84,11 @@ export function arrivalForward(heading: number): { x: number; z: number } {
 
 export function obsidianPlantSites(
   data: TerrainData, sampler: HeightSampler, grottos: readonly { x: number; z: number }[] = NONE,
+  standing: readonly Standing[] = NOTHING,
 ): ObsidianSite[] {
   const sites: ObsidianSite[] = []
-  if (Math.round(data.settings.look) !== LOOK_OBSIDIAN || !((data.settings.livingArrival ?? 0) > 0)) return sites
+  if (!((data.settings.livingArrival ?? 0) > 0) || !hasGlassCountry(data)) return sites
+  const look = Math.round(data.settings.look)
   const { size, layout, lava } = data
   // The shared table reserves 80 m round a pad. These plants keep their own two distances instead.
   const occupied = structuralOccupancy({ ...data, layout: { ...layout, spawns: [] } })
@@ -96,6 +103,8 @@ export function obsidianPlantSites(
   }
   for (const cave of data.caves ?? []) reserve(cave, cave.clearRadius + 4)
   for (const g of grottos) reserve(g, 28)
+  // What Fire already grows keeps its place, with a step of open ground round it.
+  for (const s of standing) reserve(s, s.radius)
   for (const vent of data.vents) reserve(vent, 5)
   for (const cone of [layout.volcano, ...layout.cones]) reserve(cone, cone.calderaRadius + 12)
 
@@ -129,6 +138,7 @@ export function obsidianPlantSites(
     const shape = OBSIDIAN_SHAPE[kind]
     const lean = Math.sqrt(leanX * leanX + leanZ * leanZ)
     const radius = scale * (shape.radius + lean * shape.height * tall)
+    if (glassCountry(look, x, z, size) <= WELL_INSIDE) return null
     if (planted.overlaps(x, z, radius, 0.04)) return null
     const y = ground(x, z)
     if (!(y > SEA_LEVEL + SHORE_CLEAR)) return null
@@ -151,6 +161,9 @@ export function obsidianPlantSites(
     if (occupied.overlaps(x, z, radius, 2) || forest.overlaps(x, z, radius)) return null
     if (nearEnclosurePlan(data, x, z, radius + 6, y)) return null
     if (bankAt(banks, x, z, LAVA_CLEAR + radius, bank)) return null
+    // Thinner toward the edge of the glass. The chance comes from the place itself, not from `random`, so
+    // a world that is glass from edge to edge is planted just as it always was.
+    if (hash2(Math.floor(x * 8), Math.floor(z * 8), data.seed) / 4294967296 >= glassRichness(look, x, z, size)) return null
     const site: ObsidianSite = {
       x, y, z, kind, scale, tall, yaw, radius, leanX, leanZ, tint,
       trunkRadius: kind === 'spire' ? 0.075 * scale : 0, trunkHeight: kind === 'spire' ? shape.height * scale * tall : 0,
@@ -290,13 +303,13 @@ export function obsidianPlantSites(
     if (clump(start.x + a / d * out, start.z + b / d * out, made % 2 ? 'reeds' : 'globes', 0.5 * random(), false)) made++
   }
 
-  // The rest of the world, in its own stretches of growth with bare glass between.
+  // The rest of the glass, in its own stretches of growth with bare glass between.
   const CELL = 46, cells = Math.floor(size / CELL), half = size * 0.5
   for (let cz = 0; cz < cells; cz++) for (let cx = 0; cx < cells; cx++) {
     const x = -half + (cx + 0.2 + 0.6 * random()) * CELL, z = -half + (cz + 0.2 + 0.6 * random()) * CELL
     const roll = random(), pick = random(), big = random()
     const patch = fbm(x * 0.0061 + 3.7, z * 0.0061 - 9.2, data.seed ^ 0x86, 3)
-    if (roll > 0.12 + 1.9 * patch) continue
+    if (roll > 0.12 + 1.9 * patch || glassCountry(look, x, z, size) <= WELL_INSIDE) continue
     const y = ground(x, z)
     if (!(y > SEA_LEVEL + SHORE_CLEAR)) continue
     const dx = wrapDelta(start.x, x, size), dz = wrapDelta(start.z, z, size)

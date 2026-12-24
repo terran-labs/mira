@@ -1,5 +1,5 @@
 /**
- * The shapes of Obsidian's native plants (issue #864), grown from numbers at load.
+ * The shapes of the native plants of Fire's obsidian country (issue #864), grown from numbers at load.
  *
  * Real relatives, and what was taken from each:
  *  - silversword: a globe of narrow, keeled, inward-curving leaves set in a close spiral, which
