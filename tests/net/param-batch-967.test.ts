@@ -35,8 +35,9 @@ function roomWithHost(now: () => number) {
   return { room, peer, json }
 }
 
+const world = changedWorld(80)
+
 describe('a burst of world settings', () => {
-  const world = changedWorld(80)
 
   it('has enough settings to pass the room\'s limit of 40 messages a second', () => {
     expect(world.length).toBeGreaterThan(45)
@@ -112,7 +113,7 @@ describe('the client gathers one tick of world settings into one message', () =>
 
   it('a very large change is split into messages the room will take', () => {
     const { box, sent, endTick } = outbox()
-    for (let i = 0; i < 250; i++) box.push(`some.setting${i}`, 'x'.repeat(40))
+    for (let i = 0; i < 250; i++) box.push(`some.setting${i}`, i)
     endTick()
     expect(sent.length).toBeGreaterThan(1)
     let total = 0
