@@ -7,6 +7,14 @@
 import { defineParam } from '../../shared/params'
 
 export const vibrateOnImpact = defineParam({ id: 'audio.vibrate', label: 'Vibrate on landings and splashes', group: 'Audio', scope: 'client', default: true })
+/**
+ * An experiment (#874): inside Mira's own iPhone and Android apps, send the pulse to the app
+ * (`MiraNative.haptic`), which can set how hard it is and works where the browser's call does
+ * not. Off until the owner has felt it. With it off nothing here changes.
+ */
+export const nativeHaptics = defineParam({ id: 'audio.nativeHaptics', label: 'Haptics in the Mira app (experiment)', group: 'Audio', scope: 'client', default: false })
+/** How hard the grapple catching feels, 0..1 (#874): a firm tap, well under a hard landing. */
+export const GRAPPLE_FEEL = 0.45
 
 /** Shortest and longest pulse, ms. Short enough to read as a thump, never a buzz. */
 export const HAPTIC_MS = [12, 55] as const
@@ -29,13 +37,30 @@ export function landingFeel(impact: number): number {
  */
 export function hapticPulse(strength: number, nowMs: number = performance.now()): boolean {
   if (!(strength > 0) || !vibrateOnImpact.value) return false
+  const native = nativeHaptics.value ? appHaptic() : undefined
   const nav = typeof navigator === 'undefined' ? undefined : navigator
-  if (!nav || typeof nav.vibrate !== 'function') return false
+  if (!native && (!nav || typeof nav.vibrate !== 'function')) return false
   if (typeof document !== 'undefined' && document.hidden) return false
   if (nowMs - lastPulse < HAPTIC_GAP_MS) return false
   lastPulse = nowMs
-  try { nav.vibrate(Math.round(HAPTIC_MS[0] + (HAPTIC_MS[1] - HAPTIC_MS[0]) * Math.min(1, strength))) } catch { return false }
+  const s = Math.min(1, strength)
+  try {
+    if (native) native(s)
+    else nav!.vibrate(Math.round(HAPTIC_MS[0] + (HAPTIC_MS[1] - HAPTIC_MS[0]) * s))
+  } catch { return false }
   return true
+}
+
+/** The app's own haptics, when this page runs inside a Mira app that has them (#874). */
+function appHaptic(): ((strength: number) => void) | undefined {
+  const host = (globalThis as { MiraNative?: { haptic?: unknown } }).MiraNative
+  // Called on the host itself: Android's bridge refuses a method taken off its object.
+  return typeof host?.haptic === 'function' ? strength => { (host as { haptic(s: number): void }).haptic(strength) } : undefined
+}
+
+/** The grapple caught something (#874). Part of the experiment: nothing while it is off. */
+export function grappleCatchPulse(): boolean {
+  return nativeHaptics.value ? hapticPulse(GRAPPLE_FEEL) : false
 }
 
 /** For tests: forget the last pulse. */

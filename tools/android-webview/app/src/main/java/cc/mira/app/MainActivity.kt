@@ -21,6 +21,8 @@ import android.os.PerformanceHintManager
 import android.os.Process
 import android.os.PowerManager
 import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.VibratorManager
 import android.provider.MediaStore
 import java.io.File
 import java.io.IOException
@@ -201,6 +203,20 @@ class MainActivity : Activity() {
             main.post { applyGameState(isLoading, mode) }
         }
         @JavascriptInterface fun version(): String = "mira-android ${BuildConfig.VERSION_NAME}"
+        /**
+         * One short thump, `strength` 0..1 (#874): a hard landing, a splash, the grapple catching.
+         * Strength sets how hard where the motor can vary it, and how long otherwise. The page
+         * paces these; a pulse here is at most 55 ms, so nothing can be made to buzz.
+         */
+        @JavascriptInterface fun haptic(strength: Float) {
+            if (!strength.isFinite() || strength <= 0f) return
+            val s = strength.coerceAtMost(1f)
+            val motor = getSystemService(VibratorManager::class.java)?.defaultVibrator ?: return
+            if (!motor.hasVibrator()) return
+            val effect = if (motor.hasAmplitudeControl()) VibrationEffect.createOneShot(30L, (40 + 215 * s).toInt().coerceIn(1, 255))
+            else VibrationEffect.createOneShot((12 + 43 * s).toLong(), VibrationEffect.DEFAULT_AMPLITUDE)
+            runCatching { motor.vibrate(effect) }
+        }
     }
 
     private fun isMiraUrl(url: Uri): Boolean =

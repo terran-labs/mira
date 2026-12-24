@@ -72,6 +72,7 @@ import type { CreatureTowHooks } from '../bots/play/CreatureEncounter'
 import { Yoink } from '../gear/yoink/Yoink'
 import { BigRed } from '../gear/BigRed'
 import { RemoteCharges } from '../gear/remoteCharges'
+import { grappleCatchPulse } from '../audio/haptics'
 import { ChargeAimReporter } from '../../shared/chargeAim'
 import { decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { receiveCreatureEvent, resetCreatureEvents } from '../world/creatures/events'
@@ -672,7 +673,11 @@ export class NetClient implements System {
       now: () => this.clock.now(),
       inHand: () => this.gear.current === 'bungee',
       // Sound is cosmetic: an audio build without these cue names must never stop the Bungee.
-      cue: (name, at) => { try { this.ctx.audio?.cue?.(name, at) } catch { /* no such cue yet */ } },
+      cue: (name, at) => {
+        try { this.ctx.audio?.cue?.(name, at) } catch { /* no such cue yet */ }
+        // Our own grapple catching is felt as well as heard (#874, an experiment, off by default).
+        if (name === 'bungeeAttach') grappleCatchPulse()
+      },
       // Someone else's cord on us: ask its owner, through the room, to let go.
       unhook: (owner) => { if (this.connected) this.send({ type: 'unhook', from: owner }) },
       // Breaking free is Explore's: in the games a cord on you is part of the play.
