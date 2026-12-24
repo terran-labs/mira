@@ -111,14 +111,13 @@ describe('the first player into a world arrives in daylight', () => {
         expect(daylightLeft(local, effectiveDayLength())).toBeGreaterThanOrEqual(daylightSeconds() * 0.5 - 1e-6)
 
         // The same world, occupied, as night passes over its pad.
-        const open = pad.data.roads.some(road => road.kind === 'plain' || road.kind === 'hill')
         for (const night of [19, 0, 5]) {
           const hour = night - (localHourAt(0, pad.x, pad.size))
           params.set(sunTimeOfDay.def.id, ((hour % 24) + 24) % 24, 'preset')
           const sun = currentHour(), what = `${planet.id} seed ${seed}, pad at ${night}:00`
           expect(isDaylight(localHourAt(sun, pad.x, pad.size)), what).toBe(false)
           const joiner = joinRoomOn(pad, 'public')
-          if (open) expect(isDaylight(localHourAt(sun, joiner.at.x, pad.size)), what).toBe(true)
+          expect(isDaylight(localHourAt(sun, joiner.at.x, pad.size)), what).toBe(true)
           expect(joiner.wet, what).toBe(false)
           // With friends: the invited, and anyone in a room that is not public, start by the pad.
           expect(joinRoomOn(pad, 'public', true).fromPad, what).toBeLessThan(30)
