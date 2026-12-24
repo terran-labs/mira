@@ -5,6 +5,8 @@ import { clampAudioHz } from './nyquist'
 export const HORN_LEAST_HOLD = .115
 /** Seconds from letting go to silence. A tap lasts HORN_LEAST_HOLD plus this, about a quarter of a second. */
 export const HORN_LETTING_GO = .127
+/** A long hold eases off by 2 dB: from here, over this long, seconds. A tap and the first half second keep their whole level. */
+const EASE_FROM = .5, EASE_OVER = .25, EASED = .794
 /** The longest your own horn sounds in one press, seconds: longer than anyone holds one, so a key whose release never arrives still ends. */
 export const HORN_LONGEST = 30
 
@@ -45,7 +47,10 @@ export class HornVoice {
     tone.frequency.setValueAtTime(820, now); tone.frequency.exponentialRampToValueAtTime(1480, now + .025); tone.frequency.exponentialRampToValueAtTime(1190, now + .115)
     gain.gain.setValueAtTime(0, now); gain.gain.linearRampToValueAtTime(.091 * level + 1e-4, now + .012); gain.gain.linearRampToValueAtTime(.078 * level + 1e-4, now + .04)
     gain.gain.linearRampToValueAtTime(.071 * level + 1e-4, now + .148)
-    tone.connect(body).connect(gain).connect(output); this.nodes.push(tone, body, gain)
+    // On a gain of its own, so letting go halfway through it has nothing to undo.
+    const ease = context.createGain()
+    ease.gain.setValueAtTime(1, now + EASE_FROM); ease.gain.linearRampToValueAtTime(EASED, now + EASE_FROM + EASE_OVER)
+    tone.connect(body).connect(gain).connect(ease).connect(output); this.nodes.push(tone, body, gain, ease)
     for (const weight of [1, .69]) {
       const o = context.createOscillator(), g = context.createGain()
       o.type = 'sawtooth'; g.gain.value = weight
