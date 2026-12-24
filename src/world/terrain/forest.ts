@@ -48,10 +48,11 @@ import { isFreshwaterWorld, usesGlacialBasinPasses } from './worldTraits'
 import { sierraBasinFrame } from './glacialBasinFrame'
 import { sierraBankThicketSites } from './glacialShore'
 import {
-  ASPEN_CROWN_RADIUS, CLONES_MOST, CLONE_LEAST_STEMS, FOREST_RADIUS, GROVES_MOST, GROVE_LEAST_TREES, GROVE_SPREAD,
-  FIR_PULL_MOST, FOREST_LEAST_TREES, LOG_HEADINGS, REDWOOD_LOG, logHeading, PAD_GROVE_LEAST_TREES, PARKS_MOST, PARK_LEAST_PINES, PARK_MOST_PINES, PINE_CROWN_RADIUS, PINE_GAP, REDWOOD_CROWN_RADIUS,
+  ASPEN_CROWN_RADIUS, CLONES_MOST, CLONE_LEAST_STEMS, CLONE_RADIUS_MOST, CLONE_SITE_STEMS, FOREST_RADIUS, GROVES_MOST, GROVE_LEAST_TREES, GROVE_SPREAD,
+  FIR_PULL_MOST, FIR_WOODS, FIR_WOOD_RADIUS, FIR_WOOD_STAND, FOREST_LEAST_TREES, LOG_HEADINGS, REDWOOD_LOG, logHeading, PAD_GROVE_LEAST_TREES,
+  PARKS_MOST, PARK_LEAST_PINES, PARK_MERGED_LEAST, PARK_MOST_PINES, PARK_RADIUS_MOST, PARK_SMALL_UNDER, PINE_CROWN_RADIUS, PINE_GAP, REDWOOD_CROWN_RADIUS,
   REDWOOD_FLARE_RADIUS, REDWOOD_TRUNK_GAP, REDWOOD_YOUNG_CROWN_RADIUS, REDWOOD_YOUNG_FOOT_RADIUS, STUMP_GAP, STUMP_RADIUS,
-  aspenCandidates, forestKindWeights, forestKindsOf, newKindWeights, pineCandidates, redwoodCandidates,
+  aspenCandidates, firStand, forestKindWeights, forestKindsOf, newKindWeights, pineCandidates, redwoodCandidates,
   type KindPatch, type PlannedTree,
 } from './forestKinds'
 import { plantedBankKind } from './conifers/riparianPlanting'
@@ -539,6 +540,10 @@ export const forestPass: TerrainPass = {
       kinds.clones = kinds.prospects.clones.slice()
       kinds.parks = kinds.prospects.parks.slice()
       for (const g of kinds.groves) { g.forest = false; g.radius = g.radius0 ?? g.radius; g.radius0 = g.radius }
+      // A clone or a park may grow below: a second pass on the same world starts from the survey's radius.
+      for (const p of [...kinds.clones, ...kinds.parks]) { p.radius = p.radius0 ?? p.radius; p.radius0 = p.radius }
+      kinds.woods = []
+      kinds.firErode = 0
       const nearest = (patches: readonly KindPatch[], x: number, z: number): number => {
         let best = -1, bestD = Infinity
         for (let k = 0; k < patches.length; k++) {
@@ -746,55 +751,99 @@ export const forestPass: TerrainPass = {
       }
       kinds.clones = kinds.clones.filter(clone => atWoodEdge(clone))
       kinds.tally.clonesAtEdge = kinds.clones.length
-      const stems = new SceneryOccupancy(worldSize)
-      const tried: { x: number; y: number; z: number; scale: number; site: number }[] = []
-      for (const tree of aspenCandidates(kinds)) {
-        const x = wrapCoord(tree.x, worldSize), z = wrapCoord(tree.z, worldSize)
-        const y = s.heightAt(x, z)
-        const trunkRadius = tree.scale * SceneryCatalog.tree.radius
-        if (!kindSiteClear(x, y, z, trunkRadius, ASPEN_CROWN_RADIUS * tree.scale, 0.9)) continue
-        if (stems.overlaps(x, z, trunkRadius, SceneryCatalog.tree.clearance) || grove.overlaps(x, z, trunkRadius, SceneryCatalog.tree.clearance)) continue
-        stems.register({ x, z, radius: trunkRadius, clearance: 0, category: 'tree' })
-        tried.push({ x, y, z, scale: tree.scale, site: nearest(kinds.clones, x, z) })
+      type Stem = { x: number; y: number; z: number; scale: number; site: number }
+      /** Stand the stems the clones in kinds.clones hold, at the radius each has now. */
+      const standAspens = () => {
+        const stems = new SceneryOccupancy(worldSize)
+        const tried: Stem[] = []
+        for (const tree of aspenCandidates(kinds)) {
+          const x = wrapCoord(tree.x, worldSize), z = wrapCoord(tree.z, worldSize)
+          const y = s.heightAt(x, z)
+          const trunkRadius = tree.scale * SceneryCatalog.tree.radius
+          if (!kindSiteClear(x, y, z, trunkRadius, ASPEN_CROWN_RADIUS * tree.scale, 0.9)) continue
+          if (stems.overlaps(x, z, trunkRadius, SceneryCatalog.tree.clearance) || grove.overlaps(x, z, trunkRadius, SceneryCatalog.tree.clearance)) continue
+          stems.register({ x, z, radius: trunkRadius, clearance: 0, category: 'tree' })
+          tried.push({ x, y, z, scale: tree.scale, site: nearest(kinds.clones, x, z) })
+        }
+        const stemsIn = kinds.clones.map(() => 0)
+        for (const tree of tried) stemsIn[tree.site]++
+        return { stems, tried, stemsIn }
       }
-      kinds.tally.aspenStems = tried.length
-      const stemsIn = kinds.clones.map(() => 0)
-      for (const tree of tried) stemsIn[tree.site]++
-      const clones = new Set<number>()
-      for (let k = 0; k < stemsIn.length; k++) if (clones.size < CLONES_MOST && stemsIn[k] >= CLONE_LEAST_STEMS) clones.add(k)
-      if (!clones.size) {
+      let aspen = standAspens()
+      kinds.tally.aspenStems = aspen.tried.length
+      // The aspen the world has is what its surveyed sites hold between them. No clone stands under
+      // CLONE_LEAST_STEMS: the sites that fall short are dropped, and the clones that stay grow to
+      // take their stems, so the same ground is planted in fewer, fuller clones.
+      const sites: number[] = []
+      for (let k = 0; k < aspen.stemsIn.length; k++) if (sites.length < CLONES_MOST && aspen.stemsIn[k] >= CLONE_SITE_STEMS) sites.push(k)
+      let budget = 0
+      for (const k of sites) budget += aspen.stemsIn[k]
+      let staying = sites.filter(k => aspen.stemsIn[k] >= CLONE_LEAST_STEMS)
+      if (!staying.length) {
+        // No site holds a clone as surveyed: the fullest grows into one, if its ground has the room.
         let best = -1
-        for (let k = 0; k < stemsIn.length; k++) if (stemsIn[k] >= 3 && (best < 0 || stemsIn[k] > stemsIn[best])) best = k
-        if (best >= 0) clones.add(best)
+        for (let k = 0; k < aspen.stemsIn.length; k++) if (aspen.stemsIn[k] >= 3 && (best < 0 || aspen.stemsIn[k] > aspen.stemsIn[best])) best = k
+        staying = best >= 0 ? [best] : []
       }
-      for (const tree of tried) {
-        if (!clones.has(tree.site)) continue
-        grove.register({ x: tree.x, z: tree.z, radius: tree.scale * SceneryCatalog.tree.radius, clearance: 0, category: 'tree' })
+      budget = Math.max(budget, CLONE_LEAST_STEMS)
+      kinds.clones = staying.map(k => kinds.clones[k])
+      aspen = standAspens()
+      for (let round = 0; round < 5 && kinds.clones.length; round++) {
+        const total = aspen.tried.length
+        if (total >= budget * 0.97 && !aspen.stemsIn.some(count => count < CLONE_LEAST_STEMS)) break
+        // Stems go as the square of the radius. All grow towards the budget; a clone still short of
+        // a clone's least grows by what it needs.
+        const share = total < budget ? 1 + 0.85 * (Math.sqrt(budget / Math.max(total, 1)) - 1) : 1
+        kinds.clones.forEach((clone, k) => {
+          const need = aspen.stemsIn[k] < CLONE_LEAST_STEMS ? Math.sqrt((CLONE_LEAST_STEMS + 2) / Math.max(aspen.stemsIn[k], 3)) : 1
+          clone.radius = Math.min(CLONE_RADIUS_MOST, clone.radius * Math.min(1.35, Math.max(share, need)))
+        })
+        aspen = standAspens()
+      }
+      // A site whose ground could not hold a clone even grown to its widest is no clone.
+      const full = new Set<number>()
+      aspen.stemsIn.forEach((count, k) => { if (count >= CLONE_LEAST_STEMS) full.add(k) })
+      const stems = new SceneryOccupancy(worldSize)
+      for (const tree of aspen.tried) {
+        if (!full.has(tree.site)) continue
+        const trunkRadius = tree.scale * SceneryCatalog.tree.radius
+        stems.register({ x: tree.x, z: tree.z, radius: trunkRadius, clearance: 0, category: 'tree' })
+        grove.register({ x: tree.x, z: tree.z, radius: trunkRadius, clearance: 0, category: 'tree' })
         aspens.push(tree.x, tree.y, tree.z, tree.scale, SPECIES.aspen)
       }
-      kinds.clones = kinds.clones.filter((c, k) => { c.forced = stemsIn[k] < CLONE_LEAST_STEMS; c.trees = stemsIn[k]; return clones.has(k) })
+      kinds.clones = kinds.clones.filter((c, k) => { c.forced = false; c.trees = aspen.stemsIn[k]; return full.has(k) })
 
       // Pine parks: pines far apart on open grass, 15 to 40 to a park.
-      const parked: { x: number; y: number; z: number; scale: number; crown: number; site: number }[] = []
-      const inPark = kinds.parks.map(() => 0)
-      for (const tree of pineCandidates(kinds)) {
-        const x = wrapCoord(tree.x, worldSize), z = wrapCoord(tree.z, worldSize)
-        const site = nearest(kinds.parks, x, z)
-        if (inPark[site] >= PARK_MOST_PINES) continue
-        const crown = PINE_CROWN_RADIUS * tree.scale
-        let tight = false
-        for (const other of parked) {
-          const dx = wrapDelta(other.x, x, worldSize), dz = wrapDelta(other.z, z, worldSize), gap = PINE_GAP * (other.crown + crown)
-          if (dx * dx + dz * dz < gap * gap) { tight = true; break }
+      type Parked = { x: number; y: number; z: number; scale: number; crown: number; site: number }
+      /**
+       * Stand park pines beside those in `kept`: every park's, or those of the parks in `only`, each
+       * park taking at most `most`. Returns all that stand and how many each park gained.
+       */
+      const standPines = (kept: readonly Parked[], only: ReadonlySet<number> | undefined, most: number) => {
+        const parked = kept.slice()
+        const inPark = kinds.parks.map(() => 0)
+        for (const tree of pineCandidates(kinds, only && [...only].map(k => kinds.parks[k]))) {
+          const x = wrapCoord(tree.x, worldSize), z = wrapCoord(tree.z, worldSize)
+          const site = nearest(kinds.parks, x, z)
+          if ((only && !only.has(site)) || inPark[site] >= most) continue
+          const crown = PINE_CROWN_RADIUS * tree.scale
+          let tight = false
+          for (const other of parked) {
+            const dx = wrapDelta(other.x, x, worldSize), dz = wrapDelta(other.z, z, worldSize), gap = PINE_GAP * (other.crown + crown)
+            if (dx * dx + dz * dz < gap * gap) { tight = true; break }
+          }
+          if (tight) continue
+          const y = s.heightAt(x, z)
+          const trunkRadius = tree.scale * SceneryCatalog.tree.radius
+          if (!kindSiteClear(x, y, z, trunkRadius, crown, 0.84)) continue
+          if (stems.overlaps(x, z, trunkRadius, SceneryCatalog.tree.clearance) || grove.overlaps(x, z, trunkRadius, SceneryCatalog.tree.clearance)) continue
+          parked.push({ x, y, z, scale: tree.scale, crown, site })
+          inPark[site]++
         }
-        if (tight) continue
-        const y = s.heightAt(x, z)
-        const trunkRadius = tree.scale * SceneryCatalog.tree.radius
-        if (!kindSiteClear(x, y, z, trunkRadius, crown, 0.84)) continue
-        if (stems.overlaps(x, z, trunkRadius, SceneryCatalog.tree.clearance) || grove.overlaps(x, z, trunkRadius, SceneryCatalog.tree.clearance)) continue
-        parked.push({ x, y, z, scale: tree.scale, crown, site })
-        inPark[site]++
+        return { parked, inPark }
       }
+      const surveyed = standPines([], undefined, PARK_MOST_PINES)
+      const inPark = surveyed.inPark
       const parks = new Set<number>()
       for (let k = 0; k < inPark.length; k++) if (parks.size < PARKS_MOST && inPark[k] >= PARK_LEAST_PINES) parks.add(k)
       if (!parks.size) {
@@ -802,14 +851,115 @@ export const forestPass: TerrainPass = {
         for (let k = 0; k < inPark.length; k++) if (inPark[k] >= 4 && (best < 0 || inPark[k] > inPark[best])) best = k
         if (best >= 0) parks.add(best)
       }
+      // The small parks are merged: the fullest of them grow to PARK_MERGED_LEAST or more, taking
+      // the pines of the rest, which are given up. A park at PARK_SMALL_UNDER or over stays as surveyed.
+      const small = [...parks].filter(k => inPark[k] < PARK_SMALL_UNDER).sort((a, b) => inPark[b] - inPark[a] || a - b)
+      let parked = surveyed.parked.filter(tree => parks.has(tree.site))
+      if (small.length) {
+        let pinesInSmall = 0
+        for (const k of small) pinesInSmall += inPark[k]
+        const merged = Math.min(small.length, Math.max(1, Math.floor(pinesInSmall / PARK_MERGED_LEAST)))
+        const growing = new Set(small.slice(0, merged))
+        const each = Math.min(PARK_MOST_PINES, Math.max(PARK_MERGED_LEAST, Math.ceil(pinesInSmall / merged)))
+        for (const k of small) if (!growing.has(k)) parks.delete(k)
+        const settled = parked.filter(tree => parks.has(tree.site) && !growing.has(tree.site))
+        for (let round = 0; round < 7; round++) {
+          const grown = standPines(settled, growing, each)
+          parked = grown.parked
+          let short = false
+          for (const k of growing) {
+            inPark[k] = grown.inPark[k]
+            if (inPark[k] >= PARK_MERGED_LEAST || kinds.parks[k].radius >= PARK_RADIUS_MOST) continue
+            short = true
+            kinds.parks[k].radius = Math.min(PARK_RADIUS_MOST, kinds.parks[k].radius * Math.min(1.4, Math.max(1.08, Math.sqrt((each + 2) / Math.max(inPark[k], 4)))))
+          }
+          if (!short) break
+        }
+        // A park grown to its widest and still short has the pines its ground holds (the report shows it).
+        parked = parked.filter(tree => parks.has(tree.site))
+      }
       for (const tree of parked) {
-        if (!parks.has(tree.site)) continue
         grove.register({ x: tree.x, z: tree.z, radius: tree.scale * SceneryCatalog.tree.radius, clearance: 0, category: 'tree' })
         parkGap.register({ x: tree.x, z: tree.z, radius: PINE_GAP * tree.crown, clearance: 0, category: 'tree' })
         pines.push(tree.x, tree.y, tree.z, tree.scale, SPECIES.alpinePine)
       }
-      kinds.parks = kinds.parks.filter((p, k) => { p.forced = inPark[k] < PARK_LEAST_PINES; p.trees = inPark[k]; return parks.has(k) })
+      const pinesIn = kinds.parks.map(() => 0)
+      for (const tree of parked) pinesIn[tree.site]++
+      kinds.parks = kinds.parks.filter((p, k) => { p.forced = pinesIn[k] < PARK_LEAST_PINES; p.trees = pinesIn[k]; return parks.has(k) })
+
+      // Fir and hemlock woods: the wood is gathered. FIR_WOODS woods stand on the best ground for one,
+      // clear of the groves and parks, each sized to plant as much ground as the redwood forest; the
+      // scattered copses are worn back at their thin edges to pay for them.
+      if (sierraStand) {
+        const forest = kinds.groves.find(g => g.forest)
+        const woodRadius = FIR_WOOD_RADIUS * Math.sqrt(Math.min(1.4, Math.max(0.6, (forest?.trees ?? FOREST_LEAST_TREES) / FOREST_LEAST_TREES)))
+        const across = kinds.n, step = worldSize / across
+        const cellX = (c: number) => -half + ((c % across) + 0.5) * step, cellZ = (c: number) => -half + (Math.floor(c / across) + 0.5) * step
+        const within = (x: number, z: number, patch: KindPatch, r: number) => {
+          const dx = wrapDelta(patch.x, x, worldSize), dz = wrapDelta(patch.z, z, worldSize)
+          return dx * dx + dz * dz < r * r
+        }
+        for (let k = 0; k < FIR_WOODS; k++) {
+          let best = -1, bestScore = 0.05
+          for (let c = 0; c < kinds.wood.length; c++) {
+            if (kinds.wood[c] <= bestScore) continue
+            const x = cellX(c), z = cellZ(c)
+            if (kinds.groves.some(p => within(x, z, p, (p.radius + woodRadius) * 0.8))) continue
+            if (kinds.parks.some(p => within(x, z, p, p.radius + woodRadius * 0.7))) continue
+            // Apart from each other, so the two are two woods and not one.
+            if (kinds.woods.some(p => within(x, z, p, woodRadius * 2.8))) continue
+            best = c; bestScore = kinds.wood[c]
+          }
+          if (best < 0) break
+          kinds.woods.push({ x: cellX(best), z: cellZ(best), radius: woodRadius, score: bestScore })
+        }
+        if (kinds.woods.length) {
+          // How far to wear the copses back: over the survey's cells, the ground the wood is expected
+          // to plant with its woods and worn copses equals what the copses planted alone. Ground
+          // planted saturates with density (crowns overlap), by 1 - 1 / (1 + d + d * d / 2).
+          const count = across * across
+          const stand0 = new Float32Array(count), fir = new Float32Array(count), wood = new Float32Array(count), rest = new Float32Array(count)
+          const planted = (density: number) => { const d = 1.7 * density * cover; return 1 - 1 / (1 + d + 0.5 * d * d) }
+          let before = 0
+          for (let c = 0; c < count; c++) {
+            const x = cellX(c), z = cellZ(c), y = s.heightAt(x, z)
+            if (y < SIERRA_PLANT_HEIGHT || y > treeLine) continue
+            forestKindWeights(kinds, x, z, tw)
+            stand0[c] = sierraStand(x, y, z); fir[c] = tw.fir; wood[c] = tw.wood
+            rest[c] = (1 - tw.redwood) * (1 - tw.aspen) * (1 - tw.pine)
+            before += planted(stand0[c] * fir[c] * rest[c])
+          }
+          const after = (erode: number) => {
+            let sum = 0
+            for (let c = 0; c < count; c++) {
+              if (!(rest[c] > 0)) continue
+              tw.redwood = 0; tw.aspen = 0; tw.pine = 0; tw.fir = fir[c]; tw.wood = wood[c]
+              sum += planted(firStand(stand0[c], tw, erode) * rest[c])
+            }
+            return sum
+          }
+          if (after(0) > before) {
+            let lo = 0, hi = 0.8
+            for (let round = 0; round < 12; round++) {
+              const mid = (lo + hi) * 0.5
+              if (after(mid) > before) lo = mid; else hi = mid
+            }
+            // To a 512th, so a last-bit difference in the sums cannot move a tree.
+            kinds.firErode = Math.round((lo + hi) * 0.5 * 512) / 512
+          }
+        }
+      }
     }
+    /** Whether a point is near enough a fir wood for the wood to plant it. */
+    const nearWood = (x: number, z: number): boolean => {
+      if (!kinds) return false
+      for (const wood of kinds.woods) {
+        const dx = wrapDelta(wood.x, x, worldSize), dz = wrapDelta(wood.z, z, worldSize), far = wood.radius * 1.8
+        if (dx * dx + dz * dz < far * far) return true
+      }
+      return false
+    }
+    const woodMax = FIR_WOOD_STAND * FIR_PULL_MOST * cover
     for (let row = firstRow; row < endRow && out.length < MAX_TREES * TREE_STRIDE; row++) {
       // The new shore firs take only remaining slots after ordinary v4 trees are seated.
       const headland = row === cells
@@ -853,13 +1003,14 @@ export const forestPass: TerrainPass = {
           if (y > treeLine) continue
           stand = sierraStand(x, y, z)
           bank = multiLake ? freshwaterBankCover(data, x, y, z) : sierraBankCover(x, y, z, frame)
-          kw.redwood = 0; kw.aspen = 0; kw.pine = 0; kw.fir = 1
-          // Startup: a roll the wood at its thickest fails needs no survey of kinds.
-          if (kinds && !site && (roll < stand * FIR_PULL_MOST * cover || pick < SIERRA_BANK_WILLOW_CHANCE * bank * stand * cover)) {
+          kw.redwood = 0; kw.aspen = 0; kw.pine = 0; kw.fir = 1; kw.wood = 0
+          // Startup: a roll the wood at its thickest fails needs no survey of kinds, here or in a gathered wood.
+          if (kinds && !site && (roll < stand * FIR_PULL_MOST * cover || pick < SIERRA_BANK_WILLOW_CHANCE * bank * stand * cover || (roll < woodMax && nearWood(x, z)))) {
             // The kind of forest (#1044): groves, clones and parks plant their own trees, so the wood's
-            // lattice gives way inside them; and the wood itself thickens on north faces and higher ground.
+            // lattice gives way inside them; the wood itself thickens on north faces and higher ground,
+            // and is gathered into its woods, the copses between worn back to pay for them.
             forestKindWeights(kinds, x, z, kw)
-            stand *= kw.fir * (1 - kw.redwood) * (1 - kw.aspen) * (1 - kw.pine)
+            stand = firStand(stand, kw, kinds.firErode)
           }
           // Above the valley floor, the band (by height, aspect and shelter) sets density.
           if (zoned && !site && y > zoneFloor) {

@@ -157,6 +157,8 @@ function render(data: TerrainData, view?: { x: number; z: number; span: number; 
     for (const grove of kinds.groves) disc(grove.x, grove.z, grove.radius, grove.pad ? [255, 0, 200] : grove.forest ? [255, 230, 60] : [255, 255, 255], 1.7)
     for (const stump of kinds.stumps) disc(stump.x, stump.z, stump.radius, [250, 235, 200])
     for (const park of kinds.parks) disc(park.x, park.z, park.radius, [235, 135, 20], 1.7)
+    // A fir and hemlock wood: a pale green ring at its nominal radius.
+    for (const wood of kinds.woods) disc(wood.x, wood.z, wood.radius, [150, 255, 170], 1.7)
   }
   return px
 }
@@ -186,6 +188,17 @@ function stats(data: TerrainData) {
   const redwoods: { x: number; z: number; flare: number }[] = []
   const parkPines: { x: number; z: number; crown: number }[] = []
   let woodPines = 0
+  // Each fir wood and the redwood forest, by the same measure of planted ground.
+  const firWoods = (kinds?.woods ?? []).map(wood => ({ x: Math.round(wood.x), z: Math.round(wood.z), radius: Math.round(wood.radius), trees: 0, mask: new Uint8Array(n * n) }))
+  const forestMask = new Uint8Array(n * n)
+  const nearestPatch = (patches: readonly { x: number; z: number; radius: number }[], x: number, z: number): number => {
+    let best = -1, bestD = Infinity
+    for (let k = 0; k < patches.length; k++) {
+      const d = Math.hypot(wrapDelta(patches[k].x, x, size), wrapDelta(patches[k].z, z, size)) / patches[k].radius
+      if (d < bestD) { bestD = d; best = k }
+    }
+    return best
+  }
   for (let i = 0; i < t.length; i += TREE_STRIDE) {
     const look = LOOK[t[i + 4]]
     if (!look) continue
@@ -198,6 +211,12 @@ function stats(data: TerrainData) {
     // Planted ground: under a crown or within 4 m of one.
     paint(masks[kind], t[i], t[i + 2], look.crown * t[i + 3] + 4)
     paint(all, t[i], t[i + 2], look.crown * t[i + 3] + 4)
+    if (kind === FOREST_KIND.firHemlock && firWoods.length && forestKindWeights(kinds, t[i], t[i + 2], w).wood > 0.25) {
+      const wood = firWoods[nearestPatch(kinds.woods, t[i], t[i + 2])]
+      wood.trees++
+      paint(wood.mask, t[i], t[i + 2], look.crown * t[i + 3] + 4)
+    }
+    if (kind === FOREST_KIND.redwood && kinds.groves[nearestPatch(kinds.groves, t[i], t[i + 2])]?.forest) paint(forestMask, t[i], t[i + 2], look.crown * t[i + 3] + 4)
     if (t[i + 4] === SPECIES.redwood || t[i + 4] === SPECIES.redwoodYoung) redwoods.push({ x: t[i], z: t[i + 2], flare: (t[i + 4] === SPECIES.redwood ? REDWOOD_FLARE_RADIUS : REDWOOD_YOUNG_FOOT_RADIUS) * t[i + 3] })
   }
   const ha = (mask: Uint8Array) => { let c = 0; for (let i = 0; i < mask.length; i++) c += mask[i]; return c * cell * cell / 10000 }
@@ -246,7 +265,8 @@ function stats(data: TerrainData) {
   for (let i = 0; i < fernSites.length; i += FERN_STRIDE) {
     ferns.tip = Math.min(ferns.tip, sampleGrid(data, data.roadDist, fernSites[i], fernSites[i + 2]) - GROVE_FERN.reach * fernSites[i + 3])
   }
-  return { ferns, total: t.length / TREE_STRIDE, trees, ha: masks.map(ha), planted: ha(all), gap, nearestTree, groves, clones, prospects, parks: (kinds?.parks ?? []).map(p => p.trees ?? 0), pineGap, avenue, verge, logs: kinds?.logs ?? 0, stumps: kinds?.stumps.length ?? 0, woodPines, tally: kinds.tally, cloneSites: kinds.prospects.clones.length }
+  return { ferns, total: t.length / TREE_STRIDE, trees, ha: masks.map(ha), planted: ha(all), gap, nearestTree, groves, clones, prospects, parks: (kinds?.parks ?? []).map(p => p.trees ?? 0), pineGap, avenue, verge, logs: kinds?.logs ?? 0, stumps: kinds?.stumps.length ?? 0, woodPines, tally: kinds.tally, cloneSites: kinds.prospects.clones.length,
+    firWoods: firWoods.map(wood => ({ x: wood.x, z: wood.z, radius: wood.radius, trees: wood.trees, ha: ha(wood.mask) })), forestHa: ha(forestMask), firErode: kinds.firErode }
 }
 
 const report: string[] = []
@@ -266,6 +286,7 @@ for (const seed of seeds) {
   lines.push(`| all | ${b.total} | ${b.planted.toFixed(2)}${before ? ` (${((b.planted / before - 1) * 100).toFixed(1)}% on ${before.toFixed(2)} before)` : ''} |`, '')
   lines.push(`Redwood groves ${b.groves.length}: ${b.groves.map(g => `${g.trees} trees at (${g.x}, ${g.z}) r ${g.radius} m, score ${g.score}, ${g.fromPad} m from the pad${g.pad ? ' [pad grove]' : ''}${g.forest ? ' [forest]' : ''}${g.forced ? ' [forced]' : ''}`).join('; ')}.`)
   lines.push(`Nearest redwood trunk to the pad ${b.nearestTree.toFixed(0)} m. Least gap between redwood trunks ${b.gap.toFixed(1)} m. Aspen clones ${b.clones.length} (stems ${b.clones.join(', ')}; of ${b.cloneSites} sites surveyed ${b.tally.clonesAtEdge} lie at a wood's edge, and ${b.tally.aspenStems} stems stood in them). Pine parks ${b.parks.length} (pines ${b.parks.join(', ')}), and ${b.woodPines} pines among the firs and hemlocks, counted with that wood; tightest pair of park pines ${b.pineGap.toFixed(2)} times the sum of their crown radii. Avenue: ${b.avenue} giants with a foot within 12 m of a road's verge, the nearest ${b.verge.toFixed(1)} m off it. Ring stumps ${b.stumps}. Fallen logs ${b.logs}. Large ferns ${b.ferns.count}, the nearest frond tip ${b.ferns.tip.toFixed(1)} m from a road's centre line, placed in ${b.ferns.ms.toFixed(1)} ms. Grove sites surveyed: ${b.prospects}.`)
+  lines.push(`Fir and hemlock woods ${b.firWoods.length}: ${b.firWoods.map(wood => `${wood.trees} trees planting ${wood.ha.toFixed(2)} ha at (${wood.x}, ${wood.z}) r ${wood.radius} m`).join('; ')}. The redwood forest plants ${b.forestHa.toFixed(2)} ha. The copses between are worn back at stand density ${b.firErode.toFixed(3)}.`)
   lines.push(`Whole world build, processor time ${made.totalMs.toFixed(0)} ms; forest pass on the clock ${made.forestMs.toFixed(0)} ms (not a quiet measurement).`, '')
   report.push(lines.join('\n'))
   console.log(lines.join('\n'))
