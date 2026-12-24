@@ -33,7 +33,7 @@ export function createBody(seed: number, levels: readonly Detail[], bell: Bell, 
   const vein = smoothstep(.82, .99, grain.abs())
   const fleck = smoothstep(.88, .99, grain.mul(sin(p.y.mul(36))))
   husk.colorNode = attribute('color', 'vec3').mul(vein.mul(-.18).add(1)).add(fleck.mul(.25)).add(rim.mul(.055))
-  husk.opacityNode = uv().y.add(rim.mul(.41)).min(.975)
+  husk.opacityNode = uv().y.mul(rim.mul(.34).add(1)).min(.975)
   husk.emissiveNode = light.mul(uv().x).mul(vein.mul(-.23).add(1)).add(light.mul(fleck).mul(.15))
   if (!stand) { applyCurve(flesh); applyCurve(husk) }
   const inner = new SkinnedMesh(shapes[0].inner, flesh)

@@ -103,13 +103,19 @@ export function waftShape(rig: WaftRig, detail: Detail, bell: Bell) {
       const p = new V(sin(a) * r - .058 * t * t, y, cos(a) * r * .913 + .066 * hood)
       const tissue = sage.clone().lerp(reed, .3 + .65 * fold).lerp(wax, .76 * lip + .28 * top)
       tissue.multiplyScalar(.88 + .08 * cos(a * 11 - t * 9) + .07 * sin(a * 4 + t * 8))
-      const window = front * (1 - smooth(y, .51, .63)) * smooth(y, .20, .36)
+      const window = smooth(cos(a), .28, .76) * (1 - smooth(y, .59, .72)) * smooth(y, .12, .28)
       const light = .45 * lip + (.125 + .23 * (1 - rib)) * (1 - .55 * top)
-      return bodyPoint(shell, p, tissue, light, (.76 + .18 * fold + .04 * lip) * (1 - .97 * window))
+      return bodyPoint(shell, p, tissue, light, (.86 + .1 * fold + .025 * lip) * (1 - .998 * window))
     })
     if (j) shell.join(last, row)
     last = row
   }
+  // The crown curls back into the neck. From above, see tissue inside
+  // the gathering instead of a hole straight through to the sky.
+  const throat = ring(d.shell, a => bodyPoint(shell, new V(.117 * sin(a) - .053,
+    petals ? 1.355 : 1.61, .107 * cos(a)), reed, .088, .94))
+  shell.join(last, throat)
+  shell.join(throat, [bodyPoint(shell, new V(-.053, petals ? 1.30 : 1.57, 0), shade, .062)])
   // Inner lantern. The face is recessed in this skin, the heart low in it.
   const stations = [
     [.085, .01], [.107, .22], [.216, .307], [.36, .39], [.51, .414], [.65, .406],
@@ -125,7 +131,7 @@ export function waftShape(rig: WaftRig, detail: Detail, bell: Bell) {
       const p = new V(fluted * sin(a), y, fluted * cos(a) + mask * .037)
       const heat = 1 - smooth(y, .16, .94)
       const socket = mask * smooth(Math.abs(sin(a)), .13, .47)
-      const paint = reed.clone().lerp(wax, heat).lerp(shade, .78 * socket)
+      const paint = reed.clone().lerp(wax, heat).lerp(shade, .56 * socket)
       return bodyPoint(skin, p, paint, (1 - .96 * socket) * (.09 + .81 * heat))
     })
     const j = lines.length
@@ -178,14 +184,14 @@ export function waftShape(rig: WaftRig, detail: Detail, bell: Bell) {
     // Concentric rings form the lid, iris, pupil and a wet glint on the dome.
     const eye = rig.eyes[k]
     const rows = [
-      [.132, -.026, 0x526048], [.122, .012, 0x404831], [.106, .036, 0x142223],
-      [.084, .05, 0x29392b], [.063, .058, 0x172928], [.045, .063, 0x081616], [.001, .065, 0x061112],
+      [.132, -.022, 0x526048], [.122, .024, 0x404831], [.106, .052, 0x142223],
+      [.084, .065, 0x304434], [.063, .074, 0x172928], [.045, .079, 0x081616], [.001, .081, 0x061112],
     ]
     for (const [j, [r, z, paint]] of rows.entries()) {
       const row = ring(d.eye, a => {
         const p = new V(side * .213 + cos(a) * r, .474 + sin(a) * r * (sin(a) < 0 ? .61 : .82), .369 + z)
-        const shine = j === 4 && cos(a) < -.38 && sin(a) > .46
-        return skin.point(p, new Color(shine ? 0xffedce : paint), shine ? .65 : .012, .18, eye)
+        const shine = (j === 4 || j === 5) && cos(a) < -.29 && sin(a) > .42
+        return skin.point(p, new Color(shine ? 0xffedce : paint), shine ? 1.45 : .035, .18, eye)
       })
       if (j) skin.join(last, row)
       last = row

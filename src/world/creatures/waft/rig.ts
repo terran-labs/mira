@@ -95,7 +95,7 @@ export function createRig(seed: number) {
         reach.copy(cap)
         reach.x += side * .195 + brush
         reach.z += side * .075
-        reach.y += .008 + (side > 0 ? .07 * (.5 + .5 * cos(time * 1.64)) : 0)
+        reach.y += .008 + (side > 0 ? .21 * (.5 + .5 * cos(time * 1.64)) : 0)
         reach.lerp(rest.set(restX, restY, restZ), 1 - tending)
       } else reach.set(restX, restY, restZ)
       chain.reach(reach)
