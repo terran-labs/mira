@@ -464,7 +464,10 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
       }
     }
     const cells: number[] = [], before: number[] = [], after: number[] = [], floorCells: number[] = [], claimedNow: number[] = []
+    // Every cell of the floor band and its level, skipped or not, so fullFloor can hold all of it.
+    const band: number[] = [], bandLevel: number[] = []
     for (const [k, b] of best) {
+      if (b.floorBand) { band.push(k); bandLevel.push(b.target) }
       // Never change ground inside a road's envelope, nor a floor another shelf carved.
       if (roadClear && roadClear[k] < ROAD_ENVELOPE) continue
       if (claimed[k] === claimed[k]) continue
@@ -481,7 +484,7 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
         if (Math.abs(heights[k] - b.target) < 0.5) floorCells.push(k)
       }
     }
-    return { cells: Int32Array.from(cells), before: Float32Array.from(before), after: Float32Array.from(after), cleared: Int32Array.from(newlyClear), floor: Int32Array.from(floorCells), claimedNow: Int32Array.from(claimedNow) }
+    return { cells: Int32Array.from(cells), before: Float32Array.from(before), after: Float32Array.from(after), cleared: Int32Array.from(newlyClear), floor: Int32Array.from(floorCells), claimedNow: Int32Array.from(claimedNow), band: Int32Array.from(band), bandLevel: Float32Array.from(bandLevel) }
   }
 
   // Cells any kept carve changed, so a later carve's outline is judged against untouched ground only.
@@ -605,8 +608,10 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
       tally('drop.cliff'); continue
     }
     if (T.fullFloor) {
+      // The whole floor band within half a metre of its level, including cells the carve had to leave
+      // (a road's envelope, another bench's floor): a wide goat ledge would otherwise keep a step in it.
       let holed = false
-      for (const k of done.claimedNow) if (Math.abs(heights[k] - claimed[k]) > 0.8) { holed = true; break }
+      for (let q = 0; q < done.band.length; q++) if (Math.abs(heights[done.band[q]] - done.bandLevel[q]) > 0.5) { holed = true; break }
       if (holed) {
         for (let q = done.cells.length - 1; q >= 0; q--) heights[done.cells[q]] = done.before[q]
         for (const k of done.claimedNow) claimed[k] = NaN

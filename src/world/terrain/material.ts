@@ -2919,12 +2919,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       }
       if (granitic) {
         // Granite shelves and goat ledges (#820, alpineGeo/benchGround.ts). The baked fields are
-        // distances, read through a noise warp, and every edge below is broken by noise well under a
-        // metre, so no colour boundary follows the 4 m mesh or its normals.
+        // distances, and every edge below is moved by noise well under a metre, so no colour
+        // boundary follows the 4 m mesh or its normals.
         const benchNatural = float(1).sub(max(paved, max(padMask, padShoulder))).clamp(0, 1)
+        // Read per vertex and interpolated: a distance field survives that, and the ground's fragment
+        // shader samples no extra texture (#772 holds it to 13 beside the cascades).
+        const benchV = vec3(benchNode.sample(vec2(p.x, p.z).add(uBenchOffset).mul(uBenchInv)).level(float(0)).xyz).toVarying()
         If(uBenchHas.mul(uBenchOn).mul(benchNatural).greaterThan(0.002), () => {
-          const warp = vec2(mx_noise_float(pN.mul(0.35)), mx_noise_float(pN.mul(0.35).add(17.3))).mul(1.5)
-          const bench = vec4(benchNode.sample(vec2(p.x, p.z).add(warp).add(uBenchOffset).mul(uBenchInv)).level(float(0))).toVar()
+          const bench = vec3(benchV).toVar()
           const amount = uBenchOn.mul(benchNatural).toVar()
           // Metres from the edge of the level tread: negative on it, positive beyond.
           const edge = bench.x.mul(2 * BENCH_RANGE).sub(BENCH_RANGE).toVar()
