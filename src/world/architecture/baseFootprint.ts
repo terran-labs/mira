@@ -22,6 +22,7 @@ type Point = readonly [number, number, number]
 const RUN_OUT = 26
 
 const cache = new WeakMap<SpaceBasePlacement, readonly BaseDisc[]>()
+const solids = new WeakMap<SpaceBasePlacement, readonly BaseDisc[]>()
 
 function outerRadius(base: SpaceBasePlacement): number {
   return Math.max(base.gradeRadius ?? 0, base.footprintRadius, base.plinthRadius)
@@ -56,13 +57,18 @@ export function spaceBaseDiscs(base: SpaceBasePlacement): readonly BaseDisc[] {
   if (!plan) {
     const whole = [{ x: base.x, z: base.z, r: outerRadius(base) }]
     cache.set(base, whole)
+    solids.set(base, whole)
     return whole
   }
   const c = Math.cos(base.yaw), s = Math.sin(base.yaw)
-  const discs: BaseDisc[] = []
-  const add = (lx: number, lz: number, r: number) =>
-    discs.push({ x: base.x + lx * c + lz * s, z: base.z - lx * s + lz * c, r })
-  const ribbon = (points: readonly Point[], halfWidth: number, closed: boolean) => {
+  const discs: BaseDisc[] = [], hard: BaseDisc[] = []
+  // `open`: ground kept clear that a vehicle may still stand on.
+  const add = (lx: number, lz: number, r: number, open = false) => {
+    const disc = { x: base.x + lx * c + lz * s, z: base.z - lx * s + lz * c, r }
+    discs.push(disc)
+    if (!open) hard.push(disc)
+  }
+  const ribbon = (points: readonly Point[], halfWidth: number, closed: boolean, open = false) => {
     const r = halfWidth + 2
     const step = halfWidth * 1.4
     const count = points.length - (closed ? 0 : 1)
@@ -72,11 +78,11 @@ export function spaceBaseDiscs(base: SpaceBasePlacement): readonly BaseDisc[] {
       const n = Math.max(1, Math.ceil(length / step))
       for (let k = 0; k < n; k++) {
         const t = k / n
-        add(a[0] + (b[0] - a[0]) * t, a[2] + (b[2] - a[2]) * t, r)
+        add(a[0] + (b[0] - a[0]) * t, a[2] + (b[2] - a[2]) * t, r, open)
       }
     }
     const last = points[closed ? 0 : points.length - 1]
-    add(last[0], last[2], r)
+    add(last[0], last[2], r, open)
   }
   for (const p of plan.primitives) {
     const r = solid(p)
@@ -84,19 +90,31 @@ export function spaceBaseDiscs(base: SpaceBasePlacement): readonly BaseDisc[] {
     if (p.kind === 'skybridge') { ribbon(skybridgeCenterline(p.from, p.to, p.halfWidth), p.halfWidth, false); continue }
     if (p.kind !== 'ramp' && p.kind !== 'overpass' && p.kind !== 'avenue') continue
     if (p.points.length < 2) continue
-    ribbon(p.points, p.halfWidth, p.kind === 'overpass' && !!p.closed)
+    ribbon(p.points, p.halfWidth, p.kind === 'overpass' && !!p.closed, p.kind === 'avenue')
     if (p.kind !== 'ramp' || p.openTip) continue
     const [toe, uphill] = p.points
     if (!p.groundEntry && !p.terrainSeated && toe[1] > 1.5) continue
     const dx = toe[0] - uphill[0], dz = toe[2] - uphill[2]
     const length = Math.hypot(dx, dz) || 1
     for (let d = p.halfWidth; d <= RUN_OUT; d += p.halfWidth) {
-      add(toe[0] + dx / length * d, toe[2] + dz / length * d, p.halfWidth + 2)
+      add(toe[0] + dx / length * d, toe[2] + dz / length * d, p.halfWidth + 2, true)
     }
   }
-  if (plan.arrivalDisc) add(plan.arrivalDisc.x, plan.arrivalDisc.z, plan.arrivalDisc.radius + 4)
+  if (plan.arrivalDisc) add(plan.arrivalDisc.x, plan.arrivalDisc.z, plan.arrivalDisc.radius + 4, true)
   cache.set(base, discs)
+  solids.set(base, hard)
   return discs
+}
+
+/**
+ * What a bot on wheels may not drive through: the same ground without the arrival pad, the avenues
+ * and the clear run beyond each ramp. A player parked in a base's yard can then be reached. Taking the
+ * whole base for one solid disc, every bot drove to the nearest spot outside it, which was often
+ * through the player.
+ */
+export function spaceBaseSolids(base: SpaceBasePlacement): readonly BaseDisc[] {
+  spaceBaseDiscs(base)
+  return solids.get(base)!
 }
 
 /**
