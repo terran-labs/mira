@@ -43,9 +43,12 @@ export const SHARE_CARD_RE = /^brand\/share-[0-9a-f]{8}\.png$/
 
 export const LIMITS = {
   // Base 21.0 MiB raw / 8.2 MiB gzip (#476) + 2.5 MiB raw / 2.3 MiB gzip terrain KTX2 & Basis transcoder headroom
-  // (#762, raised in f05390542 on 20 December 2026). Whether to tighten them again is the owner's question on #1000.
+  // (#762, raised in f05390542 on 20 December 2026) gave 23.5 raw / 10.5 gzip. The owner then set the gzip
+  // total to a round 10 on #1000 (24 December 2026): "Let's just have this be a round number and go with 10
+  // megabytes. More importantly, builds don't need to always be as absolutely optimized as they possibly can."
+  // So neither total is lowered to chase the build's current size; raise or lower one only on his word.
   maxTotalRawBytes: Math.round(23.5 * MiB),
-  maxTotalGzipBytes: Math.round(10.5 * MiB),
+  maxTotalGzipBytes: Math.round(10.0 * MiB),
   maxShareCardBytes: 320 * KiB,
   maxImageBytes: 250 * KiB,
   maxVehicleGlbBytes: 250 * KiB,

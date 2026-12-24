@@ -76,6 +76,9 @@ import {
   CLOSE_REPLACED,
   cleanDropReport,
   cleanHornHz,
+  cleanHornMs,
+  HORN_HOLD_MS,
+  HORN_TOOT_MS,
 } from '../shared/protocol'
 // Imported for their side effect of defining world parameters, so the server knows their
 // ranges. Modules that define parameters next to Three.js code cannot be imported here; their
@@ -87,6 +90,7 @@ import { KeyFailures, cleanKeyHash, cleanRole, isReservedName, keyMatches, parse
 import { KIND_ALPINE, TERRAIN_PARAM_IDS } from '../src/world/terrain/settings'
 import { sunDayLength } from '../src/world/sky/dayParams'
 import { laserInterval, laserLifetime, laserSpeed, laserWaterRange, laserWaterSpeed, lasersAllowed, underwaterSeconds } from '../src/gear/params'
+import { hornsPerMinute, hornSecondsPerMinute } from '../src/audio/hornLimits'
 import { bungeeAllowed, bungeeLength, bungeeSnap, bungeeVehicles } from '../src/gear/bungee/params'
 import { bigRedAllowed, bigRedCooldown, bigRedSpeed, bigRedWaterSpeed } from '../src/gear/bigRedParams'
 import { thunderFlareHeight, thunderFuseArm, thunderLife as thunderLifeParam } from '../src/gear/thunderParams'
@@ -106,6 +110,7 @@ import {
   CREATURE_EVENT_WINDOW, CREATURE_LIVE_PER_PERSON, CREATURE_TRIP_LIMITS, CREATURE_VISIT, VISIT_STILL_SPEED,
   creatureKey, creatureTripFits, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
 } from '../shared/creatureEvents'
+import { decodeHornTune, encodeHornTune, TUNE_ROOM_GAP, TUNE_WINDOW } from '../shared/botTune'
 import { DEFAULT_VOICE_CHANNEL, type VoiceChannel, voiceOn } from '../shared/voice'
 import { RoomVoice } from './voice'
 import type { VoiceProvider } from './voiceProvider'
@@ -269,8 +274,8 @@ interface Player {
   /** A Plasma Thunder charge the room has relayed and not yet seen end, and the server ms of its last relay. */
   charging?: boolean
   chargeAt?: number
-  /** Server ms of the horns the room relayed for this player in the last minute, oldest first (#847). */
-  horns?: number[]
+  /** The horns the room relayed for this player in the last minute, oldest first: server ms begun and the ms it took of their minute (#847, #1039). */
+  horns?: { at: number; ms: number }[]
   /** Live Pesters (Gear lane): shot id to server ms of launch. Capped at pester.max. */
   pesters: Map<number, number>
   /** Who each live Pester chases. */
@@ -304,12 +309,14 @@ const RESPONDING_MS = 1500
 /** The least time between two relayed charge aims from one vehicle (the sender paces itself at 150 ms). */
 const CHARGE_RELAY_MS = 80
 /**
- * The least time between two relayed horns from one vehicle (#847). The game spaces its own
- * horn at 600 ms; this sits just under, so jitter on the way here never eats an honest honk.
+ * The least time between two relayed horns from one vehicle (#847): closer than two quick taps,
+ * so only a script is ever refused for it.
  */
-export const HORN_RELAY_MS = 500
-/** The most horns one vehicle may have relayed in any minute: nobody becomes a car alarm. */
-export const HORNS_PER_MINUTE = 20
+export const HORN_RELAY_MS = 100
+const hornMs = (horns: readonly { ms: number }[]): number => horns.reduce((sum, horn) => sum + horn.ms, 0)
+/** The longest the last of these may sound: one press's limit, or what the others leave of the minute's. */
+const hornLongest = (horns: readonly { ms: number }[], minuteMs: number): number =>
+  Math.min(HORN_HOLD_MS, Math.max(HORN_TOOT_MS, minuteMs - hornMs(horns) + horns[horns.length - 1].ms))
 /** Seconds a `held` stuck report keeps a player off the hill if its `freed` never arrives. */
 const HELD_STUCK_S = 600
 /**
@@ -569,6 +576,7 @@ export class Room {
     if (!this.paramBool(portalAllowed.def)) this.clearAllPortals(true)
     this.tickYoink(this.now())
     this.tickHeld(this.now())
+    this.tickHorns(this.now())
     this.tickIdle(this.now())
     this.tickTag(this.now())
     this.tickHost(this.now())
@@ -862,10 +870,13 @@ export class Room {
         break
       }
       case 'horn':
-        this.onHorn(peer, player, msg.hz)
+        this.onHorn(peer, player, msg)
         break
       case 'creature':
         this.onCreature(player, msg.e)
+        break
+      case 'tune':
+        this.onTune(player, msg.e)
         break
       case 'voice-join':
         this.voice.join(peer, player, msg.listen)
@@ -976,8 +987,9 @@ export class Room {
     if (player.info.id === this.host) this.cancelRace('Host disconnected')
     else this.withdrawRace(player.info.id)
     this.rekey(peer, { send() {}, close() {} }, player)
-    // Its owner is not there to let go of it: a held place holds no cord and carries nobody.
+    // Its owner is not there to let go of it: a held place holds no cord, carries nobody and sounds no horn.
     this.dropCord(player)
+    this.endHorn(player)
     this.endCarry(player)
     this.clearPortals(player, true)
     // Nor is it there to be pulled or carried: its vehicle is frozen where it was last seen.
@@ -1075,6 +1087,7 @@ export class Room {
     const wasActive = this.isActive(player, this.now())
     this.dropCord(player)
     this.endCarry(player)
+    this.endHorn(player)
     this.clearPortals(player, true)
     this.players.delete(peer)
     this.releaseTiesTo(player.info.id)
@@ -1670,6 +1683,7 @@ export class Room {
       botRams: true,
       chargeAim: true,
       horn: true,
+      tunes: true,
       creatures: this.liveCreatures(),
       portalSync: true,
       portals: this.livePortals(),
@@ -2441,22 +2455,73 @@ export class Room {
   /**
    * A player's horn (#847), passed to everyone else to hear from that vehicle. Nothing in the
    * room depends on it. Dropped without a word when the pitch is not a number, the vehicle is
-   * not reporting or is paused, the player is muted here, or they are honking faster than the
-   * game itself allows.
+   * not reporting or is paused, the player is muted here, or they have honked too much of the
+   * last minute. A held one (`hold`, #1039) is ended for the others by the player letting go, or
+   * by the room: see `tickHorns`.
    */
-  private onHorn(peer: Peer, player: Player, raw: unknown): void {
-    const hz = cleanHornHz(raw)
+  private onHorn(peer: Peer, player: Player, msg: { hz?: unknown; hold?: unknown; end?: unknown }): void {
+    if (msg.end !== undefined) return this.endHorn(player, cleanHornMs(msg.end))
+    const hz = cleanHornHz(msg.hz)
     if (hz === null || player.info.muted || player.heldUntil) return
     const now = this.now()
     const st = player.lastState
     if (!st || st.paused || now - player.lastStateAt > RESPONDING_MS) return
+    // A new press with the last one still sounding: its release was lost.
+    this.endHorn(player)
     const horns = player.horns ??= []
-    while (horns.length && now - horns[0] >= 60_000) horns.shift()
-    if (horns.length >= HORNS_PER_MINUTE) return
-    if (horns.length && now - horns[horns.length - 1] < HORN_RELAY_MS) return
-    horns.push(now)
-    this.broadcast({ type: 'horn', from: player.info.id, hz }, peer)
+    while (horns.length && now - horns[0].at >= 60_000) horns.shift()
+    if (horns.length >= this.paramNumber(hornsPerMinute.def) || hornMs(horns) + HORN_TOOT_MS > this.paramNumber(hornSecondsPerMinute.def) * 1000) return
+    if (horns.length && now - horns[horns.length - 1].at < HORN_RELAY_MS) return
+    horns.push({ at: now, ms: HORN_TOOT_MS })
+    const hold = msg.hold === true
+    if (hold) this.hornsHeld.add(player)
+    this.broadcast({ type: 'horn', from: player.info.id, hz, ...(hold ? { hold } : {}) }, peer)
   }
+  /** Who is holding a horn the room has relayed. */
+  private readonly hornsHeld = new Set<Player>()
+  /**
+   * Tell the others a held horn is over, `ms` after it began: as its player says, or as long as
+   * the room heard it. The minute is charged the longer of the two, so claiming less buys nothing.
+   */
+  private endHorn(player: Player, ms: number | null = null): void {
+    if (!this.hornsHeld.delete(player)) return
+    const horns = player.horns!, horn = horns[horns.length - 1]
+    const longest = hornLongest(horns, this.paramNumber(hornSecondsPerMinute.def) * 1000), heard = this.now() - horn.at
+    const end = Math.min(longest, ms ?? heard)
+    horn.ms = Math.min(longest, Math.max(HORN_TOOT_MS, end, heard))
+    this.broadcast({ type: 'horn', from: player.info.id, end }, this.peerOf(player))
+  }
+  /**
+   * End the horns their players cannot or should not go on holding (#1039): held for as long as
+   * the room passes on, out of their minute's share, muted, paused, or gone silent.
+   */
+  private tickHorns(now: number): void {
+    if (!this.hornsHeld.size) return
+    const minuteMs = this.paramNumber(hornSecondsPerMinute.def) * 1000
+    for (const player of this.hornsHeld) {
+      const horns = player.horns!, st = player.lastState
+      if (now - horns[horns.length - 1].at >= hornLongest(horns, minuteMs) || player.info.muted || !st || st.paused || now - player.lastStateAt > RESPONDING_MS) this.endHorn(player)
+    }
+  }
+
+  /**
+   * The host's bots start a tune on their horns (shared/botTune.ts, #1023). Accepted only from
+   * the host, for bots that are here, with a start near the room's clock and none in the last
+   * TUNE_ROOM_GAP seconds; then relayed to everyone, the host included, which is its signal to
+   * play. Bots the host has muted sit out. Anything else is dropped without a word.
+   */
+  private onTune(player: Player, raw: unknown): void {
+    const e = decodeHornTune(raw)
+    if (!e || player.heldUntil || player.info.id !== this.host || !e.band.every(id => this.bots.has(id))) return
+    const now = this.now() / 1000
+    if (Math.abs(e.start - now) > TUNE_WINDOW || now - this.tunedAt < TUNE_ROOM_GAP) return
+    const band = e.band.filter(id => !this.bots.get(id)!.info.muted)
+    if (!band.length) return
+    this.tunedAt = now
+    this.broadcast({ type: 'tune', e: encodeHornTune({ ...e, band }) })
+  }
+  /** Room seconds the last tune was relayed at. */
+  private tunedAt = -Infinity
 
   /**
    * An animal's trip (shared/creatureEvents.ts). Accepted only from the client of the person it
