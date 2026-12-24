@@ -86,6 +86,8 @@ export interface Position { x: number; y: number; z: number }
 const SPEECH_NEAR_DISTANCE = 40
 const SPEECH_MAX_GAIN = 2
 const SPEECH_GAIN_TIME = 0.025
+/** Below this applied gain a voice counts as unheard for who-is-talking marks (about 36 dB under full). */
+const SPEECH_AUDIBLE_GAIN = 0.03
 
 /** Metres the camera sits below a real liquid surface; 0 above liquid, on dry ground, or on ice. */
 export function cameraSubmersion(position: Position, terrain?: Pick<AudioTerrain, 'liquidHeightAt' | 'liquidKindAt'>): number {
@@ -850,8 +852,26 @@ export class GameAudio implements System {
     let routedChannel: VoiceChannel = 'spatial'
     let targetGain: number | undefined
     gain.connect(panner)
+    // Who-is-talking marks (#852) read the received speech here, before distance and volume.
+    // The analyser feeds nothing onward: it is a meter, not a route.
+    const analyser = context.createAnalyser()
+    analyser.fftSize = 256
+    source.connect(analyser)
+    const samples = new Float32Array(analyser.fftSize)
 
     return {
+      /**
+       * Mean square of the speech this listener can hear right now, 0 when it is silenced
+       * (muted, voice volume zero, or a Nearby speaker out of range), so a mark never shows
+       * someone talking whom the player cannot hear.
+       */
+      level(): number {
+        if (targetGain === undefined || targetGain < SPEECH_AUDIBLE_GAIN) return 0
+        analyser.getFloatTimeDomainData(samples)
+        let energy = 0
+        for (let i = 0; i < samples.length; i++) energy += samples[i] * samples[i]
+        return energy / samples.length
+      },
       position(point?: Position, channel: VoiceChannel = 'spatial', muted = false) {
         const now = context.currentTime
         if (muted || voiceVolume.value === 0 || (channel === 'spatial' && !point)) {
@@ -893,6 +913,7 @@ export class GameAudio implements System {
         playback.pause()
         playback.srcObject = null
         source.disconnect()
+        analyser.disconnect()
         gain.disconnect()
         panner.disconnect()
       },

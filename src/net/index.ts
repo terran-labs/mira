@@ -296,6 +296,8 @@ export interface MapMarker {
   /** Landmark subtype for 3-tier vector iconography and layer filtering (#557). */
   landmark?: LandmarkKind
   feature?: TerrainLandmark['feature']
+  /** The viewer hears this player speaking in room voice (#852). */
+  speaking?: boolean
   /** A flare's remaining life, 1 new to 0 gone. */
   fade?: number
   zorbed?: boolean
@@ -417,7 +419,7 @@ export class NetClient implements System {
   private readonly offHooks: (() => void)[] = []
 
   /** A welcome into a room that offers voice: the control exists from then on, voice still off. */
-  private async enterVoiceRoom(id: number) {
+  private async enterVoiceRoom(id: number, room: string) {
     const epoch = ++this.voiceRoom
     const audio = this.ctx.audio
     if (!this.ctx.mountVoice || !audio?.attachSpeech || !audio.unlock) return
@@ -447,7 +449,7 @@ export class NetClient implements System {
       })
     }
     this.voice.setSelf(id)
-    this.voice.attach()
+    this.voice.attach(room)
   }
 
   /** The socket dropped, or this room offers no voice: voice ends; the Voice tab stays. */
@@ -545,6 +547,8 @@ export class NetClient implements System {
   private uiDirty = true
   /** The name tags' list, reused between frames; its text is rebuilt with the status. */
   private readonly tagList: TagInfo[] = []
+  /** A name tag carried a speaking mark last frame, so one more pass clears it. */
+  private tagsSpoke = false
   private localZone: HillZone | null = null
   private localZoneKey = ''
 
@@ -1559,6 +1563,16 @@ export class NetClient implements System {
       this.uiDirty = false
       this.refreshTags(it, holder, stuck)
     }
+    // Who is talking (#852): flagged every frame so the mark follows speech, not the slower word refresh.
+    if (this.voice?.anySpeaking || this.tagsSpoke) {
+      let any = false
+      for (const tag of this.tagList) {
+        const on = !tag.bot && this.voice?.isSpeaking(Number(tag.id)) === true
+        tag.speaking = on
+        any ||= on
+      }
+      this.tagsSpoke = any
+    }
     // Tags still follow their vehicles every frame; only their words wait.
     this.tags.update(this.tagList)
     this.mapTimer -= dt
@@ -1615,7 +1629,7 @@ export class NetClient implements System {
         // Heading from the forward (-Z) axis: atan2(-fx, -fz).
         const fx = -2 * (q.x * q.z + q.w * q.y)
         const fz = -(1 - 2 * (q.x * q.x + q.y * q.y))
-        list.push({ x: p.x, z: p.z, heading: Math.atan2(-fx, -fz), color: vehicle.colors.body, accent: vehicle.colors.accent, kind: isBotId(id) ? 'bot' : 'person', zorbed: vehicle.zorbed, it: Boolean(it) && id === it })
+        list.push({ x: p.x, z: p.z, heading: Math.atan2(-fx, -fz), color: vehicle.colors.body, accent: vehicle.colors.accent, kind: isBotId(id) ? 'bot' : 'person', zorbed: vehicle.zorbed, it: Boolean(it) && id === it, speaking: this.voice?.isSpeaking(id) === true })
       }
       for (const [id, r] of this.remotes) if (this.shown(id)) add(id, r.vehicle)
       // The bots this client simulates (the host's, or everyone's offline) are not remotes.
@@ -2967,7 +2981,7 @@ export class NetClient implements System {
         try { this.ctx.onWelcome?.() } catch (error) { console.error('Mira: the welcome hook failed', error) }
         this.welcomed = true
         this.syncBotPlayerCount()
-        if (msg.voice) void this.enterVoiceRoom(msg.id)
+        if (msg.voice) void this.enterVoiceRoom(msg.id, msg.room)
         else this.leaveVoiceRoom()
         this.raceBridge.receive(msg.race ?? null)
         this.raceBridge.update()
