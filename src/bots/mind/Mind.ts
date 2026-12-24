@@ -60,6 +60,8 @@ export function cyberSolarClearance(botKind: Vehicle['kind']): number {
 const SCOOT_ANGLES = [0, 0.7, -0.7, 1.4, -1.4, 2.1, -2.1] as const
 const SCOOT_COS = Float64Array.from(SCOOT_ANGLES, (a) => Math.cos(a))
 const SCOOT_SIN = Float64Array.from(SCOOT_ANGLES, (a) => Math.sin(a))
+/** How far round a parked player each step of a detour aims, rad. */
+const HOLD_ROUND = Math.PI / 3
 
 export interface Place extends NavPoint { kind: string; name?: string }
 
@@ -234,10 +236,14 @@ export class Mind {
     this.clearPlan(); this.begin('flee', null, threat, seconds); this.fleeTime = 0
   }
 
-  /** Go to a place and stay inside it: King of the Hill. */
-  hold(place: NavPoint, radius: number, seconds: number): void {
-    this.clearPlan(); this.begin('hold', { x: place.x, z: place.z, y: place.y }, null, seconds); this.holdRadius = radius
+  /**
+   * Go to a place and stay inside it. `contest`: a game is being played for the place (the hill, a
+   * race gate), so whoever stands in the way is fair to push. Otherwise a parked player is driven round.
+   */
+  hold(place: NavPoint, radius: number, seconds: number, contest = false): void {
+    this.clearPlan(); this.begin('hold', { x: place.x, z: place.z, y: place.y }, null, seconds); this.holdRadius = radius; this.contesting = contest
   }
+  private contesting = false
 
   /** Forget the current plan: after a teleport, a regenerated world, or a handover. */
   reset(): void {
@@ -629,13 +635,15 @@ export class Mind {
       const peerClear = isHover ? 6.8 : 5.5
       const wrap = this.terrain.wrapSize
       const others = this.options.others()
+      const holding = act.kind === 'hold' ? act.destination : null
       let nearestX = 0, nearestZ = 0, nearestClear = 0, worstMargin = Infinity, foundStopped = false
       for (let i = 0; i < others.length; i++) {
         const other = others[i]
         if (other === this.vehicle || !other.body.isValid()) continue
         const isLevi = isSolarCapableCyber(other)
-        // During 'hold' (KotH / race), only enforce Cyber Leviathan solar clearance so bots can still contest the hill.
-        if (!isLevi && act.kind === 'hold') continue
+        // Contesting a hill or a race gate, only the Cyber Leviathan's solar clearance is kept. Sent
+        // anywhere else, a bot keeps clear of a parked player too, unless it was sent to that player's side.
+        if (!isLevi && holding && (this.contesting || other.botDriven)) continue
         const ov = other.state.linvel()
         const maxVelSq = isLevi ? 6.25 : 4.0
         if (ov.x * ov.x + ov.z * ov.z > maxVelSq) continue
@@ -646,6 +654,11 @@ export class Mind {
         const dx = here.x - ox, dz = here.z - oz
         const dSq = dx * dx + dz * dz
         const reqClear = isLevi ? leviClear : (!other.botDriven ? humanClear : peerClear)
+        if (!isLevi && holding) {
+          const px = holding.x - op.x, pz = holding.z - op.z
+          const ex = wrap ? nearestImage(px, 0, wrap) : px, ez = wrap ? nearestImage(pz, 0, wrap) : pz
+          if (ex * ex + ez * ez < reqClear * reqClear) continue
+        }
         if (dSq < reqClear * reqClear) {
           const margin = Math.sqrt(dSq) - reqClear
           if (margin < worstMargin) {
@@ -661,6 +674,13 @@ export class Mind {
         let ax: number, az: number
         if (d > 0.25) { ax = dx / d; az = dz / d }
         else { ax = this.forward.x; az = this.forward.z }
+        if (holding) {
+          // On its way somewhere: round the parked one on the side it is already on, not back the way it came.
+          const tx = (wrap ? nearestImage(holding.x, nearestX, wrap) : holding.x) - nearestX, tz = (wrap ? nearestImage(holding.z, nearestZ, wrap) : holding.z) - nearestZ
+          const turn = ax * tz - az * tx >= 0 ? HOLD_ROUND : -HOLD_ROUND
+          const cs = Math.cos(turn), sn = Math.sin(turn), rx = ax * cs - az * sn
+          az = ax * sn + az * cs; ax = rx
+        }
         const scootDist = nearestClear + 3.5
         let destX = nearestX + ax * scootDist, destZ = nearestZ + az * scootDist
         for (let si = 0; si < SCOOT_COS.length; si++) {
