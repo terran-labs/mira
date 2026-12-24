@@ -872,13 +872,20 @@ export class ProceduralTerrain implements Terrain {
   private leadPlan: LeadPlan = emptyLeadPlan(1, 0, 10)
   private iceTops: Float32Array | null = null
   private leadKey = ''
-  /** Plan the leads again only when the world, the sea level or their shape changes. */
+  /** What the leads were planned for: compared number by number each physics step, so nothing is built unless one changed. */
+  private readonly leadFor = { frozen: false, seed: NaN, version: NaN, sea: NaN, leads: NaN, pools: NaN, width: NaN, length: NaN, shelf: NaN }
+  /** Plan the leads again only when the world, the sea level or their shape changes (it runs every physics step). */
   private syncLeads(frozen: boolean, sea: number): void {
-    const o = { leads: seaLeadCount.value, pools: seaLeadPools.value, width: seaLeadWidth.value, length: seaLeadLength.value, shelf: seaLeadShelf.value }
-    const key = frozen ? `${this.data.seed}|${this.version}|${sea}|${o.leads}|${o.pools}|${o.width}|${o.length}|${o.shelf}` : ''
-    if (key === this.leadKey) return
-    this.leadKey = key
-    this.leadPlan = frozen ? planLeads(this.data, sea, o) : emptyLeadPlan(this.data.size, sea, o.shelf)
+    const f = this.leadFor
+    const leads = seaLeadCount.value, pools = seaLeadPools.value, width = seaLeadWidth.value, length = seaLeadLength.value, shelf = seaLeadShelf.value
+    if (f.frozen === frozen && (!frozen || (f.seed === this.data.seed && f.version === this.version && f.sea === sea
+      && f.leads === leads && f.pools === pools && f.width === width && f.length === length && f.shelf === shelf))) return
+    f.frozen = frozen; f.seed = this.data.seed; f.version = this.version; f.sea = sea
+    f.leads = leads; f.pools = pools; f.width = width; f.length = length; f.shelf = shelf
+    // A string of the same inputs, only for the map's bake key; built here on change, never per step.
+    this.leadKey = frozen ? `${this.data.seed}|${this.version}|${sea}|${leads}|${pools}|${width}|${length}|${shelf}` : ''
+    const o = { leads, pools, width, length, shelf }
+    this.leadPlan = frozen ? planLeads(this.data, sea, o) : emptyLeadPlan(this.data.size, sea, shelf)
     this.iceTops = this.leadPlan.count ? iceTopGrid(this.data, this.leadPlan) : null
     this.liquidCacheCount = 0
   }
