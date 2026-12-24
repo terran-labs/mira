@@ -20,16 +20,20 @@
  *
  * AGENTS.md, "nothing but physics moves a player for where they drove": a crossing is the
  * player's own drive through a door, like the gateway gun's. This file moves a vehicle only
- * after `checkArchCrossing` saw that vehicle go front to back through the opening under its own
- * speed. Bots never use it: it is given the player's vehicle and nothing else.
+ * after `checkArchCrossing` saw that vehicle go through the opening under its own speed. Bots never
+ * use it: it is given the player's vehicle and nothing else.
+ *
+ * The arch is a door open both ways: a vehicle counts from either side, and comes out of the far
+ * arch still going the way it was going, in at the front and out at the back or the reverse. So
+ * turning round after an arrival and driving back in leads back out of the first arch's front.
  *
  * The module knows nothing of the shell, the net client or the terrain: `ArchTransitHooks`
  * supplies them (wired in src/main.ts), so the sequence runs in a unit test with stand-ins.
  */
 import * as THREE from 'three'
 import type { QuatLike, Vec3Like } from '../../gear/portal/portalMath'
-import { applyCarry, archReach, captureCarry, checkArchCrossing, createPlateStepper } from './archCrossing'
-import type { ArchCarry, ArchDestination, ArchStepPlate, PortalPose } from './contract'
+import { applyCarry, archReach, archSideOf, captureCarry, checkArchCrossing, createPlateStepper } from './archCrossing'
+import { type ArchCarry, type ArchDestination, type ArchStepPlate, archExitPose, archFacePose, type PortalPose } from './contract'
 
 /** After the far ground is built, how long to wait for the far room before arriving without it, ms. */
 export const ARCH_ROOM_WAIT_MS = 2500
@@ -60,7 +64,7 @@ export interface TransitVehicle {
 
 /** What the far side offers once its ground is built. */
 export interface ArchArrivalSite {
-  /** The far arch, or null when that world has none. */
+  /** The far arch's own pose (its front), or null when that world has none. */
   readonly pose: PortalPose | null
   heightAt(x: number, z: number): number
 }
@@ -69,7 +73,7 @@ export interface ArchTransitHooks {
   now(): number
   /** The player's own vehicle. Never a bot's or a remote player's. */
   vehicle(): TransitVehicle | undefined
-  /** This world's arch in the wrap image nearest the vehicle, or null when there is none built. */
+  /** This world's arch, its own pose (its front), in the wrap image nearest the vehicle, or null when there is none built. */
   nearArch(): PortalPose | null
   /** The floor plates of this world's arch, in its frame. */
   plates?(): readonly ArchStepPlate[]
@@ -91,8 +95,11 @@ export interface ArchTransitHooks {
   arrivalSite(): ArchArrivalSite
   /** The arch arrival could not be made: put the vehicle at this world's pad, keeping its modes. */
   seatAtPad(vehicle: TransitVehicle): void
-  /** The far view fills the screen (true, at the crossing) or hands back to the real world (false). */
-  fillView?(on: boolean, destination: ArchDestination): void
+  /**
+   * The far view fills the screen (true, at the crossing) or hands back to the real world (false).
+   * `front` is the side the driver went in by: true for this world's arch's front.
+   */
+  fillView?(on: boolean, destination: ArchDestination, front: boolean): void
   /**
    * The far pose the far view's picture is drawn from, read at the crossing (null when unknown).
    * It is only compared with the true arrival for the report: the true site always wins.
@@ -135,6 +142,8 @@ interface Crossing {
   readonly bodyType: number
   readonly startedAt: number
   readonly prepared: boolean
+  /** The side the vehicle went in by, as it was before the step that took it through the plane. */
+  readonly front: boolean
   swappedAt: number
   groundAt: number
   roomAt: number
@@ -210,9 +219,13 @@ export class ArchTransit {
       const shown = this.hooks.destination()
       if (shown) this.prepare(shown)
     }
-    const crossed = this.hooks.now() >= this.coolUntil && checkArchCrossing(arch, this.prev, t, vehicle.body.linvel(), archReach(vehicle.bottomOffset))
+    // The side it was on before this step: after it, a vehicle that crossed is already on the other.
+    const v = vehicle.body.linvel()
+    const front = archSideOf(arch, this.prev, v)
+    const face = archFacePose(arch, front)
+    const crossed = this.hooks.now() >= this.coolUntil && checkArchCrossing(face, this.prev, t, v, archReach(vehicle.bottomOffset))
     this.prev.x = t.x; this.prev.y = t.y; this.prev.z = t.z
-    if (crossed) this.cross(vehicle, arch)
+    if (crossed) this.cross(vehicle, face, front)
   }
 
   /** Each frame: the limits run on the wall clock, so a stalled physics step cannot outlast them. */
@@ -249,9 +262,10 @@ export class ArchTransit {
     if (!c) return
     this.crossing = null
     this.unhold(c)
-    try { this.hooks.fillView?.(false, c.destination) } catch { /* cosmetic */ }
+    try { this.hooks.fillView?.(false, c.destination, c.front) } catch { /* cosmetic */ }
   }
 
+  /** The plates lie on the front only, in the arch's own frame: `arch` is its own pose, never the face. */
   private watchPlates(arch: PortalPose, at: Vec3Like): void {
     const plates = this.hooks.plates?.()
     if (!plates || plates.length === 0 || !this.hooks.step) return
@@ -265,7 +279,8 @@ export class ArchTransit {
     }
   }
 
-  private cross(vehicle: TransitVehicle, arch: PortalPose): void {
+  /** `face` is the arch as seen from the side the vehicle came from, `front` which side that was. */
+  private cross(vehicle: TransitVehicle, face: PortalPose, front: boolean): void {
     const now = this.hooks.now()
     // One answer per pass, whatever it is: a shut arch must not be asked again every step.
     this.coolUntil = now + ARCH_COOLDOWN_MS
@@ -273,7 +288,7 @@ export class ArchTransit {
     if (!destination) { this.shut(null, 'no-destination'); return }
     if (!this.hooks.open(destination)) { this.shut(destination, 'unreachable'); return }
     const body = vehicle.body
-    const carry = captureCarry(arch, { pos: body.translation(), rot: body.rotation(), linvel: body.linvel(), angvel: body.angvel() })
+    const carry = captureCarry(face, { pos: body.translation(), rot: body.rotation(), linvel: body.linvel(), angvel: body.angvel() })
     if (!carry) return
     const prepared = this.preparedFor !== null && this.preparedFor.recipe === destination.recipe && this.preparedFor.seed === destination.seed
     let begun = false
@@ -284,11 +299,11 @@ export class ArchTransit {
     if (bodyType !== this.hooks.heldBodyType) body.setBodyType(this.hooks.heldBodyType, true)
     let picture: PortalPose | null = null
     try { picture = this.hooks.pictureSite?.() ?? null } catch { /* report only */ }
-    this.crossing = { destination, carry, vehicle, bodyType, startedAt: now, prepared, swappedAt: 0, groundAt: 0, roomAt: 0, claimed: false, picture }
+    this.crossing = { destination, carry, vehicle, bodyType, startedAt: now, prepared, front, swappedAt: 0, groundAt: 0, roomAt: 0, claimed: false, picture }
     this.preparedFor = null
     this.hasPrev = false
     this.stepper?.reset()
-    try { this.hooks.fillView?.(true, destination) } catch { /* cosmetic */ }
+    try { this.hooks.fillView?.(true, destination, front) } catch { /* cosmetic */ }
   }
 
   private shut(destination: ArchDestination | null, reason: 'unreachable' | 'refused' | 'no-destination'): void {
@@ -329,7 +344,8 @@ export class ArchTransit {
   private place(c: Crossing, moving: boolean): boolean {
     let site: ArchArrivalSite | null = null
     try { site = this.hooks.arrivalSite() } catch (error) { console.warn('World arch: no arrival site', error) }
-    const out = site?.pose ? applyCarry(site.pose, c.carry, c.vehicle.bottomOffset ?? 0.9, (x, z) => site!.heightAt(x, z)) : null
+    // Straight on through: in at the front is out at the back, and the reverse.
+    const out = site?.pose ? applyCarry(archExitPose(site.pose, c.front), c.carry, c.vehicle.bottomOffset ?? 0.9, (x, z) => site!.heightAt(x, z)) : null
     if (!out) {
       if (moving) {
         this.unhold(c)
@@ -382,7 +398,7 @@ export class ArchTransit {
       prepared: c.prepared,
       ...(c.pictureOffset ? { pictureOffset: c.pictureOffset } : {}),
     }
-    try { this.hooks.fillView?.(false, c.destination) } catch { /* cosmetic */ }
+    try { this.hooks.fillView?.(false, c.destination, c.front) } catch { /* cosmetic */ }
     console.info(`world arch: held ${Math.round(this.lastHold.released)} ms (${how})`, this.lastHold)
   }
 }
