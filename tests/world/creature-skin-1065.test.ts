@@ -524,7 +524,7 @@ describe('nothing twitches', () => {
   const TWITCH = .053
 
   it('in a mouth taken anywhere, whether the neck can bring it there or not', () => {
-    const lips = V(.2, -.08), level = new THREE.Quaternion(), goal = V(), wanted = new THREE.Quaternion(), way = V()
+    const lips = V(.2, -.08), level = new THREE.Quaternion(), goal = V(0, 0), wanted = new THREE.Quaternion(), way = V(0, 0)
     let seed = 7
     const random = () => (seed = seed * 16807 % 2147483647) / 2147483647
     for (const limit of [.5, .8, 1.1]) {
@@ -551,7 +551,7 @@ describe('nothing twitches', () => {
   })
 
   it('in a head lowered to the grass on any slope, or where the slope turns ahead, and the lips are never in the ground', () => {
-    const { root, trunk, chest, head, nodes, run } = grazer([1.06, .84, .78]), lips = V(.232, -.202), turn = new THREE.Quaternion(), at = V()
+    const { root, trunk, chest, head, nodes, run } = grazer([1.06, .84, .78]), lips = V(.232, -.202), turn = new THREE.Quaternion(), at = V(0, 0)
     const feet = [[.3, .1], [.3, -.1], [-.38, .1], [-.38, -.1]]
     /** How high its lips are over this ground, its body along `slope` and its face held down whatever the slope. */
     const graze = (slope: number, ground: (x: number) => number) => {
