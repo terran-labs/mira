@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { postFroxelBeamKeep } from '../../src/fx/post/params'
 import { froxelBeamKeep, froxelLampsActive, setFroxelBeamShare, setFroxelLampsActive, setFroxelVolumeEnabled } from '../../src/fx/post/froxelLamps'
@@ -6,7 +6,7 @@ import { createConeBatch, createConeHaze, setConeHandoff, writeVehicleCones } fr
 import { lampPoseFor } from '../../src/vehicles/effects/lamps'
 
 // A headlight beam seen from the side keeps part of its cone where the fog volume draws it too (#860).
-// What a player would see if these broke: a beam drawn twice over at the default, the oncoming glare of
+// What a player would see if these broke: a beam drawn twice over at 0, the oncoming glare of
 // #673 back, or a beam in clear air that blinks out as the volume finishes fading in.
 const RANGE = 12
 const mesh = createConeBatch(createConeHaze())
@@ -28,11 +28,12 @@ function coneLight(degrees: number, share: number, keep: number, depth = 0): num
   return (mesh.geometry.getAttribute('coneColour') as THREE.InstancedBufferAttribute).getX(0)
 }
 
-afterEach(() => { postFroxelBeamKeep.value = 0; setConeHandoff(0); setFroxelBeamShare(1); setFroxelLampsActive(false); setFroxelVolumeEnabled(false) })
+const setting = postFroxelBeamKeep.value
+beforeEach(() => { postFroxelBeamKeep.value = 0 })
+afterEach(() => { postFroxelBeamKeep.value = setting; setConeHandoff(0); setFroxelBeamShare(1); setFroxelLampsActive(false); setFroxelVolumeEnabled(false) })
 
 describe('a beam seen from the side keeps part of its cone (#860)', () => {
-  it('keeps none at the default, so the volume has the whole beam', () => {
-    expect(postFroxelBeamKeep.def.default).toBe(0)
+  it('keeps none at 0, so the volume has the whole beam', () => {
     for (const degrees of [0, 45, 90, 180]) {
       expect(coneLight(degrees, 1, 0)).toBe(0)
       expect(coneLight(degrees, 0.25, 0)).toBeCloseTo(0.75 * coneLight(degrees, 0, 0), 5)

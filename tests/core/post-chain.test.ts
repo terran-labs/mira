@@ -136,11 +136,12 @@ describe('covered post graphs', () => {
     const pose = () => chain.drawCoveredVehicle(renderer, scene, camera)
     const frame = new THREE.NodeFrame()
     const froxelBeams = () => { froxelLampsActive.update(frame); return froxelLampsActive.value }
-    const saved = [P.postOn.value, P.postFroxelFog.value, P.postFroxelSlices.value, P.postFroxelLampGain.value] as const
+    const saved = [P.postOn.value, P.postFroxelFog.value, P.postFroxelSlices.value, P.postFroxelLampGain.value, P.postFroxelBeamKeep.value] as const
     try {
       P.postOn.value = true
       P.postFroxelFog.value = 1
       P.postFroxelSlices.value = 48
+      P.postFroxelBeamKeep.value = 0
       beginFroxelLamps(0, 0, 0)
       draw()
       expect(froxelBeams()).toBe(0)
@@ -207,7 +208,7 @@ describe('covered post graphs', () => {
     } finally {
       chain.dispose()
       beginFroxelLamps(0, 0, 0)
-      ;[P.postOn.value, P.postFroxelFog.value, P.postFroxelSlices.value, P.postFroxelLampGain.value] = saved
+      ;[P.postOn.value, P.postFroxelFog.value, P.postFroxelSlices.value, P.postFroxelLampGain.value, P.postFroxelBeamKeep.value] = saved
       pipeline.mockRestore()
     }
   })

@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { postFroxelBeamKeep } from '../../src/fx/post/params'
 import { froxelBeamShare, froxelLampsActive, setFroxelBeamShare, setFroxelLampsActive, setFroxelVolumeEnabled } from '../../src/fx/post/froxelLamps'
 
 // Headlight beams cross between the cones and the fog volume as the volume fades (#954). What a player
@@ -7,7 +8,10 @@ import { froxelBeamShare, froxelLampsActive, setFroxelBeamShare, setFroxelLampsA
 const frame = new THREE.NodeFrame()
 const conesSkipClearAir = () => { froxelLampsActive.update(frame); return froxelLampsActive.value === 1 }
 
-afterEach(() => { setFroxelBeamShare(1); setFroxelLampsActive(false); setFroxelVolumeEnabled(false) })
+// Read with no cone kept beside the volume (post.froxelBeamKeep, #860), whatever its default.
+const kept = postFroxelBeamKeep.value
+beforeEach(() => { postFroxelBeamKeep.value = 0 })
+afterEach(() => { postFroxelBeamKeep.value = kept; setFroxelBeamShare(1); setFroxelLampsActive(false); setFroxelVolumeEnabled(false) })
 
 describe('the volume and the cones share a headlight beam (#954)', () => {
   it('gives the volume the whole beam when no fade is under way', () => {
