@@ -26,6 +26,8 @@ import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import type { System } from '../../core/Game'
 import { SPECIES, SPECIES_COUNT, TREE_STRIDE } from './forest'
 import { shadowQuality } from '../sky/skyParams'
+import { shadowLight } from '../lowSunShadow'
+import { shadowSlide, slidBoxInView, slidSphereInView } from './shadowInView'
 import { alpineAscentActive, alpineLandscapeEnabled } from './alpineValley'
 import { ALPINE_CROWN_RADIUS } from './alpineCanopy'
 import type { TerrainData } from './generate'
@@ -524,6 +526,9 @@ export class Trees implements System {
     nearby: CanopyPatch[]
     patches: WeakMap<THREE.InstancedMesh, CanopyPatch>
   }
+  /** The light's direction at the last update: trees off screen are kept by where their shadows fall (#1007). */
+  private readonly lastLight = new THREE.Vector3()
+  private readonly slide = new THREE.Vector3()
   private lastCanopyDetail = -1
   private lastCanopyShadow = -1
   private lastCanopyMobile = false
@@ -1160,6 +1165,7 @@ export class Trees implements System {
       || proj0 !== this.lastProj0
       || hx !== this.lastUpdHx || hz !== this.lastUpdHz || hR !== this.lastUpdHR
       || eyeDist !== this.lastUpdEyeDist || drawDist !== this.lastUpdDrawDist
+      || this.lastLight.distanceToSquared(shadowLight) > 1e-5
     if (!changed && hasFrustum) {
       for (let i = 0; i < 16; i++) {
         if (camInv[i] !== this.lastCamMat[i]) { changed = true; break }
@@ -1179,6 +1185,7 @@ export class Trees implements System {
       })
     }
     this.cullDirty = false
+    this.lastLight.copy(shadowLight)
     this.lastCanopyDetail = canopyDetail
     this.lastCanopyShadow = canopyShadow
     this.lastCanopyMobile = mobile
@@ -1223,6 +1230,8 @@ export class Trees implements System {
     const detailReach = (mobile ? 52 : 76) * canopyDetail * canopyDetail
     const shadowReach = canopyShadow > 0 ? Math.min(detailReach + 15, 26 + 24 * canopyShadow) : 0
     const willowReach = Math.min(shadowReach, mobile ? 48 : 64)
+    // Plants whose own reach is not set above: the same distance trees cast to at this shadow level.
+    const slideReach = shadowQuality.value > 0 ? 26 + 24 * shadowQuality.value : 0
     let willowBudget = (mobile ? 2_800 : 4_500) * canopyDetail
     let triangles = (mobile ? 36_000 : 90_000) * canopyDetail
     if (canopyView) canopyView.nearby.length = 0
@@ -1269,14 +1278,19 @@ export class Trees implements System {
         const ey = Math.max(box.min.y - camY, camY - box.max.y, 0)
         const ez = Math.max(box.min.z - camZ, camZ - box.max.z, 0)
         const distance2 = ex * ex + ey * ey + ez * ez
-        p.visible = distance2 < canopyReach * canopyReach && (!hasFrustum || this.frustum.intersectsBox(box))
-        p.castShadow = p.visible && distance2 < shadowReach * shadowReach
+        const inView = !hasFrustum || this.frustum.intersectsBox(box)
+        const casts = distance2 < shadowReach * shadowReach
+        // Off screen, a patch is still drawn while a shadow it throws may land in view (#1007).
+        p.visible = distance2 < canopyReach * canopyReach && (inView
+          || casts && slidBoxInView(this.frustum, box, shadowSlide(shadowLight, box.max.y - box.min.y, this.slide)))
+        p.castShadow = p.visible && casts
         // Keep the current tier through a short overlap band to avoid chatter on the boundary.
         const reach = detailReach + (p.geometry === canopy.near ? 8 : 0)
-        if (p.visible && distance2 < reach * reach) {
+        if (p.visible && inView && distance2 < reach * reach) {
           canopy.distance2 = distance2
           canopyView.nearby.push(canopy)
-        } else {
+        } else if (!p.visible || inView) {
+          // A patch kept only for its shadow keeps the shape it has, so the shadow does not change either.
           p.geometry = canopy.far
           p.material = sierra ? this.needleMaterial! : this.material
         }
@@ -1294,6 +1308,9 @@ export class Trees implements System {
         this.cullSphere.center.set(cx, scy - drop * 0.5, cz)
         this.cullSphere.radius = r + drop * 0.5 + 12
         p.visible = this.frustum.intersectsSphere(this.cullSphere)
+          // Off screen, near enough to cast, and its shadow may land in view (#1007).
+          || slideReach > 0 && dx * dx + dy * dy + dz * dz < (slideReach + r) * (slideReach + r)
+            && slidSphereInView(this.frustum, this.cullSphere, shadowSlide(shadowLight, r, this.slide))
       } else {
         p.visible = true
       }

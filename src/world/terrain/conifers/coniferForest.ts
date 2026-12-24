@@ -13,6 +13,8 @@
 import * as THREE from 'three/webgpu'
 import { defineParam } from '../../../../shared/params'
 import { retire } from '../../../core/retire'
+import { shadowLight } from '../../lowSunShadow'
+import { shadowSlide, slidSphereInView } from '../shadowInView'
 import { CONIFER_FADE } from './coniferMaterial'
 import { geometryFromRaw } from './rawGeometry'
 import { CONIFER_VARIANTS, growVariant } from './coniferVariants'
@@ -167,6 +169,9 @@ export class ConiferForest {
   private readonly s = new THREE.Vector3()
   private readonly c = new THREE.Color()
   private readonly sphere = new THREE.Sphere()
+  private readonly slide = new THREE.Vector3()
+  /** Trees gathered only for the shadow they throw into view: they stand off screen themselves (#1007). */
+  private readonly shadowOnly: Uint8Array
   /** Triangles drawn by meshes at the last selection, for the performance report. */
   stats = { hero: 0, mid: 0, midShadow: 0, impostors: 0, triangles: 0 }
 
@@ -180,6 +185,7 @@ export class ConiferForest {
     this.wrapX = new Int16Array(trees.length)
     this.wrapZ = new Int16Array(trees.length)
     this.moved = new Uint8Array(trees.length)
+    this.shadowOnly = new Uint8Array(trees.length)
     this.uniforms.worldSize.value = worldSize
     this.cellsPerSide = Math.max(1, Math.round(worldSize / CELL))
     trees.forEach((t, i) => {
@@ -324,10 +330,11 @@ export class ConiferForest {
     order.length = 0
     const d = this.data
     const seen = span * 2 + 1 >= this.cellsPerSide
-    if (seen) for (const list of this.cells.values()) this.visit(list, cam, frustum, view.shadows, reach)
+    const casts = view.shadows ? shadowReach : 0
+    if (seen) for (const list of this.cells.values()) this.visit(list, cam, frustum, casts, reach)
     else for (let z = -span; z <= span; z++) for (let x = -span; x <= span; x++) {
       const list = this.cells.get(this.cellKey(cx + x, cz + z))
-      if (list) this.visit(list, cam, frustum, view.shadows, reach)
+      if (list) this.visit(list, cam, frustum, casts, reach)
     }
     const work = this.work
     work.sorts = work.sorted = work.written = work.uploads = 0
@@ -375,7 +382,7 @@ export class ConiferForest {
       if (!list) this.wanted.set(mesh, list = [])
       list.push(i)
       // Detail rides on top of the base for trees inside its reach; the shader fades it.
-      if (this.variants[variant].detail && dist < this.detailNear + 1) {
+      if (this.variants[variant].detail && dist < this.detailNear + 1 && !this.shadowOnly[i]) {
         const near = this.hero[variant]
         let extra = this.wanted.get(near)
         if (!extra) this.wanted.set(near, extra = [])
@@ -447,8 +454,11 @@ export class ConiferForest {
     }
   }
 
-  /** Gather the trees of one cell that are in reach and in view, with their distances. */
-  private visit(list: number[], cam: THREE.Vector3, frustum: THREE.Frustum | null, shadows: boolean, reach: number): void {
+  /**
+   * Gather the trees of one cell that are in reach and in view, with their distances, and those off
+   * screen whose shadow lands in view (#1007). `casts` is how far trees cast shadows, 0 for none.
+   */
+  private visit(list: number[], cam: THREE.Vector3, frustum: THREE.Frustum | null, casts: number, reach: number): void {
     const d = this.data, size = this.worldSize
     for (const i of list) {
       const o = i * STRIDE
@@ -461,10 +471,17 @@ export class ConiferForest {
       const dist = Math.hypot(dx, d[o + 1] - cam.y, dz)
       if (dist > reach) continue
       const radius = v.radius * Math.max(d[o + 4], d[o + 5])
-      if (frustum && !(shadows && dist < radius + 12)) {
-        this.sphere.center.set(cam.x + dx, d[o + 1] + v.centerY * d[o + 5], cam.z + dz)
+      this.shadowOnly[i] = 0
+      if (frustum) {
+        const crown = v.centerY * d[o + 5]
+        this.sphere.center.set(cam.x + dx, d[o + 1] + crown, cam.z + dz)
         this.sphere.radius = radius
-        if (!frustum.intersectsSphere(this.sphere)) continue
+        if (!frustum.intersectsSphere(this.sphere)) {
+          // The same distance test the caster is chosen by in update().
+          if (!(dist - radius - crown < casts)) continue
+          if (!slidSphereInView(frustum, this.sphere, shadowSlide(shadowLight, crown, this.slide))) continue
+          this.shadowOnly[i] = 1
+        }
       }
       // The same rounding `place` uses. A tree gathered on the last update too (every tree
       // that kept a slot was) compares against the copy it was drawn in then.
@@ -487,7 +504,7 @@ export class ConiferForest {
     const near = this.nearest, d = this.data
     let filled = 0
     for (const i of this.order) {
-      if (!this.variants[d[i * STRIDE + 7]].detail) continue
+      if (this.shadowOnly[i] || !this.variants[d[i * STRIDE + 7]].detail) continue
       const dist = this.dist[i]
       if (filled === n && !(dist < near[n - 1])) continue
       let at = filled < n ? filled++ : n - 1
