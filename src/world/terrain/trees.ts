@@ -42,7 +42,7 @@ import { conifersPrepPending, conifersPrepTiming, takePreparedAtlas } from './co
 import { riparianKindFor, willowLeanYaw } from './conifers/riparianPlanting'
 import { plantedConiferVariant } from './conifers/coniferVariants'
 export { riparianKindFor } from './conifers/riparianPlanting'
-import { CONIFER_HANDOVER_BAND, ConiferForest, coniferImpostorFar, coniferDeepCrowns, coniferImpostorViews, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, type ConiferKind, type PlantedConifer } from './conifers/coniferForest'
+import { CONIFER_HANDOVER_BAND, ConiferForest, coniferImpostorFar, coniferDeepCrowns, coniferImpostorViews, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, coniferVariants, type ConiferKind, type PlantedConifer } from './conifers/coniferForest'
 import { coniferAtlas, coniferAtlasLevels, replaceAtlasLevels, type AtlasLevels } from './conifers/coniferAtlas'
 import { BARK_RELIEF, coniferMaterial } from './conifers/coniferMaterial'
 import { willowShrub } from './conifers/broadleafTree'
@@ -201,6 +201,10 @@ export function treeContact(species: number, scale: number, springs: boolean): '
 
 /** A species' drawn shape at unit scale, for tests that measure it. */
 export function treeShape(species: number, canopy?: 'near' | 'far', sierra = false, glacial = false): THREE.BufferGeometry {
+  // A species the forest plants by kind (#1044) is drawn per tree by the stand renderer, never as
+  // a patch: its shape is its grown variant's.
+  const planted = PLANTED_KIND[species]
+  if (planted) return coniferVariants()[plantedConiferVariant(planted, 1, 0)].base
   if (sierra && canopy) {
     const form = species === SPECIES.alpineKrum ? 'krum' : species === SPECIES.alpineFir || species === SPECIES.conifer ? 'fir' : 'hemlock'
     return sierraTreeGeometry(stems[species], form, species, canopy === 'near', glacial)
