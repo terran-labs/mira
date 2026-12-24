@@ -33,7 +33,8 @@ const cases: [string, number][] = [
 ]
 
 function search(recipe: string, seed: number) {
-  applyPlanet(recipe, seed, { source: 'preset' })
+  // A public Alpine world is created with the Sierra settings (its forest, its lakes, no sea): `fresh`.
+  applyPlanet(recipe, seed, { source: 'preset', fresh: true })
   snapSeaLevel()
   const data = sharedTerrain(seed, currentTerrainSettings())
   const sea = { level: worldLavaAltitude.value as number, frozen: params.get('world.seaFrozen')?.value === true }
