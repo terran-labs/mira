@@ -7,6 +7,7 @@
  *   npx tsx tools/handling-report.ts --only buggy --beta   buggy with beta defaults
  *   npx tsx tools/handling-report.ts --json   JSON to stdout
  *   npx tsx tools/handling-report.ts --tyres  only the buggy tyre size table
+ *   npx tsx tools/handling-report.ts --omega-tyres  only the Omega tyre size table
  *   npx tsx tools/handling-report.ts --only 'water skipping'   one entry of `vehicles` alone
  *
  * Each vehicle is measured once per handling preset (shared/presets.ts), the default first, so
@@ -1017,6 +1018,80 @@ const vehicles: Record<string, { run: () => Promise<VehicleReport>; presets: rea
   },
 }
 
+// ---- Omega, tyre size ------------------------------------------------------------------
+
+/** Tyre size settings (omega.tireScale) the Omega table is measured at. */
+const OMEGA_TYRE_SIZES = [1, 1.3, 1.6]
+
+/**
+ * Each wheeled Omega build at each tyre size: how wide and tall it stands, and how it goes and
+ * turns there (issue 925). A build that does not take a size shows the size it holds instead.
+ */
+async function omegaTyreSizes(): Promise<Record<string, Figure[]>> {
+  const out: Record<string, Figure[]> = {}
+  for (const build of OMEGA_BUILDS) {
+    if (build.gear === 'tracks') continue
+    for (const k of OMEGA_TYRE_SIZES) {
+      const size = () => params.set('omega.tireScale', k)
+      const spawn = async () => {
+        const bed = await makeBed()
+        bed.game.world.step()
+        const v = bed.add(new Omega(bed.game, bed.terrain, new THREE.Vector3(0, 3, 0), 0, build.id))
+        v.isLocal = false
+        v.teleport(new THREE.Vector3(0, v.restHeight() + 0.05, 0), 0)
+        bed.run(2)
+        return { bed, v }
+      }
+      const upright = (v: Omega) => { const r = v.body.rotation(); return 1 - 2 * (r.x * r.x + r.z * r.z) }
+      const stand = await at(async () => {
+        const { bed, v } = await spawn()
+        try { return { track: 2 * v.hubX, height: v.body.translation().y, radius: v.wheelRadius } } finally { v.dispose(); bed.game.world.free() }
+      }, size)
+      const top = await at(async () => {
+        const { bed, v } = await spawn()
+        try {
+          v.input.y = 1
+          const trace: number[] = []
+          bed.run(60, () => { const lv = v.body.linvel(); trace.push(Math.hypot(lv.x, lv.z)) })
+          return settle(trace, FIXED_DT).top
+        } finally { v.dispose(); bed.game.world.free() }
+      }, size)
+      /** Full lock held at `speed` for 4 s: the circle's radius and the least upright the truck was. */
+      const circle = (speed: number) => at(async () => {
+        const { bed, v } = await spawn()
+        try {
+          v.input.y = 1
+          for (let t = 0; t < 30; t += 0.02) {
+            bed.run(0.02)
+            const lv = v.body.linvel()
+            if (Math.hypot(lv.x, lv.z) >= speed) break
+          }
+          v.input.x = 1
+          let least = 1
+          bed.run(4, () => {
+            const lv = v.body.linvel(), sp = Math.hypot(lv.x, lv.z)
+            v.input.y = Math.max(0, Math.min(1, (speed - sp) * 0.25))
+            least = Math.min(least, upright(v))
+          })
+          const lv = v.body.linvel(), sp = Math.hypot(lv.x, lv.z), yaw = Math.abs(v.body.angvel().y)
+          return { radius: yaw > 1e-4 ? sp / yaw : Infinity, least }
+        } finally { v.dispose(); bed.game.world.free() }
+      }, size)
+      const slow = await circle(4), quick = await circle(15)
+      out[`${build.name} ${k}`] = [
+        fig('Tyre radius', 'm', stand.radius),
+        fig('Track at the hubs', 'm', stand.track),
+        fig('Origin above the ground at rest', 'm', stand.height),
+        fig('Top speed on flat', 'm/s', top),
+        fig('Turn radius at 4 m/s, full lock', 'm', slow.radius),
+        fig('Turn radius at 15 m/s, full lock', 'm', quick.radius),
+        fig('Least upright at full lock, 15 m/s', '', quick.least),
+      ]
+    }
+  }
+  return out
+}
+
 const NO_SUMMARY: Summary = { topSpeed: null, toTop: null, brakeDistance: null, turnRadius: null }
 const num = (x: number | null, digits = 1) => (x === null ? 'never' : x.toFixed(digits))
 
@@ -1025,19 +1100,22 @@ await initPhysics()
 /** Per vehicle, per preset name. */
 const results: Record<string, Record<string, VehicleReport>> = {}
 const tyresOnly = process.argv.includes('--tyres')
+/** --omega-tyres: only the Omega tyre size table. */
+const omegaTyresOnly = process.argv.includes('--omega-tyres')
 /** --only <name>: just that entry of `vehicles` (for example --only 'water skipping'). */
 const onlyAt = process.argv.indexOf('--only'), only = onlyAt >= 0 ? process.argv[onlyAt + 1] : null
 for (const [name, v] of Object.entries(vehicles)) {
-  if (tyresOnly) break
+  if (tyresOnly || omegaTyresOnly) break
   if (only && name !== only) continue
   results[name] = {}
   for (const p of v.presets) { preset = p; results[name][p.name] = await v.run() }
   preset = undefined
 }
-const tyres = only ? {} : await buggyTyreSizes()
+const tyres = only || omegaTyresOnly ? {} : await buggyTyreSizes()
+const omegaTyres = only || tyresOnly ? {} : await omegaTyreSizes()
 
 if (process.argv.includes('--json')) {
-  console.log(JSON.stringify({ ...results, buggyTyreSizes: tyres }, null, 2))
+  console.log(JSON.stringify({ ...results, buggyTyreSizes: tyres, omegaTyreSizes: omegaTyres }, null, 2))
 } else {
   const out = [
     '# Handling report',
@@ -1061,5 +1139,9 @@ if (process.argv.includes('--json')) {
   if (sizes.length) out.push('', '## buggy, tyre size', '', 'Default preset at each tyre size (buggy.tyreSize). Least upright: 1 level, 0 on its side, below 0 rolled over.', '',
     `| Figure | Unit | ${sizes.map((k) => `Size ${k}`).join(' | ')} |`, `| --- | --- | ${sizes.map(() => '---:').join(' | ')} |`)
   if (sizes.length) rows.forEach((f, i) => out.push(`| ${f.label} | ${f.unit} | ${sizes.map((k) => num(tyres[k][i].value, 2)).join(' | ')} |`))
+  const trucks = Object.keys(omegaTyres), truckRows = omegaTyres[trucks[0]] ?? []
+  if (trucks.length) out.push('', '## omega, tyre size', '', 'Each wheeled build at each tyre size setting (omega.tireScale). Least upright: 1 level, 0 on its side.', '',
+    `| Figure | Unit | ${trucks.join(' | ')} |`, `| --- | --- | ${trucks.map(() => '---:').join(' | ')} |`)
+  truckRows.forEach((f, i) => out.push(`| ${f.label} | ${f.unit} | ${trucks.map((k) => num(omegaTyres[k][i].value, 2)).join(' | ')} |`))
   console.log(out.join('\n'))
 }
