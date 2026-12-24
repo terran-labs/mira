@@ -49,7 +49,8 @@ export function emberlingPack(home: { x: number; z: number }): GroupSpec {
     members: EMBERLING_PACK.map(member => ({ species: EMBERLING, ...member })),
     stops: 5,
     drinks: false,
-    linger: [16, 28],
+    // Long enough at a stop for a pile nap, or for the whole pack to walk over to a visitor and back.
+    linger: [24, 36],
     cell: .4,
     reach: 20,
     maxSlope: .42,

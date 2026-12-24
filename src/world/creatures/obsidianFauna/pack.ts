@@ -109,18 +109,22 @@ const TAU = Math.PI * 2
 /**
  * Fill `pose` and `frame` for member `index` at room time `t`. `gaze`, when given, is a point
  * in the world worth looking at (a parked vehicle, a patient visitor): the pack turns its heads
- * to it. The trunk is lowered for a curl or a bath and lifted for a hop here; pass the pose
+ * to it. `visit` is a walk over to a patient visitor and back (visit.ts), on the room clock;
+ * outside its span it is ignored. The trunk is lowered for a curl or a bath and lifted for a hop here; pass the pose
  * straight to the rig.
  */
 export function emberlingPose(pack: EmberlingPackPlan, index: number, t: number, ground: CreatureGround,
-  pose: CreaturePose, frame: EmberlingFrame, gaze?: { x: number; z: number }): void {
+  pose: CreaturePose, frame: EmberlingFrame, gaze?: { x: number; z: number }, visit?: CreatureVisit): void {
   const group: CreatureGroup = pack.plan.groups[0], member = group.members[index], scale = member.spec.scale
   const look = frame.look, safe = Number.isFinite(t) ? t : 0
   const clock = mod(safe + group.phase, group.cycle)
 
   // The pile nap: a walk off the round to the leader's side and back.
   let napping = 0, onTrip = false
-  for (const nap of pack.naps[index]) {
+  // A walk over to a patient visitor comes before everything else in the stop.
+  const visiting = visit ? Math.max(0, visitPose(group, visit, safe, ground, pose)) : 0
+  if (visit && safe >= visit.start && safe < visit.end) onTrip = true
+  else for (const nap of pack.naps[index]) {
     const into = mod(clock - nap.at, group.cycle), trip = nap.trip
     if (into >= trip.end) continue
     visitPose(group, trip, into, ground, pose)
@@ -169,6 +173,19 @@ export function emberlingPose(pack: EmberlingPackPlan, index: number, t: number,
   // Standing idle between things: a slow look about, each on its own beat.
   const idle = standing * (1 - napping)
   look.headYaw += idle * .5 * Math.sin(safe * .43 + own)
+
+  // Come to see a visitor: stood tall in the file, crest up, each head tilting on its own beat.
+  if (visiting > 0) {
+    look.neck += (.9 - look.neck) * visiting
+    look.crest = Math.max(look.crest, .7 * visiting)
+    if (gaze && Number.isFinite(gaze.x + gaze.z)) {
+      const bx = gaze.x - pose.x, bz = gaze.z - pose.z
+      const bearing = Math.atan2(bz * pose.hx - bx * pose.hz, bx * pose.hx + bz * pose.hz)
+      look.headYaw = visiting * Math.max(-1.9, Math.min(1.9, bearing))
+    }
+    const beat = Math.sin(safe * .7 + own)
+    look.tilt = standing * visiting * .5 * beat * beat * beat
+  }
 
   // Lookout: periscopes, and the shared tilt.
   let hop = 0
