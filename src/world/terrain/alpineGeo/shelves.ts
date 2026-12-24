@@ -380,6 +380,9 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
         const d = Math.hypot(wrap(path[4 * b] - ax, size), wrap(path[4 * b + 1] - az, size))
         if (d > ah + bh + wallReach) continue
         const bf = path[4 * b + 2]
+        // Overlapping floors at one level (a curving shelf) are one floor; at different levels the
+        // lower would cut the higher.
+        if (Math.abs(af - bf) <= 0.25) continue
         if (d < ah + bh + cell) return true
         // The nearest floor cell of one, seen from the other's centre, under the other's cut wall.
         const gap = d - ah - bh
@@ -447,8 +450,8 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
       if (k < approachStart) { cx += path[4 * k]; cz += path[4 * k + 1] }
     }
     // The line must not cut itself: an approach can swing back below its own shelf, or a long one
-    // below its own earlier stretch. Points far apart along the line must not share floor, nor may
-    // either's cut wall dip below the other's floor.
+    // below its own earlier stretch. Points far apart along the line at different levels must not
+    // share floor, nor may either's cut wall dip below the other's floor.
     if (selfClash(path)) { tally('drop.selfClash'); continue }
     carved.push(carvePath(path))
     for (let k = 0; k < count; k++) taken.push(path[4 * k], path[4 * k + 1], path[4 * k + 3])
