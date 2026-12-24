@@ -18,6 +18,17 @@ import { wrapDistance } from './wrap'
 export { MAX_WORLD_VEHICLES }
 
 export const PROTOCOL_VERSION = 2
+
+/**
+ * A Mira release as a client names it to the room server (/ws?rel=): the calendar version,
+ * with or without its leading v. Every release may change terrain or vehicle tuning, so two
+ * releases can disagree about where the same vehicle is. Players therefore share a room only
+ * with players on the same release (the owner, 10 December 2026, #836). Returns the bare
+ * version, or null for anything else (a development build has none).
+ */
+export function releaseOf(value: string | null | undefined): string | null {
+  return value ? (/^v?(\d{1,4}\.\d{1,4}\.\d{1,6})$/.exec(value.trim())?.[1] ?? null) : null
+}
 /** Close code: this player's place was taken over by a newer connection with its secret. */
 export const CLOSE_REPLACED = 4003
 /**
@@ -707,6 +718,12 @@ export type ServerMessage =
   /** `room`: only from an overflow public room refusing (server/registry.ts), so a retry can
    * name it; absent everywhere else, so other refusals are unchanged on the wire. */
   | { type: 'error'; message: string; room?: string }
+  /**
+   * This client runs another release than the one the room server serves, so it has been
+   * seated with players on its own release only (#836). `current` is the release everyone
+   * else is on. Sent once, straight after the socket opens, and only to such a client.
+   */
+  | { type: 'release'; current: string }
   /**
    * A line of chat from player or bot `from`, cleaned and filtered by the room, at server
    * time `t`. Sent to everyone in the room, the speaker included. Older clients ignore it.

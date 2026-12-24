@@ -10,10 +10,10 @@ import { legalPage } from './legalPages'
  *
  * The Workers runtime types are declared minimally below rather than adding a dependency.
  */
-import { CLOSE_BUSY, MAX_ROOM_PLAYERS, type PlayerInfo } from '../shared/protocol'
+import { CLOSE_BUSY, MAX_ROOM_PLAYERS, releaseOf, type PlayerInfo } from '../shared/protocol'
 import {
   ACTIVE_SAVE_MS, ASSIGN_PATIENCE_MS, ASSIGN_SLOW_MS, type AssignRequest, FLAG_TRUST_MS,
-  isAnyPublicRoom, isPublicBase, isPublicRoom, OFF_CACHE_MS, PUBLIC_BASE, PUBLIC_ROOM_HEADER,
+  isAnyPublicRoom, isPublicBase, isPublicRoom, OFF_CACHE_MS, PUBLIC_BASE, PUBLIC_ROOM_HEADER, RELEASE_HEADER, releaseRoomId,
   RoomRegistry, type RegistryEntry, STALE_MS,
 } from './registry'
 import {
@@ -139,6 +139,8 @@ interface Attachment {
   state?: string
   /** Distinguishes an immediate same-page reconnect from a second tab after wake. */
   page?: string | null
+  /** The release this room object seats when it is not the deployment's own (releaseRoomId). */
+  release?: string
 }
 
 function attachmentChannel(att: Attachment | null): Channel | undefined {
@@ -212,6 +214,14 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     headers.delete(PUBLIC_ROOM_HEADER)
     headers.set(GEO_HEADER, geoHeader(geoOf((req as Request & { cf?: unknown }).cf, channelOf(url.hostname))))
     const name = roomName(url.searchParams.get('room'))
+    // A client on another release than this deployment's is seated with its own release only.
+    headers.delete(RELEASE_HEADER)
+    const theirs = releaseOf(url.searchParams.get('rel'))
+    const current = theirs ? await ownVersion(req, env) : null
+    if (theirs && current && theirs !== current) {
+      headers.set(RELEASE_HEADER, `${theirs} ${current}`)
+      return env.ROOMS.get(env.ROOMS.idFromName(releaseRoomId(name, theirs))).fetch(new Request(req, { headers }))
+    }
     // Public room overflow: only clients that ask (assign=1) and only with the master switch at "runtime".
     if (isPublicBase(name) && url.searchParams.get('assign') === '1' && env.PUBLIC_OVERFLOW === 'runtime') {
       const seat = await assignPublic(env, name, url.searchParams.get('prefer'), url.searchParams.get('full'))
@@ -311,6 +321,11 @@ async function assignPublic(env: Env, base: string, prefer: string | null, full:
   if (returning) return returning
   const on = flag !== null && flag.on && Date.now() - flag.at < FLAG_TRUST_MS
   return on ? null : base
+}
+
+function releaseFromHeader(value: string | null): { theirs: string; current: string } | null {
+  const [theirs, current] = (value ?? '').split(' ').map(releaseOf)
+  return theirs && current ? { theirs, current } : null
 }
 
 /**
@@ -638,7 +653,22 @@ export class RoomDO {
   private report(room: Room): void {
     const { seed, ...presence } = room.presence()
     // The channel its players connected through (launch analytics' presence rows), if known.
-    this.state.waitUntil(this.reporter.report({ room: room.name, ...presence, ...(this.channel ? { channel: this.channel } : {}) }, seed))
+    // An off-release room counts under its own key, so it never passes for the current
+    // release's room of the same name when public seats are handed out.
+    const release = this.release ?? this.releaseOfSockets()
+    const name = release ? releaseRoomId(room.name, release) : room.name
+    this.state.waitUntil(this.reporter.report({ room: name, ...presence, ...(this.channel ? { channel: this.channel } : {}) }, seed))
+  }
+
+  /** Set when this object seats another release than the deployment's (releaseRoomId). */
+  private release: string | null = null
+  /** After hibernation the field is gone; any socket's attachment still says. */
+  private releaseOfSockets(): string | null {
+    for (const ws of this.state.getWebSockets()) {
+      const release = (ws.deserializeAttachment() as Attachment | null)?.release
+      if (release) return (this.release = release)
+    }
+    return null
   }
 
   /** Only on the registry instance: the counts, loaded from storage on first use. */
@@ -764,12 +794,15 @@ export class RoomDO {
     const pair = new WebSocketPair()
     const server = pair[1]
     this.state.acceptWebSocket(server)
-    server.serializeAttachment({ room: name, channel, at: Date.now() } satisfies Attachment)
+    const release = releaseFromHeader(req.headers.get(RELEASE_HEADER))
+    if (release) this.release = release.theirs
+    server.serializeAttachment({ room: name, channel, at: Date.now(), ...(release ? { release: release.theirs } : {}) } satisfies Attachment)
     const geo = geoFromHeader(req.headers.get(GEO_HEADER))
     if (geo.channel) this.channel = geo.channel
     room.setGeo(this.peer(server), geo)
     room.connect(this.peer(server), channel)
-    logEvent('socket_open', { room: room.tag, sockets: this.state.getWebSockets().length })
+    if (release) server.send(JSON.stringify({ type: 'release', current: release.current }))
+    logEvent('socket_open', { room: room.tag, sockets: this.state.getWebSockets().length, ...(release ? { release: release.theirs } : {}) })
     return new Response(null, { status: 101, webSocket: pair[0] } as ResponseInit)
   }
 
@@ -1031,7 +1064,7 @@ export class RoomDO {
           // the close completes: forget who it was.
           try {
             const att = ws.deserializeAttachment() as Attachment | null
-            if (att?.info) ws.serializeAttachment({ room: att.room, channel: attachmentChannel(att), at: att.at } satisfies Attachment)
+            if (att?.info) ws.serializeAttachment({ room: att.room, channel: attachmentChannel(att), at: att.at, ...(att.release ? { release: att.release } : {}) } satisfies Attachment)
           } catch {
             // No attachment API on this socket: nothing to forget.
           }

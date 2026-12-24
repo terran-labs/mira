@@ -2815,6 +2815,11 @@ export class NetClient implements System {
         }
         break
       }
+      case 'release':
+        // This build is not the release the server runs, so the room holds only players on this
+        // build (#836). The update notice says so and offers the reload (ui/updates/UpdateNotice.ts).
+        if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('mira:off-release', { detail: { current: msg.current } }))
+        break
       case 'error':
         if (msg.message === 'busy') break
         if (msg.message === 'room is full') {
