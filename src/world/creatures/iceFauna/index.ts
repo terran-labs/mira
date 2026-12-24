@@ -36,6 +36,7 @@ import { createCreatureShieldState, createShieldBounce, stepCreatureShield, type
 import { CreatureShieldVisual } from '../shieldVisual'
 import { FaunaBatch } from '../worldFauna/batch'
 import { materials, randomStream, type Coat } from '../worldFauna/sculpt'
+import { approach, forget, glance, newAttention, type Attention } from './attention'
 import { iceSkin } from './skin'
 import { LEAD_FILES, crossingPenguinAt, planLeadCrossings, type LeadCrossing } from './leadPenguins'
 import { leadDepthAt, narwhalAt, planNarwhals, type NarwhalPod } from './narwhals'
@@ -104,8 +105,8 @@ interface Animal<P> {
   /** Where it was last drawn (the image nearest the camera). */
   x: number
   z: number
-  /** How taken it is with a nearby slow visitor, 0..1, eased. */
-  interest: number
+  /** Its notice of a nearby slow visitor (attention.ts). */
+  notice: Attention
 }
 
 export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
@@ -157,7 +158,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     holder.visible = false
     holder.add(root)
     group.add(holder)
-    return { root: holder, model, pose, body: newBody(), shield: createCreatureShieldState(), pulse: 0, x: 0, z: 0, interest: 0 }
+    return { root: holder, model, pose, body: newBody(), shield: createCreatureShieldState(), pulse: 0, x: 0, z: 0, notice: newAttention() }
   }
   // Built once for the most the plan can hold, so a replanned world never builds in view.
   // Built for the most a crossing can hold, so leads planned anew never build in view.
@@ -237,6 +238,10 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     }
     return best
   }
+  /** Who the pod is looking at this frame, on the pod's own image of the world. */
+  const lookAt = { x: 0, z: 0 }
+  /** Deep enough for a narwhal to come over to. */
+  const deepWater = (x: number, z: number): boolean => leadsNow !== null && leadDepthAt(leadsNow, world, x, z, data.cell) > 3.5
   /** Head yaw that turns an animal at `yaw` toward (tx, tz), within its neck's reach. */
   const lookYaw = (a: Animal<unknown>, tx: number, tz: number, reach: number): number => {
     const want = Math.atan2(-(tz - a.z), tx - a.x)
@@ -252,7 +257,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     const dx = a.x - eye.x, dy = b.y - eye.y, dz = a.z - eye.z
     const d2 = dx * dx + dy * dy + dz * dz
     a.root.visible = d2 < (levels[2] * reach) ** 2
-    if (!a.root.visible) { releaseField(a); return false }
+    if (!a.root.visible) { releaseField(a); forget(a.notice); return false }
     a.root.userData.level = d2 > (levels[1] * reach) ** 2 ? 2 : d2 > (levels[0] * reach) ** 2 ? 1 : 0
     const stand = a.model.stand * a.root.children[0].scale.x
     a.root.position.set(a.x, b.y + stand, a.z)
@@ -285,7 +290,6 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     const size = data.size
     const vehicles = worldVehicles()
     const people = worldPeople()
-    const ease = 1 - Math.exp(-dt * 1.5)
 
     // Penguins: one slow visitor near a milling or dithering file gets looked at; one of the milling
     // birds gives the head-up display.
@@ -298,47 +302,43 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
         if (!place(a, PENGUIN_LEVELS, reach, size)) continue
         const calm = a.body.act === 'mill' || a.body.act === 'dither' || a.body.act === 'wait'
         const who = calm ? slowVisitor(people, a.x, a.z) : undefined
-        a.interest += ((who ? 1 : 0) - a.interest) * ease
-        if (who && a.interest > 0.05) {
-          a.pose.headYaw += (lookYaw(a, who.x, who.z, 1.2) - a.pose.headYaw) * a.interest
-          // The bird nearest the front of the group greets with the display, the others just look.
-          if (m === 0 && a.body.act === 'mill') a.pose.display = Math.max(a.pose.display, 0.8 * a.interest * Math.max(0, Math.sin(shown * 0.7)))
-        }
+        glance(a.notice, who && lookYaw(a, who.x, who.z, 1.2), dt)
+        const interest = a.notice.interest
+        a.pose.headYaw += (a.notice.yaw - a.pose.headYaw) * interest
+        // The bird nearest the front of the group greets with the display, the others just look.
+        if (m === 0) a.pose.display = Math.max(a.pose.display, 0.8 * interest * Math.max(0, Math.sin(shown * 0.7)))
         if (!paused) syncField(a, PENGUIN_FIELD, a.body.y + 0.35, dt, last, vehicles, true)
         a.model.pose(a.pose, shown)
       }
     }
     // Narwhals (#1019): the pod's round, and one adult that turns to look at someone waiting quietly
     // nearby, stops short and holds, and eases back into the round when they go.
-    let looker = -1, lookAt: WorldPerson | undefined
-    if (pod && leadsNow) {
-      let bestD = 25 * 25
-      for (let m = 0; m < 3; m++) {
-        const a = narwhals[m]
-        narwhalAt(pod, m, leadsNow, world, data.cell, shown, a.body, a.pose)
-        const who = slowVisitor(people, a.body.x, a.body.z)
-        if (who) { const d = (who.x - a.body.x) ** 2 + (who.z - a.body.z) ** 2; if (d < bestD) { bestD = d; looker = m; lookAt = who } }
-      }
+    let looker = -1, lookD = Infinity
+    if (pod && leadsNow) for (let m = 0; m < narwhals.length; m++) {
+      if (!pod.members[m]) continue
+      const a = narwhals[m]
+      narwhalAt(pod, m, leadsNow, world, data.cell, shown, a.body, a.pose)
+      if (m > 2) continue // the calf keeps to its mother
+      // People are near the camera, which may be on another image of the wrapped world.
+      const ox = Math.round((eye.x - a.body.x) / size) * size, oz = Math.round((eye.z - a.body.z) / size) * size
+      const who = slowVisitor(people, a.body.x + ox, a.body.z + oz)
+      if (!who) continue
+      const x = who.x - ox, z = who.z - oz, d = (x - a.body.x) ** 2 + (z - a.body.z) ** 2
+      if (d < lookD) { lookD = d; looker = m; lookAt.x = x; lookAt.z = z }
     }
     for (let m = 0; m < narwhals.length; m++) {
       const a = narwhals[m]
       if (!pod || !leadsNow || !pod.members[m]) { hide(a); continue }
-      narwhalAt(pod, m, leadsNow, world, data.cell, shown, a.body, a.pose)
-      const wants = m === looker && lookAt ? 1 : 0
-      // Slow: it takes some seconds to come over and as long to go back, never a dart.
-      a.interest += (wants - a.interest) * (1 - Math.exp(-dt * 0.3))
-      if (a.interest > 0.01 && lookAt) {
-        // Ten metres short of the person, and only where the water is deep enough; otherwise it just turns its head.
-        const dx = a.body.x - lookAt.x, dz = a.body.z - lookAt.z, d = Math.sqrt(dx * dx + dz * dz) || 1
-        const tx = lookAt.x + dx / d * 10, tz = lookAt.z + dz / d * 10
-        const k = leadDepthAt(leadsNow, world, tx, tz, data.cell) > 3.5 && d > 10 ? a.interest : 0
-        a.body.x += (tx - a.body.x) * k; a.body.z += (tz - a.body.z) * k
-        a.body.y += (pod.sea - 1.1 - a.body.y) * a.interest
-        const want = Math.atan2(-(lookAt.z - a.body.z), lookAt.x - a.body.x)
-        a.body.yaw += Math.atan2(Math.sin(want - a.body.yaw), Math.cos(want - a.body.yaw)) * a.interest
-        a.body.pitch *= 1 - a.interest
-        a.pose.stroke *= 1 - 0.8 * a.interest
-        if (a.interest > 0.5) a.body.act = 'look'
+      const n = a.notice
+      approach(n, a.body.x, a.body.z, m === looker ? lookAt : undefined, deepWater, dt)
+      if (n.interest > 0) {
+        a.body.x += (n.x - a.body.x) * n.lean; a.body.z += (n.z - a.body.z) * n.lean
+        a.body.y += (pod.sea - 1.1 - a.body.y) * n.interest
+        const want = Math.atan2(-(n.lookZ - a.body.z), n.lookX - a.body.x)
+        a.body.yaw += Math.atan2(Math.sin(want - a.body.yaw), Math.cos(want - a.body.yaw)) * n.interest
+        a.body.pitch *= 1 - n.interest
+        a.pose.stroke *= 1 - 0.8 * n.interest
+        if (n.interest > 0.5) a.body.act = 'look'
       }
       if (!place(a, NARWHAL_LEVELS, reach, size)) continue
       if (!paused) syncField(a, NARWHAL_FIELD, a.body.y, dt, last, vehicles, mobile)
@@ -362,9 +362,9 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
       if (!member) { hide(a); continue }
       sealAt(member, i, world, shown, a.body, a.pose)
       if (!place(a, SEAL_LEVELS, reach, size)) continue
+      let tx = NaN, tz = NaN
       if (a.body.act !== 'roll' && a.body.act !== 'hitch') {
         const who = slowVisitor(people, a.x, a.z)
-        let tx = NaN, tz = NaN
         if (who) { tx = who.x; tz = who.z }
         else {
           // Any penguin sliding by within twenty metres is worth lifting a head for.
@@ -372,14 +372,11 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
             if (pg.body.act === 'slide' && (pg.x - a.x) ** 2 + (pg.z - a.z) ** 2 < 400) { tx = pg.x; tz = pg.z }
           }
         }
-        const want = Number.isFinite(tx) ? 1 : 0
-        a.interest += (want - a.interest) * ease
-        if (want) {
-          a.pose.headYaw += (lookYaw(a, tx, tz, 0.9) - a.pose.headYaw) * a.interest
-          a.pose.headPitch -= 0.35 * a.interest
-          a.pose.blink *= 1 - a.interest
-        }
       }
+      glance(a.notice, Number.isFinite(tx) ? lookYaw(a, tx, tz, 0.9) : undefined, dt)
+      a.pose.headYaw += (a.notice.yaw - a.pose.headYaw) * a.notice.interest
+      a.pose.headPitch -= 0.35 * a.notice.interest
+      a.pose.blink *= 1 - a.notice.interest
       if (!paused) syncField(a, SEAL_FIELD, a.body.y + 0.4, dt, last, vehicles, mobile)
       a.model.pose(a.pose, shown)
     }
@@ -391,12 +388,11 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
       if (!place(a, FOX_LEVELS, reach, size)) continue
       const calm = a.body.act === 'rest' || a.body.act === 'shake' || a.body.act === 'listen' || a.body.act === 'trail'
       const who = calm ? slowVisitor(people, a.x, a.z) : undefined
-      a.interest += ((who ? 1 : 0) - a.interest) * ease
-      if (who) {
-        a.pose.headYaw += (lookYaw(a, who.x, who.z, 1.1) - a.pose.headYaw) * a.interest
-        a.pose.ears = Math.max(a.pose.ears, a.interest)
-        a.pose.headRoll += 0.3 * a.interest * Math.sin(shown * 1.3)
-      }
+      glance(a.notice, who && lookYaw(a, who.x, who.z, 1.1), dt)
+      const interest = a.notice.interest
+      a.pose.headYaw += (a.notice.yaw - a.pose.headYaw) * interest
+      a.pose.ears = Math.max(a.pose.ears, interest)
+      a.pose.headRoll += 0.3 * interest * Math.sin(shown * 1.3)
       if (!paused) syncField(a, FOX_FIELD, a.body.y + 0.3, dt, last, vehicles, true)
       a.model.pose(a.pose, shown)
     }

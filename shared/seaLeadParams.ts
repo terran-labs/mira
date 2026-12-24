@@ -34,3 +34,9 @@ export const seaLeadGreatWidth = defineParam({ ...P, id: 'sea.leads.greatWidth',
 export const seaFloeBasins = defineParam({ ...P, id: 'sea.floes.basins', label: 'Floe basins (per 2 km world)', default: 3, min: 0, max: 8, step: 1 })
 /** Widest across a floe basin, metres; a tight world shrinks one in steps to 200 m. */
 export const seaFloeBasinSize = defineParam({ ...P, id: 'sea.floes.basinSize', label: 'Floe basin size (m)', default: 420, min: 200, max: 600, step: 10 })
+/**
+ * How ragged a lead's edge is: 1 is the designed wobble (about 2.5 m over 24 m, 0.9 m over 8 m and
+ * 0.3 m over 2.7 m, terrain/seaLeads.ts RAGGED_OCTAVES), 0 a clean cut. The physics, the map and the
+ * drawn edge all follow it.
+ */
+export const seaLeadRagged = defineParam({ ...P, id: 'sea.leads.ragged', label: 'Lead edge raggedness', default: 1, min: 0, max: 1.5, step: 0.1 })

@@ -35,6 +35,58 @@ const UNDER_BED = 3
 /** Below this much under the sea level the ice top counts as water. */
 export const LEAD_WATER_EPS = 0.02
 
+/**
+ * The ragged edge (#892): real lead edges are irregular at every scale, so the signed edge distance
+ * gains a seeded wobble of three octaves of value noise, (amplitude, cell) metres. The two large
+ * octaves are what the eye and the 4 m collider grid follow; the fine one breaks the line up close.
+ * Each lattice has a whole number of cells across the tile and wraps its cell index before hashing,
+ * so the wobble repeats with the world. The same integer hash and arithmetic run in the shader
+ * (seaIce.ts leadEdge), so what is drawn open is what the physics and the map call water.
+ */
+export const RAGGED_OCTAVES: readonly (readonly [number, number])[] = [[2.5, 24], [0.9, 8], [0.3, 2.7]]
+/** The most the wobble moves an edge at `sea.leads.ragged` 1, metres (the octaves' amplitudes summed). */
+export const RAGGED_AMP = 3.7
+/** The wobble is whole within this signed distance of a lead, then tapers out over RAGGED_TAPER: only the rim pays for it. */
+export const RAGGED_FULL = 14
+const RAGGED_TAPER = 6
+
+/** Cells across the tile for each octave. */
+export function raggedCells(size: number): number[] {
+  return RAGGED_OCTAVES.map(([, cell]) => Math.max(1, Math.round(size / cell)))
+}
+/** A 24-bit seed per octave (exact in a float uniform). */
+export function raggedSeeds(seed: number): number[] {
+  return RAGGED_OCTAVES.map((_, k) => hash2(k, 0x7a6, seed) & 0xffffff)
+}
+/** The lattice value at cell (i, j), in [-1, 1): the integer hash the shader repeats in u32. */
+export function raggedHash(i: number, j: number, s: number): number {
+  let h = Math.imul(i, 0x27d4eb2d) ^ Math.imul(j, 0x165667b1) ^ s
+  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d)
+  h = Math.imul(h ^ (h >>> 12), 0x297a2d39)
+  h ^= h >>> 15
+  return ((h >>> 8) / 16777216) * 2 - 1
+}
+/**
+ * The wobble at (wx, wz) already wrapped onto the tile ([-size/2, size/2)), metres, before the
+ * `ragged` scale: smoothstep-blended value noise, + - * / and floor only.
+ */
+export function raggedNoise(wx: number, wz: number, size: number, cells: readonly number[], seeds: readonly number[]): number {
+  let sum = 0
+  for (let k = 0; k < RAGGED_OCTAVES.length; k++) {
+    const n = cells[k], cs = size / n
+    const gx = (wx + size / 2) / cs, gz = (wz + size / 2) / cs
+    const fx0 = Math.floor(gx), fz0 = Math.floor(gz)
+    const ux = gx - fx0, uz = gz - fz0
+    const i0 = fx0 % n, j0 = fz0 % n, i1 = (i0 + 1) % n, j1 = (j0 + 1) % n
+    const sx = ux * ux * (3 - 2 * ux), sz = uz * uz * (3 - 2 * uz)
+    const a = raggedHash(i0, j0, seeds[k]), b = raggedHash(i1, j0, seeds[k])
+    const c = raggedHash(i0, j1, seeds[k]), d = raggedHash(i1, j1, seeds[k])
+    const top = a + (b - a) * sx, bottom = c + (d - c) * sx
+    sum += RAGGED_OCTAVES[k][0] * (top + (bottom - top) * sz)
+  }
+  return sum
+}
+
 export interface LeadOptions {
   leads: number
   pools: number
@@ -48,6 +100,8 @@ export interface LeadOptions {
   /** Floe basins (#1019): how many on a 2048 m tile, and the widest across, metres of open water. */
   basins?: number
   basinSize?: number
+  /** The ragged edge's scale (sea.leads.ragged): 1 is RAGGED_OCTAVES as given; 0 or absent, the exact capsules. */
+  ragged?: number
 }
 
 /** What a shape in the plan is (`LeadPlan.kinds`). */
@@ -66,7 +120,11 @@ export interface LeadPlan {
   shelf: number
   size: number
   sea: number
-  /** Bucket grid: for each 32 m cell, the capsule indices that reach it. */
+  /** The ragged edge's scale (sea.leads.ragged; 0 is the exact capsules), its octave seeds and lattice cells. */
+  ragged: number
+  raggedSeeds: readonly number[]
+  raggedCells: readonly number[]
+  /** Bucket grid: for each 32 m cell, the capsule indices that reach it (grown by the ragged edge's reach). */
   bucket: number
   nb: number
   starts: Int32Array
@@ -75,7 +133,7 @@ export interface LeadPlan {
 
 /** The empty plan: solid ice everywhere. */
 export function emptyLeadPlan(size: number, sea: number, shelf: number): LeadPlan {
-  return { caps: new Float64Array(0), count: 0, shapes: new Int32Array(1), kinds: new Uint8Array(0), cell: 4, shelf, size, sea, bucket: 32, nb: 1, starts: new Int32Array(2), items: new Int32Array(0) }
+  return { caps: new Float64Array(0), count: 0, shapes: new Int32Array(1), kinds: new Uint8Array(0), cell: 4, shelf, size, sea, ragged: 0, raggedSeeds: [0, 0, 0], raggedCells: [1, 1, 1], bucket: 32, nb: 1, starts: new Int32Array(2), items: new Int32Array(0) }
 }
 
 const unit = (h: number): number => (h >>> 8) / 16777216
@@ -257,7 +315,7 @@ export function planLeads(data: TerrainData, sea: number, o: LeadOptions): LeadP
   }
   const starts = [0]
   for (const c of shapes) { for (const v of c) caps.push(v); starts.push(caps.length / 5) }
-  return bucketize(Float64Array.from(caps), Int32Array.from(starts), Uint8Array.from(kinds), data.cell, o.shelf, size, sea)
+  return bucketize(Float64Array.from(caps), Int32Array.from(starts), Uint8Array.from(kinds), data.cell, o.shelf, size, sea, Math.max(0, o.ragged ?? 0), subSeed(data.seed, 0x893))
 }
 
 function hashedDirection(seed: number, i: number, salt: number): [number, number] {
@@ -281,19 +339,20 @@ function segmentDistance(x: number, z: number, ax: number, az: number, bx: numbe
 }
 
 /** A plan from capsules given directly ([ax, az, bx, bz, outer radius] runs): for tests and tools. */
-export function leadPlanOf(caps: readonly number[], shelf: number, size: number, sea: number): LeadPlan {
+export function leadPlanOf(caps: readonly number[], shelf: number, size: number, sea: number, ragged = 0, seed = 1): LeadPlan {
   // Each capsule a shape of its own.
-  return bucketize(Float64Array.from(caps), Int32Array.from({ length: caps.length / 5 + 1 }, (_, i) => i), new Uint8Array(caps.length / 5), 4, shelf, size, sea)
+  return bucketize(Float64Array.from(caps), Int32Array.from({ length: caps.length / 5 + 1 }, (_, i) => i), new Uint8Array(caps.length / 5), 4, shelf, size, sea, ragged, seed)
 }
 
-function bucketize(caps: Float64Array, shapes: Int32Array, kinds: Uint8Array, cell: number, shelf: number, size: number, sea: number): LeadPlan {
+function bucketize(caps: Float64Array, shapes: Int32Array, kinds: Uint8Array, cell: number, shelf: number, size: number, sea: number, ragged: number, seed: number): LeadPlan {
   const count = caps.length / 5
   const bucket = 32
   const nb = Math.max(1, Math.ceil(size / bucket))
   const lists: number[][] = Array.from({ length: nb * nb }, () => [])
   const half = size / 2
   for (let c = 0; c < count; c++) {
-    const ax = caps[c * 5], az = caps[c * 5 + 1], bx = caps[c * 5 + 2], bz = caps[c * 5 + 3], r = caps[c * 5 + 4] + 1
+    // Out a metre past the edge, and past anywhere the ragged edge can push it.
+    const ax = caps[c * 5], az = caps[c * 5 + 1], bx = caps[c * 5 + 2], bz = caps[c * 5 + 3], r = caps[c * 5 + 4] + 1 + RAGGED_AMP * ragged
     const x0 = Math.floor((Math.min(ax, bx) - r + half) / bucket), x1 = Math.floor((Math.max(ax, bx) + r + half) / bucket)
     const z0 = Math.floor((Math.min(az, bz) - r + half) / bucket), z1 = Math.floor((Math.max(az, bz) + r + half) / bucket)
     for (let j = z0; j <= z1; j++) for (let i = x0; i <= x1; i++) {
@@ -308,14 +367,31 @@ function bucketize(caps: Float64Array, shapes: Int32Array, kinds: Uint8Array, ce
   starts[lists.length] = total
   const items = new Int32Array(total)
   for (let k = 0, p = 0; k < lists.length; k++) for (const c of lists[k]) items[p++] = c
-  return { caps, count, shapes, kinds, cell, shelf, size, sea, bucket, nb, starts, items }
+  return { caps, count, shapes, kinds, cell, shelf, size, sea, ragged, raggedSeeds: raggedSeeds(seed), raggedCells: raggedCells(size), bucket, nb, starts, items }
 }
 
 /**
  * Signed distance to the outer edge of the nearest lead's shelf, metres: positive on solid ice,
- * negative inside (the shelf runs from 0 to -shelf, open water beyond). Exact per call.
+ * negative inside (the shelf runs from 0 to -shelf, open water beyond), with the ragged edge's
+ * wobble added once to the nearest capsule's distance (whole within RAGGED_FULL, tapering out
+ * beyond, so far from any lead it is the plain distance). Exact per call; the shader's twin is
+ * seaIce.ts leadEdge.
  */
 export function leadEdgeAt(plan: LeadPlan, x: number, z: number): number {
+  if (plan.count === 0) return Infinity
+  const raw = leadRawEdgeAt(plan, x, z)
+  if (!(plan.ragged > 0) || !(raw < RAGGED_FULL + RAGGED_TAPER)) return raw
+  const size = plan.size, half = size / 2
+  let wx = x, wz = z
+  if (wx < -half || wx >= half) wx -= size * Math.floor((wx + half) / size)
+  if (wz < -half || wz >= half) wz -= size * Math.floor((wz + half) / size)
+  const w = plan.ragged * raggedNoise(wx, wz, size, plan.raggedCells, plan.raggedSeeds)
+  if (raw <= RAGGED_FULL) return raw + w
+  return raw + w * (RAGGED_FULL + RAGGED_TAPER - raw) / RAGGED_TAPER
+}
+
+/** The plain distance to the nearest capsule's edge, without the ragged edge: changes at most a metre per metre. */
+export function leadRawEdgeAt(plan: LeadPlan, x: number, z: number): number {
   if (plan.count === 0) return Infinity
   const size = plan.size, half = size / 2, nb = plan.nb
   let wx = x, wz = z
@@ -341,7 +417,8 @@ export interface LeadPoint { x: number; z: number; hx: number; hz: number; edge:
 /**
  * The nearest open lead to (x, z) within `reach` metres, or null: the closest point on the centre
  * line of the nearest capsule (in the image of the tile nearest (x, z)), the lead's heading there
- * (a unit vector; a round pool reports +X), `edge` the signed edge distance of (x, z) (see leadEdgeAt)
+ * (a unit vector; a round pool reports +X), `edge` the plain signed edge distance of (x, z) to that
+ * capsule (leadRawEdgeAt: without the ragged edge, which may move it by up to RAGGED_AMP * ragged)
  * and `open` the open-water radius there. Cheap: it scans the capsules once, with no baking.
  */
 export function nearestLead(plan: LeadPlan, x: number, z: number, reach: number, out: LeadPoint): LeadPoint | null {
@@ -376,9 +453,11 @@ export function nearestLead(plan: LeadPlan, x: number, z: number, reach: number,
  * changing faster than a metre per metre. The shelving ice (2.6 m down per `shelf` metres, starting
  * one grid cell inside the edge) is what makes the edge shallow; planning keeps the bed at least
  * LEAD_MIN_DEPTH down under every lead, so the shelf is the limit for any depth up to that.
+ * It is worked from the plain capsule distance less the most the ragged edge can move it, so it never
+ * calls water open where the ragged edge has pulled the ice in, and it stays a metre per metre.
  */
 export function leadOpenAt(plan: LeadPlan, x: number, z: number, depth: number): number {
-  return -leadEdgeAt(plan, x, z) - (plan.cell + Math.max(0, depth) * plan.shelf / SHELF_DROP)
+  return -leadRawEdgeAt(plan, x, z) - RAGGED_AMP * plan.ragged - (plan.cell + Math.max(0, depth) * plan.shelf / SHELF_DROP)
 }
 
 /** Metres the ice top lies below the sea at signed edge distance `d` (see leadEdgeAt). */
@@ -475,4 +554,122 @@ export function shelfGeometry(data: TerrainData, plan: LeadPlan, tops: Float32Ar
   }
   if (!idx.length) return null
   return { positions: Float32Array.from(pos), indices: Uint32Array.from(idx) }
+}
+
+/**
+ * The ice wall at a lead's edge (#892): a visible thickness of blue ice. A low snow lip rises from
+ * under the ice surface WALL_BACK metres back from the edge to WALL_LIP above the sea at the edge,
+ * and the face drops from there to WALL_DOWN under the sea. Look only: the collider is the shelf
+ * ramp as before (a 0.25 m lip is not something to drive into). Traced along the drawn edge
+ * (leadEdgeAt's zero, ragged edge included) on a WALL_STEP grid and cut into WALL_TILE tiles, each
+ * its own mesh, so tiles out of view are culled and tiles out of range are not drawn.
+ */
+export const WALL_STEP = 2
+export const WALL_TILE = 128
+export const WALL_LIP = 0.25
+export const WALL_DOWN = 0.6
+export const WALL_BACK = 0.5
+/** The lip's height above the sea wanders between these along the edge (WALL_LIP its middle), metres. */
+export const WALL_LIP_MIN = 0.12
+export const WALL_LIP_MAX = 0.32
+/** How far the face's normal tips up from level. */
+const WALL_FACE_TIP = 0.25
+/** How far from the camera a wall tile's centre may be and still be drawn, metres, by quality profile. */
+export const WALL_RANGE = { desktop: 400, mobile: 250 } as const
+
+export interface WallTile {
+  /** Tile centre on the tile, metres (positions are in tile metres too). */
+  cx: number; cz: number
+  positions: Float32Array
+  /** Smooth normals from the edge's gradient at each end point, so neighbours share them and the wall shades as one. */
+  normals: Float32Array
+  indices: Uint32Array
+  triangles: number
+}
+
+/** Trace the lead walls of `plan` into tiles, or none without leads. Run when the leads are planned. */
+export function leadWallTiles(plan: LeadPlan): WallTile[] {
+  if (plan.count === 0) return []
+  const size = plan.size, half = size / 2, nb = plan.nb, B = plan.bucket, sea = plan.sea
+  const per = Math.round(B / WALL_STEP), side = per + 1
+  const vals = new Float64Array(side * side)
+  const tilesAcross = Math.max(1, Math.ceil(size / WALL_TILE))
+  const pos = new Map<number, number[]>(), nor = new Map<number, number[]>()
+  // The lip's height and the foot's depth wander along the edge, from the ragged noise at a second seed.
+  const seeds2 = plan.raggedSeeds.map(v => (v ^ 0x5bd1e9) & 0xffffff)
+  const wander = (x: number, z: number): number => {
+    const n = raggedNoise(x, z, size, plan.raggedCells, seeds2) / RAGGED_AMP
+    return n < -1 ? -1 : n > 1 ? 1 : n
+  }
+  const reach = B * 0.7072 + RAGGED_AMP * plan.ragged + 1
+  const cross: number[] = []
+  const grad = (x: number, z: number): [number, number] => {
+    const gx = leadEdgeAt(plan, x + 0.5, z) - leadEdgeAt(plan, x - 0.5, z)
+    const gz = leadEdgeAt(plan, x, z + 0.5) - leadEdgeAt(plan, x, z - 0.5)
+    const l = Math.sqrt(gx * gx + gz * gz)
+    return l > 1e-9 ? [gx / l, gz / l] : [1, 0]
+  }
+  /** One end of a segment: its three vertices and their normals, from the end point alone so neighbours match. */
+  const end = (x: number, z: number, p: number[], n: number[]): void => {
+    // Toward the ice (where the edge distance grows).
+    const [gx, gz] = grad(x, z)
+    const w = wander(x, z)
+    const lip = Math.min(WALL_LIP_MAX, Math.max(WALL_LIP_MIN, WALL_LIP + 0.2 * w))
+    const foot = WALL_DOWN + 0.15 * w
+    p.push(x + gx * WALL_BACK, sea - 0.02, z + gz * WALL_BACK, x, sea + lip, z, x - gx * 0.15, sea - foot, z - gz * 0.15)
+    // Back row straight up; the lip blended toward up; the face outward over the water, tipped up a little.
+    const lx = -0.6 * gx, lz = -0.6 * gz, ll = Math.sqrt(lx * lx + 1 + lz * lz)
+    const fl = Math.sqrt(1 + WALL_FACE_TIP * WALL_FACE_TIP)
+    n.push(0, 1, 0, lx / ll, 1 / ll, lz / ll, -gx / fl, WALL_FACE_TIP / fl, -gz / fl)
+  }
+  const segment = (x0: number, z0: number, x1: number, z1: number): void => {
+    const mx = (x0 + x1) / 2, mz = (z0 + z1) / 2
+    const ti = Math.min(tilesAcross - 1, Math.max(0, Math.floor((mx + half) / WALL_TILE)))
+    const tj = Math.min(tilesAcross - 1, Math.max(0, Math.floor((mz + half) / WALL_TILE)))
+    const key = tj * tilesAcross + ti
+    let p = pos.get(key), n = nor.get(key)
+    if (!p || !n) { p = []; n = []; pos.set(key, p); nor.set(key, n) }
+    end(x0, z0, p, n)
+    end(x1, z1, p, n)
+  }
+  for (let bj = 0; bj < nb; bj++) for (let bi = 0; bi < nb; bi++) {
+    const k = bj * nb + bi
+    if (plan.starts[k] === plan.starts[k + 1]) continue
+    const x0 = -half + bi * B, z0 = -half + bj * B
+    // A bucket wholly inside open water or wholly on ice has no edge in it.
+    if (!(Math.abs(leadRawEdgeAt(plan, x0 + B / 2, z0 + B / 2)) <= reach)) continue
+    for (let j = 0; j < side; j++) for (let i = 0; i < side; i++) vals[j * side + i] = leadEdgeAt(plan, x0 + i * WALL_STEP, z0 + j * WALL_STEP)
+    for (let j = 0; j < per; j++) for (let i = 0; i < per; i++) {
+      const a = vals[j * side + i], b = vals[j * side + i + 1], c = vals[(j + 1) * side + i], d = vals[(j + 1) * side + i + 1]
+      const xa = x0 + i * WALL_STEP, za = z0 + j * WALL_STEP
+      cross.length = 0
+      // Where the edge crosses each side of the cell: bottom, right, top, left.
+      if ((a < 0) !== (b < 0)) cross.push(xa + WALL_STEP * a / (a - b), za)
+      if ((b < 0) !== (d < 0)) cross.push(xa + WALL_STEP, za + WALL_STEP * b / (b - d))
+      if ((c < 0) !== (d < 0)) cross.push(xa + WALL_STEP * c / (c - d), za + WALL_STEP)
+      if ((a < 0) !== (c < 0)) cross.push(xa, za + WALL_STEP * a / (a - c))
+      if (cross.length >= 4) segment(cross[0], cross[1], cross[2], cross[3])
+      if (cross.length === 8) segment(cross[4], cross[5], cross[6], cross[7])
+    }
+  }
+  const out: WallTile[] = []
+  for (const [key, list] of pos) {
+    const ti = key % tilesAcross, tj = (key - ti) / tilesAcross
+    const segs = list.length / 18
+    const idx = new Uint32Array(segs * 12)
+    for (let s = 0; s < segs; s++) {
+      // Per segment: end 0 then end 1, each A (back, under the ice), B (the lip), C (the foot under the sea).
+      const a0 = s * 6, b0 = a0 + 1, c0 = a0 + 2, a1 = a0 + 3, b1 = a0 + 4, c1 = a0 + 5
+      idx.set([a0, a1, b1, a0, b1, b0, b0, b1, c1, b0, c1, c0], s * 12)
+    }
+    out.push({ cx: -half + (ti + 0.5) * WALL_TILE, cz: -half + (tj + 0.5) * WALL_TILE, positions: Float32Array.from(list), normals: Float32Array.from(nor.get(key)!), indices: idx, triangles: segs * 4 })
+  }
+  return out
+}
+
+/** The nearest image offset of a wall tile to the camera, and whether it is in range: what the sea draws. */
+export function wallTileImage(t: Pick<WallTile, 'cx' | 'cz'>, camX: number, camZ: number, size: number, range: number, out: { ox: number; oz: number }): boolean {
+  out.ox = size * Math.round((camX - t.cx) / size); out.oz = size * Math.round((camZ - t.cz) / size)
+  const dx = t.cx + out.ox - camX, dz = t.cz + out.oz - camZ
+  return dx * dx + dz * dz <= range * range
 }
