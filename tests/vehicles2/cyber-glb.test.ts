@@ -1,7 +1,7 @@
 /** Cyber configuration geometry, showroom materials, moving gear and shared resource ownership. */
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { CYBER_WHEELS, LEVIATHAN_WHEELS } from '../../src/vehicles/cyber/Cyber'
+import { cyberBuildFor, CYBER_WHEELS, LEVIATHAN_WHEELS } from '../../src/vehicles/cyber/Cyber'
 import { CyberSkin } from '../../src/vehicles/cyber/CyberSkin'
 import { loadCyberShape } from '../../src/vehicles/cyber/stockBase'
 import { loadTrackPod } from '../../src/vehicles/trackPod'
@@ -150,6 +150,11 @@ describe('Cyber procedural base and configuration meshes', () => {
     // Facing as mounted: headlamps reach the nose at -Z, tail lamps reach the tail at +Z (Leviathan stretched past +3.5).
     for (const lodName of ['cyber-lod0', 'cyber-lod1', 'cyber-lod2']) {
       const lod = skin.object.getObjectByName(lodName)!
+      if (lodName !== 'cyber-lod0') {
+        // The tracks used to hover above the ground when their distant model appeared.
+        const bottom = new THREE.Box3().setFromObject(lod, true).min.y
+        expect(bottom, lodName + ' ground contact').toBeCloseTo(-cyberBuildFor(cfg).baseRest, 4)
+      }
       const head = mountedZRange(lod, skin.mapGlbMaterial('CyberHeadLamp'))
       const tail = mountedZRange(lod, skin.mapGlbMaterial('CyberTailLamp'))
       expect(head.min, `${lodName} front lamp`).toBeLessThan(-2)

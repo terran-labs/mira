@@ -19,7 +19,9 @@ export const study = take === '1' || take === '2' || take === '3' ? shapes[take]
 export function foil(x: number, y: number, z: number) {
   if (!study) return [x, y, z]
   const across = Math.min(1, Math.abs(x) / .69)
-  const tip = across * across
+  // Keep the fine leading edge on a straight chord through the centre panel.
+  // A quadratic here can turn its long, narrow seam triangles inside out.
+  const tip = across * Math.max(.64, across)
   const leading = Math.max(0, (2.055 - z) / .53)
   return [x * study.span / .69, y + study.lift + study.curl * tip,
     z + study.sweep * tip * leading]

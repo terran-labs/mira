@@ -26,9 +26,9 @@ import { JetPlume, createPlumeGeometry, shareable, type PlumeFittings, type Plum
 import { params } from '../../../shared/params'
 import { headlightDrl } from '../effects/headlights'
 import { CYBER_CONFIG, cyberWrapTint } from './params'
-import { BAJA_RADIUS_SCALE, BAJA_WHEEL_OUTSET, CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, cyberArches, cyberMaxHubY, type ArchOutline, type CyberShape, type Station } from './shape'
+import { CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, cyberArches, cyberMaxHubY, type ArchOutline, type CyberShape, type Station } from './shape'
 import { OmegaTrackBatches } from '../omega/omegaTrackBatches'
-import type { CyberThrusterMode } from './Cyber'
+import { cyberBuildFor, type CyberThrusterMode } from './Cyber'
 import { LEVIATHAN_CARRY } from './leviathanCarry'
 import { CyberLinkages } from './cyberLinkages'
 import { SolarTonneau, coverFrame, cyberSolarArray } from './solarTonneau'
@@ -371,6 +371,7 @@ export class CyberSkin implements BuggySkin {
   private readonly owned: T.BufferGeometry[] = []
   private readonly config: number
   private readonly shape: CyberShape
+  private readonly stance: ReturnType<typeof cyberBuildFor>
   private readonly wheelRadius: number
   private plume: JetPlume | null = null
   /** Wishbones, coilovers and half shafts (not on the track pods). */
@@ -401,6 +402,7 @@ export class CyberSkin implements BuggySkin {
   constructor(private readonly layout: readonly WheelSpec[], shape: CyberShape = CYBER_SHAPE, config = 0) {
     this.config = config
     this.shape = shape
+    this.stance = cyberBuildFor(config)
     this.arches = cyberArches(config)
     this.wheelRadius = shape.wheelRadius
     // Cyber renders as clean brushed stainless steel and satin cladding with zero buggy hex scales.
@@ -611,9 +613,10 @@ export class CyberSkin implements BuggySkin {
 
     const appendPlainLodWheels = (target: T.Group, segments: number, far: boolean) => {
       const halfW = this.config === CYBER_CONFIG.knobby ? CYBER_BAJA_TYRE_HALF_WIDTH : this.shape.tyreHalfWidth
-      const baja = this.config === CYBER_CONFIG.knobby
-      const r = this.shape.wheelRadius * (baja ? BAJA_RADIUS_SCALE : 1)
-      const hubX = this.shape.hub.x + (baja ? BAJA_WHEEL_OUTSET : 0)
+      // Keep the chassis offsets at both distances. The laboratory can substitute
+      // a shape, so apply the build's offset to its hubs instead of replacing them.
+      const r = this.shape.wheelRadius * this.stance.tyreMul
+      const hubX = this.shape.hub.x + (this.stance.chassis.wheel.x - this.stance.shape.hub.x)
       const hubY = this.restHubY()
       for (const w of this.layout) {
         if (this.config === CYBER_CONFIG.tracks) {
@@ -629,7 +632,7 @@ export class CyberSkin implements BuggySkin {
           }
           const belt = new T.ExtrudeGeometry(outline, { depth: TRACK_POD_HALF_WIDTH * 2, bevelEnabled: false })
           belt.translate(0, 0, -TRACK_POD_HALF_WIDTH).rotateY(Math.PI / 2)
-          const x = w.side * (this.shape.hub.x + .05), z = -this.shape.hub.z * w.axle
+          const x = w.side * hubX, z = -this.shape.hub.z * w.axle
           belt.translate(x, hubY - r, z)
           target.add(new T.Mesh(belt, this.liner))
           if (!far) for (const u of [-.65, 0, .78]) {
@@ -880,9 +883,9 @@ export class CyberSkin implements BuggySkin {
     }
   }
 
-  /** The drawn hub's rest height over the drawing's ground (cyber_build.py BUILDS `hub`). */
+  /** Convert the chassis rest position to the drawing frame, including track lift. */
   restHubY(): number {
-    return this.config === CYBER_CONFIG.leviathan ? 0.54 : this.config === CYBER_CONFIG.knobby ? 0.31 : this.config === CYBER_CONFIG.tracks ? 0.27 : 0.45
+    return this.shape.ground + this.stance.restHubY
   }
 
   /** The running gear for wheeled builds, in the wheels' group so it shares their level of detail. */
