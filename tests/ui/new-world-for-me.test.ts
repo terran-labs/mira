@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { currentLinkVersion } from '../../shared/worldLinkVersion'
 import { inviteAddress } from '../../src/ui/LobbyAddress'
 import { createNewWorldForMe, proposeNewWorld } from '../../src/ui/galaxy/newWorldForMe'
 import { generatedWorldName } from '../../src/world/worldName'
@@ -41,8 +42,8 @@ describe('New World for Me', () => {
     expect(await open('alpine', proposal, () => true)).toBe(false)
     expect(claim).toHaveBeenCalledExactlyOnceWith('alpine', proposal, 'claim-token')
     const [first] = navigate.mock.calls[0]
-    // A new world's code carries the link version (#827).
-    const world = stampLinkVersion('alpine.390~world.nameSeed=621')
+    // The marker keeps a new Alpine world's own river banks when its link is opened (#816, #827).
+    const world = `alpine.390~world.nameSeed=621,v=${currentLinkVersion()}`
     expect(first.searchParams.get('room')).toBe(worldRoom)
     expect(first.searchParams.get('world')).toBe(world)
     expect(first.searchParams.get('autoplay')).toBe('1')

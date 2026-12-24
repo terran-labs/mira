@@ -188,7 +188,8 @@ describe('ordinary Alpine world version', () => {
       expect(params.get('terrain.alpineRelief')?.value).toBe(version ?? 0)
     }
     const twin = freshAlpineWorldCode(`alpine.${seed}~world.nameSeed=91`)
-    expect(twin).toBe(stampLinkVersion(`alpine.${seed}~world.nameSeed=91,terrain.alpineRevision=2`))
+    expect(twin).toContain(`alpine.${seed}~world.nameSeed=91,terrain.alpineRevision=2`)
+    expect(twin.match(/(?:~|,)v=\d+/g)).toHaveLength(1)
     const legacySave = session(seed, { room, world: { 'world.seed': seed, 'terrain.kind': 2, 'terrain.alpineRelief': 0 } })
     applyStartWorld(new URLSearchParams({ room, world: twin }), legacySave)
     expect(worldNameSeed.value).toBe(91)

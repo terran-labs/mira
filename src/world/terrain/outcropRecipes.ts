@@ -18,7 +18,7 @@ import { buildButtress } from './alpineCliffs/buttress'
 import { createGranite } from './alpineCliffs/granite'
 import { nearCavern } from './caves/cavernLayout'
 import { ZONE_BANDS, zoneTop } from './elevationZones'
-import { TREE_STRIDE } from './forest'
+import { plannedTrees, TREE_STRIDE } from './forest'
 import type { TerrainData } from './generate'
 import { onGraniteShelf } from './alpineGeo/shelfKeepOut'
 import { hash2, lerp, subSeed } from './noise'
@@ -26,7 +26,6 @@ import { distanceToPolylineCapped } from './raster'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import type { HeightSampler } from './sampler'
 import { sierraBasinFrame } from './glacialBasinFrame'
-import { HERO_CLIFF_SKIRT_LOCAL_Y } from './heroCliffKit'
 import { homeIn, multiLakeFaunaFrame, SIERRA_DEER_FAMILY } from '../creatures/worldFauna/species'
 import { SIERRA_SMALL_GROUPS } from '../creatures/worldFauna/speciesSmall'
 import { freshwaterLakesOf, isMultiLakeWorld, sierraWildlifeClear } from './forestLayout'
@@ -112,7 +111,7 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
   const faunaFrame = basinFrame ?? multiLakeFaunaFrame(data, sampler)
   const top = zoneTop(data)
   const treeLineCeiling = top * ZONE_BANDS.krummholz
-  const treeClear = buildTreeGrid(data.trees, size)
+  const treeClear = buildTreeGrid(plannedTrees(data), size)
   const animalHomes = [SIERRA_DEER_FAMILY, ...SIERRA_SMALL_GROUPS].map(g => homeIn(faunaFrame, g))
   const caverns = data.caverns ?? []
   const out: TerrainOutcropping[] = []
@@ -252,10 +251,9 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
     const slopeSpan = footMaxY - footMinY
     if (slopeSpan > sy * 0.95) return null
 
-    // Deeply grounded skirt: both solid-backed Hero Cliff Kit monoliths (HERO_CLIFF_SKIRT_LOCAL_Y = -0.75)
-    // and procedural outcrops (OUTCROP_SKIRT_LOCAL_Y = -0.75) extend down to -0.75, keeping the bottom
-    // rim >= 0.27 * sy strictly underground at every perimeter sample while standing proudly above trees.
-    const skirtLocalY = archetype <= 1 ? HERO_CLIFF_SKIRT_LOCAL_Y : OUTCROP_SKIRT_LOCAL_Y
+    // Deeply grounded skirt: every outcrop extends down to OUTCROP_SKIRT_LOCAL_Y (-0.75), keeping the
+    // bottom rim >= 0.27 * sy strictly underground at every perimeter sample while standing above trees.
+    const skirtLocalY = OUTCROP_SKIRT_LOCAL_Y
     const y = Math.min(centerY, footMinY + sy * 0.48)
     const skirtBottomY = y + skirtLocalY * sy
     if (skirtBottomY > footMinY - 2.0) return null
@@ -481,7 +479,6 @@ export const ALPINE_OUTCROP_RECIPE: OutcropRecipe = {
   id: 'alpine-granite',
   groupName: 'alpine-granite-outcroppings',
   meshPrefix: 'alpine-outcrop',
-  heroCliffKitId: 'alpine',
   matches: (data: TerrainData) => hasGlacialLandform(data),
   plant: plantAlpineOutcroppings,
   buildGeometry: lod => buildButtress(lod),

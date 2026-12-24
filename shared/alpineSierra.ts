@@ -9,8 +9,8 @@ export const ALPINE_SIERRA_SETTINGS: Readonly<Record<string, number>> = Object.f
   // with distributed lakes and tarns (revision 2); saved rev-0 and rev-1 worlds keep their revision.
   'terrain.alpineRevision': 2,
   'terrain.alpineGeomorph': 1,
-  // #820: drivable granite shelves on the ordinary hillsides, fresh worlds only.
-  'terrain.alpineShelves': 1,
+  // #816: older worlds stay at 0 through its row in worldLinkVersion.ts.
+  'terrain.alpineRiverBanks': 1,
   'terrain.treeCover': 0.7,
   'terrain.nightLife': 0,
   'world.grottos': 0,
