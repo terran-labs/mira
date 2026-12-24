@@ -21,6 +21,14 @@ import type { SpaceBasePlacement } from '../world/architecture/spaceBaseLayout'
 import { defineParam } from '../../shared/params'
 import type { DryPocket } from '../world/water/dryPocket'
 
+/**
+ * Level decks that overlap become one floor with one outer rim (#542). Off gives each deck its
+ * own whole top and rim, as build mode first drew them. The same on beta and production.
+ */
+export const buildFuse = defineParam({
+  id: 'build.fuse', label: 'Overlapping decks join into one floor', group: 'Build', scope: 'client', default: true,
+})
+
 /** Every raised floor in the library sits a whole number of these above its base, so pieces stack and join. */
 export const STOREY = 9
 /** The steepest ramp a player may lay, a little inside what every vehicle climbs. */
@@ -689,7 +697,8 @@ export class PlacementCache {
       return [dx * c - dz * s, y - oy, dx * s + dz * c]
     }
     const depths = members.map(p => (p.g && pieceKind(p.k)!.make ? Math.round(fall(world, p, pieceRadius(p)) * 2) / 2 : 0))
-    const key = `i|${origin.c ?? world.look}|` + members.map((p, i) =>
+    const fuse = !!buildFuse.value
+    const key = `i|${fuse ? 'f' : 'p'}|${origin.c ?? world.look}|` + members.map((p, i) =>
       `${p.id},${p.k},${p.x},${p.y},${p.z},${p.r},${p.s},${p.g},${p.x2 ?? ''},${p.y2 ?? ''},${p.z2 ?? ''},${p.g2 ?? ''},${depths[i]}`).join('|')
 
     return {
@@ -718,6 +727,7 @@ export class PlacementCache {
           seed: origin.id, palette, primitives,
           footprintRadius: reach,
           scaleVehiclePose: { x: 0, y: 0, z: 0, yaw: 0 },
+          ...(fuse ? { fuseDecks: true } : {}),
         }
         return {
           x: ox, y: oy, z: oz, yaw: oyaw, archetype: 'geodesic-overpass', look: world.look, seed: origin.id,

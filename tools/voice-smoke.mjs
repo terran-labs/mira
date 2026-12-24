@@ -55,6 +55,8 @@ async function open(name) {
   await page.waitForFunction(() => window.miraNet?.connected && window.miraNet.welcomed, null, { timeout: 30000 })
   // Voice is offered once the player is in the world (VoiceControl: driving).
   await page.waitForFunction(() => window.mira.shell.playing, null, { timeout: 30000 })
+  // The sidebar builds its cards when it first opens: open Chat as a player would.
+  await page.evaluate(() => window.mira.shell.showCard('chat'))
   return page
 }
 

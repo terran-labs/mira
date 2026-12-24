@@ -22,6 +22,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { isEditableTarget } from '../core/Input'
+import { params } from '../../shared/params'
 import { ARCH_PALETTES } from '../world/architecture/grammar'
 import type { SpaceBasePlacement } from '../world/architecture/spaceBaseLayout'
 import type { BaseArrivalCue } from '../world/architecture/SpaceBaseSystem'
@@ -34,11 +35,10 @@ import { PATH_BRUSHES, PathEditor, courseKey, coursePreview, pathHint, worldPour
 import type { PlayerPaths } from '../world/terrain/playerPaths'
 import { CourseRun, courseTime, gatesOf, type Gate } from './course'
 import './build-mode.css'
-import { params } from '../../shared/params'
 import { setDryPockets } from '../world/water/dryPocket'
 import { waterWaveHeight } from '../world/water/params'
 import {
-  EMPTY_SAVE, MAX_PIECES, PIECE_GROUPS, PIECE_KINDS, PlacementCache, clampScale, parseSave, pieceCenter, pieceKind, pieceRadius, pieceTops,
+  EMPTY_SAVE, MAX_PIECES, PIECE_GROUPS, PIECE_KINDS, PlacementCache, buildFuse, clampScale, parseSave, pieceCenter, pieceKind, pieceRadius, pieceTops,
   previewPlan, serializeSave, spanAllowed, SEABED, seabedDepthNeeded, seabedDome, seabedPockets,
   type BuildPiece, type BuildSave, type BuildWorld, type FinishId, type PieceGroup, type PieceKind,
 } from './playerBase'
@@ -202,6 +202,9 @@ export class BuildMode {
       if (this.active) this.renderShelf()
     })
     signal.addEventListener('abort', offSeabed, { once: true })
+    // Turning deck fusing on or off rebuilds what stands, so the setting shows at once.
+    const offFuse = params.onChange(id => { if (id === buildFuse.def.id) this.apply(false) })
+    signal.addEventListener('abort', offFuse, { once: true })
     this.loadWorld(true)
     this.tick()
   }
