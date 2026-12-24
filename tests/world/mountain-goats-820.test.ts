@@ -802,6 +802,26 @@ it('do not squeeze between two vehicles parked side by side, nor tread on the sp
   }
 })
 
+it('make up their mind which way to go round, and do not dither', () => {
+  // A vehicle that stops where it leaves them nowhere to stand but further along the ledge, as far one way as the other.
+  for (const scale of [1, .5]) for (const width of [3, 5]) for (const rock of [true, false]) for (const place of [-.6, 0, 1]) for (const line of [-.7, 0]) for (const speed of [4, 16]) {
+    const ride = newBubbleRide(), pose = Object.assign(newCreaturePose(4), { z: place, hx: 1, hz: 0 }), hull = 3.6
+    const height = (z: number) => z < -width / 2 ? -20 : z > width / 2 ? rock ? 1.2 * (z - width / 2) : -20 : 0
+    let turns = 0, vx = 0, vz = 0
+    stand(pose, scale)
+    for (let k = 0; k < 24 / FRAME; k++) {
+      const x = Math.min(0, speed * (k * FRAME - 4)), was = { x: ride.x, z: ride.z }
+      stepBubbleRide(ride, pose, { radius: MOUNTAIN_GOAT.radius * scale, scale, ahead: 2.4, pace: 1, least: .5, field: true },
+        [{ id: 7, x, y: 0, z: line, vx: x < 0 ? speed : 0, vz: 0, hull }], FRAME, (a, b) => b - a, (_, dz) => height(place + dz) - height(place))
+      const ux = ride.x - was.x, uz = ride.z - was.z
+      if (Math.hypot(ux, uz) < .1 * FRAME) continue
+      if (ux * vx + uz * vz < 0) turns++
+      vx = ux; vz = uz
+    }
+    expect(turns, `times it turned back, a goat of ${scale} ${place} m off the middle of ${width} m of ledge ${rock ? 'under rock' : 'on a ridge'}, a vehicle at ${speed} m/s that stops ${line} m off it`).toBeLessThan(4)
+  }
+})
+
 it('turn before they walk, whichever way they stood', () => {
   // With time to spare, out of a slow vehicle's way and home again. None goes at a walk with its side or its back to the way it goes.
   for (const scale of [1, .5]) for (const line of [-1, .1, 1]) for (const face of [0, .8, 1.6, 3.1, 4.7]) {

@@ -31,6 +31,8 @@ export interface BubbleRide {
   turn: number; aim: number
   /** Where its pose had it last. */
   px: number; pz: number
+  /** The free footing it is on its way to, in the world. */
+  spot?: { x: number; z: number }
   hooves: Hoof[]
 }
 export const newBubbleRide = (): BubbleRide => ({
@@ -185,8 +187,17 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
   const taken = (x: number, z: number, but?: number) => vehicles.some(v => v.id !== but && Math.hypot(v.vx, v.vz) < goat.least && Math.abs(v.y - at.y) <= 2.5
     && Math.hypot(delta(v.x, at.x) + x, delta(v.z, at.z) + z) < v.hull + .5 * goat.radius)
   /** The nearest free footing beside a parked vehicle, sooner where it is not `busy` and not on the far side of one. */
+  const chosen = ride.spot
+  ride.spot = undefined
   const outside = (busy: (x: number, z: number) => boolean) => {
-    let found: { x: number; z: number; far: number; over: boolean } | undefined, least = Infinity
+    const free = (x: number, z: number) => !taken(x, z) && !poorFooting(x, z) && Math.hypot(x, z) <= 2 * STRAY
+    const go = (x: number, z: number) => {
+      ride.spot = { x: at.x + x, z: at.z + z }
+      return { x, z, far: Math.hypot(x - ride.x, z - ride.z), over: taken((x + ride.x) / 2, (z + ride.z) / 2) }
+    }
+    // Two ways round are often as long: the one it chose it keeps to, or it would dither between them.
+    if (chosen) { const x = delta(at.x, chosen.x), z = delta(at.z, chosen.z); if (free(x, z) && !busy(x, z)) return go(x, z) }
+    let found: { x: number; z: number } | undefined, least = Infinity
     for (const v of vehicles) {
       if (!(Math.hypot(v.vx, v.vz) < goat.least) || Math.abs(v.y - at.y) > 2.5) continue
       const cx = delta(at.x, v.x), cz = delta(at.z, v.z), room = v.hull + .95 * goat.radius, from = Math.atan2(ride.z - cz, ride.x - cx)
@@ -195,12 +206,12 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
       const brink = (x: number, z: number) => { const on = (z - cz) * rx - (x - cx) * rz, s = .1 * Math.sign(on) / off; return !edge && Math.abs(on) > .01 && poorFooting(ride.x - rz * s, ride.z + rx * s) }
       for (let k = 0; k < 16; k++) {
         const x = cx + room * Math.cos(from + k * Math.PI / 8), z = cz + room * Math.sin(from + k * Math.PI / 8)
-        if (taken(x, z) || poorFooting(x, z) || Math.hypot(x, z) > 2 * STRAY) continue
+        if (!free(x, z)) continue
         const far = Math.hypot(x - ride.x, z - ride.z), over = taken((x + ride.x) / 2, (z + ride.z) / 2), cost = far + (busy(x, z) ? 100 : 0) + (over ? 10 : 0) + (brink(x, z) ? 20 : 0)
-        if (cost < least) { least = cost; found = { x, z, far, over } }
+        if (cost < least) { least = cost; found = { x, z } }
       }
     }
-    return found
+    return found && go(found.x, found.z)
   }
   // One that drives comes first, and one that is parked is then no place to step to. It will still be there afterwards.
   for (const still of [false, true]) for (const v of still && soonest < Infinity ? [] : vehicles) {
@@ -375,7 +386,7 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
   // Nor does the way round one lead into another.
   const deeper = (v: Rammer) => {
     const rx = delta(v.x, at.x), rz = delta(v.z, at.z), far = Math.hypot(rx + ride.x, rz + ride.z)
-    return Math.hypot(v.vx, v.vz) < goat.least && Math.abs(v.y - at.y) <= 2.5 && far < v.hull + .5 * goat.radius && far < Math.hypot(rx + wasX, rz + wasZ) - 1e-4
+    return Math.hypot(v.vx, v.vz) < goat.least && Math.abs(v.y - at.y) <= 2.5 && far < v.hull + .5 * goat.radius - .01 && far < Math.hypot(rx + wasX, rz + wasZ) - 1e-4
   }
   if (back && ((taken(0, 0) && poorFooting(ride.x, ride.z) && !poorFooting(wasX, wasZ)) || vehicles.some(deeper))) { ride.x = wasX; ride.z = wasZ }
   // One walking where there is no footing to go round by, and about to walk into a parked vehicle, has its bubble there as before a driven one.
