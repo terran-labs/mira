@@ -294,12 +294,16 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
     )
   }
   if (kind === 3) {
-    for (let i = 0; i < q(34, 26, 16); i++) {
-      const t = i / q(34, 26, 16),
+    // Nested like the tree fern's fronds (#1015): every level spends the random stream as the
+    // hero does, mid keeps 26 of the 34 petals and far 16, and far's are among mid's. The
+    // stamens below are a leading share of the hero's, which is nested already.
+    for (let i = 0; i < 34; i++) {
+      const t = i / 34,
         a = i * 2.4,
         len = 1.22 - 0.79 * t + rng() * 0.12
       const h = 0.43 + 0.87 * t + rng() * 0.17
       const width = 0.36 - 0.17 * t
+      if (lod === 1 ? i % 4 === 3 : lod === 2 && (i % 2 === 1 || i >= 32)) continue
       s.patch(q(10, 6, 3), q(13, 8, 5), 3, (u, v) => {
         const x = u * 2 - 1,
           b = Math.sin(v * PI) ** 0.74

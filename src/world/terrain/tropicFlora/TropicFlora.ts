@@ -484,8 +484,11 @@ export class TropicFlora implements System {
     const water = seaLevel()
     camera.updateMatrixWorld()
     this.projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
-    if (!this.dirty && !this.fading && this.drawnSea === water && this.detail === detail && this.lastCamera.equals(this.projection))
+    if (!this.dirty && !this.fading && this.drawnSea === water && this.detail === detail && this.lastCamera.equals(this.projection)) {
+      // Nothing is fading, so time spent standing still is not owed to the next fade.
+      this.elapsed = 0
       return
+    }
     this.lastCamera.copy(this.projection)
     this.drawnSea = water
     this.detail = detail
