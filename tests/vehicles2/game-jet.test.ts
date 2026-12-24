@@ -4,7 +4,8 @@ import * as THREE from 'three/webgpu'
 import { fxLuminousEnergy, jetTailFold } from '../../shared/previewParams'
 import { pickEnergyTint } from '../../src/vehicles/effects/energyTint'
 import { RIDE_HULL_LAYER, RideVehicleLook } from '../../src/vehicles/effects/rideVisibility'
-import { GameJet, jetAirframe, jetArticulation } from '../../src/vehicles/jetgen/GameJet'
+import { GameJet, jetAirframe, jetArticulation, jetPlumeFeather } from '../../src/vehicles/jetgen/GameJet'
+import { REAR_VIEW_UNIFORM } from '../../src/vehicles/jetgen/JetPlume'
 import { Builder, COLLAR, GROUND_Y, PETAL } from '../../src/vehicles/jetgen/shapes'
 import { MK2_FITTINGS } from '../../src/vehicles/jetgen/shipped'
 import { roleOf } from '../../src/vehicles/skins/showroom'
@@ -85,6 +86,26 @@ describe('approved Mk2 game model', () => {
       expanded.dispose(); a.dispose(); b.dispose()
     }
   })
+})
+
+it('can soften both halves of a study exhaust without changing the neighbouring Mk2', () => {
+  const original = buildJet(0), study = buildJet(1)
+  const saved = jetPlumeFeather.value
+  const softness = (jet: GameJet) => [jet.plume.mesh, jet.plume.beyond].map(m => m.userData[REAR_VIEW_UNIFORM].w)
+  try {
+    expect(original.plume.mesh.material).toBe(study.plume.mesh.material)
+    for (const amount of [1, .4, 0]) {
+      jetPlumeFeather.value = amount
+      study.update(0, 1)
+      original.update(0, 1)
+      expect(softness(study)).toEqual([amount, amount])
+      expect(softness(original)).toEqual([0, 0])
+    }
+  } finally {
+    jetPlumeFeather.value = saved
+    study.dispose()
+    original.dispose()
+  }
 })
 
 it('shares fixed jet resources across concurrent actors and retains them when all leave', () => {

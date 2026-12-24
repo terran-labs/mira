@@ -22,6 +22,7 @@ import { pickEnergyTint } from '../effects/energyTint'
  */
 export const jetArticulation = defineParam<number>({ id: 'jet.articulation', label: 'Thruster and vane movement (look)', group: 'Jet', scope: 'client', default: 1.5, min: 0, max: 2, step: .05 })
 export const jetAirframe = defineParam<number>({ id: 'jet.airframe', label: 'Jet airframe (next build)', group: 'Jet', scope: 'client', default: 0, min: 0, max: 3, step: 1, choices: [0, 1, 2, 3] })
+export const jetPlumeFeather = defineParam<number>({ id: 'jet.plumeFeather', label: 'Study exhaust softness', group: 'Jet', scope: 'client', default: 1, min: 0, max: 1, step: .05 })
 // A study link must select the design before the first parked Jet is built.
 const study = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('study1065')
 if (study && /^[0-3]$/.test(study)) jetAirframe.value = Number(study)
@@ -188,6 +189,7 @@ export class GameJet {
     const safeDt = dt === undefined ? undefined : (Number.isFinite(dt) && dt > 0 ? Math.min(dt, .1) : 0)
     const safeLoad = Number.isFinite(repulsorLoad) ? Math.max(0, repulsorLoad) : 0
     this.gear = safeGear; this.throttle = safeThrottle; this.fold = this.foldable ? safeFold : 0
+    if (this.design !== JET_AIRFRAMES[0]) this.plume.setFeather(jetPlumeFeather.value)
     this.stowFarRing = !!wash?.submerged && this.fold >= .5
     if (hover) {
       if (this.controls.x !== 0 || this.controls.y !== 0 || this.controls.z !== 0) this.controls.set(0, 0, 0)
