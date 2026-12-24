@@ -1,14 +1,12 @@
 /**
  * World arch (#993): the monolith's one material.
  *
- * Dark dressed basalt that has stood on its world: frosted on Glacial, dusted on the Desert,
- * mossed and streaked on Mire and Tropic, soot and heat stained on Fire, bare and sharp on the
- * Moon. All of it is in the shader, from 3D noise at the stone's own position: no texture is
- * sampled and no UV is needed, so there is no seam or stretch on any face.
- *
- * The stone itself: coursed blocks with cut joints (a dark groove and the lit lip beside it),
- * each block a shade of its own, grain down to grit close up, worn pale arrises with chips, and
- * the doorway's cut faces polished against the rough outer faces.
+ * One made thing, not local rock and not masonry: a dark dense material with a controlled sheen,
+ * cut into large exact panels by hairline seams, its edges sharp, polished where the doorway was
+ * cut through it. It has stood on its world, and age shows only as what the world has left on
+ * it: frost on Glacial, dust on the Desert, moss and run-off on Mire and Tropic, ash and soot on
+ * Fire, almost nothing on the Moon. All of it is in the shader, from 3D noise at the surface's
+ * own position: no texture is sampled and no UV is needed, so no face has a seam or a stretch.
  *
  * The weather goes where weather goes, and leaves walls mostly bare:
  * - it lies on upward faces (lintel top, deck, ledges);
@@ -16,8 +14,13 @@
  *   under the edge and fading over a few metres (`ledges` says where the edges are);
  * - it creeps up from the ground, and the world's own soil rides up the first hand of the foot
  *   (`bed`, each vertex's height above the ground under it);
- * - it sits in the joints, and as a few small spots of lichen or frost.
- * It only colours and roughens: the silhouette stays as cut.
+ * - a little sits in the seams, and small spots of lichen or frost keep to the foot and to the
+ *   damp under an edge. Never a blotch on an open wall, never an all-over layer.
+ * It only colours and roughens: the silhouette and every edge stay as cut.
+ *
+ * The sign reads by day through relief: the lit glyph and its tile stand proud of the face
+ * (`relief`), moved in the vertex shader by the same `destination` uniform that lights them, so
+ * a step builds nothing.
  *
  * What changes with the world or the look is uniforms, so every world and all three looks share
  * one program and a change of either builds nothing. The lit glyph on the sign and the floor
@@ -25,7 +28,7 @@
  * `weather/atmosphere.ts`) and is bent with the planet like every other structure.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, abs, attribute, clamp, float, floor, fract, max, min, mix, normalLocal, positionLocal, positionView, sin, smoothstep, step, uniform, vec3, vec4 } from 'three/tsl'
+import { Fn, abs, attribute, clamp, float, floor, fract, max, min, mix, normalLocal, positionLocal, positionView, sign, sin, smoothstep, step, uniform, vec3, vec4 } from 'three/tsl'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../core/quality'
 import { fastNoise3 } from '../../core/shaderF16'
@@ -101,6 +104,8 @@ export interface ArchMaterialUniforms {
   pulse: THREE.UniformNode<'vec2', THREE.Vector2>
   /** x: every light's gain (the seams' slow breath rides on it). y: the lit glyph's gain. z: an unlit glyph's. */
   glow: THREE.UniformNode<'vec3', THREE.Vector3>
+  /** How far the lit glyph and its tile stand proud of the face, metres. */
+  relief: THREE.UniformNode<'float', number>
 }
 
 export interface ArchMaterial {
@@ -128,6 +133,7 @@ export function createArchMaterial(worldLook: number): ArchMaterial {
     destination: uniform(new THREE.Vector3(0, 0, 1)),
     pulse: uniform(new THREE.Vector2(0, 0)),
     glow: uniform(new THREE.Vector3(1, 9, 0.04)),
+    relief: uniform(0.14),
   }
   const u = uniforms as unknown as Record<keyof ArchMaterialUniforms, N>
   const surf: N = attribute('surf', 'vec3')
@@ -140,13 +146,14 @@ export function createArchMaterial(worldLook: number): ArchMaterial {
   // new as `destination.z` runs 0 to 1. Flat across a mark, so it is worked out per vertex.
   const isGlyph: N = between(mark, MARK_GLYPH - 0.5, MARK_GLYPH + 24.5)
   const isTile: N = between(mark, MARK_TILE - 0.5, MARK_TILE + 24.5)
-  const lit: N = (Fn(() => {
+  const litAtVertex: N = (Fn(() => {
     const index = mark.sub(isTile.mul(MARK_TILE - MARK_GLYPH)).sub(MARK_GLYPH)
     return max(
       float(1).sub(clamp(abs(index.sub(u.destination.x)), 0, 1)).mul(float(1).sub(u.destination.z)),
       float(1).sub(clamp(abs(index.sub(u.destination.y)), 0, 1)).mul(u.destination.z),
     ).mul(max(isGlyph, isTile))
-  }) as N)().toVarying('vArchLit')
+  }) as N)()
+  const lit: N = litAtVertex.toVarying('vArchLit')
 
   // Colour in xyz, roughness in w, evaluated once a fragment.
   const colRough: N = (Fn(() => {
@@ -162,27 +169,29 @@ export function createArchMaterial(worldLook: number): ArchMaterial {
     const up = smoothstep(0.35, 0.8, upN)
     const wall = under(abs(upN), 0.15, 0.5)
     const arris = step(surf.z, -0.5)
-    const course = max(surf.z, 0)
+    const panelled = max(surf.z, 0)
     // Inlaid marks shed everything; polished faces shed most of it.
-    const bare = float(1).sub(step(0.5, mark)).mul(float(1).sub(gloss.mul(0.75)))
+    const bare = float(1).sub(step(0.5, mark)).mul(float(1).sub(gloss.mul(0.6)))
 
-    // Coursed blocks: rows 2.3 m high, blocks 4.6 m long, each row half a block off the last.
+    // Large exact panels, 5.5 m square, parted by hairline seams. On a wall the grid is along the
+    // wall and up it; on a level face (the deck) it is the same grid laid flat. Half a panel off
+    // the centre line, so no seam runs down onto the crown of the doorway.
     const run = mix(p.x, p.z, step(0.5, abs(normalLocal.x)))
-    const rowF = p.y.mul(1 / 2.3).add(big.mul(0.02))
-    const row = floor(rowF)
-    const colF = run.mul(1 / 4.6).add(fract(row.mul(0.5)))
-    const toRow = min(fract(rowF), float(1).sub(fract(rowF))).mul(2.3)
-    const toCol = min(fract(colF), float(1).sub(fract(colF))).mul(4.6)
+    const rise = mix(p.y, p.z, step(0.5, abs(upN)))
+    const colF = run.mul(1 / 5.5).add(0.5)
+    const rowF = rise.mul(1 / 5.5).add(0.5)
+    const toRow = min(fract(rowF), float(1).sub(fract(rowF))).mul(5.5)
+    const toCol = min(fract(colF), float(1).sub(fract(colF))).mul(5.5)
     const toJoint = min(toRow, toCol)
-    const cut = course.mul(near)
-    const groove = under(toJoint, 0.025, 0.05).mul(cut)
-    const lip = smoothstep(0.05, 0.065, toJoint).mul(under(toJoint, 0.075, 0.13)).mul(cut)
-    const tone = fract(sin(row.mul(12.9898).add(floor(colF).mul(78.233))).mul(43758.5453)).sub(0.5).mul(0.14).mul(course)
-    // A worn arris is paler than its faces and chipped: the chips show the dark stone again.
-    const chip = smoothstep(0.1, 0.3, mid.add(grit.mul(0.6))).mul(arris)
+    // A seam is a centimetre wide near to; it is widened a little with distance so it does not
+    // shimmer, and gone before it would be finer than a pixel.
+    const seamHalf = dist.mul(0.0006).add(0.012)
+    const groove = under(toJoint, seamHalf, seamHalf.mul(2.2)).mul(panelled).mul(near)
+    // Each panel takes the light a shade differently, as machined plates do. Sheen only: one colour.
+    const plate = fract(sin(floor(rowF).mul(12.9898).add(floor(colF).mul(78.233))).mul(43758.5453)).sub(0.5).mul(panelled)
     const stone = attribute('color', 'vec3')
-      .mul(big.mul(0.16).add(mid.mul(0.09)).add(fine.mul(0.08)).add(grit.mul(0.07)).add(tone).add(1))
-      .mul(float(1).sub(groove.mul(0.62))).mul(lip.mul(0.3).add(1)).mul(float(1).sub(chip.mul(0.45)))
+      .mul(big.mul(0.07).add(mid.mul(0.035)).add(fine.mul(0.03)).add(grit.mul(0.025)).add(1))
+      .mul(float(1).sub(groove.mul(0.7)))
 
     // The run-off edges above this point: how far it is below the nearest one.
     const drop0 = u.ledges.x.add(u.ledges.y.mul(p.x)).sub(p.y)
@@ -205,16 +214,17 @@ export function createArchMaterial(worldLook: number): ArchMaterial {
     const creepTop = u.settle.z.mul(big.mul(0.45).add(0.75))
     const atFoot = under(bed, creepTop.mul(0.25), creepTop).mul(u.settle.y).mul(smoothstep(-0.45, 0.2, edge))
     const fromEdge = fringe.mul(wall).mul(u.settle.x).mul(smoothstep(-0.2, 0.35, edge)).mul(0.85)
-    const inJoint = groove.mul(u.settle.x).mul(0.5)
+    const inJoint = groove.mul(u.settle.x).mul(0.6)
     const settled = clamp(max(max(onTop, atFoot), fromEdge).add(inJoint), 0, 1).mul(bare)
 
-    // A few small spots on the walls.
-    const spot: N = fastNoise3(p.mul(2.3).add(31.7))
-    const patch = smoothstep(0.38, 0.6, spot.add(grit.mul(0.2))).mul(u.amounts.y).mul(wall).mul(bare).mul(0.7)
+    // Small spots, only where it stays damp: near the foot and under a run-off edge.
+    const spot: N = fastNoise3(p.mul(3.7).add(31.7))
+    const dampPlace = max(wet.mul(0.7), under(bed, 0.8, 3.5))
+    const patch = smoothstep(0.42, 0.6, spot.add(grit.mul(0.2))).mul(u.amounts.y).mul(wall).mul(bare).mul(dampPlace).mul(0.7)
 
     // The world's soil on the first hand of the foot, and under it.
     // (On a level face only a third as high, so a low deck stays stone and a ramp's foot melts into the ground.)
-    const soilTop = ragged.mul(0.45).add(0.18).add(grit.mul(0.08)).mul(mix(float(1), float(0.3), up))
+    const soilTop = ragged.mul(0.6).add(0.28).add(grit.mul(0.08)).mul(mix(float(1), float(0.3), up))
     const soil = under(bed, soilTop.mul(0.3), soilTop).mul(float(1).sub(step(0.5, mark)))
 
     const weathered = mix(mix(mix(stone, u.streakColor, streak.mul(0.8)), u.patchColor, patch), u.settleColor.mul(fine.mul(0.25).add(grit.mul(0.2)).add(1)), settled)
@@ -222,7 +232,8 @@ export function createArchMaterial(worldLook: number): ArchMaterial {
     // A lit glyph is bright metal by day as well as a light by night.
     const col: N = mix(ground, mix(vec3(1, 1, 1), u.accent, 0.35), lit.mul(isGlyph))
 
-    const dressed = mix(float(0.66), float(0.1), gloss).add(mid.mul(0.1)).add(fine.mul(0.08)).add(groove.mul(0.2)).sub(arris.mul(0.12))
+    // A controlled sheen: satin on the faces, a brighter line on each sharp edge, a mirror on the cut.
+    const dressed = mix(float(0.5), float(0.08), gloss).add(mid.mul(0.04)).add(fine.mul(0.03)).add(plate.mul(0.07)).add(groove.mul(0.3)).sub(arris.mul(0.1))
     const damp = mix(dressed, float(0.42), streak.mul(0.6))
     const rough: N = mix(mix(mix(damp, float(0.9), patch), u.amounts.z, settled), float(0.96), soil)
     return vec4(col, clamp(rough, 0.06, 1))
@@ -246,6 +257,9 @@ export function createArchMaterial(worldLook: number): ArchMaterial {
     const seam = glowAttr.mul(2.1)
     return u.accent.mul(seam.add(glyph).add(tile).add(plates).add(letter)).mul(u.glow.x)
   }) as N)(), vec3(0))
+  // The lit glyph and its tile stand proud of the face they are on (the sign is on the two faces
+  // across z). Unlit ones stay flush.
+  material.positionNode = positionLocal.add(vec3(0, 0, sign(positionLocal.z)).mul(litAtVertex.mul(u.relief)))
   material.customProgramCacheKey = () => 'world-arch'
   applyCurve(material)
 
