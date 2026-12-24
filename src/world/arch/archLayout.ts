@@ -35,7 +35,7 @@
 import { wrapCoord } from '../../../shared/wrap'
 import { districtFootprintClear } from '../architecture/siteFootprint'
 import type { SpaceBasePlacement } from '../architecture/spaceBaseLayout'
-import { ROAD_DIST_CAP, type TerrainData } from '../terrain/generate'
+import { ROAD_DIST_CAP, SPAWN_FLAT_RADIUS, type TerrainData } from '../terrain/generate'
 import { lavaSurfaceAt } from '../terrain/lava'
 import { ROAD_FLAT_HALF } from '../terrain/roadConstants'
 import { HeightSampler } from '../terrain/sampler'
@@ -276,6 +276,8 @@ export function archGroundOf(data: TerrainData, sea: ArchSea): ArchGround {
   const disc = (x: number, z: number, r: number) => {
     if (Number.isFinite(x) && Number.isFinite(z) && Number.isFinite(r)) discs.push(x, z, r)
   }
+  // Where a vehicle is put when it has no other place: a bot's hop back, a full landing, the nets.
+  for (const s of data.layout.spawns) disc(s.x, s.z, SPAWN_FLAT_RADIUS)
   const m = data.monument
   if (m) disc(m.x, m.z, m.radius * Math.max(1, m.scale) + 12)
   // What stands there, not the graded apron round it nor the open land between a district's
