@@ -39,7 +39,7 @@ import { sq } from './raster'
 import { MAX_GRADE, ROAD_FLAT_HALF, ROAD_SHOULDER, ROAD_WIDTH } from './roadConstants'
 import { footRadius, profile, smoothPlan, type Road, type RoadPoint } from './roads'
 import type { HeightSampler } from './sampler'
-import { hasMarsOceans, isLandlocked } from './settings'
+import { KIND_ALPINE, hasMarsOceans, isLandlocked } from './settings'
 
 /** A crossing between two approach directions that exists but is too steep to grade. */
 export interface RoadSaddle {
@@ -111,6 +111,8 @@ const DI = [1, -1, 0, 0, 1, 1, -1, -1]
 const DJ = [0, 0, 1, -1, 1, -1, 1, -1]
 const DLEN = [LS, LS, LS, LS, LS * Math.SQRT2, LS * Math.SQRT2, LS * Math.SQRT2, LS * Math.SQRT2]
 /** cos of 23, 37 and 60 degrees: how far off its direction a road may end, search, and seek a saddle. */
+/** The deepest cutting or fill a search through cuttings may plan, metres from the natural ground. */
+const CUT_DEPTH = 4
 const DOT_END = 0.92
 const DOT_SEARCH = 0.8
 const DOT_SADDLE = 0.5
@@ -187,6 +189,31 @@ export function arrivingApproaches(
     else if (r < maxFootR + 18 && r < footRadius(data, rx / r, rz / r) + 18) blocked[k] = 1
     else if (keepOut(x, z)) blocked[k] = 1
   }
+  // The ground as a road's profile leaves it: heights averaged over 56 m, which is about what
+  // profile() does along a road. A search "through cuttings" grades itself on this, so it may
+  // cross a dune rib in a shallow cutting, and stays off ground more than CUT_DEPTH from it
+  // (a crag or a mesa wall, which no road cuts).
+  const HS = new Float32Array(N), SGX = new Float32Array(N), SGZ = new Float32Array(N)
+  {
+    const row = new Float32Array(N)
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      let sum = 0
+      for (let d = -3; d <= 3; d++) sum += H[j * n + (i + d < 0 ? 0 : i + d >= n ? n - 1 : i + d)]
+      row[j * n + i] = sum / 7
+    }
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      let sum = 0
+      for (let d = -3; d <= 3; d++) sum += row[(j + d < 0 ? 0 : j + d >= n ? n - 1 : j + d) * n + i]
+      HS[j * n + i] = sum / 7
+    }
+    for (let j = 1; j < n - 1; j++) for (let i = 1; i < n - 1; i++) {
+      const k = j * n + i
+      SGX[k] = (HS[k + 1] - HS[k - 1]) / (2 * LS)
+      SGZ[k] = (HS[k + n] - HS[k - n]) / (2 * LS)
+    }
+  }
+  /** While set, searches grade themselves on the smoothed ground. */
+  let cutting = false
   /** Write `value` into `into` at every node within `radius` of the polyline's points. */
   const mark = (points: readonly RoadPoint[], radius: number, into: Uint8Array, value: number) => {
     const reach = Math.ceil(radius / LS)
@@ -232,6 +259,8 @@ export function arrivingApproaches(
     return (gentleSum[d * (n + 1) + c] - gentleSum[b * (n + 1) + c] - gentleSum[d * (n + 1) + a] + gentleSum[b * (n + 1) + a]) / (side * side)
   }
   let why = ''
+  /** Why a direction's circuit was refused, where one was planned and then thrown out. */
+  const circuitWhy: string[] = []
   const heapKey = new Float64Array(N * 4), heapNode = new Int32Array(N * 4)
   let heapSize = 0
   const less = (a: number, b: number) => heapKey[a] < heapKey[b] || (heapKey[a] === heapKey[b] && heapNode[a] < heapNode[b])
@@ -291,9 +320,10 @@ export function arrivingApproaches(
    * Settle every node a road can reach from `index`'s start, within `minDot` of its direction
    * (a lower `minDot` lets the search look into the neighbouring directions).
    */
-  const search = (index: number, gradeLimit: number, crossLimit: number, minDot: number) => {
+  const search = (index: number, gradeLimit: number, crossLimit: number, minDot: number, limit = Infinity) => {
     const a = anchors[index], start = starts[index]!
-    const key = gradeLimit === SEARCH_GRADE ? index * 2 + (minDot === DOT_SEARCH ? 0 : 1) : -1
+    const key = gradeLimit === SEARCH_GRADE && limit === Infinity ? index * 2 + (minDot === DOT_SEARCH ? 0 : 1) + (cutting ? 1000 : 0) : -1
+    const h = cutting ? HS : H, gx = cutting ? SGX : GX, gz = cutting ? SGZ : GZ
     const had = kept.get(key)
     if (had) { dist = had.dist; prev = had.prev; return }
     dist = new Float64Array(N)
@@ -307,21 +337,25 @@ export function arrivingApproaches(
     while (heapSize > 0) {
       const key = heapKey[0], k = pop()
       if (key > dist[k]) continue
+      // A search with a limit is for a road no longer than it: nothing further out matters.
+      if (key > limit) break
       const i = k % n, j = (k - i) / n
       for (let d = 0; d < 8; d++) {
         const q = (j + DJ[d]) * n + i + DI[d]
         if (blocked[q]) continue
+        const depth = cutting ? Math.abs(H[q] - HS[q]) : 0
+        if (depth > CUT_DEPTH) continue
         if (UX[q] * a.dirX + UZ[q] * a.dirZ < minDot && sq(X(i + DI[d]) - start.vertex.x) + sq(X(j + DJ[d]) - start.vertex.z) > sq(60)) continue
         const len = DLEN[d]
-        const grade = Math.abs(H[q] - H[k]) / len
+        const grade = Math.abs(h[q] - h[k]) / len
         if (grade > gradeLimit) continue
         // Slope across the direction of travel, from the ground's gradient at both ends.
         const ex = DI[d] * LS / len, ez = DJ[d] * LS / len
-        const cross = (Math.abs(GZ[k] * ex - GX[k] * ez) + Math.abs(GZ[q] * ex - GX[q] * ez)) / 2
+        const cross = (Math.abs(gz[k] * ex - gx[k] * ez) + Math.abs(gz[q] * ex - gx[q] * ez)) / 2
         if (cross > crossLimit) continue
         // Beside another approach costs more, so roads do not run in pairs.
         const crowd = nearRoad[q] && !onRoad[q] ? 3 : 1
-        const cost = dist[k] + len * crowd * (1 + 8 * (grade > 0.07 ? grade - 0.07 : 0) + 2.5 * cross)
+        const cost = dist[k] + len * crowd * (1 + 8 * (grade > 0.07 ? grade - 0.07 : 0) + 2.5 * cross + 0.3 * depth)
         if (cost < dist[q]) { dist[q] = cost; prev[q] = k; push(cost, q) }
       }
     }
@@ -498,7 +532,8 @@ export function arrivingApproaches(
    * drive and not a second ring (twice the gap between its two ends on the ring, plus 400 m).
    */
   const toLoop = (index: number, other: number, circuit = false): Road | null => {
-    search(other, SEARCH_GRADE, SEARCH_CROSS, DOT_SEARCH)
+    // A circuit is short, so the search from its way back stops at the longest it could be.
+    search(other, SEARCH_GRADE, SEARCH_CROSS, DOT_SEARCH, circuit ? 900 : Infinity)
     distB = dist
     prevB = prev
     search(index, SEARCH_GRADE, SEARCH_CROSS, DOT_SADDLE)
@@ -515,9 +550,9 @@ export function arrivingApproaches(
       if (circuit) {
         const a = starts[other]!.vertex, b = starts[index]!.vertex
         const gap = Math.sqrt(sq(a.x - b.x) + sq(a.z - b.z))
-        if (road.points.length * 4 > 2 * gap + 400) { why = 'the circuit would be too long'; continue }
+        if (road.points.length * 4 > 2 * gap + 400) { circuitWhy[index] = 'the circuit would be too long'; continue }
         if (road.points.some(p => nearRoad[Math.round((p.z + half) / LS) * n + Math.round((p.x + half) / LS)])) {
-          why = 'the circuit would run beside another road'; continue
+          circuitWhy[index] = 'the circuit would run beside another road'; continue
         }
       }
       // The two legs must stay apart: one road, not a road doubled back along itself.
@@ -580,14 +615,28 @@ export function arrivingApproaches(
   // A road laid in the last two rounds may be the neighbour another direction was waiting for.
   for (const index of open()) { const road = toNeighbour(index); if (road) accept(index, road) }
   // Ground to drive and nowhere to arrive (dunes, mostly): out and home again by the next way back.
+  // Through cuttings: the same arrivals, graded on the smoothed ground, for a direction whose
+  // first hundred metres are dune ribs. A road cuts a rib; it does not cut a crag.
+  cutting = true
+  endDot = DOT_SEARCH
+  if (sea) for (const index of open()) { const road = toCoast(index); if (road) accept(index, road) }
+  for (const index of open()) { const road = toOpenGround(index); if (road) accept(index, road) }
+  endDot = DOT_END
+  cutting = false
   for (const index of open()) {
+    // Only where the direction's own search found ground to make a drive of.
+    search(index, SEARCH_GRADE, SEARCH_CROSS, DOT_SADDLE)
+    let ground = 0
+    for (let k = 0; k < N && ground < 160; k++) if (dist[k] !== Infinity && beyondFoot(k, 160)) ground++
+    if (ground < 160) continue
     for (const way of [between(index, true), between(index, false)]) {
       if (!starts[way]) continue
       const road = toLoop(index, way, true)
       if (road) { accept(index, road); break }
     }
   }
-  for (const index of open()) noteSaddle(index)
+  // Crossings are noted where they are used: the Alpine pass easing reads data.roadSaddles.
+  if (data.settings.kind === KIND_ALPINE) for (const index of open()) noteSaddle(index)
   for (let index = 1; index < count; index++) {
     if (roads[index] || served[index]) continue
     // No start: the foot ring is open there for the outflow. No road by design, so not a refusal.
@@ -619,6 +668,7 @@ export function arrivingApproaches(
       }
       if (hemmed >= 5) why = 'box canyon'
     }
+    if (why === 'no target' && circuitWhy[index]) why = circuitWhy[index]
     ;(data.roadRefusals ??= []).push({ index, reachable: settled * LS * LS / 10000, furthest, why })
   }
   return roads.slice(0, count)

@@ -1263,10 +1263,15 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
     // the foot ring, and no more. Since the world came down to one pad (3 December 2026) their roads
     // ran into the cliffs that grew there. With the setting off this loop is the pad alone, as before.
     const lanes = s.roadArrivals === 1 ? L.routeAnchors : L.spawns
+    // Seven washes the same would read from the air as the spokes of a wheel. Two of them stay
+    // shut, chosen by the world's seed and never neighbours, and the open ones swing wider and
+    // change width as they go.
+    const shut = 1 + (Math.floor(Math.abs(S.approach)) % 7)
     for (let i = 0; i < lanes.length; i++) {
       const p = lanes[i]
       const ap = x * p.dirX + localZ * p.dirZ
       if (ap <= 0) continue
+      if (i > 0 && (i === shut || i === 1 + ((shut + 2) % 7))) continue
       const pr = L.spawnRadius
       // The pad's corridor stops just past the pad. An outer road's runs on through the band to
       // the coast, a wash through the mesas, so it never ends as a notch closed by cliff.
@@ -1274,11 +1279,15 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
       if (inward > 0) {
         const crossP = -x * p.dirZ + localZ * p.dirX
         // |approachMeander| <= 50 * sqrt(2) < 71, so |crossP| >= 230 always yields |lp| > 150 (smoothstep === 0).
-        if (crossP > -230 && crossP < 230) {
-          // Beyond the pad ring the wash wanders on its own seed; both are zero at the ring.
-          const lp = crossP - (ap <= pr || i === 0 ? approachMeander(pr - ap, S.approach + 31 * i) : approachMeander(ap - pr, S.approach + 31 * i + 17))
+        // A wash swings up to 127 m and fades out by 119 m, so its span is wider than the pad's.
+        const span = i === 0 ? 230 : 250
+        if (crossP > -span && crossP < span) {
+          // Beyond the pad ring the wash wanders on its own seed, 1.8 times as far; both are zero at the ring.
+          const lp = crossP - (ap <= pr || i === 0 ? approachMeander(pr - ap, S.approach + 31 * i) : 1.8 * approachMeander(ap - pr, S.approach + 31 * i + 17))
           const a = lp < 0 ? -lp : lp
-          clear *= 1 - inward * (i === 0 ? smoothstep(150, 80, a) : smoothstep(84, 45, a))
+          // 90 m clear on average, 52 to 128 m along its length.
+          const wide = i === 0 ? 1 : 1 + 0.6 * perlin(ap * 0.006, 3.5, S.approach + 31 * i + 5)
+          clear *= 1 - inward * (i === 0 ? smoothstep(150, 80, a) : smoothstep(84 * wide, 45 * wide, a))
           if (clear <= 0) break
         }
       }
