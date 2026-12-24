@@ -156,6 +156,8 @@ export const GEOMORPH = {
   /** Narrow ramps through the wall in place of broad gaps (0 broad gaps): half the width of the
    * band of the gap noise about zero that is left unwalled. */
   troughRamp: 0,
+  /** How far (m) the wall may stand over the alp's inner edge; the shelf behind it is then that much higher than the ramps arrive. */
+  troughOver: 0,
   footShare: 0.3,
   footRise: 0.2,
   wallShare: 0.2,
@@ -1292,7 +1294,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
             // you are on the lip of the wall. (Taller than that, measured: a wall nothing climbs,
             // and a lip corrugated by its own buttresses, 0.3 percent of the high ground reached.)
             let high = T.trough * (0.8 + 0.4 * tall)
-            if (high > alp) high = alp
+            if (high > alp + T.troughOver) high = alp + T.troughOver
             if (high < 6) high = 6
             const foot = 16 + 16 * bay - 14 * rib
             const up = (t * wHere - foot) * T.troughGrade / high
