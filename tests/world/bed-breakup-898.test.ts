@@ -17,7 +17,7 @@ import * as T from 'three/webgpu'
 import { Fn, float, normalGeometry, positionWorld } from 'three/tsl'
 import { params } from '../../shared/params'
 import { terrainBedBreakup } from '../../shared/previewParams'
-import { BED_BREAK, BED_LOOKS, bandPhase, bandRun, bedJoint, bedMove, bedShift, bedState, bedWide, blockAt, cellHash, dipSlope, packBeds, partingOpen, rockBlocks, type BedBreakStyle } from '../../src/world/terrain/bedBreakup'
+import { BED_BREAK, BED_LOOKS, FAULT_CRACK, bandPhase, bandRun, bedJoint, bedMove, bedShift, bedState, bedWide, blockAt, cellHash, dipSlope, packBeds, partingOpen, rockBlocks, type BedBreakStyle } from '../../src/world/terrain/bedBreakup'
 import { GEOLOGY_STYLES } from '../../src/world/terrain/cliffGeology'
 import { LOOK_MARS } from '../../src/world/terrain/marsRegolith'
 import { createTerrainMaterial, terrainCliffGeologyDetail } from '../../src/world/terrain/material'
@@ -70,8 +70,9 @@ describe('bed breakup (#898)', () => {
         const { shift, crack } = bedMove(x, z, style, row * 2.3)
         least = Math.min(least, crack); most = Math.max(most, crack)
         if (crack > 0.01) { run += step; torn++ } else { if (run) widths.push(run); run = 0 }
-        // Beds dragged steeper than this read as a zipper, so only the crack may hold them.
-        if (crack < 0.3 && Number.isFinite(last)) steepOutside = Math.max(steepOutside, Math.abs(shift - last) / step)
+        // Beds dragged steeper than this read as a zipper, so the crack's walls must have hidden them by then.
+        const shown = 1 - Math.min(1, Math.max(0, (crack - FAULT_CRACK.bedsTo) / (FAULT_CRACK.bedsGone - FAULT_CRACK.bedsTo)))
+        if (Number.isFinite(last)) steepOutside = Math.max(steepOutside, Math.abs(shift - last) / step * shown)
         last = shift; n++
       }
     }
@@ -80,7 +81,27 @@ describe('bed breakup (#898)', () => {
     expect(widths.length).toBeGreaterThan(50)
     expect(Math.max(...widths)).toBeLessThan(2.6)
     expect(torn / n).toBeLessThan(0.05)
-    expect(steepOutside).toBeLessThan(3)
+    expect(steepOutside).toBeLessThan(4)
+  })
+
+  // The width was once measured along the strike alone, and a hillside lying along the fault showed the crack as a dark
+  // smear tens of metres across.
+  it('never smears a crack across ground that lies along the fault', () => {
+    const B = BED_BREAK, style = styleOf(0), step = 0.1
+    let widest = 0, seen = 0
+    // Down slopes that face along the strike, from upright to 30 degrees, where the ground is nearest the fault's own plane.
+    for (let steep = 30; steep <= 90; steep += 5) for (let row = 0; row < 24; row++) {
+      const a = steep * Math.PI / 180, c = Math.cos(a), n = [B.strikeX * Math.sin(a), c, B.strikeZ * Math.sin(a)] as const
+      let run = 0
+      for (let d = 0; d < 220; d += step) {
+        const s = d * c + row * 31, across = row * 17
+        const { crack } = bedMove(s * B.strikeX - across * B.strikeZ, s * B.strikeZ + across * B.strikeX, style, 200 - d * Math.sin(a), 0, n)
+        if (crack > 0.3) { run += step; seen++ } else run = 0
+        widest = Math.max(widest, run)
+      }
+    }
+    expect(seen).toBeGreaterThan(0)
+    expect(widest).toBeLessThan(4)
   })
 
   it('cuts blocks of uneven width, none narrower than 0.6 of a cell or wider than 1.4', () => {

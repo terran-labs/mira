@@ -1147,14 +1147,18 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const makeBedNode = (): GroundNode => Fn(() => {
     // Plain rock: no shift, no fault, middle tone, flat. What a reader's branch needs is read here, before the branch.
     const out = vec4(0, 0, 0.5, 0).toVar()
-    const wave = vec3(terrainMidSlow.z, terrainMidSlow.x, terrainMid).toVar(), foot = worldFoot.toVar()
+    const wave = vec3(terrainMidSlow.z, terrainMidSlow.x, terrainMid).toVar(), foot = worldFoot.toVar(), up = vec3(surfaceNormal).toVar()
     If(max(terrainCliff, terrainSlope.sub(RIB_FROM)).greaterThan(0.001), () => {
-      out.assign(bedBlocks ? rockBlocksFn(p, vec3(uBedBreak.w, uBedSeam.y, foot), wave) : bedRockFn(p, uBedBreak, vec3(geologyRock.x, uBedSeam.y, foot), wave))
+      out.assign(bedBlocks ? rockBlocksFn(p, vec3(uBedBreak.w, uBedSeam.y, foot), wave) : bedRockFn(p, uBedBreak, vec3(geologyRock.x, uBedSeam.y, foot), wave, up))
     })
     return out
   })().toVar()
-  /** How whole the beds are: 1 right up to a fault's crack, none inside it. */
-  const bedCalm = (core: GroundNode): GroundNode => float(1).sub(core.y)
+  /** How whole the beds are: 1 right up to a fault's crack, none in the middle of it. */
+  const bedCalm = (core: GroundNode): GroundNode => float(1).sub(smoothstep(FAULT_CRACK.bedsTo, FAULT_CRACK.bedsGone, core.y))
+  /** How far into a fault's crack a pixel is while the crack can still be seen, 0 to 1, or null where no beds are broken (#898). */
+  const crackDark = (): GroundNode | null => curBed && !bedBlocks
+    ? float(vec4(curBed).y).mul(float(1).sub(smoothstep(FAULT_CRACK.darkFrom, FAULT_CRACK.darkGone, worldFoot))).mul(terrainCliff).mul(float(1).sub(curRoadPad.paved))
+    : null
   const geologyDust = uniform(new THREE.Vector2(0.5, 0.8))
   /** Photorealistic Mars regolith, megaripples and basalt geology (issue 486): 1 on Mars with preview on, 0 otherwise. */
   const uMarsRealism = uniform(0)
@@ -2972,10 +2976,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       }
       // The crack at a fault holds no light, whatever the rock's own colour (#898). Drawn at every level: it is what the
       // offset beds end at, and a phone has no other line there.
-      if (curBed && !bedBlocks) {
-        const dark = float(1).sub(smoothstep(FAULT_CRACK.darkFrom, FAULT_CRACK.darkGone, worldFoot)).mul(FAULT_CRACK.dark)
-        out.mulAssign(float(1).sub(float(curBed.y).mul(dark).mul(cliff).mul(float(1).sub(paved))))
-      }
+      const crack = crackDark()
+      if (crack) out.mulAssign(float(1).sub(crack.mul(FAULT_CRACK.dark)))
       if (pbrAlpine) {
         const natural = float(1).sub(max(paved, max(padMask, padShoulder))).clamp(0, 1).toVar()
         If(natural.greaterThan(0.002), () => {
@@ -3411,7 +3413,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         return r
       })()
     }
-    if (!withGeo) return steadyHighlight(withGlacial(wetted(withAscentIce(applyMarsRoughness(shipped)))), shadedNormal, glintNode)
+    // A crack at a fault is rough and holds no highlight: polished rock would mirror the sky from inside it (#898).
+    const crack = crackDark()
+    const withCrack = (r: GroundNode): GroundNode => crack ? mix(r, float(1), crack) : r
+    if (!withGeo) return steadyHighlight(withGlacial(wetted(withAscentIce(withCrack(applyMarsRoughness(shipped))))), shadedNormal, glintNode)
     // Cliff geology (issue 448): rock takes its beds' roughness, and close ground its grain's.
     const withGeology = Fn((_: unknown[], builder: GroundNode) => {
       const out = float(shipped).toVar()
@@ -3444,7 +3449,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })
       return out
     })()
-    return steadyHighlight(withGlacial(wetted(withAscentIce(applyMarsRoughness(withGeology)))), shadedNormal, glintNode)
+    return steadyHighlight(withGlacial(wetted(withAscentIce(withCrack(applyMarsRoughness(withGeology))))), shadedNormal, glintNode)
   }
 
   const buildNormal = (richSurface: boolean, withGeo = geologyOn, withRouteLook = biomeRouteLook, withSparkle = biomeSparkle, withGlint = biomeSnow || biomeSparkle, withMars = biomeMars, withTrack = biomeTrack, isLeanMobile = leanMobile) => {
@@ -3668,8 +3673,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // keeps non-lava worlds like Alpine KTX2 PBR free of an unused lava-bank texture binding (#796).
   let banks = false
   const applyBank = () => {
-    // Restore the original graph only when leaving a glazed variant.
-    if (material.aoNode !== groundAo) material.aoNode = groundAo
+    const crack = crackDark(), hollow: GroundNode = crack ? float(bakedAo).mul(float(1).sub(crack.mul(FAULT_CRACK.shade))) : bakedAo
+    // Restore the original graph only when leaving a glazed or a cracked variant.
+    const ownAo = crack ? skipInNormalsPrePass(hollow, float(1)) : groundAo
+    if (material.aoNode !== ownAo) material.aoNode = ownAo
     if (!banks || !biomeLava) {
       if ((biomeAlpine || biomeGlacial) && !biomeLava) {
         const snow = biomeGlacial ? float(1) : curZoneSnow ? max(base.snow, curZoneSnow.x) : base.snow
@@ -3691,7 +3698,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         material.roughnessNode = mix(float(material.roughnessNode as GroundNode), float(SHORE_ROUGHNESS), glaze)
         // The heightfield bake sees the hollow under the lake. Packed snow
         // at the level of the ice no longer sits at the bottom of that hollow.
-        material.aoNode = skipInNormalsPrePass(mix(bakedAo, float(1), glaze), float(1))
+        material.aoNode = skipInNormalsPrePass(mix(hollow, float(1), glaze), float(1))
         // The level ice and the last few centimetres of compressed snow
         // reflect the same sky. Leave steep rock and the collision slope alone.
         const up = cameraViewMatrix.mul(vec4(0, 1, 0, 0)).xyz
