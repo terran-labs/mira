@@ -2,19 +2,21 @@
  * A great whale on the stand (#1089), beside two things whose size everyone knows: the game's own whale shark,
  * drawn by its own renderer, and the buggy. All three are in metres, so what looks twice as long is.
  *
- * The whale needs no world for this. The stand gives it a clock and draws whatever its builder makes, so a new
- * shape shows here with no change to the laboratory.
+ * The whale has no world yet and needs none for this. The stand gives it a clock and draws whatever its builder
+ * makes, so a new shape shows here with no change to the laboratory.
  */
 import * as THREE from 'three/webgpu'
 import { RECIPE_IDS } from '../../../shared/recipes'
 import { skinPlacer } from '../../world/creatures/worldFauna/skin'
 import { FaunaBatch } from '../../world/creatures/worldFauna/batch'
 import { randomStream, type Coat } from '../../world/creatures/worldFauna/sculpt'
+import { buildTropicWhale } from '../../world/creatures/seaFauna/models/tropicWhale'
 import { seaSkin } from '../../world/creatures/seaFauna/skin'
 import { emptyPlan } from '../../world/water/whaleSharks/plan'
 import { WhaleSharks } from '../../world/water/whaleSharks/WhaleSharks'
 import { visibleBounds } from '../vehicleLab/logic'
-import type { Model, View } from './types'
+import type { Exhibit, Model, View } from './types'
+import { exhibits as vehicles } from './vehicles'
 
 /**
  * What its builder returns: +X ahead and its middle at y = 0. `length` is from its nose to the fork of its tail,
@@ -26,8 +28,8 @@ export interface Swimmer { root: THREE.Object3D; pose(t: number, visitor?: THREE
 const SHARK = 14
 /** Clear water between one and the next, metres, and how much is left round all three. */
 const APART = 1.6, ROUND = .6
-/** How long the whale is watched before it is framed, seconds: a whole slow stroke of its tail. */
-const WATCHED = 12
+/** How long the whale is watched before it is framed, seconds, and how often: it turns more slowly than it strokes. */
+const WATCHED = 48, LOOKS = 24
 const LEVELS = ['near', 'middle', 'far'] as const
 /**
  * Straight from the side, from above and from ahead, through a lens so long that the nearer of two is not drawn
@@ -62,7 +64,7 @@ export function standWhale(build: (ctx: Coat) => Swimmer, camera: THREE.Object3D
   make()
 
   const body = new THREE.Box3(), identity = new THREE.Matrix4()
-  for (t = 0; t < WATCHED; t += WATCHED / 8) {
+  for (t = 0; t < WATCHED; t += WATCHED / LOOKS) {
     pose()
     object.updateMatrixWorld(true)
     pod.traverseVisible(node => {
@@ -128,3 +130,11 @@ export function standWhale(build: (ctx: Coat) => Swimmer, camera: THREE.Object3D
 }
 
 const metres = (length: number) => `${+length.toFixed(1)} m`
+
+export const exhibits: Exhibit[] = [{
+  id: 'tropic-whale', label: 'Tropic whale beside a whale shark', category: 'NPCs', single: true,
+  async build(look, ctx) {
+    const buggy = await vehicles.find(each => each.id === 'game-buggy')?.build(look, ctx)
+    return standWhale(buildTropicWhale, ctx.camera, buggy)
+  },
+}]
