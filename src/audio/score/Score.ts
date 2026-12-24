@@ -274,6 +274,18 @@ export class Score {
   get tempo(): number { return this.bpm }
   get mode(): string { return this.composer.mode }
   get soundscape(): SoundscapeProfile | null { return this.activeProfile }
+  /**
+   * The pitch a horn should sound to be in key (#847): the current chord's root, moved by
+   * octaves into the octave from middle C. Null while no music is playing.
+   */
+  get hornHz(): number | null {
+    if (!this.active) return null
+    let hz = this.synth.root
+    if (!(hz > 0)) return null
+    while (hz < 261.6) hz *= 2
+    while (hz >= 523.3) hz /= 2
+    return hz
+  }
   /** The Lab's last phrase boundary reached on the audio clock, excluding lookahead. */
   get worldPhrase(): WorldPhrase | null {
     if (!this.active || this.synth.descending || this.context.state !== 'running') return null

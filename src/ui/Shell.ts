@@ -662,6 +662,7 @@ export class Shell implements System {
     this.element.querySelector('.galaxy-ui')!.append(totals)
     this.lobbyTotals = mountLobbyTotals(totals)
     this.abort.signal.addEventListener('abort', () => this.lobbyTotals.dispose(), { once: true })
+    this.game.input.onHorn = () => this.audio.horn()
     this.toastStack = new ToastStack(this.element.querySelector<HTMLElement>('.shell-toast')!, text => { shellMsgEl.textContent = text })
     // Unified gameplay action toasts for camera mode (C) and headlights toggles (#540).
     this.toastParamUnsub = params.onChange((id, _value, source) => {

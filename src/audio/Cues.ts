@@ -1,8 +1,8 @@
 import { clampAudioHz } from './nyquist'
 import { splashVolume } from './params'
 export type GearCue = 'yoinkGrab' | 'yoinkFling' | 'yoinkGust' | 'bigRedCharge' | 'bigRedReady' | 'bigRedFizzle' | 'pesterLaunch' | 'pesterCatch' | 'thunderFire' | 'thunderBurst' | 'thunderCrackle'
-export type Cue = 'capture'|'contested'|'lost'|'win'|'tick'|'tag'|'join'|'leave'|'click'|'deploy'|'retract'|'lava'|'splash'|'emerge'|'bungeeLaunch'|'bungeeAttach'|'bungeeRelease'|'portalPlace'|'portalTransit'|'beam'|'tagged'|'materialize'|GearCue
-const notes:Record<Exclude<Cue,'beam'|'tagged'|'materialize'|'emerge'|'splash'|GearCue>,readonly number[]>={capture:[330,440,660],contested:[220,233,220],lost:[330,220],win:[262,330,392,523],tick:[660],tag:[520,260,780],join:[392,523],leave:[392,294],click:[880],deploy:[110,440],retract:[440,110],lava:[150,64,58,205],bungeeLaunch:[196,392,587],bungeeAttach:[147,98,196],bungeeRelease:[392,294,147],portalPlace:[294,440,659],portalTransit:[220,587,880,440]}
+export type Cue = 'capture'|'contested'|'lost'|'win'|'tick'|'tag'|'join'|'leave'|'click'|'deploy'|'retract'|'lava'|'splash'|'emerge'|'bungeeLaunch'|'bungeeAttach'|'bungeeRelease'|'portalPlace'|'portalTransit'|'beam'|'tagged'|'materialize'|'horn'|GearCue
+const notes:Record<Exclude<Cue,'beam'|'tagged'|'materialize'|'emerge'|'splash'|'horn'|GearCue>,readonly number[]>={capture:[330,440,660],contested:[220,233,220],lost:[330,220],win:[262,330,392,523],tick:[660],tag:[520,260,780],join:[392,523],leave:[392,294],click:[880],deploy:[110,440],retract:[440,110],lava:[150,64,58,205],bungeeLaunch:[196,392,587],bungeeAttach:[147,98,196],bungeeRelease:[392,294,147],portalPlace:[294,440,659],portalTransit:[220,587,880,440]}
 const TAGGED_FREQS = [587, 880, 1175] as const
 const HUM_DETUNES = [-9, 9] as const
 const CHIME_NOTES: readonly (readonly [number, number])[] = [[784, .09], [1176, .05]]
@@ -27,6 +27,8 @@ export interface CueOptions {
    * the spawn hold and the crackle and rise stretch to fill it (0.4 to 8 s).
    */
   seconds?: number
+  /** Horn only: the pitch of its first note in Hz, the root of the chord the music is on. */
+  hz?: number
 }
 /** A bounded one-shot graph. The returned cleanup also supports immediate shutdown. */
 export function synthCue(context:BaseAudioContext,output:AudioNode,cue:Cue,noise:AudioBuffer,onEnd:()=>void=()=>{},options:CueOptions={}):()=>void {
@@ -34,6 +36,7 @@ export function synthCue(context:BaseAudioContext,output:AudioNode,cue:Cue,noise
   if(cue==='beam'||cue==='tagged'||cue==='materialize')return voiced(context,output,cue,noise,onEnd,options)
   if(cue==='emerge')return emerge(context,output,noise,onEnd,options)
   if(cue==='splash')return splash(context,output,noise,onEnd,options)
+  if(cue==='horn')return horn(context,output,onEnd,options)
   const now=context.currentTime,sequence=notes[cue],step=cue==='win'?.18:cue==='lava'?.16:cue==='click'?.025:cue==='tick'?.045:.09
   const nodes:AudioNode[]=[],sources:AudioScheduledSourceNode[]=[]
   const gain=context.createGain();gain.gain.value=0;gain.connect(output);nodes.push(gain)
@@ -48,6 +51,41 @@ export function synthCue(context:BaseAudioContext,output:AudioNode,cue:Cue,noise
   let ended=false
   const clean=()=>{if(ended)return;ended=true;disconnectNodes(nodes);onEnd()}
   o.onended=clean
+  return ()=>{stopSources(sources);clean()}
+}
+
+/** The horn's pitch with no music playing: G above middle C. */
+export const HORN_HZ = 392
+/** The horn's two notes last this long together, in seconds. */
+export const HORN_SECONDS = .46
+/**
+ * The horn (#847): two short brass notes, the given pitch and the fifth above it. A root and
+ * its fifth belong to every mode the score plays, so a horn pitched from the current chord
+ * always lands in key. Two detuned saws through a lowpass that opens on each note give the
+ * brass bite; a highpass keeps it out of the motor's range and on a phone speaker.
+ */
+function horn(context:BaseAudioContext,output:AudioNode,onEnd:()=>void,options:CueOptions):()=>void {
+  const now=context.currentTime,nodes:AudioNode[]=[],sources:AudioScheduledSourceNode[]=[]
+  const root=clampAudioHz(context,Number.isFinite(options.hz)&&options.hz!>0?options.hz!:HORN_HZ,1),fifth=clampAudioHz(context,root*1.5,1)
+  const level=safeLevel(options.level),second=.17,end=now+HORN_SECONDS
+  const gain=context.createGain(),tone=context.createBiquadFilter(),body=context.createBiquadFilter()
+  body.type='highpass';body.frequency.value=260;body.Q.value=.5
+  tone.type='lowpass';tone.Q.value=1.4
+  tone.frequency.setValueAtTime(root*2,now);tone.frequency.exponentialRampToValueAtTime(root*5,now+.05);tone.frequency.exponentialRampToValueAtTime(root*3,now+second)
+  tone.frequency.setValueAtTime(fifth*2,now+second);tone.frequency.exponentialRampToValueAtTime(fifth*5,now+second+.05);tone.frequency.exponentialRampToValueAtTime(fifth*2.4,end)
+  gain.gain.setValueAtTime(0,now);gain.gain.linearRampToValueAtTime(.085*level+1e-4,now+.018)
+  gain.gain.setValueAtTime(.085*level+1e-4,now+second-.03);gain.gain.linearRampToValueAtTime(.03*level+1e-4,now+second)
+  gain.gain.linearRampToValueAtTime(.1*level+1e-4,now+second+.018);gain.gain.setValueAtTime(.1*level+1e-4,end-.12);gain.gain.exponentialRampToValueAtTime(.0001,end)
+  tone.connect(body).connect(gain).connect(output);nodes.push(tone,body,gain)
+  let last:OscillatorNode|undefined
+  for(const cents of [-7,7]) {
+    const o=context.createOscillator();o.type='sawtooth';o.detune.value=cents
+    o.frequency.setValueAtTime(root,now);o.frequency.setValueAtTime(fifth,now+second)
+    o.connect(tone);o.start(now);o.stop(end+.02);nodes.push(o);sources.push(o);last=o
+  }
+  let ended=false
+  const clean=()=>{if(ended)return;ended=true;disconnectNodes(nodes);onEnd()}
+  last!.onended=clean
   return ()=>{stopSources(sources);clean()}
 }
 

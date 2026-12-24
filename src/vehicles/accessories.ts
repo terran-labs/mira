@@ -129,6 +129,16 @@ export const FLIP: Accessory = {
   shown: vehicle => Boolean(vehicle.canFlip),
 }
 
+/** The horn (#847): two notes in the key of the music. Every vehicle has one. */
+export const HORN: Accessory = {
+  id: 'horn', name: 'Horn', cap: 'N', code: 'KeyN', title: 'Horn: two notes, in key with the music. N sounds it.',
+  read(_vehicle, _input, out) {
+    out.on = false; out.value = 'Ready'; out.moving = -1; out.unavailable = ''
+    return out
+  },
+  toggle(input) { input.requestHorn() },
+}
+
 /**
  * Cold-gas thrusters on Cyber (Standard, Baja Knobby, Tracks; disabled on 6x6 Leviathan).
  * Shown only while equipped; E fires launch lift, Q trims in flight or boosts on ground,
@@ -218,11 +228,11 @@ const REY_BOARD: Accessory = {
   toggle: flipSpecial,
 }
 
-const DEFAULT_ACCESSORIES: readonly Accessory[] = [ZORB, FLIP]
-const BUGGY_ACCESSORIES: readonly Accessory[] = [WINGS, ZORB, FLIP]
-const CYBER_ACCESSORIES: readonly Accessory[] = [COLD_GAS, CYBER_CRAB, ZORB, FLIP]
-const OMEGA_ACCESSORIES: readonly Accessory[] = [OMEGA_ROOF, OMEGA_CRAB, ZORB, FLIP]
-const REY_ACCESSORIES: readonly Accessory[] = [REY_BOARD, ZORB, FLIP]
+const DEFAULT_ACCESSORIES: readonly Accessory[] = [ZORB, HORN, FLIP]
+const BUGGY_ACCESSORIES: readonly Accessory[] = [WINGS, ZORB, HORN, FLIP]
+const CYBER_ACCESSORIES: readonly Accessory[] = [COLD_GAS, CYBER_CRAB, ZORB, HORN, FLIP]
+const OMEGA_ACCESSORIES: readonly Accessory[] = [OMEGA_ROOF, OMEGA_CRAB, ZORB, HORN, FLIP]
+const REY_ACCESSORIES: readonly Accessory[] = [REY_BOARD, ZORB, HORN, FLIP]
 
 /**
  * The registry: each vehicle kind's accessories, in the order the HUD lists them. Kinds not
@@ -232,7 +242,7 @@ export const ACCESSORIES: Readonly<Record<VehicleKind, readonly Accessory[]>> = 
   buggy: BUGGY_ACCESSORIES,
   'buggy-syn3h': BUGGY_ACCESSORIES,
   'buggy-classic': BUGGY_ACCESSORIES,
-  jet: [FLIGHT, ZORB, FLIP],
+  jet: [FLIGHT, ZORB, HORN, FLIP],
   hovercraft: DEFAULT_ACCESSORIES,
   tank: DEFAULT_ACCESSORIES,
   cyber: CYBER_ACCESSORIES,
