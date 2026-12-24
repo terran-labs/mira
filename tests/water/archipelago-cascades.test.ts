@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
+import { lodFadeSeconds } from '../../src/world/lod/lodTransitions'
 import { applyPlanet } from '../../src/world/planets'
 import { ArchipelagoFerns, buildFernGeometry, FERN_LOD, fernSites } from '../../src/world/terrain/ArchipelagoFerns'
 import { generateTerrain } from '../../src/world/terrain/generate'
@@ -144,7 +145,7 @@ describe('Archipelago stepped cascades and giant fern groves (#571)', () => {
     expect(countVertexBuffers(firstStand).count).toBeLessThanOrEqual(WEBGPU_MAX_VERTEX_BUFFERS)
     const origX = firstStand.position.x
     const origZ = firstStand.position.z
-    const bank = fernSites(ground)[0][0]
+    const sites = fernSites(ground)[0], bank = sites[0]
     expect(firstStand.material).toBeInstanceOf(THREE.MeshStandardNodeMaterial)
     expect((firstStand.material as THREE.Material).userData.leanFog).toBeUndefined()
     // The stands never cast; the ferns' own casters do (plantShadows.ts).
@@ -166,10 +167,25 @@ describe('Archipelago stepped cascades and giant fern groves (#571)', () => {
     // shape, then settle on the distant one even if the camera stops moving.
     camera.position.set(origX, bank.y + 2 * FERN_LOD.reaches()[1], origZ)
     camera.fov = 90
-    desktopFerns.update()
-    expect(desktopMeshes[1].visible).toBe(true)
-    desktopFerns.update(1)
-    desktopFerns.update(1)
+    // The approach can still be finishing its middle to near fade when
+    // the camera turns back. No crown may vanish while either fade completes.
+    const levels = desktopMeshes.slice(0, 3) as THREE.InstancedMesh[]
+    const pose = new THREE.Matrix4()
+    let middle = false
+    for (let frame = 0; frame <= levels.length * 2; frame++) {
+      desktopFerns.update(frame ? lodFadeSeconds.value / 2 : 0)
+      middle ||= levels[1].visible
+      const visible = new Set<string>()
+      for (const mesh of levels) if (mesh.visible) {
+        const fade = mesh.geometry.getAttribute('lodFade')
+        for (let i = 0; i < mesh.count; i++) {
+          mesh.getMatrixAt(i, pose)
+          if (fade?.getX(i) !== 0) visible.add(pose.elements[12] + ',' + pose.elements[14])
+        }
+      }
+      expect(visible.size, 'missing fern at frame ' + frame).toBe(sites.length)
+    }
+    expect(middle).toBe(true)
     expect(firstStand.visible).toBe(false)
     expect(desktopMeshes[1].visible).toBe(false)
     expect(desktopMeshes[2].visible).toBe(true)
