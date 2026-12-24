@@ -6,7 +6,7 @@
  *   tools/heavy.sh node tools/glacial-residents-shots.mjs /tmp/out [--takes='[...]'] [--frames=1] [--every=2]
  *
  * A take is { size: desktop|phone, level, hour, subject: 'yeti'|'bears'|'lone', look: 0|1|2,
- * shot: 'close'|'drive'|'wide', tag, frames, every, params, at } (`at`: seconds added to the room
+ * shot: 'close'|'drive'|'wide'|'portrait' (of `member`, default the leader), tag, frames, every, params, at } (`at`: seconds added to the room
  * clock, to film another part of their day). The camera stands still on the side of the animals
  * with the clearest view, `close` a few metres off at a standing person's eye, `drive` at a
  * driver's eye from where a passing vehicle would be, `wide` far enough to hold the whole file.
@@ -85,18 +85,26 @@ const install = () => {
    * Stand the camera on the side of the animals with the clearest view of all of them: of sixteen
    * bearings, the one whose sight lines clear the ground by most. Returns what it chose.
    */
-  window.frameCast = (subject, shot) => {
-    const cast = window.cast(subject)
+  window.frameCast = (subject, shot, member) => {
+    let cast = window.cast(subject)
     if (!cast.length) return null
+    // A portrait is of one of them: `member`, or the leader.
+    if (shot === 'portrait') cast = [cast.find(one => one.index === (member ?? 0)) ?? cast[0]]
     const h = (x, z) => Math.max(s.terrain.heightAt(x, z), 0)
     let cx = 0, cz = 0
     for (const one of cast) { cx += one.pose.x; cz += one.pose.z }
     cx /= cast.length; cz /= cast.length
     let spread = 0
     for (const one of cast) spread = Math.max(spread, Math.hypot(one.pose.x - cx, one.pose.z - cz))
-    const tall = subject === 'yeti' ? 2.1 : 1.3
-    const dist = shot === 'close' ? Math.max(5.5, spread * 1.5 + 3.5) : shot === 'drive' ? Math.max(24, spread * 2 + 16) : Math.max(40, spread * 3 + 24)
-    const up = shot === 'close' ? 1.5 : 1.8
+    const scale = cast[0].member.spec.scale
+    const tall = (subject === 'yeti' ? 2.1 : 1.3) * (shot === 'portrait' ? scale : 1)
+    const dist = shot === 'portrait' ? 3.4 * Math.max(.5, scale) + (subject === 'yeti' ? 0 : 1.2)
+      : shot === 'close' ? Math.max(5.5, spread * 1.5 + 3.5) : shot === 'drive' ? Math.max(24, spread * 2 + 16) : Math.max(40, spread * 3 + 24)
+    const up = shot === 'portrait' ? tall * .8 : shot === 'close' ? 1.5 : 1.8
+    // Which way they face, taken together: the camera would rather see faces than backs.
+    let fx = 0, fz = 0
+    for (const one of cast) { fx += one.pose.hx; fz += one.pose.hz }
+    const facing = Math.hypot(fx, fz) / cast.length
     let best = null
     for (let k = 0; k < 16; k++) {
       const a = k * Math.PI / 8, ex = cx + Math.cos(a) * dist, ez = cz + Math.sin(a) * dist, ey = h(ex, ez) + up
@@ -109,13 +117,16 @@ const install = () => {
           clear = Math.min(clear, ey + (ty - ey) * f - h(x, z))
         }
       }
-      if (!best || clear > best.clear + .05) best = { clear, eye: [ex, ey, ez], bearing: a }
+      // Three quarters from the front is best; a view that does not clear the ground is worth nothing.
+      const front = facing > .2 ? (Math.cos(a) * fx + Math.sin(a) * fz) / (facing * cast.length) : 0
+      const score = (clear > .3 ? 1 : -4) + Math.min(clear, 1.2) * .4 + (1 - Math.abs(front - .8)) * 1.2
+      if (!best || score > best.score) best = { score, clear, front, eye: [ex, ey, ez], bearing: a }
     }
-    const at = [cx, h(cx, cz) + tall * .55, cz]
-    const eye = new V(...best.eye), look = new V(...at), fov = shot === 'close' ? 50 : 38
+    const at = [cx, h(cx, cz) + tall * (shot === 'portrait' ? .72 : .55), cz]
+    const eye = new V(...best.eye), look = new V(...at), fov = shot === 'drive' || shot === 'wide' ? 38 : shot === 'portrait' ? 36 : 50
     window.__afterFrame = () => s.camera.setCinematicPose(eye, look, fov)
     s.camera.setCinematicPose(eye, look, fov)
-    return { count: cast.length, centre: [cx, cz], spread, dist, clear: best.clear, eye: best.eye, at }
+    return { count: cast.length, centre: [cx, cz], spread, dist, clear: best.clear, front: best.front, eye: best.eye, at }
   }
   let before = null
   /** Every filmed animal this frame: place, speed measured from the last frame, and what it is doing. */
@@ -144,7 +155,7 @@ const report = []
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 try {
   for (const take of takes) {
-    const name = `${take.subject}-look${take.look}-${take.shot}-${take.size}-L${take.level}${take.tag ? `-${take.tag}` : ''}`
+    const name = `${take.subject}-look${take.look}-${take.shot}${take.member != null ? take.member : ''}-${take.size}-L${take.level}${take.tag ? `-${take.tag}` : ''}`
     const phone = take.size === 'phone'
     // A phone-sized window is not a phone page: the game calls a page a phone by its user agent
     // (src/core/device.ts), so without one a narrow window still runs the desktop shaders.
@@ -182,7 +193,7 @@ try {
     // The look is a world setting: the residents are rebuilt with it, behind the veil.
     await ticks(page, 60); await veil(page)
     await page.waitForFunction(() => window.residents()?.all.length > 0, null, { timeout: 60000 }).catch(() => {})
-    let framing = await page.evaluate(([subject, shot]) => window.frameCast(subject, shot), [take.subject, take.shot])
+    let framing = await page.evaluate(([subject, shot, member]) => window.frameCast(subject, shot, member), [take.subject, take.shot, take.member ?? null])
     if (!framing) {
       report.push({ name, take, framing: null, errors })
       console.log(JSON.stringify({ name, error: 'no residents to film', errors }))
@@ -192,7 +203,7 @@ try {
     }
     // Three seconds of the world running with the camera in place, then aim again at where they are now.
     await ticks(page, 180)
-    framing = await page.evaluate(([subject, shot]) => window.frameCast(subject, shot), [take.subject, take.shot])
+    framing = await page.evaluate(([subject, shot, member]) => window.frameCast(subject, shot, member), [take.subject, take.shot, take.member ?? null])
     // The camera eases to its pose. Wait until it has stopped, or say that it never did.
     let drift = Infinity
     for (let i = 0; i < 90 && drift > 1e-4; i++) { await ticks(page, 10); drift = await page.evaluate(() => window.cameraDrift()) }

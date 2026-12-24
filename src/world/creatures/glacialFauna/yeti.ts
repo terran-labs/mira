@@ -28,6 +28,11 @@ interface Palette {
   fur: THREE.Color; pale: THREE.Color; under: THREE.Color; mantle: THREE.Color
   /** Bare skin of the face, hands and soles, and its lighter middle. */
   skin: THREE.Color; skinLight: THREE.Color
+  /**
+   * The bare face. Pale, so that two dark eyes and a nose read from a vehicle's distance: on the
+   * first frames a slate face on a white head was a grey bill with no eyes in it (#1012).
+   */
+  face: THREE.Color; faceLight: THREE.Color
   /** How much of the mantle shows, 0 to 1. */
   mantled: number
   /** A fuller ruff round the face, and a rounder build, as scales. */
@@ -37,12 +42,12 @@ interface Palette {
 // Cream, not white: under Glacial's sky a whiter coat keeps no shape at a few metres, and against
 // snow it would not be found at all. The shaded underfur is painted, since the sky fills in shadow.
 const LOOKS: readonly Palette[] = [
-  // Snow: long cream shag, slate face and hands.
-  { fur: color(0xd9cfba), pale: color(0xebe4d3), under: color(0x9a907f), mantle: color(0xb9ad98), skin: color(0x47505f), skinLight: color(0x6a7484), mantled: .25, ruff: 1, round: 1 },
+  // Snow: long cream shag, a pale blue face, slate hands and feet.
+  { fur: color(0xd9cfba), pale: color(0xebe4d3), under: color(0x9a907f), mantle: color(0xb9ad98), skin: color(0x47505f), skinLight: color(0x6a7484), face: color(0x9db0c6), faceLight: color(0xc6d3df), mantled: .25, ruff: 1, round: 1 },
   // Glacier grey: silver with a blue cast, a pale ruff round the face, rounder.
-  { fur: color(0xb4bdc8), pale: color(0xe4e8ea), under: color(0x6f7a88), mantle: color(0x8d98a6), skin: color(0x363c4a), skinLight: color(0x596275), mantled: .45, ruff: 1.35, round: 1.07 },
+  { fur: color(0xb4bdc8), pale: color(0xe4e8ea), under: color(0x6f7a88), mantle: color(0x8d98a6), skin: color(0x363c4a), skinLight: color(0x596275), face: color(0xb9a9bd), faceLight: color(0xdccfd9), mantled: .45, ruff: 1.35, round: 1.07 },
   // Honey: warm tawny cream under a darker mantle.
-  { fur: color(0xd6b98a), pale: color(0xecdcb8), under: color(0x8b6f4c), mantle: color(0x94734a), skin: color(0x4a3e3a), skinLight: color(0x74625a), mantled: .8, ruff: 1.1, round: 1.02 },
+  { fur: color(0xd6b98a), pale: color(0xecdcb8), under: color(0x8b6f4c), mantle: color(0x94734a), skin: color(0x4a3e3a), skinLight: color(0x74625a), face: color(0xd2ab8c), faceLight: color(0xead0b6), mantled: .8, ruff: 1.1, round: 1.02 },
 ]
 
 interface Build {
@@ -104,7 +109,8 @@ function yetiHead(ctx: Coat, neck: THREE.Group, look: Palette, build: Build, coa
   const skull = new Sculpt(ctx, head, 'Crown and ruff')
   const face = new Sculpt(ctx, head, 'Bare face')
   const wet = new Sculpt(ctx, head, 'Nose', true)
-  const lids = joint(head, 'Eyelids', .236, .012, 0)
+  // Half proud of the face: set any deeper and the cheeks close over the eyes.
+  const lids = joint(head, 'Eyelids', .25, .012, 0)
   const glass = new Sculpt(ctx, lids, 'Eyes', true)
   const ruff = look.ruff
   // The skull, back to front, in a deep coat that stands out round the face like a hood.
@@ -119,23 +125,23 @@ function yetiHead(ctx: Coat, neck: THREE.Group, look: Palette, build: Build, coa
   skull.loft([[-.06, .27, 0, .07, .09], [0, .34, 0, .06, .07], [.08, .37, 0, .03, .035], [.14, .35, 0, .002, .002]],
     (p, h) => mix(look.fur, look.pale, .6 + .4 * h), { rings: 10, steps: 3, coat: .07, direction: 1 })
   // The bare face: small, low on the head, short in the muzzle, paler round the mouth.
-  face.loft([[.15, -.015, 0, .175, .185], [.21, -.025, 0, .16, .17], [.255, -.04, 0, .12, .135], [.285, -.062, 0, .075, .09], [.298, -.075, 0, .02, .03]],
+  face.loft([[.15, -.015, 0, .175, .185], [.21, -.025, 0, .16, .17], [.245, -.04, 0, .125, .14], [.268, -.06, 0, .08, .095], [.278, -.072, 0, .02, .03]],
     (p, h, f, t) => {
-      const cheek = mix(look.skin, look.skinLight, .55 * smooth(t, .35, .9) * (1 - .6 * smooth(h, .1, .9)))
+      const cheek = mix(look.face, look.faceLight, .7 * smooth(t, .35, .9) * (1 - .6 * smooth(h, .1, .9)))
       // The edge of the face is lost in fur, so it takes the coat's colour.
       return mix(look.fur, cheek, smooth(t, .02, .2))
     }, { rings: 22, steps: 4, grain: 2 })
   // A soft brow over each eye, and the line of the mouth, corners barely turned.
   for (const s of sides) {
-    face.tube([[.235, .075, s * .04, .012], [.258, .09, s * .09, .022], [.25, .078, s * .145, .014], [.225, .05, s * .17, .003]], look.skin, 8, 3)
-    face.tube([[.292, -.118, 0, .006], [.284, -.122, s * .045, .006], [.262, -.112, s * .08, .003]], color(0x1d1f24), 6, 2)
+    face.tube([[.235, .075, s * .04, .012], [.258, .09, s * .09, .022], [.25, .078, s * .145, .014], [.225, .05, s * .17, .003]], mix(look.face, look.skin, .45), 8, 3)
+    face.tube([[.272, -.118, 0, .006], [.266, -.122, s * .045, .006], [.247, -.112, s * .08, .003]], color(0x1d1f24), 6, 2)
   }
-  wet.oval([.298, -.062, 0], [.014, .026, .042], 0x15171b, -.2, 12)
-  for (const s of sides) wet.oval([.308, -.064, s * .017], [.006, .006, .008], 0x050506, 0, 6)
+  wet.oval([.279, -.06, 0], [.014, .026, .04], 0x15171b, -.2, 12)
+  for (const s of sides) wet.oval([.289, -.062, s * .016], [.006, .006, .008], 0x050506, 0, 6)
   // Eyes wide apart and low: dark, a warm ring round a large pupil, and one small light.
-  const e = .043 * build.eye
+  const e = .052 * build.eye
   for (const s of sides) {
-    const z = s * .098
+    const z = s * .1
     glass.oval([0, 0, z], [.018, e, e * 1.05], 0x1c1410, 0, 14)
     glass.oval([.006, 0, z], [.015, e * .82, e * .86], 0x4a2f1b, 0, 12)
     glass.oval([.011, 0, z], [.012, e * .6, e * .62], 0x050404, 0, 12)
