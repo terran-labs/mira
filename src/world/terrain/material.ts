@@ -601,8 +601,8 @@ export interface TerrainMaterial {
   setZoneTop(height: number): void
   setSea(level: number): void
   setSun(dir: THREE.Vector3, daylight: number): void
-  /** Ascent comes from the adopted terrain's Alpine kind and ascent setting. */
-  setLook(look: number, lavaSea: boolean, lavaLake: boolean, snowHeight: number, valleyPilot?: boolean, ascent?: boolean, relief?: number): void
+  /** Ascent comes from the adopted terrain's Alpine kind and ascent setting; `basalt` from its `terrain.volcanicBasalt` (0, no columns, when not given). */
+  setLook(look: number, lavaSea: boolean, lavaLake: boolean, snowHeight: number, valleyPilot?: boolean, ascent?: boolean, relief?: number, basalt?: number): void
   setGlacialField(phases: GlacialFieldPhases): void
   setLake(x: number, z: number, radius: number, surface: number): void
   /**
@@ -1139,6 +1139,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let bedBlocks = false
   /** Columnar basalt in Fire's massive beds (issue 884, basaltFlow.ts), compiled in or out with the surface. */
   let basaltOn = false
+  /** Whether this world has the basalt at all (its own `terrain.volcanicBasalt`): a world made before it keeps its cliffs. */
+  let worldBasalt = false
   /** The beds at this pixel, worked out once for every term that reads them (`bedRockFn` or `rockBlocksFn`), or null where the breakup is compiled out. */
   let curBed: GroundNode | null = null
   let bedLook = 0
@@ -3755,8 +3757,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // Mars keeps its own strata (marsStrata.ts) and packed Alpine granite draws no procedural beds.
   const wantBedBreak = (): boolean => terrainBedBreakup.value > 0 && !biomeMars && !(biomeGranitic && biomePbrRocks)
   const wantBlocks = (breaks: boolean): boolean => breaks && geologyStyle(bedLook).seam <= 0
-  // Only on Fire (look 0), and only where its beds are drawn: the columns stand in them.
-  const wantBasalt = (breaks: boolean): boolean => breaks && geologyOn && bedLook === 0 && terrainBasaltColumns.value > 0
+  // Only on Fire (look 0), in a world that has the basalt, and only where its beds are drawn: the columns stand in them.
+  const wantBasalt = (breaks: boolean): boolean => breaks && geologyOn && bedLook === 0 && worldBasalt && terrainBasaltColumns.value > 0
   const rebuild = () => {
     bedBreakOn = wantBedBreak()
     bedBlocks = wantBlocks(bedBreakOn)
@@ -4051,7 +4053,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     setGlacialField(phases) {
       uGlacialPhases.value.set(...phases)
     },
-    setLook(look, lavaSea, lavaLake, snowHeight, pilot = false, ascent = false, relief = 0) {
+    setLook(look, lavaSea, lavaLake, snowHeight, pilot = false, ascent = false, relief = 0, basalt = 0) {
       valleyPilot.value = pilot ? 1 : 0
       currentLook = look
       syncVolcanicAccent()
@@ -4078,6 +4080,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       gloss.value = c.gloss
       const rock = geologyStyle(groundLook)
       bedLook = groundLook
+      worldBasalt = basalt > 0
       applyBedBreak()
       if (nextGlacial) {
         geologyRock.value.set(rock.bed, rock.tone * 0.48, rock.parting * 0.38, rock.cast)

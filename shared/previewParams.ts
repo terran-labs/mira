@@ -467,7 +467,7 @@ export const massifStyle = defineParam<number>({
 })
 
 export const volcanicBasalt = defineParam<number>({
-  id: 'terrain.volcanicBasalt', label: 'Volcanic basalt rubble',
+  id: 'terrain.volcanicBasalt', label: 'Volcanic basalt columns and rubble',
   group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
 })
 
@@ -1264,7 +1264,8 @@ export const terrainBedJoints = defineParam<number>({
 })
 /**
  * Columnar basalt (issue 884, src/world/terrain/basaltFlow.ts): on Fire, the massive bed of each package stands in
- * cooling columns. It reads the broken beds, so it draws only while terrain.bedBreakup is on. 0 is the shipped
+ * cooling columns. It reads the broken beds, so it draws only while terrain.bedBreakup is on, and only in a world whose
+ * own basalt setting (terrain.volcanicBasalt) is on, so a world made before it keeps its cliffs. 0 is the shipped
  * ground, exactly: it is compiled out. A change builds the ground's surface once.
  */
 export const terrainBasaltColumns = defineParam<number>({

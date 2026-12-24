@@ -68,7 +68,7 @@ it.each([4, 373048, 894493])('seats every fallen drum without changing Volcanic 
     applyPlanet('volcanic', seed, { nameSeed: 1, fresh: true })
     params.set(qualityProfile.def.id, 1)
     const settings = currentTerrainSettings()
-    const before = generateTerrain(seed, settings)
+    const before = generateTerrain(seed, { ...settings, volcanicBasalt: 0 })
     expect(basalt.matches(before)).toBe(false)
     const data = generateTerrain(seed, { ...settings, volcanicBasalt: 1 })
     const sampler = new HeightSampler(data)

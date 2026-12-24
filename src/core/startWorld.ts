@@ -132,6 +132,11 @@ export function applyStartWorld(
   const gravityId = worldGravity.def.id
   const savedGravity = saved?.wasHost ? saved.world[gravityId] : undefined
   const planet = currentPlanet()
+  if (planet.id === 'volcanic' && !linkedPreviewValues) {
+    const fresh = !saved && (claimingPublicWorld || (!created && !exact && (source === 'fresh' || query.has('planet'))))
+    const restored = saved?.wasHost && saved.seed === worldSeed.value ? saved.world['terrain.volcanicBasalt'] : undefined
+    params.set('terrain.volcanicBasalt', restored ?? (fresh ? 1 : 0), 'preset')
+  }
   if (linkedGravity && (!created || (publicWorld?.seed === linkedGravity.seed && created.recipeId === linkedGravity.recipe))) {
     params.set(gravityId, linkedGravity.value, 'preset')
   } else if (typeof savedGravity === 'number') {

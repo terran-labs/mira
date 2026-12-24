@@ -98,6 +98,9 @@ export function applyPlanet(
     }
   }
   Object.assign(values, recipe.values)
+  // Sparse saves and old links omit basalt. Clear any previous world's rubble
+  // before a saved value or the link version overrides this baseline.
+  values['terrain.volcanicBasalt'] = options.fresh && recipe.id === 'volcanic' ? 1 : 0
   const sierra = options.fresh && recipe.id === 'alpine'
   if (sierra) Object.assign(values, freshAlpineSettings())
   if ((!sierra || ALPINE_SIERRA_SETTINGS['sun.timeOfDay'] === undefined)

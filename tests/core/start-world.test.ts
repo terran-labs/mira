@@ -18,6 +18,33 @@ const session = (seed: number, extra: Partial<ResumeSnapshot> = {}): Pick<Storag
   }),
 })
 
+describe('Fire basalt compatibility', () => {
+  const defaults = params.snapshot('world')
+  afterEach(() => params.applySnapshot(defaults, 'preset'))
+  const basalt = () => params.get('terrain.volcanicBasalt')?.value
+
+  it('keeps fresh Fire, unmarked links and explicit overrides distinct across a reload', () => {
+    applyPlanet('volcanic', 4, { fresh: true, nameSeed: 0 })
+    expect(basalt()).toBe(1)
+    const link = encodeWorld()
+    applyStartWorld(new URLSearchParams({ world: 'volcanic.4' }), null)
+    expect(basalt()).toBe(0)
+    applyStartWorld(new URLSearchParams({ world: link }), null)
+    expect(basalt()).toBe(1)
+    applyStartWorld(new URLSearchParams({ world: link + ',terrain.volcanicBasalt=0' }), null)
+    expect(basalt()).toBe(0)
+  })
+
+  it('restores rubble only where the host saved it, even after a fresh preview', () => {
+    applyStartWorld(new URLSearchParams(), null, () => 4)
+    expect(basalt()).toBe(1)
+    applyStartWorld(new URLSearchParams(), session(4))
+    expect(basalt()).toBe(0)
+    applyStartWorld(new URLSearchParams(), session(4, { world: { 'world.seed': 4, 'terrain.volcanicBasalt': 1 } }))
+    expect(basalt()).toBe(1)
+  })
+})
+
 describe('ordinary Alpine world version', () => {
   const defaults = params.snapshot('world')
   afterEach(() => params.applySnapshot(defaults, 'preset'))

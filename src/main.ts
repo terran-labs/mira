@@ -717,6 +717,9 @@ async function main(): Promise<void> {
         appliedPreset = true
       }
     }
+    if (target.recipe === 'volcanic' && !created && !saved && !shell.enteringSavedWorld && !query.has('world')) {
+      params.set('terrain.volcanicBasalt', 1, 'preset')
+    }
     // Only a fresh galaxy drop opts in. Old saves omit the original off value,
     // and a room that is already occupied supplies its own terrain on welcome.
     if (target.recipe && !created && !saved && !shell.enteringSavedWorld && !query.has('world')
