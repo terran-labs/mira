@@ -2176,8 +2176,12 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
       // a bank across the mouth of every valley (seed 349433, pictured close, nothing over 15 m reached).
       const weight = baseUp ? (carved < original ? padCut : pad) : pad * smoothstep(1, 10, peak) * maskW
       if (weight <= 0) continue
+      const plain = carved
       if (ledges) carved = ledges.shape(i, j, ground, carved, reliefUp, original, weight)
       heights[k] = Math.fround(original + (carved - original) * weight)
+      if (T.troughReport && Math.abs(x - T.troughProbeX) < cell / 2 && Math.abs(z - T.troughProbeZ) < cell / 2) {
+        console.error(`vale compose: ground ${ground.toFixed(1)}, relief ${relU.toFixed(1)}, fine ${fineRelief.toFixed(1)}, plain ${plain.toFixed(1)}, shaped ${carved.toFixed(1)}, old ${original.toFixed(1)}, weight ${weight.toFixed(2)}, written ${heights[k].toFixed(1)}`)
+      }
     }
   }
   for (let j = 0; j < resolution; j++) heights[j * resolution + span] = heights[j * resolution]
