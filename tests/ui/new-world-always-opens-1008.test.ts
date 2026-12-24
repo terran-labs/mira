@@ -218,7 +218,6 @@ describe('the public worlds list is a courtesy', () => {
           version: 1, generatedAt: Date.now(), ttlMs: 30_000, total: 1, rows: [listed], next: null, nextCursor: null,
         }))
       vi.stubGlobal('fetch', fetcher)
-      Object.assign(banner, { open: true })
 
       await banner['load'](null)
       const quiet = () => {
