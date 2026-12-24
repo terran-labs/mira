@@ -16,6 +16,13 @@
  * degrees: ground no wheeled vehicle climbs. The 14 degree count includes ends shut in by dune
  * faces and rubble a few metres high; the walled count is the box canyons.
  *
+ * A strip end is not a dead end. The run-in and landing strips of jump ramps and overlooks are
+ * laid as 'ramp' roads from the structure out, and a strip is meant to end where it ends: at the
+ * start of a run-up, or at a lip. Where the outer end of one is a pocket at 14 degrees but open
+ * at 30 it is counted as a strip end (stripEnds), with the structure it serves, and not as a dead
+ * end. A strip end that is walled is still walled: that is a strip laid into a box, which the
+ * ramp placer refuses with roads that arrive (the lead's ruling, 24 December 2026).
+ *
  * Each end is also named by what laid it, so the counts can be read by cause:
  *   approach    the outer end of a road from the foot ring out to a route anchor (roads.ts)
  *   foot arc    an end of the foot ring where it is opened for the outflow (roads.ts)
@@ -67,7 +74,7 @@ import { params } from '../shared/params'
 import { HeightSampler } from '../src/world/terrain/sampler'
 import { applyPlanet, PLANETS } from '../src/world/planets'
 import { defaultPasses, generateTerrain, SEA_LEVEL, SPAWN_LEVEL, type TerrainData } from '../src/world/terrain/generate'
-import { SUMMIT_VIEW, summitHeld } from '../src/world/terrain/roadArrivals'
+import { readDisc, SUMMIT_VIEW, summitHeld } from '../src/world/terrain/roadArrivals'
 import { pocketFlood, roadEnds, type RoadEnd } from '../src/world/terrain/roadEnds'
 import { currentTerrainSettings } from '../src/world/terrain/settings'
 
@@ -162,7 +169,7 @@ const show = (seed: number, e: RoadEnd) =>
   `${origin(e)}, reach ${(e.area / 10000).toFixed(2)} ha (${(e.areaSteep / 10000).toFixed(2)} ha at 30 degrees), ground 40 to 80 m off stands ${e.wall.toFixed(1)} m over it` +
   `${e.drowned ? ', under liquid' : ''}${e.joins ? ', joins' : ''}${e.destination ? ', at ' + e.destination : ''}${e.shut ? ', shut in at 30 degrees' : ''}`
 
-interface KindRow { kind: string; worlds: number; roads: number; openEnds: number; joined: number; atPlace: number; openGround: number; deadEnds: number; walled: number; worldsWithDeadEnd: number; worldsWithWalled: number; drowned: number; ramps: number }
+interface KindRow { kind: string; worlds: number; roads: number; openEnds: number; joined: number; atPlace: number; openGround: number; deadEnds: number; stripEnds: number; walled: number; worldsWithDeadEnd: number; worldsWithWalled: number; drowned: number; ramps: number }
 const table: KindRow[] = []
 const worst: string[] = []
 const origins: Record<string, string | number>[] = []
@@ -172,9 +179,9 @@ const summits = new Map<string, { kind: string; worlds: number; laid: number; at
 const refusals = new Map<string, { n: number; reachable: number; furthest: number }>()
 
 for (const kind of kinds) {
-  const row: KindRow = { kind, worlds: 0, roads: 0, openEnds: 0, joined: 0, atPlace: 0, openGround: 0, deadEnds: 0, walled: 0, worldsWithDeadEnd: 0, worldsWithWalled: 0, drowned: 0, ramps: 0 }
+  const row: KindRow = { kind, worlds: 0, roads: 0, openEnds: 0, joined: 0, atPlace: 0, openGround: 0, deadEnds: 0, stripEnds: 0, walled: 0, worldsWithDeadEnd: 0, worldsWithWalled: 0, drowned: 0, ramps: 0 }
   let worstEnd: { seed: number; end: RoadEnd } | null = null
-  const byOrigin = new Map<string, { ends: number; place: number; dead: number; walled: number }>()
+  const byOrigin = new Map<string, { ends: number; place: number; dead: number; strip: number; walled: number }>()
   for (const seed of seeds) {
     applyPlanet(kind, seed, { nameSeed: 0, fresh: true })
     for (const [id, value] of sets) params.set(id, value)
@@ -245,7 +252,19 @@ for (const kind of kinds) {
     // A dry world keeps its sea setting; a drained one has it sunk below the sea floor.
     const sea = typeof level === 'number' ? level : null
     const ends = roadEnds(data, sea)
-    const dead = ends.filter(e => e.deadEnd)
+    // A strip's outer end that is a pocket at 14 degrees and open at 30: a strip end, not a dead end.
+    const stripEnd = (e: RoadEnd) => e.kind === 'ramp' && e.deadEnd && !e.walled
+    const dead = ends.filter(e => e.deadEnd && !stripEnd(e))
+    const strips = ends.filter(stripEnd)
+    /** The ramp or overlook a strip serves: the structure nearest the strip's road. */
+    const serves = (e: RoadEnd): string => {
+      let best = Infinity, what = 'no structure found'
+      for (const site of data.architectures ?? []) for (const p of data.roads[e.road].points) {
+        const d = (p.x - site.x) ** 2 + (p.z - site.z) ** 2
+        if (d < best) { best = d; what = site.kind }
+      }
+      return what
+    }
     if (mapDir) writeMap(kind, seed, data, sea, ends)
     const summit = data.roadSummit
     if (summit) {
@@ -276,6 +295,32 @@ for (const kind of kinds) {
       if (!flag('--json')) {
         console.log(`${kind} SUMMIT   seed ${seed} ${summit.refused ? 'CLASSIC TOP (' + summit.refused + ' at the nearest fit, ' + round(summit.back ?? 0) + ' m down the climb; climb and spur laid as classic)' : summit.where === 'hairpin' ? `on the outside of a hairpin ${round(summit.back ?? 0)} m down the climb, the climb above not laid` : summit.where === 'shoulder' ? `on a shoulder ${round(summit.back ?? 0)} m down the climb, the climb above not laid` : summit.where === 'layby' ? `in a lay-by on the road, which ends ${round(summit.back ?? 0)} m down the climb, level for its last 28 m, the climb above not laid` : summit.where === 'bench' ? 'on a bench at the landing, no spur laid' : summit.where === 'landing' ? 'on level ground at the landing, no spur laid' : summit.where === 'spur' ? `on the spur, ${round(summit.cut)} m of it not laid` : 'at the spur end'}: x ${round(summit.x)} z ${round(summit.z)} y ${summit.y.toFixed(1)}, radius ${summit.radius}, cut and fill ${summit.relief.toFixed(1)} m${summit.face !== undefined ? ` (cutFaceM ${summit.face.toFixed(1)}, fill ${(summit.fill ?? 0).toFixed(1)})` : ''}${summit.wall !== undefined ? `, hill side wall ${summit.wall.toFixed(1)} m (the climb's own cutting, not counted)` : ''}${summit.stepFill !== undefined ? `, step where the grading runs out: fill side ${summit.stepFill.toFixed(1)} m, cut side ${(summit.stepCut ?? 0).toFixed(1)} m` : ''}, view ${(summit.view * 100).toFixed(0)}% when chosen` +
           (held ? `; on the finished world relief ${held.relief.toFixed(1)} m${held.relief > 1 ? ' NOT LEVEL' : ''}, view ${(held.view * 100).toFixed(0)}%` : ''))
+        // A classic top is not a built place, so nothing above measures it. What a driver has
+        // there: the end of the climb as the classic roads grade it, read on the finished world
+        // on discs of the road's own half width, of the least place and of a full place.
+        const climb = data.roads.find(r => r.kind === 'volcano')
+        if (summit.where === 'classic' && climb) {
+          const end = climb.points[climb.points.length - 1], back = climb.points[Math.max(0, climb.points.length - 4)]
+          const run = Math.hypot(end.x - back.x, end.z - back.z) || 1
+          const discs = [9.5, 12, 16].map(r => readDisc((x, z) => sampler.heightAt(x, z), end.x, end.z, r, 0.85, end.y))
+          let moved = ''
+          if (found) {
+            // With --cuts: how far the finished ground stands from the ground the roads pass found.
+            const n = data.resolution, c = data.cell, half = data.size / 2
+            const worst = [9.5, 16].map(r => {
+              let fill = 0, cut = 0
+              for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+                if ((i * c - half - end.x) ** 2 + (j * c - half - end.z) ** 2 > r * r) continue
+                const d = data.heights[j * n + i] - found[j * n + i]
+                if (d > fill) fill = d
+                if (-d > cut) cut = -d
+              }
+              return `within ${r} m fill to ${fill.toFixed(1)} m and cut to ${cut.toFixed(1)} m`
+            })
+            moved = `; against the ground the roads pass found: ${worst.join(', ')}`
+          }
+          console.log(`${kind} CLASSIC TOP seed ${seed}: the climb ends at x ${round(end.x)} z ${round(end.z)} y ${end.y.toFixed(1)}, arriving at ${(Math.atan2(Math.abs(end.y - back.y), run) * 180 / Math.PI).toFixed(1)} degrees over its last ${round(run)} m; the ground within 8 m of the end (the road's own flat) varies by ${discs[0].relief.toFixed(1)} m, within 10 m by ${discs[1].relief.toFixed(1)} m, within 14 m by ${discs[2].relief.toFixed(1)} m; open horizon from the end ${(discs[0].view * 100).toFixed(0)}% beyond the flat, ${(discs[1].view * 100).toFixed(0)}% beyond 12 m${moved}`)
+        }
         // Why: every point tried down the climb, with the nearest fit at each.
         if (summit.tried && (summit.refused || flag('--ends'))) {
           for (const p of summit.tried) console.log(`${kind} SUMMIT     seed ${seed} ${String(round(p.back)).padStart(4)} m down the climb${p.hairpin ? ' (hairpin)' : p.layby ? ' (lay-by)' : ''}: fill ${p.fill.toFixed(1)} m, cut face ${p.face.toFixed(1)} m, view ${(p.view * 100).toFixed(0)}%, cut stands ${p.lip.toFixed(0)} m off the crater: ${p.why ?? 'TAKEN'}`)
@@ -301,6 +346,7 @@ for (const kind of kinds) {
     row.atPlace += ends.filter(e => !e.joins && e.destination).length
     row.openGround += ends.filter(e => !e.joins && !e.destination && !e.pocket).length
     row.deadEnds += dead.length
+    row.stripEnds += strips.length
     row.drowned += ends.filter(e => e.drowned).length
     row.walled += dead.filter(e => e.walled).length
     if (dead.length) row.worldsWithDeadEnd++
@@ -308,10 +354,11 @@ for (const kind of kinds) {
     for (const e of ends) {
       if (e.joins) continue
       const o = origin(e)
-      const tally = byOrigin.get(o) ?? { ends: 0, place: 0, dead: 0, walled: 0 }
+      const tally = byOrigin.get(o) ?? { ends: 0, place: 0, dead: 0, strip: 0, walled: 0 }
       tally.ends++
       if (e.destination) tally.place++
-      if (e.deadEnd) tally.dead++
+      if (stripEnd(e)) tally.strip++
+      else if (e.deadEnd) tally.dead++
       if (e.walled) tally.walled++
       byOrigin.set(o, tally)
     }
@@ -322,16 +369,17 @@ for (const kind of kinds) {
       console.log(JSON.stringify({ kind, seed, size: data.size, roads: data.roads.length, ends }))
     } else if (flag('--ends')) {
       for (const e of ends) {
-        if (!e.joins) console.log(`${kind} ${e.walled ? 'WALLED  ' : e.deadEnd ? 'DEAD END' : e.destination ? 'place   ' : 'open    '} ${show(seed, e)}`)
+        if (!e.joins) console.log(`${kind} ${e.walled ? 'WALLED  ' : stripEnd(e) ? 'STRIP END' : e.deadEnd ? 'DEAD END' : e.destination ? 'place   ' : 'open    '} ${show(seed, e)}${stripEnd(e) ? ', serves a ' + serves(e) : ''}`)
       }
     } else {
       for (const e of dead) console.log(`${kind} ${e.walled ? 'WALLED  ' : 'DEAD END'} ${show(seed, e)}`)
+      for (const e of strips) console.log(`${kind} STRIP END ${show(seed, e)}, serves a ${serves(e)}`)
     }
   }
   table.push(row)
   worst.push(worstEnd ? `${kind}: tightest pocket is ${show(worstEnd.seed, worstEnd.end)}` : `${kind}: no dead ends`)
   for (const [o, t] of [...byOrigin].sort()) {
-    origins.push({ kind, origin: o, unjoinedEnds: t.ends, atPlace: t.place, deadEnds: t.dead, walled: t.walled })
+    origins.push({ kind, origin: o, unjoinedEnds: t.ends, atPlace: t.place, deadEnds: t.dead, stripEnds: t.strip, walled: t.walled })
   }
 }
 

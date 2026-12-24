@@ -11,12 +11,13 @@ import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { SEA_LEVEL, SPAWN_BLEND_RADIUS, type TerrainData, type TerrainPass } from './generate'
 import type { MonumentPlacement } from "./monumentLayout"
 import { hash2, rng, smoothstep, subSeed } from './noise'
-import { distanceToPolylineCapped, withinPolyline } from './raster'
+import { distanceToPolylineCapped, sq, withinPolyline } from './raster'
 import { MAX_GRADE, ROAD_FLAT_HALF, ROAD_SHOULDER, ROAD_WIDTH } from './roadConstants'
 import { ROAD_CLEARANCE as RIVER_ROAD_CLEARANCE } from './lava'
 import { archPierPositions } from './archLayout'
 import { PLANET_ROAD_SURFACES } from './routeSurface'
 import { PALETTES } from './palettes'
+import { gradeMonumentRoad } from './monumentRoad'
 import { roadArrivalsOn } from './roadArrivals'
 import { BARRIER_BACK, pocketFlood } from './roadEnds'
 import type { Road } from './roads'
@@ -928,12 +929,31 @@ export function planMonumentApproach(data: TerrainData, sampler: HeightSampler, 
   return best
 }
 
-/** Reserve the approach before arches, ramps, caves and forest choose their sites. */
-export function applyRouteSurfaces(data: TerrainData, sampler: HeightSampler, approach?: ReturnType<typeof planMonumentApproach>): void {
+/**
+ * Where a monument's road may go at all: off liquid by a road's half width and off the landing
+ * pads, the tests the straight approach above puts to its line. For the routed road of
+ * monumentRoad.ts, which adds the limits of grade, side slope and earthwork itself.
+ */
+export function monumentRoadGround(data: TerrainData): (x: number, z: number) => boolean {
+  const liquidGrid = buildLiquidGrid(data)
+  const pads = data.layout.spawns, clear = sq(SPAWN_BLEND_RADIUS + 18)
+  return (x, z) => liquidClear(data, x, z, ROAD_FLAT_HALF, liquidGrid) &&
+    !pads.some(pad => sq(x - pad.x) + sq(z - pad.z) < clear)
+}
+
+/**
+ * Reserve the approach before arches, ramps, caves and forest choose their sites. `routed` is the
+ * routed monument road of monumentRoad.ts, laid in place of the straight `approach` where roads
+ * that arrive are on (#1009).
+ */
+export function applyRouteSurfaces(data: TerrainData, sampler: HeightSampler, approach?: ReturnType<typeof planMonumentApproach>, routed?: Road | null): void {
   const palette = data.settings.planetRouteStyles && PLANET_ROAD_SURFACES[data.settings.look]
   if (!palette) return
   for (const road of data.roads) road.surface = palette.routes?.[road.kind] ?? palette.network
-  if (approach && palette.monument) gradeRampRoad(data, sampler, approach, palette.monument)
+  if (routed && palette.monument) {
+    gradeMonumentRoad(data, sampler, routed)
+    data.roads.push({ ...routed, surface: palette.monument })
+  } else if (approach && palette.monument) gradeRampRoad(data, sampler, approach, palette.monument)
 }
 
 export const architecturePass: TerrainPass = {

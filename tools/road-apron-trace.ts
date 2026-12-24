@@ -158,7 +158,10 @@ if (summit && world.roadSummit && !world.roadSummit.refused) {
   const pts = climb?.points ?? []
   const along = new Float64Array(pts.length)
   for (let i = 1; i < pts.length; i++) along[i] = along[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z)
-  const ring = place.radius + 2.75
+  // To the verge and no further: the bench is level to 2 m beyond its disc (BENCH_VERGE in
+  // roadArrivals.ts) and its face or bank begins there. A wider ring (2.75 m, until 24 December
+  // 2026) listed the first cell of the bank as ground out of level.
+  const ring = place.radius + 2
   const offLevel: Record<string, string | number>[] = []
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const x = i * world.cell - half, z = j * world.cell - half

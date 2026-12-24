@@ -8,7 +8,10 @@ import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { TerrainData, TerrainPass } from './generate'
 import { hash2, rng, smoothstep, subSeed } from './noise'
 import { normalize2, withinPolyline } from './raster'
-import { applyRouteSurfaces, planMonumentApproach } from './architectureLayout'
+import { applyRouteSurfaces, monumentRoadGround, planMonumentApproach } from './architectureLayout'
+import { monumentRoadPlanner, type MonumentRoadPlanner } from './monumentRoad'
+import { roadArrivalsOn } from './roadArrivals'
+import type { Road } from './roads'
 import { PLANET_ROAD_SURFACES } from './routeSurface'
 import { HeightSampler } from './sampler'
 
@@ -266,6 +269,16 @@ export const monumentPass: TerrainPass = {
     const needsApproach = data.settings.planetRouteStyles && PLANET_ROAD_SURFACES[kind]?.monument
     const outerR2 = (L.islandRadius * 0.92) * (L.islandRadius * 0.92)
     let approach: ReturnType<typeof planMonumentApproach>
+    // With roads that arrive the monument's road is routed over the ground under the outer
+    // approaches' limits, and a site is a site only if such a road reaches it (#1009). The straight
+    // approach cut its own slot 29 to 191 m deep on eight of twelve shipped Alpine worlds.
+    const routed = !!needsApproach && roadArrivalsOn(data)
+    // (Cast, not annotated: both are set inside pickFrom, which the checker does not follow.)
+    let planner = null as MonumentRoadPlanner | null
+    let road = null as Road | null
+    /** Set when no candidate on the world has a road: the monument then stands without one. */
+    let roadless = false
+    const note = { road: -1, passed: 0, why: {} as Record<string, number>, mouth: 0 }
     type Tier = (typeof tiers)[number]
     const pickFrom = (list: readonly [number, number][], tier: Tier): MonumentPlacement | null => {
       const passing: ScoredCandidate[] = []
@@ -321,7 +334,7 @@ export const monumentPass: TerrainPass = {
         if (cand.baseScore < maxBase - 0.75) continue
         if (!picked || cand.tieBreak > picked.tieBreak) picked = cand
       }
-      if (needsApproach) {
+      if (needsApproach && !roadless) {
         // Honour the usual seeded ordering within the preferred band. If the
         // first site is offshore, try the next dry, reachable clearing.
         const ranked = passing.sort((a, b) =>
@@ -329,6 +342,14 @@ export const monumentPass: TerrainPass = {
           b.tieBreak - a.tieBreak)
         picked = null
         for (const site of ranked) {
+          if (routed) {
+            planner ??= monumentRoadPlanner(data, s, monumentRoadGround(data))
+            road = planner.to({ ...site, radius })
+            if (road) { note.mouth = planner.mouth; picked = site; break }
+            note.passed++
+            note.why[planner.why] = (note.why[planner.why] ?? 0) + 1
+            continue
+          }
           approach = planMonumentApproach(data, s, { ...site, radius })
           if (approach) { picked = site; break }
         }
@@ -339,6 +360,8 @@ export const monumentPass: TerrainPass = {
       return { x: picked.x, y: picked.y, z: picked.z, dirX: fx, dirZ: fz, kind, radius, scale, seed: fHash >>> 0 }
     }
 
+    // (The body keeps its old indentation: it is the placement as it always ran, now run twice at most.)
+    const place = (): MonumentPlacement | null => {
     let best: MonumentPlacement | null = null
     for (let ti = 0; ti < 3; ti++) {
       best = pickFrom(candidates, tiers[ti])
@@ -376,8 +399,21 @@ export const monumentPass: TerrainPass = {
         if (best) break
       }
     }
+    return best
+    }
+    let best = place()
+    // No candidate has a road within the limits: the monument still stands, where it would on a
+    // kind with no approach, and nothing is cut to reach it.
+    if (!best && routed) {
+      roadless = true
+      best = place()
+    }
     data.monument = best
-    applyRouteSurfaces(data, s, approach)
+    applyRouteSurfaces(data, s, approach, road)
+    if (routed) {
+      if (road) note.road = data.roads.length - 1
+      data.monumentRoad = note
+    }
   },
 }
 

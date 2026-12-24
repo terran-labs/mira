@@ -201,18 +201,18 @@ declare module './generate' {
 }
 
 /** Lattice spacing, metres. */
-const LS = 8
+export const LS = 8
 /** The steepest step the search takes: under the cap, to leave the profile room to smooth. */
-const SEARCH_GRADE = 0.17
+export const SEARCH_GRADE = 0.17
 /** Side slope beyond which a bench would leave a wall beside the road. */
-const SEARCH_CROSS = 0.55
+export const SEARCH_CROSS = 0.55
 /** The loosened limits used only to find a saddle worth easing. */
 const SADDLE_GRADE = 0.5
 const SADDLE_CROSS = 1.2
 /** A road keeps this far from the main climb and from other approaches, except where it joins. */
-const ROAD_CLEAR = 44
+export const ROAD_CLEAR = 44
 /** The furthest a road's surface may sit from the natural ground: no trench, no causeway. */
-const MAX_EARTHWORK = 9
+export const MAX_EARTHWORK = 9
 const TURNOUT_RADIUS = 16
 /**
  * The summit turnout may shrink to this where 16 m finds no ground. The longest wheeled builds are
@@ -274,8 +274,8 @@ function gradeBench(data: TerrainData, t: RoadTurnout): void {
  * run, about 50 degrees) and is refused over BENCH_FACE metres high; its fill lies at BENCH_BANK
  * (about 38 degrees, the banks of the climb) and is refused over BENCH_FILL metres deep.
  */
-const BENCH_BATTER = 1.19
-const BENCH_BANK = 0.78
+export const BENCH_BATTER = 1.19
+export const BENCH_BANK = 0.78
 const BENCH_FACE = 14
 const BENCH_FILL = 4
 /**
@@ -316,22 +316,22 @@ export const SUMMIT_VIEW = 0.25
 const MEADOW_REACH = 12
 const MEADOW_SHARE = 0.6
 const GENTLE = 0.12
-const DI = [1, -1, 0, 0, 1, 1, -1, -1]
-const DJ = [0, 0, 1, -1, 1, -1, 1, -1]
-const DLEN = [LS, LS, LS, LS, LS * Math.SQRT2, LS * Math.SQRT2, LS * Math.SQRT2, LS * Math.SQRT2]
+export const DI = [1, -1, 0, 0, 1, 1, -1, -1]
+export const DJ = [0, 0, 1, -1, 1, -1, 1, -1]
+export const DLEN = [LS, LS, LS, LS, LS * Math.SQRT2, LS * Math.SQRT2, LS * Math.SQRT2, LS * Math.SQRT2]
 /** cos of 23, 37 and 60 degrees: how far off its direction a road may end, search, and seek a saddle. */
 /** The deepest cutting or fill a search through cuttings may plan, metres from the natural ground. */
 const CUT_DEPTH = 4
 /** How far down a beach the sea may lie from a coast road's end, in lattice steps (80 m). */
 const BEACH_STEPS = 10
 /** The longest stretch of a searched line one chord may replace, in lattice points (about 320 m). */
-const TAUT_SPAN = 40
+export const TAUT_SPAN = 40
 /**
  * Passes of smoothPlan over a line sampled every 4 m. Ten round a corner over about 12 m, which
  * is what the planner did before lines were pulled taut; sixty round it over about 30 m.
  */
-const ROUND_TIGHT = 10
-const ROUND_WIDE = 60
+export const ROUND_TIGHT = 10
+export const ROUND_WIDE = 60
 /**
  * A road search runs until it has settled everything it can reach. A limit was tried on
  * 24 December 2026 (stop at 3900 of cost, a quarter above the dearest road laid on the 120 census
@@ -371,7 +371,7 @@ export function gradeTurnouts(data: TerrainData): void {
 }
 
 /** What the ground makes of a disc: its mean height, its relief, and how much of the horizon is open. */
-function readDisc(heightAt: (x: number, z: number) => number, x: number, z: number, radius: number, inner = 1, level?: number): { y: number; relief: number; view: number; low: number; high: number } {
+export function readDisc(heightAt: (x: number, z: number) => number, x: number, z: number, radius: number, inner = 1, level?: number): { y: number; relief: number; view: number; low: number; high: number } {
   // Bearings by repeated rotation through 15 degrees: no trigonometry at run time.
   const C15 = 0.9659258262890683, S15 = 0.25881904510252074
   let sum = heightAt(x, z), low = sum, high = sum, count = 1
