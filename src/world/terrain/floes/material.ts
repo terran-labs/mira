@@ -1,39 +1,93 @@
 import * as THREE from 'three/webgpu'
-import { attribute, color, float, mix, positionGeometry, smoothstep, vec3 } from 'three/tsl'
+import { Fn, If, attribute, color, float, max, min, mix, normalView, positionGeometry, positionView, referenceAttribute, smoothstep, vec3, vec4 } from 'three/tsl'
 import { fastNoise3 } from '../../../core/shaderF16'
-import { SEA_ICE } from '../palettes'
 import { applyCurve } from '../../curve'
+import { SHORE_ROUGHNESS, SHORE_SNOW } from '../iceShore'
+import { SEA_ICE } from '../palettes'
+import { ICE_SHARE, SNOW_TINT, useSubsurfaceLighting } from '../surfaceLook'
 import { FLOE_FREEBOARD } from './plan'
 
-/**
- * The floe's look, from its own vertices alone (no texture, no world lookups): wind-packed snow on
- * top, thinning to bare ice at the rim; a pale blue flank, wet and glossy toward the waterline;
- * the keel going dark blue-green under the water.
- */
+/** One opaque surface. The ice and all its marks move with the original, untransformed slab. */
 export function floeMaterial(): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.5, metalness: 0 })
   mat.name = 'ice-floes'
   const band = attribute('floeBand', 'vec2').toVarying('vFloeBand')
-  const above = band.x, out = band.y
-  const snow = color(SEA_ICE.floe), old = color(SEA_ICE.old), blue = color(SEA_ICE.scour), deep = color(SEA_ICE.crack)
-  // The top's pattern rides the slab: it is drawn from the floe's own unit outline, before the
-  // instance moves it, so it never swims as the floe drifts and turns. (The ice sheet's pattern is
-  // in world space and would.) Three sizes, so a giant and a small floe both show detail.
-  const g = positionGeometry.xz
-  const broad = fastNoise3(vec3(g.x.mul(3), 7.3, g.y.mul(3)))
-  const mid = fastNoise3(vec3(g.x.mul(9), 21.1, g.y.mul(9)))
-  const fine = fastNoise3(vec3(g.x.mul(27), 40.7, g.y.mul(27)))
-  // Wind-packed snow in drifts, older grey ice between them and toward the rim, blue ice where the wind has scoured it bare.
-  const drift = smoothstep(-0.15, 0.45, broad.add(mid.mul(0.5)))
-  const bare = smoothstep(0.55, 0.98, out).mul(0.6).add(float(1).sub(drift).mul(0.5)).clamp(0, 1)
-  const scour = smoothstep(-0.2, -0.55, broad.sub(mid.mul(0.3)))
-  const top = mix(mix(snow, old, bare), blue, scour.mul(0.45)).add(fine.mul(0.025))
-  // Flank: from the top's white through blue ice to the wet line.
-  const flank = mix(blue, top, smoothstep(FLOE_FREEBOARD - 0.32, FLOE_FREEBOARD - 0.02, above))
-  const underwater = smoothstep(0.05, -0.6, above)
-  mat.colorNode = mix(flank, mix(blue, deep, smoothstep(-0.2, -1.6, above)), underwater)
-  // Snow is rough; the flank is wet ice and catches the low sun.
-  mat.roughnessNode = mix(float(0.22), mix(float(0.62), float(0.3), scour), smoothstep(FLOE_FREEBOARD - 0.25, FLOE_FREEBOARD, above))
+  const seed = band.x, rim = band.y
+  const g = positionGeometry.xz, depth = positionGeometry.y.negate()
+  // The instance scales both horizontal axes by the radius. Read one column
+  // at the vertex so the same outline can carry more snow on a giant slab.
+  const matrix = referenceAttribute('instanceMatrix', 'mat4')
+  const scourWidth = Fn((_: unknown[], builder: THREE.NodeBuilder) => {
+    const columns = matrix.setup(builder) as THREE.Node<'mat4'> & { nodes?: THREE.Node<'vec4'>[] }
+    const axis = columns.nodes?.[0] ?? columns.mul(vec4(1, 0, 0, 0))
+    return smoothstep(10, 40, axis.xyz.length()).mul(0.04)
+  })().toVarying('vFloeScour')
+  const snow = vec3(...SHORE_SNOW), blue = color(SEA_ICE.scour), deep = color(SEA_ICE.crack)
+
+  // Three scales shared by the snow, the seams and the exposed face. The fine one fades
+  // with its pixel footprint. Skip it altogether once a pixel covers half a cell.
+  const broad = fastNoise3(vec3(g.x.mul(8), seed.add(7.3), g.y.mul(10))).toVar()
+  const wind = g.y.add(g.x.mul(0.28))
+  const drift = fastNoise3(vec3(g.x.mul(21), depth.mul(4).add(21.1), wind.mul(65))).toVar()
+  const fineAt = vec3(g.x.mul(180), depth.mul(11).add(40.7), g.y.mul(210))
+  const span = fineAt.fwidth()
+  const resolve = smoothstep(0.13, 0.5, max(max(span.x, span.y), span.z)).oneMinus()
+  const fine = Fn(() => {
+    const n = float(0).toVar()
+    If(resolve.greaterThan(0), () => { n.assign(fastNoise3(fineAt)) })
+    return n
+  })().toVar()
+  const grain = fine.mul(resolve)
+
+  // A shear crack turns at two joints. Break up the lips at grain scale
+  // and let the snow close the split in places.
+  const fault = g.y.add(g.x.mul(0.56)).sub(g.x.add(0.14).abs().mul(0.63)).add(g.x.sub(0.32).abs().mul(0.54))
+    .add(seed.mul(0.18)).sub(0.35).add(broad.mul(0.024)).add(drift.mul(0.004)).toVar()
+  const gap = fault.abs()
+  const width = max(0, broad.mul(0.006).add(drift.mul(0.003)).add(grain.mul(0.002)).add(0.003))
+  const split = smoothstep(0, gap.fwidth().add(0.0015), width.sub(gap))
+
+  // Ramp up gently to an abrupt lee edge. Vary its strength along the crest
+  // instead of tracing a closed contour around a noise peak.
+  const phase = wind.mul(37).add(broad.mul(0.55)).fract()
+  const bank = phase.sub(smoothstep(0.8, 1, phase)).mul(max(0, drift.add(0.43)))
+  // Scour runs out over opposite edges. A shorter streak tapers at both ends.
+  const across = wind.add(seed.mul(0.038)).add(broad.mul(0.054)).add(drift.mul(0.026)).add(grain.mul(0.017))
+  const left = across.sub(0.38).abs().add(g.x.add(0.56).abs().mul(0.13))
+  const right = across.add(0.31).abs().add(g.x.sub(0.62).abs().mul(0.19))
+  const middle = across.abs().add(g.x.sub(0.04).abs().mul(0.23)).add(0.058)
+  const cut = min(left, min(right, middle)).add(scourWidth).sub(rim.mul(0.022))
+  const bare = smoothstep(0.081, 0.173, cut).oneMinus()
+  const crust = mix(snow, blue, bare).mul(bank.mul(0.19).add(grain.mul(0.12)).add(0.94))
+  const top = mix(crust, deep, split)
+
+  // Air bubbles near the surface give way to clear ice. Thin beds in the
+  // fracture face follow the waterline, with a polished band where the sea laps.
+  const bed = depth.add(broad.mul(0.06)).add(drift.mul(0.025)).add(grain.mul(0.014))
+  const cap = smoothstep(0.01, 0.15, depth).oneMinus()
+  const shelf = smoothstep(0.01, 0.12, bed.sub(FLOE_FREEBOARD).abs()).oneMinus()
+  const layer = smoothstep(0.79, 1, bed.mul(24).sin())
+  const face = mix(snow, vec3(0.13, 0.39, 0.55), smoothstep(0.23, 0.84, bed))
+  const flank = mix(face, snow, layer.mul(0.2)).mul(grain.mul(0.28).add(drift.mul(0.12)).sub(shelf.mul(0.22)).add(1.03))
+  mat.colorNode = mix(flank, top, cap)
+  // A few exposed crystals catch glancing sunlight. All light comes from the scene.
+  const frost = smoothstep(0.62, 0.74, grain)
+  mat.roughnessNode = mix(shelf.mul(-0.16).add(0.36), mix(SHORE_ROUGHNESS, 0.17, max(frost, bare)), cap)
+
+  // Surface gradient in metres. One lip sits a centimetre above the other.
+  // Use the geometric normal only on the sheared planes below the shelf.
+  const height = bank.mul(0.014).add(smoothstep(-0.004, 0.004, fault).mul(0.012)).mul(cap)
+  const dx = positionView.dFdx(), dy = positionView.dFdy()
+  const normal = mix(normalView, dx.cross(dy).normalize(), smoothstep(0.61, 0.84, depth).mul(0.83))
+  const r = dy.cross(normal), s = normal.cross(dx)
+  const det = dx.dot(r)
+  const grainScale = resolve.mul(0.0014)
+  const slopeX = height.dFdx().add(fine.dFdx().mul(grainScale))
+  const slopeY = height.dFdy().add(fine.dFdy().mul(grainScale))
+  const gradient = r.mul(slopeX).add(s.mul(slopeY)).mul(det.sign())
+  mat.normalNode = normal.mul(det.abs().max(1e-8)).sub(gradient).normalize()
+
+  useSubsurfaceLighting(mat, float(ICE_SHARE), SNOW_TINT, true)
   applyCurve(mat)
   return mat
 }
