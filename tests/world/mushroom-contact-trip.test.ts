@@ -72,7 +72,7 @@ describe('mushroom contact trip (#801)', () => {
     const limit = Math.ceil((mushroomTripLongest() + 1) / FIXED_DT)
     let steps = 0
     let peak = trip.strength
-    let jump = trip.strength
+    let jump = 0
     let last = trip.strength
     while (trip.active) {
       trip.step(FIXED_DT)
@@ -106,6 +106,7 @@ describe('mushroom contact trip (#801)', () => {
         trip.trigger()
         expect(trip.active).toBe(true)
         expect(trip.strength).toBeGreaterThan(0)
+        expect(trip.strength).toBeLessThan(0.25)
         const { seconds, peak, jump } = runToEnd(trip)
         expect(seconds).toBeGreaterThanOrEqual(shortest - FIXED_DT)
         expect(seconds).toBeLessThanOrEqual(longest + FIXED_DT)
