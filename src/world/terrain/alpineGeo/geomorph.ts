@@ -263,10 +263,17 @@ export const GLACIATED = {
   alpGrade: 0.25,
   alpMax: 70,
   wallGrade: 1.8,
-  // Walled nearly all round, with a ramp through it every couple of hundred metres: measured on
-  // seed 349433, 43 of 72 bearings from the pad show rock over the trees (today's crags: 56) and
-  // 18.8 percent of the ground over 15 m is reached. Broad gaps reached more and showed far less.
-  troughRamp: 0.12,
+  // Walled most of the way round, with a few broad side valleys through the wall. The first draw
+  // had a narrow ramp every couple of hundred metres, at the alp's own 14 degrees: measured with
+  // every road above the valley shut, a Buggy reached none of the high ground on seed 349433 and
+  // 0.4 percent on 894493, because a ramp 40 m wide between two rising walls is over the limit
+  // everywhere but its centre line. Half as many gap lines, each wide enough to carry a floor, at
+  // 9.6 degrees: 32.2 and 26.8 percent reached without a road, and from the pad of 349433 the
+  // south is an open valley rising to peaks where it was a wall with no sky over it.
+  troughRamp: 0.1,
+  troughGapCells: 2,
+  troughGapFine: 0.1,
+  rampGrade: 0.17,
   arete: 0.3,
   trough: 70,
   troughLedge: 8,
