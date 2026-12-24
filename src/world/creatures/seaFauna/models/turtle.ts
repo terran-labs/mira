@@ -1,20 +1,16 @@
 import type * as THREE from 'three/webgpu'
-import { Sculpt, color, joint, mix, sides, smooth, type Coat, type Paint } from '../../worldFauna/sculpt'
+import { Sculpt, color, mix, sides, smooth, type Coat, type Paint } from '../../worldFauna/sculpt'
+
+import { swimArm, swimBody, swimSpine, type Fin } from '../swimBody'
+import { fixed } from '../../worldFauna/skin'
 
 export function turtleJoints(root: THREE.Group, scale = 1) {
   root.scale.setScalar(scale)
-  const shell = joint(root, 'shell')
-  const neck = joint(shell, 'neck', .40, -.02)
-  const head = joint(neck, 'head', .14)
-  const foreL = joint(shell, 'foreL', .30, -.05, -.30)
-  const foreR = joint(shell, 'foreR', .30, -.05, .30)
-  return {
-    shell, neck, head, foreL, foreR,
-    foreBladeL: joint(foreL, 'foreBladeL', 0, 0, -.25),
-    foreBladeR: joint(foreR, 'foreBladeR', 0, 0, .25),
-    hindL: joint(shell, 'hindL', -.38, -.05, -.22),
-    hindR: joint(shell, 'hindR', -.38, -.05, .22),
-  }
+  const body = swimSpine(root,[.55,.475,.395,0],3)
+  const shell = body.spine[3]
+  const fore = (s: number) => swimArm(shell,.295,-.054,s*.294,0,-.013,s*.252)
+  const hind = (s: number) => swimArm(shell,-.37,-.049,s*.203,-.09,0,s*.09)
+  return { ...body, shell, foreL:fore(-1), foreR:fore(1), hindL:hind(-1), hindR:hind(1) }
 }
 
 export type TurtleJoints = ReturnType<typeof turtleJoints>
@@ -54,56 +50,59 @@ function plates(u: number, v: number, top: number) {
 
 export function turtleSkin(ctx: Coat, j: TurtleJoints) {
   const shell = new Sculpt(ctx, j.shell, 'Sunburst carapace and plastron')
-  const neck = new Sculpt(ctx, j.neck, 'Folded neck')
-  const head = new Sculpt(ctx, j.head, 'Blunt green turtle muzzle')
-  const eyes = new Sculpt(ctx, j.head, 'Turtle eyes', true)
-  const skin = { grain: .06, rings: 16, steps: 2 }
+  const eyes = new Sculpt(ctx, j.root, 'Turtle eyes', true, fixed(j.root,j.spine[0]))
   shell.loft([
     [-.5,.012,0,.009,.023],[-.45,.014,0,.056,.14],[-.37,.025,0,.097,.225],
     [-.28,.036,0,.132,.289],[-.18,.043,0,.159,.345],[-.075,.047,0,.18,.384],
     [.035,.05,0,.19,.4],[.13,.047,0,.183,.395],[.23,.041,0,.159,.368],
     [.33,.03,0,.127,.314],[.42,.018,0,.078,.23],[.477,.012,0,.04,.13],[.50,.007,0,.009,.028],
-  ], shellPaint, { ...skin, rings: 40, steps: 3 })
-  shell.loft([[-.562,-.042,0,.002],[-.491,-.036,0,.022,.026],[-.398,-.025,0,.042,.048]], olive, skin)
-  neck.loft([
-    [-.07,0,0,.041],[-.021,0,0,.087],[.04,0,0,.08],[.105,0,0,.069],[.146,0,0,.068],[.19,0,0,.011],
-  ], (_, top, _s, t) => mix(straw, olive, smooth(top, -.66, .52) * (.73 + .08 * Math.sin(t * 27))), skin)
-  head.loft([
-    [-.061,0,0,.012],[-.032,0,0,.059],[.014,.003,0,.077,.081],[.062,.007,0,.084,.089],
-    [.115,.006,0,.077,.079],[.15,0,0,.059,.064],[.17,-.005,0,.041,.045],[.18,-.007,0,.018,.023],
-  ], (p, top) => mix(plates(25*p.x, 28*(p.y + Math.abs(p.z)*.31), top), straw,
-    smooth(p.x, .135, .167) * (1 - smooth(p.y, -.034, .034))), { ...skin, rings: 26, steps: 3 })
-  for (const s of sides) {
-    eyes.oval([.11,.026,s*.074], [.023,.021,.012], 0xbc8537, 0, 12)
-    eyes.oval([.114,.026,s*.08], [.016,.016,.01], 0x18232b, 0, 9)
-    eyes.oval([.119,.033,s*.089], [.004,.004,.002], 0xe5ffff, 0, 6)
-    head.oval([.169,.023,s*.019], [.005,.003,.004], umber, 0, 6)
-    head.tube([[.124,-.023,s*.071,.001],[.157,-.022,s*.055,.002],
-      [.174,-.019,s*.032,.002],[.18,-.017,0,.001]], umber, 6, 1)
-  }
+  ], shellPaint, { grain:0, rings:36, nearRings:44, steps:3 })
 
-  function wing(group: THREE.Group, s: number, kind: 'fore' | 'blade' | 'hind') {
-    const part = new Sculpt(ctx, group, 'Paddle ' + group.name)
-    const rows = kind === 'fore' ? [
-      [-.036,.012,-.124,.037,.06],[-.01,0,-.047,.053,.097],[.012,-.011,.046,.048,.108],
-      [.018,-.018,.145,.038,.107],[0,-.022,.25,.031,.094],[-.009,-.022,.295,.008,.058],
-    ] : kind === 'blade' ? [
-      [.014,-.022,-.06,.009,.046],[0,-.022,0,.031,.094],[-.014,-.021,.078,.031,.112],
-      [-.055,-.015,.165,.026,.115],[-.12,-.004,.27,.019,.09],[-.20,.007,.365,.011,.048],
-      [-.256,.014,.401,.003,.009],
-    ] : [
-      [.086,.029,-.083,.022,.041],[.025,.003,-.027,.039,.065],[-.029,-.005,.03,.037,.089],
-      [-.108,-.011,.096,.027,.091],[-.181,-.022,.139,.017,.062],[-.218,-.024,.151,.004,.012],
-    ]
-    for (const p of rows) p[2] *= s
-    part.loft(rows, (p, top) => plates(14 * p.x, 15 * (p.z * s + (kind === 'blade' ? .25 : 0)), top),
-      { ...skin, axis: [-s,0,0], rings: 14 })
-    return part.finish()
+  // Front and rear blades share their rim with the soft body beneath the
+  // shell. Each fore blade sweeps through the water after its upper arm.
+  const fore = (s: number): Fin => ({
+    ...(s < 0 ? j.foreL : j.foreR), angle:s*Math.PI/2, from:8, to:11, spread:.43,
+    sections:[
+      [.284,-.05,s*.276,.092,.045],[.309,-.063,s*.36,.109,.048],
+      [.315,-.071,s*.45,.107,.037],[.294,-.074,s*.55,.096,.032],
+      [.278,-.07,s*.636,.113,.029],[.236,-.062,s*.73,.11,.025],
+      [.18,-.052,s*.815,.09,.019],[.095,-.043,s*.909,.05,.011],
+      [.035,-.037,s*.949,0,0],
+    ],
+    paint:(p,top)=>plates(14*p.x,15*(Math.abs(p.z)-.3),top),
+  })
+  const hind = (s: number): Fin => ({
+    ...(s < 0 ? j.hindL : j.hindR), angle:s*Math.PI/2, from:3, to:5, spread:.42,
+    sections:[
+      [-.35,-.048,s*.16,.09,.033],[-.376,-.048,s*.217,.092,.037],
+      [-.41,-.053,s*.255,.087,.034],[-.476,-.062,s*.316,.084,.027],
+      [-.552,-.071,s*.357,.063,.016],[-.6,-.074,s*.375,0,0],
+    ],
+    paint:(p,top)=>plates(14*p.x,15*Math.abs(p.z),top),
+  })
+  const body = swimBody(ctx,j,[
+    [-.56,-.042,.003,.004],[-.484,-.036,.025,.026],[-.45,-.031,.035,.061],
+    [-.424,-.032,.041,.1],[-.365,-.034,.056,.176],[-.288,-.04,.07,.239],
+    [-.17,-.039,.081,.302],[.024,-.03,.094,.35],[.193,-.037,.086,.327],
+    [.264,-.042,.081,.306],[.318,-.042,.076,.279],[.38,-.036,.072,.224],
+    [.414,-.028,.074,.146],[.446,-.023,.078,.089],[.486,-.02,.074,.075],
+    [.529,-.02,.068,.069],[.558,-.018,.078,.081],[.602,-.013,.084,.089],
+    [.655,-.014,.077,.079],[.69,-.02,.059,.064],[.71,-.025,.041,.045],
+    [.72,-.027,.017,.022],[.723,-.027,.005,.007],
+  ],(p,top) => {
+    const neck = mix(straw,olive,smooth(top,-.66,.52)*(.73+.07*Math.sin(105*p.x)))
+    if (p.x < .52) return neck
+    const pattern = plates(25*(p.x-.54),28*(p.y+.02+Math.abs(p.z)*.31),top)
+    const beak = smooth(p.x,.666,.701)*(1-smooth(p.y,-.054,.014))
+    const mouth = smooth(p.x,.655,.683)*(1-smooth(Math.abs(top+.31),.04,.18))
+    return mix(mix(neck,mix(pattern,straw,beak),smooth(p.x,.52,.56)),umber,mouth)
+  },[fore(-1),fore(1),hind(-1),hind(1)],{
+    detail:[ctx.mobile ? [20,2,9] : [24,2,13], [16,1,7], [8,1,3]],
+  })
+  for (const s of sides) {
+    eyes.oval([.649,.006,s*.075],[.023,.021,.012],0xbc8537,0,11)
+    eyes.oval([.653,.006,s*.081],[.016,.016,.01],0x18232b,0,9)
+    eyes.oval([.709,.003,s*.019],[.005,.003,.004],umber,0,6)
   }
-  return {
-    shell: shell.finish(), neck: neck.finish(), head: head.finish(), eyes: eyes.finish(),
-    foreL: wing(j.foreL,-1,'fore'), foreR: wing(j.foreR,1,'fore'),
-    foreBladeL: wing(j.foreBladeL,-1,'blade'), foreBladeR: wing(j.foreBladeR,1,'blade'),
-    hindL: wing(j.hindL,-1,'hind'), hindR: wing(j.hindR,1,'hind'),
-  }
+  return { body, shell:shell.finish(), eyes:eyes.finish() }
 }

@@ -86,15 +86,19 @@ export function poseTurtle(root: THREE.Object3D, j: TurtleJoints, pose: SwimPose
   const flap = 0.85 * a * Math.sin(w), sweep = 0.5 * a * Math.cos(w), trail = 0.45 * a * Math.sin(w - 0.9)
   // The left blade runs to -Z: its tip goes down on a negative roll, back on a positive yaw.
   const fold = 0.55 * (pose.rest - 0.7 * pose.afloat)
-  j.foreL.rotation.set(-flap, sweep + 0.12 + fold, 0)
-  j.foreR.rotation.set(flap, -sweep - 0.12 - fold, 0)
-  j.foreBladeL.rotation.set(-trail, 0.2 * a, 0)
-  j.foreBladeR.rotation.set(trail, -0.2 * a, 0)
+  j.foreL.arm.rotation.set(-flap, sweep + 0.12 + fold, 0)
+  j.foreR.arm.rotation.set(flap, -sweep - 0.12 - fold, 0)
+  j.foreL.tip.rotation.set(-trail, 0.2 * a, 0)
+  j.foreR.tip.rotation.set(trail, -0.2 * a, 0)
   const rudder = pose.roll * 0.6
-  j.hindL.rotation.set(-0.1 - 0.12 * a * Math.sin(w + 1.2), rudder, 0)
-  j.hindR.rotation.set(0.1 + 0.12 * a * Math.sin(w + 1.2), rudder, 0)
+  j.hindL.arm.rotation.set(-0.1 - 0.12 * a * Math.sin(w + 1.2), rudder, 0)
+  j.hindR.arm.rotation.set(0.1 + 0.12 * a * Math.sin(w + 1.2), rudder, 0)
+  j.hindL.tip.rotation.x = -.08*a*Math.sin(w+.6)
+  j.hindR.tip.rotation.x = .08*a*Math.sin(w+.6)
   // A bout of breaths: the head comes up, dips, and comes up again while the body stays at the top.
   const lift = pose.breath * (0.6 + 0.4 * Math.sin(1.9 * t + member.sway * TAU))
-  j.neck.rotation.set(0, look.glance * 0.5, 0.6 * lift + 0.05 * Math.sin(w * 0.5))
-  j.head.rotation.set(0, look.glance * 0.5, 0.25 * lift)
+  const sway = .05*Math.sin(w*.5)*(1-pose.rest)
+  j.spine[2].rotation.set(0, look.glance*.24, .31*lift + sway)
+  j.spine[1].rotation.set(0, look.glance*.37, .29*lift)
+  j.spine[0].rotation.set(0, look.glance*.39, .25*lift - .6*sway)
 }

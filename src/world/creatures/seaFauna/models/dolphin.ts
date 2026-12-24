@@ -78,7 +78,7 @@ export function dolphinSkin(ctx: Coat, j: DolphinJoints) {
         [-.08,.238,0,.075,.023],[-.104,.289,0,.054,.017],
         [-.14,.339,0,.035,.012],[-.167,.367,0,.018,.007],[-.183,.375,0,0,0],
       ] },
-  ], mouth)
+  ], { flank:mouth })
   const eyes = new Sculpt(ctx,j.root,'Spinner eyes',true,fixed(j.root,j.spine[0]))
   for (const s of [-1,1]) {
     // Let the polished dome take its single glint from the sun.

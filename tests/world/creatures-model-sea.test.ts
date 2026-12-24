@@ -78,7 +78,9 @@ function sample(mobile: boolean) {
   return { mobile, random: randomStream(1), palette: materials(mobile), batch: new Sample() }
 }
 
-it.each([false, true])('keeps the dolphin skinned, smooth and within budget (mobile %s)', mobile => {
+it.each([
+  ['Spinner', false], ['Spinner', true], ['Green turtle', false], ['Green turtle', true],
+] as const)('keeps the %s skinned, smooth and within budget (mobile %s)', (animal, mobile) => {
   const root = new THREE.Group(), top = new THREE.Group()
   top.add(root)
   // The batch merges separate glossy eyes into the coat beyond near range.
@@ -86,15 +88,18 @@ it.each([false, true])('keeps the dolphin skinned, smooth and within budget (mob
   const mantle: Levels = []
   class SampleSwimmer extends FaunaBatch {
     override add(...args: Parameters<FaunaBatch['add']>) {
-      if (!args[1]) mantle.push(...args[2])
+      if (!args[1] && args[0] === root) mantle.push(...args[2])
       super.add(...args)
     }
   }
   const palette = materials(mobile), batch = new SampleSwimmer()
-  dolphinSkin({ mobile, palette, batch, random: randomStream(1) }, dolphinJoints(root))
+  const coat = { mobile, palette, batch, random: randomStream(1) }
+  const spinner = animal === 'Spinner'
+  if (spinner) dolphinSkin(coat,dolphinJoints(root))
+  else turtleSkin(coat,turtleJoints(root))
   batch.build(top, palette.fur, palette.polished, !mobile)
-  console.info('Spinner', batch.triangles)
-  const limits = [mobile ? 5000 : 9000, 3000, 1200]
+  console.info(animal, batch.triangles)
+  const limits = [mobile ? 5000 : spinner ? 9000 : 8000, 3000, spinner ? 1200 : 900]
   batch.triangles.forEach((n, i) => {
     expect(n).toBeGreaterThan(0)
     expect(n).toBeLessThanOrEqual(limits[i])
@@ -344,14 +349,5 @@ it.each([false,true])('keeps the drifter feelers with the retracting hood (mobil
   const j = shellDrifterJoints(new THREE.Group())
   expect(j.tentacles.parent).toBe(j.hood)
   check('Shell drifter',ctx.batch,j,shellDrifterSkin(ctx,j),['shell','hood','tentacles'],[5000,1400,400])
-  ctx.palette.dispose()
-})
-
-it.each([false, true])('keeps the turtle skinned, smooth and within budget (mobile %s)', mobile => {
-  const ctx = sample(mobile)
-  const joints = turtleJoints(new THREE.Group())
-  const skin = turtleSkin(ctx, joints)
-  check('Green turtle', ctx.batch, joints, skin,
-    ['shell','neck','head','foreL','foreR','foreBladeL','foreBladeR','hindL','hindR'], [8000,3500,900])
   ctx.palette.dispose()
 })

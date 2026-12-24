@@ -15,6 +15,7 @@ export interface Fin {
   to: number
   angle: number
   sections: Blade[]
+  spread?: number
   paint: Paint
   arm?: THREE.Group
   tip?: THREE.Group
@@ -104,7 +105,15 @@ function section(rows: number[][], at: number) {
   })
 }
 
-export function swimBody(ctx: Coat, body: Swimmer, profile: Section[], paint: Paint, fins: Fin[], flank?: (x: number) => number) {
+type Detail = [around: number, steps: number, spans: number]
+interface SwimOptions {
+  flank?: (x: number) => number
+  detail?: [Detail, Detail, Detail]
+}
+
+export function swimBody(ctx: Coat, body: Swimmer, profile: Section[], paint: Paint, fins: Fin[], options: SwimOptions = {}) {
+  const { flank } = options
+  const detail: Detail[] = options.detail ?? [ctx.mobile ? [24,2,8] : [32,3,11], [20,1,7], [12,1,4]]
   const { root } = body
   const bones = [...body.spine]
   for (const fin of fins) if (fin.arm && fin.tip) bones.push(fin.arm, fin.tip)
@@ -156,7 +165,7 @@ export function swimBody(ctx: Coat, body: Swimmer, profile: Section[], paint: Pa
         const along = a*Math.sqrt(1-b*b*.5)
         const station = fin.from + (fin.to-fin.from)*(.5+.5*along)
         ;[x,y,h,w] = section(profile,station)
-        const spread = fin.arm ? .2 : fin.angle === 0 ? .27 : .43
+        const spread = fin.spread ?? (fin.arm ? .2 : fin.angle === 0 ? .27 : .43)
         angle = fin.angle + b*Math.sqrt(1-a*a*.5)*spread
       }
       const top = Math.cos(angle), side = Math.sin(angle)
@@ -231,7 +240,7 @@ export function swimBody(ctx: Coat, body: Swimmer, profile: Section[], paint: Pa
     return g
   }
   if (!ctx.batch) throw new Error('A swimming skin needs a fauna batch')
-  const levels = [ctx.mobile ? build(24,2,8) : build(32,3,11), build(20,1,7), build(12,1,4)]
+  const levels = detail.map(([around,steps,spans]) => build(around,steps,spans))
   ctx.batch.add(root, false, levels, { root, frame: new THREE.Matrix4(), bones, rests: bones.map(b => restOf(b,root)) })
   return root
 }
