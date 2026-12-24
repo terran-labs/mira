@@ -127,6 +127,8 @@ export const GEOMORPH = {
   peakPower: 1.5,
   /** The share of the crag field's summit height at which a peak's rock begins. */
   peakFoot: 0.3,
+  /** How far a peak's rock falls away between its ridge lines (0 a dome, 1 to nothing). */
+  arete: 0,
   footShare: 0.3,
   footRise: 0.2,
   wallShare: 0.2,
@@ -194,6 +196,7 @@ export const GLACIATED = {
   alpShare: 0.5,
   peakPower: 1.2,
   peakFoot: 0.22,
+  arete: 0.4,
   screeTalus: 0.7,
   cliffTalus: 1.6,
   bandHeight: 52,
@@ -1253,6 +1256,14 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         let q = (crag - T.peakFoot) / (1 - T.peakFoot)
         q = q < 0 ? 0 : q > 1 ? 1 : q
         q *= smoothstep(0.35 * t3, 0.9 * t3, t)
+        // The blurred crag field alone is a dome. Ridge lines across it make it a peak: the rock
+        // stands full height along them and falls away between, so tops are crests and horns with
+        // faces between them, which the cirques then bite into.
+        if (q > 0 && T.arete > 0) {
+          const fold = pperlin(xN * 18, zN * 18, pSeed + 7, 18, 18) + 0.5 * pperlin(xN * 37, zN * 37, pSeed + 8, 37, 37)
+          const off = fold < 0 ? -fold : fold
+          q *= 1 - T.arete * (off > 0.55 ? 1 : off / 0.55)
+        }
         if (q > 0) y += (T.summit - alp) * Math.pow(q, T.peakPower)
         target[k] = y
         // A cirque can be cut at the foot of the rock.
