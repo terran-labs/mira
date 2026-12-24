@@ -475,10 +475,8 @@ describe('player base glass under the sea (#542)', () => {
   })
 
   it('keeps a base on land sorted as above the water', () => {
-    const { placement, glass } = glassOf('terrace')
+    const [placement] = new PlacementCache().placements({ v: 1, n: 2, pieces: [piece('terrace')] }, world)
     expect(placement.underSea).toBeUndefined()
     expect(glassAcrossMode(placement, false)).toBe('above')
-    glass.geometry.dispose()
-    ;(glass.material as THREE.Material).dispose()
   })
 })

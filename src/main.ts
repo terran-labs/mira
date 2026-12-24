@@ -1164,7 +1164,6 @@ async function main(): Promise<void> {
     liquidHeightAt: (x, z) => terrain.liquidHeightAt?.(x, z) ?? -Infinity,
     liquidKindAt: terrain.liquidKindAt ? (x, z) => terrain.liquidKindAt!(x, z) : undefined,
     liquidLevelAt: terrain.liquidLevelAt ? (x, z) => terrain.liquidLevelAt!(x, z) : undefined,
-    worldSize: () => terrain.size,
     look: () => terrain.baseLook?.() ?? 0,
     worldKey: () => `${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`,
     playing: () => buildModeEnabled.value && shell.playing && !shell.transitioning && !game.input.suspended,
