@@ -10,7 +10,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { SHAFT_SOFT, shaftLand, shaftTile } from '../../src/world/sky/atmoNodes'
-import { SKY_SHADE_CELLS, SKY_SHADE_MOVE, createSkyShade, createSkyShadeSweep } from '../../src/world/weather/skyShade'
+import { MIST_GROUND, SKY_SHADE_CELLS, SKY_SHADE_MOVE, createSkyShade, createSkyShadeSweep, mistShadeTop } from '../../src/world/weather/skyShade'
 import { SHADE_CELLS, sampleShadeGround, sweepTerrainShade } from '../../src/world/weather/terrainShade'
 import { curveFactor, curveRadius, updateCurve } from '../../src/world/curve'
 import { Vector3 } from 'three/webgpu'
@@ -121,6 +121,29 @@ describe('the land\'s shade in the drawn sky (#881)', () => {
   it('the ground\'s map cannot stand in for it: under a high sun it shades open sky', () => {
     const w = setup(WORLDS[0], 34), old = wronglyShaded(w, w.old)
     expect(old.wrong).toBeGreaterThan(0)
+  })
+
+  it('mist is lit beside a visible sun, and keeps the shadow of the ground it lies on (#890)', () => {
+    // Bug caught: mist read the ground's map, so under a high sun it fell dark in air no land shades.
+    const w = setup(WORLDS[0], 34), mist = (x: number, z: number) => mistShadeTop(w.sky(x, z), w.old(x, z), w.land(x, z))
+    let above = 0, wrong = 0, lying = 0
+    for (const v of openSky(w)) for (let t = 40; t < w.size * 0.4; t += 40) {
+      const at = shaftTile(v[0] * t, w.rc + v[1] * t, v[2] * t, w.R)!, x = CAM.x + at.x, z = CAM.z + at.z
+      const h = Math.hypot(v[0] * t, w.rc + v[1] * t, v[2] * t) - w.R
+      if (h < w.land(x, z) + MIST_GROUND + w.soft) continue
+      above++
+      if (shaftLand(h, mist(x, z), w.soft) < 0.5) wrong++
+    }
+    expect(above).toBeGreaterThan(100)
+    expect(wrong).toBe(0)
+    // Where the ground wears a shadow, the mist on it is in that shadow too.
+    for (let z = -1000; z < 1000; z += 20) for (let x = -1000; x < 1000; x += 20) {
+      const ground = w.land(x, z)
+      if (w.old(x, z) < ground + MIST_GROUND) continue
+      lying++
+      expect(mist(x, z)).toBeGreaterThanOrEqual(ground + MIST_GROUND)
+    }
+    expect(lying).toBeGreaterThan(50)
   })
 
   it('open ground under a high sun shades none of the air a driver looks through', () => {

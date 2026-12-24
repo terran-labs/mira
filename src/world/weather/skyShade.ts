@@ -25,13 +25,16 @@
  * height the camera sees. This only ever leaves out shade.
  *
  * The result is kept on the world's flat tile, as the sky reads it: height of the shadow's top,
- * metres. It depends on where the camera stands, so it is worked out again as the camera moves or
- * the sun turns, a part a frame, and the shader glides from one to the next.
+ * metres. The mist reads it too (#890): `ceiling` joins it to the ground's own shadow in the last
+ * few metres over the land. It depends on where the camera stands, so it is worked out again as the
+ * camera moves or the sun turns, a part a frame, and the shader glides from one to the next.
  * tests/world/sky-shade-881.test.ts holds it against the drawn land.
  */
 import * as THREE from 'three/webgpu'
+import { float, max, min, mix, renderGroup, texture, uniform } from 'three/tsl'
 import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import { curveFactor } from '../curve'
+import { seaLevel } from '../seaLevel'
 import { BLEND_MS_LEAST, BLEND_MS_MOST, type ShadeWork, type TerrainShade, resweepStep } from './terrainShade'
 
 /** Cells across the tile, for the sky. A cell is under the shade's own softness on a 2 km world (atmoNodes SHAFT_SOFT). */
@@ -50,6 +53,17 @@ const NO_SHADE = -500
 const FLAT_RADIUS = 1e6
 
 type Dir = { x: number; y: number; z: number }
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type N = any // TSL node
+
+/** Mist this close over the land, metres, keeps the shadow drawn on the land under it (#890). */
+export const MIST_GROUND = 12
+/**
+ * The top of the land's shadow in mist, metres: the drawn sky's, `air`, except in the last MIST_GROUND
+ * over the land, `ground`, where the shadow the land itself wears, `flat`, reaches up into the mist lying
+ * on it. The two differ under a high sun; without this, lit mist would lie on dark ground.
+ */
+export const mistShadeTop = (air: number, flat: number, ground: number): number => Math.max(air, Math.min(flat, ground + MIST_GROUND))
 
 /** One working out of the sky's shade, in parts. `begin`, then `step` until it returns true. */
 export function createSkyShadeSweep(cells = SKY_SHADE_CELLS) {
@@ -156,12 +170,20 @@ export function createSkyShadeSweep(cells = SKY_SHADE_CELLS) {
 }
 
 export interface SkyShade {
-  /** Red: the shadow's top at the working out before. Green: at the latest. Metres, on the flat tile. */
+  /** Red: the shadow's top at the working out before. Green: at the latest. Blue: the land, or the sea over it. Metres, on the flat tile. */
   readonly texture: THREE.DataTexture
   /** Where between the two the shadow is now, 0 to 1. */
   readonly blend: number
   /** The highest shadow in either. */
   readonly highest: number
+  /** The same, for a shader. */
+  readonly highestU: N
+  /** The shadow's top in mist over a point of the flat world now (mistShadeTop); `flat` is the ground map's there. One texture read. */
+  ceiling(world: N, flat: N): N
+  /** The height of the land, or the sea over it, under a point of the flat world. One texture read. */
+  land(world: N): N
+  /** Set by lit mist each frame it is drawn, so the shade is kept up where the sky does not read it. Cleared by Environment. */
+  wanted: boolean
   /** Times worked out so far, and what it has cost on the main thread. */
   readonly sweeps: number
   readonly work: Readonly<ShadeWork>
@@ -172,8 +194,8 @@ export interface SkyShade {
 
 export function createSkyShade(terrain: { readonly size: number }, land: Pick<TerrainShade, 'heights'>): SkyShade {
   const cells = SKY_SHADE_CELLS, count = cells * cells
-  const data = new Uint16Array(count * 2)
-  const tex = new THREE.DataTexture(data, cells, cells, THREE.RGFormat, THREE.HalfFloatType)
+  const data = new Uint16Array(count * 4)
+  const tex = new THREE.DataTexture(data, cells, cells, THREE.RGBAFormat, THREE.HalfFloatType)
   tex.name = 'Sky shade height'
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping
   tex.magFilter = tex.minFilter = THREE.LinearFilter
@@ -190,8 +212,8 @@ export function createSkyShade(terrain: { readonly size: number }, land: Pick<Te
   const show = (now: number, whole: boolean) => {
     for (let i = 0; i < count; i++) {
       const h = half(sweep.top[i])
-      data[i * 2] = whole ? h : data[i * 2 + 1]
-      data[i * 2 + 1] = h
+      data[i * 4] = whole ? h : data[i * 4 + 1]
+      data[i * 4 + 1] = h
     }
     before = whole ? sweep.highest : latest; latest = sweep.highest
     tex.needsUpdate = true
@@ -199,6 +221,21 @@ export function createSkyShade(terrain: { readonly size: number }, land: Pick<Te
     busy = done = false
     blendFrom = now; blend = whole ? 1 : 0
   }
+  /** The land or the sea under each cell: the mean of the finer grid's cells in it. */
+  const writeLand = (heights: Float32Array, across: number) => {
+    const wide = Math.max(1, Math.floor(across / cells))
+    for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) {
+      const i0 = Math.floor(i * across / cells), j0 = Math.floor(j * across / cells)
+      let sum = 0
+      for (let b = 0; b < wide; b++) for (let a = 0; a < wide; a++) sum += heights[(j0 + b) * across + i0 + a]
+      data[(j * cells + i) * 4 + 2] = half(Math.max(seaLevel(), sum / (wide * wide)))
+    }
+  }
+  const map = texture(tex) as N
+  const cellAt = (world: N): N => map.sample(world.xz.mul(invSizeU).add(0.5)).level(float(0))
+  const invSizeU = uniform(1 / 2048).setGroup(renderGroup).onRenderUpdate(() => 1 / Math.max(1, terrain.size)) as N
+  const blendU = uniform(1).setGroup(renderGroup).onRenderUpdate(() => blend) as N
+  const highestU = uniform(NO_SHADE).setGroup(renderGroup).onRenderUpdate(() => Math.max(before, latest)) as N
   const begin = (now: number, x: number, z: number, heights: Float32Array, across: number) => {
     aim.copy(dir); aimX = x; aimZ = z; startedAt = now
     sweep.begin(heights, across, terrain.size, aim, x, z, curve)
@@ -212,6 +249,13 @@ export function createSkyShade(terrain: { readonly size: number }, land: Pick<Te
     get highest() { return Math.max(before, latest) },
     get sweeps() { return sweeps },
     work,
+    highestU,
+    wanted: false,
+    land: (world: N): N => cellAt(world).b,
+    ceiling(world: N, flat: N): N {
+      const cell = cellAt(world).toVar() as N
+      return max(mix(cell.r, cell.g, blendU), min(flat, cell.b.add(MIST_GROUND)))
+    },
     refresh(sun, camX, camZ, immediate = false) {
       if (!(terrain.size > 0) || !Number.isFinite(camX + camZ) || !(Math.hypot(sun.x, sun.y, sun.z) > 1e-6)) return
       dir.set(sun.x, sun.y, sun.z).normalize()
@@ -220,6 +264,7 @@ export function createSkyShade(terrain: { readonly size: number }, land: Pick<Te
       const dx = camX - sweptX, dz = camZ - sweptZ, wrap = terrain.size
       const moved = Math.hypot(dx - wrap * Math.round(dx / wrap), dz - wrap * Math.round(dz / wrap))
       if (immediate || ground.version !== version || curveNow !== curve || moved > SKY_SHADE_CUT) {
+        if (ground.version !== version) writeLand(ground.data, ground.cells)
         version = ground.version; curve = curveNow
         begin(now, camX, camZ, ground.data, ground.cells)
         while (!sweep.step());

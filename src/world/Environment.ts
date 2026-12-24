@@ -754,7 +754,7 @@ export function createEnvironment(
   const banks = createFogBanks(_terrain, deferFogMap ? { deferInitialBuild: true } : undefined)
   // Swept only when something asks (the volumetric fog, the land shadow), so it costs nothing where both are off.
   const terrainShade = createTerrainShade(_terrain)
-  // The same land's shade as the sky needs it, on the drawn sphere (#881). Worked out only while the sky's shafts are on.
+  // The same land's shade as the sky needs it, on the drawn sphere (#881). Worked out only while the sky's shafts are on or lit mist asks (#890).
   const skyShade = createSkyShade(_terrain, terrainShade)
   // The far air takes its own place's share of the sky's light (sky.orbitalTerminator): 1 with it off.
   // Downward/level ground views (view.y <= 0.03, ~85% of fragments) have blend == 0 and skip Hermite + sky.haze.mid mix.
@@ -1217,8 +1217,11 @@ export function createEnvironment(
       // No land shadow or cloud stands higher than this: steps above it are not asked.
       atmoShade.top = Math.max(atmoLive.cloudHeight, skyShade.highest) + 60
     } else {
+      // Lit mist reads the same shade (#890), under the light it is lit by: the moon's too.
+      if (skyShade.wanted && lightDirection.y > 0) skyShade.refresh(lightDirection, camera.x, camera.z, snapLandShadow)
       setAtmoShadeMaps(null, null)
     }
+    skyShade.wanted = false
     // The space sun: sharper the less air there is at the camera. With the planet's air off it is the shipped sun.
     atmoShade.crisp = planetary ? spaceSunCrisp(skySpaceSun.value, atmoLive.air) : 0
 
