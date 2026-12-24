@@ -4,7 +4,8 @@
  * - Where it stands: `terrain.worldArchSite()` (archLayout.ts), found again on every rebuild of
  *   the ground and when the setting changes.
  * - The monolith: `buildArch` (archMesh.ts), seated at the site, with its colliders.
- * - The far view: `FarView`, in the opening, bending with the monolith.
+ * - The far view: `FarView`, in the opening, bending with the monolith. The arch is a door open
+ *   both ways, so it is given the opening as the viewer faces it, and which side that is.
  * - Which world is shown: the floor plates step it (`createPlateStepper`, driven by the
  *   crossing), the sign lights the glyph and the far view changes.
  * - The crossing (archTransit.ts) asks this class for the destination and the plates, and tells
@@ -31,7 +32,7 @@ import { FarView } from './FarView'
 import { archDesignation } from './archGlyphs'
 import { type ArchMaterial, createArchMaterial } from './archMaterial'
 import { type BuiltArch, buildArch } from './archMesh'
-import { ARCH_OPENING_HEIGHT, type ArchDestination, type ArchLook, type ArchSite, type ArchStepPlate, type PortalPose } from './contract'
+import { ARCH_OPENING_HEIGHT, type ArchDestination, archFacePose, type ArchLook, type ArchSite, type ArchStepPlate, type PortalPose } from './contract'
 import { archDestinations, archLook, worldArch } from './params'
 
 /** Seconds the sign's light takes to cross from one glyph to the next. */
@@ -64,8 +65,12 @@ export class WorldArch implements System {
   private view: FarView | null = null
   private colliders: RAPIER.Collider[] = []
   private site: ArchSite | null = null
-  /** The opening as the far view is given it: the aperture's centre in the world, and the arch's axes. */
+  /** The opening: the aperture's centre in the world, and the arch's own axes (n out of its front). */
   private aperture: PortalPose | null = null
+  /** The opening as the far view is given it: turned about when it is seen from the back, so n points at the viewer. */
+  private face: PortalPose | null = null
+  /** The side it is seen from: the camera's, and from a crossing to its hand-back the side the driver went in by. */
+  private front = true
   private destinations: ArchDestination[] = []
   private shown = 0
   private blend = 1
@@ -95,8 +100,12 @@ export class WorldArch implements System {
   constructor(private readonly options: WorldArchOptions) {
     this.game = options.game
     this.terrain = options.terrain
+    // Turning the arch on or off rebuilds the ground (ProceduralTerrain), and the listener below
+    // builds the arch on it once. Built on the setting's change as well it was built twice at every
+    // crossing, the first time on the ground being left.
+    const groundFollows = typeof this.terrain.onRegenerate === 'function'
     this.unsubscribe.push(params.onChange((id) => {
-      if (id === worldArch.def.id || id === archLook.def.id) this.dirty = true
+      if (id === archLook.def.id || (id === worldArch.def.id && !groundFollows)) this.dirty = true
     }))
     const off = this.terrain.onRegenerate?.(() => {
       this.awaitingGround = false
@@ -153,14 +162,17 @@ export class WorldArch implements System {
    * The crossing: `true` as the vehicle passes the frame (the far view grows to the whole screen
    * and stays there while the far world is built), `false` when the far ground is drawn and the
    * vehicle is out of the far arch (the real world is shown again). No flash and no effect.
+   * `front` is the side the driver went in by: a camera carried ahead of the vehicle has already
+   * passed the plane, and the picture must still be the way the driver is going.
    */
-  fill(on: boolean, destination?: ArchDestination): void {
+  fill(on: boolean, destination?: ArchDestination, front = this.front): void {
     if (on) {
+      this.setSide(front)
       this.filling = true
       this.awaitingGround = true
       // By now the crossing has already named the far world as current: use what was built.
       this.cameFrom = this.here
-      const pose = this.aperture
+      const pose = this.face
       if (pose) {
         this.game.camera.updateMatrixWorld()
         this.lock.copy(this.game.camera.matrixWorldInverse).multiply(this.poseMatrix(pose, this.m4))
@@ -212,7 +224,8 @@ export class WorldArch implements System {
       return
     }
     // Out of range or out of view the far view returns at once and draws nothing.
-    if (this.aperture) view.update(camera, this.aperture, step)
+    this.lookFrom(camera)
+    if (this.face) view.update(camera, this.face, step)
     else view.apertureMesh.visible = false
   }
 
@@ -235,7 +248,9 @@ export class WorldArch implements System {
   *precompileQualityMeshes(): Iterable<THREE.Mesh> {
     const view = this.view
     if (view) {
-      const pose = this.filling || this.handingBack ? this.lockedPose() : this.aperture
+      const held = this.filling || this.handingBack
+      if (!held) this.lookFrom(this.game.camera)
+      const pose = held ? this.lockedPose() : this.face
       try {
         if (pose) view.update(this.game.camera, pose, 0)
         view.warm()
@@ -243,6 +258,28 @@ export class WorldArch implements System {
     }
     if (this.arch) yield* this.arch.lods
     if (view) yield* view.precompileQualityMeshes()
+  }
+
+  /** The side of the opening the camera is on. On the plane itself the side it had is kept. */
+  private lookFrom(camera: THREE.Camera): void {
+    const a = this.aperture
+    if (!a) return
+    const eye = camera.getWorldPosition(this.v)
+    const d = (eye.x - a.p[0]) * a.n[0] + (eye.y - a.p[1]) * a.n[1] + (eye.z - a.p[2]) * a.n[2]
+    if (d !== 0) this.setSide(d > 0)
+  }
+
+  /** Turn the opening to the side it is seen from, and the far view to the face of the far arch that lies straight on. */
+  private setSide(front: boolean): void {
+    if (front === this.front && this.face) return
+    this.front = front
+    this.face = this.aperture ? archFacePose(this.aperture, front) : null
+    this.tellSide()
+  }
+
+  private tellSide(): void {
+    // Optional while the far view's own half of the two-way door is on its way.
+    ;(this.view as { setSide?: (front: boolean) => void } | null)?.setSide?.(this.front)
   }
 
   /** The opening as it was locked to the camera at the crossing, where the camera is now. */
@@ -322,8 +359,10 @@ export class WorldArch implements System {
       n: frame.n,
       up: frame.up,
     }
+    this.face = archFacePose(this.aperture, this.front)
     if (!this.view) {
       this.view = new FarView({ renderer: this.game.renderer })
+      this.tellSide()
       this.game.scene.add(this.view.apertureMesh)
     }
     // The far view and the stone round it bend with the planet as one piece.
@@ -353,6 +392,7 @@ export class WorldArch implements System {
     this.arch?.dispose()
     this.arch = null
     this.aperture = null
+    this.face = null
     this.site = null
   }
 

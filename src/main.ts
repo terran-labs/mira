@@ -82,7 +82,7 @@ import { PostChain } from './fx/post/PostChain'
 import { createTerrain } from './world'
 // World arch (#993): the crossing.
 import { archDestinationRoom, archHomeWorld, inArchDoorway } from './world/arch/archCrossing'
-import { type ArchWorld, archWorldSettings } from './world/arch/archGround'
+import { archWorldSettings } from './world/arch/archGround'
 import { ArchTransit } from './world/arch/archTransit'
 import type { ArchDestination, ArchSite, PortalPose } from './world/arch/contract'
 import { worldArch } from './world/arch/params'
@@ -977,14 +977,9 @@ async function main(): Promise<void> {
   // The arch itself: the monolith, its far view and which world it shows. It builds nothing
   // while `world.arch` is off.
   // The private home world left by the arch, remembered across further crossings (archHomeWorld).
-  let archHome: ArchWorld | null = null
-  const archHomeNow = (): ArchWorld | null =>
-    joinedRoom ? archHomeWorld<ArchWorld>(joinedRoom, { recipe: currentPlanet().id, seed: worldSeed.value, spaceBases: worldSpaceBases.value }, archHome) : null
-  /** A destination with what the page knows of it: the private home's own space bases on the way back. */
-  const archWorldOf = (destination: ArchDestination): ArchWorld => {
-    const home = archHomeNow()
-    return home && home.recipe === destination.recipe && home.seed === destination.seed ? home : destination
-  }
+  let archHome: ArchDestination | null = null
+  const archHomeNow = (): ArchDestination | null =>
+    joinedRoom ? archHomeWorld<ArchDestination>(joinedRoom, { recipe: currentPlanet().id, seed: worldSeed.value, spaceBases: worldSpaceBases.value }, archHome) : null
   const worldArchSystem = new WorldArch({
     game, terrain,
     world: () => ({ recipe: currentPlanet().id, name: currentWorldName(), seed: worldSeed.value }),
@@ -1026,7 +1021,7 @@ async function main(): Promise<void> {
       if (room) preconnectRoom(room)
       // The far ground's heights, off the main thread, ahead of the crossing: from the settings the
       // switch below leaves in the registry, or the rebuild would not find them (archGround.ts).
-      void (terrain as { prepare?: (seed: number, settings: unknown) => Promise<void> }).prepare?.(destination.seed, archWorldSettings(archWorldOf(destination)))
+      void (terrain as { prepare?: (seed: number, settings: unknown) => Promise<void> }).prepare?.(destination.seed, archWorldSettings(destination))
     },
     // The rooms share one server: while this room answers, the destination's can be reached.
     open: destination => joined && sessionNetwork?.connected === true && navigator.onLine !== false && archRoom(destination) !== null,
@@ -1034,7 +1029,7 @@ async function main(): Promise<void> {
       const room = archRoom(destination)
       if (!joined || !sessionNetwork || !room) return false
       const nameSeed = canonicalNameSeed(destination.recipe)
-      const { spaceBases } = archWorldSettings(archWorldOf(destination))
+      const { spaceBases } = archWorldSettings(destination)
       ufoSession?.cancel()
       // Those left behind last see the vehicle in the opening.
       sessionNetwork.announcePose()
@@ -1062,8 +1057,8 @@ async function main(): Promise<void> {
     }),
     seatAtPad: () => seatAfterRebuild(slot.current, terrain, true, 0),
     // The far view fills the screen at the crossing and hands back to the real world on release.
-    fillView: (on, destination) => {
-      worldArchSystem.fill(on, destination)
+    fillView: (on, destination, front) => {
+      worldArchSystem.fill(on, destination, front)
       if (on || archStagedBefore === undefined) return
       terrain.staged = archStagedBefore
       archStagedBefore = undefined
