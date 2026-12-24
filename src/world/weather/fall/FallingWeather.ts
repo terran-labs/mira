@@ -70,10 +70,11 @@ const LENS_CLEAR = [0.8, 2.6] as const
 /**
  * From the driver's seat, how far under level what falls begins to be lost behind the nose, and is gone, as a slope
  * in the vehicle's own frame. The body is drawn see-through from there (rideVisibility.ts), so depth cannot hide
- * what falls beyond it, and a streak running on below the glass reads as rain in the cabin. The buggy's nose fills
- * from 11 to 20 degrees under level, straight ahead and at the frame's edge alike.
+ * what falls beyond it, and a streak running on below the glass reads as rain in the cabin. A body is longer than it
+ * is wide, so to the side the slopes are NOSE_SIDE times as steep. Read off the buggy's seat (24 December 2026): its
+ * nose begins at 0.19 straight ahead, 36 and 48 degrees to each side, by this rule.
  */
-const NOSE = [0.19, 0.3] as const
+const NOSE = [0.19, 0.3] as const, NOSE_SIDE = 1.61
 /** Metres over the water in which a streak fades out, so its end is no hard line, and a height under any world's water. */
 const WATER_SOFT = 0.06, NO_WATER = -1e4
 /** Seconds the fall takes to follow the weather, and the camera's speed to settle. */
@@ -296,7 +297,8 @@ export class FallingWeather implements System {
         const q: N = abs(local.sub(offset.xyz)).sub(box.xyz.sub(offset.w)).toVar()
         const d = length(max(q, vec3(0))).add(min(max(q.x, max(q.y, q.z)), 0)).sub(offset.w)
         keep.assign(smoothstep(0, 0.1, d))
-        const down = seat.y.sub(local.y).div(max(length(local.xz.sub(seat.xz)), 0.01))
+        const out = abs(local.xz.sub(seat.xz)).toVar()
+        const down = seat.y.sub(local.y).div(max(max(out.x.mul(NOSE_SIDE), out.y), 0.01))
         keep.mulAssign(float(1).sub(smoothstep(NOSE[0], NOSE[1], down).mul(seat.w)))
       })
       return keep
