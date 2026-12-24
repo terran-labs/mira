@@ -4,6 +4,10 @@
  * the clouds, their shadows and the air read. The target is drawn only when the systems have gone a step on and
  * something reads it (weatherMap.ts weatherPictureRead), and with the systems standing still there is no pass at all.
  *
+ * It may be drawn at fewer cells than the land is laid out in (weather.pictureCells). The systems are then worked out in the middle of
+ * each larger cell, and the land's bytes are averaged there by the read itself: the middle of a cell twice as wide is the
+ * corner where four of the land's meet. The shader is the same one.
+ *
  * Its shader is built by `discover`, behind a cover: weatherMap.ts makes the pass as the settings veil goes up, or
  * with the world, before there is any weather to draw. Worlds, targets and sizes come and go without another build:
  * the systems are uniforms, in as many slots as any planet fills.
@@ -32,6 +36,8 @@ export interface WeatherPass {
   readonly texture: MapTexture
   /** The weather to draw from now on. */
   load(weather: Pick<MovingWeather, 'fields' | 'carry'>): void
+  /** Draw this many cells a side from now on, or as many as the land has if that is fewer. True if `texture` is another for it. */
+  resize(picture: number): boolean
   /** Build the shader, behind a cover. Draws nothing anybody reads. */
   discover(renderer: WebGPURenderer): void
   /** Bring the target up to the weather's carry. Costs nothing when it is there. */
@@ -73,8 +79,9 @@ function slotUniforms(): { nodes: SystemSlots<N>; set(slots: SystemSlots<number>
 
 let _rendererState: unknown
 
-export function createWeatherPass(cells: number): WeatherPass {
-  let target = output(cells), weather: Pick<MovingWeather, 'fields' | 'carry'> | null = null
+/** For land laid out `cells` a side, drawn `picture` a side. */
+export function createWeatherPass(cells: number, picture = cells): WeatherPass {
+  let target = output(Math.min(cells, picture)), weather: Pick<MovingWeather, 'fields' | 'carry'> | null = null
   let drawnX = NaN, drawnZ = NaN, discovered = false, disposed = false
   const maps = LAND.map(name => { const node: N = texture(input(new Uint8Array(4), 1, `Weather ${name}`)); return node })
   const carry = new Vector2(), carryU: N = uniform(carry), plumeU: N = uniform(0), stormU: N = uniform(0), systems = slotUniforms()
@@ -85,7 +92,7 @@ export function createWeatherPass(cells: number): WeatherPass {
   material.blending = NoBlending
   material.toneMapped = false
   material.fragmentNode = Fn(() => {
-    // Each pixel stands on the middle of its own cell, so the land is read exactly.
+    // Each pixel stands on the middle of its own cell, so the land is read exactly, or where four of its cells meet.
     const here: N = uv(), [a, b, plume] = maps.map(m => m.sample(here).level(float(0)).toVar())
     const there: N = here.sub(carryU).toVar()
     const t = mixWeather<N>(NODES, {
@@ -113,6 +120,15 @@ export function createWeatherPass(cells: number): WeatherPass {
     }
   }
 
+  /** Another target, if this one is not the size it should be. It is empty, and drawn before anybody reads it. */
+  const fit = (): boolean => {
+    const wide = Math.min(cells, picture)
+    if (target.width === wide) return false
+    deferTextureDispose(target); target = output(wide)
+    drawnX = drawnZ = NaN
+    return true
+  }
+
   return {
     get texture() { return target.texture as MapTexture },
     load(next) {
@@ -123,13 +139,18 @@ export function createWeatherPass(cells: number): WeatherPass {
       drawnX = drawnZ = NaN
       plumeU.value = fields.strength; stormU.value = fields.storm
       systems.set(slotsOf(fields.systems))
-      if (target.width !== n) { deferTextureDispose(target); target = output(n) }
+      cells = n; fit()
       maps.forEach((node, i) => {
         const old = node.value as DataTexture, data = fields[LAND[i]]
         if (old.image.data === data) return
         node.value = input(data, n, old.name)
         deferTextureDispose(old)
       })
+    },
+    resize(next) {
+      if (disposed) return false
+      picture = next
+      return fit()
     },
     discover(renderer) {
       if (disposed || discovered) return

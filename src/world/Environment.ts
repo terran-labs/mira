@@ -77,7 +77,7 @@ import { seaLevel } from './seaLevel'
 import { advanceCloudDrift } from './weather/clouds'
 import { WEATHER_PICTURE_READERS, createWeatherMap, weatherMapTargetCells, type WeatherMap } from './weather/weatherMap'
 import { createWorldWeather } from './weather/worldWeather'
-import { adoptSharedWeather, adoptSystemSpeed, atmosphereValue, AURORA_CYCLE_SECONDS, auroraFrequency, nightClouds, rareSkyEnvelope, sharedWeather, storminess, sunDogFrequency, systemSpeed, weatherShared, weatherSystemSpeed } from './weather/params'
+import { adoptSharedWeather, adoptSystemSpeed, atmosphereValue, AURORA_CYCLE_SECONDS, auroraFrequency, nightClouds, rareSkyEnvelope, sharedWeather, storminess, sunDogFrequency, systemSpeed, weatherPictureCells, weatherShared, weatherSystemSpeed } from './weather/params'
 import { AURORA_MIN_LEVEL, AURORA_STYLE_STRENGTH, auroraPoleHeading, auroraSeed, auroraStyleFor, turnToward, auroraTonight, auroraWeatherFade, nightNumber, skyAuroraHeight, skyAuroraSpeed, skyAuroraStyle } from './sky/aurora'
 import { sunDogForceFloor, sunDogOccurrence } from './sky/sunDogOccurrence'
 import { sunDayEpoch } from './sky/dayParams'
@@ -977,7 +977,7 @@ export function createEnvironment(
   const unlisten = params.onChange((id, value) => {
     if (id === weatherShared.def.id) switchSharedWeather()
     if (id === weatherSystemSpeed.def.id) switchSystemSpeed()
-    if (WEATHER_PICTURE_READERS.includes(id)) ensureWeatherResolution()
+    if (WEATHER_PICTURE_READERS.includes(id) || id === weatherPictureCells.def.id) ensureWeatherResolution()
     if (/^(sky|sun|weather)\./.test(id) || id === 'world.atmosphere') reflections.invalidate()
     if (id === P.shadowQuality.def.id) buildLight(value as number)
     else if (id === captureShadowFar.def.id) {

@@ -1229,6 +1229,15 @@ export const weatherSystemSpeed = defineParam<number>({
   id: 'weather.systemSpeed', label: 'Weather systems travel (m/s, preview)', group: 'Weather', scope: 'world',
   default: 0, min: 0, max: 8, step: 0.25,
 })
+/**
+ * Cells a side of the picture of weather that travels (#954, src/world/weather/weatherPass.ts), which clouds, their shade and the
+ * air's shafts read. Each player's own, for it is how finely the sky is drawn and not what the weather is: the weather itself, with its
+ * mist, rain and wet ground, is laid out at one size for everyone. A quarter of the pixels to draw at 128.
+ */
+export const weatherPictureCells = defineParam<number>({
+  id: 'weather.pictureCells', label: 'Travelling weather\'s picture (cells a side, preview)', group: 'Weather', scope: 'client',
+  default: 256, min: 128, max: 256, step: 128, choices: [128, 256],
+})
 /** While systems travel: seconds for the ground to take up most of the rain that falls on it, and to dry of it. */
 export const weatherWetting = defineParam<number>({
   id: 'weather.wetting', label: 'Ground wets in (s, preview)', group: 'Weather', scope: 'world',
