@@ -51,6 +51,27 @@ afterEach(() => {
 })
 
 describe('Wave 40B: unified single-pipeline zorb-shield (#151, #445)', () => {
+  it('holds one silhouette across water and fold, including after reuse by a nearer driver', () => {
+    const shield = new ZorbShield(new THREE.Scene())
+    try {
+      const close = shield.mesh.geometry
+      for (const level of [0, 1, 2] as const) {
+        shield.setDetail(level)
+        let triangles = 0
+        for (const part of [shield.mesh, shield.morph, shield.beyond, shield.morphBeyond]) {
+          expect(part.geometry).toBe(shield.mesh.geometry)
+          triangles += part.geometry.index!.count / 3
+        }
+        expect(triangles).toBeGreaterThan(0)
+        expect(triangles).toBeLessThanOrEqual([12000, 2500, 500][level])
+      }
+      shield.resetForPool()
+      expect(shield.mesh.geometry).toBe(close)
+    } finally {
+      shield.dispose()
+    }
+  })
+
   it('shares one zorb-shield material across shield, morph, and beyond-water meshes with clean userData tagging', () => {
     const scene = new THREE.Scene()
     const zorb = new ZorbShield(scene)
