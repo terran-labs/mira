@@ -43,7 +43,7 @@ describe('a reload into a room with another world', () => {
     }
     let ground = 100
     const events: string[] = []
-    const terrain = Object.create(ProceduralTerrain.prototype) as ProceduralTerrain & { queueRebuild(): void }
+    const terrain = Object.create(ProceduralTerrain.prototype) as { readonly ready: boolean; queueRebuild(): void }
     Object.defineProperties(terrain, { size: { value: 2000 }, heightAt: { value: () => ground }, supportBelow: { value: undefined } })
     Object.assign(terrain, {
       serial: 0, building: 0, built: Promise.resolve(), pending: false, staged,
