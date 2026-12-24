@@ -1,108 +1,117 @@
-import { Group, MathUtils, Vector3 } from 'three/webgpu'
+import { Group, Vector3 as V } from 'three/webgpu'
+import { Chain } from '../../chain'
+import { fixed, strand } from '../../worldFauna/skin'
 import { Sculpt, joint, sides, color, mix, smooth } from '../../worldFauna/sculpt'
-import { look, signed, unit } from './face'
+import { signed, unit } from './face'
 import type { IceBuilder, PenguinPose } from './types'
 
-const black = 0x172536, white = 0xfff9e8, pink = 0xf29b79
-
-const snow = color(white), night = color(black), horn = color(0xe6ac7a)
-/** The bib's upper edge on the throat: its height at the middle, and how far it falls by the flippers. */
-const BIB_TOP = .19, BIB_FALL = .05
-/** Where the eye meets the hood, as the half width of the head at the eye joint, and the hood's outward normal there. */
-const EYE_SURFACE = .0806, EYE_NORMAL = [.385, .2, .9]
-
+const black = 0x132132, white = 0xfffaed
+const snow = color(white), night = color(black), horn = color(0xc8875c)
+const STAND = .32
 export const buildPenguin: IceBuilder<PenguinPose> = (ctx, scale = 1) => {
   const root = new Group()
+  root.name = 'Adélie'
   root.scale.setScalar(scale)
   const body = joint(root,'body')
-  const head = joint(body,'head',.018,.219)
-  const eyes = joint(head,'eyes',.045,.081)
-  const jaw = joint(head,'jaw',.076,.057)
-  const nose = joint(head,'nose',.168,.069)
-
-  const suit = new Sculpt(ctx,body,'Adélie bib')
-  const skin = { grain: .08, steps: 2, rings: 12 }
-  suit.loft([
-    [-.051,-.285,0,.019,.031],[-.027,-.251,0,.078,.086],[-.012,-.181,0,.13,.117],
-    [0,-.071,0,.158,.135],[0,.029,0,.154,.136],[.015,.126,0,.136,.122],
-    // Match the hood at the pivot and round the hidden cap so the
-    // last visible row doesn't tip sharply into the head.
-    [.017,.172,0,.115,.11],[.018,.219,0,.102,.102],[.018,.264,0,.09,.09],
-  ], p => {
-    // Black runs down the back and round the throat. The bib ends in one curve, highest at the
-    // middle of the throat and falling toward the flippers; both edges are blended over a row
-    // of the mesh, so the line is smooth where a hard test on each vertex made a sawtooth.
-    const front = smooth(p.x - (-.014 + Math.max(0,p.y-.085)*.51), -.02, .02)
-    const under = smooth(BIB_TOP - BIB_FALL*(p.z/.11)**2 - p.y, -.014, .014)
-    return mix(night, snow, front*under)
-  }, { ...skin, rings: 15 })
-  suit.finish()
-  const cap = new Sculpt(ctx,head,'Velvet hood')
-  // A matching ring count keeps the black hood flush with the throat.
-  // Below the pivot the hood turns inside the bib on a spherical collar.
-  cap.loft([
-    [0,-.1,0,.025],[0,-.075,0,.069],[0,-.035,0,.096],[0,0,0,.102],[.006,.05,0,.097,.095],
-    [.011,.095,0,.087,.085],[.015,.128,0,.07,.069],[.016,.15,0,.042,.042],[.016,.163,0,.01],
-  ], black, { ...skin, rings: 15, steps: 3 })
-  cap.loft([[.071,.072,0,.024,.031],[.106,.073,0,.019,.025],[.15,.071,0,.011,.015],[.168,.068,0,.004]],
-    p => p.x > .146 ? horn : night, { ...skin, rings: 8 })
-  cap.finish()
-  const bill = new Sculpt(ctx,jaw,'Lower mandible')
-  bill.loft([[0,0,0,.009,.019],[.05,0,0,.008,.018],[.085,.003,0,.004,.009]],0xb86748,{...skin,rings:7})
-  bill.finish()
-  const glints = new Sculpt(ctx,eyes,'White eye rings',true)
-  for (const s of sides) {
-    // A low dome set into the head along the head's own normal there, so the white ring lies on
-    // the surface and a small dark eye rises a few millimetres from it. The disc used to stand
-    // straight out sideways, a sixth of the head's width proud: from the front it showed past the
-    // silhouette like an ear. The white rim still shows through a blink.
-    const [nx, ny, nz] = EYE_NORMAL
-    glints.loft([-.002, .002, .0045].map((d, i) =>
-      [nx*d, ny*d, s*(EYE_SURFACE + nz*d), [.018, .0105, .002][i]]),
-    (_, _top, _side, t) => t < .42 ? snow : night, {axis:[1,0,0],rings:12,steps:3})
-  }
-  glints.finish()
-  const tail = new Sculpt(ctx,joint(body,'tail',-.058,-.222),'Stiff tail')
-  tail.loft([[-.148,-.096,0,.004,.012],[-.078,-.057,0,.019,.047],[0,0,0,.031,.058]],black,{...skin,rings:8})
-  tail.finish()
+  const tail = joint(body,'tail',-.069,-.214)
+  const chest = joint(body,'chest',0,.07)
+  const throat = joint(chest,'throat',.014,.092)
+  const head = joint(throat,'head',.007,.067)
+  const eyes = joint(head,'eyes',.044,.065)
+  const jaw = joint(head,'jaw',.077,.043)
+  const nose = joint(head,'nose',.17,.057)
+  const neck = new Chain([chest,throat,head],nose,[.32,.71,1.1],[.12,.32,.56])
+  const way = new V(0,1,0)
+  const coat = strand(root,tail,[
+    {bone:body,at:new V(-.092,-.237),way:new V(1,.62,0),soft:.058},
+    {bone:chest,at:new V(0,.07),way,soft:.073},
+    {bone:throat,at:new V(0,.162),way,soft:.056},
+    {bone:head,at:new V(0,.225),way,soft:.044},
+  ])
   const limbs = sides.map(s => {
-    const wing = joint(body,s < 0 ? 'flipperL' : 'flipperR',0,.133,.109*s)
-    const foot = joint(body,s < 0 ? 'footL' : 'footR',-.025,-.244,.058*s)
-    const blade = new Sculpt(ctx,wing,'White edged flipper')
-    blade.loft([[0,.027,0,.031,.017],[0,-.028,s*.025,.054,.021],
-      [-.018,-.088,s*.042,.066,.019],[-.044,-.155,s*.048,.062,.016],
-      [-.072,-.215,s*.049,.047,.012],[-.09,-.246,s*.048,.029,.01],
-      [-.098,-.258,s*.046,.008,.005]],
-    (_,top) => top < -.76 ? snow : night, {...skin,rings:10})
-    blade.finish()
-    const web = new Sculpt(ctx,foot,'Webbed toes')
-    // Three stations: the toes' rounded end was a fourth, which the far level could not afford.
-    web.loft([[-.028,-.023,0,.021,.026],[.025,-.057,s*.007,.021,.04],
-      [.127,-.065,s*.022,.006,.043]],pink,{...skin,rings:8,steps:1})
-    web.finish()
-    return { s, wing, foot }
+    const wing = joint(chest,s < 0 ? 'flipperL' : 'flipperR',0,.06,s*.107)
+    const tip = joint(wing,'blade',-.036,-.137,s*.052)
+    const foot = joint(body,s < 0 ? 'footL' : 'footR',-.02,-.244,s*.058)
+    const shoulder = {at:new V(0,.13,s*.12),way:new V(0,0,s),along:.05,across:.038}
+    const heel = {at:new V(-.02,-.241,s*.059),way:new V(0,-1,s*.37),along:.037,across:.028}
+    return {s,wing,tip,foot,shoulder,heel}
   })
+  const suit = new Sculpt(ctx,body,'Hood and bib',false,coat)
+  suit.loft([
+    [-.192,-.292,0,.009,.019],[-.129,-.269,0,.042,.051],[-.04,-.238,0,.074,.083],
+    [-.014,-.181,0,.126,.116],[0,-.075,0,.157,.134],[0,.024,0,.155,.136],
+    [.011,.117,0,.135,.122],[.017,.159,0,.116,.108],[.018,.201,0,.098,.094],
+    [.022,.241,0,.099,.098],[.029,.284,0,.096,.091],[.03,.32,0,.083,.081],
+    [.031,.352,0,.063,.064],[.032,.371,0,.037,.04],[.032,.38,0,.009,.01],
+  ],p => {
+    const front = smooth(p.x+.012-Math.max(0,p.y-.085)*.55,-.023,.023)
+    const bib = smooth(.194-.047*(p.z/.106)**2-p.y,-.014,.014)
+    return mix(night,snow,front*bib)
+  },{grain:.08,rings:14,nearRings:17,steps:3,fixedUp:[-1,0,0],sockets:limbs.flatMap(l=>[l.shoulder,l.heel])})
+  suit.over(fixed(root,head)).loft([[.098,.288,0,.026,.031],[.139,.29,0,.018,.024],
+    [.176,.289,0,.011,.014],[.191,.284,0,.004]],
+  (_,top,side,t) => mix(night,horn,smooth(t,.56,1)*(.65-.31*top+.04*side)),{grain:.08,rings:8})
+  suit.over(fixed(root,jaw)).loft([[.097,.271,0,.009,.019],[.151,.272,0,.008,.016],
+    [.184,.276,0,.004,.009]],0xb86748,{grain:.08,rings:7,near:true})
+  const glass = new Sculpt(ctx,eyes,'White eye rings',true)
+  for (const {s,wing,tip,foot,shoulder,heel} of limbs) {
+    glass.loft([[-.003,-.001,s*.077,.018],[0,0,s*.082,.016],[.002,.0005,s*.086,.01],
+      [.003,.001,s*.088,.002]],(_, _top, _side, t) => t < .48 ? snow : night,
+    {axis:[1,0,0],rings:10,steps:2,near:true})
+    suit.over(strand(root,coat,[
+      {bone:wing,at:shoulder.at,way:shoulder.way,soft:.029},
+      {bone:tip,at:new V(-.036,-.007,s*.159),way:new V(-.17,-1,0),soft:.073},
+    ])).limb(shoulder,[
+      [.002,.119,s*.139,.043,.019],[-.009,.067,s*.152,.063,.019],
+      [-.032,.004,s*.158,.064,.017],[-.059,-.053,s*.16,.052,.013],
+      [-.085,-.104,s*.16,.029,.009],[-.101,-.13,s*.155,.006,.004],
+    ],(_,top,flank)=>mix(night,snow,smooth(-top-.36*s*flank,.64,1)),{rings:9,steps:2,grain:.08})
+    suit.over(fixed(root,foot)).limb(heel,[
+      [-.022,-.267,s*.058,.026,.027],[-.014,-.294,s*.062,.019,.033],
+      [.038,-.305,s*.073,.014,.043],[.111,-.312,s*.084,.006,.039],
+    ],(p,_,side,t)=>{
+      p.x -= .014*t*t*(1-Math.cos(side*7))
+      return mix(horn,color(0xffad83),t)
+    },{rings:7,steps:1,grain:.08})
+  }
+  glass.finish()
+  suit.finish()
   return { root, model: {
-    length: .70, stand: .32, nose, halfExtents: new Vector3(.223,.39,.20),
+    length:.70, stand:STAND, nose, halfExtents:new V(.225,.39,.21),
     pose(p) {
-      const prone = unit(p.prone), display = unit(p.display)*(1-prone)
-      const gait = unit(p.gait)*(1-MathUtils.smoothstep(prone,0,.5))
-      body.rotation.set(.19*gait*Math.sin(p.stride),0,-Math.PI/2*prone)
-      // Tipped over about its middle a penguin's belly would hang a hand's breadth off the ice: let it down.
-      body.position.y = -.161*MathUtils.smoothstep(prone,.3,1)
-      look(head, eyes, p, .62, 1.47*prone + 1.1*display)
-      jaw.rotation.z = -.32*unit(p.bill)
-      for (const {s,wing,foot} of limbs) {
-        const step = s * gait * Math.cos(p.stride)
-        const spread = Math.max(unit(p.flipperSpread),display)
-        // Once the body tips forward, its X axis points down. Roll the
-        // paddle flat first, then sweep it out without lifting the tip.
+      const prone = unit(p.prone), call = unit(p.display)*(1-prone)
+      const gait = unit(p.gait)*(1-smooth(prone,0,.5))
+      // One step per 16 cm, measured from the distance along the file. Transfer weight before lifting a foot.
+      const stride = p.stride*.5, rock = Math.sin(stride*2*Math.PI)*gait
+      body.rotation.set(.115*rock,0,-Math.PI/2*prone)
+      body.position.set(0,.012*rock*rock-.161*smooth(prone,.3,1),.022*rock)
+      tail.rotation.z = .08*prone-.08*gait
+      neck.spread(-.91*signed(p.headYaw),1.42*prone+1.03*call-signed(p.headPitch)*.8,
+        .37*signed(p.headRoll)-.105*rock)
+      throat.position.y = .092+.023*call
+      eyes.scale.y = 1-.97*unit(p.blink)
+      jaw.rotation.z = -.35*unit(p.bill)
+      for (const {s,wing,tip,foot} of limbs) {
+        const phase = stride+(s>0 ? 0 : .5), u = phase-Math.floor(phase)
+        const flight = Math.max(0,2*u-1)
+        const reach = u < .5 ? .08-.32*u : -.08+.16*smooth(flight,0,1)
+        const high = Math.sin(Math.PI*flight)
+        if (gait) {
+          // The sole travels back precisely as far as the body travels forward through stance.
+          foot.quaternion.copy(body.quaternion).invert()
+          foot.position.set(-.02+gait*reach,-.244+.042*high*gait,s*.058)
+            .sub(body.position).applyQuaternion(foot.quaternion)
+        } else {
+          foot.position.set(-.02,-.244,s*.058)
+          foot.rotation.set(0,0,-1.48*prone+s*.42*prone*unit(p.kick)*Math.sin(p.kickPhase))
+        }
+        const spread = Math.max(unit(p.flipperSpread),.66*call)
+        // Turn each blade flat before the belly meets the ice, with the tip trailing behind.
         const stroke = signed(p.flap)
-        const sweep = (1-prone)*spread*1.44 + prone*(.07+.47*spread)
+        const sweep = (1-prone)*spread*1.15 + prone*(.07+.47*spread)
         const roll = (1-prone)*(-stroke*.82) + prone*(1.25-.34*stroke)
-        wing.rotation.set(-s*sweep, s*roll, -.14*step, 'XYZ')
-        foot.rotation.z = -.31*step - 1.48*prone + s*.38*prone*unit(p.kick)*Math.sin(p.kickPhase)
-        foot.position.y = -.244 + .047*Math.max(0,step)
+        wing.rotation.set(-s*sweep,s*roll,-.12*s*rock)
+        tip.rotation.set(s*.14*spread,s*.15*stroke,-.08*call)
       }
     },
   } }
