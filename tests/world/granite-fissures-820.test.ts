@@ -1,14 +1,12 @@
 /**
- * Granite fissures (#820): walk-in clefts and joint gullies cut into fresh Alpine worlds. The bugs a
+ * Granite fissures (#820): walk-in clefts and joint gullies cut into Alpine worlds. The bugs a
  * player would hit: a trough narrow enough to trap a wheel (the 0.35 m to 10 m rule), a cut wall
- * ending in mid air, a cleft floor too steep to drive back out, an old link or saved world opening
- * on different ground, or a fissure cut into a road.
+ * ending in mid air, a cleft floor too steep to drive back out, two players in one world on
+ * different ground, or a fissure cut into a road.
  */
 import { beforeAll, describe, expect, it } from 'vitest'
 import { alpineFissures } from '../../shared/previewParams'
-import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
-import { ALPINE_SHELVES_LINK_VERSION, LINK_VERSIONS } from '../../shared/worldLinkVersion'
-import { applyPlanet } from '../../src/world/planets'
+import { applyPlanet, applyWorldLink, encodeWorld } from '../../src/world/planets'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -17,7 +15,7 @@ import { FISSURES, type GraniteFissure } from '../../src/world/terrain/alpineGeo
 import { ROAD_FLAT_HALF } from '../../src/world/terrain/roadConstants'
 
 const SEEDS = [894493, 2024, 4242, 123, 555]
-const worlds = new Map<number, { off: TerrainData; on: TerrainData; saved: TerrainData }>()
+const worlds = new Map<number, { off: TerrainData; on: TerrainData }>()
 
 beforeAll(() => {
   for (const seed of SEEDS) {
@@ -26,7 +24,6 @@ beforeAll(() => {
     worlds.set(seed, {
       off: generateTerrain(seed, { ...base, alpineFissures: 0 }),
       on: generateTerrain(seed, { ...base, alpineFissures: 1 }),
-      saved: generateTerrain(seed, { ...base, alpineFissures: undefined }),
     })
   }
 }, 240_000)
@@ -71,11 +68,17 @@ function widths(off: TerrainData, on: TerrainData, f: GraniteFissure, kind: 'cle
 }
 
 describe('granite fissures (#820)', () => {
-  it('are off by default, stamped on for fresh Alpine worlds, and share the #820 link version', () => {
-    expect(alpineFissures.def.default).toBe(0)
-    expect(ALPINE_SIERRA_SETTINGS['terrain.alpineFissures']).toBe(1)
-    const row = LINK_VERSIONS.find(r => r.id === 'terrain.alpineFissures')
-    expect(row).toMatchObject({ version: ALPINE_SHELVES_LINK_VERSION, value: 1, legacy: 0 })
+  // The owner (#1054): better ground reaches every world, saved ones too. A link made before the clefts,
+  // or after, opens on them, and no link names the setting.
+  it('open from old and new Alpine links alike', () => {
+    expect(alpineFissures.def.default).toBe(1)
+    applyWorldLink('alpine.894493~terrain.alpineRevision=2')
+    expect(currentTerrainSettings()).toMatchObject({ alpineRevision: 2, alpineFissures: 1 })
+    applyPlanet('alpine', 894493, { nameSeed: 0, fresh: true })
+    const link = encodeWorld()
+    expect(link).not.toContain('terrain.alpineFissures=')
+    applyWorldLink(link)
+    expect(currentTerrainSettings().alpineFissures).toBe(1)
   })
 
   it('the Alpine worlds have clefts and gullies', () => {
@@ -128,12 +131,5 @@ describe('granite fissures (#820)', () => {
       }
     })
 
-    it(`a saved world without the setting keeps its ground, seed ${seed}`, () => {
-      const { off, saved } = worlds.get(seed)!
-      expect(saved.graniteFissures).toBeUndefined()
-      let diff = 0
-      for (let k = 0; k < off.heights.length; k++) if (off.heights[k] !== saved.heights[k]) diff++
-      expect(diff).toBe(0)
-    })
   }
 })

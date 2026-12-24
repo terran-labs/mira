@@ -31,8 +31,8 @@ const SHELF_PAD_CLEAR = 90
 /**
  * Granite shelves (#820), the last pass to carve the ground, just before the forest: roads, rivers,
  * lakes, caves and structures are all in place, so nothing cuts a shelf afterwards and the shelves
- * keep clear of all of them. Fresh Alpine worlds only (terrain.alpineShelves, stamped at creation),
- * so a saved world keeps its ground.
+ * keep clear of all of them. Every revision 2 Alpine world, saved or new: better ground carries no link
+ * row (#1054). terrain.alpineShelves defaults on and is kept only to turn the pass off while tuning.
  *
  * Cost: it runs in the terrain worker during world entry and freezes no frame. Measured 23 December
  * 2026 on the M5 (Apple M5 Max, Node 24, shared and busy at the time), shelves and goat ledges
@@ -59,9 +59,9 @@ export const graniteShelvesPass: TerrainPass = {
 
 /**
  * Granite fissures (#820): walk-in clefts from the shelves' ends and joint gullies down the hillsides
- * (alpineGeo/fissures.ts), on the ground the shelves left and before the forest. Fresh Alpine worlds
- * only (terrain.alpineFissures, stamped at creation), so a saved world keeps its ground. Shares the
- * shelves' keep-outs, built once per world.
+ * (alpineGeo/fissures.ts), on the ground the shelves left and before the forest. Every Alpine world of
+ * revision 2 or later, saved ones and old links included (#1054); terrain.alpineFissures 0 is for
+ * tuning. Shares the shelves' keep-outs, built once per world.
  *
  * Cost: 5 to 12 ms per world on Nexus (Apple M3 Ultra, Node 24, busy), seeds 894493, 4, 7, 42, 4242,
  * 1, 99, 123, 2024 and 555, 23 December 2026 (data.timings.alpineFissures). Not yet measured on a phone.

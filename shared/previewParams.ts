@@ -511,23 +511,24 @@ export const alpineGeomorph = defineParam<number>({
 /**
  * Granite shelves (#820). 1 carves drivable shelves into a revision 2 Alpine world's ordinary granite
  * hillsides, each with an approach a vehicle can climb and leave by (src/world/terrain/alpineGeo/shelves.ts).
- * Fresh Alpine worlds stamp this on (shared/alpineSierra.ts); a saved world without it keeps its ground.
+ * Better in every way, so it carries no link row (#1054): every revision 2 Alpine world, saved or new,
+ * opens with it on, and the pass gates on biome and revision. 0 is kept for tuning only.
  * The same default on beta and production (#680).
  */
 export const alpineShelves = defineParam<number>({
   id: 'terrain.alpineShelves', label: 'Granite shelves (#820)',
-  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
+  group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
 })
 
 /**
  * Granite fissures (#820). 1 cuts walk-in clefts back into the hill from shelf floors and shallow joint
  * gullies down ordinary granite hillsides in a revision 2 Alpine world (src/world/terrain/alpineGeo/
- * fissures.ts). Fresh Alpine worlds stamp this on (shared/alpineSierra.ts); a saved world without it
- * keeps its ground. The same default on beta and production (#680).
+ * fissures.ts). On in every such world, saved ones and old links included (#1054); 0 is for tuning.
+ * The same default on beta and production (#680).
  */
 export const alpineFissures = defineParam<number>({
   id: 'terrain.alpineFissures', label: 'Granite clefts and gullies (#820)',
-  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
+  group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
 })
 
 /**

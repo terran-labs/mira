@@ -17,7 +17,7 @@
  *   changes inside the tread, where the shader does not read it, so filtering never shows.
  *
  * One texel per heightfield cell, wrapping like the world. RGBA8 (A unused): 1 MB for a 2048 m world.
- * Only worlds with shelves (alpineShelves, ALPINE_SHELVES_LINK_VERSION) build it; every other world keeps
+ * Only worlds with shelves (terrain.alpineShelves) build it; every other world keeps
  * the shader's mask off and draws exactly as before.
  */
 import type { GraniteShelf } from './shelves'

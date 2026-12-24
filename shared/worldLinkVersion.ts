@@ -50,19 +50,9 @@ export const LINK_VERSION_KEY = 'v'
 /** The version the new Alpine river banks (#816) ship in. Assigned at acceptance, in shipping order. */
 export const ALPINE_RIVER_BANKS_VERSION = 1
 
-/**
- * The granite shelves' link version (#820). Numbers are assigned at acceptance in the order features
- * ship, so this is the one place it is written; tests and tools read it from here.
- */
-export const ALPINE_SHELVES_LINK_VERSION = 3
-
 /** Every versioned world setting, oldest first. */
 export const LINK_VERSIONS: readonly LinkVersionRow[] = [
   { version: ALPINE_RIVER_BANKS_VERSION, id: 'terrain.alpineRiverBanks', value: 1, legacy: 0, recipes: ['alpine'], sierra: true },
-  // #820: drivable granite shelves on the ordinary Alpine hillside, fresh Sierra worlds only.
-  { version: ALPINE_SHELVES_LINK_VERSION, id: 'terrain.alpineShelves', value: 1, legacy: 0, recipes: ['alpine'], sierra: true },
-  // #820: clefts and gullies, shipping with the shelves under the same number (one version for #820's ground).
-  { version: ALPINE_SHELVES_LINK_VERSION, id: 'terrain.alpineFissures', value: 1, legacy: 0, recipes: ['alpine'], sierra: true },
 ]
 
 /** The newest link version (0 while no row exists). */
