@@ -45,7 +45,7 @@ export const LINK_VERSION_KEY = 'v'
  * The granite shelves' link version (#820). Numbers are assigned at acceptance in the order features
  * ship, so this is the one place it is written; tests and tools read it from here.
  */
-export const ALPINE_SHELVES_LINK_VERSION = 2
+export const ALPINE_SHELVES_LINK_VERSION = 3
 
 /** Every versioned world setting, oldest first. */
 export const LINK_VERSIONS: readonly LinkVersionRow[] = [
