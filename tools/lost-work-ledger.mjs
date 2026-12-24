@@ -114,16 +114,19 @@ export function worktreesFrom(rescue, now, limit = 2 * 3_600_000) {
 }
 
 /** `git log <args> | git patch-id --stable`, each with its own time limit: ending a shell leaves its two gits running. */
-function patchIds(cwd, args) {
-  return new Promise((done, fail) => {
-    const limit = { cwd, timeout: 600_000 }, log = spawn('git', ['log', '--no-merges', '--no-ext-diff', '--no-textconv', '--format=commit %H', '-p', ...args], { ...limit, stdio: ['ignore', 'pipe', 'ignore'] })
-    const ids = spawn('git', ['patch-id', '--stable'], { ...limit, stdio: [log.stdout, 'pipe', 'ignore'] })
-    let text = ''
-    log.stdout.destroy() // patch-id holds its own end: this process must not keep the pipe open
-    log.on('error', fail); ids.on('error', fail)
-    ids.stdout.setEncoding('utf8').on('data', (d) => { text += d })
-    ids.on('close', (code) => (code ? fail(new Error('git patch-id did not finish')) : done(text)))
-  })
+async function patchIds(cwd, args) {
+  const limit = { cwd, timeout: 600_000 }, log = spawn('git', ['log', '--no-merges', '--no-ext-diff', '--no-textconv', '--format=commit %H', '-p', ...args], { ...limit, stdio: ['ignore', 'pipe', 'ignore'] })
+  const ids = spawn('git', ['patch-id', '--stable'], { ...limit, stdio: [log.stdout, 'pipe', 'ignore'] })
+  let text = ''
+  log.stdout.destroy() // patch-id holds its own end: this process must not keep the pipe open
+  ids.stdout.setEncoding('utf8').on('data', (d) => { text += d })
+  // Both must have ended well: patch-id takes a log that was cut off for one that was finished, and the
+  // commits missing from it would then count as holding no work.
+  await Promise.all([[log, 'git log'], [ids, 'git patch-id']].map(([child, name]) => new Promise((done, fail) => {
+    child.on('error', fail)
+    child.on('close', (code) => (code === 0 ? done() : fail(new Error(`${name} did not finish`))))
+  })))
+  return text
 }
 
 /** Worktrees touched in the last week that hold commits on no remote branch, or edits to tracked files. */
@@ -260,6 +263,7 @@ async function readRecord({ root, common, out, state, memory, noWalk }) {
   record.jobs = jobsFresh ? collector.rows.map((j) => ({ ...j, endedAt: time(j.endedAt) })) : []
   const hidden = await part('the Nexus jobs that hid a failure', false, async () => readHidden(root, out))
   record.hidden = hidden?.rows ?? null
+  record.keep = hidden?.keep ?? null
   record.nexusAt = hidden?.readAt ?? null
 
   const list = await accepted
@@ -280,6 +284,7 @@ async function readRecord({ root, common, out, state, memory, noWalk }) {
   const found = (await walked) ?? { from: 'memory', at: memory.treesAt ?? null, rows: memory.worktrees ?? [] }
   record.looked = { looked: found.looked, total: found.total, from: found.from }
   record.treesAt = found.at
+  record.firstAt = memory.firstAt ?? now // where a page that has never read them counts from
   // An older check may list commits that have been pushed since. One question settles all of them.
   if (found.from !== 'walk') try {
     const heads = [...new Set(found.rows.filter((w) => w.unpushed && w.head).map((w) => w.head))]
@@ -343,7 +348,7 @@ async function main(argv) {
   try { memory = JSON.parse(readFileSync(dataFile, 'utf8')) } catch { /* the first run here */ }
 
   const record = await readRecord({ root, common, out, state, memory: { ...memory.memory, worktrees: memory.worktrees, treesAt: memory.treesAt }, noWalk: flag('--no-walk') })
-  if (record.hidden) rememberHidden(out, record.hidden)
+  if (record.keep) rememberHidden(out, record.keep)
   const verdict = judge(record)
   const asks = record.asked && judgeAsks({ ...record.asked, answers, threads: record.threads, now: record.now, standing: standingOf(record.asked.issues, verdict.rows, verdict.attention) })
   const actions = []
@@ -366,7 +371,7 @@ async function main(argv) {
   const hidden = (record.hidden ?? []).reduce((n, h) => ({ ...n, [h.verdict]: (n[h.verdict] ?? 0) + 1 }), {})
   const data = { version: 1, at: new Date(record.now).toISOString(), seconds: Math.round((Date.now() - started) / 1000), headline: verdict.headline, stopped: verdict.stopped, stoppers: verdict.stoppers, counts: verdict.counts,
     problems: record.problems, actions, beta: record.beta, looked: record.looked, treesAt: record.treesAt, nexusAt: record.nexusAt, hidden, meant: (record.hidden ?? []).filter((h) => h.verdict === 'meant').map((h) => ({ job: h.job, issue: h.issue, words: String(h.meantToFail).slice(0, 200) })), accounts: record.accounts, rows: verdict.rows, triage: triage(verdict.rows), asks, skipped: record.asked?.skipped, worktrees: record.worktrees,
-    memory: { nudged, accepted, asks: record.asked ? { quoted: record.asked.quoted, issues: [...record.asked.issues], readAt: record.asked.readAt } : memory.memory?.asks } }
+    memory: { firstAt: record.firstAt, nudged, accepted, asks: record.asked ? { quoted: record.asked.quoted, issues: [...record.asked.issues], readAt: record.asked.readAt } : memory.memory?.asks } }
   for (const [file, text] of [[dataFile, JSON.stringify(data, null, 1)], [join(out, 'ledger.html'), page(data)]]) writeWhole(file, text)
   console.log(verdict.headline)
   for (const p of record.problems) console.log(`Could not see everything: ${p.source}: ${p.text}`)

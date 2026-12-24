@@ -11,7 +11,9 @@
 # This Mac's interface must never go unresponsive (the owner). Everything runs at nice 19 with background
 # disk priority. The page is rebuilt once an hour whatever the load: 36 seconds of processor time on
 # 24 December 2026, spread over six minutes at a load of 40. Reading the worktrees costs more than all
-# the rest together, so that waits for a one minute load of 12 or less (the coordinator, the same day).
+# the rest together, so that waits for a one minute load of 12 or less (the coordinator, the same day). A
+# turn with both, not the first one in a new folder: 105 seconds of processor time in 115, one core's worth,
+# with 450 git processes, at most four at once.
 # A turn looks for that every ten minutes, and the page says how old the last reading is, in red past six
 # hours. Two turns never run at once: a lock file holds the process id. A turn that fails is not tried
 # again for an hour, and a step that takes over fifteen minutes is ended with everything it started.
@@ -64,7 +66,7 @@ plist() {
   </array>
   <key>WorkingDirectory</key><string>$ROOT</string>
   <key>EnvironmentVariables</key>
-  <dict><key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
+  <dict><key>PATH</key><string>/opt/homebrew/opt/node@24/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
   <key>StartInterval</key><integer>600</integer>
   <key>RunAtLoad</key><true/>
   <key>ProcessType</key><string>Background</string>
@@ -85,12 +87,13 @@ STEP='
   my $pid = fork; die "cannot fork\n" unless defined $pid;
   if (!$pid) { setpgrp(0, 0); exec @ARGV or die "cannot run $ARGV[0]\n" }
   setpgrp($pid, $pid);
-  $SIG{ALRM} = sub { $late = 1; kill "TERM", -$pid };
-  $SIG{TERM} = $SIG{INT} = sub { $late = 1; kill "TERM", -$pid };
+  # Asked to stop, and ended five seconds later if it does not listen.
+  my $end = sub { kill $late ? "KILL" : "TERM", -$pid; $late = 1; alarm($limit < 5 ? $limit : 5) };
+  $SIG{ALRM} = $SIG{TERM} = $SIG{INT} = $end;
   alarm $limit;
   while (waitpid($pid, 0) < 0 && $!{EINTR}) {}
   my $rc = $? & 127 ? 128 + ($? & 127) : $? >> 8;
-  if ($late) { sleep 2; kill "KILL", -$pid; $rc = 142 }
+  if ($late) { alarm 0; sleep 2; kill "KILL", -$pid; $rc = 142 }
   exit $rc;
 '
 # Waited for in the background, because sh acts on a signal only between commands it waits for this way.
@@ -105,9 +108,10 @@ run() {
   mkdir -p "$DIR" && chmod 700 "$DIR" || exit 1
   # Touched when an attempt starts, so one that fails is not repeated every ten minutes.
   paged="$DIR/page.tried"; read_trees="$DIR/worktrees.tried"
-  trees=no
+  trees=no; page=no
   if quiet && due "$read_trees"; then trees=yes; fi
-  if [ $trees = no ] && ! due "$paged"; then exit 0; fi
+  if due "$paged"; then page=yes; fi
+  if [ $trees = no ] && [ $page = no ]; then exit 0; fi
   lock="$DIR/job.pid"
   holder="$(cat "$lock" 2>/dev/null || true)"
   # Only a living ledger job holds the lock: a process id left by a crash may since be anybody's.
@@ -122,13 +126,17 @@ run() {
   # Keep the log short; launchd appends to it.
   if [ -f "$DIR/job.log" ] && [ "$(wc -l < "$DIR/job.log")" -gt 400 ]; then tail -200 "$DIR/job.log" > "$DIR/job.log.draft" && cat "$DIR/job.log.draft" > "$DIR/job.log"; rm -f "$DIR/job.log.draft"; fi
   say "START load $load"
-  touch "$paged"
+  [ $page = no ] || touch "$paged"
   cd "$ROOT" || exit 1
   # No automatic maintenance: in a repository with over a thousand worktrees it would be the heaviest step.
   low git -c maintenance.auto=false -c gc.auto=0 fetch --quiet origin || say "could not fetch; the page says what is missing"
-  low node "$HERE/nexus-collector.mjs" --out "$DIR/nexus-collector.json" >/dev/null || say "the Nexus collector failed; the page says how old its record is"
+  [ $page = no ] || low node "$HERE/nexus-collector.mjs" --out "$DIR/nexus-collector.json" >/dev/null || say "the Nexus collector failed; the page says how old its record is"
   # Asked again: those two may have taken many minutes.
-  if [ $trees = yes ] && ! quiet; then say "worktrees not read: load $load"; trees=no; fi
+  if [ $trees = yes ] && ! quiet; then
+    say "worktrees not read: load $load"; trees=no
+    # This turn was only for them. A load that swings around the limit must not rebuild the page every ten minutes.
+    if [ $page = no ]; then say "END rc=0, the page is not due"; exit 0; fi
+  fi
   if [ $trees = yes ]; then
     touch "$read_trees"
     say "reading worktrees, load $load"

@@ -65,14 +65,20 @@ export function carries(cwd, target, sha) {
 /** Branches named by a `Left-behind: <branch> (<why>)` trailer in a git log text of trailer values. A name without a reason does not count. */
 export const parseLeftBehind = (text) => new Map(text.split('\n').map((l) => /^\s*(\S+)\s+\((.+)\)\s*$/.exec(l)).filter(Boolean).map((m) => [m[1], m[2]]))
 
-/** Commits since `previous` that a later commit takes back by git's own words. A revert that was itself reverted takes nothing back. */
-function takenBack(cwd, previous, rev) {
-  const undone = new Set()
-  for (const entry of git(cwd, 'log', '--format=%x00%H%n%B', `${previous}..${rev}`).split('\0').filter(Boolean)) {
-    if (undone.has(entry.slice(0, 40))) continue
-    for (const m of entry.matchAll(/This reverts commit ([0-9a-f]{40})/g)) undone.add(m[1])
+/** Reverts since `previous` by git's own words, as [the revert, what it takes back]. One that was itself reverted takes nothing back. */
+function reverts(cwd, previous, rev) {
+  const pairs = [], undone = new Set()
+  for (const entry of git(cwd, 'log', '--topo-order', '--format=%x00%H%n%B', `${previous}..${rev}`).split('\0').filter(Boolean)) {
+    const by = entry.slice(0, 40)
+    if (!undone.has(by)) for (const m of entry.matchAll(/This reverts commit ([0-9a-f]{40})/g)) { undone.add(m[1]); pairs.push([by, m[1]]) }
   }
-  return [...undone]
+  return pairs
+}
+
+/** Whether `sha` has the change of commit `c`, or of what merge `c` brought: as that commit, or as a copy picked from one to the other. */
+function shares(cwd, sha, c) {
+  if (inside(cwd, c, sha)) return true
+  try { return git(cwd, 'cherry', sha, c, `${c}^`).split('\n').some((l) => l.startsWith('-')) } catch { return false }
 }
 
 /** Compare a train with the list. @returns { missing, left, carried }. Throws when it cannot tell where the last beta ended. */
@@ -85,12 +91,13 @@ export function checkTrain(cwd, rev, accepted = readAccepted(cwd)) {
     const named = parseLeftBehind(lines.join('\n'))
     if (named.size && git(cwd, 'rev-parse', `${parent}^{tree}`) === tree) for (const [branch, why] of named) if (!left.has(branch)) left.set(branch, why)
   }
-  const undone = takenBack(cwd, previous, rev)
-  // Taken back: a commit of the branch, or the merge that brought it.
-  const reverted = (sha) => undone.find((c) => (inside(cwd, c, sha) && !inside(cwd, c, previous)) || (inside(cwd, sha, c) && !inside(cwd, sha, `${c}^1`)))
+  const pairs = reverts(cwd, previous, rev)
+  // Taken back on the way here: a commit of the branch, a copy of one, or the merge that brought it. A revert
+  // the accepted work holds itself is part of that work.
+  const reverted = (sha) => pairs.find(([by, c]) => !shares(cwd, sha, by) && ((shares(cwd, sha, c) && !inside(cwd, c, previous)) || (inside(cwd, sha, c) && !inside(cwd, sha, `${c}^1`))))?.[1]
   const out = { missing: [], left: [], carried: [] }
   for (const a of accepted) {
-    const held = carries(cwd, rev, a.sha), back = held && undone.length ? reverted(a.sha) : null
+    const held = carries(cwd, rev, a.sha), back = held ? reverted(a.sha) : null
     if (left.has(a.branch) && (!held || back)) out.left.push({ ...a, why: left.get(a.branch) })
     else if (held && !back) out.carried.push(a)
     else out.missing.push({ ...a, back })
@@ -107,10 +114,12 @@ function hiddenIn(cwd, sha, branch) {
   const issue = issueOf(branch), open = rows.filter((r) => r.verdict === 'open')
   let live = null
   try { live = resolveLiveBeta((cmd, args) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }))?.commit } catch { /* then nothing is excused */ }
-  // A failure on the beta itself is every branch's starting point, and no reason to hold one of them back.
-  const beta = open.filter((r) => r.branch !== branch && live && graph.contains(sha, r.tip) && inside(cwd, r.tip, live))
   // A branch that has moved on still counts, and so does a job whose branch nobody can name any more, by its issue.
-  const mine = open.filter((r) => !beta.includes(r) && (r.branch === branch || graph.contains(sha, r.tip) || (!r.branch && issue && r.issue === issue)))
+  const about = open.filter((r) => r.branch === branch || graph.contains(sha, r.tip) || (!r.branch && issue && r.issue === issue))
+  // A failure on the beta itself is every branch's starting point, and no reason to hold one of them back.
+  // Branches are cut from the tip of its release branch, which is the beta and its release notes.
+  const onBeta = (tip) => inside(cwd, tip, live) || yes(cwd, 'diff', '--quiet', live, tip, '--', ':/', ':(top,exclude)release-notes')
+  const beta = about.filter((r) => live && onBeta(r.tip)), mine = about.filter((r) => !beta.includes(r))
   return { mine, beta }
 }
 

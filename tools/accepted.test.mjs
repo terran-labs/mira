@@ -42,7 +42,7 @@ writeFileSync(process.argv[3], JSON.stringify({ version: 1, fields: 3, at, goodA
   const commit = (file, ...more) => { writeFileSync(join(repo, file), file); git('add', '-A'); git('commit', '-qm', file, ...more); return git('rev-parse', 'HEAD') }
   git('init', '-q', '-b', 'train'); git('init', '-q', '--bare', origin); git('remote', 'add', 'origin', origin)
   const beta = commit('game'); git('push', '-q', 'origin', 'HEAD:refs/heads/main')
-  writeFileSync(join(repo, 'release-notes/betas.tsv'), `v26.12.2403\ttag\t${beta}\t2026-12-24 11:00 PST\n`); commit('record')
+  writeFileSync(join(repo, 'release-notes/betas.tsv'), `v26.12.2403\ttag\t${beta}\t2026-12-24 11:00 PST\n`); git('add', '-A'); git('commit', '-qm', 'record')
   for (const name of ['fix/943-mist', 'fix/933-audit']) { git('checkout', '-q', '-b', name, beta); commit(name.replace('/', '-')); git('push', '-q', 'origin', name) }
   git('checkout', '-q', 'train')
   const accepted = (...args) => runs(process.execPath, ['tools/accepted.mjs', ...args], { cwd: repo, env, encoding: 'utf8' })
@@ -111,6 +111,43 @@ describe('the real tools on a small train', { concurrency: true }, () => {
     // A list that cannot be read is not an empty list.
     git('remote', 'set-url', 'origin', join(dir, 'gone.git'))
     assert.equal((await ship()).done, 'the accepted list could not be read; nothing released (see TRAIN CHECK above)')
+  }))
+
+  // Bug: a branch that had reverted a commit of its own counted as taken back, and stopped a train that carried all of it.
+  test('a revert counts when the train made it, and not when it is part of the accepted work', inFolder(async ({ git, beta, commit, accepted }) => {
+    const start = (name) => git('checkout', '-q', '-b', name, beta), undo = (what) => { git('revert', '--no-edit', what); return git('rev-parse', 'HEAD') }
+    start('fix/21-changed-its-mind'); commit('first-try'); undo('HEAD'); commit('second-try')
+    start('fix/22-back-again'); commit('there'); undo('HEAD'); undo('HEAD'); commit('and-more')
+    start('fix/23-picked'); const one = commit('one'), back = undo('HEAD'), two = commit('two')
+    git('push', '-q', 'origin', 'fix/21-changed-its-mind', 'fix/22-back-again', 'fix/23-picked')
+    for (const name of ['fix/21-changed-its-mind', 'fix/22-back-again', 'fix/23-picked']) assert.equal((await accepted('accept', name)).status, 0)
+    git('checkout', '-q', 'train'); git('merge', '-q', '--no-ff', '-m', 'Merge 21 and 22', 'fix/21-changed-its-mind', 'fix/22-back-again'); git('cherry-pick', one, back, two)
+    assert.match((await accepted('check')).stdout, /OK, 3 accepted in the train, 0 left behind by name, 0 missing/)
+    // Bug: the copy that was picked onto the train is another commit than the accepted one, and its revert went unseen.
+    undo('HEAD')
+    const { status, stdout } = await accepted('check')
+    assert.match(stdout, /MISSING fix\/23-picked .*taken back by the revert/)
+    assert.match(stdout, /STOP, 2 accepted in the train, 0 left behind by name, 1 missing/); assert.equal(status, 1)
+  }))
+
+  // Bug: a "before" run on the beta a branch was built on was filed under the branch, by the issue number in its name.
+  test("a run on the beta's own commit speaks neither for nor against a branch built on it", inFolder(async ({ git, beta, commit, accepted, nexus }) => {
+    const FILE = 'tests/world/far-look.test.ts', minutes = (n) => new Date(Date.now() - n * 60_000).toISOString()
+    git('push', '-q', 'origin', 'train:refs/heads/release/beta-3540'); const newer = git('rev-parse', 'train')
+    git('checkout', '-q', '-b', 'fix/1013-far-look', beta); const failed = commit('far-look'); git('push', '-q', 'origin', 'fix/1013-far-look')
+    git('reset', '-q', '--hard', newer); const again = commit('far-look-again'); git('push', '-q', '--force', 'origin', 'fix/1013-far-look')
+    const job = { job: '1224-101010-run-3c2d797ad', issue: 1013, branch: 'fix/1013-far-look', tip: failed, state: 'failed', rc: 0, endedAt: minutes(60), text: 'rc=0, but tests failed', tests: [FILE], failedTests: [FILE], passedTests: [], meantToFail: null }
+    const pass = (tip, branch = null) => ({ ...job, job: 'later', tip, branch, state: 'passed', endedAt: minutes(5), failedTests: [], passedTests: [FILE] })
+    for (const branch of [null, 'fix/1013-far-look']) { nexus([job, pass(newer, branch)]); assert.equal((await accepted('accept', 'fix/1013-far-look')).status, 1) }
+    nexus([job, pass(again)]); assert.equal((await accepted('accept', 'fix/1013-far-look')).status, 0)
+    // The other way round: a failure of the beta itself, or of its record commit, does not hold the branch back. One of the next train does.
+    for (const [tip, branch] of [[beta, null], [newer, null], [newer, 'fix/1013-far-look']]) {
+      nexus([{ ...job, tip, branch }])
+      const r = await accepted('accept', 'fix/1013-far-look'); assert.deepEqual([r.status, /on the beta already/.test(r.stdout)], [0, true], r.stderr)
+    }
+    git('checkout', '-q', 'train'); const next = commit('next-train'); git('push', '-q', 'origin', 'train:refs/heads/release/beta-3541')
+    git('checkout', '-q', 'fix/1013-far-look'); git('reset', '-q', '--hard', next); commit('on-the-next'); git('push', '-q', '--force', 'origin', 'fix/1013-far-look')
+    nexus([{ ...job, tip: next, branch: null }]); assert.equal((await accepted('accept', 'fix/1013-far-look')).status, 1)
   }))
 
   // Bug: #1004's job said passed while a test in it failed. Neither its branch nor one that contains it is accepted by accident.

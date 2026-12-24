@@ -17,6 +17,7 @@ export const DEFAULTS = Object.freeze({
   coordinatorIssues: 12, // so does one whose open checklist names more issues than this
   jobsMs: 15 * MINUTE, // how long a result may wait to be read
   treesMs: 6 * HOUR, // a worktree check older than this is shown in red (the coordinator, 24 December 2026)
+  treesStopMs: 24 * HOUR, // and one older than this stops new work: nobody can say nothing is lost (the coordinator)
   nexusMs: 2 * HOUR, // the same for the Nexus jobs, which each turn of the job reads
   parkedMs: 14 * 24 * HOUR, // a line on the issue parks a branch this long, then it is asked about again (the coordinator)
 })
@@ -108,7 +109,7 @@ export function parkedLines(comments) {
 }
 
 /**
- * @param record { now, beta: {version, at, train}, branches, accepted, worktrees, threads, accounts, jobs, hidden, treesAt, nexusAt }
+ * @param record { now, beta: {version, at, train}, branches, accepted, worktrees, threads, accounts, jobs, hidden, treesAt, firstAt, nexusAt }
  *   A part that could not be read is null, and is named in `record.problems` as { source, text }.
  * @returns { headline, stopped, stoppers, rows, counts, attention }; attention(issue) says who is on an issue
  */
@@ -252,10 +253,14 @@ export function judge(record, overrides = {}) {
   // A run that could not see is never a green light, and an old reading takes the shine off one.
   const late = (at, limit) => at !== undefined && (at === null || now - at > limit)
   const unseen = [late(record.treesAt, options.treesMs) && 'the worktrees', late(record.nexusAt, options.nexusMs) && 'the Nexus jobs'].filter(Boolean)
-  const headline = blind.length ? `New work is stopped: this run could not read ${blind.map((p) => p.source).join(' or ')}`
-    : stoppers.length ? `New work is stopped: ${stoppers.length} row${stoppers.length > 1 ? 's' : ''} red for more than two hours`
-      : unseen.length ? `New work may start, but this page has no recent reading of ${unseen.join(' or ')}` : 'New work may start'
-  return { headline, stopped: blind.length > 0 || stoppers.length > 0, stoppers: stoppers.map((r) => r.key), rows, counts, attention: (issue) => attention({ issue }, null) }
+  // Never read at all: counted from the first page, so a new install on a busy Mac gets its day.
+  const unread = record.treesAt === undefined ? 0 : now - (record.treesAt ?? record.firstAt ?? now)
+  const stops = blind.length ? [`this run could not read ${blind.map((p) => p.source).join(' or ')}`]
+    : [stoppers.length && `${stoppers.length} row${stoppers.length > 1 ? 's' : ''} red for more than two hours`,
+      unread > options.treesStopMs && (record.treesAt ? `the worktrees were last read ${age(unread)} ago` : `the worktrees have not been read once in ${age(unread)}`)].filter(Boolean)
+  const headline = stops.length ? `New work is stopped: ${stops.join(', and ')}`
+    : unseen.length ? `New work may start, but this page has no recent reading of ${unseen.join(' or ')}` : 'New work may start'
+  return { headline, stopped: stops.length > 0, stoppers: stoppers.map((r) => r.key), rows, counts, attention: (issue) => attention({ issue }, null) }
 }
 
 /**

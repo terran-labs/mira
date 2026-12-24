@@ -47,19 +47,29 @@ test('a turn reads the worktrees only on a quiet Mac, waits an hour after any at
     assert.equal(job(['run'], { FAKE_LOAD: '12.5' }).stdout, '')
     // The first quiet moment reads them, even while the page is new, and then not again for an hour.
     assert.match(job(['run']).stdout, /reading worktrees, load 3.0[\s\S]*END rc=0/)
-    assert.deepEqual(calls().slice(2), [collect, rescue, ledger])
+    assert.deepEqual(calls().slice(2), [rescue, ledger])
     assert.equal(job(['run']).stdout, '')
     // The Mac got busy while the first steps ran: the load is asked for again.
-    old('worktrees.tried'); fake('node', `${works}\necho 40 > "$FAKE_LOAD_FILE"`)
-    assert.match(job(['run']).stdout, /START load 3.0[\s\S]*worktrees not read: load 40/)
-    assert.deepEqual(calls().slice(5), [collect, ledger])
+    old('worktrees.tried', 'page.tried'); fake('node', `${works}\necho 40 > "$FAKE_LOAD_FILE"`)
+    assert.match(job(['run']).stdout, /START load 3.0[\s\S]*worktrees not read: load 40[\s\S]*END rc=0$/m)
+    assert.deepEqual(calls().slice(4), [collect, ledger])
+    // Bug: a load that swings around the limit rebuilt the page every ten minutes. Now the page keeps to its hour.
+    rmSync(join(dir, 'load')); fake('sysctl', 'n=$(cat "$FAKE_LOAD_FILE" 2>/dev/null || echo 3); echo 40 > "$FAKE_LOAD_FILE"; echo "{ $n 1.0 1.0 }"')
+    assert.match(job(['run']).stdout, /START load 3[\s\S]*worktrees not read: load 40\n.*END rc=0, the page is not due\n$/)
+    assert.equal(calls().length, 6)
+    fake('sysctl', 'echo "{ ${FAKE_LOAD:-3.0} 1.0 1.0 }"')
 
     // Bug: a step that hangs was ended, and the git and gh it had started went on. And a failed turn came back every ten minutes.
-    old('page.tried'); fake('node', `sleep 30 & echo $! > ${grandchild}; wait`)
+    old('page.tried'); utimesSync(join(out, 'worktrees.tried'), new Date(), new Date()); fake('node', `sleep 30 & echo $! > ${grandchild}; wait`)
     assert.match(job(['run'], { MIRA_LEDGER_LIMIT_S: '1' }).stdout, /the Nexus collector failed[\s\S]*END rc=142/)
     assert.equal(alive(Number(readFileSync(grandchild, 'utf8'))), false)
     assert.equal(existsSync(join(out, 'job.pid')), false)
     assert.equal(job(['run']).stdout, '')
+    // Bug: a step that ignores the request to stop held the lock for ever.
+    old('page.tried'); fake('node', `case "$1" in *collector*) trap "" TERM; echo $$ > ${grandchild}; sleep 30; sleep 30 ;; esac`)
+    assert.match(job(['run'], { MIRA_LEDGER_LIMIT_S: '1' }).stdout, /the Nexus collector failed[\s\S]*END rc=0/)
+    assert.equal(alive(Number(readFileSync(grandchild, 'utf8'))), false)
+    fake('node', `sleep 30 & echo $! > ${grandchild}; wait`)
     // Stopped by launchd in the middle of a step: the same, at once.
     old('page.tried'); rmSync(grandchild)
     const turn = spawn('sh', [join(repo, 'tools/ledger-job.sh'), 'run'], { cwd: repo, env, stdio: 'ignore' }); children.push(turn)

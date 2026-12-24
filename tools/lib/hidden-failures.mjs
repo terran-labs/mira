@@ -9,6 +9,8 @@ import { issueOf } from '../unshipped-report.mjs'
 
 // What a record must hold: before 3 the collector let ordinary words excuse a failure.
 const FIELDS = 3
+// How long a failure that a pass has cleared is kept while its commit is on no train.
+const KEEP_MS = 60 * 24 * 3_600_000
 
 /** A file that is missing is null. One that cannot be read is an error, never "nothing to report". */
 const json = (file) => (existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null)
@@ -29,23 +31,26 @@ export function hiddenFailures(jobs, { settled = {}, proves }) {
   return jobs.filter((j) => j.state === 'failed' && j.rc === 0).map((j) => {
     // No list means nobody knows which files failed: then all the command names must pass, or everything.
     const files = j.failedTests?.length ? j.failedTests : full(j.tests) ? j.tests : [], said = settled[j.job]
-    const verdict = said && !/^real\b/.test(said) ? 'settled' : j.meantToFail && !said ? 'meant'
-      : passes.some((p) => p.endedAt > j.endedAt && covers(p.passedTests, files) && proves(j, p)) ? 'passed' : 'open'
-    return { ...j, files, verdict }
+    // Every pass that proves it, not only the first: `accept` asks later which of them is inside one tip.
+    const by = passes.filter((p) => p.endedAt > j.endedAt && covers(p.passedTests, files) && proves(j, p)).map((p) => p.job)
+    const verdict = said && !/^real\b/.test(said) ? 'settled' : j.meantToFail && !said ? 'meant' : by.length ? 'passed' : 'open'
+    return { ...j, files, by, verdict }
   })
 }
 
 /**
  * The commit graph above origin/main, read once: asking git about each pair of commits took minutes.
- * contains(b, a): b holds a. knows(c): c is here and not on main. branchOf(c, issue): the branch on
+ * contains(b, a): b holds a. knows(c): c is here and not on main. released(c): c is on main or on a train,
+ * the ground under many branches and no one branch's own work. branchOf(c, issue): the work branch on
  * origin that holds c, by its tip if one does, else the one for that issue, else the only one.
+ * ranOn(c, name): a run on c was a run of that branch: c is its tip, or no other branch holds c.
  */
 export function commitGraph(root, commits) {
   const git = (args, input) => execFileSync('git', args, { cwd: root, input, encoding: 'utf8', maxBuffer: 256 << 20, timeout: 120_000, stdio: ['pipe', 'pipe', 'ignore'] })
   const refs = git(['for-each-ref', '--format=%(objectname) %(refname:lstrip=3)', 'refs/remotes/origin']).split('\n').filter(Boolean).map((l) => l.split(' ')).filter(([, name]) => name !== 'HEAD' && name !== 'main')
   const wanted = [...new Set([...commits.filter(Boolean), ...refs.map(([sha]) => sha)])]
   const here = wanted.length ? git(['cat-file', '--batch-check=%(objectname) %(objecttype)'], wanted.join('\n')).split('\n').filter((l) => l.endsWith(' commit')).map((l) => l.split(' ')[0]) : []
-  const children = new Map(), known = new Set()
+  const children = new Map(), known = new Set(), present = new Set(here)
   if (here.length) for (const line of git(['rev-list', '--parents', '--stdin'], [...here, '--not', 'origin/main'].join('\n')).split('\n').filter(Boolean)) {
     const [commit, ...parents] = line.split(' ')
     known.add(commit)
@@ -61,43 +66,66 @@ export function commitGraph(root, commits) {
     return above.get(a)
   }
   const contains = (b, a) => Boolean(a) && (a === b || holders(a).has(b))
+  const trains = refs.filter(([, name]) => name.startsWith('release/')), work = refs.filter(([, name]) => !/^(release|preview)\//.test(name))
+  const released = (c) => present.has(c) && (!known.has(c) || trains.some(([sha]) => contains(sha, c)))
+  const holding = (c) => (released(c) ? [] : work.filter(([sha]) => contains(sha, c)))
   const branchOf = (commit, issue) => {
-    const work = refs.filter(([sha, name]) => !/^(release|preview)\//.test(name) && contains(sha, commit)).map(([sha, name]) => ({ sha, name }))
-    return (work.find((r) => r.sha === commit) ?? work.find((r) => issue && issueOf(r.name) === issue) ?? (work.length === 1 ? work[0] : null))?.name ?? null
+    const on = holding(commit)
+    return (on.find(([sha]) => sha === commit) ?? on.find(([, name]) => issue && issueOf(name) === issue) ?? (on.length === 1 ? on[0] : null))?.[1] ?? null
   }
-  return { contains, knows: (c) => known.has(c), branchOf }
+  const ranOn = (commit, branch) => { const on = holding(commit); return on.some(([sha, name]) => name === branch && (sha === commit || on.length === 1)) }
+  return { contains, knows: (c) => known.has(c), released, branchOf, ranOn }
 }
 
 /**
- * Everything on record: the collector's 48 hours, the open ones remembered from before that, and what
- * people settled. @param within only a pass on a commit inside this one counts: what `accept` asks.
- * @returns { rows, readAt, graph }; readAt is when Nexus was last read well, null when it cannot be told
+ * Everything on record: the collector's 48 hours, what was kept from before that, and what people settled.
+ * @param within only a pass on a commit inside this one counts: what `accept` asks
+ * @returns { rows, readAt, graph, keep }; readAt is when Nexus was last read well, null when it cannot be
+ *   told; keep is for rememberHidden
  */
 export function readHidden(root, folder, { within = null } = {}) {
   const record = json(join(folder, 'nexus-collector.json')), kept = json(join(folder, 'hidden-failures.json')), settled = json(join(folder, 'answers.json')) ?? {}
-  const usable = record?.version === 1 && record.fields >= FIELDS, rows = usable ? record.rows : []
-  const seen = new Set(rows.map((j) => j.job))
-  const jobs = [...rows, ...(kept?.rows ?? []).filter((j) => !seen.has(j.job))].map((j) => ({ ...j, endedAt: at(j.endedAt) }))
+  const usable = record?.version === 1 && record.fields >= FIELDS, now = usable ? record.rows : []
+  const seen = new Set(now.map((j) => j.job))
+  const jobs = [...now, ...[...(kept?.rows ?? []), ...(kept?.passes ?? [])].filter((j) => !seen.has(j.job))].map((j) => ({ ...j, endedAt: at(j.endedAt) }))
   const graph = commitGraph(root, [within, ...jobs.map((j) => j.tip)])
-  // A name found once is kept: after the branch has moved, its old commit is on no branch at all.
-  const names = new Map(Object.entries(kept?.branches ?? {}))
-  const branch = (j) => { if (!names.has(j.job)) names.set(j.job, j.branch ?? graph.branchOf(j.tip, j.issue)); return names.get(j.job) }
+  // A name found once is kept: after the branch has moved, its old commit is on no branch at all. But a run
+  // on a beta's own commit, such as a "before" run, is a run of no work branch, whatever it was called.
+  const names = new Map(Object.entries(kept?.branches ?? {})), found = new Map()
+  const named = (j) => (graph.released(j.tip) ? null : names.get(j.job) ?? j.branch ?? null)
+  const branch = (j) => { if (!found.has(j.job)) found.set(j.job, named(j) ?? graph.branchOf(j.tip, j.issue)); return found.get(j.job) }
   const proves = (failed, pass) => {
     if (within && !graph.contains(within, pass.tip)) return false
     if (graph.contains(pass.tip, failed.tip)) return true
-    // The fix may have been folded into the commit that failed. Then the pass is on the same branch, and
-    // not on a commit the failed one was built on, which says nothing about it.
-    return Boolean(branch(failed)) && branch(failed) === branch(pass) && graph.knows(pass.tip) && !graph.contains(failed.tip, pass.tip)
+    // The fix may have been folded into the commit that failed. Then the pass was a run of the same branch,
+    // and not of a commit the failed one was built on, which says nothing about it.
+    const name = branch(failed)
+    return Boolean(name) && (named(pass) === name || graph.ranOn(pass.tip, name)) && graph.knows(pass.tip) && !graph.contains(failed.tip, pass.tip)
   }
-  return { readAt: usable ? at(record.goodAt) : null, graph, rows: hiddenFailures(jobs, { settled, proves }).map((j) => ({ ...j, branch: branch(j) })) }
+  const rows = hiddenFailures(jobs, { settled, proves }).map((j) => ({ ...j, branch: branch(j) }))
+  return { readAt: usable ? at(record.goodAt) : null, graph, rows, keep: worthKeeping(jobs, rows, graph) }
 }
 
 /**
- * Keep the open ones: the queue's record goes back 48 hours, and a failure stays one for longer. And keep
- * every branch name found, or a failure cleared by a pass on its branch would come back once that moved.
+ * The queue's record goes back 48 hours, and a failure stays one for longer. One that a pass has cleared is
+ * kept as well, with that pass, until it is on a train or KEEP_MS old: a branch cut from the failing commit
+ * may be offered later, without the fix. And every branch name found is kept, the passes' names too, or a
+ * failure cleared by a run of its branch would come back once that branch moved.
  */
-export function rememberHidden(folder, rows) {
+function worthKeeping(jobs, rows, graph) {
+  const kept = rows.filter((h) => h.verdict === 'open' || (h.verdict === 'passed' && !graph.released(h.tip) && Date.now() - h.endedAt < KEEP_MS))
+  const branches = Object.fromEntries(rows.filter((h) => h.branch).map((h) => [h.job, h.branch])), byJob = new Map(jobs.map((j) => [j.job, j])), passes = new Map()
+  for (const h of kept) for (const job of h.by) {
+    const { tip, issue, state, endedAt, passedTests } = byJob.get(job)
+    passes.set(job, { job, tip, issue, state, endedAt, passedTests })
+    if (h.branch && !graph.contains(tip, h.tip)) branches[job] = h.branch
+  }
+  return { version: 1, branches, rows: kept.map(({ tail, files, by, verdict, ...h }) => h), passes: [...passes.values()] }
+}
+
+/** Written whole beside the page, by the page alone: `accept` only reads it. */
+export function rememberHidden(folder, keep) {
   const file = join(folder, 'hidden-failures.json'), draft = `${file}.${process.pid}.draft`
-  writeFileSync(draft, JSON.stringify({ version: 1, branches: Object.fromEntries(rows.filter((h) => h.branch).map((h) => [h.job, h.branch])), rows: rows.filter((h) => h.verdict === 'open').map(({ tail, files, verdict, ...h }) => h) }, null, 1), { mode: 0o600 })
+  writeFileSync(draft, JSON.stringify(keep, null, 1), { mode: 0o600 })
   renameSync(draft, file)
 }

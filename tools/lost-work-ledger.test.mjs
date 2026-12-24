@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { asksFrom, judgeAsks, parseAnswer, quotedOn, standingOf } from './lib/ledger-asks.mjs'
-import { hiddenFailures } from './lib/hidden-failures.mjs'
+import { hiddenFailures, readHidden } from './lib/hidden-failures.mjs'
 import { issuesIn, judge, labelsFor, nudgesFor, parkedLines, triage } from './lib/ledger-judge.mjs'
 import { page } from './lib/ledger-page.mjs'
 import { threadsFrom, worktreesFrom } from './lost-work-ledger.mjs'
@@ -82,8 +82,8 @@ test('triage gathers red rows under the thread that last held them, with what it
 test("the owner's requests: one row each, answered by an issue that moves, a recorded answer, or red after an hour", () => {
   const said = (n, text, at = NOW - 5 * H) => ({ key: `abcd1234:${n}`, at, text, thread: 'Factory', threadId: 'builder-1' })
   const pads = 'The lily pads should smoothly move around when vehicles get close to them.'
-  const { asks, skipped } = asksFrom([said(1, pads), said(2, pads), said(3, 'From the M5 coordinator thread, for your information only.'), said(4, 'I just switched you to another account, please continue now.'), said(5, 'Yes.'),
-    said(6, 'Horns should stay on for as long as the key is pressed.'), said(7, 'Please disable it on all layers below high.'), said(8, 'What is the status of the arch right now?'), said(9, 'Make the snow deeper on the north side please.', NOW - H / 2)])
+  const { asks, skipped } = asksFrom([said(1, pads), said(2, pads), said(3, 'From the kite thread, a note about the kite string.'), said(4, 'Just switched you to the blue kite account, carry on flying.'), said(5, 'Yes.'),
+    said(6, 'Horns should stay on for as long as the key is pressed.'), said(7, 'Please paint the third windmill a warmer red.'), said(8, 'What is the status of the windmill right now?'), said(9, 'Make the snow deeper on the north side please.', NOW - H / 2)])
   assert.deepEqual([asks.length, asks[0].also.length, skipped], [5, 1, { relayed: 1, housekeeping: 1, short: 1 }])
   const quoted = quotedOn(asks, [{ number: 1051, text: `He said:\n> The lily pads should smoothly move around when vehicles get close to them!` }, { number: 1039, text: '"horns should stay on for as long as the key is pressed"' }])
   assert.deepEqual(quoted, { 'abcd1234:1': [1051], 'abcd1234:6': [1039] })
@@ -197,6 +197,14 @@ test('lost work stops new work after two hours, and a run that could not see nev
   assert.equal(verdict({ branches: [branch({ labels: ['built-unshipped', 'later'] })] }).stopped, false)
   assert.equal(verdict({ treesAt: NOW - H, nexusAt: NOW - H }).headline, 'New work may start')
   assert.equal(verdict({ treesAt: NOW - 7 * H, nexusAt: null }).headline, 'New work may start, but this page has no recent reading of the worktrees or the Nexus jobs')
+  // The coordinator, 24 December: past a day without a look at the worktrees, nobody can say nothing is lost.
+  const day = (over) => { const v = verdict({ nexusAt: NOW, ...over }); return [v.stopped, v.headline] }
+  assert.deepEqual(day({ treesAt: NOW - 23.9 * H }), [false, 'New work may start, but this page has no recent reading of the worktrees'])
+  assert.deepEqual(day({ treesAt: NOW - 25 * H }), [true, 'New work is stopped: the worktrees were last read 25 h ago'])
+  assert.deepEqual(day({ treesAt: NOW - 25 * H, branches: [branch()], threads: [thread()] }), [true, 'New work is stopped: 1 row red for more than two hours, and the worktrees were last read 25 h ago'])
+  // Never read: a new page has its day too, and no longer.
+  assert.deepEqual(day({ treesAt: null, firstAt: NOW - 23.9 * H }), [false, 'New work may start, but this page has no recent reading of the worktrees'])
+  assert.deepEqual(day({ treesAt: null, firstAt: NOW - 25 * H }), [true, 'New work is stopped: the worktrees have not been read once in 25 h'])
   const blind = verdict({ threads: null, branches: [branch()], problems: [{ source: 'the threads', blind: true, text: 'x' }] })
   assert.equal(blind.headline, 'New work is stopped: this run could not read the threads')
   assert.match(blind.rows[0].reasons[0].text, /Wake unknown/)
@@ -274,7 +282,7 @@ function fakeRecord(dir) {
   const ledger = (...flags) => runs(process.execPath, [fileURLToPath(new URL('./lost-work-ledger.mjs', import.meta.url)), '--out', out, '--host-state', host, ...flags], { cwd: repo, env, encoding: 'utf8' })
   const data = () => JSON.parse(readFileSync(join(out, 'ledger.json'), 'utf8'))
   const refs = () => execFileSync('git', ['for-each-ref'], { cwd: origin, encoding: 'utf8' })
-  return { git, ledger, data, refs, log, out, old }
+  return { git, ledger, data, refs, log, out, old, bin, repo }
 }
 const inFolder = (work) => async () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'mira-ledger-')))
@@ -306,11 +314,21 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     assert.equal(refs(), before)
   }))
 
-  test('a run that does not read the worktrees remembers them, and a hidden failure is remembered until somebody answers it', inFolder(async ({ git, ledger, data, out, old }) => {
+  test('a run that does not read the worktrees remembers them, and a hidden failure is remembered until somebody answers it', inFolder(async ({ git, ledger, data, out, old, bin, repo }) => {
+    // The first page on a new disk, without a look at the worktrees: the day it has for one counts from here.
+    await ledger('--no-walk'); const { firstAt } = data().memory
+    assert.deepEqual([data().treesAt, firstAt], [null, Date.parse(data().at)])
     assert.equal((await ledger()).status, 0)
+    assert.equal(data().memory.firstAt, firstAt)
     // A run that does not read the worktrees keeps what the last one found, until it has been pushed.
     const disk = () => data().rows.filter((r) => r.key.startsWith('disk:')).map((r) => r.reasons[0].text), checked = data().treesAt
     assert.equal((await ledger('--no-walk')).status, 0)
+    assert.deepEqual([disk(), data().treesAt], [['On this disk only: 1 commit on no remote branch and 1 changed file not committed.'], checked])
+    // Bug: a git log cut off in the middle was taken for a short one, and the commits after the cut held "no work".
+    const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
+    writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase "$*" in log*--format=commit*) exit 143 ;; esac\nexec ${real} "$@"\n`, { mode: 0o755 })
+    await ledger(); rmSync(join(bin, 'git'))
+    assert.match(data().problems.map((p) => p.text).join(), /git log did not finish/)
     assert.deepEqual([disk(), data().treesAt], [['On this disk only: 1 commit on no remote branch and 1 changed file not committed.'], checked])
     git('push', '-q', 'origin', 'HEAD:refs/heads/fix/12-nobody', '--force'); await ledger('--no-walk')
     assert.deepEqual(disk(), ['On this disk only: 1 changed file not committed.'])
@@ -333,6 +351,11 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     // A later pass on the same branch speaks for it after the fix was folded in. One on the commit below it does not.
     const below = git('commit-tree', `${job.tip}^{tree}`, '-p', 'main', '-m', 'below'), above = git('commit-tree', `${job.tip}^{tree}`, '-p', below, '-m', 'above')
     collected(job, pass(amended)); assert.equal(await hidden(), 0)
+    // Two days later the queue has forgotten both, and the branch has moved on: still cleared. But a branch cut from the failing commit is asked about.
+    git('push', '-q', '--force', 'origin', `${git('commit-tree', `${amended}^{tree}`, '-p', 'main', '-m', 'rebased')}:refs/heads/fix/12-nobody`)
+    collected(); assert.equal(await hidden(), 0); assert.equal(await hidden(), 0)
+    const cut = git('commit-tree', `${job.tip}^{tree}`, '-p', job.tip, '-m', 'cut from it'), asked = (within) => readHidden(repo, out, { within }).rows.map((h) => h.verdict)
+    assert.deepEqual([asked(null), asked(cut), asked(amended)], [['passed'], ['open'], ['passed']])
     collected({ ...job, tip: above }, { ...pass(below), branch: 'fix/12-nobody' }); assert.equal(await hidden(), 1)
     // A record in an older form, or one that cannot be read, excuses nothing and is said to be missing.
     writeFileSync(join(out, 'nexus-collector.json'), JSON.stringify({ version: 1, fields: 2, goodAt: new Date().toISOString(), ok: true, rows: [pass(job.tip)] })); assert.equal(await hidden(), 1)
