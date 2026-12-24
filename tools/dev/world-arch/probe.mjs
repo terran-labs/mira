@@ -68,6 +68,34 @@ export function watchHeights() {
   return true
 }
 
+/**
+ * Runs in the page: time the room switch, every setting it changes and every draw. A setting's
+ * time includes all that listens to it, and any setting set from there. Returns what it could reach.
+ */
+export function watchWork() {
+  const probe = window.__archProbe, net = window.miraNet ?? window.miraChat?.net, reached = []
+  if (!probe || probe.work) return reached
+  probe.work = []
+  const wrap = (on, name, kind, label) => {
+    const was = on?.[name]
+    if (typeof was !== 'function') return
+    reached.push(name)
+    on[name] = function (...args) {
+      const at = probe.now()
+      try { return was.apply(this, args) } finally {
+        const ms = probe.now() - at
+        // Settings are set all the time in play; only the slow ones say anything.
+        if (kind !== 'setting' || ms > 1) probe.work.push({ kind, label: label?.(args) ?? name, at, ms })
+        if (probe.work.length > 20000) probe.work.splice(0, 10000)
+      }
+    }
+  }
+  wrap(net, 'switchRoom', 'switch')
+  wrap(window.mira.params, 'set', 'setting', args => String(args[0]))
+  wrap(window.mira.game, 'drawPresentedWorld', 'draw')
+  return reached
+}
+
 /** Runs in the page: everything the probe knows of the time between two moments of its clock. */
 export function between({ from, to }) {
   const probe = window.__archProbe, inside = r => r.at >= from && r.at < to
@@ -77,6 +105,8 @@ export function between({ from, to }) {
     modules: probe.modules.filter(inside).map(r => ({ ...r, at: r.at - from })),
     timerGaps: overlap(probe.timerGaps), frameGaps: overlap(probe.frameGaps),
     frames: probe.frames.filter(t => t >= from && t < to).length,
+    // The switch begins a moment before the hold's own clock is read.
+    work: (probe.work ?? []).filter(w => w.at + w.ms > from && w.at < to).map(w => ({ ...w, at: w.at - from })),
     room: probe.room.filter(inside).map(r => ({ ...r, at: r.at - from })),
     terrain: performance.getEntriesByType('measure').filter(m => m.name.startsWith('mira:terrain ') && m.startTime + m.duration >= from && m.startTime < to)
       .map(m => ({ name: m.name.slice('mira:terrain '.length), at: m.startTime - from, ms: m.duration })),
@@ -128,6 +158,14 @@ export function describeParts(name, parts, length) {
   const sync = parts.pipelines.filter(p => p.kind.startsWith('sync')), async = parts.pipelines.filter(p => p.kind.startsWith('async'))
   const last = async.reduce((a, p) => Math.max(a, p.wait === null ? Infinity : p.at + p.wait), 0)
   lines.push(`${name} pipelines: ${async.length} beside the frame${async.length ? `, longest ${ms(Math.max(...async.map(p => p.wait ?? 0)))}, the last ready ${last === Infinity ? 'after the end' : `at ${ms(last)}`}` : ''}; ${sync.length} in the frame (${ms(sum(sync.map(p => p.call)))} in the call); ${parts.modules.length} shader modules (${ms(sum(parts.modules.map(p => p.call)))})`)
+  if (async.length) {
+    const told = p => `${family(p.label)} asked at ${ms(p.at)}, ready at ${p.wait === null ? 'no time seen' : ms(p.at + p.wait)}`
+    lines.push(`${name} pipelines, the last to be ready: ${[...async].sort((a, b) => (b.wait === null ? Infinity : b.at + b.wait) - (a.wait === null ? Infinity : a.at + a.wait)).slice(0, 5).map(told).join('; ')}`)
+  }
+  const slowest = (kind, n) => (parts.work ?? []).filter(w => w.kind === kind).sort((a, b) => b.ms - a.ms).slice(0, n)
+  const switched = slowest('switch', 1)[0], settings = slowest('setting', 8), draws = slowest('draw', 4)
+  if (switched) lines.push(`${name} room switch: ${ms(switched.ms)} in the page${settings.length ? `; slowest settings: ${settings.map(w => `${w.label} ${ms(w.ms)}`).join(', ')}` : ''}`)
+  if (draws.length) lines.push(`${name} draws, in the page: ${draws.map(w => `${ms(w.ms)} at ${ms(w.at)}`).join(', ')}`)
   const kinds = new Map()
   for (const p of parts.pipelines) { const key = `${family(p.label)}${p.kind.startsWith('sync') ? ' (in the frame)' : ''}`; kinds.set(key, (kinds.get(key) ?? 0) + 1) }
   if (kinds.size) lines.push(`${name} pipelines by name: ${[...kinds].sort((a, b) => b[1] - a[1]).slice(0, 24).map(([k, n]) => `${k} ${n}`).join(', ')}`)
