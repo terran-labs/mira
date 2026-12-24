@@ -25,6 +25,8 @@ const CLIMB_DEG = 14
 const CLIMB = Math.tan(CLIMB_DEG * Math.PI / 180)
 // A cell this near a road centre line was graded by the road (carriageway and shoulder).
 const ROAD_HALF = 11.5
+// Road cells in a row a road-free way may take: across a road, never along it.
+const CROSS = 7
 /** Height bands above the arrival pad, metres. */
 const BANDS = [-1e9, 0, 15, 40, 70, 100, 140, 180, 230, 1e9]
 
@@ -68,26 +70,33 @@ async function report(seed: number) {
   const padY = at(pi, pj)
 
   // The same flood as the shelves test: step and cell slope both within the climb.
-  // `noRoad` shuts every road-graded cell at or above the 15 m band, so the second figure
-  // counts only ground a driver reaches without a road doing the climbing. Roads on the
-  // valley floor stay open: the pad itself sits on one.
+  // `noRoad` asks what a driver reaches without a road doing the climbing: at or above the 15 m
+  // band a road may be crossed (CROSS cells in a row, a graded width and a little) but not
+  // followed. Shutting road cells outright, the first form of this, read a side valley as closed
+  // wherever a road had been laid across its mouth. Roads on the valley floor stay open: the pad
+  // itself sits on one.
   const roadCell = (i: number, j: number) => d.roadDist[wrap(j) * n + wrap(i)] < ROAD_HALF
   const flood = (noRoad: boolean) => {
-    const seen = new Uint8Array(m * m), queue = new Int32Array(m * m)
+    // run: the fewest road cells in a row behind any way to the cell; 255 is not reached.
+    const run = new Uint8Array(m * m).fill(255), queue = new Int32Array(m * m * (CROSS + 2))
     let qa = 0, qb = 0
-    seen[pj * m + pi] = 1; queue[qb++] = pj * m + pi
+    run[pj * m + pi] = 0; queue[qb++] = pj * m + pi
     while (qa < qb) {
-      const k = queue[qa++], i = k % m, j = (k - i) / m, y = at(i, j)
+      const k = queue[qa++], i = k % m, j = (k - i) / m, y = at(i, j), here = run[k]
       for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
         if (!di && !dj) continue
         const ii = wrap(i + di), jj = wrap(j + dj), r = jj * m + ii
-        if (seen[r] || slope[r] > CLIMB) continue
+        if (slope[r] > CLIMB) continue
         const yy = at(ii, jj)
         if (Math.abs(yy - y) / (c * Math.hypot(di, dj)) > CLIMB) continue
-        if (noRoad && yy - padY >= BANDS[2] && roadCell(ii, jj)) continue
-        seen[r] = 1; queue[qb++] = r
+        let next = 0
+        if (noRoad && yy - padY >= BANDS[2] && roadCell(ii, jj)) { next = here + 1; if (next > CROSS) continue }
+        if (next >= run[r]) continue
+        run[r] = next; queue[qb++] = r
       }
     }
+    const seen = new Uint8Array(m * m)
+    for (let k = 0; k < seen.length; k++) seen[k] = run[k] === 255 ? 0 : 1
     return seen
   }
   const seen = flood(false), seenNoRoad = flood(true)
