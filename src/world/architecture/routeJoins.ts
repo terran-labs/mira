@@ -1,3 +1,5 @@
+import type { RailGap } from './grammar'
+
 /** Clip guards to the exterior of the drivable surfaces at their own elevation. */
 type Point = [number, number, number]
 type Triangle = readonly [Point, Point, Point]
@@ -14,6 +16,8 @@ export interface GuardEdge {
   readonly section?: readonly [number, number, number]
   /** Offset toward the drop, used only to classify coincident road boundaries. */
   readonly outward: readonly [number, number]
+  /** Openings the plan marks for roads that join here. */
+  readonly openings?: readonly RailGap[]
 }
 
 interface RoadFace {
@@ -25,6 +29,9 @@ interface RoadFace {
 
 const CELL = 16
 const LEVEL_REACH = 0.55
+/** A road still coming down onto its plaza may cross the rim this far off its level, but only
+ * inside an opening the plan marks. Elsewhere a road that close is passing by and keeps the rail. */
+const OPENING_REACH = 1.5
 const EDGE_EPSILON = 0.0001
 
 function cross(a: Point, b: Point, x: number, z: number): number {
@@ -50,7 +57,20 @@ function clip(interval: Interval, a: number, b: number): boolean {
   return interval[0] < interval[1]
 }
 
-function coveredInterval(edge: GuardEdge, face: RoadFace): Interval | undefined {
+/** The part of an edge inside a marked opening, in plan. */
+function openInterval(edge: GuardEdge, gap: RailGap): Interval | undefined {
+  const dx = edge.to[0] - edge.from[0], dz = edge.to[2] - edge.from[2]
+  const ox = edge.from[0] - gap.x, oz = edge.from[2] - gap.z
+  const a = dx * dx + dz * dz, b = ox * dx + oz * dz
+  const under = b * b - a * (ox * ox + oz * oz - gap.radius * gap.radius)
+  if (a === 0 || under <= 0) return undefined
+  const root = Math.sqrt(under)
+  const start = Math.max(0, (-b - root) / a), end = Math.min(1, (-b + root) / a)
+  return start < end ? [start, end] : undefined
+}
+
+/** The parts of an edge that a road surface crosses, where the rail must give way. */
+function coveredIntervals(edge: GuardEdge, face: RoadFace): Interval[] {
   const [a, b, c] = face.corners
   const sign = Math.sign(face.area)
   const [dx, dz] = edge.outward
@@ -61,13 +81,23 @@ function coveredInterval(edge: GuardEdge, face: RoadFace): Interval | undefined 
     if (Math.abs(start) < EDGE_EPSILON && Math.abs(end) < EDGE_EPSILON) {
       // Contact with the same side of a coincident boundary leaves an exposed guard.
       const outside = sign * ((v[0] - u[0]) * dz - (v[2] - u[2]) * dx)
-      if (outside < 0) return undefined
-    } else if (!clip(interval, start, end)) return undefined
+      if (outside < 0) return []
+    } else if (!clip(interval, start, end)) return []
   }
   const rise = (p: Point) => a[1] + ((b[1] - a[1]) * value(p, c, a) + (c[1] - a[1]) * value(p, a, b)) / face.area - p[1]
   const start = rise(edge.from), end = rise(edge.to)
-  return clip(interval, LEVEL_REACH - start, LEVEL_REACH - end) &&
-    clip(interval, LEVEL_REACH + start, LEVEL_REACH + end) ? interval : undefined
+  const within = ([from, to]: Interval, reach: number): Interval[] => {
+    const part: Interval = [from, to]
+    return clip(part, reach - start, reach - end) && clip(part, reach + start, reach + end) ? [part] : []
+  }
+  const covered = within(interval, LEVEL_REACH)
+  for (const gap of edge.openings ?? []) {
+    const open = openInterval(edge, gap)
+    if (!open) continue
+    const part: Interval = [Math.max(interval[0], open[0]), Math.min(interval[1], open[1])]
+    if (part[0] < part[1]) covered.push(...within(part, OPENING_REACH))
+  }
+  return covered
 }
 
 function at(from: Point, to: Point, t: number): Point {
@@ -107,10 +137,7 @@ export class RouteGuards {
         }
       })
       const covered: Interval[] = []
-      for (const face of neighbors) {
-        const interval = coveredInterval(edge, face)
-        if (interval) covered.push(interval)
-      }
+      for (const face of neighbors) covered.push(...coveredIntervals(edge, face))
       covered.sort((a, b) => a[0] - b[0])
       let cursor = 0
       const retain = (end: number) => {
