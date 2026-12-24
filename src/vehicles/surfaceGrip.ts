@@ -33,6 +33,10 @@ export function gripAt(terrain: Terrain, x: number, z: number, y?: number): numb
   const kind = groundAt !== undefined ? groundAt.call(terrain, x, y!, z) : surfaceAt !== undefined ? surfaceAt.call(terrain, x, z) : undefined
   const raw = kind !== undefined ? surfaceGrip[kind]?.value : 1
   let g = Number.isFinite(raw) && raw > 0 ? raw : 1
+  if (y !== undefined && terrain.gripScaleAt !== undefined) {
+    const scale = terrain.gripScaleAt(x, y, z)
+    if (Number.isFinite(scale) && scale > 0) g *= scale
+  }
   const liquidKindAt = terrain.liquidKindAt
   if (liquidKindAt !== undefined && liquidKindAt.call(terrain, x, z) === 'water') {
     let wet = true

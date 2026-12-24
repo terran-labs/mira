@@ -30,7 +30,11 @@ import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
 import { createTerrainColliders, recenterTerrainColliders, reshapeTerrainColliders } from './collider'
 import { type GroundTiles, NotingSampler, changedGround, movedShore, movedThings, sameValue } from './groundTiles'
 import { adoptRealHoleState, applyRealHoleOpenings, realHoleState, realHoleTrial, supportBelowAt } from './caves/realHoles'
-import { createSeaIceCollider, seaFrozen } from './seaIce'
+import { createSeaIceCollider, raiseSeaIceCollider, seaFrozen, seaLeadRevision, setSeaLeads, updateSeaLeadSlots } from './seaIce'
+import { LeadKeeper } from './leadKeeper'
+import { LEAD_WATER_EPS, NO_SEA_LEVEL, leadEdgeAt, leadWallTiles, shelfGeometry, iceTopAt, type LeadPlan } from './seaLeads'
+import { activeFloeView, activeFloes } from './floes/mount'
+import type { FloeView } from './floes/Floes'
 import { alpineIceLine, alpineIceWaveScale, terrainSnowHeight } from './alpineIce'
 import { lavaSurfaceAt, liquidFlowAt } from './lava'
 import { magmaGeyserForce } from './geysers'
@@ -97,6 +101,8 @@ import { type SurfaceInput, type SurfaceKind, classifySurface } from './surface'
 import { LOOK_KALRAITH, kalraithObsidianZone } from './regionalGeology'
 import { materializationPointOf, spawnPointAt } from './spawn'
 import { GroundCover, coverMergeSupported } from './groundcover'
+import { GoatTrails } from './goatTrails/GoatTrails'
+import { JointSlots } from './goatTrails/JointSlots'
 import { carrySeamShift, resetSeamShift, seamShift } from './seamShift'
 import { Grottos } from './Grottos'
 import { createStarBlooms, freeBloomSkin, type BloomSkin } from './starBloom/StarBlooms'
@@ -115,7 +121,10 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
-import { createWorldFauna, hasWorldFaunaRecipe, type WorldFaunaHandle } from '../creatures/worldFauna'
+import { createCast, hasCast, type CastHandle } from '../creatures/cast'
+import { meetSpot } from '../creatures/meet'
+import type { MeetStart } from '../Terrain'
+import { dayNow } from '../sky/dayCycle'
 import { hasGlacialBasin } from './worldTraits'
 import { TREE_STRIDE, forestOccupancy, plannedTrees } from './forest'
 import { SceneryOccupancy } from './sceneryOccupancy'
@@ -250,7 +259,9 @@ export class ProceduralTerrain implements Terrain {
     this.clip = { field, look, holeMask: nodes.holeMask }
     look.setSummit(this.summitHeight())
     look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
+    look.setFissureBeds(!!this.data.graniteFissures)
     look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
+    look.setBenchGround(this.data)
     this.syncFireHistory()
     if (this.look.coverShade) look.setCoverShade(this.look.coverShade)
     look.setDetail(this.detail)
@@ -297,15 +308,20 @@ export class ProceduralTerrain implements Terrain {
     this.followCamera()
     this.volcanics.afterCamera()
     this.fauna?.update(this.game.time)
+    this.goatTrails.update(this.fauna?.goats(), this.game.camera)
+    // Part way through a reshape the slots stand until it reaches them (standingSteps).
+    if (!this.owed) this.jointSlots.update(this.game.camera)
   }
-  private fauna?: WorldFaunaHandle
+  private fauna?: CastHandle
+  /** False where a trunk or a rock fills the disc: what the animals plan round, kept for `meetStart`. */
+  private faunaClear?: (x: number, z: number, radius: number) => boolean
 
   /** What the animals living here planned their rounds from. Their ground keeps following the world. */
   private faunaPlan: { ground: NotingSampler; data: TerrainData; trees: ArrayLike<number>; rocks: number[]; habitat: unknown } | null = null
 
   /** `changed`: where a reshape moved the ground (null: another world). Animals whose own country is as they planned it live on (#542). */
   private refreshFauna(changed: GroundTiles | null = null): void {
-    const data = this.data, trees = plannedTrees(data), habitat = this.lakeFloor?.habitat()
+    const data = this.data, trees = plannedTrees(data), habitat = { lake: this.lakeFloor?.habitat(), grottos: this.grottos.layout().map(({ x, z }) => ({ x, z })) }
     const rocks = [this.marsRocks, this.outcroppings, this.lakeFloor].flatMap(s => s ? [...s.obstacles()].flatMap(o => [o.x, o.radius, o.z]) : [])
     const plan = this.faunaPlan
     if (changed && this.fauna && plan && sameValue(plan.data.lava, data.lava, true) && sameValue(plan.data.caves, data.caves, true)
@@ -317,24 +333,39 @@ export class ProceduralTerrain implements Terrain {
     }
     this.fauna?.dispose()
     this.faunaPlan = null
-    if (!hasWorldFaunaRecipe(data)) {
+    if (!hasCast(data)) {
       this.fauna = undefined
       return
     }
     const forest = forestOccupancy(data)
     const solid = new SceneryOccupancy(data.size)
     for (let i = 0; i < rocks.length; i += 3) solid.register({ x: rocks[i], z: rocks[i + 2], radius: rocks[i + 1], clearance: 0, category: 'rock' })
+    // Every place the animals ask about while they plan is noted, however they ask it.
     const ground = new NotingSampler(data)
-    this.fauna = createWorldFauna({
+    const clear = (x: number, z: number, r: number) => { ground.note(x, z); return !forest.overlaps(x, z, r) && !solid.overlaps(x, z, r) }
+    this.faunaClear = clear
+    this.fauna = createCast({
       data,
       game: this.game,
       sampler: ground,
       liquidHeightAt: (x, z) => { ground.note(x, z); return this.liquidHeightAt(x, z) },
-      clear: (x, z, r) => { ground.note(x, z); return !forest.overlaps(x, z, r) && !solid.overlaps(x, z, r) },
-      lakeHabitat: habitat,
+      clear,
+      bare: (x, z, r) => clear(x, z, r) && !this.outcroppings?.drawnOver(x, z, r),
+      grassy: (x, z) => { ground.note(x, z); return this.surfaceAt(x, z) === 'grass' },
+      lakeHabitat: this.lakeFloor?.habitat(),
+      grove: { waterAt: (x, z) => { ground.note(x, z); return this.plantWaterAt(x, z) }, grottos: this.grottos.layout() },
     })
     ground.settle()
     this.faunaPlan = { ground, data, trees, rocks, habitat }
+    // Before the cover replants, so the grass leaves the new trails bare in one pass.
+    this.goatTrails?.update(this.fauna?.goats(), this.game.camera)
+  }
+
+  /** The still water level the marsh plants are planted by: each lake's own, NaN in lava and ice.
+   * Whatever sits on those plants plans with this too, or it plans for plants that never grew. */
+  private readonly plantWaterAt = (x: number, z: number): number => {
+    const body = this.liquidBodyAt(x, z)
+    return body?.liquid === 'lava' || body?.frozen ? NaN : this.restSurface
   }
   /** The sea, lava lake, rivers and vents drawn from the generated data. */
   private readonly volcanics: Volcanics
@@ -379,6 +410,10 @@ export class ProceduralTerrain implements Terrain {
   readonly glacialFlora: GlacialFlora
   private readonly marsPebbles: MarsPebbles
   private readonly cover: GroundCover
+  /** Worn paths where the mountain goats walk (#820): a look, and bare ground for the cover. */
+  private readonly goatTrails: GoatTrails
+  /** Narrow open joints across bare granite (#820, fissure option A): a look only. */
+  private readonly jointSlots: JointSlots
   private staticObstacleCache: TerrainStaticObstacle[] = []
   private staticObstacleVer = -1
   private staticObstacleArches = false
@@ -416,8 +451,10 @@ export class ProceduralTerrain implements Terrain {
     this.look = createTerrainMaterial()
     this.look.setSummit(this.summitHeight())
     this.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
+    this.look.setFissureBeds(!!this.data.graniteFissures)
     this.lightLake()
     this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
+    this.look.setBenchGround(this.data)
     this.syncFireHistory()
     this.meshes = this.makeMeshes(true)
     game.scene.add(this.meshes.group)
@@ -440,10 +477,7 @@ export class ProceduralTerrain implements Terrain {
     const isFloraActive = () => !game.isPreEntry?.() && (!isCoveredIdle() || isEntryWarming())
     const ensureStarBlooms = () => {
       if (this.starBlooms !== undefined || !isFloraActive()) return
-      this.starBlooms = createStarBlooms(game.scene, this.sampler, (x, z) => {
-        const body = this.liquidBodyAt(x, z)
-        return body?.liquid === 'lava' || body?.frozen ? NaN : this.restSurface
-      }, this.grottos.layout(), undefined, this.bloomSkin)
+      this.starBlooms = createStarBlooms(game.scene, this.sampler, this.plantWaterAt, this.grottos.layout(), undefined, this.bloomSkin)
     }
     const prefetchFireFlora = (): Promise<typeof import('./fireFlora/FireFlora') | undefined> | undefined => {
       if (this.data.settings.look !== 0 || !isFloraActive()) return undefined
@@ -547,6 +581,8 @@ export class ProceduralTerrain implements Terrain {
         // (a few hundred objects) and anything new (a joined vehicle, rebuilt particles) is
         // bent too. The sky is left alone. Nothing is touched while the curve is 0.
         updateCurve(game.camera.position, this.size)
+        // The open leads nearest the camera, for the ice's look (#892).
+        { const plan = this.leads.plan; updateSeaLeadSlots(plan.caps, plan.shapes, plan.shelf, this.data.size, game.camera.position.x, game.camera.position.z, this.iceFrozen ? seaLevel() : NO_SEA_LEVEL, plan) }
         // The caverns nearest the camera, for the shaders' sky access (#715).
         followSkyAccess(game.camera.position.x, game.camera.position.z)
         // After the curve: level of detail also hides chunks that are over the horizon.
@@ -625,6 +661,11 @@ export class ProceduralTerrain implements Terrain {
       game.world,
       true,
     ), 'Lava and sea')
+    // The first open leads of a visit build their shaders behind the settings veil, never in view (#1019).
+    this.volcanics.veil = (label, apply) => {
+      if (game.quality) game.quality.preparePostChange(label, apply)
+      else apply()
+    }
     if (this.volcanics.banksWanted) { this.look.setLavaBanks(); this.clip?.look.setLavaBanks() }
     // Water stands in each seabed dome's moonpool, at its air pocket's inner level, a little wider
     // than the hole so its edge tucks under the floor (#542).
@@ -655,11 +696,7 @@ export class ProceduralTerrain implements Terrain {
     this.tropicFlora = game.add(new TropicFlora(game.scene, this.sampler, game.camera, () => game.renderer, game.world), 'Tropic flora')
     this.grottos = game.add(new Grottos(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, true), 'Grottos')
     this.mireFlora = game.add(new MireFlora(game.scene, this.sampler, game.camera,
-      isFloraActive, () => this.grottos.layout(),
-      (x, z) => {
-        const body = this.liquidBodyAt(x, z)
-        return body?.liquid === 'lava' || body?.frozen ? NaN : this.restSurface
-      }, (x, z) => this.liquidHeightAt(x, z), () => this.sunDirScratch.y, game.world), 'Mire flora')
+      isFloraActive, () => this.grottos.layout(), this.plantWaterAt, (x, z) => this.liquidHeightAt(x, z), () => this.sunDirScratch.y, game.world), 'Mire flora')
     this.biomeFlora = game.add(new BiomeFloraSystem(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null), 'Biome flora')
     this.biomeFlora.setRenderer(() => game.renderer)
     this.marsRocks = game.add(new MarsRocks(game.scene, game.world, this.sampler, game.camera, true), 'Mars basalt rocks')
@@ -670,12 +707,16 @@ export class ProceduralTerrain implements Terrain {
     // After the trees and the rocks: the animals plan their routes round both.
     this.refreshFauna()
     this.marsPebbles = game.add(new MarsPebbles(game.scene, this.sampler, game.camera, this.look, () => this.clip?.field ?? null), 'Mars pebbles')
+    this.goatTrails = new GoatTrails(game.scene, this.sampler)
+    this.jointSlots = new JointSlots(game.scene, this.sampler)
+    this.goatTrails.update(this.fauna?.goats(), game.camera)
     this.cover = game.add(new GroundCover(
       game.scene, this.sampler, game.camera,
       () => game.renderer.toneMappingExposure / Math.max(1e-3, dayExposure()),
       this.look,
       () => this.grottos.footprints,
       coverMergeSupported(game.renderer),
+      () => this.goatTrails.map,
     ), 'Ground cover')
     // The cover thins under drawn snow (#807), read with the noise backend surfaceAt uses.
     this.cover.snowF16 = () => {
@@ -893,20 +934,53 @@ export class ProceduralTerrain implements Terrain {
   private iceZ = NaN
   private iceSea = NaN
   private iceDirty = true
-  /** The ice sheet's top, or -Infinity when the sea is open. */
+  /** The ice sheet's top on solid ice, or -Infinity when the sea is open. */
   private iceTop = -Infinity
-  /** Keep the ice slab with the heightfield's window and the sea level, or remove it. */
+  /** Open leads in the frozen sea (#892): the plan, and the ice top on the terrain's grid (null with no leads, when the ice is the flat slab). */
+  private readonly leads = new LeadKeeper()
+  /** Plan the leads again when the world, the settled sea level or their shape changes, and hand them to the ice, the map and the animals. */
+  private syncLeads(frozen: boolean): void {
+    if (!this.leads.sync(this.data, this.version, frozen)) return
+    const { plan, tops } = this.leads
+    setSeaLeads(Boolean(tops), (x, z) => leadEdgeAt(plan, x, z), tops ? shelfGeometry(this.data, plan, tops) : null, plan, tops ? leadWallTiles(plan) : [])
+    this.liquidCacheCount = 0
+  }
+  /** The ice top at (x, z): the sheet, shelving down into each open lead (-Infinity under open water or with no frozen sea). */
+  private iceTopHere(x: number, z: number): number {
+    if (!(this.iceTop > -Infinity)) return -Infinity
+    const { tops, lift } = this.leads
+    if (!tops) return this.iceTop
+    const top = iceTopAt(this.data, tops, x, z) + lift
+    return top < this.iceTop - LEAD_WATER_EPS ? top : this.iceTop
+  }
+  /** Keep the ice with the heightfield's window and the sea level, or remove it. */
   private syncIce(): void {
     const frozen = seaFrozen() && this.data.settings.dry <= 0 && (worldSeaKind.value as number) === 1
+    this.syncLeads(frozen)
     const sea = frozen ? seaLevel() : NaN
-    if (!this.iceDirty && frozen === this.iceFrozen && (!frozen || (this.colliderX === this.iceX && this.colliderZ === this.iceZ && sea === this.iceSea))) return
+    const tops = this.leads.tops, plannedAt = tops ? this.leads.plan.sea : null
+    if (!this.iceDirty && frozen === this.iceFrozen && tops === this.iceBuiltTops && (!frozen || (this.colliderX === this.iceX && this.colliderZ === this.iceZ))) {
+      if (!frozen || sea === this.iceSea) return
+      // Only the sea moved (a glide): the same ice, carried with it. What sleeps on it has to feel it go.
+      if (this.ice) {
+        raiseSeaIceCollider(this.ice, sea, plannedAt)
+        this.game.world.forEachRigidBody(wakeSleeper)
+        this.iceSea = this.iceTop = sea
+        return
+      }
+    }
     this.iceDirty = false
     this.iceFrozen = frozen
+    this.iceBuiltTops = tops
     this.iceX = this.colliderX; this.iceZ = this.colliderZ; this.iceSea = sea
     if (this.ice) { this.game.world.removeCollider(this.ice, true); this.ice = null }
-    if (frozen) this.ice = createSeaIceCollider(this.game.world, this.data, this.colliderX, this.colliderZ, sea)
+    if (frozen) {
+      this.ice = createSeaIceCollider(this.game.world, this.data, this.colliderX, this.colliderZ, sea, tops ?? undefined)
+      if (plannedAt !== null) raiseSeaIceCollider(this.ice, sea, plannedAt)
+    }
     this.iceTop = frozen ? sea : -Infinity
   }
+  private iceBuiltTops: Float32Array | null = null
 
   private moveCollider(x: number, z: number): void {
     const spanStart = longFrames.start()
@@ -980,7 +1054,7 @@ export class ProceduralTerrain implements Terrain {
     // One combined height + normal lookup instead of separate heightAt/normalAt calls.
     const height = this.sampler.heightAndNormalAt(x, z, this.surfaceNormal)
     // A frozen sea is ice underfoot: the tyre marks, sound and grip all read it as ice.
-    if (height < this.iceTop || height < this.inlandIceHeightAt(x, z)) return 'ice'
+    if (height < this.iceTopHere(x, z) || height < this.inlandIceHeightAt(x, z)) return 'ice'
     const data = this.data
     const size = data.size
     const look = data.settings.look
@@ -1334,8 +1408,10 @@ export class ProceduralTerrain implements Terrain {
     this.starBlooms = null
     this.look.setSummit(this.summitHeight())
     this.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
+    this.look.setFissureBeds(!!this.data.graniteFissures)
     this.lightLake()
     this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
+    this.look.setBenchGround(this.data)
     this.syncFireHistory()
     if (this.clip) {
       const nextMask = realHoleState(this.data) ? this.clip.holeMask : null
@@ -1388,7 +1464,9 @@ export class ProceduralTerrain implements Terrain {
     if (this.data.size === old.size && this.data.resolution === old.resolution) {
       this.clip?.look.setSummit(this.summitHeight())
       this.clip?.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
+      this.clip?.look.setFissureBeds(!!this.data.graniteFissures)
       this.clip?.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
+      this.clip?.look.setBenchGround(this.data)
       for (const _ of this.meshes.updateSteps(this.data)) { yield; if (superseded()) return }
     } else {
       const spanStart = longFrames.start()
@@ -1503,6 +1581,7 @@ export class ProceduralTerrain implements Terrain {
     this.biomeFlora.rebuild(); yield
     this.marsRocks.rebuild(changed); yield
     yield* this.outcroppings.rebuildSteps(changed); yield
+    if (changed) this.jointSlots.reshaped(changed)
     this.lakeFloor.rebuild(undefined, changed); yield
     this.glacialFlora.rebuild()
     this.fireFlora = undefined; yield
@@ -1556,7 +1635,7 @@ export class ProceduralTerrain implements Terrain {
     const wx = x >= -half && x < half ? x : wrapCoord(x, size)
     const wz = z >= -half && z < half ? z : wrapCoord(z, size)
     const h = this.sampleHeightWrapped(wx, wz)
-    return Math.max(h, this.iceTop, this.inlandIceHeightAt(wx, wz))
+    return Math.max(h, this.iceTopHere(wx, wz), this.inlandIceHeightAt(wx, wz))
   }
 
   private inlandIceHeightAt(x: number, z: number, normal?: THREE.Vector3): number {
@@ -1620,7 +1699,16 @@ export class ProceduralTerrain implements Terrain {
 
   /** See Terrain.groundAt: a cave's floor is rock, whatever the hill over it is (#724). */
   groundAt(x: number, y: number, z: number): SurfaceKind {
-    return insideEnclosureAt(this.data, x, y, z) ? 'rock' : this.surfaceAt(x, z)
+    if (insideEnclosureAt(this.data, x, y, z)) return 'rock'
+    // On an ice floe (#1019) the wheel is on ice, not on the seabed far below it.
+    if (this.iceTop > -Infinity && activeFloes()?.under(x, y, z)) return 'ice'
+    return this.surfaceAt(x, z)
+  }
+
+  /** Tyre grip on top of the surface kind's: a tipped ice floe sheds its grip (#1019, Floes.gripOn). */
+  gripScaleAt(x: number, y: number, z: number): number {
+    if (!(this.iceTop > -Infinity)) return 1
+    return activeFloes()?.gripOn(x, y, z) || 1
   }
 
   renderHeightAt(x: number, z: number): number {
@@ -1628,6 +1716,11 @@ export class ProceduralTerrain implements Terrain {
   }
 
   get renderCellSize(): number { return this.data.cell }
+  /** The frozen sea's open leads (#892), for animals planning against them: see `nearestLead` in seaLeads.ts. Empty when the sea is open. */
+  seaLeads(): LeadPlan { return this.leads.plan }
+  seaLeadRevision(): number { return seaLeadRevision() }
+  /** The ice floes adrift in that open water (#1019), for maps; null with none (Terrain.seaFloes). */
+  seaFloes(): FloeView | null { return this.iceTop > -Infinity ? activeFloeView() : null }
   /** Frozen sea top height, or -Infinity when the sea is not frozen. */
   get iceSurfaceLevel(): number { return this.iceTop }
 
@@ -1638,7 +1731,16 @@ export class ProceduralTerrain implements Terrain {
       const size = this.data.size, half = size * 0.5
       const wx = x >= -half && x < half ? x : wrapCoord(x, size)
       const wz = z >= -half && z < half ? z : wrapCoord(z, size)
-      if (this.sampleHeightWrapped(wx, wz) < this.iceTop) return out.set(0, 1, 0)
+      const top = this.iceTopHere(wx, wz)
+      if (this.sampleHeightWrapped(wx, wz) < top) {
+        const tops = this.leads.tops
+        if (top >= this.iceTop || !tops) return out.set(0, 1, 0)
+        // On a lead's shelf: the slope of the ice top, from the same triangles the collider has.
+        const e = this.data.cell * 0.25
+        const dx = iceTopAt(this.data, tops, wx + e, wz) - iceTopAt(this.data, tops, wx - e, wz)
+        const dz = iceTopAt(this.data, tops, wx, wz + e) - iceTopAt(this.data, tops, wx, wz - e)
+        return out.set(-dx / (2 * e), 1, -dz / (2 * e)).normalize()
+      }
     }
     return this.sampler.normalAt(x, z, out)
   }
@@ -1768,6 +1870,8 @@ export class ProceduralTerrain implements Terrain {
   private readonly bodies = {
     sea: { kind: 'sea', liquid: 'water', frozen: false } as LiquidBody,
     inland: { kind: 'inland', liquid: 'water', frozen: false } as LiquidBody,
+    /** An open lead in a frozen sea (#892): liquid water with no waves. */
+    lead: { kind: 'sea', liquid: 'water', frozen: false, still: true } as LiquidBody,
   }
 
   /** The inland water's bounding box (lake, pools, rivers, spring pools), for maps built over it. */
@@ -1877,6 +1981,10 @@ export class ProceduralTerrain implements Terrain {
       this.restSurface = -Infinity
       return null
     }
+    if (code === 1 && this.bodies.sea.frozen && this.leads.tops && iceTopAt(this.data, this.leads.tops, x, z) + this.leads.lift < this.restSurface - LEAD_WATER_EPS) {
+      // Open water in a lead (#892): real water, calm, where the ice top lies below the sea.
+      return this.bodies.lead
+    }
     return code === 1 ? this.bodies.sea : this.bodies.inland
   }
 
@@ -1928,13 +2036,17 @@ export class ProceduralTerrain implements Terrain {
     return this.liquidBodyFor(code, wx, wz)
   }
 
-  /** The liquid surface at rest: liquidHeightAt without the sea's waves. */
+  /**
+   * The liquid surface at rest: liquidHeightAt without the sea's waves. A frozen sea has none but in its open
+   * leads: bots took its solid ice for deep water and never planned a way across it (#1019).
+   */
   liquidLevelAt(x: number, z: number, y?: number): number {
     if (y !== undefined && DRY_POCKETS.count !== 0) {
       const inside = pocketSurface(x, y, z)
       if (inside === inside) return inside
     }
-    return this.restLevelAt(x, z)
+    const level = this.restLevelAt(x, z)
+    return this.iceTop > -Infinity && Math.abs(level - this.iceTop) < 0.05 && this.iceTopHere(x, z) === this.iceTop ? -Infinity : level
   }
 
   private restLevelAt(x: number, z: number, cellGround?: number): number {
@@ -2008,7 +2120,7 @@ export class ProceduralTerrain implements Terrain {
   }
   private mapSteps(layers?: MapSurface): Generator<undefined, Uint32Array> {
     const sea = this.seaHere(), lava = (worldSeaKind.value as number) === 0
-    return mapColourSteps(this.data, this.sampler, { sea, lava, frozen: this.iceTop > -Infinity, snow: this.snowHeight() }, this.waterRivers(sea), layers)
+    return mapColourSteps(this.data, this.sampler, { sea, lava, frozen: this.iceTop > -Infinity, snow: this.snowHeight(), open: (x, z) => this.iceTopHere(x, z) < this.iceTop - LEAD_WATER_EPS }, this.waterRivers(sea), layers)
   }
   /** The version whose ground the maps still show, while a reshape is under way; -1 when they are up to date. */
   private mapHold = -1
@@ -2017,16 +2129,17 @@ export class ProceduralTerrain implements Terrain {
   private mapColourKeyKind = -1
   private mapColourKeyIce = Number.NaN
   private mapColourKeyStr = ''
+  private mapColourKeyLeads = ''
   /** See Terrain.mapColourKey: the inputs of mapColourAt's bake, read without baking. */
   mapColourKey(): string {
     const sea = seaLevel(), kind = worldSeaKind.value as number, ice = this.iceTop, version = this.mapHold < 0 ? this.version : this.mapHold
     if (
       version !== this.mapColourKeyVer || sea !== this.mapColourKeySea
-      || kind !== this.mapColourKeyKind || ice !== this.mapColourKeyIce
+      || kind !== this.mapColourKeyKind || ice !== this.mapColourKeyIce || leads !== this.mapColourKeyLeads
     ) {
       this.mapColourKeyVer = version; this.mapColourKeySea = sea
-      this.mapColourKeyKind = kind; this.mapColourKeyIce = ice
-      this.mapColourKeyStr = `${version}:${sea}:${kind}:${ice}`
+      this.mapColourKeyKind = kind; this.mapColourKeyIce = ice; this.mapColourKeyLeads = leads
+      this.mapColourKeyStr = `${version}:${sea}:${kind}:${ice}:${leads}`
     }
     return this.mapColourKeyStr
   }
@@ -2126,6 +2239,29 @@ export class ProceduralTerrain implements Terrain {
   spawnPoint(index: number): SpawnPoint {
     const s = spawnPointAt(this.sampler, index)
     return { position: new THREE.Vector3(s.x, s.y, s.z), heading: s.heading }
+  }
+
+  /**
+   * A start beside one of this world's animals, for `?meet=` (creatures/meet.ts): open ground 20
+   * to 40 m from where it is at this room time, facing it. Undefined when none lives here, or
+   * when nowhere round it is fit to start on.
+   */
+  meetStart(animal: string): MeetStart | undefined {
+    const at = this.fauna?.whereabouts(animal, dayNow())
+    if (!at) return undefined
+    const up = new THREE.Vector3()
+    const spot = meetSpot(at, (x, z) => {
+      const y = this.heightAt(x, z)
+      if (!Number.isFinite(y) || this.liquidKindAt(x, z) === 'lava' || this.liquidHeightAt(x, z) > y + .15) return NaN
+      if (this.normalAt(x, z, up).y < .8) return NaN
+      // Level for a vehicle's length each way, so the start is not on a lip or against a wall.
+      for (let i = 0; i < 4; i++) {
+        const dx = i === 0 ? 3 : i === 1 ? -3 : 0, dz = i === 2 ? 3 : i === 3 ? -3 : 0
+        if (!(Math.abs(this.heightAt(x + dx, z + dz) - y) < 1.6)) return NaN
+      }
+      return this.faunaClear?.(x, z, 4) === false ? NaN : y
+    })
+    return spot && { position: new THREE.Vector3(spot.x, this.heightAt(spot.x, spot.z), spot.z), heading: spot.heading, animal: at }
   }
 
   thermalVentSites() { return this.seabed.sites }
@@ -2624,6 +2760,8 @@ export class ProceduralTerrain implements Terrain {
   }
 
   dispose(): void {
+    this.goatTrails.dispose()
+    this.jointSlots.dispose()
     this.disposed = true
     this.offDryPockets?.()
     this.starBlooms?.dispose()
@@ -2674,8 +2812,12 @@ export class ProceduralTerrain implements Terrain {
       this.colliders.length = 0
     }
     if (this.ice) { this.game.world.removeCollider(this.ice, false); this.ice = null }
+    updateSeaLeadSlots(new Float64Array(0), new Int32Array(1), 0, 0, 0, 0)
+    setSeaLeads(false, () => Infinity, null)
     if (getActiveSurfBreaks().breaks === this.activeSurfBreaks) setActiveSurfBreaks([], 2048)
   }
 }
 
 const EMPTY_SURF_BREAKS: readonly SurfBreak[] = []
+/** What sleeps on the ice does not feel a fixed collider move under it. */
+const wakeSleeper = (body: RAPIER.RigidBody): void => { if (body.isDynamic() && body.isSleeping()) body.wakeUp() }

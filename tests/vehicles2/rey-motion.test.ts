@@ -1,12 +1,15 @@
 
 import { beforeAll, onTestFinished, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
+import { params } from '../../shared/params'
+import { setDayClock } from '../../src/world/sky/dayCycle'
+import { roomSeconds } from '../../src/core/clock'
 import { GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../src/core/physics'
 import { Rey } from '../../src/vehicles/rey/Rey'
 import { ReyRig, type ReyPoseInput } from '../../src/vehicles/rey/ReyRig'
 import { REY_BOARD_CAMBER, REY_BOARD_Y } from '../../src/vehicles/rey/boardContact'
 import { ReyMotion, type ReyMotionInput } from '../../src/vehicles/rey/motion'
-import { REY_REST_HEIGHT, reyHoverHeight, reyRunSpeed, reyStrafeSpeed, reyWalkSpeed } from '../../src/vehicles/rey/params'
+import { REY_REST_HEIGHT, reyEyeMotion, reyHoverHeight, reyRunSpeed, reyStrafeSpeed, reyWalkSpeed } from '../../src/vehicles/rey/params'
 import { waterSortOf } from '../../src/world/water/acrossSurface'
 import { harness } from './harness'
 
@@ -403,6 +406,36 @@ describe('Rey’s planted gait', () => {
 })
 
 describe('Rey’s upper body', () => {
+  it('shares blink timing across late joins and restores the open eyes when switched off', () => {
+    const { rig, motion } = rigFixture()
+    const { rig: peer, motion: late } = rigFixture()
+    const original = reyEyeMotion.value
+    const pose = { ...basePose, riderName: 'Rey' }
+    let now = 0
+    try {
+      setDayClock(() => now)
+      params.set(reyEyeMotion.def.id, true)
+      const head = rig.head.getObjectByName('rey-sculpt-head') as T.Mesh
+      const p = head.geometry.attributes.position
+      const open = p.array.slice()
+      for (; now < 10; now += basePose.dt / 2) {
+        motion.update(pose, rig)
+        if (motion.eyes.blink === 1) break
+      }
+      expect(motion.eyes.blink).toBe(1)
+      late.update(pose, peer)
+      expect(late.eyes.blink).toBe(motion.eyes.blink)
+      rig.update(pose)
+      expect(p.array).not.toEqual(open)
+      params.set(reyEyeMotion.def.id, false)
+      rig.update(pose)
+      expect(p.array).toEqual(open)
+    } finally {
+      setDayClock(roomSeconds)
+      params.set(reyEyeMotion.def.id, original)
+    }
+  })
+
   function handReach(arm: ReyRig['leftArm']): T.Vector3 {
     const wrist = arm.elbow.localToWorld(new T.Vector3(0, -0.25, 0))
     return wrist.sub(arm.shoulder.getWorldPosition(new T.Vector3()))

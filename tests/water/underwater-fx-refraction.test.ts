@@ -5,7 +5,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
-import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
+import { WATER_RENDER_ORDER, createLeadWater, leadWaterClip } from '../../src/world/terrain/volcanics'
+import { clipmapLayoutFor } from '../../src/world/water/clipmap'
 import { AcrossSurface, BELOW_WATER_SHIFT, trackedAcrossWater, orderFor } from '../../src/world/water/acrossSurface'
 import { attachWaterHalf, beyondSurface, hasWaterSplit, resetWaterSplitSurface, setWaterSplitSurface, syncWaterHalves } from '../../src/world/water/sideOfSurface'
 import { grappleGroundHeight, type GrappleSurfaceTerrain } from '../../src/gear/bungee/drape'
@@ -40,6 +41,24 @@ import { ChargeField } from '../../src/gear/chargeField'
 import { PlacementCache, seabedDepthNeeded, seabedDome, type BuildPiece } from '../../src/build/playerBase'
 import { glassAcrossMode } from '../../src/world/architecture/SpaceBaseSystem'
 import { buildGlassBuffer, buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
+
+describe('an open lead in sea ice is a real water surface in the draw order (#892)', () => {
+  // Bug caught: lead water painted on the opaque ice, so nothing under it showed and nothing
+  // transparent could sort against it. The lead's water is the sea's own transparent surface, in
+  // the sea's place in the draw order, masked to the leads.
+  it('draws at the water render order as a transparent surface cut to the leads', () => {
+    const water = createLeadWater()
+    const clip = leadWaterClip(clipmapLayoutFor(0), water)
+    try {
+      expect(clip.renderOrder).toBe(WATER_RENDER_ORDER)
+      expect(water.material.transparent).toBe(true)
+      expect(water.material.maskNode).not.toBeNull()
+      let meshes = 0
+      clip.group.traverse(o => { if ((o as THREE.Mesh).isMesh) { meshes++; expect((o as THREE.Mesh).renderOrder).toBe(WATER_RENDER_ORDER) } })
+      expect(meshes).toBeGreaterThan(0)
+    } finally { clip.dispose(); water.material.dispose() }
+  })
+})
 
 describe('underwater grapple drape and transparent effect water splits', () => {
   afterEach(() => {

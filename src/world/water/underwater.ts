@@ -47,6 +47,7 @@ import { underwaterShafts } from './shafts'
 import { waterSceneCopy } from './refraction'
 import { waterClarity, waterNightLight, waterCausticDepth } from './params'
 import { fogLayersOf, fogSource, materialAir, scaleSourceFog, type FogLayerValues } from '../weather/fog'
+import { seaLeadsWanted } from '../../../shared/seaLeadParams'
 import { resetWaterSplitSurface, setWaterSplitSurface } from './sideOfSurface'
 import { waterField } from '../weather/waterLevelMap'
 import { resetWaterSight, waterSight } from './sight'
@@ -599,7 +600,10 @@ export class Underwater {
       // onto upward-facing beds with subtle warm-gold and aqua dispersion.
       const below = causticLevel.sub(p.y).toVar()
       const lit = vec3(output.rgb).toVar()
-      const receivesBedLight = !waterSurfaceMaterials.has(mat)
+      // A material that says it never lies under the water (sea ice) carries no caustics and no water column
+      // over it: both are nothing there, and a phone would still spend its loading time compiling them (#1019).
+      const neverSubmerged = mat.userData.neverSubmerged === true
+      const receivesBedLight = !neverSubmerged && !waterSurfaceMaterials.has(mat)
         && !mat.isSpriteNodeMaterial && !mat.isMeshBasicNodeMaterial && !mat.isPointsNodeMaterial
         && mat.blending !== T.AdditiveBlending
       if (includeWater && receivesBedLight) {
@@ -681,7 +685,7 @@ export class Underwater {
       // Guard column absorption so dry-land pixels above sea level skip inverseSqrt() and vec3 exp().
       // Reuse positionView distSq (identical to world-space camera-to-pixel distance squared).
       const seen = vec3(lit).toVar()
-      if (includeWater) If(waterSceneCopy.lessThan(0.5).and(below.greaterThan(0.001)).and(here.lessThan(0.999)).and(outsideCockpit(p, float(0)).greaterThan(0.5)), () => {
+      if (includeWater && !neverSubmerged) If(waterSceneCopy.lessThan(0.5).and(below.greaterThan(0.001)).and(here.lessThan(0.999)).and(outsideCockpit(p, float(0)).greaterThan(0.5)), () => {
         const absSightY = p.y.sub(cameraPosition.y).abs().mul(inverseSqrt(max(distSq, 1e-10)))
         const column = below.mul(float(1.9).sub(absSightY.mul(0.6)))
         const absorb = exp(column.mul(columnAbsorbRate))
@@ -906,7 +910,9 @@ export class Underwater {
     const initFrozen = params.get('world.seaFrozen')?.value === true
     const initLook = Number(params.get('terrain.look')?.value ?? -1)
     const initCamKind = terrain.liquidKindAt?.(game.camera.position.x, game.camera.position.z) ?? null
-    this.waterInGraph = (!initDry && initSeaKind === 1 && !initFrozen) || initCamKind === 'water'
+    // A frozen sea with open leads has water to dive into (#1019): it is in the first graph, or the first
+    // camera over a lead would rebuild every material in the scene in view.
+    this.waterInGraph = (!initDry && initSeaKind === 1 && (!initFrozen || seaLeadsWanted())) || initCamKind === 'water'
     this.lavaInGraph = (!initDry && (initSeaKind === 0 || initKind === 0)) || initCamKind === 'lava'
     this.mireInGraph = this.waterInGraph && initLook === MIRE_LOOK && waterMireNightGlow.value > 0
     this.installFogNode(this.waterInGraph, this.lavaInGraph, this.mireInGraph)
@@ -998,9 +1004,9 @@ export class Underwater {
     this.body = body
     const dry = Number(this.terrainDryParam?.value ?? params.get('terrain.dry')?.value ?? 0) > 0
     const seaKind = Number(this.seaKindParam?.value ?? params.get('world.seaKind')?.value ?? 1)
-    const seaIsWater = !dry && seaKind === 1 && (this.seaFrozenParam?.value ?? params.get('world.seaFrozen')?.value) !== true
+    const seaHasWater = !dry && seaKind === 1 && ((this.seaFrozenParam?.value ?? params.get('world.seaFrozen')?.value) !== true || seaLeadsWanted())
     const kindIsVolcanic = Number(params.get('terrain.kind')?.value ?? 1) === 0
-    this.ensureMediaInGraph(seaIsWater, !dry && (seaKind === 0 || kindIsVolcanic), !dry && look === MIRE_LOOK && waterMireNightGlow.value > 0)
+    this.ensureMediaInGraph(seaHasWater, !dry && (seaKind === 0 || kindIsVolcanic), !dry && look === MIRE_LOOK && waterMireNightGlow.value > 0)
     const palette = paletteFor(look)
     this.settings.shallow = fresh && body ? [...body.shallowColor] : srgbToLinear(palette.seaShallow)
     this.settings.deep = fresh && body ? [...body.deepColor] : srgbToLinear(palette.seaDeep)
@@ -1177,7 +1183,9 @@ export class Underwater {
     const dry = Number(this.terrainDryParam?.value ?? 0) > 0
     const seaKind = this.seaKindParam !== undefined ? Number(this.seaKindParam.value) : 1
     const seaIsWater = !dry && seaKind === 1 && this.seaFrozenParam?.value !== true
-    const wantWater = seaIsWater || kind === 'water'
+    // Open water in a frozen sea (seaLeads.ts): the leads, at the sea's level and without its swell.
+    const leadWater = !dry && seaKind === 1 && !seaIsWater && seaLeadsWanted()
+    const wantWater = seaIsWater || leadWater || kind === 'water'
     const wantLava = (!dry && this.seaKindParam !== undefined && seaKind === 0) || kind === 'lava' || this.lava.value > 0
     const wantMire = !dry && this.look === MIRE_LOOK && waterMireNightGlow.value > 0
     this.ensureMediaInGraph(wantWater, wantLava, wantMire)
@@ -1193,12 +1201,14 @@ export class Underwater {
     this.causticLevel.value = (wet || split) && kind === 'water' ? surface : seaIsWater ? sl : -1e9
     if (waterField.live) {
       // The shared sea waves keep moving when the camera enters an inland lake.
-      setWaterSplitSurface(true, seaIsWater ? sl : waterField.maxLevel, seaIsWater)
+      setWaterSplitSurface(true, seaIsWater || leadWater ? sl : waterField.maxLevel, seaIsWater, leadWater)
     } else if (wet && kind === 'water') {
       const inland = (this.terrain.liquidLevelAt?.(p.x, p.z) ?? sl) > sl + 0.05
       setWaterSplitSurface(true, inland ? surface : sl, !inland && seaIsWater)
     } else if (seaIsWater) {
       setWaterSplitSurface(true, sl, true)
+    } else if (leadWater) {
+      setWaterSplitSurface(true, sl, false)
     } else {
       setWaterSplitSurface(false, -1e9, false)
     }

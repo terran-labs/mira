@@ -71,9 +71,13 @@ import { showStartFailure, startupTiming } from './core/diagnostics'
 import { canCreateWebGL2, startFailure } from './core/graphicsSupport'
 import { botColors, closePreconnectedSocket, net, preconnectRoom, ROOM_FULL_STATUS, startNetworking } from './net'
 import { mountWhaleSharks } from './world/water/whaleSharks/mount'
+import { mountFloes } from './world/terrain/floes/mount'
+import type { FloeRider } from './world/terrain/floes/Floes'
+import type { LeadPlan } from './world/terrain/seaLeads'
 import { setVehicleDeflector, setWorldPeople, setWorldVehicles, worldPeople, type WorldPerson } from './world/people'
 import { setActiveShots } from './world/disturbance'
 import { setCreatureRoom } from './world/creatures/events'
+import { MEET_ANIMALS, meetAnimal } from './world/creatures/meet'
 import type { TerrainData } from './world/terrain/generate'
 import { BOT_ID_BASE, DEFAULT_TRIM, isBotId } from '../shared/protocol'
 import { ChatCard } from './ui/chat/ChatCard'
@@ -126,6 +130,25 @@ async function main(): Promise<void> {
   const canvas = document.getElementById('game') as HTMLCanvasElement
   const hud = document.getElementById('hud') as HTMLDivElement
   const query = new URLSearchParams(location.search)
+  // ?meet=<animal> (world/creatures/meet.ts): the first start of this visit is beside that animal
+  // and not on the pad, and a pose saved by an earlier visit is not restored over it. Read once
+  // here; the place is asked for once, at that start, when the room's clock is known.
+  const meetAsked = query.get('meet')
+  let meetWanted = meetAnimal(meetAsked)
+  if (meetAsked && !meetWanted) console.info(`[meet] "${meetAsked}" is not an animal this link knows (${MEET_ANIMALS.join(', ')}); starting at the pad`)
+  const meeting = meetWanted !== undefined
+  const meetStart = () => {
+    const animal = meetWanted
+    if (!animal) return undefined
+    meetWanted = undefined
+    const start = terrain.meetStart?.(animal)
+    if (!start) console.info(`[meet] no ${animal} to start beside in this world; starting at the pad`)
+    else {
+      const { position: p, animal: a } = start
+      console.info(`[meet] ${animal} at ${a.x.toFixed(0)}, ${a.z.toFixed(0)}; starting ${Math.hypot(p.x - a.x, p.z - a.z).toFixed(0)} m from it at ${p.x.toFixed(0)}, ${p.z.toFixed(0)}`)
+    }
+    return start
+  }
   // UFO Studies' "See on a world" (#630): a one-shot ?ufo= switch, taken out of this query and the
   // address now, before anything captures the URL, so no reload, saved session or shared link
   // carries it. Kept only for a deliberate playtest visit with an allowed shape and finish.
@@ -812,7 +835,8 @@ async function main(): Promise<void> {
         }
         universes.onWelcome()
       },
-      restoreArrivalPose: offline => !preparedArrival && sessionResume?.restoreOnEntry(offline) === true,
+      restoreArrivalPose: offline => !meeting && !preparedArrival && sessionResume?.restoreOnEntry(offline) === true,
+      arrivalStart: meetStart,
       onFreshArrival: () => freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize }),
       // Room voice (src/voice): mounts into the Chat card's Voice tab for rooms that offer it,
       // off until the player turns it on. The switches are field diagnostics, read once.
@@ -943,7 +967,7 @@ async function main(): Promise<void> {
     const first = !preparedArrival
     sessionNetwork?.finishArrivalPlacement()
     preparedArrival = true
-    if (first && sessionResume?.restoreOnEntry(true)) {
+    if (first && !meeting && sessionResume?.restoreOnEntry(true)) {
       shell.entryTint(saved?.colors)
       return
     }
@@ -1044,6 +1068,34 @@ async function main(): Promise<void> {
     towed: () => Boolean(net?.bungee.mine?.mover),
   })
   game.add(whaleSharks, 'Whale sharks')
+  // Ice floes adrift in a frozen sea's open water (issue 1019): every vehicle stands on them and tips them.
+  const floeRiders: FloeRider[] = []
+  const iceFloes = mountFloes(game, {
+    leads: () => (terrain as unknown as { seaLeads?: () => LeadPlan }).seaLeads?.() ?? null,
+    seed: () => (terrain as unknown as { data?: TerrainData }).data?.seed ?? 0,
+    data: () => (terrain as unknown as { data?: TerrainData }).data ?? null,
+    riders: () => {
+      let n = 0
+      const push = (vehicle: FloeRider['vehicle'], simulated: boolean): void => {
+        const row = floeRiders[n]
+        if (row) { row.vehicle = vehicle; row.simulated = simulated } else floeRiders[n] = { vehicle, simulated }
+        n++
+      }
+      push(slot.current, true)
+      if (net) for (const [, r] of net.remotes) push(r.vehicle, false)
+      // Bots this client drives (the host's, or an offline game's) are simulated here.
+      for (const bot of bots.vehicles) push(bot, true)
+      floeRiders.length = n
+      return floeRiders
+    },
+  })
+  // In a room one client simulates each loaded floe and the rest follow it (src/net/floeSync.ts); alone, this one does.
+  iceFloes.floes.authority = {
+    mine: i => net ? net.floeSync.mine(i) : true,
+    follow: (i, state, at) => net ? net.floeSync.follow(i, state, at) : false,
+    stepped: (i, own, rest, state, at) => { net?.floeSync.stepped(i, own, rest, state, at) },
+  }
+  game.add(iceFloes, 'Ice floes')
   // The people in the room, for anything on land that must treat every player alike (#762).
   const landPeople: WorldPerson[] = []
   setWorldPeople(() => {
@@ -1070,12 +1122,12 @@ async function main(): Promise<void> {
   const landVehicles: WorldPerson[] = []
   const vehicleRadiusOf = (v: { zorb?: { active?: boolean; radius?: number }; camOffset?: number }) =>
     v.zorb?.active && v.zorb.radius ? v.zorb.radius : Math.max(1.25, Math.min(2.8, (v.camOffset ?? 3) * 0.5))
-  const pushVehicle = (idx: number, id: number, v: { body: { translation(): { x: number; y: number; z: number }; linvel(): { x: number; y: number; z: number } }; zorb?: { active?: boolean; radius?: number }; camOffset?: number }) => {
+  const pushVehicle = (idx: number, id: number, v: { body: { translation(): { x: number; y: number; z: number }; linvel(): { x: number; y: number; z: number } }; zorb?: { active?: boolean; radius?: number }; camOffset?: number; hullPlanRadius(): number }) => {
     const p = v.body.translation(), vel = v.body.linvel()
-    const radius = vehicleRadiusOf(v)
+    const radius = vehicleRadiusOf(v), hull = v.zorb?.active && v.zorb.radius ? v.zorb.radius : v.hullPlanRadius()
     const entry = landVehicles[idx]
-    if (entry) { entry.id = id; entry.x = p.x; entry.y = p.y; entry.z = p.z; entry.vx = vel.x; entry.vy = vel.y; entry.vz = vel.z; entry.radius = radius }
-    else landVehicles[idx] = { id, x: p.x, y: p.y, z: p.z, vx: vel.x, vy: vel.y, vz: vel.z, radius }
+    if (entry) { entry.id = id; entry.x = p.x; entry.y = p.y; entry.z = p.z; entry.vx = vel.x; entry.vy = vel.y; entry.vz = vel.z; entry.radius = radius; entry.hull = hull }
+    else landVehicles[idx] = { id, x: p.x, y: p.y, z: p.z, vx: vel.x, vy: vel.y, vz: vel.z, radius, hull }
   }
   setWorldVehicles(() => {
     let n = 0
@@ -1290,7 +1342,7 @@ async function main(): Promise<void> {
       && !otherVehicles().some(o => Math.hypot(o.x - x, o.z - z) < 8) && !solidNear(x, z),
   })
   game.add({ update: (dt: number) => { wayOut.update(dt); slot.current.liftTo = wayOut.pocket }, dispose: () => offGround?.() }, 'Way out')
-  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture, build, captureLimits, whaleSharks: whaleSharks.sharks, airVolume: airVolumeStats } })
+  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture, build, captureLimits, whaleSharks: whaleSharks.sharks, iceFloes: iceFloes.floes, airVolume: airVolumeStats } })
   // Shell has captured invite/room state; quality, weather, resume and all other
   // startup URL readers have finished. Clean only the visible lobby, not a room
   // whose name happens to be "lobby". Autoplay is already in its intentional URL.

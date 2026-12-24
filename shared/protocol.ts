@@ -74,6 +74,12 @@ export const BIN_STATE = 1
 /** A bot's state, sent only by the host. The id slot holds the bot id, not the sender's. */
 export const BIN_BOT_STATE = 2
 
+/**
+ * An ice floe's ride and lean (issue #1019), sent by the one client that simulates that floe while
+ * something stands on it. The id slot is written as 0 and overwritten by the room with the sender's.
+ */
+export const BIN_FLOE_STATE = 3
+
 /** Bots get ids from this base up, so they share the player id space without colliding. */
 export const BOT_ID_BASE = 0xff00
 export const MAX_ROOM_PLAYERS = MAX_WORLD_VEHICLES
@@ -292,6 +298,78 @@ export function decodeState(data: ArrayBuffer | Uint8Array): WireState | null {
   if ((flags & FLAG_HOVER_SUB) !== 0) state.hoverSub = true
   if ((flags & FLAG_TELEPORT) !== 0) state.teleported = true
   return state
+}
+
+// ---------------------------------------------------------------------------------------
+// Ice floes (issue #1019)
+// ---------------------------------------------------------------------------------------
+//
+// A floe drifts on the room clock, which needs no network. Under load it also rides and leans, and
+// that must be the same for every player, so one client simulates each loaded floe (the first whose
+// vehicle is on it) and sends this record about ten times a second; the room relays it and everyone
+// else follows it. Layout: kind u8, sender u16, floe u16, time f64, then six f32: heave (m), slope
+// toward +x and +z (rise per metre), and their three rates (per second).
+
+export const FLOE_BYTES = 37
+/** The most floes a world holds (src/world/terrain/floes/plan.ts MAX_FLOES; a test keeps them equal). */
+export const MAX_WIRE_FLOES = 64
+/** No floe rides or leans past these (src/world/terrain/floes/tilt.ts MAX_HEAVE, MAX_SLOPE), nor changes faster. */
+export const FLOE_MAX_HEAVE = 0.6
+export const FLOE_MAX_SLOPE = 0.36
+export const FLOE_MAX_HEAVE_RATE = 20
+export const FLOE_MAX_SLOPE_RATE = 5
+/** The room takes at most this many records a second for one floe, and this many from one player for all floes. */
+export const FLOE_STATES_PER_SECOND = 15
+export const FLOE_STATES_PER_PLAYER = 60
+/** A floe's simulator that has said nothing for this long has let it go, milliseconds. */
+export const FLOE_CLAIM_MS = 600
+
+export interface WireFloe {
+  /** Sender's player id. 0 when sent by a client; the room fills it in. */
+  id: number
+  /** Which floe, by its place in the world's plan. */
+  floe: number
+  /** Room clock seconds when the state was sampled. */
+  t: number
+  /** Heave, slope x, slope z, and their rates. */
+  s: [number, number, number, number, number, number]
+}
+
+const FLOE_LIMITS = [FLOE_MAX_HEAVE, FLOE_MAX_SLOPE, FLOE_MAX_SLOPE, FLOE_MAX_HEAVE_RATE, FLOE_MAX_SLOPE_RATE, FLOE_MAX_SLOPE_RATE] as const
+
+export function encodeFloe(f: WireFloe, out?: Uint8Array): Uint8Array {
+  const buf = out ?? new Uint8Array(FLOE_BYTES)
+  const dv = new DataView(buf.buffer, buf.byteOffset, FLOE_BYTES)
+  dv.setUint8(0, BIN_FLOE_STATE)
+  dv.setUint16(1, f.id, true)
+  dv.setUint16(3, f.floe, true)
+  dv.setFloat64(5, f.t, true)
+  for (let k = 0; k < 6; k++) {
+    const v = f.s[k], lim = FLOE_LIMITS[k]
+    dv.setFloat32(13 + k * 4, Number.isFinite(v) ? Math.max(-lim, Math.min(lim, v)) : 0, true)
+  }
+  return buf
+}
+
+/**
+ * Decode a floe record. Null if it is the wrong size or kind, names no floe a world can hold, or
+ * holds a number that is not finite. Values beyond what a floe can do are clamped, not refused: the
+ * room never relays a lean a floe could not have.
+ */
+export function decodeFloe(data: ArrayBuffer | Uint8Array): WireFloe | null {
+  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data)
+  if (bytes.byteLength !== FLOE_BYTES) return null
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, FLOE_BYTES)
+  if (dv.getUint8(0) !== BIN_FLOE_STATE) return null
+  const floe = dv.getUint16(3, true), t = dv.getFloat64(5, true)
+  if (floe >= MAX_WIRE_FLOES || !Number.isFinite(t) || Math.abs(t) > MAX_STATE_TIME) return null
+  const s: WireFloe['s'] = [0, 0, 0, 0, 0, 0]
+  for (let k = 0; k < 6; k++) {
+    const v = dv.getFloat32(13 + k * 4, true), lim = FLOE_LIMITS[k]
+    if (!Number.isFinite(v)) return null
+    s[k] = Math.max(-lim, Math.min(lim, v))
+  }
+  return { id: dv.getUint16(1, true), floe, t, s }
 }
 
 /** Overwrite the player id of an encoded state in place. Used by the server when relaying. */
@@ -805,6 +883,11 @@ export type ServerMessage =
       portalSync?: true
       /** Active portals currently open in this room, replayed to late joiners (#37). */
       portals?: PortalEntryWire[]
+      /**
+       * This room relays ice floe records (BIN_FLOE_STATE, #1019) and sends the live ones as binary
+       * frames straight after this welcome. Absent from older rooms: a client then simulates floes alone.
+       */
+      floes?: true
     }
   | { type: 'pong'; t: number; serverTime: number }
   | { type: 'join'; player: PlayerInfo }

@@ -24,6 +24,7 @@ import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from '../core/roomAddress'
 import { canonicalNameSeed, canonicalSeed, isNamedWorldRoom, publicRoomFor } from '../core/publicWorlds'
 import { modeChoices, modeName } from './modeAvailability'
 import { GEAR_LABELS, type GearRack, type GearId } from '../gear/Gear'
+import { persistGatewayGun } from '../gear/portal/preference'
 import { GearSelector, type GearSource } from './gear/GearSelector'
 import { tagModeFor } from './tagStick'
 import { postTier } from '../fx/post/gate'
@@ -695,6 +696,7 @@ export class Shell implements System {
       leave: () => this.playerPanel.leave(),
       openId: () => this.playerPanel?.openId ?? null,
     })
+    this.abort.signal.addEventListener('abort', persistGatewayGun(), { once: true })
     this.touch = new TouchControls(game.input); this.element.classList.toggle('has-touch', this.touch.available)
     // TAG reads the gear in hand: Plasma Tag streams while held, other gear sends on the lift,
     // and Cancel drops a charge or carry the way the in-play guide does (src/ui/tagStick.ts).

@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import { retire } from '../../core/retire'
 import type { ReyPoseInput, ReyRig } from './ReyRig'
+import { tailSurface } from './tail'
 
 const LINEN = '#eee0c8'
 const SKIN = '#f2982c'
@@ -45,6 +46,7 @@ const CAPE_FOLDS = DETAIL.map(({ width, shoulder, drop }) => {
   return { depth, shade, hemRise, waveSin, waveCos }
 })
 const bounded = (value: number, lo: number, hi: number) => clamp(Number.isFinite(value) ? value : 0, lo, hi)
+const TAILS = DETAIL.map(({ rings, sides }) => tailSurface(rings, sides))
 const cubic = (a: number, b: number, c: number, d: number, t: number) => {
   const s = 1 - t
   return s * s * (s * a + 3 * t * b) + t * t * (3 * s * c + t * d)
@@ -68,18 +70,16 @@ export class ReyDrape {
   private readonly gravity = new T.Vector3()
   private readonly orientation = new T.Quaternion()
   private readonly point = new T.Vector3()
-  private readonly tangent = new T.Vector3()
-  private readonly cross = new T.Vector3()
-  private readonly up = new T.Vector3()
+  private readonly restTail: T.Vector3[]
   private phase = 0
   private lift = 0
   private drift = 0
   private clearance = 0
   private tow = 0
-  private tailTurn = 0
 
-  constructor(private readonly rig: Pick<ReyRig, 'object' | 'pelvis' | 'torso'>, level: 0 | 1) {
+  constructor(private readonly rig: Pick<ReyRig, 'object' | 'pelvis' | 'torso' | 'chest' | 'back' | 'tail'>, level: 0 | 1) {
     this.detail = DETAIL[level]
+    this.restTail = TAILS[level]
     this.capeFolds = CAPE_FOLDS[level]
     const { width, shoulder, drop, rings, sides } = this.detail
     this.tailStart = (width + 1) * (shoulder + drop + 1)
@@ -167,10 +167,9 @@ export class ReyDrape {
     this.drift = source.drift
     this.clearance = source.clearance
     this.tow = source.tow
-    this.tailTurn = source.tailTurn
   }
 
-  update(p: ReyPoseInput, gather = 0, tailDeflection = 0): void {
+  update(p: ReyPoseInput, gather = 0, _tailDeflection = 0): void {
     const dt = bounded(p.dt, 0, 0.1)
     const forward = bounded(p.forwardSpeed, -20, 60)
     const speed = bounded(p.speed, 0, 60)
@@ -190,20 +189,26 @@ export class ReyDrape {
     this.drift = lerp(this.drift, clamp(-crossFlow * 0.011 - steer * 0.05 + bank * 0.045, -0.22, 0.22), ease)
     this.tow = lerp(this.tow, Number(p.towed), ease)
     this.clearance = lerp(this.clearance, crouch * 0.14, ease)
-    this.tailTurn = lerp(this.tailTurn, -steer * (0.06 + board * 0.19) - crossFlow * 0.007, ease)
     this.phase = (this.phase + dt * (2.2 + Math.min(7, speed * 0.36))) % (2 * Math.PI)
 
     // Solve in torso/pelvis space, then write both surfaces into the same rig-local buffer.
     this.rig.pelvis.updateMatrix()
     this.rig.torso.updateMatrix()
+    this.rig.back.updateMatrix()
+    this.rig.chest.updateMatrix()
     this.pelvisMatrix.copy(this.rig.pelvis.matrix)
     this.torsoMatrix.multiplyMatrices(this.pelvisMatrix, this.rig.torso.matrix)
-    this.rig.torso.getWorldQuaternion(this.orientation).invert()
+      .multiply(this.rig.back.matrix).multiply(this.rig.chest.matrix)
+    // The cloth is authored relative to the waist, pinned to the shoulder frame.
+    const e = this.torsoMatrix.elements
+    e[12] -= e[4] * .30
+    e[13] -= e[5] * .30
+    e[14] -= e[6] * .30
+    this.rig.chest.getWorldQuaternion(this.orientation).invert()
     this.gravity.set(0, -1, 0).applyQuaternion(this.orientation)
     const safeGather = bounded(gather, 0, 1)
-    const safeTail = bounded(tailDeflection, -1.5, 1.5)
     this.writeCape(speed, safeGather)
-    this.writeTail(speed, board, glide, safeTail)
+    this.writeTail()
     this.position.needsUpdate = true
     this.object.geometry.computeVertexNormals()
   }
@@ -272,46 +277,16 @@ export class ReyDrape {
     }
   }
 
-  private writeTail(speed: number, board: number, glide: number, deflection: number): void {
+  private writeTail(): void {
     const { rings, sides } = this.detail
-    const tipX = this.tailTurn + Math.sin(this.phase - 1.5) * (0.043 + Math.min(0.04, speed * 0.005))
-    const midX = this.tailTurn * 0.48 + Math.sin(this.phase) * 0.052
-    const tipY = -0.565 + 0.14 * glide
-    const tipZ = 0.455 + 0.09 * board + 0.10 * glide
-    const rootY = -0.043
-    let frame = this.pelvisMatrix
-    if (deflection !== 0) {
-      // Rotate the entire sweep about its first ring. This keeps the root pinned
-      // and preserves the length, radius and perpendicular frame of every ring.
-      frame = this.tailMatrix.makeRotationZ(deflection)
-      frame.setPosition(rootY * frame.elements[1], rootY * (1 - frame.elements[0]), 0).premultiply(this.pelvisMatrix)
-    }
-    // Per-ring perpendicular frame keeps a round cross-section through turns.
-    for (let ring = 0; ring < rings; ring++) {
-      const t = ring / rings
-      const s = 1 - t
-      const x = cubic(0, 0, midX, tipX, t)
-      const y = cubic(rootY, -0.27, tipY - 0.047, tipY, t)
-      const z = cubic(0.115, 0.174, tipZ - 0.17, tipZ, t)
-      this.tangent.set(
-        2 * s * t * midX + t * t * (tipX - midX),
-        -0.227 * s * s + 2 * s * t * (tipY + 0.223) + 0.047 * t * t,
-        0.059 * s * s + 2 * s * t * (tipZ - 0.344) + 0.17 * t * t,
-      ).normalize()
-      this.cross.set(1, 0, 0).addScaledVector(this.tangent, -this.tangent.x).normalize()
-      this.up.crossVectors(this.tangent, this.cross)
-      const radius = 0.065 * (1 - t) ** 1.18
-      for (let side = 0; side < sides; side++) {
-        const a = side * Math.PI * 2 / sides
-        const across = radius * Math.cos(a)
-        const above = 0.89 * radius * Math.sin(a)
-        this.write(this.tailStart + ring * sides + side, frame,
-          x + this.cross.x * across + this.up.x * above,
-          y + this.cross.y * across + this.up.y * above,
-          z + this.cross.z * across + this.up.z * above)
+    for (let ring = 0; ring <= rings; ring++) {
+      const frame = this.rig.tail.frame(ring / rings, this.tailMatrix)
+      const end = Math.min((ring + 1) * sides, this.restTail.length)
+      for (let i = ring * sides; i < end; i++) {
+        const { x, y, z } = this.restTail[i]
+        this.write(this.tailStart + i, frame, x, y, z)
       }
     }
-    this.write(this.position.count - 1, frame, tipX, tipY, tipZ)
   }
 
   private write(index: number, matrix: T.Matrix4, x: number, y: number, z: number): void {

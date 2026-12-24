@@ -1,32 +1,23 @@
 import * as T from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { retire } from '../../core/retire'
+import type { EyePose } from './eyes'
 import { GECKO_COLOURS } from '../drivers/GeckoDriver'
 import { craftMaterial } from '../omega/craftKit'
 import { mergedMaterial } from '../skins/mergeStatic'
 import { reyBootSize, reyFaceDepth, reyFingerLength } from './params'
-import { bootForms, farBoard, farCape, farTail, handForms, headForms, limbForms, pelvisForms, torsoForms,
+import { suit, faceWeights, limbWeights, spineWeights } from './skin'
+import type { ReySkeleton } from './skeleton'
+import { chest, bootForms, farBoard, farCape, farTail, handForms, headForms, limbForms, pelvisForms, torsoForms,
   REY_SCULPT_SOLE_Y, REY_SCULPT_SOLE_Z, type AddForm, type SculptLevel, type Surface } from './sculptForms'
 
 export { REY_SCULPT_SOLE_Y } from './sculptForms'
-
-export interface ReySculptJoints {
-  readonly pelvis: T.Group
-  readonly torso: T.Group
-  readonly head: T.Group
-  /** Optional anchor under the rig root for the single-draw distant board. */
-  readonly boardAnchor?: T.Group
-  readonly leftLeg: { readonly hip: T.Group; readonly knee: T.Group; readonly ankle: T.Group }
-  readonly rightLeg: { readonly hip: T.Group; readonly knee: T.Group; readonly ankle: T.Group }
-  readonly leftArm: { readonly shoulder: T.Group; readonly elbow: T.Group }
-  readonly rightArm: { readonly shoulder: T.Group; readonly elbow: T.Group }
-}
 
 export interface ReySculpt {
   /** Mount at identity under the same rig root as pelvis. The near head mounts under joints.head. */
   readonly object: T.Group
   /** Copies joint matrices after animation. Call for the active LOD and when switching to a new one. */
-  update(boardBlend?: number): void
+  update(boardBlend?: number, eyes?: EyePose): void
   /** Sets visibility of both the body and any separately mounted head. */
   setVisible(visible: boolean): void
   setColors(body: string, accent: string, trim?: string): void
@@ -67,7 +58,9 @@ function pack(parts: T.BufferGeometry[], shadow?: number[]): T.BufferGeometry {
     for (const part of parts) {
       const sides: number | undefined = part.userData.reyRingSize
       const count = part.attributes.position.count
-      if (sides) {
+      if (part.userData.reySuit) {
+        for (const i of part.index!.array) shadow.push(offset + i)
+      } else if (sides) {
         // Keep the ends and every other ring. Omit small decorations like piping,
         // fasteners and pupils that are entirely inside the silhouette.
         const step = Math.max(1, Math.ceil(sides / 8))
@@ -122,7 +115,7 @@ interface FormSpan {
 }
 
 /** Update only affected vertices in the existing draw, using the neutral form on every edit. */
-function applyProportion(geometry: T.BufferGeometry, spans: FormSpan[], scale: T.Vector3, followFoot = false): void {
+function applyProportion(geometry: T.BufferGeometry, spans: FormSpan[], scale: T.Vector3, followFoot = false, followFace = false): void {
   const { position, normal } = geometry.attributes
   const stretch = new T.Matrix4().makeScale(scale.x, scale.y, scale.z)
   const transform = new T.Matrix4()
@@ -145,7 +138,8 @@ function applyProportion(geometry: T.BufferGeometry, spans: FormSpan[], scale: T
     for (let i = 0; i < span.position.length; i += 3) {
       const vertex = span.offset + i / 3
       // Boot sizing fades out with the ankle influence. The opening belongs to the shin.
-      const fixed = followFoot ? geometry.attributes.skinWeight.getY(vertex) : 0
+      const fixed = followFoot ? geometry.attributes.skinWeight.getY(vertex)
+        : followFace ? 1 - T.MathUtils.smoothstep(span.position[i + 1] - span.frame.elements[13], 0, .13) : 0
       vector.fromArray(span.position, i).applyMatrix4(transform)
       if (fixed) vector.lerp(rest.fromArray(span.position, i), fixed)
       position.setXYZ(vertex, vector.x, vector.y, vector.z)
@@ -159,7 +153,7 @@ function applyProportion(geometry: T.BufferGeometry, spans: FormSpan[], scale: T
   geometry.computeBoundingSphere()
 }
 
-export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReySculpt {
+export function buildSculpt(joints: ReySkeleton, level: SculptLevel): ReySculpt {
   const { pelvis, torso, head, boardAnchor, leftLeg, rightLeg, leftArm, rightArm } = joints
   const object = new T.Group()
   object.name = `rey-sculpt-${level}`
@@ -190,48 +184,20 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   if (headMaterial) headMaterial.userData.interpolatePackedColor = true
   if (level === 1) material.userData.interpolatePackedColor = true
   const bakedBoard = level === 2 && boardAnchor
-  const mirrors = new Map<T.Object3D, T.Bone>()
-  const bones: T.Bone[] = []
+  const { skeleton } = joints
+  const { bones } = skeleton
   const bodyParts: T.BufferGeometry[] = [], headParts: T.BufferGeometry[] = []
   const tunable: Record<Proportion, FormSpan[]> = { face: [], fingers: [], boots: [] }
   let bodyVertices = 0, headVertices = 0
 
-  const updateBones = () => {
-    for (const [source, bone] of mirrors) {
-      if (source.matrixAutoUpdate) bone.matrix.compose(source.position, source.quaternion, source.scale)
-      else bone.matrix.copy(source.matrix)
-      bone.matrixWorldNeedsUpdate = true
-    }
-  }
-  const addJoint = (joint: T.Group, parent: T.Group | null) => {
-    const bone = new T.Bone()
-    bone.matrixAutoUpdate = false
-    mirrors.set(joint, bone)
-    bones.push(bone)
-    const owner = parent ? mirrors.get(parent)! : object
-    owner.add(bone)
-  }
-  addJoint(pelvis, null)
-  addJoint(torso, pelvis)
-  for (const { hip, knee, ankle } of [leftLeg, rightLeg]) {
-    addJoint(hip, pelvis)
-    addJoint(knee, hip)
-    addJoint(ankle, knee)
-  }
-  for (const { shoulder, elbow } of [leftArm, rightArm]) {
-    addJoint(shoulder, torso)
-    addJoint(elbow, shoulder)
-  }
-  if (!attachedHead) addJoint(head, torso)
-  if (bakedBoard) addJoint(bakedBoard, null)
-  updateBones()
-  object.updateMatrixWorld(true)
-
-  const at = (joint: T.Group, proportion?: Proportion, anchor?: T.Matrix4): AddForm => {
-    const bone = mirrors.get(joint)
-    const index = bone ? bones.indexOf(bone) : -1
-    const shin = proportion === 'boots' ? bones.indexOf(bone!.parent as T.Bone) : -1
-    const surfaces = bone ? bodySurfaces : headSurfaces
+  const core = suit(joints, level, chest)
+  const at = (joint: T.Bone, proportion?: Proportion, anchor?: T.Matrix4): AddForm => {
+    const separate = attachedHead && joint === head
+    const surfaces = separate ? headSurfaces : bodySurfaces
+    const index = bones.indexOf(joint)
+    const shin = bones.indexOf(joint.parent as T.Bone)
+    const arm = joint === leftArm.elbow ? leftArm : rightArm
+    const leg = joint === leftLeg.ankle ? leftLeg : rightLeg
     return (surface, geometry, localFrame = anchor, shade) => {
       geometry.clearGroups()
       const count = geometry.attributes.position.count
@@ -239,31 +205,72 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
       // The packed shaders resolve material channels at vertices and interpolate them across faces.
       if (shade) for (let i = 0; i < count; i++) surfaceIds[i] = surfaces.indexOf(shade(i))
       geometry.setAttribute('surfaceId', new T.Float32BufferAttribute(surfaceIds, 1))
-      if (bone) {
-        const indices = new Uint16Array(count * 4)
-        const weights = new Float32Array(count * 4)
-        for (let i = 0; i < count; i++) {
-          indices[4 * i] = index
-          // Bend through the instep, leaving the tread rigid and the upper band on the shin.
-          const flex = shin < 0 ? 0 : T.MathUtils.smoothstep(geometry.attributes.position.getY(i), -.077, .088)
-          if (flex) indices[4 * i + 1] = shin
-          weights[4 * i] = 1 - flex
-          weights[4 * i + 1] = flex
+      const indices = new Uint16Array(count * 4)
+      const weights = new Float32Array(count * 4)
+      const pos = geometry.attributes.position
+      for (let i = 0; i < count; i++) {
+        const y = pos.getY(i), z = pos.getZ(i)
+        const k = i * 4
+        indices[k] = index
+        weights[k] = 1
+        if (proportion === 'boots') {
+          // Keep the shin in slot two for live boot sizing. The toe rolls only in swing.
+          const flex = T.MathUtils.smoothstep(y, -.077, .088)
+          const toe = (1 - flex) * T.MathUtils.smoothstep(-z, .063, .122)
+          indices[k + 1] = shin
+          indices[k + 2] = bones.indexOf(leg.toes)
+          weights[k] = 1 - flex - toe
+          weights[k + 1] = flex
+          weights[k + 2] = toe
+          continue
         }
-        geometry.setAttribute('skinIndex', new T.Uint16BufferAttribute(indices, 4))
-        geometry.setAttribute('skinWeight', new T.Float32BufferAttribute(weights, 4))
-        geometry.applyMatrix4(bone.matrixWorld)
+        let blend: [T.Bone, number][] | undefined
+        if (geometry === core.g) blend = core.weights[i]
+        else if (joint === head) blend = faceWeights(joints, y, z)
+        else if (joint === torso && geometry.userData.reyCape !== true) blend = spineWeights(joints, y)
+        else if (joint === pelvis && level === 2) {
+          const chain = joints.tail.bones
+          const f = T.MathUtils.clamp(Math.floor(i / geometry.userData.reyRingSize) - .5, 0, chain.length - 1)
+          const t = f - Math.floor(f)
+          blend = [[chain[Math.floor(f)], 1 - t], [chain[Math.ceil(f)], t]]
+        }
+        else if (joint === pelvis && level === 0) blend = spineWeights(joints, y - .08)
+        else if (joint === leftArm.shoulder || joint === rightArm.shoulder) {
+          const a = joint === leftArm.shoulder ? leftArm : rightArm
+          blend = limbWeights(y, a.elbow, joint, a.clavicle, -.26, .05)
+        } else if (joint === leftArm.elbow || joint === rightArm.elbow) {
+          if (localFrame) {
+            const digit = Math.round(localFrame.elements[12] / .026) + 1
+            const curl = T.MathUtils.smoothstep(-y, .271, .303)
+            blend = [[arm.wrist, 1 - curl], [arm.fingers[digit], curl]]
+          } else {
+            const wrist = T.MathUtils.smoothstep(-y, .192, .267)
+            blend = [[joint, 1 - wrist], [arm.wrist, wrist]]
+          }
+        } else if (joint === leftLeg.hip || joint === rightLeg.hip) {
+          blend = limbWeights(y, joint === leftLeg.hip ? leftLeg.knee : rightLeg.knee, joint, pelvis, -.38, .069)
+        } else if (joint === leftLeg.knee || joint === rightLeg.knee) {
+          const upper = T.MathUtils.smoothstep(y, -.069, .069)
+          blend = [[joint, 1 - upper], [joint.parent as T.Bone, upper]]
+        }
+        blend?.forEach(([bone, weight], j) => {
+          indices[k + j] = bones.indexOf(bone)
+          weights[k + j] = weight
+        })
       }
+      geometry.setAttribute('skinIndex', new T.Uint16BufferAttribute(indices, 4))
+      geometry.setAttribute('skinWeight', new T.Float32BufferAttribute(weights, 4))
+      if (!separate) geometry.applyMatrix4(joint.matrixWorld)
       if (proportion && localFrame) {
-        const frame = bone ? new T.Matrix4().multiplyMatrices(bone.matrixWorld, localFrame) : localFrame
+        const frame = separate ? localFrame : new T.Matrix4().multiplyMatrices(joint.matrixWorld, localFrame)
         tunable[proportion].push({
-          offset: bone ? bodyVertices : headVertices,
+          offset: separate ? headVertices : bodyVertices,
           count,
           frame,
           inverse: frame.clone().invert(),
         })
       }
-      if (bone) {
+      if (!separate) {
         bodyParts.push(geometry)
         bodyVertices += count
       } else {
@@ -275,6 +282,7 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   // Board and head sit at opposite ends of the index buffer so both can be toggled in one draw.
   if (bakedBoard) farBoard(at(bakedBoard))
   const boardIndices = bodyParts[0]?.index?.count ?? 0
+  at(torso)('shell', core.g, undefined, i => core.surfaces[i])
   pelvisForms(at(pelvis), level)
   torsoForms(at(torso), level)
   if (level === 2) {
@@ -293,13 +301,12 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
     handForms(at(elbow, 'fingers'), level)
   }
   const bodyIndices = bodyParts.reduce((total, part) => total + part.index!.count, 0)
-  headForms(at(head, 'face', new T.Matrix4()), level)
+  const eyes = headForms(at(head, 'face', new T.Matrix4()), level, () => headVertices)
   const shadow: number[] | undefined = attachedHead ? [] : undefined
   const bodyGeometry = pack(bodyParts, shadow)
   const fullIndices = bodyGeometry.index!.count
   const body = new T.SkinnedMesh(bodyGeometry, material)
   if (shadow) useShadowRange(body, shadow)
-  const skeleton = new T.Skeleton(bones)
   body.bind(skeleton, new T.Matrix4())
   // Cover the full joint reach without recomputing skinned bounds each frame.
   body.boundingSphere = new T.Sphere(new T.Vector3(), 1.55)
@@ -309,10 +316,14 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   object.add(body)
 
   const headShadow: number[] = []
-  const headMesh = headMaterial ? new T.Mesh(pack(headParts, headShadow), headMaterial) : undefined
+  const headMesh = headMaterial ? new T.SkinnedMesh(pack(headParts, headShadow), headMaterial) : undefined
   if (headMesh) {
+    headMesh.bind(skeleton, head.matrixWorld)
+    headMesh.boundingSphere = new T.Sphere(new T.Vector3(0, .16, 0), .42)
     useShadowRange(headMesh, headShadow)
     headMesh.name = 'rey-sculpt-head'
+    eyes?.bind(headMesh.geometry, joints)
+    eyes?.update(headMesh.geometry, undefined, 1)
     headMesh.castShadow = true
     headMesh.receiveShadow = true
     head.add(headMesh)
@@ -331,12 +342,12 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   }
   const scale = new T.Vector3()
   let faceDepth = 1, fingerLength = 1, bootSize = 1
-  const update = (boardBlend = 0) => {
-    updateBones()
+  const update = (boardBlend = 0, pose?: EyePose) => {
     if (faceDepth !== reyFaceDepth.value) {
       faceDepth = reyFaceDepth.value
-      applyProportion(headMesh?.geometry ?? bodyGeometry, tunable.face, scale.set(1, 1, faceDepth))
+      applyProportion(headMesh?.geometry ?? bodyGeometry, tunable.face, scale.set(1, 1, faceDepth), false, true)
     }
+    if (headMesh) eyes?.update(headMesh.geometry, pose, faceDepth)
     if (fingerLength !== reyFingerLength.value && tunable.fingers.length) {
       fingerLength = reyFingerLength.value
       applyProportion(bodyGeometry, tunable.fingers, scale.set(1, fingerLength, 1))
@@ -366,7 +377,6 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
       headMesh?.removeFromParent()
       headMesh?.geometry.dispose()
       bodyGeometry.dispose()
-      skeleton.dispose()
       material.dispose()
       headMaterial?.dispose()
       for (const [, source] of [...baseSlots, ...jawSlots]) source.dispose()

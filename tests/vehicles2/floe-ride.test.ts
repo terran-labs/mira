@@ -1,0 +1,181 @@
+/**
+ * Vehicles on, beside and under an ice floe (#1019), with the real physics engine.
+ *
+ * The owner asked for "giant floating slabs of ice that tilt and players can slide off of", and
+ * his rule of 18 November 2026 stands: nothing but physics moves a player for where they drove.
+ *
+ * Bugs these catch: a floe that some vehicle does not tip (load taken from a kind name or a fixed
+ * wheel count instead of the wheel contract); a slab a parked buggy does not slide off; a floe, or
+ * anything about it, writing a vehicle's position; a vehicle that slid into the water and cannot
+ * leave from beside the slab, or from under it, under its own power.
+ */
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { FIXED_DT, initPhysics } from '../../src/core/physics'
+import { Input } from '../../src/core/Input'
+import { params } from '../../shared/params'
+import { seaFloeDamping, seaFloeGiant, seaFloeMassShare, seaFloePeriod, seaFloeRefMass, seaFloeTipAtRim, seaFloeTipSmall } from '../../shared/seaFloeParams'
+import { createVehicle, VEHICLE_KINDS, type VehicleKind } from '../../src/vehicles'
+import type { Vehicle } from '../../src/vehicles/Vehicle'
+import { FLOE_BODIES, Floes } from '../../src/world/terrain/floes/Floes'
+import { FLOE_FREEBOARD, type FloePlan } from '../../src/world/terrain/floes/plan'
+import { FLOE_STATE, overFloe } from '../../src/world/terrain/floes/tilt'
+import { harness } from './harness'
+
+beforeAll(initPhysics)
+afterEach(() => { for (const p of params.all()) params.set(p.def.id, p.def.default) })
+
+const KINDS: VehicleKind[] = VEHICLE_KINDS.map(vehicle => vehicle.kind)
+/** The sea stands 12 m over a flat bed; the floe's top is half a metre above it. */
+const SEA = 12, TOP = SEA + FLOE_FREEBOARD
+const RADIUS = 30
+
+/** One floe at the origin that does not wander or turn, so a test measures the tilt alone. */
+function oneFloe(radius = RADIUS): FloePlan {
+  const f = (v: number) => Float32Array.of(v)
+  return { count: 1, size: 4096, sea: SEA, homeX: Float64Array.of(0), homeZ: Float64Array.of(0), radius: f(radius), shape: Uint8Array.of(0),
+    amp: f(0), rate: f(0), phaseA: f(0), phaseB: f(0), yaw: f(0), swing: f(0), swingRate: f(0), swingPhase: f(0) }
+}
+
+/** Every write of the vehicle's position that physics did not make. */
+function watchWrites(v: Vehicle): string[] {
+  const writes: string[] = []
+  const set = v.body.setTranslation.bind(v.body)
+  v.body.setTranslation = (p, wake) => { writes.push(new Error().stack?.split('\n')[2]?.trim() ?? 'setTranslation'); set(p, wake) }
+  const teleport = v.teleport.bind(v)
+  v.teleport = (p, h) => { writes.push(`teleport ${new Error().stack?.split('\n')[2]?.trim()}`); teleport(p, h) }
+  return writes
+}
+
+/** A sea with one floe in it and one vehicle, stepped as the game steps them: floes, then physics. */
+function scene(kind: VehicleKind, at: THREE.Vector3, radius = RADIUS, plan: FloePlan = oneFloe(radius)) {
+  const h = harness()
+  h.terrain.liquidHeightAt = () => SEA
+  h.terrain.liquidKindAt = () => 'water'
+  const input = new Input(new EventTarget() as unknown as Window)
+  ;(h.game as unknown as { input: Input }).input = input
+  const v = createVehicle(h.game, h.terrain, kind, at)
+  v.isLocal = true
+  const riders = [{ vehicle: v, simulated: true }]
+  let t = 0
+  const floes = new Floes(h.game.scene, {
+    plan: () => plan,
+    tuning: () => ({ tipGiant: seaFloeTipAtRim.value, tipSmall: seaFloeTipSmall.value, refMass: seaFloeRefMass.value, period: seaFloePeriod.value,
+      damping: seaFloeDamping.value, giantRadius: seaFloeGiant.value / 2, gravity: 9.81, massShare: seaFloeMassShare.value }),
+    revision: () => 1, roomTime: () => t, riders: () => riders, view: out => out.set(0, 30, 0),
+  }, h.world)
+  // As ProceduralTerrain does: a wheel on the floe is on ice, with the floe's grip.
+  h.terrain.groundAt = (x: number, y: number, z: number) => floes.under(x, y, z) ? 'ice' : 'rock'
+  h.terrain.gripScaleAt = (x: number, y: number, z: number) => floes.gripOn(x, y, z) || 1
+  const step = (n = 1): void => {
+    for (let i = 0; i < n; i++) {
+      v.fixedUpdate(FIXED_DT)
+      floes.fixedUpdate(FIXED_DT)
+      h.world.step()
+      v.postPhysics(FIXED_DT)
+      t += FIXED_DT
+    }
+  }
+  const onFloe = (): boolean => { const p = v.body.translation(); return overFloe(plan, plan.count - 1, { x: 0, z: 0, yaw: 0 }, p.x, p.z) && p.y > TOP - 1.5 }
+  return { h, v, input, floes, plan, step, onFloe }
+}
+/** How far the floe's outline reaches along +x, metres. */
+function reach(plan: FloePlan): number { let x = 0; while (overFloe(plan, 0, { x: 0, z: 0, yaw: 0 }, x + 0.25, 0)) x += 0.25; return x }
+const leanDeg = (floes: Floes): number => Math.atan(Math.hypot(floes.state[1], floes.state[2])) * 180 / Math.PI
+
+describe('every vehicle stands on a floe and tips it', () => {
+  it.each(KINDS)('%s set down off centre leans the floe toward itself, and nothing writes its pose', kind => {
+    const s = scene(kind, new THREE.Vector3(0, TOP + 1.6, 0))
+    const x = reach(s.plan) * 0.6
+    s.v.body.setTranslation({ x, y: TOP + 1.6, z: 0 }, true)
+    const writes = watchWrites(s.v)
+    Object.assign(s.input.state, { brakes: true })
+    let most = 0, down = 0
+    for (let i = 0; i < 6 / FIXED_DT; i++) {
+      s.step()
+      if (leanDeg(s.floes) > most) { most = leanDeg(s.floes); down = s.floes.state[1] }
+    }
+    // It held the vehicle up: a floe is ground, not water.
+    expect(s.floes.placed).toBe(1)
+    expect(most).toBeGreaterThan(0.5)
+    // Down on the vehicle's side.
+    expect(down).toBeLessThan(0)
+    expect(writes).toEqual([])
+    const p = s.v.body.translation()
+    expect([p.x, p.y, p.z, ...Array.from(s.floes.state.subarray(0, FLOE_STATE))].every(Number.isFinite)).toBe(true)
+  }, 60_000)
+})
+
+describe('a crowded basin', () => {
+  it('the floe a vehicle stands on has a body, however many floes lie nearer the start of the plan', () => {
+    // More floes than bodies, all in reach, and the vehicle on the last: seen in the first browser
+    // run, where the first twelve floes of a basin held every body and a buggy fell through the next.
+    const n = FLOE_BODIES + 4
+    // The last floe at the middle, the rest in a ring 45 m round it.
+    const ring = (i: number, w: (a: number) => number): number => i === n - 1 ? 0 : 45 * w(i / (n - 1) * Math.PI * 2)
+    const f = (v: number) => new Float32Array(n).fill(v)
+    const plan: FloePlan = { count: n, size: 4096, sea: SEA, homeX: Float64Array.from({ length: n }, (_, i) => ring(i, Math.cos)), homeZ: Float64Array.from({ length: n }, (_, i) => ring(i, Math.sin)), radius: Float32Array.from({ length: n }, (_, i) => i === n - 1 ? 12 : 4), shape: new Uint8Array(n),
+      amp: f(0), rate: f(0), phaseA: f(0), phaseB: f(0), yaw: f(0), swing: f(0), swingRate: f(0), swingPhase: f(0) }
+    const s = scene('buggy', new THREE.Vector3(0, TOP + 1.2, 0), 12, plan)
+    s.step(Math.round(3 / FIXED_DT))
+    expect(s.v.body.translation().y).toBeGreaterThan(SEA)
+  }, 60_000)
+})
+
+describe('players can slide off', () => {
+  it('a braked buggy parked near the rim of a giant slides off into the water by itself', () => {
+    const s = scene('buggy', new THREE.Vector3(0, TOP + 1.6, 0), seaFloeGiant.value / 2)
+    s.v.body.setTranslation({ x: reach(s.plan) * 0.8, y: TOP + 1.2, z: 0 }, true)
+    const writes = watchWrites(s.v)
+    Object.assign(s.input.state, { brakes: true })
+    let off = Infinity
+    for (let i = 0; i < 60 / FIXED_DT && off === Infinity; i++) { s.step(); if (!s.onFloe()) off = i * FIXED_DT }
+    expect(off).toBeLessThan(60)
+    expect(writes).toEqual([])
+    // And once it is gone the floe comes back level.
+    s.v.body.setTranslation({ x: 500, y: SEA + 1, z: 0 }, true)
+    s.step(Math.round(40 / FIXED_DT))
+    expect(leanDeg(s.floes)).toBeLessThan(0.1)
+  }, 120_000)
+
+  it('a buggy parked at the middle of a giant stays put', () => {
+    const s = scene('buggy', new THREE.Vector3(0, TOP + 1.2, 0), seaFloeGiant.value / 2)
+    Object.assign(s.input.state, { brakes: true })
+    s.step(Math.round(20 / FIXED_DT))
+    const p = s.v.body.translation()
+    expect(Math.hypot(p.x, p.z)).toBeLessThan(3)
+    expect(s.onFloe()).toBe(true)
+  }, 60_000)
+})
+
+describe('a vehicle in the water by a floe is moved by nothing but physics and leaves under its own power', () => {
+  it.each(KINDS)('%s held under the floe for a minute', kind => {
+    const s = scene(kind, new THREE.Vector3(0, 1.5, 0))
+    const writes = watchWrites(s.v)
+    s.step(Math.round(60 / FIXED_DT))
+    expect(writes).toEqual([])
+    const p = s.v.body.translation()
+    expect([p.x, p.y, p.z].every(Number.isFinite)).toBe(true)
+  }, 60_000)
+
+  // Walking pace, as the pool tests in no-reset.test.ts: slower than a person walking has not escaped.
+  const OUT = 45, BOUND_S = OUT / 1
+  for (const start of ['beside', 'under'] as const) {
+    it.each(KINDS)(`%s from ${start} the floe`, kind => {
+      const s = scene(kind, start === 'beside' ? new THREE.Vector3(0, SEA + 1, 0) : new THREE.Vector3(0, 1.2, 0))
+      if (start === 'beside') s.v.body.setTranslation({ x: reach(s.plan) + 5, y: SEA + 1, z: 0 }, true)
+      const writes = watchWrites(s.v)
+      s.step(150)
+      const from = s.v.body.translation(), x0 = from.x, z0 = from.z
+      let out = Infinity
+      for (let i = 0; i < BOUND_S / FIXED_DT && out === Infinity; i++) {
+        Object.assign(s.input.state, kind === 'jet' ? { y: i < 150 ? 0 : 0.4, z: 1 } : { y: 1 })
+        s.step()
+        const p = s.v.body.translation()
+        if (Math.hypot(p.x - x0, p.z - z0) > OUT) out = i * FIXED_DT
+      }
+      expect(out).toBeLessThan(BOUND_S)
+      expect(writes).toEqual([])
+    }, 120_000)
+  }
+})

@@ -2776,7 +2776,7 @@ export class SeabedLife implements System {
     })
     this.cobbleMat = cobbleMat
     this.chimneys = new Chimneys(scene, cobbleMat)
-    this.ventFauna = new VentFauna(scene, world)
+    this.ventFauna = new VentFauna(scene, world, look)
 
     const FLORA_BAND = 0.3
     // Shared fragment emissive builder for all 4 seabed flora materials (grass, kelp, seaweed,

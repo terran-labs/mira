@@ -20,8 +20,10 @@ import type { SurfaceKind } from './terrain/surface'
 import type { SculptStamp } from './terrain/sculpt'
 import type { PlayerPaths } from './terrain/playerPaths'
 import type { SurfBreak } from '../../shared/water/surfBreaks'
+import type { FloeView } from './terrain/floes/Floes'
 import type { LandmarkKind, LandmarkTier } from '../../shared/mapParams'
 import type { LiquidBody } from './water/liquidWaves'
+import type { LeadPlan } from './terrain/seaLeads'
 
 export type { LandmarkKind, LandmarkTier, LiquidBody }
 
@@ -45,6 +47,11 @@ export interface SpawnPoint {
   position: THREE.Vector3
   /** Radians about +Y. 0 faces -Z. */
   heading: number
+}
+
+/** A start beside an animal, and where that animal was when it was chosen. */
+export interface MeetStart extends SpawnPoint {
+  animal: { x: number; y: number; z: number }
 }
 
 /** One road centreline. Points are about 4 m apart; y is the road surface height. */
@@ -155,6 +162,8 @@ export interface Terrain {
   setPadArrivalGlow?(strength: number): void
   /** A safe place to spawn player `index`. Deterministic for a given seed. */
   spawnPoint(index: number): SpawnPoint
+  /** A start on open ground beside one of the world's animals, facing it (`?meet=`, creatures/meet.ts). */
+  meetStart?(animal: string): MeetStart | undefined
   /**
    * Height of the lava (or sea) surface at a world position, or -Infinity where there is
    * none. Vehicles use it for buoyancy. `y`, when given, is the height of the point asking:
@@ -182,6 +191,12 @@ export interface Terrain {
    */
   mapColourAt?(x: number, z: number, layers?: MapSurface): number
   /**
+   * The ice floes adrift in a frozen sea's open water (#1019), as this client shows them now, for
+   * maps: pooled arrays in a stable order, nothing allocated on a read. Null with none. Outlines are
+   * `floeOutline(shape)` in terrain/floes/shape.ts, scaled by radius and turned by heading.
+   */
+  seaFloes?(): FloeView | null
+  /**
    * What mapColourAt's picture depends on, as a string: it changes exactly when that picture
    * would (a new world or seed, the sea level, the sea's kind, a freeze). Cheap, never bakes.
    */
@@ -194,6 +209,10 @@ export interface Terrain {
    * ground stands above the liquid.
    */
   liquidKindAt?(x: number, z: number): 'lava' | 'water' | null
+  /** Open leads in a frozen sea (#892): the current plan (seaLeads.ts LeadPlan), empty where there are none. */
+  seaLeads?(): LeadPlan
+  /** Bumped whenever the leads are planned anew; anything drawn from seaLeads() rebuilds when it changes. */
+  seaLeadRevision?(): number
   /**
    * The liquid body at (x, z), distinguishing open-ocean water ('sea') from inland lakes,
    * summit tarns, oases, rivers, and spring cavern pools ('inland'), or null on dry ground.
@@ -213,6 +232,11 @@ export interface Terrain {
    * `surfaceAt`. For tyre marks, sound, grip, impacts and dust.
    */
   groundAt?(x: number, y: number, z: number): SurfaceKind
+  /**
+   * A multiplier on tyre grip at a contact, on top of its surface kind's (surfaceGrip.ts): 1
+   * nearly everywhere, less on a tipped ice floe (#1019). Absent means 1.
+   */
+  gripScaleAt?(x: number, y: number, z: number): number
   /** True inside any enclosed space at (x, y, z): a cavern of any kind or a spring hood (#724). */
   isInsideEnclosureAt?(x: number, y: number, z: number): boolean
   /**
