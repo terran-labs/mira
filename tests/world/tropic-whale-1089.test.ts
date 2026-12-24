@@ -1,0 +1,113 @@
+import { expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { tropicWhaleLength } from '../../shared/faunaParams'
+import { buildTropicWhale } from '../../src/world/creatures/seaFauna/models/tropicWhale'
+import { seaSkin } from '../../src/world/creatures/seaFauna/skin'
+import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
+import { randomStream } from '../../src/world/creatures/worldFauna/sculpt'
+import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
+import { slotsOf } from './skinSlots'
+
+// A pleat or fin built as a separate patch would split from the chest when
+// the neck bends. Every edge must belong to two oppositely wound faces.
+function checkShell(g: THREE.BufferGeometry) {
+  const n = g.attributes.position.count, index = g.index!.array
+  const edges = new Set<number>()
+  for (let i = 0; i < index.length; i++) {
+    const a = index[i], b = index[i % 3 === 2 ? i - 2 : i + 1]
+    if (a === b || a >= n || edges.has(a * n + b)) throw Error('Invalid edge')
+    edges.add(a * n + b)
+  }
+  for (const edge of edges) {
+    if (!edges.has((edge % n) * n + Math.floor(edge / n))) throw Error('Open swimming skin')
+  }
+  expect(n - edges.size / 2 + index.length / 3).toBe(2)
+}
+
+class Sample extends FaunaBatch {
+  shells: THREE.BufferGeometry[] = []
+  override add(...args: Parameters<FaunaBatch['add']>) {
+    if (args[3]) for (const g of args[2]) if (g) this.shells.push(g)
+    super.add(...args)
+  }
+}
+
+// The near side of a sharp bend can fold back on itself even with finite
+// weights. Compare the bent face with its rest normal carried by the joint.
+function checkBend(mesh: THREE.SkinnedMesh, shell: THREE.BufferGeometry) {
+  const { position, skinIndex } = shell.attributes
+  const index = shell.index!.array
+  const place = skinPlacer(mesh, new THREE.Matrix4())
+  const { bones, boneInverses } = mesh.skeleton
+  const transforms = bones.map((bone, i) => new THREE.Matrix4().multiplyMatrices(bone.matrixWorld, boneInverses[i]))
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), normal = new THREE.Vector3()
+  for (let f = 0; f < index.length; f += 3) {
+    const i = index[f], j = index[f + 1], k = index[f + 2]
+    a.fromBufferAttribute(position, i)
+    if (a.x < 3.4 || a.x > 10.1 || Math.abs(a.z) > 3.2) continue
+    b.fromBufferAttribute(position, j).sub(a)
+    c.fromBufferAttribute(position, k).sub(a)
+    normal.crossVectors(b, c).transformDirection(transforms[skinIndex.getX(i)])
+    place(i, a)
+    place(j, b).sub(a)
+    place(k, c).sub(a)
+    if (!(b.cross(c).dot(normal) > 0)) throw Error('Neck folded during the night rise')
+  }
+}
+
+it.each([false, true])('keeps the whale welded and the eye on its visitor through the night rise (mobile %s)', mobile => {
+  const top = new THREE.Group(), batch = new Sample(), palette = seaSkin(mobile)
+  const { root, pose, length } = buildTropicWhale({ mobile, batch, palette, random: randomStream(1089) })
+  expect(length).toBe(tropicWhaleLength.value)
+  top.add(root)
+  const eye = root.getObjectByName('Eye')!, iris = eye.getObjectByName('Iris')!
+  expect(eye.parent).toBe(root.getObjectByName('head'))
+  expect(eye.position.z).toBeLessThan(0)
+  expect(batch.shells).toHaveLength(3)
+  batch.shells.forEach(checkShell)
+  batch.build(top, palette.fur, palette.polished, false)
+  const [near, middle, far] = batch.triangles
+  expect(near).toBeLessThanOrEqual(30_000)
+  expect(middle).toBeLessThan(near)
+  expect(far).toBeLessThan(middle)
+  const draws = top.children.filter((o): o is THREE.SkinnedMesh =>
+    o instanceof THREE.SkinnedMesh && o.name !== 'Wildlife warm-up')
+  for (const mesh of draws) {
+    for (const a of Object.values(mesh.geometry.attributes)) expect(a.array.every(Number.isFinite)).toBe(true)
+    for (let i = 0; i < mesh.geometry.attributes.position.count; i++) slotsOf(mesh, i, true)
+  }
+  const time = 1_800_000_000
+  const visitor = new THREE.Vector3(12, 7, -9)
+  for (const rise of [0, .25, .5, .75, 1]) {
+    const frame = () => {
+      pose(time + 3 * rise, visitor, rise)
+      top.updateMatrixWorld(true)
+      return draws[0].skeleton.bones.flatMap(b => b.matrixWorld.toArray())
+    }
+    const first = frame()
+    expect(first.every(Number.isFinite)).toBe(true)
+    pose(time - 1)
+    expect(frame()).toEqual(first)
+    expect(frame()).toEqual(first)
+    batch.shells.forEach((shell, level) => {
+      root.userData.level = level
+      batch.sync()
+      const visible = draws.filter(m => m.visible)
+      expect(visible.length).toBe(level ? 1 : 2)
+      checkBend(visible[0], shell)
+    })
+  }
+  expect(new THREE.Vector3(1, 0, 0).transformDirection(eye.parent!.matrixWorld).y)
+    .toBeGreaterThan(Math.sin(THREE.MathUtils.degToRad(50)))
+  // Moving the entire stand cannot steer an eye. Moving within it must.
+  const glance = (x: number) => {
+    pose(time, new THREE.Vector3(x, 0, -9))
+    return iris.quaternion.clone()
+  }
+  const ahead = glance(15)
+  top.rotation.y = Math.PI
+  expect(glance(15).angleTo(ahead)).toBeLessThan(.00001)
+  expect(glance(4).angleTo(ahead)).toBeGreaterThan(.01)
+  batch.dispose()
+  palette.dispose()
+})
