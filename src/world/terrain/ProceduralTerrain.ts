@@ -1454,6 +1454,9 @@ export class ProceduralTerrain implements Terrain {
     return supportBelowAt(this.data, x, y, z, this.heightAt(x, z)).y
   }
 
+  /** See Terrain.rocks. */
+  get rocks(): TerrainOutcroppings { return this.outcroppings }
+
   /** See Terrain.viewHeightAt: over a cavern, a lens above the hill's surface stays above it. */
   viewHeightAt(x: number, z: number, y: number): number {
     const ground = this.supportBelow(x, y, z)

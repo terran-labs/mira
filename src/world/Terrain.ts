@@ -132,6 +132,8 @@ export interface Terrain {
    * real holes (the #705 trial, caves/realHoles.ts), where a tunnel's floor under its roof counts.
    */
   supportBelow?(x: number, y: number, z: number): number
+  /** The cliff walls and boulders standing on this ground, read from what was planted (terrain/cliffClearance.ts). */
+  readonly rocks?: import('./terrain/cliffClearance').SolidRocks
   /** True inside a roofed cavern, including where the hillside wraps across a world seam. */
   isInsideCavernAt?(x: number, y: number, z: number): boolean
   /** The water at (x, z) and what it can hold (#563 water/waterProperties.ts), written into `out`; null where none or not yet known. */

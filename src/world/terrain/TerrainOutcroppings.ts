@@ -30,6 +30,7 @@ import { ShoreBoulders, type GraniteInstance } from './ShoreBoulders'
 import { graniteSurface, graniteCollider } from './graniteBoulders/collision'
 import { outsideCliffs, plantTalus } from './graniteBoulders/talus'
 import { CliffView } from './alpineCliffs/lod'
+import type { SolidRocks } from './cliffClearance'
 
 export type OutcropArchetype = 0 | 1 | 2 | 3
 export const OUTCROP_ARCHETYPES = 4
@@ -116,6 +117,8 @@ interface SolidOutcropSpec {
   collider: RAPIER.Collider | null
   wx: number
   wz: number
+  /** Its triangles turned and scaled as they stand, around (x, y, z), and their reach on the map. Made when first asked for. */
+  stood?: { points: Float64Array; indices: Uint32Array; reach: number }
 }
 
 interface RecipeAssets {
@@ -140,7 +143,7 @@ interface ArchetypeBatch {
 
 const usesButtresses = (recipe: OutcropRecipe) => recipe.id === 'alpine-granite'
 
-export class TerrainOutcroppings implements System {
+export class TerrainOutcroppings implements System, SolidRocks {
   readonly group = new THREE.Group()
   private readonly recipeAssets = new Map<string, RecipeAssets>()
   private activeRecipe: OutcropRecipe | null = null
@@ -388,6 +391,62 @@ export class TerrainOutcroppings implements System {
     spec.wx = it.x
     spec.wz = it.z
     this.solidSpecs.push(spec)
+  }
+
+  /** Every height at which one rock's surface crosses the vertical through (x, z), handed to `visit`. */
+  private crossings(s: SolidOutcropSpec, x: number, z: number, visit: (y: number) => void): void {
+    const px = nearestImage(x, s.x, this.size) - s.x, pz = nearestImage(z, s.z, this.size) - s.z
+    // Most rocks are passed over on their size alone, before their triangles are made.
+    if (!s.geometry.boundingSphere) s.geometry.computeBoundingSphere()
+    const ball = s.geometry.boundingSphere!
+    const wide = (ball.center.length() + ball.radius) * Math.max(s.item.sx, s.item.sy, s.item.sz) + Math.abs('dipCorrection' in s.item ? s.item.dipCorrection ?? 0 : 0)
+    if (px * px + pz * pz > wide * wide) return
+    let stood = s.stood
+    if (!stood) {
+      const { vertices, indices } = graniteSurface(s.geometry, s.item), points = new Float64Array(vertices.length)
+      this.quatScratch.setFromEuler(this.eulerScratch.set(s.item.pitch, s.item.yaw, s.item.roll, 'YXZ'))
+      let reach = 0
+      for (let i = 0; i < vertices.length; i += 3) {
+        this.posScratch.set(vertices[i], vertices[i + 1], vertices[i + 2]).applyQuaternion(this.quatScratch).toArray(points, i)
+        reach = Math.max(reach, Math.hypot(points[i], points[i + 2]))
+      }
+      stood = s.stood = { points, indices, reach }
+    }
+    if (px * px + pz * pz > stood.reach * stood.reach) return
+    const { points: p, indices } = stood
+    for (let t = 0; t < indices.length; t += 3) {
+      const a = indices[t] * 3, b = indices[t + 1] * 3, c = indices[t + 2] * 3
+      // Even and odd edges, so a column through a shared edge meets exactly one of its two triangles.
+      let hit = false
+      for (let e = 0; e < 3; e++) {
+        const i = e === 0 ? a : e === 1 ? b : c, j = e === 0 ? b : e === 1 ? c : a
+        const lo = p[i + 2] < p[j + 2] || (p[i + 2] === p[j + 2] && i < j) ? i : j, hi = lo === i ? j : i
+        if ((p[lo + 2] > pz) !== (p[hi + 2] > pz) && px < p[lo] + (pz - p[lo + 2]) / (p[hi + 2] - p[lo + 2]) * (p[hi] - p[lo])) hit = !hit
+      }
+      if (!hit) continue
+      const det = (p[b + 2] - p[c + 2]) * (p[a] - p[c]) + (p[c] - p[b]) * (p[a + 2] - p[c + 2])
+      if (det === 0) continue
+      const u = ((p[b + 2] - p[c + 2]) * (px - p[c]) + (p[c] - p[b]) * (pz - p[c + 2])) / det
+      const w = ((p[c + 2] - p[a + 2]) * (px - p[c]) + (p[a] - p[c]) * (pz - p[c + 2])) / det
+      visit(s.y + u * p[a + 1] + w * p[b + 1] + (1 - u - w) * p[c + 1])
+    }
+  }
+
+  /** See SolidRocks: an odd number of one rock's surfaces overhead. The shells are open underneath. */
+  inside(x: number, y: number, z: number): boolean {
+    for (const s of this.solidSpecs) {
+      let over = 0
+      this.crossings(s, x, z, h => { if (h > y) over++ })
+      if (over % 2 === 1) return true
+    }
+    return false
+  }
+
+  /** See SolidRocks. */
+  topAt(x: number, z: number): number {
+    let top = -Infinity
+    for (const s of this.solidSpecs) this.crossings(s, x, z, h => { if (h > top) top = h })
+    return top
   }
 
   syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
