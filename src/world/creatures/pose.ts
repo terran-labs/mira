@@ -13,7 +13,9 @@
  * against right, then lowered as far as the longest planted leg needs.
  */
 import { legDistance } from './plan'
-import type { CreatureActivity, CreatureGroup, CreatureLeg, CreatureMember, CreaturePath, CreaturePlan, GaitSpec, LegSpec } from './plan'
+import type {
+  CreatureActivity, CreatureGroup, CreatureLeg, CreatureMember, CreaturePath, CreaturePlan, CreatureStagger, GaitSpec, LegSpec,
+} from './plan'
 
 export interface CreatureFoot {
   x: number; y: number; z: number
@@ -62,7 +64,8 @@ const mod = (x: number, d: number) => ((x % d) + d) % d
 const clamp01 = (x: number) => x < 0 ? 0 : x > 1 ? 1 : x
 const ease = (t: number) => t * t * (3 - 2 * t)
 
-type Seat = { x: number; z: number; hx: number; hz: number }
+/** Where an animal stands and faces, and the foot it has ahead of the others there. */
+type Seat = { x: number; z: number; hx: number; hz: number; ahead?: CreatureStagger }
 const seat: Seat = { x: 0, z: 0, hx: 1, hz: 0 }
 const from: Seat & { y: number } = { x: 0, z: 0, hx: 1, hz: 0, y: 0 }
 const to: Seat & { y: number } = { x: 0, z: 0, hx: 1, hz: 0, y: 0 }
@@ -108,8 +111,9 @@ function legSpeed(leg: CreatureLeg, t: number): number {
 
 function place(at: Seat, member: CreatureMember, foot: number, out: Seat): void {
   const leg = member.spec.species.legs[foot], scale = member.spec.scale
-  out.x = at.x + (leg.footX * at.hx - leg.footZ * at.hz) * scale
-  out.z = at.z + (leg.footX * at.hz + leg.footZ * at.hx) * scale
+  const x = at.ahead?.foot === foot ? leg.footX + at.ahead.by : leg.footX
+  out.x = at.x + (x * at.hx - leg.footZ * at.hz) * scale
+  out.z = at.z + (x * at.hz + leg.footZ * at.hx) * scale
   out.hx = at.hx; out.hz = at.hz
 }
 
@@ -119,25 +123,34 @@ const origin: Seat = { x: 0, z: 0, hx: 1, hz: 0 }
 /** Where footfall `k` of one foot lands on a leg. */
 function footfall(member: CreatureMember, leg: CreatureLeg, foot: number, k: number, gait: GaitSpec, out: Seat): void {
   const path = leg.path
-  if (k < 0) {
-    // Before the first step the foot is where the animal was standing.
-    seat.x = origin.x; seat.z = origin.z; seat.hx = origin.hx; seat.hz = origin.hz
-  } else {
-    const u = k + gait.phases[foot] + gait.duty * .5
-    pathAt(path, u >= path.u[path.n - 1] ? path.length : distanceAt(path, u), seat)
+  // Before the first step the foot is where the animal was standing.
+  let standing = k < 0
+  if (!standing) {
+    const u = k + gait.phases[foot] + gait.duty * .5, last = u >= path.u[path.n - 1]
+    const s = last ? path.length : distanceAt(path, u)
+    pathAt(path, s, seat)
+    seat.ahead = last ? path.ahead : undefined
+    // A foot that stood ahead has had its first short step already. Going straight on it waits for one that
+    // carries it further, or it would lift only to come down in its own print. Turning, it steps at once.
+    standing = !last && !leg.still && origin.ahead?.foot === foot && s < 1.5 * origin.ahead.by * member.spec.scale
+      && seat.hx * origin.hx + seat.hz * origin.hz > .9
   }
-  place(seat, member, foot, out)
+  place(standing ? origin : seat, member, foot, out)
 }
 
 export type CreatureGround = (x: number, z: number) => number
-export interface CreatureSeat { x: number; z: number; hx: number; hz: number }
+export type CreatureSeat = Seat
 
 /** The seat `s` metres along a path. */
-export function seatOnPath(path: CreaturePath, s: number, out: CreatureSeat): void { pathAt(path, s, out) }
+export function seatOnPath(path: CreaturePath, s: number, out: CreatureSeat): void {
+  pathAt(path, s, out)
+  out.ahead = undefined
+}
 
-/** The seat at the start or the end of a path. */
+/** The seat at the start or the end of a path, with the foot it ends on ahead of the others. */
 export function pathSeat(path: CreaturePath, end: boolean, out: CreatureSeat): CreatureSeat {
   pathAt(path, end ? path.length : 0, out)
+  out.ahead = end ? path.ahead : undefined
   return out
 }
 
@@ -153,7 +166,7 @@ export function walkPose(member: CreatureMember, leg: CreatureLeg, into: number,
   const gait = leg.gait, path = leg.path
   const species = member.spec.species, scale = member.spec.scale, count = species.legs.length
   let bob = 0, rock = 0
-  origin.x = start.x; origin.z = start.z; origin.hx = start.hx; origin.hz = start.hz
+  origin.x = start.x; origin.z = start.z; origin.hx = start.hx; origin.hz = start.hz; origin.ahead = start.ahead
   const end = path.u[path.n - 1]
   const stepOff = -(1 - gait.duty)
   let u: number, s = 0, speed = 0
@@ -229,7 +242,7 @@ export function walkPose(member: CreatureMember, leg: CreatureLeg, into: number,
   ride.bob = bob; ride.rock = rock
 }
 
-/** Standing square on `at`. `settlePose` finishes it. */
+/** Standing on `at`: square, but for a foot it has ahead there. `settlePose` finishes it. */
 export function standPose(member: CreatureMember, at: CreatureSeat, ground: CreatureGround, out: CreaturePose): void {
   const count = member.spec.species.legs.length
   for (let i = 0; i < count; i++) {
@@ -307,7 +320,7 @@ export function creaturePose(plan: CreaturePlan, group: number, index: number, t
   const safeT = Number.isFinite(t) ? t : 0
   if (!member.legs.length) {
     // A group with nowhere to walk still lives where it stands.
-    here.x = member.x; here.z = member.z; here.hx = member.hx; here.hz = member.hz
+    here.x = member.x; here.z = member.z; here.hx = member.hx; here.hz = member.hz; here.ahead = undefined
     standPose(member, here, ground, out)
     const round = mod(safeT + (member.seed >>> 0) % 97, 26)
     out.since = round; out.until = 26 - round
@@ -401,7 +414,7 @@ export interface CreatureStep { leg: CreatureLeg; into: number; from: CreatureSe
 /** The step of its round a member is taking at room time `t`, or nothing while it stands, with its seat in `out`. */
 export function roundStep(herd: CreatureGroup, index: number, t: number, out: CreatureSeat): CreatureStep | undefined {
   const member = herd.members[index], { legs } = member
-  if (!legs.length) { out.x = member.x; out.z = member.z; out.hx = member.hx; out.hz = member.hz; return }
+  if (!legs.length) { out.x = member.x; out.z = member.z; out.hx = member.hx; out.hz = member.hz; out.ahead = undefined; return }
   const clock = mod(t + herd.phase, herd.cycle)
   let arrived = 0, since = Infinity
   for (let i = 0; i < legs.length; i++) {
