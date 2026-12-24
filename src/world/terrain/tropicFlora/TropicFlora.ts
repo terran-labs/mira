@@ -44,11 +44,12 @@ type Batch = { mesh: THREE.InstancedMesh; cost: number; fade: THREE.InstancedBuf
  *
  * Reaches are metres for a plant of scale 1 at the level's detail share. A phone draws its
  * full and mid shapes over a shorter reach: it used to hold them to 3 full trees and 68,000
- * triangles by dealing, and the shorter reach is what holds the cost now.
+ * triangles by dealing, and the shorter reach is what holds the cost now. Counted beside 220 trees
+ * of seed 751482 at High on a phone, half the views submit under 39,000 and 19 in 20 under 67,000.
  */
 const tropicView = { detail: 1, mobile: false }
-const PHONE_FULL_SHARE = 0.45
-const PHONE_MID_SHARE = 0.6
+const PHONE_FULL_SHARE = 0.35
+const PHONE_MID_SHARE = 0.4
 const reachesFor = (full: number, mid: number) => () => {
   const { detail, mobile } = tropicView
   return [full * detail * (mobile ? PHONE_FULL_SHARE : 1), mid * detail * (mobile ? PHONE_MID_SHARE : 1)]
