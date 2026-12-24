@@ -330,7 +330,7 @@ const runs = (cmd, args, options) => new Promise((done) => execFile(cmd, args, o
 function fakeRecord(dir) {
   const bin = join(dir, 'bin'), repo = join(dir, 'repo'), origin = join(dir, 'origin.git'), host = join(dir, 'host'), out = join(dir, 'out'), log = join(dir, 'log')
   for (const d of [bin, out, join(repo, 'release-notes'), join(host, 'agents/repo'), join(host, 'schedules')]) mkdirSync(d, { recursive: true })
-  writeFileSync(join(out, 'local-rescue-skip.txt'), '')
+  writeFileSync(join(out, 'local-rescue-skip.txt'), '# nothing is closed\n')
   const old = new Date(Date.now() - 5 * H).toISOString()
   const env = { ...process.env, PATH: bin + delimiter + process.env.PATH, FAKE_LOG: log, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_COMMITTER_DATE: old, GIT_AUTHOR_DATE: old,
     GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test' }
@@ -448,17 +448,16 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     const made = (from, parent, subject) => git('commit-tree', from, '-p', parent, '-m', subject)
     const held = made(tree, 'main', 'secret-subject'), above = ['one', 'two'].map((n) => made('main^{tree}', held, `secret-${n}`)), copy = made('origin/fix/11-no-label^{tree}', 'main', 'the same change')
     const row = (path, branch, head, hours, over) => ({ path, branch, head, unpushed: 1, files: 1, untracked: 0, newestEdit: ago(hours), lastCommitAt: ago(hours), ...over })
-    const rows = [row(places[0], 'secret-a', held, 5), row(places[1], 'secret-b', held, 200), row(null, 'secret-c', above[0], 30, { files: 0, unpushed: 2 }), row('/wt/open', 'secret-d', above[1], 30, { unpushed: 2, skipped: { ignored: [places[1], 'cache'] } }), row(null, 'keep/16-copy', copy, 30, { files: 0 })]
-    writeFileSync(record, JSON.stringify({ version: 1, ok: true, at: ago(0), goodAt: ago(0), rows, unreadable: [{ path: places[0], why: 'secret-why' }] }))
+    const rows = [row(places[0], 'secret-a', held, 5), row(places[1], 'secret-b', held, 200), row(null, 'secret-c', above[0], 30, { files: 0, unpushed: 2 }), row('/wt/secret-on', 'secret-d', above[1], 30, { unpushed: 2 }), row('/wt/open', null, 'c'.repeat(40), 30, { unpushed: 0, skipped: { ignored: [places[1], 'cache'] } }), row(null, 'keep/16-copy', copy, 30, { files: 0 })]
+    writeFileSync(record, JSON.stringify({ version: 1, ok: true, at: ago(0), goodAt: ago(0), rows, unreadable: [{ path: places[0], why: 'secret-why' }], problem: '1 worktrees could not be read, the first: secret-why' }).replace('"ok":true', '"ok":false'))
     const html = () => readFileSync(join(out, 'ledger.html'), 'utf8'), disk = () => data().rows.filter((r) => r.key.startsWith('disk:')), line = () => /id="shut">([^<]*)/.exec(html())[1]
     await ledger('--no-walk')
-    // The two places and the branch on their commits. The open worktree has a row for its own file, and none of the commits.
-    assert.deepEqual(disk().map((r) => `${r.level} ${r.closed ?? 'open'}`).sort(), ['red open', 'watch true', 'watch true', 'watch true'])
+    // One place from today, one older than a week, and a branch and a worktree that stand on their commits, by the ledger's own look: no row here has the mark.
+    assert.deepEqual(disk().map((r) => `${r.level} ${r.closed ?? 'open'}`).sort(), ['red open', 'watch true', 'watch true', 'watch true', 'watch true'])
     assert.deepEqual(data().stoppers.filter((k) => k.startsWith('disk:')), ['disk:/wt/open'])
-    const mixed = disk().find((r) => !r.closed)
-    assert.deepEqual([mixed.reasons[0].text, mixed.branch], ['On this disk only: 1 changed file not committed.', null]); assert.match(mixed.next, /^Push nothing from here/)
-    assert.deepEqual(mixed.notes, ['It stands on commits of a closed place, which are only counted.', 'Ignored by git, so not copied: cache, 1 more.'])
-    assert.equal(line(), 'Held on purpose, only counted, and no part of the rule: 2 closed places with 3 commits and 2 files that GitHub does not have.')
+    assert.deepEqual(disk().find((r) => !r.closed).notes, ['Ignored by git, so not copied: cache, 1 more.'])
+    assert.match(html(), /The local rescue last worked .* so it is only in the record/)
+    assert.equal(line(), 'Held on purpose, only counted, and no part of the rule: 2 closed places with 3 commits and 3 files that GitHub does not have.')
     assert.doesNotMatch(html(), /secret-/)
     assert.equal((await ledger('--start')).status, 0)
     assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(out, 'start.json'), 'utf8')).rows), ['disk:/wt/open'])
