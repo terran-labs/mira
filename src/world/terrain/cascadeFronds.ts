@@ -38,7 +38,7 @@ function axis(f: typeof fronds[number], t: number) {
 
 /** A ball around the planted foot contains every frond even after the crown leans.
  * The five hanging tips and the blades beside them are the parts nearest the bank. */
-export const CROWN_RADIUS = 2.4
+export const CROWN_RADIUS = 2.18
 export const bankProbes = fronds.filter(f => !f.young).flatMap(f => {
   const blade = axis(f, .86)
   const side = new THREE.Vector3(-Math.sin(f.angle), 0, Math.cos(f.angle))

@@ -93,10 +93,14 @@ export function fernSites(ground: HeightSampler): FernSite[][] {
     const sites: FernSite[] = []
     for (let n = 0; n < 168 && sites.length < 14; n++) {
       const side = n % 2 ? -1 : 1
-      const az = angle + side * (Math.PI / 2 + (next() - 0.5) * 1.35)
-      const radius = pool.radius * (0.96 + next() * 0.58)
+      // Seat the tall ferns by the water first. Smaller crowns can then fill the
+      // gaps and trail up the sloping bank without growing through the older ones.
+      const fringe = n >= 48
+      const az = angle + side * (Math.PI / 2 + (next() - .5) * (fringe ? 2.2 : 1.35))
+      const radius = pool.radius * .96 + next() * (pool.radius * .58 + (fringe ? 6 : 0))
       const x = pool.x + Math.cos(az) * radius, z = pool.z + Math.sin(az) * radius
-      const y = ground.heightAt(x, z), scale = 1.35 + next() * 1.02
+      const y = ground.heightAt(x, z)
+      const scale = fringe ? .89 + next() * .58 : 1.35 + next() * 1.02
       const water = lavaSurfaceAt(data.lava, x, z, 0)
       if (y < Math.max(pool.surface + 0.22, water + 0.22) || y > pool.surface + 6.5) continue
       if (distanceToPolyline(river.points, false, x, z) < channelClear) continue
