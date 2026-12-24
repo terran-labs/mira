@@ -16,8 +16,9 @@
  */
 import * as THREE from 'three/webgpu'
 import type { TerrainData } from '../../terrain/generate'
+import type { WildlifeVisitor } from '../../wildlifeRegistry'
 import { crowding } from '../swim/behave'
-import type { Dweller, PodMember } from '../swim/plan'
+import type { Dweller, DwellerPlan, PodMember, SchoolPlan, SwimSea } from '../swim/plan'
 import { dwellerPose, newSwimPose, podPose, type SwimPose } from '../swim/pose'
 import {
   SILVER_FISH_LENGTH, sandGrazerJoints, sandGrazerSkin, sandRayJoints, sandRaySkin, silverFishGeometry,
@@ -58,6 +59,14 @@ interface Ray {
   up: number
   x: number
   z: number
+}
+
+/** A part of a family that the Desert and the Badlands both have. */
+export interface SeaTroupe<P> {
+  update(frame: SeaFrame, plan: P, sea: SwimSea): void
+  hide(): void
+  visit(visit: WildlifeVisitor): void
+  dispose(): void
 }
 
 /**
@@ -105,67 +114,24 @@ export function poseRay(root: THREE.Object3D, j: SandRayJoints, pose: SwimPose, 
   j.tail2.rotation.y = lift * 0.2 * Math.sin(w * 0.5 - 0.8)
 }
 
-function build(stage: SeaStage, plan: DesertSeaPlan): SeaCast<DesertSeaPlan> {
-  const { group, coat, mobile, fields } = stage
-  const grazers: Grazer[] = []
-  for (let m = 0; m < 2; m++) {
-    const root = new THREE.Group()
-    root.name = m ? 'Sand grazer calf' : 'Sand grazer'
-    root.visible = false
-    group.add(root)
-    const joints = sandGrazerJoints(root, m ? CALF_SCALE : 1)
-    sandGrazerSkin(coat, joints)
-    grazers.push({ root, joints, pose: newSwimPose(), x: 0, z: 0, ...newShielded() })
-  }
+/** Sand rays: sculpted before the batch is built, posed from a dweller plan. */
+export function createSandRays(stage: SeaStage, count: number): SeaTroupe<DwellerPlan> {
   const rays: Ray[] = []
-  for (let i = 0; i < SAND_RAYS.count; i++) {
+  for (let i = 0; i < count; i++) {
     const root = new THREE.Group()
     root.name = `Sand ray ${i}`
     root.visible = false
-    group.add(root)
+    stage.group.add(root)
     const joints = sandRayJoints(root, 1)
-    sandRaySkin(coat, joints)
+    sandRaySkin(stage.coat, joints)
     rays.push({ root, joints, pose: newSwimPose(), up: 0, x: 0, z: 0 })
   }
-  const fishMaterial = createReefFishMaterial(mobile)
-  const model: ReefFishModel = {
-    levels: [silverFishGeometry(0), silverFishGeometry(1), silverFishGeometry(2)],
-    length: SILVER_FISH_LENGTH,
-  }
-  let schools = new ReefSchools(group, [plan.silver], [model], fishMaterial)
-  let schoolsOf = plan
-
-  const hide = (): void => {
-    for (const g of grazers) { g.root.visible = false; fields.release(g) }
-    for (const r of rays) r.root.visible = false
-    schools.update(0, { x: 0, y: 0, z: 0, size: stage.data.size, reach: 0 }, [])
-  }
-
   return {
-    hide,
-    update(frame: SeaFrame, p: DesertSeaPlan): void {
-      if (p !== schoolsOf) {
-        // A new sea: the schools' numbers may differ, so their draws are rebuilt (the material is kept).
-        schools.dispose()
-        schools = new ReefSchools(group, [p.silver], [model], fishMaterial)
-        schoolsOf = p
-      }
-      const sea = p.sea, reach = frame.view.reach
-      for (let m = 0; m < grazers.length; m++) {
-        const g = grazers[m], member = p.grazers.members[m]
-        if (!member) { g.root.visible = false; fields.release(g); continue }
-        const pose = podPose(p.grazers, sea, m, frame.t, g.pose)
-        g.x = nearX(frame, pose.x); g.z = nearZ(frame, pose.z)
-        const d2 = fromEye2(frame, g.x, pose.y, g.z)
-        g.root.visible = d2 < (GRAZER_FAR * reach) ** 2
-        if (!g.root.visible) { fields.release(g); continue }
-        g.root.userData.level = levelAt(frame, d2, GRAZER_NEAR, GRAZER_MID)
-        // The mother carries the field; the calf at her flipper is inside its reach.
-        if (m === 0) fields.sync(g, GRAZER_FIELD, g.x, pose.y, g.z, pose.yaw, frame, d2 > 55 * 55)
-        poseGrazer(g.root, g.joints, pose, member, frame.t, g.x, g.z, m === 1)
-      }
+    hide(): void { for (const r of rays) r.root.visible = false },
+    update(frame: SeaFrame, plan: DwellerPlan, sea: SwimSea): void {
+      const reach = frame.view.reach
       for (let i = 0; i < rays.length; i++) {
-        const r = rays[i], d = p.rays.dwellers[i]
+        const r = rays[i], d = plan.dwellers[i]
         if (!d) { r.root.visible = false; continue }
         const pose = dwellerPose(d, sea, RAY_HOVER, frame.t, r.pose)
         r.x = nearX(frame, pose.x); r.z = nearZ(frame, pose.z)
@@ -183,18 +149,90 @@ function build(stage: SeaStage, plan: DesertSeaPlan): SeaCast<DesertSeaPlan> {
         if (depth > 0) pose.y = Math.min(sea.sea - 0.2, sea.sea - depth + 0.03 + RAY_HOVER * lift)
         poseRay(r.root, r.joints, pose, d, frame.t, r.x, r.z, lift)
       }
+    },
+    visit(visit): void {
+      for (const r of rays) if (r.root.visible) visit(r.x, r.pose.y, r.z, 0.45, 2.4, 'sand-rays', 'a sand ray', true)
+    },
+    dispose(): void {},
+  }
+}
+
+/** Silver schools: one instanced draw a level on the schools' shared material. */
+export function createSilverSchools(stage: SeaStage, plan: SchoolPlan): SeaTroupe<SchoolPlan> & { meshes(): Iterable<THREE.Mesh> } {
+  const material = createReefFishMaterial(stage.mobile)
+  const model: ReefFishModel = {
+    levels: [silverFishGeometry(0), silverFishGeometry(1), silverFishGeometry(2)],
+    length: SILVER_FISH_LENGTH,
+  }
+  let schools = new ReefSchools(stage.group, [plan], [model], material)
+  let of = plan
+  return {
+    hide(): void { schools.update(0, { x: 0, y: 0, z: 0, size: stage.data.size, reach: 0 }, []) },
+    update(frame: SeaFrame, p: SchoolPlan): void {
+      if (p !== of) {
+        // A new sea: the schools' numbers may differ, so their draws are rebuilt (the material is kept).
+        schools.dispose()
+        schools = new ReefSchools(stage.group, [p], [model], material)
+        of = p
+      }
       schools.update(frame.t, frame.view, frame.bodies)
+    },
+    visit(): void {},
+    meshes: () => schools.meshes,
+    dispose(): void {
+      schools.dispose()
+      for (const g of model.levels) g.dispose()
+      material.dispose()
+    },
+  }
+}
+
+function build(stage: SeaStage, plan: DesertSeaPlan): SeaCast<DesertSeaPlan> {
+  const { group, coat, fields } = stage
+  const grazers: Grazer[] = []
+  for (let m = 0; m < 2; m++) {
+    const root = new THREE.Group()
+    root.name = m ? 'Sand grazer calf' : 'Sand grazer'
+    root.visible = false
+    group.add(root)
+    const joints = sandGrazerJoints(root, m ? CALF_SCALE : 1)
+    sandGrazerSkin(coat, joints)
+    grazers.push({ root, joints, pose: newSwimPose(), x: 0, z: 0, ...newShielded() })
+  }
+  const rays = createSandRays(stage, SAND_RAYS.count)
+  const silver = createSilverSchools(stage, plan.silver)
+
+  return {
+    hide(): void {
+      for (const g of grazers) { g.root.visible = false; fields.release(g) }
+      rays.hide(); silver.hide()
+    },
+    update(frame: SeaFrame, p: DesertSeaPlan): void {
+      const sea = p.sea, reach = frame.view.reach
+      for (let m = 0; m < grazers.length; m++) {
+        const g = grazers[m], member = p.grazers.members[m]
+        if (!member) { g.root.visible = false; fields.release(g); continue }
+        const pose = podPose(p.grazers, sea, m, frame.t, g.pose)
+        g.x = nearX(frame, pose.x); g.z = nearZ(frame, pose.z)
+        const d2 = fromEye2(frame, g.x, pose.y, g.z)
+        g.root.visible = d2 < (GRAZER_FAR * reach) ** 2
+        if (!g.root.visible) { fields.release(g); continue }
+        g.root.userData.level = levelAt(frame, d2, GRAZER_NEAR, GRAZER_MID)
+        // The mother carries the field; the calf at her flipper is inside its reach.
+        if (m === 0) fields.sync(g, GRAZER_FIELD, g.x, pose.y, g.z, pose.yaw, frame, d2 > 55 * 55)
+        poseGrazer(g.root, g.joints, pose, member, frame.t, g.x, g.z, m === 1)
+      }
+      rays.update(frame, p.rays, sea)
+      silver.update(frame, p.silver, sea)
     },
     visit(visit): void {
       for (const g of grazers) if (g.root.visible) visit(g.x, g.pose.y, g.z, GRAZER_HALF * g.root.scale.x, 4.5, 'sand-grazers', 'a sand grazer and her calf', true)
-      for (const r of rays) if (r.root.visible) visit(r.x, r.pose.y, r.z, 0.45, 2.4, 'sand-rays', 'a sand ray', true)
+      rays.visit(visit)
     },
-    meshes: () => schools.meshes,
+    meshes: () => silver.meshes(),
     dispose(): void {
       for (const g of grazers) { g.field?.dispose(); g.field = undefined }
-      schools.dispose()
-      for (const g of model.levels) g.dispose()
-      fishMaterial.dispose()
+      rays.dispose(); silver.dispose()
     },
   }
 }

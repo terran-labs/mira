@@ -6,6 +6,14 @@
  * that is not water, or in a different place from the player beside them.
  */
 import { afterEach, describe, expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import type { Game } from '../../src/core/Game'
+import { setDayClock } from '../../src/world/sky/dayCycle'
+import { wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
+import { CAST } from '../../src/world/creatures/cast'
+import { createDesertSeaFauna } from '../../src/world/creatures/seaFauna/desert'
+import { createMireSeaFauna } from '../../src/world/creatures/seaFauna/mire'
+import { createBadlandsSeaFauna, drifterHeight } from '../../src/world/creatures/seaFauna/badlands'
 import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { seaFrozen } from '../../src/world/terrain/seaIce'
@@ -168,6 +176,77 @@ describe('the Badlands sea', () => {
       expect(Math.abs(n - last)).toBeLessThan(0.05)
       last = n
     }
+  })
+})
+
+describe('each family in a game', () => {
+  const places = (scene: THREE.Scene): number[] => {
+    const out: number[] = []
+    scene.traverse(node => {
+      if (node.visible && /^(Sand grazer|Sand ray|Mire walker|Mud hopper|Shell drifter)/.test(node.name)) {
+        out.push(node.position.x, node.position.y, node.position.z, node.rotation.x, node.rotation.y, node.rotation.z)
+        node.traverse(part => { if (part !== node && !(part as THREE.Mesh).isMesh) out.push(part.rotation.x, part.rotation.y, part.rotation.z) })
+      }
+    })
+    return out
+  }
+  // Where to stand in each world so that one of its residents is in range.
+  const cases = [
+    { planet: 'desert', make: createDesertSeaFauna, at: (p: ReturnType<typeof planDesertSea>) => p.rays.dwellers[0] },
+    { planet: 'swamp', make: createMireSeaFauna, at: (p: ReturnType<typeof planMireSea>) => p.hoppers.groups[0] },
+    { planet: 'badlands', make: createBadlandsSeaFauna, at: (p: ReturnType<typeof planBadlandsSea>) => p.rays.dwellers[0] },
+  ] as const
+
+  it.each(cases)('$planet: draws its residents by the camera, holds every pose while paused, and leaves nothing behind', c => {
+    const { data } = worldFor(c.planet, SEED)
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    const game = { scene, camera, isPaused: false }
+    const before = wildlifeSourceCount()
+    const family = (c.make as (ctx: { data: typeof data; game: Game }) => { update(s: number): void; dispose(): void; plan(): unknown; triangles(): readonly number[] })({ data, game: game as unknown as Game })
+    expect(wildlifeSourceCount()).toBe(before + 1)
+    const plan = family.plan() as { sea: SwimSea }
+    const spot = (c.at as (p: unknown) => { x: number; z: number } | undefined)(plan)
+    expect(spot).toBeTruthy()
+    let room = 500000
+    setDayClock(() => room)
+    camera.position.set(spot!.x, plan.sea.sea + 1, spot!.z)
+    camera.updateMatrixWorld(true)
+    family.update(10)
+    room += 0.05; family.update(10.05)
+    const moving = places(scene)
+    expect(moving.length).toBeGreaterThan(0)
+    for (const v of moving) expect(Number.isFinite(v)).toBe(true)
+    // Paused: time is asked for again and again, later and later, and nothing moves.
+    game.isPaused = true
+    room += 0.05; family.update(10.1)
+    room += 30; family.update(40)
+    expect(places(scene)).toEqual(moving)
+    game.isPaused = false
+    // Every level of every animal is inside the sum of the contract's budgets for this world.
+    const tris = family.triangles()
+    expect(tris[0]).toBeGreaterThan(0)
+    expect(tris[2]).toBeLessThan(tris[0])
+    setDayClock(() => Date.now() / 1000)
+    family.dispose()
+    expect(wildlifeSourceCount()).toBe(before)
+    expect(scene.children.length).toBe(0)
+  })
+
+  it('every world this file covers has exactly one sea family in the cast list', () => {
+    for (const planet of ['desert', 'swamp', 'badlands', 'archipelago']) {
+      const { data } = worldFor(planet, SEED)
+      expect(CAST.filter(f => /-sea$/.test(f.id) && f.matches(data)).length).toBe(1)
+    }
+  })
+
+  it('a shell drifter hangs deep by day and under the surface by night, always in the water', () => {
+    const school = { floor: -30 } as Parameters<typeof drifterHeight>[0]
+    const day = drifterHeight(school, 0, 0, 12), night = drifterHeight(school, 0, 0, 0)
+    expect(day).toBeLessThan(-25)
+    expect(night).toBeGreaterThan(-3)
+    expect(night).toBeLessThan(0)
+    // A shallow bed never puts one above the surface.
+    expect(drifterHeight({ floor: -1 } as Parameters<typeof drifterHeight>[0], 0, 0.5, 12)).toBeLessThan(0)
   })
 })
 

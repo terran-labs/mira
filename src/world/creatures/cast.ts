@@ -14,6 +14,9 @@ import type { TerrainData } from '../terrain/generate'
 import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext, type WorldFaunaHandle } from './worldFauna'
 import { ALPINE_SKY_FAMILY } from './skyFauna/alpineSky'
 import { TROPIC_SEA_FAMILY } from './seaFauna'
+import { DESERT_SEA_FAMILY } from './seaFauna/desert'
+import { MIRE_SEA_FAMILY } from './seaFauna/mire'
+import { BADLANDS_SEA_FAMILY } from './seaFauna/badlands'
 
 export interface CastMember {
   update(seconds: number): void
@@ -27,7 +30,9 @@ export interface CastFamily {
 }
 
 /** Every family, in mount order. A new family adds its import above and one entry here. */
-export const CAST: readonly CastFamily[] = [ALPINE_FAUNA_RECIPE, ALPINE_SKY_FAMILY, TROPIC_SEA_FAMILY]
+export const CAST: readonly CastFamily[] = [
+  ALPINE_FAUNA_RECIPE, ALPINE_SKY_FAMILY, TROPIC_SEA_FAMILY, DESERT_SEA_FAMILY, MIRE_SEA_FAMILY, BADLANDS_SEA_FAMILY,
+]
 
 export interface CastHandle extends CastMember {
   /** The mounted families' ids, in mount order, for tools and tests. */
