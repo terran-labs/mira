@@ -32,7 +32,7 @@ import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMar
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import type { CreatureMember } from '../plan'
 import { creaturePose, newCreaturePose, settlePose, standPose, type CreatureGround, type CreaturePose } from '../pose'
-import { applyCreaturePose, trunkHeight, type CreatureRig } from '../rig'
+import { applyCreatureLegs, applyCreaturePose, trunkHeight, type CreatureRig } from '../rig'
 import {
   absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState, createShieldBounce, stepCreatureShield,
   type CreatureShieldState, type ShieldActor,
@@ -314,6 +314,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     y.posture(pose, one.member, look, one.ground)
     applyCreaturePose(b.rig, one.member, pose)
     y.animate(t, look)
+    applyCreatureLegs(b.rig,one.member,pose)
   }
 
   function driveBear(b: Body, t: number, people: readonly WorldPerson[]) {
@@ -373,6 +374,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     pose.hx = c.hx; pose.hz = c.hz; pose.yaw = c.yaw
     applyCreaturePose(rider.rig, member, pose)
     y.animate(t + 7.3, look)
+    applyCreatureLegs(rider.rig,member,pose)
   }
 
   function update(seconds: number) {
@@ -426,15 +428,35 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     const huddle = smooth(storm, .55, .8)
     const near2 = residentNear.value ** 2, mid2 = residentMid.value ** 2
     const t = shown % 3600
+    // Two full coats within the preset range. Treat a carrier and rider as a pair.
+    // A small preference for the current pair stops flicker at equal distances.
+    let nearest: Body | undefined, second: Body | undefined
+    let firstD = Infinity, secondD = Infinity
+    if (offset[0].near) for (const b of bodies) {
+      if (!b.yeti || !b.one) continue
+      b.pose = b.one.pose
+      residents.advance(b.one, shown, now, people, vehicles, frozen)
+      const p = b.pose
+      const distance = (p.x + offset[0].x - eye.x) ** 2 + (p.y - eye.y) ** 2 + (p.z + offset[0].z - eye.z) ** 2
+      if (distance > near2 || near2 <= 0) continue
+      const score = distance * (b.root.userData.level === 0 ? .85 : 1)
+      if (score < firstD) {
+        if (nearest !== carrier) { second = nearest; secondD = firstD }
+        firstD = score
+        nearest = b
+      } else if (b !== carrier && score < secondD) { secondD = score; second = b }
+    }
+    if (nearest === carrier) second = undefined
     for (const b of bodies) {
       const o = offset[b.home], one = b.one
       if (!one || !o.near) { if (one) { b.root.visible = false; if (!frozen) hideShield(b) } continue }
       b.pose = one.pose
-      residents.advance(one, shown, now, people, vehicles, frozen)
+      if (!b.yeti) residents.advance(one, shown, now, people, vehicles, frozen)
       const pose = one.pose
       const distance = (pose.x + o.x - eye.x) ** 2 + (pose.y - eye.y) ** 2 + (pose.z + o.z - eye.z) ** 2
       b.root.visible = distance < drawn * drawn
       b.root.userData.level = distance > mid2 ? 2 : distance > near2 ? 1 : 0
+      if (b.yeti && b.root.userData.level === 0 && b !== nearest && b !== second) b.root.userData.level = 1
       if (!b.root.visible) { if (!frozen) hideShield(b); continue }
       if (b.yeti) driveYeti(b, t + b.phase, people, now, huddle, frozen)
       else driveBear(b, t + b.phase, people)
@@ -546,7 +568,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     if (b.yeti) {
       const y = b.yeti
       for (const set of [{}, { alert: 1, turn: .7 }, { alert: 1, turn: -.7 }, { wave: 1 }, { sit: 1 }] as Partial<YetiLook>[]) {
-        samples.push(() => { stand(); const v = { ...yetiLookAtRest(), ...set }; y.posture(one.pose, one.member, v, flat); applyCreaturePose(b.rig, one.member, one.pose); y.animate(0, v) })
+        samples.push(() => { stand(); const v = { ...yetiLookAtRest(), ...set }; y.posture(one.pose, one.member, v, flat); applyCreaturePose(b.rig, one.member, one.pose); y.animate(0, v); applyCreatureLegs(b.rig, one.member, one.pose) })
       }
     } else if (b.bear) {
       const bear = b.bear
