@@ -40,7 +40,7 @@ test('a turn reads the worktrees only on a quiet Mac, waits an hour after any at
     assert.deepEqual(calls(), [])
     // A lock left by a crash, its number since given to some other process, holds nothing up.
     writeFileSync(join(out, 'job.pid'), `${process.pid}\n`)
-    // A turn would keep a release waiting at its gate, so none starts. A release that is gone, or a file it left hours ago, holds nothing.
+    // A turn would keep a release waiting at its gate, so none starts. A file from hours ago holds nothing, nor does one whose release is gone.
     const hold = join(dir, 'hold'), gate = (pid) => writeFileSync(hold, `${pid}\ngate\n`)
     gate(process.pid); assert.match(job(['run'], { FAKE_LOAD: '12.5' }).stdout, /WAITS: a release holds this Mac\n$/)
     assert.deepEqual([calls(), existsSync(join(out, 'page.tried'))], [[], false])
@@ -48,6 +48,7 @@ test('a turn reads the worktrees only on a quiet Mac, waits an hour after any at
     // On a busy Mac the page is still rebuilt, without reading the worktrees.
     assert.match(job(['run'], { FAKE_LOAD: '12.5' }).stdout, /START load 12.5[\s\S]*END rc=0/)
     assert.deepEqual(calls(), [collect, ledger])
+    gate(spawnSync('true').pid) // stays for the turns below
     assert.equal(existsSync(join(out, 'job.pid')), false)
     assert.equal(job(['run'], { FAKE_LOAD: '12.5' }).stdout, '')
     // The first quiet moment reads them, even while the page is new, and then not again for an hour.

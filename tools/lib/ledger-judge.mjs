@@ -20,6 +20,7 @@ export const DEFAULTS = Object.freeze({
   treesMs: 6 * HOUR, // a worktree check older than this is shown in red (the coordinator, 24 December 2026)
   treesStopMs: 24 * HOUR, // and one older than this stops new work: nobody can say nothing is lost (the coordinator)
   nexusMs: 2 * HOUR, // the same for the Nexus jobs, which each turn of the job reads
+  waitMs: 25 * MINUTE, // the hourly job looks every ten minutes, so a page that has said it waits for longer than this is wrong
   parkedMs: 14 * 24 * HOUR, // a line on the issue parks a branch this long, then it is asked about again (the coordinator)
 })
 
@@ -39,8 +40,9 @@ const rowsOf = (b) => `${b.push + b.backup} row${b.push + b.backup > 1 ? 's' : '
 /** What a row for work on this disk goes by. A stash entry's number changes with the next one, so a commit that only a stash or a tag holds goes by itself. */
 export const diskKey = (w) => `disk:${w.ref ? w.head : w.path}`
 
-/** The page's first line. A page that is old because a release needed this Mac says so, or it would look broken. */
-export const firstLine = (d) => (d.waiting ? `Waiting for a release to end, so this is from ${when(Date.parse(d.at))}. ${d.headline}` : d.headline)
+/** The page's first line begins with this. A page that is old because a release needed this Mac says so, or it would look broken. */
+export const waitsText = (d) => (d.waiting ? `Waiting for a release to end, so this is from ${when(Date.parse(d.at))}. ` : '')
+export const firstLine = (d, now = Date.now()) => (now - (d.waiting ?? 0) < DEFAULTS.waitMs ? waitsText(d) : '') + d.headline
 
 /** What was on one disk only before the rule started, and until when it does not count. */
 export const backlogText = (b) => `Not counted until ${when(b.until)}: ${rowsOf(b)} on one disk only from before the start. With commits, waiting for a push or a decision to drop them: ${b.push}. Files only, waiting for the backup: ${b.backup}.`
@@ -239,10 +241,13 @@ export function judge(record, overrides = {}) {
     const what = [w.unpushed && `${w.unpushed} commit${w.unpushed > 1 ? 's' : ''} on no remote branch`, w.files && `${w.files} changed file${w.files > 1 ? 's' : ''} not committed`, w.untracked && `${w.untracked} new file${w.untracked > 1 ? 's' : ''} nobody added`].filter(Boolean).join(' and ')
     // New files alone are as often scratch as work, so they are shown and do not go red by themselves.
     // Copied to Nexus is not decided: a bundle of commits, or old work that was only copied, stays on the list.
-    const safe = !w.skipped?.length && (w.backedUp || (w.bundled && (w.copied || !(w.files || w.untracked))))
-    const level = w.old ? 'older' : w.backedUp ? (w.skipped?.length ? 'watch' : 'done') : (at && now - at < options.freshMs) || !(w.unpushed || w.files) ? 'watch' : 'red'
+    // A place the rescue never opens (its own rule, or the private list) is not copied either.
+    const missed = Boolean(w.skipped?.length || w.closed?.length)
+    const safe = !missed && (w.backedUp || (w.bundled && (w.copied || !(w.files || w.untracked))))
+    const level = w.old ? 'older' : w.backedUp ? (missed ? 'watch' : 'done') : (at && now - at < options.freshMs) || !(w.unpushed || w.files) ? 'watch' : 'red'
     add({ key: diskKey(w), backlog: level === 'red' ? before(diskKey(w), w, at) : null, issue: w.issue, title: w.title ?? '', branch: w.branch, tip: w.head?.slice(0, 9) ?? null, at, path: w.path, who: known ? ownersOf({ issue: w.issue, path: w.path }, threads, options).map(describe) : [], level, since: at,
       notes: [w.bundleHeld && `Its commits are in no bundle, so they are on this disk only until somebody looks: ${w.bundleHeld}.`, w.skipped?.length && `Never copied, and nothing else will save them: ${w.skipped.slice(0, 12).join(', ')}${w.skipped.length > 12 ? ` and ${w.skipped.length - 12} more` : ''}.`,
+        ...(w.closed ?? []).map((c) => `${c.files} file${c.files > 1 ? 's' : ''} in ${c.place}, never opened and never copied.`),
         // Git was told these are not work, so they hold no row open. They are named, because nobody else will.
         w.ignored?.all > 0 && `Ignored by git, so not copied: ${w.ignored.some.join(', ')}${w.ignored.all > w.ignored.some.length ? ` and ${w.ignored.all - w.ignored.some.length} more` : ''}.`].filter(Boolean),
       reasons: [{ kind: 'one-disk', text: safe && (w.old || w.unpushed) ? `Backed up, undecided: ${what}, ${[w.bundled, w.copied].filter(Boolean).join(', ') || w.backedUp}.` : w.backedUp ? `${what}, copied: ${w.backedUp}.` : `On this disk only: ${what}.` }], safe: Boolean(safe),

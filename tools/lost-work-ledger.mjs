@@ -120,7 +120,10 @@ export function worktreesFrom(rescue, now, limit = 2 * 3_600_000) {
   return rescue.rows.filter((r) => r.path || !shown.has(r.head)).map((own) => {
     const r = own.branch ? own : { ...own, ...named.get(own.head) }
     const edited = time(r.newestEdit), copied = (r.files || r.untracked) && r.copiedAt && (!edited || edited <= time(r.copiedAt)) ? `copied ${when(time(r.copiedAt))}` : null
-    return { path: r.path ?? `(no worktree) ${r.branch ?? r.ref}`, branch: r.branch, ref: r.ref ?? null, head: r.head, unpushed: r.unpushed, newestCommit: time(r.lastCommitAt ?? r.newestEdit), files: r.files, untracked: r.untracked ?? 0, newestEdit: edited,
+    // Places the rescue counts and never opens. Their newest file dates a row that nothing else dates. Beside a commit
+    // it does not: notes that are written all day would keep a lost commit looking new.
+    const places = Object.entries(r.skipped?.places ?? {}), noted = Math.max(0, ...places.map(([, n]) => time(n.newestEdit) ?? 0))
+    return { path: r.path ?? `(no worktree) ${r.branch ?? r.ref}`, branch: r.branch, ref: r.ref ?? null, head: r.head, unpushed: r.unpushed, newestCommit: time(r.lastCommitAt ?? r.newestEdit), files: r.files, untracked: r.untracked ?? 0, newestEdit: edited ?? ((!r.unpushed && noted) || null), closed: places.map(([place, n]) => ({ place, files: n.files })),
       push: r.push, heldBecause: r.heldBecause, skipped: Object.entries(r.skipped ?? {}).filter(([kind, list]) => kind !== 'ignored' && Array.isArray(list)).flatMap(([, list]) => list),
       ignored: { some: (r.skipped?.ignored ?? []).slice(0, 5), all: r.skipped?.ignored?.length ?? 0 },
       pushedTo: r.pushedTo, copied, bundleHeld: r.bundleHeld, bundled: r.unpushed && r.bundledAt ? `commits bundled ${when(time(r.bundledAt))}` : null, backedUp: backedUp({ ...r, copied }) }

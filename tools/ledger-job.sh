@@ -115,7 +115,10 @@ quiet() { load="$(sysctl -n vm.loadavg | awk '{print $2}')"; awk "BEGIN{exit !($
 # neither a process that is gone nor a file over three hours old holds anything.
 release_holds() {
   hold="${MIRA_HEAVY_ROOT:-/tmp/syn3h-heavy-v2}/hold"
-  [ -f "$hold" ] && [ $(( $(date +%s) - $(stat -f %m "$hold") )) -lt 10800 ] && ps -p "$(awk '{print $1; exit}' "$hold")" >/dev/null 2>&1
+  # The release may take its file away between any two of these, and an empty time in the sum would end the turn.
+  made="$(stat -f %m "$hold" 2>/dev/null)" || return 1
+  holder="$(awk '{print $1; exit}' "$hold" 2>/dev/null)" || return 1
+  [ -n "$made" ] && [ -n "$holder" ] && [ $(( $(date +%s) - made )) -lt 10800 ] && ps -p "$holder" >/dev/null 2>&1
 }
 # What this turn did not finish is due again at once, so the page is not an hour late for a release of ten minutes.
 yield() {
@@ -153,6 +156,7 @@ run() {
   [ $page = no ] || touch "$paged"
   # No automatic maintenance: in a repository with over a thousand worktrees it would be the heaviest step.
   low git -c maintenance.auto=false -c gc.auto=0 fetch --quiet --prune origin || say "could not fetch; the page says what is missing"
+  yield
   [ $page = no ] || low node "$HERE/nexus-collector.mjs" --out "$DIR/nexus-collector.json" >/dev/null || say "the Nexus collector failed; the page says how old its record is"
   # Asked again: those two may have taken many minutes.
   if [ $trees = yes ] && ! quiet; then

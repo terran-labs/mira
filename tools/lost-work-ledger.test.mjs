@@ -149,6 +149,12 @@ test('the local rescue file is believed only while it is fresh, and an edit afte
   // A copy leaves some files out, by name. Those exist nowhere else, so the row is not finished.
   const partly = only({ worktrees: worktreesFrom(file({}, { skipped: { secretLike: ['notes.key'], buildOutput: 3 } }), NOW).map((w) => ({ ...w, issue: 11 })) })
   assert.deepEqual([partly.level, partly.notes[0]], ['watch', 'Never copied, and nothing else will save them: notes.key.'])
+  // Bug: files in a place the rescue never opens were on no page, and a row whose other files are copied said it was done.
+  const shut = (row) => worktreesFrom(file({}, { skipped: { places: { '/wt/11/.runtime': { files: 4, bytes: 9, newestEdit: iso(NOW) } } }, ...row }), NOW).map((w) => ({ ...w, issue: 11 }))
+  const behind = only({ worktrees: shut() })
+  assert.deepEqual([behind.level, behind.notes, shut()[0].copied === null], ['watch', ['4 files in /wt/11/.runtime, never opened and never copied.'], false])
+  // Their date counts only where nothing else dates the row: notes written all day must not keep a lost commit looking new.
+  assert.deepEqual([shut({ files: 0, untracked: 4, newestEdit: null, copiedAt: null })[0].newestEdit, shut({ unpushed: 1, lastCommitAt: iso(NOW - 9 * H), newestEdit: null })[0].newestEdit], [NOW, null])
   // What git ignores is named, a few and a count, and holds no row open.
   const ignores = only({ worktrees: worktreesFrom(file({}, { skipped: { ignored: ['a', 'b', 'c', 'd', 'e', 'f', 'g'], secretLike: [] } }), NOW).map((w) => ({ ...w, issue: 11 })) })
   assert.deepEqual([ignores.level, ignores.notes], ['done', ['Ignored by git, so not copied: a, b, c, d, e and 2 more.']])
@@ -376,10 +382,13 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     assert.equal(refs(), before)
 
     // A page that is old because a release needed the Mac says so in its first line, with what it said before, until the next one.
-    const html = () => /<h1[^>]*>([^<]*)/.exec(readFileSync(join(out, 'ledger.html'), 'utf8'))[1], said = html()
+    const html = () => /<h1[^>]*>(.*?)<\/h1>/.exec(readFileSync(join(out, 'ledger.html'), 'utf8'))[1].replace(/<[^>]*>/g, ''), said = html()
     assert.equal((await ledger('--waiting')).status, 0)
     assert.match(html(), /^Waiting for a release to end, so this is from \w+ \d+, [\d:]+ [AP]M\. New work is stopped: 5 red rows older/)
     assert.match((await ledger('--triage')).stdout, /^Waiting for a release to end/)
+    // The job looks every ten minutes, so words older than that are from a job that has stopped.
+    writeFileSync(join(out, 'ledger.json'), JSON.stringify({ ...data(), waiting: Date.now() - 26 * 60_000 }))
+    assert.match((await ledger('--triage')).stdout, /^New work is stopped/)
     assert.equal((await ledger('--gate')).status, 3)
     assert.equal(html(), said)
     await ledger('--label', '--nudge')
