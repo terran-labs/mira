@@ -544,7 +544,10 @@ export function createEnvironment(
   // the Sun CSM + HemisphereLight or recompiles ~65 scene pipelines behind the veil (#762).
   let landEverOn = Number(landShadow.def.default) > 0
   const landInGraph = () => (landEverOn ||= Number(landShadow.value) > 0)
-  let cloudsEverOn = false
+  // A desktop on WebGPU compiles them from the start, off until High asks: joining the graph later replaces the
+  // sun's light and every lit shader with it, once going up to High and again if Resume stops that climb (#932).
+  // WebGL 2 never reaches a level with them and phones only at Cinematic, so both keep the smaller shaders.
+  let cloudsEverOn = game.backend === 'webgpu' && resolvedQualityProfile() !== 'mobile'
   const cloudsInGraph = () => (cloudsEverOn ||= Number(weatherCloudShadows.value) > 0)
 
   // Sun or moon: one directional light with cascaded shadows -----------------------------
