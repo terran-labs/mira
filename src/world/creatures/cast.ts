@@ -92,6 +92,16 @@ export function createCast(ctx: WorldFaunaContext, cast: readonly CastFamily[] =
     }
   }
   if (!members.length) return undefined
+  return castOf(members, ids, alpine, glacial)
+}
+
+/** Casts mounted one family at a time, as one: a brush stroke plans again only those whose ground it moved (#542). */
+export function joinCasts(casts: readonly CastHandle[]): CastHandle | undefined {
+  if (!casts.length) return undefined
+  return castOf(casts, casts.flatMap(c => c.ids), casts.find(c => c.alpine)?.alpine, casts.find(c => c.glacial)?.glacial)
+}
+
+function castOf(members: readonly CastMember[], ids: readonly string[], alpine?: WorldFaunaHandle, glacial?: GlacialResidentsHandle): CastHandle {
   return {
     ids, alpine, glacial,
     goats: () => alpine?.goats(),

@@ -30,7 +30,7 @@ import type { BenchLink } from '../../terrain/alpineGeo/benchPatches'
 import type { TerrainData } from '../../terrain/generate'
 import { hash2, subSeed } from '../../terrain/noise'
 import { ROAD_FLAT_HALF } from '../../terrain/roadConstants'
-import type { HeightSampler } from '../../terrain/sampler'
+import { HeightSampler } from '../../terrain/sampler'
 
 // The pivots sit inside a barrel as deep as the legs are long. The bones have more slack in them
 // than a deer's, for one foot up on a step and another below it.
@@ -231,12 +231,15 @@ export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: Goa
     }
   }
 
+  // Looking for a home asks about the whole world. Only the homes chosen are ground they live on, so only
+  // those are asked of `sampler`, which remembers what it was asked (terrain/groundTiles.ts NotingSampler).
+  const survey = new HeightSampler(data)
   const spots: Spot[] = []
   const shelves = goatLedgesOf(data), high = highLedgesOf(data), ledges = [...shelves, ...high]
   const luck = (k: number, stream: number) => hash2(k, stream, seed) / 4294967296
   const limit = ZONE_BANDS.treeLimit * summitHeight
   const add = (x: number, z: number, bonus: number, ledge?: GoatLedge, narrow = Boolean(ledge)) => {
-    const h = ground(x, z)
+    const h = survey.heightAt(x, z)
     if (!(h > lowest)) return
     // Height decides, up to the tree limit. Of two as high, the one somebody on a road below can look up and see.
     const seen = clamp01(1 - (roadAt(x, z) - 40) / 160)

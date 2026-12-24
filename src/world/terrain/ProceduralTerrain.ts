@@ -121,7 +121,7 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
-import { createCast, hasCast, type CastHandle } from '../creatures/cast'
+import { CAST, createCast, joinCasts, type CastFamily, type CastHandle } from '../creatures/cast'
 import { meetSpot } from '../creatures/meet'
 import type { MeetStart } from '../Terrain'
 import { dayNow } from '../sky/dayCycle'
@@ -316,47 +316,49 @@ export class ProceduralTerrain implements Terrain {
   /** False where a trunk or a rock fills the disc: what the animals plan round, kept for `meetStart`. */
   private faunaClear?: (x: number, z: number, radius: number) => boolean
 
-  /** What the animals living here planned their rounds from. Their ground keeps following the world. */
-  private faunaPlan: { ground: NotingSampler; data: TerrainData; trees: ArrayLike<number>; rocks: number[]; habitat: unknown } | null = null
+  /** What stood in the world when the animals living here planned their rounds, and each family with the ground it asked about, which keeps following the world. */
+  private faunaPlan: { data: TerrainData; trees: ArrayLike<number>; rocks: number[]; habitat: unknown } | null = null
+  private families: { family: CastFamily; ground: NotingSampler; cast: CastHandle | undefined }[] = []
 
-  /** `changed`: where a reshape moved the ground (null: another world). Animals whose own country is as they planned it live on (#542). */
+  /** `changed`: where a reshape moved the ground (null: another world). A family whose own country is as it planned it lives on (#542). */
   private refreshFauna(changed: GroundTiles | null = null): void {
     const data = this.data, trees = plannedTrees(data), habitat = { lake: this.lakeFloor?.habitat(), grottos: this.grottos.layout().map(({ x, z }) => ({ x, z })) }
     const rocks = [this.marsRocks, this.outcroppings, this.lakeFloor].flatMap(s => s ? [...s.obstacles()].flatMap(o => [o.x, o.radius, o.z]) : [])
     const plan = this.faunaPlan
-    if (changed && this.fauna && plan && sameValue(plan.data.lava, data.lava, true) && sameValue(plan.data.caves, data.caves, true)
-      && sameValue(plan.habitat, habitat) && !changed.meets(plan.ground.asked)
-      && !movedThings(plan.trees, trees, TREE_STRIDE, data.size).meets(plan.ground.asked)
-      && !movedThings(plan.rocks, rocks, 3, data.size).meets(plan.ground.asked)) {
-      this.faunaPlan = { ground: plan.ground, data, trees, rocks, habitat }
-      return
-    }
-    this.fauna?.dispose()
-    this.faunaPlan = null
-    if (!hasCast(data)) {
-      this.fauna = undefined
-      return
-    }
+    this.faunaPlan = { data, trees, rocks, habitat }
+    const moved = changed && plan && sameValue(plan.data.lava, data.lava, true) && sameValue(plan.data.caves, data.caves, true) && sameValue(plan.habitat, habitat)
+      ? new GroundTiles(data.size).add(changed).add(movedThings(plan.trees, trees, TREE_STRIDE, data.size)).add(movedThings(plan.rocks, rocks, 3, data.size)) : null
+    // The sea's own animals ask nothing of the sampler: they read the whole bed from the world's data.
+    const bedMoved = moved && movedShore(moved, data, this.seaHere())
+    const lived = this.families
+    this.families = []
     const forest = forestOccupancy(data)
     const solid = new SceneryOccupancy(data.size)
     for (let i = 0; i < rocks.length; i += 3) solid.register({ x: rocks[i], z: rocks[i + 2], radius: rocks[i + 1], clearance: 0, category: 'rock' })
-    // Every place the animals ask about while they plan is noted, however they ask it.
-    const ground = new NotingSampler(data)
-    const clear = (x: number, z: number, r: number) => { ground.note(x, z); return !forest.overlaps(x, z, r) && !solid.overlaps(x, z, r) }
-    this.faunaClear = clear
-    this.fauna = createCast({
-      data,
-      game: this.game,
-      sampler: ground,
-      liquidHeightAt: (x, z) => { ground.note(x, z); return this.liquidHeightAt(x, z) },
-      clear,
-      bare: (x, z, r) => clear(x, z, r) && !this.outcroppings?.drawnOver(x, z, r),
-      grassy: (x, z) => { ground.note(x, z); return this.surfaceAt(x, z) === 'grass' },
-      lakeHabitat: this.lakeFloor?.habitat(),
-      grove: { waterAt: (x, z) => { ground.note(x, z); return this.plantWaterAt(x, z) }, grottos: this.grottos.layout() },
-    })
-    ground.settle()
-    this.faunaPlan = { ground, data, trees, rocks, habitat }
+    this.faunaClear = (x, z, r) => !forest.overlaps(x, z, r) && !solid.overlaps(x, z, r)
+    for (const family of CAST) {
+      const old = lived.find(f => f.family === family)
+      if (!family.matches(data)) { old?.cast?.dispose(); continue }
+      if (old && moved && !(old.ground.asked.empty ? bedMoved : moved.meets(old.ground.asked))) { this.families.push(old); continue }
+      old?.cast?.dispose()
+      // Every place the family asks about while it plans is noted, however it asks.
+      const ground = new NotingSampler(data)
+      const clear = (x: number, z: number, r: number) => { ground.note(x, z); return !forest.overlaps(x, z, r) && !solid.overlaps(x, z, r) }
+      const cast = createCast({
+        data,
+        game: this.game,
+        sampler: ground,
+        liquidHeightAt: (x, z) => { ground.note(x, z); return this.liquidHeightAt(x, z) },
+        clear,
+        bare: (x, z, r) => clear(x, z, r) && !this.outcroppings?.drawnOver(x, z, r),
+        grassy: (x, z) => { ground.note(x, z); return this.surfaceAt(x, z) === 'grass' },
+        lakeHabitat: this.lakeFloor?.habitat(),
+        grove: { waterAt: (x, z) => { ground.note(x, z); return this.plantWaterAt(x, z) }, grottos: this.grottos.layout() },
+      }, [family])
+      ground.settle()
+      this.families.push({ family, ground, cast })
+    }
+    this.fauna = joinCasts(this.families.flatMap(f => f.cast ?? []))
     // Before the cover replants, so the grass leaves the new trails bare in one pass.
     this.goatTrails?.update(this.fauna?.goats(), this.game.camera)
   }
@@ -1403,7 +1405,7 @@ export class ProceduralTerrain implements Terrain {
     if (!old || old.seed !== this.data.seed || old.size !== this.data.size) resetSeamShift()
     this.mireFlora?.clear()
     this.sampler.data = this.data
-    if (this.faunaPlan) this.faunaPlan.ground.data = this.data
+    for (const { ground } of this.families) ground.data = this.data
     this.starBlooms?.dispose()
     this.starBlooms = null
     this.look.setSummit(this.summitHeight())
