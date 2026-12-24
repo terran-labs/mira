@@ -99,6 +99,27 @@ function animal<P extends IceHeadPose>(name: string, build: IceBuilder<P>, neutr
       for (const amount of [-1,1]) pose({ ...neutral, [key]: amount })
     }
     pose(Object.fromEntries(Object.keys(neutral).map(k => [k,1])) as unknown as P)
+    if (name === 'Penguin') {
+      // A spread swimming stroke used to lift a flipper above the back on ice.
+      for (const flap of [-1,0,1]) for (const flipperSpread of [0,.4,1]) {
+        pose({ ...neutral, prone:1, flap, flipperSpread })
+        for (const id of ['flipperL','flipperR']) {
+          const wing = root.getObjectByName(id)!
+          const box = batch.bounds.get(wing)!
+          const tip = box.getCenter(new THREE.Vector3())
+          tip.y = box.min.y
+          tip.transformDirection(wing.matrixWorld)
+          expect(tip.x).toBeLessThan(0)
+          expect(Math.abs(tip.y)).toBeLessThan(Math.abs(tip.x))
+        }
+      }
+    }
+    if (name === 'Fox') {
+      pose({ ...neutral, curl:1, blink:1 })
+      const brush = root.getObjectByName('tail2')!
+      const nose = brush.worldToLocal(model.nose.getWorldPosition(new THREE.Vector3()))
+      expect(batch.bounds.get(brush)!.containsPoint(nose)).toBe(true)
+    }
     expect(pose(neutral)).toEqual(rest)
     batch.dispose()
     palette.dispose()

@@ -1,17 +1,18 @@
 import { Group, Vector3, MathUtils } from 'three/webgpu'
 import { Sculpt, joint, sides, color, mix, smooth, type Paint } from '../../worldFauna/sculpt'
+import { section } from './spine'
 import { look, signed, unit } from './face'
 import type { IceBuilder, SealPose } from './types'
 
 const slate = color(0x374655), grey = color(0x81909d), silver = color(0xe5e0d4)
 const colorLip = color(0x693f4a), velvet = color(0x273541)
 
-function dapple(offset: number): Paint {
+function dapple(offset: number, lift = 0): Paint {
   return p => {
-    const x = p.x + offset
-    const cloud = Math.cos(19*x + Math.sin(36*p.y)) * Math.sin(23*p.z + 8*p.y)
-    const coat = mix(grey,slate,smooth(p.y,-.03,.27))
-    const belly = smooth(-p.y,.025,.28)
+    const x = p.x + offset, y = p.y + lift
+    const cloud = Math.cos(19*x + Math.sin(36*y)) * Math.sin(23*p.z + 8*y)
+    const coat = mix(grey,slate,smooth(y,-.03,.27))
+    const belly = smooth(-y,.025,.28)
     return mix(coat,silver,belly + smooth(cloud,.24,.9)*.68)
   }
 }
@@ -26,24 +27,21 @@ export const buildSeal: IceBuilder<SealPose> = (ctx, scale = 1) => {
   const eyes = joint(head,'eyes',.226,.042)
   const nose = joint(head,'nose',.415,.006)
   const skin = { rings: 26, steps: 3, grain: .09 }
+  const profile = [
+    [-1.22,-.025,.026,.066],[-1.137,-.02,.104,.16],[-.998,-.015,.171,.223],
+    [-.83,-.01,.24,.28],[-.69,0,.286,.311],[-.56,0,.322,.342],[-.44,0,.35,.368],
+    [-.25,0,.395,.404],[0,0,.413,.43],[.26,.02,.384,.407],[.5,.07,.309,.35],
+    [.66,.07,.272,.287],[.795,.07,.241,.245],[.917,.07,.222,.223],
+    [1.002,.07,.187,.201],[1.073,.061,.129,.169],[1.139,.052,.086,.123],[1.193,.062,.044,.061],
+  ]
   const trunk = new Sculpt(ctx,chest,'Silver dapple')
-  trunk.loft([
-    [-.67,0,0,.061],[-.56,0,0,.287,.286],[-.44,0,0,.349,.362],[-.25,0,0,.395,.404],
-    [0,0,0,.413,.43],[.26,0,0,.401,.412],[.5,.01,0,.355,.357],[.7,.028,0,.281,.28],
-    [.795,.07,0,.224,.231],[.908,.084,0,.142,.15],[.947,.09,0,.024],
-  ],dapple(0),skin)
+  trunk.loft(section(profile,6,12,0),dapple(0),skin)
   trunk.finish()
   const rump = new Sculpt(ctx,hips,'Hindquarters')
-  rump.loft([
-    [-.78,-.025,0,.026,.066],[-.697,-.02,0,.104,.16],[-.558,-.015,0,.171,.223],
-    [-.33,-.01,0,.251,.287],[-.16,0,0,.308,.337],[0,0,0,.349,.362],[.14,0,0,.299,.294],[.23,0,0,.044],
-  ],dapple(-.44),skin)
+  rump.loft(section(profile,0,6,-.44),dapple(-.44),skin)
   rump.finish()
   const skull = new Sculpt(ctx,head,'Weddell muzzle')
-  skull.loft([
-    [-.162,0,0,.024],[-.111,0,0,.19],[0,0,0,.224,.231],[.122,.013,0,.222,.223],
-    [.207,.01,0,.187,.201],[.278,-.009,0,.129,.169],[.344,-.018,0,.086,.123],[.398,-.008,0,.044,.061],
-  ],dapple(.795),skin)
+  skull.loft(section(profile,12,17,.795,.07),dapple(.795,.07),skin)
   skull.oval([.392,.004,0],[.025,.038,.063],velvet,0,10)
   const glass = new Sculpt(ctx,eyes,'Seal eyes',true)
   for (const s of sides) {

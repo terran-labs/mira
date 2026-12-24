@@ -11,59 +11,63 @@ export const buildFox: IceBuilder<FoxPose> = (ctx, scale = 1) => {
   root.scale.setScalar(scale)
   const body = joint(root,'body')
   const head = joint(body,'head',.154,.052)
-  const eyes = joint(head,'eyes',.106,.034)
-  const ears = joint(head,'ears',.045,.083)
-  const nose = joint(head,'nose',.195,.002)
+  const eyes = joint(head,'eyes',.091,.038)
+  const ears = joint(head,'ears',.044,.092)
+  const nose = joint(head,'nose',.166,.005)
   const tail = joint(body,'tail1',-.188,.015)
   const brush = joint(tail,'tail2',-.153)
-  const winter = { rings: 16, steps: 2, grain: 2.2, coat: .014 }
+  const winter = { rings: 14, steps: 2, grain: 2.2, coat: .014 }
   const coat = new Sculpt(ctx,body,'Winter ruff')
   coat.loft([
-    [-.221,.004,0,.019],[-.195,.003,0,.069,.07],[-.137,.002,0,.099,.09],
-    [-.055,.001,0,.1,.094],[.04,.003,0,.107,.098],[.108,.012,0,.119,.105],
-    [.15,.034,0,.112,.102],[.182,.055,0,.09,.085],[.217,.061,0,.034],
+    [-.228,.004,0,.037],[-.203,.002,0,.092,.084],[-.138,-.006,0,.124,.11],
+    [-.06,-.009,0,.127,.114],[.025,-.006,0,.132,.117],[.092,.002,0,.144,.126],
+    [.136,.024,0,.14,.129],[.178,.043,0,.117,.112],[.209,.052,0,.067,.075],
   ],white,winter)
   coat.finish()
   const mask = new Sculpt(ctx,head,'Fox cheeks')
   mask.loft([
-    [-.064,.002,0,.023],[-.027,.012,0,.083,.08],[.028,.019,0,.093,.099],
-    [.082,.018,0,.081,.086],[.123,.01,0,.045,.058],[.158,0,0,.029,.033],[.18,.003,0,.014,.019],
+    [-.068,0,0,.04],[-.028,.008,0,.101,.101],[.021,.014,0,.107,.116],
+    [.069,.016,0,.09,.101],[.101,.016,0,.068,.077],[.129,.005,0,.039,.048],[.154,.005,0,.02,.026],
   ],(p,top,side) => mix(shadow,snow,.6+.37*top-.31*smooth(p.x,.073,.128)*Math.abs(side)),
   {...winter,rings:14,coat:.008})
-  mask.oval([.181,.006,0],[.014,.0108,.0108],soot,0,8)
+  mask.loft([[.138,.012,0,.009,.017],[.156,.011,0,.016,.023],[.166,.005,0,.008,.014]],
+    soot,{rings:8})
   mask.finish()
   const gaze = new Sculpt(ctx,eyes,'Fox eyes',true)
   const tufts = new Sculpt(ctx,ears,'Rounded ears')
   for (const s of sides) {
-    gaze.oval([0,0,s*.069],[.012,.0105,.0105],0x131f2a,.15,9)
-    gaze.oval([.005,.004,s*.077],[.003,.003,.002],0xebfeff,0,5)
-    tufts.loft([[0,-.026,s*.047,.033,.031],[0,.013,s*.054,.033,.029],
-      [.002,.043,s*.06,.023,.022],[.002,.055,s*.061,.008,.008]],
+    gaze.oval([0,0,s*.084],[.016,.0109,.0108],0x090e18,.15,9)
+    gaze.oval([.005,.004,s*.093],[.003,.003,.002],0xebfeff,0,5)
+    tufts.loft([[0,-.039,s*.067,.033,.031],[.002,.009,s*.076,.031,.028],
+      [.002,.038,s*.081,.012,.012]],
     (p,top,side,t) => mix(snow,soot,smooth(p.x,.019,.033)*smooth(t,.16,.48)*.68),
     {...winter,rings:9,coat:.004})
   }
   tufts.finish()
   gaze.finish()
   const plume = new Sculpt(ctx,tail,'Brush base')
-  plume.loft([[-.199,0,0,.009],[-.166,0,0,.055],[-.127,0,0,.067],[-.063,0,0,.061],
-    [0,0,0,.047],[.043,0,0,.01]],white,{...winter,rings:11,coat:.019})
+  // The broadest ring is on the hinge. Rounded ends tuck under the
+  // opposite half so the sleeping curl keeps a full brush.
+  plume.loft([[-.223,0,0,.031],[-.191,0,0,.069],[-.153,0,0,.079],
+    [-.109,0,0,.077],[-.059,0,0,.067],[0,0,0,.052],[.046,0,0,.024]],
+  white,{...winter,rings:11,coat:.019})
   plume.finish()
   const tip = new Sculpt(ctx,brush,'Snow brush')
-  tip.loft([[-.156,0,0,.006],[-.13,0,0,.035],[-.085,0,0,.058],[-.038,0,0,.067],
-    [0,0,0,.063],[.041,0,0,.012]],white,{...winter,rings:11,coat:.019})
+  tip.loft([[-.175,0,0,.006],[-.146,0,0,.04],[-.1,0,0,.064],[-.049,0,0,.076],
+    [0,0,0,.079],[.038,0,0,.069],[.07,0,0,.031]],white,{...winter,rings:11,coat:.019})
   tip.finish()
 
   const legs = [true,false].flatMap(front => sides.map(s => {
     const id = (front ? 'fore' : 'hind') + (s < 0 ? 'L' : 'R')
-    const hip = joint(body,id,front ? .115 : -.128,-.027,s*.059)
-    const knee = joint(hip,id+'Paw',front ? -.012 : .022,-.096)
+    const hip = joint(body,id,front ? .115 : -.128,-.027,s*.062)
+    const knee = joint(hip,id+'Paw',front ? -.008 : .017,-.11)
     const thigh = new Sculpt(ctx,hip,'Furred thigh')
-    thigh.loft([[0,.044,0,.037],[0,-.029,0,front ? .045 : .055,.042],
-      [knee.position.x,-.113,0,.027,.026]],white,{...winter,rings:9,coat:.008})
+    thigh.loft([[0,.03,0,.052],[0,-.055,0,front ? .05 : .061,.049],
+      [knee.position.x,-.128,0,.028,.027]],white,{...winter,rings:9,coat:.008})
     thigh.finish()
     const paw = new Sculpt(ctx,knee,'Furred paw')
-    paw.loft([[0,.026,0,.017],[0,-.033,0,.029,.024],
-      [.001,-.082,0,.028,.028],[.051,-.092,0,.017,.026]],
+    paw.loft([[0,.028,0,.029,.03],[0,-.018,0,.028,.027],
+      [.008,-.069,0,.03,.031],[.048,-.076,0,.017,.028]],
     (p) => mix(shadow,snow,smooth(p.y,-.118,-.048)),{...winter,rings:9,coat:.004})
     paw.finish()
     return {front,s,hip,knee}
@@ -82,8 +86,8 @@ export const buildFox: IceBuilder<FoxPose> = (ctx, scale = 1) => {
       head.position.set(.154-.061*curl,.052-.045*curl, .078*curl)
       ears.rotation.z = .21-.49*unit(p.ears)+.67*curl
       tail.rotation.z = free*(-.21-.98*signed(p.tailLift))-.52*bow
-      tail.rotation.y = .85*free*signed(p.tailSway)+1.31*curl
-      brush.rotation.y = .4*free*signed(p.tailSway)+1.44*curl
+      tail.rotation.y = .85*free*signed(p.tailSway)+1.62*curl
+      brush.rotation.y = .4*free*signed(p.tailSway)+1.26*curl
       brush.rotation.z = free*(.15-.38*signed(p.tailLift))
       for (const {front,s,hip,knee} of legs) {
         const phase = p.stride + (front ? 0 : Math.PI) + (s < 0 ? Math.PI*(1-bound) : 0)
