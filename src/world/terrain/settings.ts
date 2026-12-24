@@ -4,7 +4,7 @@
  */
 import { defineParam, type Param, worldSeed } from '../../../shared/params'
 import {
-  alpineAscent, alpineGeomorph, alpineGranite, alpineHorn, alpineIce, alpineIceLine, alpineRelief, alpineRevisionParam, alpineSummit, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle,
+  alpineAscent, alpineGeomorph, alpineGranite, alpineHorn, alpineRock, alpineIceLine, alpineRelief, alpineRevisionParam, alpineSummit, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle,
   riverSeating, terrainCaves, terrainWaterwaysV2, worldArrivalCourt, worldSpaceBases,
 } from '../../../shared/previewParams'
 import { BIOME_NAMES, RECIPE_IDS } from '../../../shared/recipes'
@@ -208,7 +208,7 @@ export interface TerrainSettings {
   /** The glaciated range (#1009, alpineGeomorph 2): summit height (m), horn multiple, and ice 0 to 1. */
   alpineSummit?: number
   alpineHorn?: number
-  alpineIce?: number
+  alpineRock?: number
   macroShapes: number
   /** 1: rivers are seated in the ground and blended into still liquid (previewParams.ts riverSeating). */
   riverSeating: number
@@ -277,7 +277,7 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   alpineGeomorph,
   alpineSummit,
   alpineHorn,
-  alpineIce,
+  alpineRock,
   macroShapes,
   riverSeating,
   archipelagoCascades: terrainArchipelagoCascades,
@@ -359,7 +359,7 @@ export function defaultTerrainSettings(): TerrainSettings {
     alpineGeomorph: alpineGeomorph.def.default,
     alpineSummit: alpineSummit.def.default,
     alpineHorn: alpineHorn.def.default,
-    alpineIce: alpineIce.def.default,
+    alpineRock: alpineRock.def.default,
     macroShapes: macroShapes.def.default,
     riverSeating: riverSeating.def.default,
     archipelagoCascades: terrainArchipelagoCascades.def.default,
@@ -408,7 +408,7 @@ export function currentTerrainSettings(): TerrainSettings {
     alpineGeomorph: alpineGeomorph.value,
     alpineSummit: alpineSummit.value,
     alpineHorn: alpineHorn.value,
-    alpineIce: alpineIce.value,
+    alpineRock: alpineRock.value,
     macroShapes: macroShapes.value,
     riverSeating: riverSeating.value,
     archipelagoCascades: terrainArchipelagoCascades.value,

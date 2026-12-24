@@ -524,10 +524,11 @@ export const alpineHorn = defineParam<number>({
   group: 'Terrain', scope: 'world', deferred: true, default: 1.5, min: 0.8, max: 4, step: 0.05,
 })
 
-/** How heavily ice has worked the range: 0 river valleys only, 1 deep troughs and wide cirques (#1009). */
-export const alpineIce = defineParam<number>({
-  id: 'terrain.alpineIce', label: 'Glaciated range: how glaciated (0 rivers only, 1 heavy ice)',
-  group: 'Terrain', scope: 'world', deferred: true, default: 0.6, min: 0, max: 1, step: 0.05,
+/** How much of the glaciated range is rock: 0 broad green alps with a few tops, 1 craggy, with rock
+ * low on every massif and cirques cut into most of it (#1009). */
+export const alpineRock = defineParam<number>({
+  id: 'terrain.alpineRock', label: 'Glaciated range: how rocky (0 broad alps, 1 craggy)',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0.5, min: 0, max: 1, step: 0.05,
 })
 
 /** Saved vehicles rely on the original ground. 0 keeps the stock terrain,

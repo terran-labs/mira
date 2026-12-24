@@ -9,9 +9,9 @@
  * stood 695 m on a world 2 km across, and from 40 m up the ground averaged 64 to 67 degrees, with
  * 4% of it standable by a Buggy. Three quarters of the world was mountain, spent on needles.
  *
- * This mode keeps where the mountains are and rebuilds what they are: broad massifs at a summit
- * height the owner can set, river valleys, then two ice ages (glaciate.ts), with the horn held to a
- * multiple of the summits. It runs in the #807 pass's place, before roads, lakes, springs and the
+ * This mode keeps where the mountains are and rebuilds what they are: broad alps a Buggy can climb,
+ * rock peaks standing on them at a summit height the owner can set, cirques and bedded ledges cut
+ * into the rock, with the horn held to a multiple of the summits. It runs in the #807 pass's place, before roads, lakes, springs and the
  * forest, so everything after it is planned on the new ground.
  */
 import type { TerrainPass } from '../generate'
@@ -27,7 +27,7 @@ const PAD_CLEAR = 60
  */
 const HORN_CROWN = 1.135
 
-type RangeSettings = Pick<TerrainSettings, 'kind' | 'alpineRevision' | 'alpineGeomorph' | 'alpineSummit' | 'alpineHorn' | 'alpineIce'>
+type RangeSettings = Pick<TerrainSettings, 'kind' | 'alpineRevision' | 'alpineGeomorph' | 'alpineSummit' | 'alpineHorn' | 'alpineRock'>
 
 /** Whether this world's mountains are the glaciated range. */
 export function glaciatedRange(s: RangeSettings): boolean {
@@ -41,25 +41,15 @@ export function hornHeightFor(s: RangeSettings): number {
   return summitOf(s) * (s.alpineHorn ?? 1.5) / HORN_CROWN
 }
 
-/** The pass's tuning for a world's settings: summit height, and how hard the ice has worked. */
+/** The pass's tuning for a world's settings: summit height, and how much of the range is rock. */
 export function glaciatedTuning(s: RangeSettings) {
-  const ice = Math.min(1, Math.max(0, s.alpineIce ?? 0.6))
+  const rock = Math.min(1, Math.max(0, s.alpineRock ?? 0.5))
   return {
     ...GLACIATED,
     summit: summitOf(s),
-    // More ice: a lower equilibrium line, thicker glaciers, more wear and a wider flood of the valley.
-    // Valley glaciers, not an ice cap: ice thin beside the relief it flows through, so it wears
-    // its own valley and leaves the ridges between standing.
-    iceLine: 0.62 - 0.3 * ice,
-    iceThickness: summitOf(s) * (0.1 + 0.12 * ice),
-    iceCatchment: 24000,
-    // Low melt: at this world's size a glacier must outlive a short run below the line to reach its valley.
-    iceMelt: 0.35,
-    iceWear: 8 * ice,
-    iceSteps: ice > 0 ? 10 : 0,
-    iceReach: 4 + Math.round(4 * ice),
-    // More ice: more of the shoulder's head is cut into cirques, and wider ones.
-    cirque: ice,
+    // More rock: a peak's rock begins lower on the crag field, and more of its foot is cut into cirques.
+    peakFoot: 0.36 - 0.26 * rock,
+    cirque: 0.25 + 0.65 * rock,
   }
 }
 
