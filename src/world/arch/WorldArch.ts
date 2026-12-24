@@ -329,8 +329,7 @@ export class WorldArch implements System {
   }
 
   private tellSide(): void {
-    // Optional while the far view's own half of the two-way door is on its way.
-    ;(this.view as { setSide?: (front: boolean) => void } | null)?.setSide?.(this.front)
+    this.view?.setSide(this.front)
   }
 
   /** The opening as it was locked to the camera at the crossing, where the camera is now. */

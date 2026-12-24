@@ -5,7 +5,7 @@
  *   node tools/dev/world-arch/first-drive.mjs <out-dir> [--clip]
  *
  * With $NEXUS_URL set it uses that server and starts none (the dev server starts the room server);
- * with $NEXUS_OUT set it writes there. Otherwise it starts the dev server, records its process id
+ * without a folder named it writes to $NEXUS_OUT. With no server given it starts the dev server, records its process id
  * and stops that process at the end.
  *
  * The test is the crossing, not the drive across the world to reach it. So the script places its
@@ -61,7 +61,7 @@ import path from 'node:path'
 import { between, describeParts, heightsVerdict, installProbe, watchHeights } from './probe.mjs'
 
 const nexusUrl = process.env.NEXUS_URL
-const out = path.resolve(process.env.NEXUS_OUT ?? process.argv.slice(2).find(a => !a.startsWith('--')) ?? 'first-drive')
+const out = path.resolve(process.argv.slice(2).find(a => !a.startsWith('--')) ?? process.env.NEXUS_OUT ?? 'first-drive')
 const port = 5600 + Math.floor(Math.random() * 300)
 await mkdir(out, { recursive: true })
 
