@@ -1,37 +1,44 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { yeti, yetiLookAtRest } from '../../src/world/creatures/glacialFauna/yeti'
-import { YETI_FAMILY } from '../../src/world/creatures/glacialFauna/yetiSpecies'
+import { YETI_FAMILY, YETI_RIDER } from '../../src/world/creatures/glacialFauna/yetiSpecies'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { joint, materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import { newCreaturePose, settlePose, standPose } from '../../src/world/creatures/pose'
 import { applyCreaturePose, applyCreatureLegs, trunkHeight } from '../../src/world/creatures/rig'
+import { foldKnees, palmPad, restHands } from '../../src/world/creatures/glacialFauna/yetiHands'
+import { followGaze } from '../../src/world/creatures/gaze'
 
-function model(mobile = false, detail = 1, index = 1) {
+const baby = { ...YETI_RIDER, age: 'baby' as const, spec: { ...YETI_RIDER, side: 0, lag: 0 } }
+const family = [...YETI_FAMILY, baby]
+
+function model(mobile = false, detail = 1, index = 1, variant = 0) {
   const top = new THREE.Group(), root = joint(top,'Yeti')
-  const info = YETI_FAMILY[index]
+  const info = family[index]
   const member = { spec: info.spec, legs: [], x: 0, z: 0, hx: 1, hz: 0, seed: info.salt }
   root.scale.setScalar(member.spec.scale)
   const palette = materials(mobile), batch = new FaunaBatch()
-  const y = yeti({ batch, palette, mobile, detail, random: randomStream(info.salt) }, root, info.age, 0,
+  const y = yeti({ batch, palette, mobile, detail, random: randomStream(info.salt) }, root, info.age, variant,
     member.spec.species.legs, trunkHeight(member))
-  batch.build(top,palette.fur,palette.polished,false)
+  batch.build(top, palette.fur, palette.polished, false)
   const meshes = top.children.filter((m): m is THREE.SkinnedMesh => m instanceof THREE.SkinnedMesh && m.skeleton.bones.some(bone => bone.uuid === y.bones.pelvis.uuid))
   return { y, member, batch, meshes, top, dispose() { batch.dispose(); palette.dispose() } }
 }
 
 describe('Yeti skin', () => {
   it('keeps the surface attached to real bones through every distance switch', () => {
-    for (const mobile of [true,false]) for (const detail of [0,1,2]) {
-      const { meshes, y, dispose } = model(mobile,detail)
-      expect(meshes.length).toBeGreaterThan(0)
+    for (const [i] of family.entries()) {
+      const { meshes, y, batch, dispose } = model(i % 2 === 0, i % 3, i, i % 3)
+      expect(batch.bones).toBeLessThanOrEqual(32)
+      let attached = 0
       for (const { geometry, skeleton } of meshes) {
         const { skinIndex, skinWeight, position } = geometry.attributes
         const shared = new Set<THREE.Object3D>()
         for (let i = 0; i < position.count; i++) {
+          if (!Number.isFinite(position.getX(i) + position.getY(i) + position.getZ(i))) throw Error('Broken surface')
           let sum = 0
           for (let j = 0; j < 4; j++) {
-            const w = skinWeight.getComponent(i,j), bone = skeleton.bones[skinIndex.getComponent(i,j)]
+            const w = skinWeight.getComponent(i, j), bone = skeleton.bones[skinIndex.getComponent(i, j)]
             if (!bone || w < 0 || !Number.isFinite(w)) throw Error('Invalid bone or weight')
             sum += w
             if (w > 0 && w < 1) shared.add(bone)
@@ -39,35 +46,90 @@ describe('Yeti skin', () => {
           if (Math.abs(sum-1) > 1e-5) throw Error('Unbound skin')
         }
         if (shared.has(y.bones.pelvis)) {
+          attached++
           const { neck, nape, ribs, arms, limbs } = y.bones
-          for (const bone of [neck,nape,ribs,...arms.map(a=>a.upper),...limbs.map(l=>l.upper)]) {
-            expect(shared.has(bone),bone.name).toBe(true)
+          for (const bone of [neck, nape, ribs, ...arms.map(a => a.upper), ...limbs.map(l => l.upper)]) {
+            expect(shared.has(bone), bone.name).toBe(true)
           }
         }
       }
+      expect(attached).toBe(batch.triangles.length)
       dispose()
     }
   })
 
-  it('steps into a sit and stands up without dragging either planted foot', () => {
+  it('looks with its eyes before its head and keeps the same shoulder on a pass behind', () => {
+    const { y, dispose } = model()
+    const v = { ...yetiLookAtRest(), alert: 1, gaze: followGaze(undefined, 0, .7, 0) }
+    followGaze(v.gaze, .7, .7, 1/60)
+    y.animate(4, v)
+    expect(y.bones.gaze.position.z).toBeLessThan(0)
+    expect(v.gaze.eyes).toBeGreaterThan(v.gaze.head)
+    followGaze(v.gaze, Math.PI - .01, .7, 4)
+    y.animate(4, v)
+    const before = y.bones.skull.getWorldQuaternion(new THREE.Quaternion())
+    followGaze(v.gaze, -Math.PI + .01, .7, 1/60)
+    y.animate(4, v)
+    expect(y.bones.skull.getWorldQuaternion(new THREE.Quaternion()).angleTo(before)).toBeLessThan(1e-5)
+    dispose()
+  })
+
+  it('keeps a child’s palm still while pressing sloping snow', () => {
+    const { y, member, top, dispose } = model(false, 1, 3)
+    const ground = (x: number, z: number) => -.16 * z + .08 * x
+    const pose = newCreaturePose(2), look = { ...yetiLookAtRest(), sit: 1, pat: true }
+    member.hx = .6
+    member.hz = .8
+    standPose(member, member, ground, pose)
+    settlePose(member, ground, pose)
+    y.posture(pose, member, look, ground)
+    const where = (t: number) => {
+      applyCreaturePose(y.rig, member, pose)
+      y.animate(t, look)
+      applyCreatureLegs(y.rig, member, pose)
+      foldKnees(y.bones, member.spec.species.legs, look.sit)
+      restHands(y.bones, look, pose, t, ground)
+      top.updateMatrixWorld(true)
+      return palmPad(y.bones, new THREE.Vector3()).applyMatrix4(y.bones.arms[1].foot.matrixWorld)
+    }
+    const a = where(2.5), b = where(3.5)
+    expect(Math.abs(a.y - ground(a.x, a.z))).toBeLessThan(.002)
+    expect(a.distanceTo(b)).toBeLessThan(.002)
+    dispose()
+  })
+
+  it.each([0, .13, -.2])('keeps each planted foot still through a sit on gradient %s', slope => {
     const { y, member, top, dispose } = model()
-    const ground = (x: number, z: number) => .07*x-.13*z
+    const ground = (x: number, z: number) => slope * (.7 * x - z)
     const feet: (THREE.Vector3 | undefined)[] = []
     for (let i = 0; i <= 100; i++) {
       const pose = newCreaturePose(2), look = yetiLookAtRest()
-      standPose(member,member,ground,pose)
-      settlePose(member,ground,pose)
+      standPose(member, member, ground, pose)
+      settlePose(member, ground, pose)
       look.sit = 1-Math.abs(i/50-1)
       look.wave = Math.sin(look.sit*Math.PI)
-      y.posture(pose,member,look,ground)
-      applyCreaturePose(y.rig,member,pose)
-      y.animate(i/20,look)
-      applyCreatureLegs(y.rig,member,pose)
+      y.posture(pose, member, look, ground)
+      applyCreaturePose(y.rig, member, pose)
+      y.animate(i/20, look)
+      applyCreatureLegs(y.rig, member, pose)
+      foldKnees(y.bones, member.spec.species.legs, look.sit)
+      restHands(y.bones, look, pose, i / 20, ground)
       top.updateMatrixWorld(true)
-      expect(pose.feet.some(f=>f.stance)).toBe(true)
-      for (const [j,foot] of pose.feet.entries()) {
+      if (look.sit === 1) {
+        for (const arm of y.bones.arms) {
+          const knee = y.bones.limbs[arm.s > 0 ? 0 : 1].lower.getWorldPosition(new THREE.Vector3())
+          expect(knee.z * arm.s).toBeGreaterThan(0)
+          const hand = palmPad(y.bones, new THREE.Vector3()).applyMatrix4(arm.foot.matrixWorld)
+          expect(hand.distanceTo(knee)).toBeLessThan(.19)
+        }
+      }
+      expect(pose.feet.some(f => f.stance)).toBe(true)
+      for (const [j, foot] of pose.feet.entries()) {
         const p = y.bones.limbs[j].foot.getWorldPosition(new THREE.Vector3())
-        expect(p.distanceTo(new THREE.Vector3(foot.x,foot.y,foot.z))).toBeLessThan(1e-5)
+        expect(p.distanceTo(new THREE.Vector3(foot.x, foot.y, foot.z))).toBeLessThan(1e-5)
+        const normal = new THREE.Vector3(-.7*slope, 1, slope).normalize()
+        const face = new THREE.Vector3(0, 1, 0).transformDirection(y.bones.limbs[j].foot.matrixWorld)
+        if (foot.stance) expect(face.distanceTo(normal)).toBeLessThan(1e-5)
         if (foot.stance && feet[j]) expect(p.distanceTo(feet[j]!)).toBeLessThan(1e-5)
         feet[j] = foot.stance ? p : undefined
       }

@@ -1,0 +1,100 @@
+import * as THREE from 'three/webgpu'
+import { placeOf } from '../chain'
+import type { CreaturePose, CreatureGround } from '../pose'
+import { padTurn, solveLimb } from '../rig'
+import { smooth } from '../worldFauna/sculpt'
+import type { LegSpec } from '../plan'
+import type { YetiLook } from './yeti'
+import type { YetiSkeleton } from './yetiSkeleton'
+
+const V = THREE.Vector3
+const at = new V(), fingers = new V(), palm = new V(), pole = new V()
+const turn = new THREE.Quaternion(), saved = [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()]
+
+/** The soft pad, in the palm's own frame. Fingers point down at rest and curl towards +X. */
+export function palmPad(b: YetiSkeleton, out: THREE.Vector3) {
+  return out.set(.101, -.126, 0).multiplyScalar(b.spec.upper / .64)
+}
+
+const pad = new V()
+type Arm = YetiSkeleton['arms'][number]
+
+/** Fade into the solve from the current gesture. Never move the joint at the top of the arm. */
+export function hold(b: YetiSkeleton, arm: Arm, goal: THREE.Vector3, facing: THREE.Quaternion,
+  elbow: THREE.Vector3, weight: number) {
+  const { upper, lower, foot } = arm
+  if (weight < 1) {
+    saved[0].copy(upper.quaternion)
+    saved[1].copy(lower.quaternion)
+    saved[2].copy(foot.quaternion)
+  }
+  const missed = solveLimb(arm, b.root, b.spec, { at: goal, turn: facing, pad: palmPad(b, pad), pole: elbow, limit: 2.45 })
+  if (weight < 1) {
+    upper.quaternion.slerp(saved[0], 1 - weight)
+    lower.quaternion.slerp(saved[1], 1 - weight)
+    foot.quaternion.slerp(saved[2], 1 - weight)
+  }
+  return missed
+}
+
+export function pressSnow(t: number, look: YetiLook) {
+  const phase = t % 12
+  return smooth(phase, 1, 2.4) * (1 - smooth(phase, 3.6, 4.8)) * smooth(look.sit, .86, 1) * (1 - look.huddle)
+}
+
+/** The footfall solver points the knee forward. Sitting brings the heel
+ * almost straight ahead of the hip, so steer the knee up before it can turn
+ * inward. Keep the exact heel position and angle from the walk. */
+export function foldKnees(b: YetiSkeleton, legs: readonly LegSpec[], sit: number) {
+  const fold = smooth(sit, .2, .82)
+  if (!fold) return
+  for (const [i, limb] of b.limbs.entries()) {
+    const spec = legs[i]
+    placeOf(limb.foot, b.root, at, turn)
+    pole.set(1 - .8 * fold, 1.2 * fold, Math.sign(spec.hipZ) * .58 * fold)
+    solveLimb(limb, b.root, spec, { at, turn, pole })
+  }
+}
+
+/** The knee is known only after the feet are down. Lift one palm away to pat a
+ * single point in the snow, then turn it up under the chin to see what stuck. */
+export function restHands(b: YetiSkeleton, look: YetiLook, pose: CreaturePose, t: number, ground?: CreatureGround) {
+  const settle = smooth(look.sit, .45, .92) * (1 - look.carry) * (1 - look.huddle)
+  if (!settle) return
+  const scale = b.root.scale.x
+  for (const arm of b.arms) {
+    const { s } = arm
+    const weight = settle * (s > 0 ? 1 - look.wave : 1)
+    if (!weight) continue
+    placeOf(b.limbs[s > 0 ? 0 : 1].lower, b.root, at)
+    palm.set(-.57, -.58, -s*.54).normalize()
+    at.addScaledVector(palm, -.164)
+    fingers.set(-.74, .36, s*.58)
+    padTurn(fingers, palm, turn)
+    pole.set(-.12, -.71, s)
+    hold(b, arm, at, turn, pole, weight)
+    if (!look.pat || !ground || s < 0) continue
+    const press = pressSnow(t, look)
+    const study = smooth(t % 12, 3.7, 5) * (1 - smooth(t % 12, 6, 7.5))
+    if (study) {
+      at.set(.61, 1.62, .28)
+      padTurn(fingers.set(-.21, -.59, .76), palm.set(-.42, .86, .1), turn)
+      hold(b, arm, at, turn, pole, weight * study)
+    }
+    if (!press) continue
+    const { x, z, hx, hz } = pose
+    const px = .38, pz = .79, d = .07 * scale
+    const gx = x + scale * (hx * px - hz * pz), gz = z + scale * (hz * px + hx * pz)
+    const dx = (ground(gx + d, gz) - ground(gx - d, gz)) / (2 * d)
+    const dz = (ground(gx, gz + d) - ground(gx, gz - d)) / (2 * d)
+    at.set(px, (ground(gx, gz) - pose.y) / scale, pz)
+    if (!Number.isFinite(at.y + dx + dz) || Math.hypot(dx, dz) > .38) continue
+    palm.set(hx * dx + hz * dz, -1, hx * dz - hz * dx).normalize()
+    fingers.set(-.66, 0, .76)
+    fingers.addScaledVector(palm, -fingers.dot(palm))
+    padTurn(fingers, palm, turn)
+    pole.set(-.41, -.19, 1)
+    arm.fingers.rotation.z *= 1 - press
+    hold(b, arm, at, turn, pole, weight * press)
+  }
+}

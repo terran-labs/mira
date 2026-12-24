@@ -5,6 +5,7 @@ import type { CreaturePose, CreatureGround } from '../pose'
 import type { CreatureRig } from '../rig'
 import { smooth } from '../worldFauna/sculpt'
 import type { YetiLook } from './yeti'
+import { pressSnow } from './yetiHands'
 import type { YetiSkeleton } from './yetiSkeleton'
 
 const { sin, cos, PI } = Math
@@ -12,66 +13,70 @@ const { lerp, clamp } = THREE.MathUtils
 
 /** Both steps are reversible functions of sit. A planted foot never interpolates
  * between two points on the snow. The hips lower first to keep the ankle in reach. */
-function sitDown(pose: CreaturePose, scale: number, sit: number, ground?: CreatureGround) {
-  pose.y -= .83 * scale * smooth(sit, 0, 1)
+function sitDown(pose: CreaturePose, scale: number, tall: number, sit: number, ground?: CreatureGround) {
+  const seat = (ground ? ground(pose.x, pose.z) : pose.y) - (1.05 - .225 * tall) * scale
+  pose.y = lerp(pose.y, seat, smooth(sit, 0, 1))
   for (const [i, foot] of pose.feet.entries()) {
     const progress = smooth(sit, .18 + .36*i, .54 + .36*i)
     if (!progress) continue
-    const step = .53 * scale * progress
+    const step = .67 * scale * progress
     foot.x += pose.hx * step
     foot.z += pose.hz * step
     foot.swing = progress === 1 ? 0 : progress
     foot.stance = progress === 1 ? 1 : 0
     foot.lift = .083 * scale * sin(PI * progress)
-    foot.y = (ground ? ground(foot.x,foot.z) : foot.y) + foot.lift
+    foot.y = (ground ? ground(foot.x, foot.z) : foot.y) + foot.lift
   }
 }
 
 export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: { stoop: number; tall: number; arm: number }) {
   const angles = new THREE.Euler(), wanted = new THREE.Quaternion(), frame = new THREE.Quaternion()
-  const mouth = new THREE.Vector3(.332,-.143,0), at = new THREE.Vector3()
+  const mouth = new THREE.Vector3(.332, -.143, 0), at = new THREE.Vector3()
   function posture(pose: CreaturePose, member: CreatureMember, v: YetiLook, ground?: CreatureGround) {
     rig.tread = ground
-    if (v.sit > 0) sitDown(pose,member.spec.scale,v.sit,ground)
+    if (v.sit > 0) sitDown(pose, member.spec.scale, build.tall, v.sit, ground)
   }
 
   function animate(t: number, v: YetiLook) {
-    const sit = clamp(v.sit,0,1), pace = clamp(v.pace,0,1)*(1-sit), carry = clamp(v.carry,0,1)
+    const sit = clamp(v.sit, 0, 1), pace = clamp(v.pace, 0, 1)*(1-sit), carry = clamp(v.carry, 0, 1)
     const huddle = v.huddle*(1-carry), play = v.play*(1-sit)*(1-pace)*(1-carry), wave = v.wave*(1-pace)*(1-carry)
     const step = 2*PI*v.stride, sway = sin(step+.43)*pace, twist = cos(step-.29)*pace
     const near = b.root.userData.level !== 1 && b.root.userData.level !== 2
     const breath = near ? sin(1.26*t+.26*sin(.54*t)) : 0
     const bounce = play * (.5+.5*sin(3.3*t)) ** 2
-    const idle = (1-v.alert)*(1-pace)*(1-huddle)
+    const press = v.pat ? pressSnow(t, v) : 0
+    const idle = (1-v.alert)*(1-pace)*(1-huddle)*(1-press)
     const scan = (lag: number) => .39*Math.tanh(2.2*sin((t-lag)*.31+.49*sin(.43*(t-lag))))*idle
-    const look = (lag: number) => v.turn*smooth(v.alert,lag,1)+scan(lag)
-    b.pelvis.position.set(0,-.125*bounce-.012*pace, .038*sway)
-    b.pelvis.rotation.set(.036*sway,.062*twist,0)
-    b.spine.spread(-.14*twist+.17*look(.33)+.48*play*sin(t*1.25),
-      -.069*pace-.105*sit-.24*huddle-.08*build.stoop+.019*breath-.09*bounce, .052*sway)
-    b.ribs.scale.x = 1+.012*breath
-    const pitch = -.04-.14*huddle-.036*build.stoop+.075*v.alert+.031*pace*sin(2*step)
+    const look = (part: 'head' | 'chest' | 'neck' | 'eyes', lag: number) => clamp(v.gaze?.[part] ?? v.turn, -.82, .82) * v.alert + scan(lag)
+    b.pelvis.position.set(0, -.125*bounce-.012*pace, .038*sway)
+    b.pelvis.rotation.set(.036*sway, .062*twist, 0)
+    b.spine.spread(-.14*twist+.17*look('chest', .33)+.48*play*sin(t*1.25),
+      -.069*pace-.105*sit-.24*huddle-.08*build.stoop+.019*breath-.09*bounce-.19*press, .052*sway+.27*press)
+    b.chest.position.y = (.34 + .011 * breath) * build.tall
+    const pitch = -.04-.35*press-.14*huddle-.036*build.stoop+.075*v.alert+.031*pace*sin(2*step)
     const roll = .28*v.tilt+.11*play*sin(2.1*t)
-    b.cervical.spread(.47*look(.17),pitch-.12*huddle,-.05*sway+.3*roll)
-    placeOf(b.chest,b.root,at,frame)
-    wanted.setFromEuler(angles.set(roll,look(.065),pitch-.33*huddle,'YZX')).premultiply(frame.invert())
-    carryHead(b.cervical,b.skull,mouth,wanted,.86)
-    b.gaze.position.z = -.014 * look(0)
-    b.lids.rotation.z = near ? -1.56*smooth(cos(t*1.07+.31*sin(.63*t)),.988,.9998)-.16*huddle : 0
-    b.jaw.rotation.z = near ? -.055*play*(.5+.5*sin(t*2.9))-.013*(1+breath) : 0
+    b.cervical.spread(.47*look('neck', .17), pitch-.12*huddle, -.05*sway+.3*roll)
+    placeOf(b.chest, b.root, at, frame)
+    wanted.setFromEuler(angles.set(roll, look('head', .065), pitch-.33*huddle,'YZX')).premultiply(frame.invert())
+    carryHead(b.cervical, b.skull, mouth, wanted, .86)
+    b.gaze.position.z = -.018 * clamp(look('eyes', 0)-.84*look('head', .065), -1, 1)
+    const blink = near ? smooth(cos(t*1.07+.31*sin(.63*t)), .988, .9998) : 0
+    b.lids.position.x = .25 - .057 * (1 - blink)
+    b.lids.rotation.z = -1.61 * blink - .16 * huddle * (1 - blink)
+    b.jaw.rotation.z = near ? .075*v.alert-.055*play*(.5+.5*sin(t*2.9))-.009*(1+breath) : 0
     for (const [i, limb] of b.arms.entries()) {
       const { s, clavicle, upper, lower, foot, thumb, fingers } = limb
       const hello = s > 0 ? wave : 0
       const fling = play*(.5+.5*sin(t*3.3+i*PI))
       const swing = .36*pace*sin(step-1.95)*s
-      clavicle.rotation.set(-s*(.24*hello+.13*fling), s*.09*pace*sin(step),.075*carry)
-      let fwd = lerp(-.09+swing,.62,sit)
-      fwd = lerp(lerp(fwd,.73,huddle),.26,carry)
-      const out = lerp(.19+.11*pace,1.91,hello)+1.6*fling*(1-hello)
-      upper.rotation.set(-s*out,0,fwd)
-      const bend = lerp(lerp(lerp(.35+.16*pace,.94,sit),1.64,huddle),2.54,carry)
-      lower.rotation.set(-s*hello*(.48+.19*sin(t*2.6)),s*(.58*sit+1.04*huddle)*(1-carry),lerp(bend,.67,hello))
-      foot.rotation.set(s*.18*carry,s*.46*(1-hello),.13-.84*sit+.24*hello*sin(2.6*t-.52))
+      clavicle.rotation.set(-s*(.68*hello+.22*fling), s*.09*pace*sin(step), .075*carry)
+      let fwd = lerp(-.09+swing, .62, sit)
+      fwd = lerp(lerp(fwd, .73, huddle), .26, carry)
+      const out = lerp(.19+.11*pace, 1.35, hello)+1.6*fling*(1-hello)
+      upper.rotation.set(-s*out, 0, fwd)
+      const bend = lerp(lerp(lerp(.35+.16*pace, .94, sit), 1.64, huddle), 2.54, carry)
+      lower.rotation.set(-s*hello*(.48+.19*sin(t*2.6)), s*(.58*sit+1.04*huddle)*(1-carry), lerp(bend, .67, hello))
+      foot.rotation.set(s*.18*carry, s*(.46*(1-hello)-.61*hello), .13-.84*sit+.24*hello*sin(2.6*t-.52))
       fingers.rotation.z = .28+.49*carry-.22*hello+.07*sin(t*1.38)
       thumb.rotation.x = -s*(.19+.32*carry)
     }
