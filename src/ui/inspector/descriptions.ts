@@ -70,6 +70,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'light.caveMinimum': 'The least brightness cave walls, roofs and floors ever show on screen, whatever the hour, night level, depth or rock colour, so the shape of a passage always reads. The owner asked that cave walls never go completely black. 0 turns it off.',
   'light.caveFillFollowsAccess': 'Whether the daytime light bounced in through a cave\'s mouth fades with depth like the rest of the sky\'s light. 1 darkens deep caves at noon too; 0 keeps deep cave floors readable by day.',
   'sky.shaftSkyFloor': 'How much sky light stays inside the shadows that mountains and cloud cast through the air. Higher keeps the sky behind bright cloud blue when the sun is low; lower makes those shadows deeper and greyer.',
+  'sky.shaftSkyFloorLow': 'The same at dawn and dusk, when one mountain can shade the whole sky. Higher keeps the dusk sky lit; lower brings back a deep dark wedge over the peak.',
   'sky.shaftCloudShade': 'How much of the sunlight a cloud takes from the air in its shadow. Lower keeps the sky behind cloud brighter; higher makes deeper shadow shafts under cloud.',
   'weather.cloudCoverage': 'How much of the sky the clouds fill.',
   'weather.fogDensity': 'How quickly the distance fades into the air.',
