@@ -46,7 +46,7 @@ export function latitude(angle: number, around: number, x: number, y: number, he
   const dx = x - eye.x
   if (near && d < -2 && abs(dx) < 1.08) {
     const arc = opening(dx)
-    const lo = -.101 * arc, hi = .119 * arc
+    const lo = -.121 * arc, hi = .119 * arc
     const lids = [
       -.224, lo - .066, lo - .028, lo - .008, lo + .012, 0,
       hi - .012, hi + .009, hi + .035, hi + .061, hi + .082, hi + .125, .342,
@@ -60,25 +60,30 @@ export function latitude(angle: number, around: number, x: number, y: number, he
 
 export function blinkWeight(x: number, y: number) {
   const dx = abs(x - eye.x)
-  return (1 - smooth(dx, .144, .24)) * (1 - smooth(abs(y - eye.y), .128, .232))
+  return (1 - smooth(dx, .197, .346)) * (1 - smooth(abs(y - eye.y), .15, .31))
 }
 
 // At the aperture the cheek tucks just behind the wet globe. Follow the
 // globe for the rolled edge only, leaving the brow a much longer curve.
 function socket(p: THREE.Vector3, dx: number, dy: number) {
-  const d = abs(dy) - opening(dx) * (dy > 0 ? .119 : .101)
+  const d = abs(dy) - opening(dx) * (dy > 0 ? .119 : .121)
   const mound = .077 * bell(dx / .472) * bell((dy - .046) / .257)
   const brow = .037 * bell(dx / .37) * bell((dy - .204 + .43 * dx * dx) / .112)
   const fold = .018 * bell((d - .06) / .02) * bell(dx / .251)
   const base = abs(p.z) + mound + brow - fold
   const round = eye.radius ** 2 - (p.x - centre.x) ** 2 - (p.y - centre.y) ** 2
   const globe = centre.z + sqrt(Math.max(0, round))
-  const lip = -.013 + .035 * smooth(d, -.013, .013)
-  const follow = (1 - smooth(d, .011, .074)) * (1 - smooth(abs(dx), .157, .208))
+  // Leave clearance over the entire ball, including below the bottom
+  // fold when the lid follows a visitor. Round off the join to the cheek.
+  const rim = globe + .031
+  const blend = Math.max(0, .062 - abs(rim - base))
+  const cheek = Math.max(rim, base) + blend * blend / (.062 * 4)
+  const edge = -.027 + .051 * smooth(d, -.02, .014)
+  const follow = (1 - smooth(d, .01, .061)) * (1 - smooth(abs(dx), .144, .195))
   const wrinkle = smooth(-dx, .135, .22) * (1 - smooth(-dx, .27, .51))
   const a = dy + .08 + .13 * dx
   const folds = bell(a / .021) + .74 * bell((a + .087) / .025)
-  p.z = Math.sign(p.z) * (lerp(base, globe + lip, follow) - .013 * wrinkle * folds)
+  p.z = Math.sign(p.z) * (lerp(cheek, globe + edge, follow) - .013 * wrinkle * folds)
 }
 
 // Let the channels fan out over the throat and disappear behind the hands.
@@ -131,9 +136,9 @@ export function skin(seed: number): Paint {
 
     const dx = x - eye.x, dy = y - eye.y
     if (abs(dx) < .32 && abs(dy) < .27) {
-      const d = abs(dy) - opening(dx) * (dy > 0 ? .119 : .101)
+      const d = abs(dy) - opening(dx) * (dy > 0 ? .119 : .121)
       const edge = 1 - smooth(abs(dx), .147, .219)
-      coat.lerp(rim, .85 * edge * (1 - smooth(d, .005, .034)))
+      coat.lerp(rim, edge * (.71 * bell(d / .024) + .21 * bell(dy / .012)))
       coat.multiplyScalar(1 - .19 * edge * bell((d - .061) / .022))
     }
     const smile = smooth(x, 9.31, 9.56) * (1 - smooth(x, 13.96, 14))

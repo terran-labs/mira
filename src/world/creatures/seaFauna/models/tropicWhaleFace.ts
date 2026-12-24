@@ -117,7 +117,9 @@ export function whaleFace(ctx: Coat, root: THREE.Group, skull: THREE.Group, skul
         frame.updateWorldMatrix(true, false)
         inverse.copy(frame.matrixWorld).invert()
         if (root.parent) inverse.multiply(root.parent.matrixWorld)
-        aim.copy(visitor).applyMatrix4(inverse).sub(iris.position).normalize()
+        aim.copy(visitor).applyMatrix4(inverse)
+        aim.z += eye.inset
+        aim.normalize()
         const interest = smooth(aim.z, -.04, .36)
         const across = clamp(Math.atan2(aim.x, aim.z), -.4, .4)
         const above = clamp(Math.asin(clamp(aim.y, -1, 1)), -.31, .34)
@@ -126,12 +128,15 @@ export function whaleFace(ctx: Coat, root: THREE.Group, skull: THREE.Group, skul
         follow += above * interest
         attention += interest
       }
+      // Retract into the socket on a blink so the entire wet surface
+      // passes under the fold, including the crescent below the pupil.
+      iris.position.z = -eye.inset - .048 * blink
       iris.rotation.set(-pitch, yaw, 0, 'YXZ')
       nostril.scale.y = .156 + .844 * breath
     }
     // One symmetric joint draws both slits shut, carrying the skin forward
     // over the corneas. The unweighted cheek and the skull stay where they are.
-    lids.position.y = eye.y + .101 * follow / Math.max(1, attention) * (1 - blink)
-    lids.scale.set(1, 1 - .89 * blink, 1 + .019 * blink)
+    lids.position.y = eye.y + .119 * follow / Math.max(1, attention) * (1 - blink)
+    lids.scale.set(1, 1 - .64 * blink, 1 + .006 * blink)
   }
 }
