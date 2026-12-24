@@ -1,7 +1,8 @@
 import { Group, MathUtils, Quaternion } from 'three/webgpu'
 import { Chain } from '../../chain'
+import { groom } from '../../worldFauna/groom'
 import { fixed, strand, type Hold } from '../../worldFauna/skin'
-import { Sculpt, color, joint, mix, sides, smooth, type Socket } from '../../worldFauna/sculpt'
+import { Sculpt, color, joint, mix, randomStream, sides, smooth, type Socket } from '../../worldFauna/sculpt'
 import { limb, point, unit } from './limb'
 import type { CapybaraModel, MireBuilder } from './types'
 
@@ -11,6 +12,9 @@ const stand = .412
 export const capyPads = [true,false].flatMap(fore => sides.map(s => point(fore ? .263 : -.294,-stand,s*.139)))
 
 export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
+  // Timing and coat colour must be chosen before the levels diverge.
+  const phase = ctx.random()*Math.PI*2
+  const bristles = randomStream(Math.floor(ctx.random()*0x100000000))
   const root = new Group()
   root.scale.setScalar(scale)
   const pelvis = joint(root,'pelvis',-.29)
@@ -53,8 +57,8 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
   const coat = mix(straw,umber,.22*ctx.random())
   const hair = new Sculpt(ctx,root,'Russet guard coat',false,pelt)
   hair.loft([
-    [-.549,-.018,0,.035,.047],[-.53,-.008,0,.121,.139],[-.472,.006,0,.185,.192],
-    [-.384,.014,0,.226,.22],[-.288,.014,0,.242,.239],[-.202,.006,0,.246,.245],
+    [-.549,-.071,0,.036,.049],[-.53,-.04,0,.106,.131],[-.472,-.009,0,.187,.19],
+    [-.384,.023,0,.239,.22],[-.288,.019,0,.25,.239],[-.202,.006,0,.246,.245],
     [-.105,.004,0,.245,.243],[.005,.003,0,.238,.238],[.113,.009,0,.226,.219],
     [.217,.024,0,.215,.204],[.297,.056,0,.194,.181],[.359,.085,0,.178,.162],
     [.421,.111,0,.17,.161],[.493,.12,0,.164,.158],[.553,.112,0,.152,.15],
@@ -65,29 +69,32 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
     p.z *= 1+.31*face*(1-Math.abs(f))
     p.y += .027*h*(1-Math.abs(h))*face
     const cheek = smooth(p.x,.334,.534)*(1-face)*smooth(-h,.13,.84)
-    const gold = mix(coat,flax,.29*cheek+.13*smooth(-h,.31,.87))
-    return mix(mix(gold,umber,.18*h*h+.06*Math.sin(92*p.x+57*p.z)),coffee,.82*face)
-  },{rings:17,nearRings:24,steps:2,coat:.012,grain:2.7,fixedUp:[0,1,0],sockets:legs.map(l=>l.socket)})
+    const gold = mix(coat,flax,.43*cheek+.26*smooth(-h,.31,.87))
+    return mix(mix(gold,umber,.39*smooth(h,.08,.94)+.053*Math.sin(92*p.x+57*p.z)),coffee,.91*smooth(p.x,.483,.665))
+  },{rings:17,nearRings:24,steps:2,grain:2.7,fixedUp:[0,1,0],sockets:legs.map(l=>l.socket)})
 
   for (const {upper,lower,foot,fore,s,pad,x,socket} of legs) {
-    const k = fore?1:1.16, e = x+(fore?-.052:.066), z = pad.z
+    const k = fore?1:1.16, e = x+(fore?-.031:.042), z = pad.z
     const down = point(0,-1)
     hair.over(strand(root,upper,[
       {bone:lower,at:point(e,-.207),way:down,soft:.086},
       {bone:foot,at:point(pad.x,-.367),way:down,soft:.032},
     ]))
     hair.limb(socket,[
-      [x,-.16,z,.108*k,.078],[e*.5+x*.5,-.195,z,.091*k,.075],
-      [e,-.22,z,.075*k,.062],[e,-.25,z,.066,.059],
+      [x,-.145,z,.117*k,.081],[e*.5+x*.5,-.178,z,.101*k,.076],
+      [e,-.219,z,.077*k,.066],[e,-.257,z,.061,.053],
       [e*.65+pad.x*.35,-.295,z,.049,.048],[pad.x,-.349,z,.034,.035],
       [pad.x,-.375,z,.037,.038],[pad.x+.02,-.395,z,.052,.041],
       [pad.x+.029,-.409,z,.045,.035],
     ],(p,h,f,t)=>{
-      p.y += (.064*s*f-.038)*(1-smooth(t,0,.48))
+      p.y += (.062*s*f-.051)*(1-smooth(t,0,.69))
       return mix(coat,coffee,.16+.69*smooth(t,.33,.93))
     },{rings:9,nearRings:12,steps:2,fixedUp:[1,0,0],grain:2})
     hair.over(fixed(root,foot))
+    // Spread a continuous tawny web behind the darker ends of the toes.
     const digits = fore?4:3
+    hair.loft([[pad.x+.017,-.389,z,.009,.037],[pad.x+.062,-.399,z,.008,.013*digits],
+      [pad.x+.082,-.403,z,.004,.012*digits]],umber,{rings:8,steps:1,near:true})
     for (let i=0;i<digits;i++) {
       const j=i-(digits-1)*.5, end=pad.x+.11-.011*Math.abs(j)
       hair.loft([[pad.x+.031,-.39,z+.015*j,.016,.019],[end-.022,-.397,z+.023*j,.014,.013],
@@ -95,7 +102,26 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
       {rings:6,steps:2,near:true,fixedUp:[0,1,0]})
     }
   }
-  hair.finish()
+  hair.finish(false,groom({...ctx,random:bristles},{
+    hairs:[2560,436,145,0],length:.04,root:.62,tip:1.42,
+    thick(p) { return smooth(p.y,-.32,-.087)*(1-smooth(p.x,.355,.61)) },
+    lie(p,n,random,along,hair) {
+      const side = Math.tanh(20*p.z)
+      const crest = smooth(p.y,.084,.23)
+      // A narrow part over the spine opens into russet streaks on the flanks.
+      along.set(-.88,-.68+.55*crest,.56*side*crest+.24*(random()-.5))
+      along.addScaledVector(n,-along.dot(n)).normalize()
+      hair.shade.x *= 1.24
+      hair.shade.z *= .87
+      hair.spread = .82
+      return (.026+.029*random())*(1-.56*smooth(p.x,.29,.58))
+    },
+    under(p,uv,n,shade) {
+      const crest = smooth(p.y,.14,.22)*(1-smooth(p.x,.351,.512))
+      shade.multiplyScalar(.91-.26*crest*(1-smooth(Math.abs(p.z),0,.045)))
+      shade.z *= 1+.17*crest
+    },
+  }))
 
   const skull = fixed(root,head)
   const face = new Sculpt(ctx,head,'Cheeks',false,skull)
@@ -108,8 +134,8 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
     face.tube([[.206,-.067,.119*s,.001],[.261,-.064,.091*s,.004],
       [.289,-.066,.042*s,.003],[.292,-.069,0,.003]],dark,5,2)
     // The lid grows up around the eye. Its inner corner stays high.
-    face.loft([[.062,.094,s*.126,.007],[.096,.095,s*.13,.032,.021],
-      [.123,.094,s*.124,.027,.02],[.148,.094,s*.113,.004]],
+    face.loft([[.062,.094,s*.107,.007],[.096,.095,s*.12,.032,.021],
+      [.123,.094,s*.115,.027,.019],[.148,.094,s*.098,.004]],
     (_p,h)=>mix(umber,coat,.6+.29*h),{rings:9,steps:3,near:true})
     const ear = new Sculpt(ctx,ears[i],'Round pinna',false,strand(root,head,[
       {bone:ears[i],at:point(.381,.265,s*.119),way:point(0,1,s*.2),soft:.037},
@@ -124,8 +150,8 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
     ear.finish()
     for (let j=0;j<3;j++) {
       const y = -.027+.014*j
-      face.tube([[.211,y,.134*s,.0014],[.256,y-.006,.157*s,.001],
-        [.289+.009*j,y-.019,.191*s,.0003]],flax,4,1)
+      face.tube([[.179,y,.123*s,.00097],[.241,y-.006,.149*s,.00075],
+        [.289+.009*j,y-.019,.182*s,.0002]],coat,4,1)
     }
   }
   face.finish()
@@ -137,7 +163,6 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
     wet.oval([.111,.099,.154*s],[.004,.003,.002],0xfff8dc,0,5,'only')
   }
   wet.finish()
-  const phase = ctx.random()*Math.PI*2
   const turn = new Quaternion()
   return { root,model:{
     length:1.25,stand,perch,nose,waterline:.263,halfExtents:point(.72,.42,.29),
@@ -154,14 +179,15 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
       loin.position.y = .004*breath-.009*unit(p.passenger)
       loin.rotation.set(-.058*sway,.033*sway,.011*walk*Math.sin(p.stride*2))
       chest.rotation.set(-.039*sway,.037*sway,.013*breath-.019*loaf)
-      const pitch = MathUtils.clamp(p.headPitch,-.4,.45)*(1-swim)
+      const doze = loaf*unit(p.doze)
+      const pitch = MathUtils.clamp(p.headPitch,-.4,.45)*(1-swim)*(1-doze)
       const yaw = MathUtils.clamp(p.headYaw,-.68,.68)
-      neck.spread(-.44*yaw,.28*swim-.65*pitch-.044*loaf)
-      head.rotation.set(.047*yaw,-.56*yaw,-.065*swim-.35*pitch+.01*breath-.016*sway,'YZX')
-      eyes.scale.y = 1-.96*unit(p.blink)
+      neck.spread(-.44*yaw,.28*swim-.65*pitch-.044*loaf-.589*doze)
+      head.rotation.set(.047*yaw,-.56*yaw,-.065*swim-.35*pitch+.01*breath-.016*sway-.347*doze,'YZX')
+      eyes.scale.y = 1-.96*Math.max(unit(p.blink),doze)
       for (const [i,ear] of ears.entries()) {
         const flick = Math.max(0,Math.cos(1.91*t+phase+2.73*i))**34
-        ear.rotation.set(sides[i]*(.26*flick+.1*loaf),-.38*yaw,.11*flick-.06*swim)
+        ear.rotation.set(sides[i]*(.26*flick+.1*loaf),-.68*sides[i]-.38*yaw,.11*flick-.06*swim)
       }
       for (const [i,l] of legs.entries()) {
         const {goal,pad,fore,s} = l

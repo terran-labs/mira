@@ -67,6 +67,7 @@ export interface HeronModel extends BirdModel {
 export interface CapybaraPose {
   prints?: readonly Print[]
   passenger?: number
+  doze?: number
   headYaw: number
   headPitch: number
   blink: number
