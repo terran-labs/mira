@@ -1,0 +1,179 @@
+import { expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
+import { materials, randomStream, type Coat } from '../../src/world/creatures/worldFauna/sculpt'
+import type { CreatureMember, LegSpec } from '../../src/world/creatures/plan'
+import { newCreaturePose } from '../../src/world/creatures/pose'
+import { applyCreaturePose, type CreatureRig } from '../../src/world/creatures/rig'
+import { bearLegs, bearScale, blackBear, elk, elkLegs, elkScale } from '../../src/world/creatures/alpineBig/models'
+
+const seeds = [373048,1,4242,90210]
+
+function fixture<T>(name: string, seed: number, build: (ctx: Coat, root: THREE.Group) => T) {
+  const top = new THREE.Group(), root = new THREE.Group(), batch = new FaunaBatch()
+  root.name = name
+  top.add(root)
+  const palette = materials(false)
+  const model = build({ mobile:false, batch, palette, random:randomStream(seed) }, root)
+  batch.build(top,palette.fur,palette.polished,false)
+  const meshes = top.children.filter((m): m is THREE.SkinnedMesh => m instanceof THREE.SkinnedMesh && m.name.startsWith(name))
+  const budgets = [9000,2400,500]
+  const bones = meshes[0].skeleton.bones
+  const bound = new Set<number>()
+  const draws: number[] = [], vertices: number[] = []
+  for (let level = 0; level < 3; level++) {
+    root.userData.level = level
+    batch.sync()
+    let count = 0, calls = 0
+    for (const mesh of meshes) if (mesh.visible) {
+      calls++
+      const { position, normal, color, skinWeight, skinIndex } = mesh.geometry.attributes
+      expect(mesh.geometry.index!.count).toBeGreaterThan(position.count)
+      const n = new THREE.Vector3()
+      for (let i = 0; i < position.count; i++) {
+        const k = skinIndex.getX(i)
+        if (!bones[k] || skinWeight.getX(i) !== 1) throw Error('Unbound vertex')
+        if (!level) bound.add(k)
+        if (!(Math.abs(n.fromBufferAttribute(normal,i).length()-1) < .001)) throw Error('Invalid normal')
+        const r = color.getX(i), g = color.getY(i), b = color.getZ(i)
+        if (!Number.isFinite(r+g+b)) throw Error('Invalid colour')
+        count++
+      }
+    }
+    vertices.push(count)
+    draws.push(calls)
+  }
+  if (seed === seeds[0]) console.info(name, { bones:bones.length, triangles:batch.triangles, vertices, draws })
+  expect(bound.size).toBe(bones.length)
+  batch.triangles.forEach((n,i) => {
+    expect(n).toBeGreaterThan(0)
+    expect(n).toBeLessThanOrEqual(budgets[i])
+    expect(draws[i]).toBeLessThanOrEqual(i ? 1 : 2)
+    expect(vertices[i]).toBeGreaterThan(0)
+  })
+  function bounds(level?: number) {
+    root.userData.level = level ?? 0
+    batch.sync()
+    root.updateMatrixWorld(true)
+    const box = new THREE.Box3(), point = new THREE.Vector3()
+    for (const mesh of meshes) {
+      if (level !== undefined && !mesh.visible) continue
+      const { position, skinIndex } = mesh.geometry.attributes
+      for (let i = 0; i < position.count; i++) {
+        point.fromBufferAttribute(position,i).applyMatrix4(bones[skinIndex.getX(i)].matrixWorld)
+        if (!Number.isFinite(point.lengthSq())) throw Error('Invalid posed vertex')
+        box.expandByPoint(point)
+      }
+    }
+    box.min.divideScalar(root.scale.x)
+    box.max.divideScalar(root.scale.x)
+    return box
+  }
+  const soles = bones.filter(b => b.parent?.name === 'Foot')
+  expect(soles).toHaveLength(4)
+  const matrices = () => bones.map(bone => bone.matrixWorld.toArray())
+  return { model, bounds, soles, matrices, dispose() {
+    batch.dispose()
+    palette.dispose()
+    expect(top.children).toEqual([root])
+  } }
+}
+
+function stride(rig: CreatureRig, specs: readonly LegSpec[], seed: number,
+  soles: THREE.Object3D[], carry: () => void) {
+  const scale = rig.root.scale.x
+  const walk = { phases:[0,.5,.75,.25], duty:.72, stride:.58, speed:.78, lift:.083, bob:.012, bobRate:2, rock:0 }
+  const member: CreatureMember = {
+    spec:{ species:{legs:specs,walk,fast:walk,radius:1.55,turnRadius:2,hurryOver:1},scale,lag:0,side:0 },
+    x:0,z:0,hx:1,hz:0,legs:[],seed,
+  }
+  const pose = newCreaturePose(4)
+  const point = new THREE.Vector3()
+  for (const moving of [0,2,1,3,-1]) {
+    pose.feet.forEach((foot,i) => {
+      foot.x = specs[i].footX*scale
+      foot.z = specs[i].footZ*scale
+      foot.y = i === moving ? walk.lift*scale : 0
+      foot.swing = i === moving ? .5 : 0
+      foot.stance = i === moving ? 0 : 1
+    })
+    applyCreaturePose(rig,member,pose)
+    carry()
+    // Inspect the visible bones, not just the walk solver's joint inputs.
+    soles.forEach((bone,i) => {
+      const {x,y,z} = pose.feet[i]
+      expect(bone.getWorldPosition(point).distanceTo(new THREE.Vector3(x,y,z))).toBeLessThan(1e-6)
+    })
+  }
+}
+
+for (const kind of ['adult','cub'] as const) {
+  it.each(seeds)('Black bear '+kind+' can sit, scent and roll without moving the walk rig, seed %i', seed => {
+    const { model, bounds, soles, matrices, dispose } = fixture(kind,seed,(ctx,root) => blackBear(ctx,root,kind))
+    const scale = bearScale[kind]
+    expect(model.rig.root.scale.x).toBe(scale)
+    const rest = { stand:0,sit:0,roll:0,scratch:0,sniff:0,yaw:0,blink:0 }
+    const carry = () => { model.pose(rest); bounds() }
+    stride(model.rig,bearLegs,seed,soles,carry)
+    const snapshot = matrices(), point = new THREE.Vector3()
+    const usual = model.nose.getWorldPosition(point).y
+    for (const side of [-1,1]) {
+      model.pose({ ...rest, stand:1,sniff:1,yaw:side*.85,scratch:side })
+      bounds()
+      expect(model.nose.getWorldPosition(point).y).toBeGreaterThan(usual+scale*.6)
+      for (const hind of soles.slice(2)) expect(Math.abs(hind.getWorldPosition(point).y)).toBeLessThan(1e-6)
+    }
+    for (const progress of [.25,.5,.75,1]) {
+      model.pose({ ...rest,sit:progress,blink:progress })
+      bounds()
+      model.pose({ ...rest,roll:progress })
+      bounds()
+    }
+    for (const foot of soles) expect(foot.getWorldPosition(point).y).toBeGreaterThan(.46*scale)
+    carry()
+    expect(matrices()).toEqual(snapshot)
+    dispose()
+  })
+}
+
+for (const kind of ['bull','cow','calf'] as const) {
+  it.each(seeds)('Elk '+kind+' can graze, listen, call and bed down, seed %i', seed => {
+    const { model, bounds, soles, matrices, dispose } = fixture(kind,seed,(ctx,root) => elk(ctx,root,kind))
+    const scale = elkScale[kind]
+    expect(model.rig.root.scale.x).toBe(scale)
+    const rest = { graze:0, listen:0, bugle:0, lie:0, chew:0, yaw:0, blink:0 }
+    const carry = () => { model.pose(rest); bounds() }
+    stride(model.rig,elkLegs,seed,soles,carry)
+    const snapshot = matrices(), point = new THREE.Vector3()
+    const usual = model.eyes.getWorldPosition(point).y/scale
+    for (const yaw of [-.7,0,.7]) {
+      model.pose({ ...rest,graze:1,yaw })
+      bounds()
+      const muzzle = model.nose.getWorldPosition(point).y/scale
+      expect(muzzle).toBeGreaterThanOrEqual(0)
+      expect(muzzle).toBeLessThan(.08)
+    }
+    model.pose({ ...rest,listen:1 })
+    const raised = model.eyes.getWorldPosition(point).y/scale
+    expect(raised).toBeGreaterThan(usual)
+    for (const level of [0,1,2]) {
+      const crown = bounds(level).max.y-raised
+      // Only the bull carries a beam well above the ear tips.
+      expect(crown > .65).toBe(kind === 'bull')
+    }
+    model.pose({ ...rest,bugle:1 })
+    bounds()
+    expect(model.jaw.rotation.z).toBeLessThan(0)
+    expect(model.nose.getWorldPosition(point).y/scale).toBeGreaterThan(usual)
+    for (const lie of [.25,.5,.75,1]) {
+      model.pose({ ...rest,lie,chew:.7,blink:lie })
+      bounds()
+    }
+    expect(model.eyes.getWorldPosition(point).y/scale).toBeLessThan(usual-.55)
+    expect(model.eyes.scale.y).toBeLessThan(.05)
+    expect(Math.abs(model.jaw.position.z)).toBeGreaterThan(0)
+    carry()
+    expect(matrices()).toEqual(snapshot)
+    dispose()
+  })
+}

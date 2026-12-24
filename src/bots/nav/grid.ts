@@ -31,7 +31,8 @@ import type { Terrain, TerrainStaticObstacle } from '../../world/Terrain'
 import { wrapDelta } from '../../../shared/wrap'
 import { NodeHeap } from './heap'
 import { isRoadFord } from './fords'
-import { onSeaSettled } from '../../world/seaLevel'
+import { onSeaSettled, seaLevel } from '../../world/seaLevel'
+import { waterSeaFrozen } from '../../world/water/params'
 
 /** Coarse cell size in metres. Twice the terrain sample spacing; see the report in tests/bots/nav. */
 export const CELL = 8
@@ -71,6 +72,8 @@ const SNAP_CELLS = 3
  * this many cells, so the search heads somewhere instead of flooding the island.
  */
 const GOAL_SNAP_CELLS = 8
+/** How far a wheeled vehicle afloat looks for somewhere to stand, cells: across the widest floe basin. */
+const AFLOAT_SNAP_CELLS = 32
 /** Edge costs are cached for this many distinct profiles (2 MB each on the default island). */
 const EDGE_CACHES = 4
 
@@ -239,6 +242,22 @@ function buildSpatialHash(
   return { gridN, invCell, starts, items }
 }
 
+/**
+ * The water at rest at (x, z) as the route planner sees it, -Infinity where there is none.
+ *
+ * A frozen sea is ice to drive on (#892): `liquidLevelAt` reports the sea's rest level over the
+ * ice as over open water, so where the world's sea is frozen, the level is the sea's, and no open
+ * water is there (`liquidKindAt` names water only in an open lead), there is no liquid. Without
+ * this a wheeled bot saw the whole frozen sea as water and never planned a route across it; with
+ * it, the leads, pools and basins are the only water out there, and routes go round them.
+ */
+export function navLiquidLevel(terrain: Terrain, x: number, z: number): number {
+  const l = terrain.liquidLevelAt ? terrain.liquidLevelAt(x, z) : terrain.liquidHeightAt?.(x, z)
+  if (l == null || Number.isNaN(l)) return -Infinity
+  if (waterSeaFrozen.value && l === seaLevel() && terrain.liquidKindAt && terrain.liquidKindAt(x, z) !== 'water') return -Infinity
+  return l
+}
+
 export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}): GridNavigator {
   const maxExpansions = options.maxExpansions ?? MAX_EXPANSIONS
   let half = terrain.size / 2
@@ -300,9 +319,15 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
   // The water at rest, where the terrain offers it: a route is cached per cell for minutes,
   // so the waves of the moment do not belong in it, and reading them (two clocks per call)
   // made a bot's first routes cost over 100 ms in one frame.
-  const liquidAt = (x: number, z: number): number => {
-    const l = terrain.liquidLevelAt ? terrain.liquidLevelAt(x, z) : terrain.liquidHeightAt?.(x, z)
-    return l == null || Number.isNaN(l) ? -Infinity : l
+  const liquidAt = (x: number, z: number): number => navLiquidLevel(terrain, x, z)
+
+  // The leads in a frozen sea are planned after the world is built and again when their settings
+  // change; each plan bumps the terrain's lead revision. The cached cells from before it are stale
+  // (open water where there is now ice, or ice where a lead now opens), so start again.
+  let leadRevision = terrain.seaLeadRevision?.() ?? 0
+  const freshLeads = (): void => {
+    const rev = terrain.seaLeadRevision?.() ?? 0
+    if (rev !== leadRevision) { leadRevision = rev; allocate() }
   }
 
   // ---- fine lattice ---------------------------------------------------------------------
@@ -841,11 +866,15 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
 
   function route(from: NavPoint, to: NavPoint, profile: NavProfile): Route | null {
     if (!Number.isFinite(from.x) || !Number.isFinite(from.z) || !Number.isFinite(to.x) || !Number.isFinite(to.z)) return null
+    freshLeads()
     if (profile.flies) return flyRoute(from, to, profile)
     if (!roadsReady) buildRoads()
     if (groundObs === null) ensureObstacles()
     const L = limitsFor(profile)
-    const start = snap(from.x, from.z, L)
+    let start = snap(from.x, from.z, L)
+    // Afloat far out in open water (the middle of a floe basin is 200 m from its ice): head for the
+    // nearest place to stand, so a bot that went in is never left without a way out.
+    if (start < 0 && L.mode === LIQUID_BLOCKED) start = snap(from.x, from.z, L, AFLOAT_SNAP_CELLS)
     if (start < 0) return null
     let goal = snap(to.x, to.z, L)
     const goalUsable = goal >= 0
@@ -877,6 +906,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
   }
 
   function passable(x: number, z: number, profile: NavProfile): boolean {
+    freshLeads()
     if (!inside(x, z)) return false
     if (profile.flies) return true
     if (blockedByObstacle(x, z)) return false

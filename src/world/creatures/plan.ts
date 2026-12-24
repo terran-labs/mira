@@ -80,6 +80,13 @@ export interface SpeciesSpec {
   turnRadius: number
   /** Legs shorter than this many metres are travelled at the walk. */
   hurryOver: number
+  /**
+   * Where the trunk reads the ground for its pitch, metres fore and aft of the body origin at
+   * unit scale (aft is negative). A four-legged animal leaves this unset and its shoulders and
+   * haunches are used. A biped has only hips, which would be a span of nothing: it names the
+   * chest and the tail root it balances between.
+   */
+  trunk?: { fore: number; aft: number }
 }
 
 export interface MemberSpec {
@@ -89,6 +96,11 @@ export interface MemberSpec {
   lag: number
   /** Metres to the leader's right it stands at a stop. A leader turning right round swings left, away from its followers. */
   side: number
+  /**
+   * A follower that travels this many times the leader's speed, up to its own fast gait: with a
+   * long `lag` it sets off late and makes the ground up. Unset, it keeps the leader's speed.
+   */
+  hurry?: number
 }
 
 export interface GroupSpec {
@@ -502,8 +514,13 @@ export function bodiesOverlap(ax: number, az: number, ahx: number, ahz: number, 
  * Whether member `m`, setting off `wait` seconds into leg `s`, would overlap an earlier member
  * at any moment of the leg, with a tenth to spare. Earlier members' starts are relative to the
  * same moment.
+ *
+ * The count stops once it reaches `stopAt`: the timetable only asks whether this wait beats the
+ * best so far, and a count can only grow. Two bodies further apart than both boxes' corners can
+ * reach are passed over without the box test. Neither changes any timetable; together they took
+ * this from most of a ten-strong family's planning time to a small part of it (#1012).
  */
-function crowds(built: CreatureMember[], s: number, m: number, wait: number): number {
+function crowds(built: CreatureMember[], s: number, m: number, wait: number, stopAt = Infinity): number {
   const mine = built[m].legs[s], reachM = built[m].spec.species.radius * built[m].spec.scale
   const mTurn = mine.turn, mTurnStart = mTurn ? wait - (mTurn.pre + mTurn.move + mTurn.post) - .1 : wait
   let score = 0
@@ -511,6 +528,8 @@ function crowds(built: CreatureMember[], s: number, m: number, wait: number): nu
     const other = built[j].legs[s], lead = other.start
     const oTurn = other.turn, oTurnStart = oTurn ? lead - (oTurn.pre + oTurn.move + oTurn.post) - .1 : lead
     const reachJ = built[j].spec.species.radius * built[j].spec.scale
+    // A box `r` long and .32 r wide reaches r * sqrt(1 + .32 * .32) from its middle; 1.1 is the wider test below.
+    const far = (reachM + reachJ) * 1.1 * 1.05, far2 = far * far
     const start = Math.min(0, mTurnStart, oTurnStart)
     const end = Math.max(wait + mine.pre + mine.move, lead + other.pre + other.move)
     for (let t = start; t <= end; t += .1) {
@@ -530,8 +549,10 @@ function crowds(built: CreatureMember[], s: number, m: number, wait: number): nu
         const b = Math.min(other.path.n - 1, Math.round(legDistance(other, t - lead - other.pre) / other.path.ds))
         bx = other.path.x[b]; bz = other.path.z[b]; bhx = other.path.hx[b]; bhz = other.path.hz[b]
       }
+      if ((bx - ax) * (bx - ax) + (bz - az) * (bz - az) > far2) continue
       if (bodiesOverlap(ax, az, ahx, ahz, reachM * .85, bx, bz, bhx, bhz, reachJ * .85)) score += 1000
       else if (bodiesOverlap(ax, az, ahx, ahz, reachM * 1.1, bx, bz, bhx, bhz, reachJ * 1.1)) score += 1
+      if (score >= stopAt) return score
     }
   }
   return score
@@ -869,6 +890,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
             speed = Math.min(gait.speed * scale, pace)
           } else {
             speed = lead.speed
+            if (member.hurry) speed = Math.min(species.fast.speed * scale, speed * member.hurry)
             if (speed > 1.25 * species.walk.speed * scale) gait = species.fast
           }
           const leg = legOn(path, gait, scale, speed, to)
@@ -917,7 +939,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
             options.push(arrived + 1, arrived + 3, arrived + mTurnSpan + 1, arrived + mTurnSpan + 3)
             let bestWait = wait, bestScore = Infinity
             for (const option of options) {
-              const sVal = crowds(built, s, m, option)
+              const sVal = crowds(built, s, m, option, bestScore)
               if (sVal < bestScore) { bestScore = sVal; bestWait = option; if (sVal === 0) break }
             }
             wait = bestWait

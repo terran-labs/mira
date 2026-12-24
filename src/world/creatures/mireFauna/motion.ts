@@ -1,0 +1,204 @@
+import { Group, Matrix4, Vector3 } from 'three/webgpu'
+import { defineParam } from '../../../../shared/params'
+import { wrapDelta } from '../../../../shared/wrap'
+import type { WorldPerson } from '../../people'
+import { currentDeclination } from '../../sky/dayCycle'
+import { hourWhere } from '../../sky/hourWhere'
+import { sunDirection } from '../../sky/skyMath'
+import { sunTilt } from '../../sky/skyParams'
+import { bankPoint, edge, lane, type FrogPlant, type MirePlan } from './bank'
+import {
+  buildCapybara, buildTreeFrog, greatBlueHeron,
+  type CapybaraPose, type HeronPose, type TreeFrogPose,
+} from './models'
+import type { Coat, Ground } from '../worldFauna/sculpt'
+
+const interest = defineParam({
+  id:'fauna.mireAttention', label:'Mire head turn distance (m)', group:'World: Animals',
+  scope:'client', default:12, min:0, max:25, step:.5,
+})
+const tau = 2*Math.PI
+export const ROUND = 120
+const mod = (v: number, d: number) => ((v%d)+d)%d
+const ease = (v: number) => v<0 ? 0 : v>1 ? 1 : v*v*(3-2*v)
+const rise = (t: number, start: number, end: number) => ease((t-start)/(end-start))
+const bout = (t: number, start: number, end: number, ramp: number) =>
+  rise(t,start,start+ramp)*(1-rise(t,end-ramp,end))
+const blink = (t: number) => bout(mod(t,7.5),0,.31,.15)
+const sun: [number, number, number] = [0,0,0]
+
+/** How far into its night the bank at `x` is, 0 to 1: the frogs sing in their own dark. */
+export function chorus(now: number, x: number, size: number) {
+  sunDirection(hourWhere(x,size,now),sunTilt.value,0,sun,currentDeclination(now))
+  return 1-rise(sun[1],-.08,.16)
+}
+
+export interface Moment {
+  t: number
+  now: number
+  night: number
+  ground: Ground
+  visitors: readonly WorldPerson[]
+  size: number
+}
+
+// The sideways component of a visitor's bearing is continuous even as they
+// pass behind. There is no persistent gaze state to diverge on a late join.
+function glance(root: Group, frame: Moment, phase: number) {
+  const range = interest.value
+  if (!range) return 0
+  let side = 0, weight = 0
+  for (const v of frame.visitors) {
+    const dx = wrapDelta(root.position.x,v.x,frame.size)
+    const dz = wrapDelta(root.position.z,v.z,frame.size)
+    const d = Math.sqrt(dx*dx+dz*dz+(root.position.y-v.y)**2)
+    if (!(d < range)) continue
+    const a = 1-rise(d,range*.25,range)
+    side += a*(dx*Math.sin(root.rotation.y)+dz*Math.cos(root.rotation.y))/Math.max(.6,d)
+    weight += a
+  }
+  return side/Math.max(1,weight) * (.15+.53*bout(mod(frame.now+phase,8),0,5,1.4))
+}
+
+export function capybara(ctx: Coat, plan: MirePlan, i: number) {
+  const scale = [1,1.06,.72][i]
+  const {root,model} = buildCapybara(ctx,scale)
+  const {bank,water} = plan
+  const base = Math.atan2(bank.dz,bank.dx)
+  const p: CapybaraPose = { stride:0,gait:0,loaf:0,float:0,side:0,blink:0,headYaw:0,headPitch:0 }
+  root.name = ['Capybara', 'Capybara with a passenger', 'Capybara calf'][i]
+  function pose(frame: Moment) {
+    const t = mod(frame.t-i*.72,ROUND)
+    const out = rise(t,14,32), home = rise(t,93,112)
+    const across = rise(t,36,52)-rise(t,80,89)
+    const stop = 3.42+(i===0 ? .32 : i===2 ? -.23 : 0)
+    const graze = bout(t,32,55,3)
+    const u = bank.pools[i]+(stop-bank.pools[i])*(out-home)
+    bankPoint(bank,u,lane(i)+1.65*across,root.position)
+    const ground = frame.ground(root.position.x,root.position.z)
+    // Turn in place at either end. In the middle all three face the water.
+    const turn = rise(t,31,36)+rise(t,52,57)+rise(t,77,81)-rise(t,88,93)-2*rise(t,112,119)
+    root.rotation.y = -base-turn*tau/4
+    p.loaf = bout(t,56,78,2)
+    p.float = rise((water-ground)/scale,.16,.46)
+    const walk = bout(t,14,32,2)+bout(t,36,52,2)+bout(t,80,89,2)+bout(t,93,112,2)
+    p.gait = walk*(1-.62*p.float)
+    p.stride = (out+home)*(stop-bank.pools[i])*8/scale + (rise(t,36,52)+rise(t,80,89))*14 + i
+    const onFoot = ground + model.stand*scale
+    const afloat = Math.max(ground+.26*scale,water-model.waterline*scale)
+    root.position.y = onFoot+(afloat-onFoot)*p.float
+    p.headPitch = (.27+.105*Math.sin(1.7*t))*graze-.06*p.loaf
+    p.headYaw = .11*Math.sin(frame.now*.46+2*i)+.065*graze*Math.sin(t*5)+glance(root,frame,1.7*i)
+    p.blink = blink(frame.now+i*2)
+    model.pose(p,frame.now)
+  }
+  return {root,pose,model}
+}
+
+export function heron(ctx: Coat, plan: MirePlan, i: number, host: ReturnType<typeof capybara>) {
+  const root = new Group()
+  root.name = i ? 'Wading heron' : 'Visiting heron'
+  const model = greatBlueHeron(ctx,root)
+  const {bank} = plan
+  const base = Math.atan2(bank.dz,bank.dx)
+  const p: HeronPose = { spread:0, flex:0, tuck:0, flap:0, dihedral:.1, tail:0, tailTwist:0, tailPitch:0,
+    headYaw:0,headPitch:0,legs:1,grip:0,level:0,stride:0,beak:0,stretch:0 }
+  const perch = new Vector3()
+  function pose(frame: Moment) {
+    const t = mod(frame.t+35*i,ROUND)
+    const forward = rise(t,6,19), back = rise(t,33,46)
+    const v = edge(i)+1.4*(forward-back)-.7
+    bankPoint(bank,bank.wades[i],v,root.position)
+    root.position.y = frame.ground(root.position.x,root.position.z)
+    const approach = i ? 0 : rise(t,60,64)
+    const leave = i ? 0 : rise(t,70,74)
+    const visit = approach-leave
+    const flight = 4*visit*(1-visit)
+    // The host is posed first. Landing and takeoff use the very same
+    // point on its back, even when the family straddles the map seam.
+    if (visit>0) {
+      host.model.perch.getWorldPosition(perch)
+      root.position.lerp(perch,visit)
+      root.position.y += 1.94*flight
+    }
+    const face = .25-.5*(rise(t,25,31)-rise(t,48,54))
+    root.rotation.y = -base-tau*(face+.25*rise(t,63,66)*(1-rise(t,73,76))+.25*(rise(t,68,70)-rise(t,74,77)))*(i ? -1 : 1)
+    root.position.x -= model.perch.x*Math.cos(root.rotation.y)
+    root.position.z += model.perch.x*Math.sin(root.rotation.y)
+    root.position.y -= model.perch.y
+    p.level = p.spread = rise(flight,0,.72)
+    p.legs = 1-p.level
+    p.flap = Math.sin(t*tau*1.12)
+    p.tail = flight
+    p.step = bout(t,6,19,1.3)+bout(t,33,46,1.3)
+    p.stride = (forward+back)*tau*3
+    p.restLeg = (i ? -1 : 1)*(bout(t,20,25,1)+bout(t,80,118,2))
+    p.ruffle = bout(t,90,93,1)
+    p.shake = bout(t,91,92,.46)
+    p.stretch = .2+.7*bout(t,49,57,3)+.52*bout(t,65,69,1.5)
+    p.headPitch = .08*Math.cos(frame.now*.52+i)
+    p.headYaw = .28*Math.sin(frame.now*.31+i)+glance(root,frame,i*3)
+    model.pose(p,frame.now)
+  }
+  return {root,pose}
+}
+
+// Pairs of plant-local surface vertices shared by the hero and middle meshes, each with the way
+// the hero leaf faces around it. On the first three lanterns, follow one quarter of a rib at v=.2.
+// On crown leaves 0, 2 and 3, cross the keel from t=1/2 to 2/3.
+const seats = {
+  lantern: [
+    [2.0435,4.2459,.0153, 1.7547,4.2459,.2735, .817,.575,.044, -.044,.575,.817],
+    [-1.3691,3.3559,.3682, -1.6579,3.3559,.6263, .817,.575,.044, -.044,.575,.817],
+    [.3683,2.2454,.9694, .1434,2.2454,1.1705, .817,.575,.044, -.044,.575,.817],
+  ],
+  crown: [
+    [2.0112,1.4164,.3393, 2.4469,1.2315,.4755, .427,.902,-.06, .198,.974,-.112],
+    [.4196,1.2613,-1.9135, .6082,1.047,-2.3727, -.017,.898,-.44, -.071,.961,-.266],
+    [1.0528,1.4668,1.7243, 1.1993,1.3321,2.1253, .28,.929,.241, .183,.983,.016],
+  ],
+}
+
+export function frog(ctx: Coat, plant: FrogPlant, i: number) {
+  const {root,model} = buildTreeFrog(ctx)
+  root.name = 'Tree frog '+plant.kind+' '+(i+1)
+  // Yaw first, so a frog on a slope still has a heading for its glance and its mark on the map.
+  root.rotation.order = 'YXZ'
+  const world = new Vector3(0,1,0)
+  const [start,end,faceStart,faceEnd] = [0,3,6,9].map(k =>
+    new Vector3().fromArray(seats[plant.kind][i],k).applyAxisAngle(world,plant.yaw))
+  start.multiplyScalar(plant.scale).add(plant)
+  end.multiplyScalar(plant.scale).add(plant)
+  faceStart.normalize()
+  faceEnd.normalize()
+  const across = new Vector3().subVectors(end,start).normalize()
+  // A lantern's leaf is too steep to sit level on: the frog clings to its face and rests head up
+  // it. That way lies on the same side of its hop at both ends.
+  const steep = plant.kind==='lantern'
+  const climb = Math.sign(new Vector3().crossVectors(world,across).dot(faceStart)) || 1
+  const up = new Vector3(), ahead = new Vector3(), right = new Vector3(), basis = new Matrix4()
+  const p: TreeFrogPose = { leap:0,crouch:0,cling:0,call:0,blink:0,headYaw:0,headPitch:0 }
+  function pose(frame: Moment) {
+    const t = mod(frame.t+3*i+(plant.kind==='crown' ? 1 : 0),20)
+    const out = rise(t,3,3.57), back = rise(t,13,13.57)
+    const u = out-back
+    // How far round from the way out it faces, in half turns: out, up the leaf, back, up it again.
+    const about = steep ? .5*(rise(t,4.6,6.4)+rise(t,9.6,11.4)-rise(t,14.6,16.4))-.5*rise(t,18.2,20)
+      : rise(t,9,11)-rise(t,18,20)
+    up.lerpVectors(faceStart,faceEnd,u).normalize()
+    ahead.copy(across).addScaledVector(up,-across.dot(up)).normalize().applyAxisAngle(up,-climb*Math.PI*about)
+    root.quaternion.setFromRotationMatrix(basis.makeBasis(ahead,up,right.crossVectors(ahead,up)))
+    root.position.lerpVectors(start,end,u).addScaledVector(up,model.stand+.22*4*u*(1-u))
+    p.leap = u
+    p.crouch = bout(t,2.5,4,.42)+bout(t,12.5,14,.42)
+    p.cling = 0
+    // One caller and two answers, a third of a period apart. At dusk
+    // the throat inflates quickly, then takes longer to soften again.
+    const beat = mod(frame.t-.8*i,2.4)
+    p.call = frame.night*rise(beat,0,.12)*(1-rise(beat,.14,.62))*(1-p.crouch)
+    p.headYaw = .2*Math.sin(frame.now*.94+3*i)+glance(root,frame,i)
+    p.blink = blink(frame.now+i)
+    model.pose(p,frame.now)
+  }
+  return {root,pose}
+}
