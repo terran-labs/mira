@@ -52,16 +52,21 @@ const AXLES = [...new Set(LEVIATHAN_WHEELS.map(wheel => wheel.axle * LEVIATHAN_C
 const SEEDS = (process.env.BASE_SEEDS ?? '42').split(',').map(Number)
 const DISTRICTS = process.env.BASE_DISTRICTS === '1'
 
-function designs(): { id: string; plan: SpaceBasePlan; districtStart?: number }[] {
+/**
+ * Every design, and every design with its outer district. The districts are always swept, which costs
+ * little and finds a rail across a lane; driving their long loops is slow and waits for BASE_DISTRICTS=1.
+ */
+function designs(): { id: string; plan: SpaceBasePlan; districtStart?: number; drives: boolean }[] {
   const out: ReturnType<typeof designs> = []
   for (const seed of SEEDS) {
     const tag = SEEDS.length > 1 ? ` seed ${seed}` : ''
     for (const id of [...BASE_ARCHETYPE_IDS, ...DESERT_SANCTUARY_IDS, 'arrival-court'] as const) {
       const ground = () => 0
       const plan = id === 'arrival-court' ? buildArrivalCourtPlan(2, seed, ground) : generateWorldSpaceBase(id, 1, seed)
-      out.push({ id: id + tag, plan })
-      if (DISTRICTS) out.push({
+      out.push({ id: id + tag, plan, drives: true })
+      out.push({
         id: id + tag + ' district', plan: withSpaceBaseDistrict(plan, id, ground), districtStart: plan.primitives.length,
+        drives: DISTRICTS,
       })
     }
   }
@@ -172,7 +177,7 @@ function intersectingFaces(
 
 describe('every vehicle drives every route of every space base (#542)', () => {
   const all = designs()
-  for (const { id, plan, districtStart } of all) {
+  for (const { id, plan, districtStart, drives } of all) {
     describe(id, () => {
       const built = buildSpaceBaseGeometry(plan, COLLIDER_LOD, true)
       const rs = routes(plan, districtStart)
@@ -287,7 +292,7 @@ describe('every vehicle drives every route of every space base (#542)', () => {
         expect(faults, faults.join('\n')).toEqual([])
       })
 
-      for (const g of GRAVITIES) {
+      if (drives) for (const g of GRAVITIES) {
         it(`every vehicle drives every route at ${g} m/s²`, () => {
           const faults: string[] = []
           for (const r of rs) for (const [kind, config, name] of VEHICLES) {
