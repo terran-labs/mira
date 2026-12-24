@@ -1003,7 +1003,7 @@ async function main(): Promise<void> {
   const iceFloes = mountFloes(game, {
     leads: () => (terrain as unknown as { seaLeads?: () => LeadPlan }).seaLeads?.() ?? null,
     seed: () => (terrain as unknown as { data?: TerrainData }).data?.seed ?? 0,
-    cell: () => (terrain as unknown as { data?: TerrainData }).data?.cell ?? 4,
+    data: () => (terrain as unknown as { data?: TerrainData }).data ?? null,
     riders: () => {
       let n = 0
       const push = (vehicle: FloeRider['vehicle'], simulated: boolean): void => {

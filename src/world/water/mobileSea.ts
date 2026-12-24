@@ -96,7 +96,7 @@ export interface MobileSeaHelpers {
   filteredRoughness: (base: THREE.Node<'float'>, lost: THREE.Node<'float'>) => THREE.Node<'float'>
 }
 
-export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelpers, alpineAscentLake = false, calmLake = false): WaterSurface {
+export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelpers, alpineAscentLake = false, calmLake = false, still = false): WaterSurface {
   const {
     hermite, invHermite, sightPath, callWaterOpacity, waterNoise3DFn,
     callChopSlot, swellSlotF16, waterBodyLiftedF16,
@@ -170,7 +170,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
   ;(material as unknown as { setupEnvironment: () => null }).setupEnvironment = () => null
   // Distinct node-builder cache key per mode prevents Ocean bindings from aliasing onto Inland water,
   // while identical WGSL/GLSL between 'sea' and 'river' hits Three's native GPURenderPipeline cache.
-  material.customProgramCacheKey = () => `water:${mode}:mobile${alpineAscentLake ? ':alpine-lake' : ''}${calmLake ? ':calm' : ''}`
+  material.customProgramCacheKey = () => `water:${mode}:mobile${alpineAscentLake ? ':alpine-lake' : ''}${calmLake ? ':calm' : ''}${still ? ':still' : ''}`
   if (!alpineAscentLake) material.userData.noAlpineMist = true
   waterSurfaceMaterials.add(material)
   configureWaterBlending(material)
@@ -250,7 +250,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         const shoal = shoalNode(waterDepth).toVar()
         If(shoal.greaterThan(0.0001), () => {
           const sum = float(0).toVar()
-          If(anySwell.greaterThan(0.0001), () => {
+          if (!still) If(anySwell.greaterThan(0.0001), () => {
             Loop(WAVE_COUNT, ({ i }) => {
               const u = waveArr.element(i).toVar()
               If(u.w.greaterThan(0.0001), () => {
@@ -264,7 +264,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
           const calmLift = select(vertChurn.lessThan(-0.5), float(0.08), float(1))
           const baseLift = sum.add(detailHeight(w, cellStep, undefined, c3, invCell2).mul(detailScale)).add(rippleField.rippleLift(w).mul(rippleScale)).mul(shoal).mul(calmLift).toVar()
           const surfLift = float(0).toVar()
-          If(uIsSea.and(surfActive.greaterThan(0.5)), () => {
+          if (!still) If(uIsSea.and(surfActive.greaterThan(0.5)), () => {
             const sShoal = smoothstep(0, 1, waterDepth.sub(surfWorld.z).mul(surfWorld.w)).toVar()
             If(sShoal.greaterThan(0.0001), () => {
               const invTile = surfWorld.y, tile = surfWorld.x
@@ -320,7 +320,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       const out = float(0).toVar()
       If(shoal.greaterThan(0.0001), () => {
         const sum = float(0).toVar()
-        If(anySwell.greaterThan(0.0001), () => {
+        if (!still) If(anySwell.greaterThan(0.0001), () => {
           Loop(WAVE_COUNT, ({ i }) => {
             const u = waveArr.element(i).toVar()
             If(u.w.greaterThan(0.0001), () => {
@@ -438,7 +438,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     const lakeRipple = calm ? vec3(0).toVar() : null
 
     // Swells: all active components via compact Loop(WAVE_COUNT) with gentle far-field attenuation.
-    If(anySwell.greaterThan(0.0001), () => {
+    if (!still) If(anySwell.greaterThan(0.0001), () => {
       const shadeDistFade = invHermite(dist, 150, 1 / 750).toConst()
       const swellKeep = mix(float(1), float(0.22), smoothstep(80, 360, dist)).toConst()
       const aboveWater = float(frontFacing)

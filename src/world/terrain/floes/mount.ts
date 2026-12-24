@@ -13,16 +13,21 @@ import {
 import type { Game, System } from '../../../core/Game'
 import { waterTime } from '../../water/seaWaves'
 import { seaLeadRevision } from '../seaIce'
-import { SHELF_DROP, leadEdgeAt, type LeadPlan } from '../seaLeads'
+import { LEAD_KIND, leadEdgeAt, leadOpenAt, type LeadPlan } from '../seaLeads'
+import { HeightSampler } from '../sampler'
+import type { TerrainData } from '../generate'
+import { planNarwhals } from '../../creatures/iceFauna/narwhals'
+import type { IceWorld } from '../../creatures/iceFauna/plan'
 import { Floes, type FloeRider, type FloeView } from './Floes'
 import { emptyFloePlan, planFloes, type FloePlan, type FloeSite } from './plan'
 
 export interface FloeGameHooks {
   /** The frozen sea's open water (ProceduralTerrain.seaLeads), or null with no terrain yet. */
   leads(): LeadPlan | null
-  /** The world's seed and the terrain grid's cell, metres. */
+  /** The world's seed. */
   seed(): number
-  cell(): number
+  /** The world's terrain, to find the narwhals' water and keep slabs off it; null with none yet. */
+  data(): TerrainData | null
   /** Every vehicle in the world, and whether this client runs its physics. */
   riders(): Iterable<FloeRider>
 }
@@ -33,42 +38,66 @@ export function activeFloes(): Floes | null { return active }
 /** The minimap's view of the floes in play, or null (Terrain.seaFloes). */
 export function activeFloeView(): FloeView | null { return active && active.count > 0 ? active.view() : null }
 
-/** Shape kinds on the lead plan (seaLeads.ts): 0 lead, 1 pool, 2 great lead, 3 basin. */
-const KIND_POOL = 1, KIND_GREAT = 2, KIND_BASIN = 3
-
 /**
  * The stretches of open water that take floes, from the lead plan. A basin takes a spread of
  * sizes, a great lead a few calved slabs, a pool one small floe where one fits, an ordinary lead
  * none (it is too narrow to float one clear of its shelf).
  */
 export function floeSites(leads: LeadPlan, perBasin: number, perLead: number): FloeSite[] {
-  const kinds = (leads as LeadPlan & { kinds?: Uint8Array }).kinds
   const sites: FloeSite[] = []
   for (let s = 0; s + 1 < leads.shapes.length; s++) {
-    const a = leads.shapes[s], b = leads.shapes[s + 1]
-    // Without kinds on the plan (before the planner tags them): a single capsule is a pool, a chain a lead.
-    const kind = kinds ? kinds[s] : b - a === 1 ? KIND_POOL : 0
-    const count = kind === KIND_BASIN ? perBasin : kind === KIND_GREAT ? perLead : kind === KIND_POOL ? Math.min(1, perBasin) : 0
-    if (count > 0) sites.push({ caps: leads.caps.subarray(a * 5, b * 5), kind: kind === KIND_GREAT ? 'lead' : 'basin', count })
+    const a = leads.shapes[s], b = leads.shapes[s + 1], kind = leads.kinds[s]
+    const count = kind === LEAD_KIND.basin ? perBasin : kind === LEAD_KIND.great ? perLead : kind === LEAD_KIND.pool ? Math.min(1, perBasin) : 0
+    if (count > 0) sites.push({ caps: leads.caps.subarray(a * 5, b * 5), kind: kind === LEAD_KIND.great ? 'lead' : 'basin', count })
   }
   return sites
 }
 
+/** Metres a floe's rim stays from the narwhal pod's line, on top of the planner's own FLOE_CLEAR: its lanes, a body and a tusk. */
+export const FLOE_POD_CLEAR = 6
+
 /**
- * How far (x, z) lies inside water at least `depth` deep, metres, positive inside. The ice top
- * falls SHELF_DROP metres for every `shelf` metres in from the edge, starting one grid cell in
- * (seaLeads.ts iceTopGrid), so water `depth` deep begins `cell + depth / SHELF_DROP * shelf` inside
- * the edge. A stand-in for the planner's own `leadOpenAt`, which replaces it when it lands.
+ * The centre line of the narwhal pod's water (x, z pairs), or null with no pod. The pod's home is a
+ * pure function of the lead plan, the seed and the bed (creatures/iceFauna/narwhals.ts), so it is
+ * worked out here again, not read from the animals: a client that draws no animals still plans the
+ * same floes as one that does.
  */
-export function deepInside(leads: LeadPlan, cell: number, depth: number, x: number, z: number): number {
-  return -leadEdgeAt(leads, x, z) - (cell + depth / SHELF_DROP * leads.shelf)
+export function narwhalWater(data: TerrainData, leads: LeadPlan): Float64Array | null {
+  if (!leads.count) return null
+  const sampler = new HeightSampler(data)
+  // The same ground the animals plan on (iceFauna/index.ts iceWorldOf): the bed under open water, else ice or land.
+  const ground = (x: number, z: number): number => leadEdgeAt(leads, x, z) < 0 ? sampler.heightAt(x, z) : Math.max(sampler.heightAt(x, z), leads.sea)
+  const world: IceWorld = { seed: data.seed, size: data.size, ice: leads.sea, clear: undefined, ground, leads, cell: data.cell }
+  return planNarwhals(world, leads, data.cell)?.line ?? null
 }
 
-/** Plan the floes of the world in play. */
-export function planWorldFloes(leads: LeadPlan, seed: number, cell: number): FloePlan {
+/** Metres from (x, z) to the nearest point of a line of x, z pairs on a wrapping tile. */
+function lineDistance(line: Float64Array, x: number, z: number, size: number): number {
+  const wrap = (d: number): number => d - size * Math.round(d / size)
+  let best = Infinity
+  for (let i = 0; i + 3 < line.length; i += 2) {
+    const ax = wrap(line[i] - x), az = wrap(line[i + 1] - z), bx = ax + wrap(line[i + 2] - line[i]), bz = az + wrap(line[i + 3] - line[i + 1])
+    const dx = bx - ax, dz = bz - az, len2 = dx * dx + dz * dz
+    const t = len2 > 0 ? Math.min(1, Math.max(0, -(ax * dx + az * dz) / len2)) : 0
+    const d = Math.hypot(ax + dx * t, az + dz * t)
+    if (d < best) best = d
+  }
+  return best
+}
+
+/**
+ * Plan the floes of the world in play. Deep water is the lead planner's own answer (`leadOpenAt`);
+ * `avoid` is a line no slab may drift over (the narwhals' water), counted as a shore.
+ */
+export function planWorldFloes(leads: LeadPlan, seed: number, avoid: Float64Array | null = null): FloePlan {
   if (leads.count === 0) return emptyFloePlan(leads.size, leads.sea)
-  const open = (leads as LeadPlan & { openAt?: (x: number, z: number, depth: number) => number }).openAt
-  const deep = open ? (x: number, z: number, depth: number) => open(x, z, depth) : (x: number, z: number, depth: number) => deepInside(leads, cell, depth, x, z)
+  const deep = avoid && avoid.length >= 4
+    ? (x: number, z: number, depth: number): number => {
+      // Most tries land outside the water: only a point in it is measured against the line.
+      const open = leadOpenAt(leads, x, z, depth)
+      return open > 0 ? Math.min(open, lineDistance(avoid, x, z, leads.size) - FLOE_POD_CLEAR) : open
+    }
+    : (x: number, z: number, depth: number): number => leadOpenAt(leads, x, z, depth)
   return planFloes(seed, leads.size, leads.sea, floeSites(leads, seaFloesPerBasin.value, seaFloesPerLead.value), deep,
     { giant: seaFloeGiant.value, drift: seaFloeDrift.value })
 }
@@ -83,7 +112,8 @@ export function mountFloes(game: Game, hooks: FloeGameHooks): System & { floes: 
     const key = `${leads ? seaLeadRevision() : -1}|${leads?.count ?? 0}|${hooks.seed()}|${seaFloesPerBasin.value}|${seaFloesPerLead.value}|${seaFloeGiant.value}|${seaFloeDrift.value}`
     if (key !== planned) {
       planned = key
-      plan = leads ? planWorldFloes(leads, hooks.seed(), hooks.cell()) : emptyFloePlan()
+      const data = hooks.data()
+      plan = leads ? planWorldFloes(leads, hooks.seed(), data ? narwhalWater(data, leads) : null) : emptyFloePlan()
       revision++
     }
     const t = `${seaFloeTipAtRim.value}|${seaFloeTipSmall.value}|${seaFloeRefMass.value}|${seaFloePeriod.value}|${seaFloeDamping.value}|${worldGravity.value}|${seaFloeMassShare.value}`
