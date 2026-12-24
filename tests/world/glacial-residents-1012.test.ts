@@ -100,7 +100,7 @@ describe('Glacial residents (#1012)', () => {
     try {
       for (const pass of [warm.precompileMeshes(), warm.precompileQualityMeshes()]) {
         const warmed = Array.from(pass)
-        expect(warmed.filter(m => m.name.endsWith('wool pack'))).toHaveLength(2)
+        expect(warmed.filter(m => m.name.endsWith('wool pack'))).toHaveLength(handle.triangles.length)
         scene.getObjectByName('Glacial residents')!.traverse(m => {
           if (m instanceof THREE.Mesh)
             expect(warmed.some(w => w.material === m.material && layout(w) === layout(m)), m.name).toBe(true)
