@@ -24,7 +24,7 @@ AGENTS.md and ops/PROTOCOL.md section 4.
 | `add --here capture ...` | Keeps a capture on Nexus; otherwise the M5 may make it |
 | `add --away capture ...` | Only the M5 may make it, and it waits for that however long it takes. For WebKit, which crashes on Nexus, and for a page Nexus cannot reach |
 | `list` | Every job in the order it will start, its state and its last line |
-| `wait <id>` | Returns when that job is done, with its last lines |
+| `wait <id>...` | Returns when that job is done, with its last lines. With several ids, when the first of them is done, and it names those still to come |
 | `drop <id> [why]` | Withdraws a job that has not started. Its result says `NEXUS DROPPED` and why |
 | `next <id>` | Puts a waiting job right behind the release's |
 | `first <id>` | Puts it with the release's. Only for a job added with `--by` a thread on the list `operator` |
@@ -44,6 +44,12 @@ itself, since Nexus only knows the branches the bundles brought.
 
 A job's result is `~/mira-queue/results/<id>.txt`, and `<id>.tgz` holds everything it kept.
 Queue your own job and let `wait <id>` tell you when it ends. Nobody names a slot for you.
+
+**One ssh connection for each thread.** Wait for all your jobs in one command: `wait <id> <id> ...`. On 24 December 2026
+one connection for each job had filled the machine's ssh sessions, 36 of 37 of them ours, and the other people who
+use it could not log in. A second connection of the same thread is refused, and so is any beyond 24 of our account. Under
+node_exec a wait holds none. Stopping the ssh on the Mac does not stop what it started on Nexus, but a wait
+notices within half a minute that its connection is gone and ends.
 
 ## A suite's result, for a release
 

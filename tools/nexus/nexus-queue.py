@@ -21,7 +21,9 @@
                         or the same command twice on one commit. It only lists; the worker skips a stale one when
                         it reaches the front, and its result says NEXUS SKIPPED stale and why. With the output of
                         `git ls-remote origin 'refs/heads/*'` from the host it checks against the remote itself
-  wait <id>             return when that job is done, with its last lines
+  wait <id>...          return when that job is done, with its last lines. With several ids: when the first of them is
+                        done, and it names those still to come. One ssh connection for each thread: a second one is
+                        refused, and a wait whose connection is gone ends by itself
   drop <id> [why]       withdraw a job that has not started. Its result says NEXUS DROPPED and why
   first <id>            the release operator only: put a waiting job ahead of everything, with the release. It must
                         have been added with --by <a thread on the list `operator`>. Everybody else has `next`
@@ -97,6 +99,8 @@ FAST_SLOTS = int(os.environ.get('NEXUS_FAST_SLOTS') or 1)
 FAST_ASKS_S = 900
 FAST_LIMIT_S = float(os.environ.get('NEXUS_FAST_LIMIT_S') or 300)
 DAY_S = 24 * 3600
+SESSIONS = int(os.environ.get('NEXUS_SESSIONS') or 24)  # ssh sessions our account may hold before `wait` refuses one more
+SESSION_LOOK_S = float(os.environ.get('NEXUS_SESSION_LOOK_S') or 30)  # how often a wait looks whether its connection is still there
 KEEPS_PLACE_S = 2 * 3600  # how long the place of a job skipped as stale waits for the same job on a newer commit
 # How many jobs of one issue may wait in the ordinary line, checked at `add` (#1066). One thread alone: 8. An issue that
 # several threads work on (the --by ids of its jobs, running ones too) counts per thread instead: 4 each and 24 in all,
@@ -219,6 +223,72 @@ def waiting_job(jid):
     except FileNotFoundError:
         state = next((said for d, said in ((RUNNING, 'is running already'), (DONE, 'has ended already')) if (d / f'{jid}.json').exists()), None)
         sys.exit(f'{jid} {state}, so nothing was changed' if state else f'no job {jid}')
+
+
+def sessions():
+    """The ssh sessions of our account, and for each process of ours that runs under one: (that session, its command)."""
+    table, ours, under = {}, set(), {}
+    for line in subprocess.run(['ps', '-axww', '-o', 'pid=,ppid=,uid=,command='], capture_output=True, text=True).stdout.splitlines():
+        pid, parent, uid, command = (line.split(None, 3) + [''])[:4]
+        if int(uid) == os.getuid():
+            table[int(pid)] = (int(parent), command)
+            if re.match(r'(\S*/)?sshd', command):
+                ours.add(int(pid))
+    for pid, (parent, command) in table.items():
+        while parent in table and parent not in ours:
+            parent = table[parent][0]
+        if parent in ours and pid not in ours:
+            under[pid] = (parent, command)
+    return ours, under
+
+
+def one_connection(ids):
+    """The ssh session this wait hangs on, or None. A second one for the same thread is refused: on 24 December 2026 our
+    waits held 36 of the 37 sessions on Nexus, one for each job, and nobody else could log in (#1066)."""
+    ours, under = sessions()
+    mine = under.get(os.getpid(), (None,))[0]
+    if not mine:
+        return None
+    def threads(some):
+        found = (json.loads(f.read_text()).get('by') for i in some for d in (WAITING, RUNNING, DONE) for f in [d / f'{i}.json'] if f.exists())
+        return {by for by in found if by}
+    for session, command in under.values():
+        said = re.search(r'nexus-queue\.py"? wait ([^;|&>]*)', command)
+        other = said and [w for w in said[1].split() if PLAIN.fullmatch(w)]
+        if session != mine and other and threads(ids) & threads(other):
+            print(f'REFUSED: this thread already waits for {" ".join(other)} over another connection (session {session}). One connection for each thread:\n'
+                  f'end that one, by its own process id, and wait for all of them at once: python3 ~/mira-runner/nexus-queue.py wait {" ".join(dict.fromkeys(other + ids))}')
+            sys.exit(4)
+    if len(ours) > SESSIONS:
+        print(f'REFUSED: our account holds {len(ours)} ssh sessions here, and other people need to log in too. Wait without one, with this same command under node_exec.')
+        sys.exit(4)
+    return mine
+
+
+def wait(ids):
+    """Returns when the first of these jobs is done."""
+    asked = looked = time.time()
+    session = one_connection(ids)
+    while not any((DONE / f'{i}.json').exists() for i in ids):
+        for i in ids:
+            if not any((d / f'{i}.json').exists() for d in (WAITING, RUNNING, DONE)):
+                sys.exit(f'no job {i}')
+            if time.time() - asked > RELEASE_WAITS_S:
+                say_release_waits(i)
+        if session and time.time() - looked > SESSION_LOOK_S:
+            looked = time.time()
+            try:
+                os.kill(session, 0)
+            except ProcessLookupError:
+                sys.exit('the connection of this wait is gone, so nobody hears it')
+        time.sleep(2)
+    done = [i for i in ids if (DONE / f'{i}.json').exists()]
+    for i in done:
+        if len(ids) > 1:
+            print(f'== {i}')
+        print((RESULTS / f'{i}.txt').read_text(), end='')
+    if len(done) < len(ids):
+        print(f'STILL TO COME, go on with: python3 ~/mira-runner/nexus-queue.py wait {" ".join(i for i in ids if i not in done)}')
 
 
 def in_order():
@@ -1044,14 +1114,9 @@ elif what == 'list':
 elif what == 'stale':
     stale(rest[0] if rest else None)
 elif what == 'wait' and rest:
-    asked = time.time()
-    while not (DONE / f'{rest[0]}.json').exists():
-        if not any((d / f'{rest[0]}.json').exists() for d in (WAITING, RUNNING, DONE)):
-            sys.exit(f'no job {rest[0]}')
-        if time.time() - asked > RELEASE_WAITS_S:
-            say_release_waits(rest[0])
-        time.sleep(2)
-    print((RESULTS / f'{rest[0]}.txt').read_text(), end='')
+    if not all(PLAIN.fullmatch(i) for i in rest):
+        sys.exit(f'one of these is not the id of a job: {" ".join(rest)}')
+    wait(list(dict.fromkeys(rest)))
 elif what == 'drop' and rest:
     job = waiting_job(rest[0])
     try:  # as a replaced one goes: it leaves a result, so whoever added it can find out
