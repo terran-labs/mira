@@ -7,6 +7,7 @@
  * Determinism rule: a terrain must be a pure function of its seed and its world parameters,
  * so every player in a room generates the identical world locally and nothing is downloaded.
  */
+import type { SpaceBasePlacement } from './architecture/spaceBaseLayout'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../core/physics'
@@ -215,6 +216,11 @@ export interface Terrain {
    * During a staged rebuild the drawn meshes, sea and plants follow over the next frames.
    */
   onRegenerate?(listener: () => void): () => void
+  /** Build mode (#542): the architectural look, and the bases a player built in this world. */
+  baseLook?(): number
+  setPlayerBases?(placements: readonly SpaceBasePlacement[]): void
+  setBasePreview?(placement: SpaceBasePlacement | null): void
+  moveBasePreview?(x: number, y: number, z: number, yaw: number): void
   /**
    * While true, a change of world rebuilds in slices across frames (heights from a worker)
    * instead of in one frame. Only for while the world is covered; see `whenReady`.

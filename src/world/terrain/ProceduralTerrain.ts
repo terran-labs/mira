@@ -2430,6 +2430,7 @@ export class ProceduralTerrain implements Terrain {
     return best ? { handle: best.handle, x: best.x, y: best.y, z: best.z, local: best.local } : null
   }
 
+  baseLook(): number { return this.data.settings.look }
   /** Bases the player built in this world, drawn and collided by the world's base system (#542). */
   setPlayerBases(placements: readonly SpaceBasePlacement[]): void { this.spaceBases.setPlayerBases(placements) }
   /** The piece a player is about to place: see SpaceBaseSystem.setPreview. */

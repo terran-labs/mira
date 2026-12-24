@@ -1125,15 +1125,15 @@ async function main(): Promise<void> {
     canvas: game.canvas,
     camera: game.camera,
     heightAt: (x, z) => terrain.heightAt(x, z),
-    liquidHeightAt: (x, z) => terrain.liquidHeightAt(x, z),
-    look: () => terrain.data.settings.look,
+    liquidHeightAt: (x, z) => terrain.liquidHeightAt?.(x, z) ?? -Infinity,
+    look: () => terrain.baseLook?.() ?? 0,
     worldKey: () => `${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`,
     playing: () => buildModeEnabled.value && shell.playing && !shell.transitioning && !game.input.suspended,
     touch: () => shell.touch.available,
-    setPlayerBases: placements => terrain.setPlayerBases(placements),
-    setPreview: placement => terrain.setBasePreview(placement),
-    movePreview: (x, y, z, yaw) => terrain.moveBasePreview(x, y, z, yaw),
-    onWorldRebuilt: listener => terrain.onRegenerate(listener),
+    setPlayerBases: placements => terrain.setPlayerBases?.(placements),
+    setPreview: placement => terrain.setBasePreview?.(placement),
+    movePreview: (x, y, z, yaw) => terrain.moveBasePreview?.(x, y, z, yaw),
+    onWorldRebuilt: listener => terrain.onRegenerate?.(listener) ?? (() => {}),
     enterFreeCamera: () => {
       cameraBeforeBuild = camMode.value
       if (typeof document !== 'undefined' && document.pointerLockElement) document.exitPointerLock?.()
