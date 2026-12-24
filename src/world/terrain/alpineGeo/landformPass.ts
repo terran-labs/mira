@@ -30,6 +30,17 @@ export interface AlpineLandforms {
   zoneTop: number
   /** The ground as the range left it, before roads: read and dropped by the road banks pass (roadBanks.ts). */
   ground?: Float32Array
+  /**
+   * The side valleys through the trough wall, the ways a Buggy climbs onto the shelves: where each
+   * leaves the open ground (world metres), the unit direction it runs into the massif, its length,
+   * and how far to either side of that line its floor is open before the walls close in.
+   */
+  sideValleys: { x: number; z: number; ux: number; uz: number; length: number; halfWidth: number }[]
+  /**
+   * The trough wall as drawn: its height in metres at each cell on its face or lip, 0 elsewhere, on
+   * a square lattice of n cells a side across the world (wrapping), row by row from -size / 2.
+   */
+  wall: { n: number; high: Float32Array }
 }
 
 /**
@@ -104,6 +115,8 @@ export const alpineGlaciatedPass: TerrainPass = {
     data.alpineLandforms = {
       zoneTop,
       ground: Float32Array.from(data.heights),
+      sideValleys: made.sideValleys,
+      wall: { n: made.fineN, high: made.wallHigh },
       cirques: made.cirques.map(c => {
         const i = Math.min(last, Math.max(0, Math.round((c.x + half) / data.cell))), j = Math.min(last, Math.max(0, Math.round((c.z + half) / data.cell)))
         return { x: c.x, z: c.z, radius: c.radius, floorY: data.heights[j * data.resolution + i] }

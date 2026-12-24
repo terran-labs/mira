@@ -290,6 +290,11 @@ export const GLACIATED = {
   alpGrade: 0.17,
   alpMax: 70,
   wallGrade: 1.8,
+  // The headwall at 56 degrees or steeper, however wide the massif. As a share of the roof alone it
+  // was a 30 degree bank on the wide massifs: from the pad of seed 349433, 21 of 72 bearings showed
+  // rock over the trees. With this, 31, and the south is meadow, a rock wall, peaks and snow in one
+  // look; the ground a Buggy reaches without a road stays 19 to 30 percent on nine seeds of nine.
+  headwallGrade: 1.5,
   // Walled most of the way round, with a few broad side valleys through the wall. The first draw
   // had a narrow ramp every couple of hundred metres: a ramp 40 m wide between two rising walls
   // is over the limit everywhere but its centre line. Half as many gap lines, each wide enough to
@@ -1225,6 +1230,10 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     : null
   /** Cirques cut into the glaciated range, on the 8 m lattice: centre cell, floor height over the valley floor, radius (m). */
   const cirques: { i: number; j: number; floor: number; radius: number }[] = []
+  /** The glaciated range's side valleys through its trough wall: where each leaves the open ground, the way it runs in, and how far. */
+  const sideValleys: { x: number; z: number; ux: number; uz: number; length: number; halfWidth: number }[] = []
+  /** The trough wall's height (m) at each cell that stands on its face or its lip, 0 elsewhere; 8 m lattice. */
+  const wallHigh = new Float32Array(T.glaciate && T.trough > 0 ? fineCount : 0)
   // The ranges keep the crag field's footprint, dilated a little for their aprons: the meadows,
   // the lake basins and the pads' approaches stay open.
   const inside = new Float64Array(fineCount)
@@ -1374,6 +1383,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         })
       }
     }
+    for (const g of gates) sideValleys.push({ ...g, halfWidth: T.padGateWidth })
     for (let j = 0; j < fineN; j++) {
       const zN = (j * fineCell) / size
       for (let i = 0; i < fineN; i++) {
@@ -1465,6 +1475,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
               y += (wall - y) * walled * stands
               // Rock from just above the foot to the lip; the foot itself is left to settle as scree.
               wallRock = walled * stands * (s < 1 ? smoothstep(0.08, 0.3, s) : 1 - smoothstep(0, 16, t * wHere - foot - high / T.troughGrade))
+              wallHigh[k] = high * walled * stands
               if (ledges && walled === 1 && t <= t3 && high >= 20) ledges.mark(k, i, j, high, dist)
             }
           }
@@ -1902,5 +1913,6 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     fineN, floor, relief: newRelief,
     /** Cirques cut into the glaciated range: centre (world metres) and radius. Empty in the eroded ranges. */
     cirques: cirques.map(c => ({ x: c.i * fineCell - size / 2, z: c.j * fineCell - size / 2, radius: c.radius })),
+    sideValleys, wallHigh,
   }
 }
