@@ -9,7 +9,7 @@ import { kRate } from './kRate'
 import { clampAudioHz } from './nyquist'
 import { airGain, atmoAirDensityNow } from './atmoAcoustics'
 import { AtmosphericMix } from './AtmosphericMix'
-import { audioAtmosphericAcoustics, descentWarp } from './params'
+import { audioAtmosphericAcoustics, descentWarp, wildlifeVolume } from './params'
 import { synthDescentWhoosh, type DescentWhoosh } from './DescentWhoosh'
 import { synthRoomArrival } from './RoomArrival'
 import { touchdownFall } from '../world/water/spraySim'
@@ -77,6 +77,7 @@ import { WeatherWind } from './weatherWind'
 import { LandmarkVoice } from './landmarkVoice'
 import { BaseHumVoice } from './BaseHum'
 import { newBaseHumSample, type BaseHumSample } from '../world/architecture/baseHum'
+import { CREATURE_SOUND_HOOVES, CREATURE_SOUND_LOON, onCreatureSound } from '../world/creatureSounds'
 import { landmarkResonance } from '../world/terrain/landmarkResonance'
 import { senseConvoy, senseRelief, type ConvoyVoice } from './scoreSenses'
 import { audioContext, declareAudioSession, hadGesture, markSoundStarted, onGesture } from './unlock'
@@ -87,7 +88,9 @@ import type { VoiceChannel } from '../../shared/voice'
 import { cameraMediumFor, waterUnderwater } from '../world/water/underwater'
 import { deviceClassSync } from '../core/device'
 
-const AIR_CUES = new Set<Cue>(['splash', 'emerge', 'lava', 'thunderFire', 'thunderBurst', 'thunderCrackle', 'yoinkGust'])
+/** Metres a deer's footfalls and a loon's wail carry. */
+export const HOOVES_REACH = 45, LOON_REACH = 280
+const AIR_CUES = new Set<Cue>(['hooves', 'loon', 'splash', 'emerge', 'lava', 'thunderFire', 'thunderBurst', 'thunderCrackle', 'yoinkGust'])
 
 export type Sound = 'laserShot' | 'laserHit' | 'materialize'
 export interface Position { x: number; y: number; z: number }
@@ -542,10 +545,13 @@ export class GameAudio implements System {
     this.weatherWind = new WeatherWind(context, this.worldOut)
     this.landmark = new LandmarkVoice(context, this.worldOut)
     this.baseHum = new BaseHumVoice(context, this.worldOut, this.engine.noise)
+    this.stopCreatureSounds?.()
+    this.stopCreatureSounds = onCreatureSound((kind, x, y, z) => this.creatureSound(kind, x, y, z))
     this.unlockCost.voices = lap()
   }
   /** Release every node of the mix. The context itself is closed by the caller. */
   private dropGraph(): void {
+    this.stopCreatureSounds?.(); this.stopCreatureSounds = undefined
     if (this.loadingGain) {
       this.loadingGain.context.removeEventListener('statechange', this.onLoadingClockChange)
       this.loadingGain.disconnect()
@@ -1298,6 +1304,33 @@ export class GameAudio implements System {
   private readonly remoteHornOptions: CueOptions = { hz: HORN_HZ }
   private hornAt = -Infinity
   private readonly hornOptions: CueOptions = { hz: HORN_HZ }
+  private stopCreatureSounds?: () => void
+  private hoovesAt = -Infinity
+  private loonAt = -Infinity
+  private readonly creatureAt = { x: 0, y: 0, z: 0 }
+  /**
+   * An animal made a sound (#849, src/world/creatureSounds.ts): played from where it is, if it
+   * is within earshot, the game is in play and the listener is not under water. Hooves carry
+   * HOOVES_REACH metres and are heard at most every few seconds however many deer move.
+   */
+  private creatureSound(kind: number, x: number, y: number, z: number): void {
+    const context = this.context
+    if (!this.enabled || this.paused || context?.state !== 'running' || !(wildlifeVolume.value > 0) || this.submergeDepth > 0) return
+    const loon = kind === CREATURE_SOUND_LOON
+    if (!loon && kind !== CREATURE_SOUND_HOOVES) return
+    const size = this.worldSize(), at = this.creatureAt
+    at.x = size > 0 ? nearestImage(x, this.position.x, size) : x; at.y = y
+    at.z = size > 0 ? nearestImage(z, this.position.z, size) : z
+    const dx = at.x - this.position.x, dy = y - this.position.y, dz = at.z - this.position.z
+    const reach = loon ? LOON_REACH : HOOVES_REACH
+    if (!(dx * dx + dy * dy + dz * dz < reach * reach)) return
+    const now = context.currentTime
+    if (loon) { if (now - this.loonAt < 20) return; this.loonAt = now }
+    else { if (now - this.hoovesAt < 3) return; this.hoovesAt = now }
+    this.creatureOptions.level = wildlifeVolume.value
+    this.cue(loon ? 'loon' : 'hooves', at, this.creatureOptions)
+  }
+  private readonly creatureOptions: CueOptions = { level: 1 }
   /** The music line of Copy diagnostics. */
   get musicReportLine(): string { return scoreReportLine(this.score) }
   get diagnostics(){return {state:this.state,score:this.score?{playing:this.score.playing,mode:this.score.mode,tempo:Math.round(this.score.tempo),stalls:this.score.stalls,mood:{...this.score.mood},nodes:this.score.synth.nodeCount}:null,remoteVoices:this.remote.size,engineNodes:(this.engine?.nodeCount??0)+(this.cavernAcoustics?.nodeCount??0)+(this.biomeAmbience?.nodeCount??0)+(this.weatherWind?.nodeCount??0)+(this.landmark?.nodeCount??0)+(this.baseHum?.nodeCount??0)+[...this.remote.values()].reduce((n,v)=>n+v.engine.nodeCount,0),oneShots:this.voices.size+this.cueStops.size,trackedVehicles:this.events.size,acoustics:this.acoustics?{...this.acoustics}:{cavernEnclosure:0,cavernScale:0,windAtten:1,reverbWet:0,ventProx:0,seaCaveEnclosure:0}}}
