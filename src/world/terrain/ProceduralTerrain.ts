@@ -108,7 +108,7 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
-import { createWorldFauna, hasWorldFaunaRecipe, type WorldFaunaHandle } from '../creatures/worldFauna'
+import { createCast, hasCast, type CastHandle } from '../creatures/cast'
 import { hasGlacialBasin } from './worldTraits'
 import { forestOccupancy } from './forest'
 import { SceneryOccupancy } from './sceneryOccupancy'
@@ -286,11 +286,11 @@ export class ProceduralTerrain implements Terrain {
     this.volcanics.afterCamera()
     this.fauna?.update(this.game.time)
   }
-  private fauna?: WorldFaunaHandle
+  private fauna?: CastHandle
 
   private refreshFauna(): void {
     this.fauna?.dispose()
-    if (!hasWorldFaunaRecipe(this.data)) {
+    if (!hasCast(this.data)) {
       this.fauna = undefined
       return
     }
@@ -305,7 +305,7 @@ export class ProceduralTerrain implements Terrain {
     for (const o of this.lakeFloor?.obstacles() ?? []) {
       rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
     }
-    this.fauna = createWorldFauna({
+    this.fauna = createCast({
       data: this.data,
       game: this.game,
       sampler: this.sampler,
