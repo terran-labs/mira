@@ -1458,6 +1458,9 @@ class Layer {
     this.queued.fill(0)
   }
 
+  /** Plant whatever is still due at the next update, however long that takes, as a new layer does. */
+  plantAtOnce(): void { if (this.fullLeft > 0 || this.qCount > 0) this.filled = false }
+
   /**
    * Write the instances for where the camera is now. Between laps they are rewritten only once the
    * camera has moved a margin, so `drawn` can describe a camera a few metres back; a count taken
@@ -3015,7 +3018,11 @@ export class GroundCover implements System {
   }
 
   /** A climbed level (Game.prepareClimbedLevel): take its cover budget now, so the preparation draw builds what it plants. */
-  prepareClimb(): void { this.applyBudget() }
+  prepareClimb(behindVeil = false): void {
+    this.applyBudget()
+    // The player waits behind a cover: plant it all there, not thicker and thicker after it lifts.
+    if (behindVeil) for (const l of this.layers) l.plantAtOnce()
+  }
 
   /** Night life was left out when the layers were made, because this level grew none. */
   private withoutNightLife = false

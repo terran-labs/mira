@@ -85,6 +85,21 @@ describe('merged ground cover draw', () => {
     } finally { cover.dispose() }
   }, 30_000)
 
+  // Behind the Applying cover it is all planted there: spread out, it thickened in view once the
+  // cover had lifted.
+  it('plants a level the player chose in one update, behind its cover', () => {
+    const { cover } = coverAt(true)
+    try {
+      cover.sliceMs = 0
+      for (const level of [1, 3]) {
+        cover.setBudget(COVER_LEVELS[level])
+        cover.prepareClimb(true)
+        cover.update()
+        expect(cover.stats().settled).toBe(true)
+      }
+    } finally { cover.dispose() }
+  })
+
   it('holds every batch plant, sorted, and finds each drawn vertex its plant and shape vertex', () => {
     const { cover, batches } = coverAt(true)
     try {
