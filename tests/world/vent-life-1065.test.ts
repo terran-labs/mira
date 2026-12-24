@@ -2,10 +2,31 @@ import { describe, expect, it } from 'vitest'
 import { Vector3 } from 'three/webgpu'
 import { chooseVentDetail, ventField, type FieldSite } from '../../src/world/terrain/ventField'
 import { lanternMinnow, ventShrimp, ventWorm } from '../../src/world/terrain/ventShapes'
-import { buildVentEcosystemLayout } from '../../src/world/terrain/ventFauna'
+import { stageVent, buildVentEcosystemLayout } from '../../src/world/terrain/ventFauna'
 import type { HeightSampler } from '../../src/world/terrain/sampler'
 
 describe('life on the smokers', () => {
+  it('stages only the selected animal in the solar laboratory, with no world', () => {
+    for (const kind of ['minnow','shrimp','worm'] as const) for (const lod of [0,1,2] as const) {
+      const stage = stageVent(kind, lod)
+      try {
+        stage.setTime(1)
+        const g = stage.object.geometry
+        expect(stage.object.visible).toBe(true)
+        const source = kind === 'shrimp' ? ventShrimp(lod) : kind === 'minnow' ? lanternMinnow(lod) : ventWorm(lod)
+        try {
+          expect(g.drawRange.count).toBe(source.index!.count)
+          if (kind === 'worm') continue
+          const { start, count } = g.drawRange
+          const surf = g.getAttribute('aCritSurf')
+          for (let i = start; i < start + count; i++) {
+            expect(surf.getX(g.index!.getX(i))).toBe(Number(kind === 'minnow'))
+          }
+        } finally { source.dispose() }
+      } finally { stage.dispose() }
+    }
+  })
+
   it('keeps the same animals on a phone when the rest of the school is omitted', () => {
     const sampler = { data: { size: 2048 }, heightAt: () => -11 } as unknown as HeightSampler
     const site = { x: 73, y: -11, z: 189, height: 4 }

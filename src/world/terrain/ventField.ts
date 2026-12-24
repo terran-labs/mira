@@ -22,8 +22,10 @@ export function ventField(worms: boolean) {
   const geometry = new T.InstancedBufferGeometry()
   const positions: number[] = [], normals: number[] = [], colours: number[] = [], parts: number[] = []
   const indices: number[] = []
+  const firstShapeSize: number[] = []
   function tier(detail: VentDetail, start: number, count: number) {
     const shapes = worms ? [ventWorm(detail)] : [ventShrimp(detail), lanternMinnow(detail)]
+    firstShapeSize[detail] = shapes[0].index!.count
     const first = indices.length
     for (let slot = start; slot < start + count; slot++) {
       for (const shape of shapes) {
@@ -83,7 +85,16 @@ export function ventField(worms: boolean) {
     geometry.setDrawRange(first, middle * midSize + far * farSize + (near ? nearSize : 0))
     geometry.instanceCount = (worms ? 20 : 8) / (mobile ? 2 : 1)
   }
-  return { geometry, part, index, valid, select, vent: uint(row.z) }
+  /** Show just one animal from a single real vent slot in the solar laboratory. */
+  function isolate(detail: VentDetail, minnow: boolean) {
+    select([{ x: 0, y: 0, z: 0, detail, wormStart: 0, wormCount: 1, swimmerStart: 0, swimmerCount: 2 }], false)
+    geometry.instanceCount = 1
+    const { start, count } = geometry.drawRange
+    const split = firstShapeSize[detail]
+    if (minnow) geometry.setDrawRange(start + split, count - split)
+    else geometry.setDrawRange(start, split)
+  }
+  return { geometry, part, index, valid, select, isolate, vent: uint(row.z) }
 }
 
 export interface FieldSite {

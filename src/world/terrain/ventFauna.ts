@@ -46,7 +46,7 @@ import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurfa
 import { curveOntoSpring } from './mushroomBendNode'
 import { waterTime } from '../water/seaWaves'
 import { nightVisNode } from './bioGlow'
-import { ventWorm } from './ventShapes'
+import { ventWorm, type VentDetail } from './ventShapes'
 import { chooseVentDetail, FIELD_CAPACITY, ventField, ventRow, ventVisitors, type FieldSite } from './ventField'
 import type { TerrainMaterial } from './material'
 import { BED_ROUGHNESS, bedShareNode, blendU } from './vegBlend'
@@ -425,6 +425,8 @@ type N = any
 /** Active bent tube-worm uniform slots (issue 710): zero extra vertex buffers or textures. */
 const WORM_CHAIN_SLOTS = 16
 
+type VentKind = 'shrimp' | 'minnow' | 'worm'
+
 export class VentFauna {
   readonly emberMesh: T.Mesh
   readonly bubbleMesh: T.Mesh
@@ -475,7 +477,7 @@ export class VentFauna {
   private lastEye = new T.Vector3(Infinity, Infinity, Infinity)
   private lastCounts: VentEcosystemCounts = { vents: 0, embers: 0, bubbles: 0, worms: 0, creatures: 0 }
 
-  constructor(scene: T.Scene, world?: RAPIER.World, look: TerrainMaterial | null = null) {
+  constructor(scene: T.Scene, world?: RAPIER.World, look: TerrainMaterial | null = null, staged = false) {
     const time = this.clock
     // Keep fractional seconds on an epoch-sized server clock. Whole cycles across
     // the window make shader motion continuous when the 256 second window wraps.
@@ -734,7 +736,7 @@ export class VentFauna {
     const tangent = vec3(radial.z.negate(), 0, radial.x)
     const bob = sin(cycle.mul(31).add(phase)).mul(orbit.w)
     const distance = orbit.x.add(mix(hop.mul(.61), sin(cycle.mul(22).add(phase)).mul(.09), fish))
-    const origin = center.xyz.add(radial.mul(distance)).add(vec3(0, bob.add(hop.mul(fish.oneMinus()).mul(.24)), 0))
+    const origin = staged ? center.xyz : center.xyz.add(radial.mul(distance)).add(vec3(0, bob.add(hop.mul(fish.oneMinus()).mul(.24)), 0))
     const grazing = radial.mul(-.65).add(tangent.mul(.76)).add(vec3(0, bob.mul(2.4).sub(.21).add(hop.mul(.43)), 0))
     const along = tangent.mul(orbit.y.sign())
     const lookAt = cameraPosition.sub(origin)
@@ -746,9 +748,9 @@ export class VentFauna {
       .mul(smoothstep(2, 7, reach).oneMinus()).mul(fish).mul(visitor.w)
     const glance = target.div(reach.max(.1)).mul(interest.mul(.68))
     const swimming = along.add(glance).add(vec3(0, bob.mul(.28), 0))
-    const forward = normalize(mix(grazing, swimming, fish).add(vec3(.00001, 0, 0)))
+    const forward = staged ? vec3(0, 0, 1) : normalize(mix(grazing, swimming, fish).add(vec3(.00001, 0, 0)))
     const horizontal = normalize(vec3(forward.z, 0, forward.x.negate()))
-    const roll = fish.mul(sin(cycle.mul(9).add(traits.z)).mul(.14).add(orbit.y.mul(.28)))
+    const roll = staged ? float(0) : fish.mul(sin(cycle.mul(9).add(traits.z)).mul(.14).add(orbit.y.mul(.28)))
     const right = horizontal.mul(cos(roll)).add(cross(forward, horizontal).mul(sin(roll)))
     const up = cross(forward, right)
 
@@ -791,6 +793,32 @@ export class VentFauna {
     this.creatureMesh.visible = false
     scene.add(this.creatureMesh)
     this.unskip.push(registerPrePassSkip(scene, this.creatureMesh))
+  }
+
+  /** The lab holds the swimming centre fixed and lets the same skin and light cycles run. */
+  static stage(kind: VentKind, detail: VentDetail) {
+    const fauna = new VentFauna(new T.Scene(), undefined, null, true)
+    const worm = kind === 'worm'
+    const minnow = kind === 'minnow'
+    const object = worm ? fauna.wormMesh : fauna.creatureMesh
+    if (worm) {
+      fauna.worms.isolate(detail, false)
+      fauna.wormOrigin.setXYZW(0, 0, 0, 0, 1.7)
+      fauna.wormPose.setXYZW(0, 0, .018, .03, 1)
+    } else {
+      fauna.swimmers.isolate(detail, minnow)
+      const row = Number(minnow)
+      fauna.critCenter.setXYZW(row, 0, 0, 0, minnow ? .96 : .64)
+      fauna.critOrbit.setXYZW(row, 0, .67, 0, 0)
+      fauna.critTint.setXYZW(row, .53, .61, 1, row)
+    }
+    object.removeFromParent()
+    object.visible = true
+    return {
+      object,
+      setTime(seconds: number) { fauna.clock.value = seconds % 256 },
+      dispose() { fauna.dispose() },
+    }
   }
 
   get counts(): VentEcosystemCounts {
@@ -1073,4 +1101,9 @@ export class VentFauna {
     this.wormMat.dispose()
     this.creatureMat.dispose()
   }
+}
+
+/** One life-size specimen, +Z forward and +Y up. Set time in simulation seconds. */
+export function stageVent(kind: VentKind, lod: VentDetail) {
+  return VentFauna.stage(kind, lod)
 }

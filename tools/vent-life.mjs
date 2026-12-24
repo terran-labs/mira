@@ -1,14 +1,12 @@
 /** High, Archipelago 8526. Film the game with a fixed simulation step.
- * node tools/vent-life.mjs OUTPUT [frames per shot] [desktop,phone] [12,0] [reef,shrimp,school]
+ * node tools/vent-life.mjs OUTPUT [desktop,phone] [12,0] [reef,shrimp,school]
  * No staging or material overrides. The camera and the shared water clock are the only moving inputs.
  */
-import { execFileSync } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 import { createServer } from 'vite'
 
-const [out, count = '1', profiles = 'desktop,phone', hours = '12,0', shots = 'reef,shrimp,school'] = process.argv.slice(2)
-const frames = Number(count)
+const [out, profiles = 'desktop,phone', hours = '12,0', shots = 'reef,shrimp,school,worm'] = process.argv.slice(2)
 const deadline = setTimeout(() => { process.exitCode = 2; void browser.close() }, 14 * 60 * 1000)
 deadline.unref()
 await mkdir(out, { recursive: true })
@@ -25,7 +23,7 @@ async function install(phone) {
   const sea = terrain.seabed
   const site = [...terrain.thermalVentSites()].filter(v => v.height > 3.25).sort((a,b) => b.y - a.y)[0]
   if (!site) throw Error('No vent')
-  const { creatures } = buildVentEcosystemLayout([site], site, sea.sampler, 0, phone)
+  const { creatures, worms } = buildVentEcosystemLayout([site], site, sea.sampler, 0, phone)
   const shrimp = creatures[0], fish = creatures[1]
   const V = game.camera.position.constructor
   const axis = a => new V(Math.cos(a), 0, Math.sin(a))
@@ -36,7 +34,23 @@ async function install(phone) {
   setWaterClock(() => clock)
   const canvas = game.renderer.domElement
   for (const el of document.body.querySelectorAll('*')) if (!el.contains(canvas) && el !== canvas) el.style.visibility = 'hidden'
-  window.frameVent = (shot, offset, hour) => {
+  const fauna = sea.ventFauna
+  const select = fauna.detail.bind(fauna)
+  let forced
+  fauna.detail = (eye, mobile, force) => {
+    select(eye, mobile, force)
+    if (forced == null) return
+    // Inspect one site at the specified level. The rest keep the normal distance choice.
+    const target = fauna.field.find(v => Math.hypot(v.x - site.x, v.z - site.z) < .1)
+    if (target) {
+      target.detail = forced
+      fauna.swimmers.select(fauna.field, mobile)
+      fauna.worms.select(fauna.field, mobile)
+    }
+  }
+  window.frameVent = (name, offset, hour) => {
+    const shot = name.replace(/[012]$/, '')
+    forced = shot === name ? null : Number(name.at(-1))
     params.set('sun.timeOfDay', hour)
     clock = 6 + offset
     let aim = center.clone().add(new V(0, site.height * .58, 0))
@@ -49,6 +63,12 @@ async function install(phone) {
       eye = aim.clone().addScaledVector(axis(front + 1.22), 1.65)
       eye.y += .19
       fov = phone ? 60 : 32
+    } else if (shot === 'worm') {
+      const worm = [...worms].sort((a,b) => b.height - a.height)[0]
+      const bearing = Math.atan2(worm.z - site.z, worm.x - site.x)
+      aim = new V(worm.x, worm.y + worm.height * .57, worm.z)
+      eye = aim.clone().addScaledVector(axis(bearing), 2.95)
+      fov = phone ? 49 : 53
     } else if (shot === 'school') {
       const t = clock * Math.PI * 2 / 256
       const a = fish.phase + Math.sign(fish.speed) * 15 * t + .33 * Math.sin(t * 9 + fish.b)
@@ -109,25 +129,17 @@ try {
       await ticks(page, 90)
       for (const hour of hours.split(',')) for (const shot of shots.split(',')) {
         const name = `${profile}-${hour}-${shot}`
-        const take = []
         const cue = offset => page.evaluate(([shot, t, h]) => window.frameVent(shot, t, h), [shot, offset, +hour])
         await cue(-1)
         await ticks(page, 45)
-        for (let f = -15; f < frames; f++) {
+        for (let f = -15; f <= 0; f++) {
           const frame = await cue(f / 15)
           await ticks(page, 4)
           if (f < 0) continue
           if (!frame.visible || frame.level !== 3) throw Error(JSON.stringify(frame))
-          take.push(frame)
-          await page.screenshot({path: `${out}/${name}-${String(f).padStart(3, '0')}.jpg`, type:'jpeg', quality:94})
-        }
-        console.log(name, JSON.stringify(take[0]), errors.size)
-        await writeFile(`${out}/${name}.json`, JSON.stringify(take))
-        if (frames > 1) {
-          const encode = (...args) => execFileSync('ffmpeg', ['-v','error','-y','-framerate','15','-i',`${out}/${name}-%03d.jpg`,...args], { timeout: 60000 })
-          encode('-pix_fmt','yuv420p','-c:v','libx264','-crf','16','-movflags','+faststart',`${out}/${name}.mp4`)
-          const cols = phone ? 6 : 4
-          encode('-vf',`scale=${phone ? 160 : 320}:-1,tile=${cols}x${Math.ceil(frames/cols)}`,'-frames:v','1','-q:v','2',`${out}/${name}-sheet.jpg`)
+          console.log(name, JSON.stringify(frame), errors.size)
+          await writeFile(`${out}/${name}.json`, JSON.stringify(frame))
+          await page.screenshot({path: `${out}/${name}.jpg`, type:'jpeg', quality:94})
         }
       }
     } finally {
