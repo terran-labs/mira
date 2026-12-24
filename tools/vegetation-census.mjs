@@ -2,7 +2,7 @@
  * Vegetation census (#864): what grows in every biome, as a player meets it. Captures for
  * review, not a check.
  *
- *   node tools/vegetation-census.mjs <page url> <out dir> [--seeds=373048,4242] [--worlds=alpine,swamp] [--sizes=desktop,phone] [--gfx=N]
+ *   node tools/vegetation-census.mjs <page url> <out dir> [--seeds=373048,4242] [--worlds=alpine,swamp] [--sizes=desktop,phone] [--gfx=N] [--distant]
  *
  * For each world recipe and seed it opens the world by day and takes five frames:
  *   arrival    the game's own camera where the player lands
@@ -26,6 +26,7 @@ const RECIPES = 'volcanic,desert,alpine,archipelago,ice,obsidian,badlands,moon,s
 const NAMES = { volcanic: 'Fire', desert: 'Desert', alpine: 'Alpine', archipelago: 'Tropic', ice: 'Glacial', obsidian: 'Obsidian', badlands: 'Badlands', moon: 'Moon', swamp: 'Mire', ares: 'Mars' }
 const worlds = list('worlds', RECIPES), seeds = list('seeds', '373048,4242'), sizes = list('sizes', 'desktop,phone')
 const SHOTS = ['arrival', 'tallest', 'densest', 'shore', 'underwater']
+if (process.argv.includes('--distant')) SHOTS.push('distant')
 await mkdir(out, { recursive: true })
 // The whole job is bounded: a hung page must not hold a browser slot.
 /** --gfx=N pins one quality level for every page, for a frame per level; otherwise 4 on desktop and 2 on a phone. */
@@ -187,6 +188,8 @@ const helpers = () => {
     if (dense) {
       const centre = { x: dense.x, y: t.heightAt(dense.x, dense.z), z: dense.z }, from = standOff(centre, 7, 1.2)
       if (from) views.densest = { plantsWithin15m: dense.n, cam: [from.x, from.h + 1.2, from.z], look: [centre.x - Math.cos(from.a) * 8, centre.y + 1.6, centre.z - Math.sin(from.a) * 8], fov: 62, buggy: [centre.x - Math.cos(from.a) * 9 + Math.sin(from.a) * 3, centre.z - Math.sin(from.a) * 9 - Math.cos(from.a) * 3] }
+      // The same stand from 130 m off and 32 m up through a long lens, where plants draw at their far level (--distant).
+      if (from) views.distant = { cam: [centre.x + Math.cos(from.a) * 130, centre.y + 32, centre.z + Math.sin(from.a) * 130], look: [centre.x, centre.y + 1, centre.z], fov: 16 }
     }
     // Shores: dry ground with liquid 8 m off. The one with the most plants within 30 m, then the nearest.
     const shores = []
