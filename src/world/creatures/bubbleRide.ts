@@ -48,7 +48,23 @@ export interface Rider {
   band?: readonly Companion[]; self?: number
 }
 export interface Companion { x: number; z: number; radius: number }
-export interface Rammer { id: number; x: number; y: number; z: number; vx: number; vz: number; hull: number }
+export interface Rammer {
+  id: number; x: number; y: number; z: number; vx: number; vz: number; hull: number
+  /** How fast it is turning, radians a second, from +X toward +Z. Without it, it is taken to go straight on. */
+  turn?: number
+}
+
+/** Which way a vehicle was going when last seen, and how fast it has been turning lately. */
+export interface Heading { hx: number; hz: number; turn: number }
+/** How fast a vehicle is turning, evened out over a third of a second or so. A driver's hands are never quite still. */
+export function turnRate(was: Heading | undefined, vx: number, vz: number, dt: number): Heading {
+  const speed = Math.hypot(vx, vz)
+  if (!(speed > .3)) return { hx: was?.hx ?? 1, hz: was?.hz ?? 0, turn: 0 }
+  const hx = vx / speed, hz = vz / speed
+  if (!was || !(dt > 0)) return { hx, hz, turn: was?.turn ?? 0 }
+  const now = Math.max(-1.5, Math.min(1.5, Math.atan2(was.hx * hz - was.hz * hx, was.hx * hx + was.hz * hz) / dt))
+  return { hx, hz, turn: was.turn + (now - was.turn) * Math.min(1, dt / .3) }
+}
 
 /** The furthest off that a vehicle can be when a goat begins to step aside, metres. */
 const FURTHEST = 24
@@ -64,6 +80,8 @@ const OUT = 9, HOLD = .5
 const LIFT = .3, SINK = 1.2
 /** How close two of them stand side by side, as a share of the room their bodies take. */
 const ABREAST = .9
+/** The tightest circle a goat supposes a vehicle will go on round, one over metres. */
+const BEND = .25
 /** A vehicle's half width, as a share of the radius of its hull. */
 const FLANK = .75
 /** Ground this much higher or lower, metres, is a side to avoid; and the steepest, rise over run, a goat steps onto. */
@@ -111,14 +129,23 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
     const dx = delta(v.x, at.x) + ride.x, dz = delta(v.z, at.z) + ride.z
     const hx = stopped ? ride.hx : v.vx / speed, hz = stopped ? ride.hz : v.vz / speed
     const long = v.hull + goat.radius, lead = Math.min(FURTHEST, Math.max(.6, speed * goat.ahead))
-    const along = dx * hx + dz * hz, beside = hx * dz - hz * dx
+    // How far on it is along the way the vehicle is going, how far to the side of that, and how far round
+    // the way has turned by then. One in a turn is not coming for whoever is straight ahead of it.
+    const bend = stopped ? 0 : Math.max(-BEND, Math.min(BEND, (v.turn ?? 0) / speed)), wind = Math.sign(bend), radius = 1 / Math.abs(bend)
+    const place = (x: number, z: number) => {
+      const on = x * hx + z * hz, aside = hx * z - hz * x
+      if (Math.abs(bend) < .005 || on <= 0) return [on, aside, 0]
+      const angle = Math.atan2(on, radius - wind * aside)
+      return [radius * angle, wind * (radius - Math.hypot(on, radius - wind * aside)), wind * angle]
+    }
+    const [along, beside, round] = place(dx, dz), px = hx * Math.cos(round) - hz * Math.sin(round), pz = hz * Math.cos(round) + hx * Math.sin(round)
     if (along < -long || along > long + lead) continue
     // Room beside the vehicle, and for whoever of the band stands between: two abreast do not step to one spot.
     let wide = FLANK * v.hull + goat.radius
     for (const [i, c] of (goat.band ?? []).entries()) {
       if (i === goat.self) continue
-      const cx = delta(v.x, c.x), cz = delta(v.z, c.z), room = goat.radius + c.radius, inside = hx * cz - hz * cx
-      if (inside * beside > 0 && Math.abs(inside) < Math.abs(beside) && Math.abs(cx * hx + cz * hz - along) < .8 * room) wide += ABREAST * room
+      const [far, inside] = place(delta(v.x, c.x), delta(v.z, c.z)), room = goat.radius + c.radius
+      if (inside * beside > 0 && Math.abs(inside) < Math.abs(beside) && Math.abs(far - along) < .8 * room) wide += ABREAST * room
     }
     if (Math.abs(beside) > wide - .02) {
       // Clear. It does not walk back into the way of one it has made room for until that has gone.
@@ -128,7 +155,7 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
     const time = stopped ? .5 : Math.max(0, along - long) / speed
     if (time >= soonest) continue
     soonest = time
-    const to = (s: number) => { const push = s * wide - beside; return { x: ride.x - hz * push, z: ride.z + hx * push, push: Math.abs(push) } }
+    const to = (s: number) => { const push = s * wide - beside; return { x: ride.x - pz * push, z: ride.z + px * push, push: Math.abs(push) } }
     const poor = (s: number) => { const spot = to(s); return Math.abs(rise(spot.x, spot.z)) > STEEP || Math.hypot(spot.x, spot.z) > STRAY }
     // It keeps the side it is on, unless it has only just started that way or has time to walk across:
     // never under the vehicle's nose.

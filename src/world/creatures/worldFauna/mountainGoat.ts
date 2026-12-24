@@ -33,12 +33,12 @@ const BUILDS: Readonly<Record<GoatKind, GoatBuild>> = {
 
 // Cream, not white: under a blue sky a whiter coat has no shape left at a few metres. The shaded wool
 // underneath and down the legs is painted, since the sky fills in what shadow there is.
-const wool = color(0xddd0b4), warm = color(0xa88e66), ivory = color(0xeae0c8), umber = color(0x7d6a50)
+const wool = color(0xe0cda6), warm = color(0xab8a58), ivory = color(0xece0c2), umber = color(0x7d6648)
 const black = color(0x1c1917), slate = color(0x4a4340), inner = color(0xb99a86)
 
 /** Wool, warmer and darker down the flank and underneath, and palest along the back. */
 const coatPaint: Paint = (p, h) => {
-  const flank = mix(wool, warm, .8 * (1 - smooth(h, -.9, .35)))
+  const flank = mix(wool, warm, .85 * (1 - smooth(h, -.85, .6)))
   return mix(mix(flank, umber, .45 * (1 - smooth(h, -1, -.55))), ivory, .75 * smooth(h, .3, 1))
 }
 
@@ -160,8 +160,9 @@ export function mountainGoat(ctx: Coat, root: THREE.Group, kind: GoatKind, legs:
     [.455, .772, 0, .158, .116], [.482, .765, 0, .055, .06]],
   coatPaint, { rings: 24, steps: 3, coat: shag })
   // The skirt: wool that hangs below the barrel and hides where the legs begin.
-  body.loft([[-.4, .56, 0, .012, .05], [-.27, .53, 0, .06, .13], [0, .515, 0, .07, .145], [.22, .52, 0, .075, .135],
-    [.38, .56, 0, .06, .1], [.45, .6, 0, .012, .03]], coatPaint, { rings: 13, steps: 2, coat: shag * 1.25 })
+  // Its widest part is inside the barrel, or it would stand out as a ledge and catch the sky.
+  body.loft([[-.42, .62, 0, .012, .04], [-.27, .555, 0, .1, .115], [0, .545, 0, .11, .125], [.22, .55, 0, .11, .115],
+    [.35, .6, 0, .06, .08], [.42, .67, 0, .012, .03]], p => coatPaint(p, -.75, 0, 0), { rings: 13, steps: 2, coat: shag * 1.25 })
   body.finish(true)
   const tail = joint(torso, 'Tail', -.5, .845)
   const flag = new Sculpt(ctx, tail, 'Stub tail')

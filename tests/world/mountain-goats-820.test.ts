@@ -18,7 +18,7 @@ import { creatureTrip, planHold, resetCreatureEvents, setCreatureRoom } from '..
 import { creatureStep, heedVehicle, NEAR, type Passing } from '../../src/world/creatures/makeWay'
 import { creatureHip, creaturePose, creatureStanding, legReach, newCreaturePose, REACH, type CreatureGround, type CreaturePose } from '../../src/world/creatures/pose'
 import type { CreatureGroup, CreatureMember, CreaturePlan } from '../../src/world/creatures/plan'
-import { applyBubbleRide, newBubbleRide, stepBubbleRide } from '../../src/world/creatures/bubbleRide'
+import { applyBubbleRide, newBubbleRide, stepBubbleRide, turnRate, type Heading } from '../../src/world/creatures/bubbleRide'
 import { visitPose, type CreatureVisit } from '../../src/world/creatures/visit'
 import { setVehicleDeflector, setWorldVehicles, type WorldPerson } from '../../src/world/people'
 import { createWorldFauna } from '../../src/world/creatures/worldFauna'
@@ -229,7 +229,7 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
           let heading = g + m * 2 + speed
           let x = place.x - Math.cos(heading) * 9 - Math.sin(heading) * offset, z = place.z - Math.sin(heading) * 9 + Math.cos(heading) * offset
           const seen = { ...place }
-          let afoot = false
+          let afoot = false, wheel: Heading | undefined
           return (t: number, out: CreaturePose) => {
             // It stands there for as long as it takes to come back.
             creaturePose(plan, g, m, Math.min(t, began + 15), ground, out)
@@ -241,8 +241,9 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
             }
             const hx = Math.cos(heading), hz = Math.sin(heading)
             x += hx * speed * dt; z += hz * speed * dt
+            wheel = turnRate(wheel, hx * speed, hz * speed, dt)
             const off = stepBubbleRide(ride, out, { radius: species.radius * scale, scale, ahead: goatAhead.def.default * [.7, 1][m % 2], pace: goatPace.def.default, least: goatHeed.def.default, field: true },
-              [{ id: 7, x, y: out.y, z, vx: hx * speed, vz: hz * speed, hull: 2 }], dt, (a, b) => b - a, (dx, dz) => ground(from.x + dx, from.z + dz) - from.y)
+              [{ id: 7, x, y: out.y, z, vx: hx * speed, vz: hz * speed, turn: wheel.turn, hull: 2 }], dt, (a, b) => b - a, (dx, dz) => ground(from.x + dx, from.z + dz) - from.y)
             if (off) applyBubbleRide(ride, member, ground, out)
             if (afoot && !ride.lift && t > began) fastest = Math.max(fastest, Math.hypot(out.x - seen.x, out.z - seen.z) / FRAME)
             afoot = !ride.lift
@@ -331,6 +332,20 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
     }
     expect(made, 'found some to check').toBeGreaterThan(0)
   })
+})
+
+it('do not stir for a vehicle that is turning away from them, though they are straight ahead of it', () => {
+  // Round a circle of eight metres, with the goat eight metres on and well outside the turn.
+  const ride = newBubbleRide(), pose = Object.assign(newCreaturePose(4), { x: 8, z: 0 })
+  let wheel: Heading | undefined, moved = 0
+  for (let t = 0; t < 12; t += FRAME) {
+    const a = 3 / 8 * (t - 3), vx = 3 * Math.cos(a), vz = 3 * Math.sin(a)
+    wheel = turnRate(wheel, vx, vz, FRAME)
+    stepBubbleRide(ride, pose, { radius: MOUNTAIN_GOAT.radius, scale: 1, ahead: 2.4, pace: 1, least: .5, field: true },
+      [{ id: 7, x: 8 * Math.sin(a), y: 0, z: 8 - 8 * Math.cos(a), vx, vz, turn: wheel.turn, hull: 2 }], FRAME, (a, b) => b - a, () => 0)
+    moved = Math.max(moved, Math.hypot(ride.x, ride.z))
+  }
+  expect(moved, 'metres moved').toBe(0)
 })
 
 it('do not crowd together as they step aside', () => {

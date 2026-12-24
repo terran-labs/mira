@@ -10,7 +10,7 @@ import { planCreatures, type CreatureMember, type CreaturePlan } from '../plan'
 import { creaturePose, creatureStanding, newCreaturePose, type CreaturePose } from '../pose'
 import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitPlay, visitPose, type CreatureVisit } from '../visit'
 import { heedVehicle } from '../makeWay'
-import { applyBubbleRide, newBubbleRide, stepBubbleRide, type BubbleRide, type Companion, type Rammer } from '../bubbleRide'
+import { applyBubbleRide, newBubbleRide, stepBubbleRide, turnRate, type BubbleRide, type Companion, type Heading, type Rammer } from '../bubbleRide'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { creatureRoom, followCreatureTrip, planHold, proposeCreatureTrip, type CreatureTripState } from '../events'
 import { ASIDE_NEAR, ASIDE_SPEED, CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_VISIT, GOATS_PER_BAND, GOAT_ASIDE_FAR } from '../../../../shared/creatureEvents'
@@ -702,7 +702,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   const standing = { x: 0, z: 0, hx: 1, hz: 0 }
   const passing = { x: 0, z: 0, vx: 0, vz: 0 }
   /** The vehicles as a goat's bubble needs them, gathered once a frame while goats are near. */
-  let rammers: Rammer[] = []
+  let rammers: Rammer[] = [], headings = new Map<number, Heading>()
   /** And where the band stands, as last drawn. */
   let companions: Companion[] = []
   const shieldActor: ShieldActor = { x: 0, y: 0, z: 0, radius: 1, naturalEscape: false }
@@ -1123,9 +1123,12 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       })
     } }
     if (goatsNear) {
+      const were = headings
+      headings = new Map()
       rammers = vehicles.map(v => {
-        const going = calm.get(v.id)
-        return { id: v.id, x: v.x, y: v.y, z: v.z, vx: v.vx ?? going?.vx ?? 0, vz: v.vz ?? going?.vz ?? 0, hull: v.hull || (v.radius ?? SHIELD_DEFAULT_VEHICLE_RADIUS) }
+        const going = calm.get(v.id), vx = v.vx ?? going?.vx ?? 0, vz = v.vz ?? going?.vz ?? 0, heading = turnRate(were.get(v.id),vx,vz,paused || frozen ? 0 : dt)
+        headings.set(v.id,heading)
+        return { id: v.id, x: v.x, y: v.y, z: v.z, vx, vz, turn: heading.turn, hull: v.hull || (v.radius ?? SHIELD_DEFAULT_VEHICLE_RADIUS) }
       })
       companions = flock.map(({ pose, member: { spec } }) => ({ x: pose.x, z: pose.z, radius: spec.species.radius*spec.scale }))
       stepHerd(goatHerd); goatBatch.sync()
