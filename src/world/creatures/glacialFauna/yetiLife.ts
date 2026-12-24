@@ -1,6 +1,5 @@
 /** Shared camp plan and requests to the Yeti rig (#1087). No renderer or local clock. */
-import type { CreatureWorld } from '../plan'
-import type { ResidentHome } from './habitat'
+export { gatheringAt } from '../../yetiCamp/life/site'
 
 export interface YetiPoint { x: number; y: number; z: number }
 export interface YetiSeat extends YetiPoint { hx: number; hz: number }
@@ -40,6 +39,8 @@ export interface YetiContext {
   steppingAside?: boolean
   visiting?: boolean
   voiceOpen?: number
+  /** One exchange shared by all the walkers, sampled at seconds + gathering.phase. */
+  speech?: { speaker: number; voiceOpen: number; meaning: string; untilCall: number; replyDelay: number }
 }
 
 const hand = (): YetiHandGoal => ({ x: 0, y: 0, z: 0, palm: { x: 0, y: 0, z: 0 }, weight: 0 })
@@ -57,10 +58,6 @@ export function cueFor(index: number, seconds: number, out: YetiCue, context: Ye
   clearHand(out.right)
   out.nod = out.turn = out.tilt = out.lean = out.sway = out.sit = out.voiceOpen = 0
   return out
-}
-
-export function gatheringAt(seed: number, home: ResidentHome | undefined, world: CreatureWorld): YetiGathering | undefined {
-  return undefined
 }
 
 export function atFire(gathering: YetiGathering | undefined, index: number, x: number, z: number): boolean {
