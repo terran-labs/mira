@@ -25,17 +25,21 @@ export const DAYLIGHT_REACH = 20
 
 /**
  * Metres in from daylight for every sample of a block, `[(iz * ny + iy) * nx + ix]`: 0 in the open
- * air over `ground` (the hill's old height by column), growing through the cave's air, DAYLIGHT_REACH
- * where it is dark or shut off, and -1 in rock.
+ * air over `ground` (the hill's old height by column) and straight down from it to the first rock,
+ * growing through the cave's air, DAYLIGHT_REACH where it is dark or shut off, and -1 in rock.
+ * A hollow worn a few metres into the hill with nothing over it is as light as the hill.
  */
 export function daylightIn(field: Float32Array, nx: number, ny: number, nz: number, ground: Float32Array, y0: number, vox: number): Float32Array {
   const out = new Float32Array(field.length)
   const unit = vox / 10, last = Math.ceil(DAYLIGHT_REACH / unit)
   const due: number[][] = Array.from({ length: last + 18 }, () => [])
-  for (let iz = 0, i = 0; iz < nz; iz++) for (let iy = 0; iy < ny; iy++) for (let ix = 0; ix < nx; ix++, i++) {
-    if (field[i] > 0) { out[i] = -1; continue }
-    const under = ground[iz * nx + ix] - (y0 + iy * vox)
+  const roofed = new Uint8Array(nx * nz)
+  for (let iy = ny - 1; iy >= 0; iy--) for (let iz = 0; iz < nz; iz++) for (let ix = 0; ix < nx; ix++) {
+    const i = (iz * ny + iy) * nx + ix, column = iz * nx + ix
+    if (field[i] > 0) { out[i] = -1; roofed[column] = 1; continue }
+    const under = ground[column] - (y0 + iy * vox)
     if (under <= 0) continue
+    if (!roofed[column]) { due[0].push(i); continue }
     out[i] = DAYLIGHT_REACH
     // Its own column opens to the sky a step up, or a neighbour's does.
     for (const [dx, dy, dz, cost] of NEAR) {

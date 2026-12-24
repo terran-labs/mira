@@ -18,7 +18,7 @@
  * THRESHOLD_OUTSIDE metres of a mouth, three noise reads. No texture, no pipeline.
  */
 import { Color, Vector3, Vector4 } from 'three/webgpu'
-import { Fn, If, float, mix, mx_noise_float, renderGroup, smoothstep, uniform, vec3, vec4 } from 'three/tsl'
+import { Fn, If, float, max, mix, mx_noise_float, renderGroup, smoothstep, uniform, vec3, vec4 } from 'three/tsl'
 import { fastNoise3 } from '../../../core/shaderF16'
 import { THRESHOLD_OUTSIDE, caveMouthBare, caveMouthBreakup, caveMouthStain, caveMouthStone } from './skyAccessParams'
 
@@ -145,6 +145,8 @@ export interface SpringMarks {
   spread: number
   grit: number
   gloss: number
+  /** How much of the rock round the door wears the `dry` crust whole, as rime does where a seep has frozen. */
+  rime?: number
 }
 /** By the world's look. A world without one (the Moon) keeps bare rock. */
 export const SPRING_MARKS: Readonly<Record<number, SpringMarks>> = {
@@ -158,7 +160,7 @@ export const SPRING_MARKS: Readonly<Record<number, SpringMarks>> = {
   3: { film: [0.24, 0.34, 0.16, 0.84], streak: [0.52, 0.86, 0.18, 0.86], dry: [0.92, 0.97, 0.84, 0.4], spread: 0.2, grit: 0.55, gloss: 0.8 },
   // Ice: the water froze as it ran. Clear blue ice, then rime, and past the door old blue ice: snow-pale
   // rock in there threw back so much of the day that a shallow cave read as a lit wall.
-  4: { film: [0.46, 0.8, 1.1, 0.82], streak: [0.8, 1.05, 1.24, 0.6], dry: [1.1, 1.14, 1.2, 0.7], deep: [0.1, 0.27, 0.44, 0.94], spread: 0.24, grit: 0.2, gloss: 1 },
+  4: { film: [0.46, 0.8, 1.1, 0.82], streak: [0.8, 1.05, 1.24, 0.6], dry: [1.1, 1.14, 1.2, 0.7], deep: [0.1, 0.27, 0.44, 0.94], spread: 0.24, grit: 0.2, gloss: 1, rime: 1 },
   // Obsidian: teal copper on black.
   5: { film: [0.4, 0.4, 0.48, 0.7], streak: [0.4, 1.3, 1.1, 0.55], dry: [0.86, 1.0, 1.04, 0.35], spread: 0, grit: 0.25, gloss: 1 },
   // Badlands: desert varnish over red beds, and gypsum.
@@ -168,7 +170,7 @@ export const SPRING_MARKS: Readonly<Record<number, SpringMarks>> = {
   // Mars: dark brine and pale salts.
   9: { film: [0.36, 0.28, 0.26, 0.72], streak: [1.24, 0.66, 0.42, 0.4], dry: [1.16, 1.06, 0.98, 0.62], spread: 0, grit: 0.3, gloss: 0.6 },
 }
-const marks = { film: new Vector4(), streak: new Vector4(), dry: new Vector4(), deep: new Vector4(), more: new Vector3() }
+const marks = { film: new Vector4(), streak: new Vector4(), dry: new Vector4(), deep: new Vector4(), more: new Vector4() }
 const filmU: N = uniform(marks.film).setGroup(renderGroup)
 const streakU: N = uniform(marks.streak).setGroup(renderGroup)
 const dryU: N = uniform(marks.dry).setGroup(renderGroup)
@@ -179,7 +181,7 @@ export function setSpringMarks(look: number): void {
   const m = SPRING_MARKS[look] ?? { film: [1, 1, 1, 0], streak: [1, 1, 1, 0], dry: [1, 1, 1, 0], spread: 0, grit: 0, gloss: 0 } as SpringMarks
   marks.film.set(...m.film); marks.streak.set(...m.streak); marks.dry.set(...m.dry)
   marks.deep.set(...(m.deep ?? [1, 1, 1, 0]))
-  marks.more.set(m.spread, m.grit, m.gloss)
+  marks.more.set(m.spread, m.grit, m.gloss, m.rime ?? 0)
 }
 
 /**
@@ -209,11 +211,13 @@ export const springMarksAt = (stone: N, p: N, threshold: N, own: N, steep: N): N
     const dry = smoothstep(0.12, 0.5, crust.add(grit.mul(0.2))).mul(smoothstep(-0.34, -0.04, run)).mul(float(1).sub(smoothstep(0.02, 0.3, run)))
     // Worn stone close up: pits and a rough skin, where the world's own rock is smooth at this distance.
     rock.mulAssign(float(1).add(grit.mul(0.55).add(fine.mul(crust).mul(0.9)).mul(moreU.y).mul(there)))
+    // Over the door the seep's own ice covers the rock in a ragged coat, so what hangs there grows out of it.
+    const rime = smoothstep(-6, -2, t.add(crust.mul(2.4)).add(grit.mul(1.1))).mul(float(1).sub(smoothstep(2, 5.5, t.add(crust)))).mul(moreU.w).toVar()
     const lum = rock.r.mul(0.2126).add(rock.g.mul(0.7152)).add(rock.b.mul(0.0722)).add(0.01).toVar()
     rock.assign(mix(rock, streakU.xyz.mul(lum), streak.mul(streakU.w).mul(there)))
-    rock.assign(mix(rock, dryU.xyz.mul(lum.mul(0.7).add(0.3)), dry.mul(dryU.w).mul(there)))
+    rock.assign(mix(rock, dryU.xyz.mul(lum.mul(0.7).add(0.3)), max(dry, rime).mul(dryU.w).mul(there)))
     rock.assign(mix(rock, filmU.xyz.mul(lum), film.mul(filmU.w).mul(there)))
-    rock.assign(mix(rock, deepU.xyz.mul(rock.dot(vec3(0.2126, 0.7152, 0.0722))), smoothstep(-1.5, 4.5, t).mul(deepU.w).mul(on)))
+    rock.assign(mix(rock, deepU.xyz.mul(rock.dot(vec3(0.2126, 0.7152, 0.0722))), smoothstep(-1.5, 4.5, t.sub(rime.mul(2.5))).mul(deepU.w).mul(on)))
     out.assign(vec4(rock, smoothstep(0.3, 0.7, run).mul(moreU.z).mul(there)))
   })
   return out
