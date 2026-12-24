@@ -396,6 +396,14 @@ export function liquidWaveOffset(body: LiquidBody, x: number, z: number, depth: 
   return h
 }
 
+/** The most the waves now running can add to a body's rest height where it is `depth` deep, whatever the moment. A surf break's own wave is not in it. */
+export function liquidWaveCrest(body: LiquidBody, depth: number): number {
+  const f = liquidWaves(body)
+  let top = 0
+  for (const c of f.components) top += Math.abs(c.amplitude)
+  return top * liquidShoal(f, depth)
+}
+
 /** Vertical speed of the surface (m/s) at (x, z), shoaled like the height. */
 export function liquidWaveSpeed(body: LiquidBody, x: number, z: number, depth: number): number {
   let v = fieldSpeed(liquidWaves(body), x, z, depth)

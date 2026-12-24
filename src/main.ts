@@ -1182,6 +1182,7 @@ async function main(): Promise<void> {
     groundHeld: (x, z) => { const data = (terrain as { data?: TerrainData }).data; return !!data && groundIsHeld(data, x, z) },
     liquidKindAt: terrain.liquidKindAt ? (x, z) => terrain.liquidKindAt!(x, z) : undefined,
     liquidLevelAt: terrain.liquidLevelAt ? (x, z) => terrain.liquidLevelAt!(x, z) : undefined,
+    liquidCrestAt: terrain.liquidCrestAt ? (x, z) => terrain.liquidCrestAt!(x, z) : undefined,
     look: () => terrain.baseLook?.() ?? 0,
     worldKey: () => `${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`,
     playing: () => buildModeEnabled.value && shell.playing && !shell.transitioning && !game.input.suspended,

@@ -14,7 +14,7 @@ import { Room } from '../../server/room'
 import { buildEveryone } from '../../shared/buildState'
 import { params } from '../../shared/params'
 import { BuildMode, type BuildHost } from '../../src/build/BuildMode'
-import { PIECE_KINDS } from '../../src/build/playerBase'
+import { PIECE_KINDS, pieceTops } from '../../src/build/playerBase'
 import { RoomBuild } from '../../src/build/roomBuild'
 import { joinRoom } from './joinRoom'
 
@@ -46,7 +46,7 @@ let clock = 0
 let room: Room
 /** Whose page is running: their storage and their frames. */
 let page: { store: Map<string, string>; frames: (() => void)[] }
-const PAD = PIECE_KINDS.find(k => k.id === 'pad')!, GATE = PIECE_KINDS.find(k => k.id === 'gate')!
+const [PAD, GATE, TERRACE] = ['pad', 'gate', 'terrace'].map(id => PIECE_KINDS.find(k => k.id === id)!)
 
 interface Fold { grid: El }
 interface Dock { toolButtons: Record<string, El>; hint: El; summary: string; shelves: Map<string, Fold>; everyone: { element: El; checked: boolean }; tool: string; kind: unknown; brushRadius: number; choose(k: unknown): void; chooseBrush(b: unknown): void; pick: () => unknown; stroke: unknown }
@@ -55,19 +55,23 @@ function player(name: string, token: string, store = new Map<string, string>(), 
   const mine = { store, frames: [] as (() => void)[] }
   const on = <T>(run: () => T): T => { const was = page; page = mine; try { return run() } finally { page = was } }
   const copy = new RoomBuild()
-  const me = { key: KEY, vehicle: { x: 900, y: 31, z: 900 }, bots: [] as { x: number; y: number; z: number }[], reshaped: 0, standing: 0,
+  const me = { key: KEY, vehicle: { x: 900, y: 31, z: 900 }, bots: [] as { x: number; y: number; z: number }[], reshaped: 0,
+    /** How high each thing in this player's world stands. */
+    standing: [] as number[],
     /** The Build card in the side panel, whether it is open, and whether its camera flies. */
     card: false, open: false, flying: false, holds: true,
     /** How high the ground is, for this player's version of the game, and whether it has caught up with their brush. */
     ground, made: true,
     /** How much it climbs for every metre east. */
-    slope: 0 }
+    slope: 0,
+    /** Where the sea stands at rest, and how far the wave now passing is over that. */
+    sea: -Infinity, wave: 0 }
   let net: ReturnType<typeof joinRoom> | null = null
   const rebuilt: (() => void)[] = []
   const host: BuildHost = {
     canvas: new El() as never, camera: new THREE.PerspectiveCamera(), room: copy,
-    heightAt: x => me.ground + x * me.slope, groundMadeWith: () => me.made, liquidHeightAt: () => -Infinity, look: () => 0, worldKey: () => me.key, playing: () => true, touch: () => false,
-    setPlayerBases: placements => { me.standing = placements.length }, setPreview: () => {}, movePreview: () => {},
+    heightAt: x => me.ground + x * me.slope, groundMadeWith: () => me.made, liquidHeightAt: () => me.sea + me.wave, liquidLevelAt: () => me.sea, liquidCrestAt: () => me.sea + 1.2, look: () => 0, worldKey: () => me.key, playing: () => true, touch: () => false,
+    setPlayerBases: placements => { me.standing = placements.map(p => p.y) }, setPreview: () => {}, movePreview: () => {},
     onWorldRebuilt: run => { rebuilt.push(run); return () => {} }, 
     card: body => { me.card = body !== null; if (!body) me.open = false }, cardOpen: () => me.open,
     buildCamera: reach => { me.flying = reach !== null }, buildCameraHolds: () => me.holds, moveCamera: () => {}, aimCamera: () => {},
@@ -304,10 +308,10 @@ describe('a guest\'s own card', () => {
     // Sam drives to where the host builds next, unseen by the host's game.
     sam.me.vehicle = { x: 300, y: 31, z: 0 }
     host.build(300); play(1000, host, sam)
-    expect(host.me.standing).toBe(2)
-    expect(sam.me.standing).toBe(1)
+    expect(host.me.standing).toHaveLength(2)
+    expect(sam.me.standing).toHaveLength(1)
     sam.me.vehicle = { x: 500, y: 31, z: 0 }; play(200, host, sam)
-    expect(sam.me.standing).toBe(2)
+    expect(sam.me.standing).toHaveLength(2)
   })
 
   // One bot wandering over the place kept a whole cleared village from coming back.
@@ -315,16 +319,16 @@ describe('a guest\'s own card', () => {
     const host = player('Host', HOST, undefined, online)
     play(100, host); host.build(0); host.build(300); play(1000, host)
     host.clear(); play(1000, host)
-    expect([host.xs(), host.me.standing]).toEqual([[], 0])
+    expect([host.xs(), host.me.standing]).toEqual([[], []])
     host.me.bots = [{ x: 302, y: 31, z: 0 }]
     host.undo(); play(1000, host)
     expect(host.xs().sort()).toEqual([0, 300])
-    expect(host.me.standing).toBe(1)
+    expect(host.me.standing).toHaveLength(1)
     host.me.bots = [{ x: 600, y: 31, z: 0 }]; play(200, host)
-    expect(host.me.standing).toBe(2)
+    expect(host.me.standing).toHaveLength(2)
     // What stands stays, whoever drives over it.
     host.me.bots = [{ x: 0, y: 31, z: 0 }]; host.build(600, 200); play(500, host)
-    expect(host.me.standing).toBe(3)
+    expect(host.me.standing).toHaveLength(3)
   })
 })
 
@@ -432,9 +436,53 @@ describe('ground that has moved since it was built on', () => {
     me.me.vehicle = { x: 300, y: 31, z: 0 }
     remake(40, me); play(100, me)
     expect(ys(me)).toEqual([40, 40])
-    expect(me.me.standing).toBe(1)
+    // The one they are on is still under them.
+    expect(me.me.standing).toEqual([40, 30])
     me.me.vehicle = { x: 600, y: 41, z: 0 }; play(200, me)
-    expect(me.me.standing).toBe(2)
+    expect(me.me.standing).toEqual([40, 40])
+  })
+
+  it('does not take a high deck away from a friend who is on it', () => {
+    const host = player('Host', HOST), sam = player('Sam', SAM)
+    host.build(0, 0, TERRACE); play(800, host, sam)
+    // On the deck, a storey over where the terrace is set down.
+    const deck = pieceTops(host.mode.pieces[0])[0].y
+    sam.me.vehicle = { x: 0, y: deck + 1, z: 0 }
+    for (const to of [33, 21]) {
+      remake(to, host); play(800, host, sam)
+      expect([ys(sam), sam.me.standing, host.me.standing]).toEqual([[to], [30], [to]])
+    }
+    sam.me.vehicle = { x: 90, y: 31, z: 0 }; play(200, host, sam)
+    expect(sam.me.standing).toEqual([21])
+  })
+
+  it('brings back what was undone at the height it would have now', () => {
+    const host = player('Host', HOST), sam = player('Sam', SAM)
+    open(host); play(500, host, sam)
+    sam.build(0); play(800, host, sam); sam.build(28); play(800, host, sam); host.build(400); play(800, host, sam)
+    sam.undo(); host.undo(); play(800, host, sam)
+    remake(42, host, sam); play(800, host, sam)
+    sam.redo(); host.redo(); play(1500, host, sam)
+    expect(host.xs().sort((a, b) => a - b)).toEqual([0, 28, 400])
+    for (const who of [host, sam]) expect(ys(who)).toEqual([42, 42, 42])
+    // It has its own place over the ground still.
+    remake(30, host, sam); play(800, host, sam)
+    expect(ys(host)).toEqual([30, 30, 30])
+  })
+
+  it('has nothing to do with the waves', () => {
+    const me = player('Me', HOST, undefined, false, -40)
+    Object.assign(me.me, { sea: 0, wave: 0.9 })
+    play(100, me); me.build(0); me.me.wave = -1.1; me.build(300); play(500, me)
+    // Both stand clear of the highest wave, whichever was passing.
+    expect(ys(me)).toEqual([1.5, 1.5])
+    for (const wave of [1.2, -1.2, 0.4]) { me.me.wave = wave; remake(-40, me); play(200, me); expect(ys(me)).toEqual([1.5, 1.5]) }
+    // Their next visit begins on another wave too, and a sea that has risen takes them up.
+    const back = player('Me', HOST, me.store, false, -40)
+    Object.assign(back.me, { sea: 0, wave: -1 }); play(200, back)
+    expect(ys(back)).toEqual([1.5, 1.5])
+    back.me.sea = 6; remake(-40, back); play(200, back)
+    expect(ys(back)).toEqual([7.5, 7.5])
   })
 })
 
