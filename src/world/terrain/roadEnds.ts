@@ -1,0 +1,252 @@
+/**
+ * Road ends (#1009): where every open road stops, and whether that is a place or a wall.
+ *
+ * The rule: a road links to another road, or ends at a named place worth arriving at. It never
+ * ends in a closed pocket of ground. This module classifies each end of each open road on a
+ * finished world. The census tool (tools/road-dead-end-census.ts) reports it and the blocking
+ * test holds it.
+ *
+ * Definitions, in the order they are tested:
+ *
+ *  - joins:       the end lies within JOIN_REACH of another road's centreline, or of its own
+ *                 centreline more than OWN_LOOP metres back along the road (a loop).
+ *  - destination: the end lies at a named place: the arrival pad, the summit rim, a lake, pool
+ *                 or sea shore, a monument, a base (architecture or space base), a cave mouth,
+ *                 or an Alpine viewpoint with a turnaround. A bare route anchor is a coordinate,
+ *                 not a place, and does not count.
+ *  - pocket:      the ground a Buggy can reach from the end without retreating is small. The
+ *                 flood starts on the tread at the end and may not cross a barrier drawn across
+ *                 the road BARRIER_BACK metres behind the end (BARRIER_HALF to each side), so it
+ *                 measures what lies ahead of and beside the end, not the way the road came. It
+ *                 uses the Buggy's tested climb (14 degrees: both the step between cells and the
+ *                 cell's own slope within it), the same flood as tools/alpine-landform-stats.ts,
+ *                 and does not enter liquid deeper than WADE. An end is a pocket when that
+ *                 ground is under POCKET_AREA.
+ *  - dead end:    an end that does not join, has no destination, and is a pocket.
+ *
+ * The flood stops counting at FLOOD_CAP, so an open end costs a few thousand cells.
+ */
+import { rimRadius, SPAWN_BLEND_RADIUS, type TerrainData } from './generate'
+import { ROAD_FLAT_HALF } from './roadConstants'
+import type { Road } from './roads'
+
+export const CLIMB_DEG = 14
+const CLIMB = Math.tan(CLIMB_DEG * Math.PI / 180)
+/** An end this close to another centreline is a junction. */
+export const JOIN_REACH = 16
+/** Own centreline this far back along the road counts as another road (a loop closing). */
+const OWN_LOOP = 80
+/** The barrier crosses the road this far behind the end, and reaches this far to each side. */
+export const BARRIER_BACK = 60
+export const BARRIER_HALF = 200
+/** Reachable ground under this (square metres) is a closed pocket. */
+export const POCKET_AREA = 30000
+/** The flood stops here (square metres): beyond it the end is simply open. */
+export const FLOOD_CAP = 100000
+/** A Buggy does not drive through liquid deeper than this. */
+const WADE = 1.2
+/** How near a named place an end must be, beyond the place's own radius. */
+const ARRIVE = 30
+
+export interface RoadEnd {
+  road: number
+  kind: Road['kind']
+  surface?: Road['surface']
+  which: 'start' | 'end'
+  x: number
+  y: number
+  z: number
+  /** Road length in metres. */
+  length: number
+  joins: boolean
+  destination: string | null
+  /** The end itself lies under liquid deeper than a Buggy wades. */
+  drowned: boolean
+  /** Ground reachable from the end without retreating, square metres, capped at FLOOD_CAP. */
+  area: number
+  /** 75th percentile rise of the ground 40 to 80 m from the end over the end, metres. */
+  wall: number
+  pocket: boolean
+  deadEnd: boolean
+}
+
+interface Place { name: string; x: number; z: number; radius: number }
+
+function segDist2(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
+  const dx = bx - ax, dz = bz - az
+  const len2 = dx * dx + dz * dz
+  let t = len2 > 0 ? ((px - ax) * dx + (pz - az) * dz) / len2 : 0
+  t = t < 0 ? 0 : t > 1 ? 1 : t
+  const qx = ax + dx * t - px, qz = az + dz * t - pz
+  return qx * qx + qz * qz
+}
+
+/** Named places on a finished world: each a point with the radius of the thing standing there. */
+function places(data: TerrainData): Place[] {
+  const out: Place[] = []
+  const L = data.layout, v = L.volcano
+  for (const p of L.spawns) out.push({ name: 'pad', x: p.x, z: p.z, radius: SPAWN_BLEND_RADIUS - ARRIVE })
+  out.push({ name: 'summit', x: v.x, z: v.z, radius: Math.max(rimRadius(v), v.calderaRadius * 1.35) + 30 })
+  const { lake, pools, rivers } = data.lava
+  if (lake) out.push({ name: 'shore', x: lake.x, z: lake.z, radius: lake.radius })
+  for (const p of pools) out.push({ name: 'shore', x: p.x, z: p.z, radius: p.radius })
+  for (const r of rivers) for (const p of [r.source, r.pool]) if (p) out.push({ name: 'shore', x: p.x, z: p.z, radius: p.radius })
+  for (const p of data.inlandLakes ?? []) out.push({ name: 'shore', x: p.x, z: p.z, radius: p.radius })
+  if (data.monument) out.push({ name: 'monument', x: data.monument.x, z: data.monument.z, radius: data.monument.radius * data.monument.scale })
+  for (const a of data.architectures ?? []) out.push({ name: `base:${a.kind}`, x: a.x, z: a.z, radius: a.radius * a.scale })
+  for (const b of data.spaceBases ?? []) out.push({ name: `base:${b.archetype}`, x: b.x, z: b.z, radius: Math.max(b.footprintRadius, b.plinthRadius) })
+  for (const c of data.caves ?? []) out.push({ name: 'cave', x: c.x, z: c.z, radius: 10 })
+  for (const c of data.caverns ?? []) out.push({ name: 'cave', x: c.x, z: c.z, radius: 10 })
+  const ascent = data.alpineAscent
+  if (ascent) {
+    out.push({ name: 'viewpoint', x: ascent.crest.x, z: ascent.crest.z, radius: ascent.crest.turnRadius })
+    out.push({ name: 'viewpoint', x: ascent.lookout.x, z: ascent.lookout.z, radius: 0 })
+    for (const b of ascent.branches) out.push({ name: 'viewpoint', x: b.turnaround.x, z: b.turnaround.z, radius: b.turnaround.turnRadius })
+    for (const p of [ascent.lake, ascent.frozenShore]) if (p) out.push({ name: 'shore', x: p.x, z: p.z, radius: p.radius })
+  }
+  return out
+}
+
+/**
+ * Classify both ends of every open road. `seaLevel` is the height of the world's sea of water or
+ * lava, or null on a world without one.
+ */
+export function roadEnds(data: TerrainData, seaLevel: number | null): RoadEnd[] {
+  const n = data.resolution, m = n - 1, h = data.heights, c = data.cell, half = data.size / 2
+  const wrap = (i: number) => ((i % m) + m) % m
+  const at = (i: number, j: number) => h[wrap(j) * n + wrap(i)]
+  const wrapD = (d: number) => d - data.size * Math.round(d / data.size)
+  const named = places(data)
+  const basins = named.filter(p => p.name === 'shore')
+  const basinSurface = new Map<Place, number>()
+  {
+    const { lake, pools, rivers } = data.lava
+    const surfaces: { x: number; z: number; surface: number }[] = [...pools, ...(data.inlandLakes ?? [])]
+    if (lake) surfaces.push(lake)
+    for (const r of rivers) for (const p of [r.source, r.pool]) if (p) surfaces.push(p)
+    const ascent = data.alpineAscent
+    if (ascent) for (const p of [ascent.lake, ascent.frozenShore]) if (p) surfaces.push(p)
+    for (const b of basins) {
+      const s = surfaces.find(q => q.x === b.x && q.z === b.z)
+      if (s) basinSurface.set(b, s.surface)
+    }
+  }
+
+  /** Depth of liquid over the ground at a cell, metres (0 when dry). */
+  const depthAt = (i: number, j: number): number => {
+    const y = at(i, j), x = wrap(i) * c - half, z = wrap(j) * c - half
+    let depth = seaLevel !== null && y < seaLevel ? seaLevel - y : 0
+    for (const b of basins) {
+      const surface = basinSurface.get(b)
+      if (surface === undefined || y >= surface) continue
+      const dx = wrapD(x - b.x), dz = wrapD(z - b.z)
+      if (dx * dx + dz * dz < b.radius * b.radius && surface - y > depth) depth = surface - y
+    }
+    return depth
+  }
+  const slopeAt = (i: number, j: number) => Math.hypot(at(i + 1, j) - at(i - 1, j), at(i, j + 1) - at(i, j - 1)) / (2 * c)
+
+  const seen = new Int32Array(m * m)
+  const queue = new Int32Array(m * m)
+  let stamp = 0
+  const capCells = Math.ceil(FLOOD_CAP / (c * c))
+
+  const out: RoadEnd[] = []
+  for (let ri = 0; ri < data.roads.length; ri++) {
+    const road = data.roads[ri]
+    if (road.closed || road.points.length < 2) continue
+    const pts = road.points
+    const arc = new Float64Array(pts.length)
+    for (let i = 1; i < pts.length; i++) arc[i] = arc[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z)
+    const length = arc[pts.length - 1]
+
+    for (const which of ['start', 'end'] as const) {
+      const endIndex = which === 'start' ? 0 : pts.length - 1
+      const step = which === 'start' ? 1 : -1
+      const e = pts[endIndex]
+      const back = (i: number) => Math.abs(arc[i] - arc[endIndex])
+
+      // Joins another road, or closes a loop on itself.
+      let joins = false
+      for (let rj = 0; rj < data.roads.length && !joins; rj++) {
+        const other = data.roads[rj].points
+        const segs = data.roads[rj].closed ? other.length : other.length - 1
+        for (let s = 0; s < segs; s++) {
+          const t = (s + 1) % other.length
+          if (rj === ri && (back(s) < OWN_LOOP || back(t) < OWN_LOOP)) continue
+          if (segDist2(e.x, e.z, other[s].x, other[s].z, other[t].x, other[t].z) < JOIN_REACH * JOIN_REACH) { joins = true; break }
+        }
+      }
+
+      // Stands at a named place. A sea shore is any liquid within reach of the end.
+      let destination: string | null = null
+      for (const p of named) {
+        const d = Math.hypot(wrapD(e.x - p.x), wrapD(e.z - p.z))
+        if (d <= p.radius + ARRIVE) { destination = p.name; break }
+      }
+      const ei = Math.round((e.x + half) / c), ej = Math.round((e.z + half) / c)
+      const drowned = depthAt(ei, ej) > WADE
+      if (!destination && seaLevel !== null) {
+        const reach = Math.ceil(ARRIVE / c)
+        for (let dj = -reach; dj <= reach && !destination; dj++) for (let di = -reach; di <= reach; di++) {
+          if (di * di + dj * dj <= reach * reach && at(ei + di, ej + dj) < seaLevel) { destination = 'shore'; break }
+        }
+      }
+
+      // The barrier: a line across the road behind the end.
+      let bi = endIndex
+      const backBy = Math.min(BARRIER_BACK, length / 2)
+      while (bi + step >= 0 && bi + step < pts.length && back(bi) < backBy) bi += step
+      const b0 = pts[bi], b1 = pts[bi - step]
+      const fl = Math.hypot(b1.x - b0.x, b1.z - b0.z) || 1
+      const fx = (b1.x - b0.x) / fl, fz = (b1.z - b0.z) / fl
+      const ax = b0.x - fz * BARRIER_HALF, az = b0.z + fx * BARRIER_HALF
+      const bx = b0.x + fz * BARRIER_HALF, bz = b0.z - fx * BARRIER_HALF
+      const barred = (i: number, j: number) => {
+        const x = wrap(i) * c - half, z = wrap(j) * c - half
+        return segDist2(e.x + wrapD(x - e.x), e.z + wrapD(z - e.z), ax, az, bx, bz) <= c * c
+      }
+
+      // Flood the ground ahead of the barrier from the tread at the end.
+      stamp++
+      let qa = 0, qb = 0
+      const startReach = Math.ceil(ROAD_FLAT_HALF / c)
+      for (let dj = -startReach; dj <= startReach; dj++) for (let di = -startReach; di <= startReach; di++) {
+        const i = wrap(ei + di), j = wrap(ej + dj)
+        if (Math.hypot(di, dj) * c > ROAD_FLAT_HALF || slopeAt(i, j) > CLIMB || depthAt(i, j) > WADE) continue
+        if (seen[j * m + i] !== stamp) { seen[j * m + i] = stamp; queue[qb++] = j * m + i }
+      }
+      if (qb === 0) { const k = wrap(ej) * m + wrap(ei); seen[k] = stamp; queue[qb++] = k }
+      while (qa < qb && qb < capCells) {
+        const k = queue[qa++], i = k % m, j = (k - i) / m, y = at(i, j)
+        for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+          if (!di && !dj) continue
+          const ii = wrap(i + di), jj = wrap(j + dj), r = jj * m + ii
+          if (seen[r] === stamp) continue
+          if (Math.abs(at(ii, jj) - y) / (c * Math.hypot(di, dj)) > CLIMB) continue
+          if (slopeAt(ii, jj) > CLIMB || depthAt(ii, jj) > WADE || barred(ii, jj)) continue
+          seen[r] = stamp; queue[qb++] = r
+        }
+      }
+      const area = Math.min(FLOOD_CAP, qb * c * c)
+
+      // How high the ground stands round the end.
+      const rises: number[] = []
+      const ring = Math.ceil(80 / c)
+      for (let dj = -ring; dj <= ring; dj++) for (let di = -ring; di <= ring; di++) {
+        const d = Math.hypot(di, dj) * c
+        if (d >= 40 && d <= 80) rises.push(at(ei + di, ej + dj) - e.y)
+      }
+      rises.sort((p, q) => p - q)
+      const wall = rises[Math.floor(rises.length * 0.75)] ?? 0
+
+      const pocket = area < POCKET_AREA
+      out.push({
+        road: ri, kind: road.kind, ...(road.surface && { surface: road.surface }), which,
+        x: e.x, y: e.y, z: e.z, length, joins, destination, drowned, area, wall, pocket,
+        deadEnd: !joins && !destination && pocket,
+      })
+    }
+  }
+  return out
+}
