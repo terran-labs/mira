@@ -9,6 +9,7 @@ import { distanceToPolylineCapped } from '../raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from '../roadConstants'
 import type { HeightSampler } from '../sampler'
 import type { GlacialSpeciesKind } from './glacialSpecies'
+import { spaceBaseDiscs } from '../../architecture/baseFootprint'
 
 export interface PlacedGlacialPlant {
   x: number
@@ -67,8 +68,7 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
     excl.push({ x: c.x, z: c.z, r2: r * r })
   }
   for (const sb of data.spaceBases ?? []) {
-    const r = Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + GLACIAL_SPACE_BASE_MARGIN
-    excl.push({ x: sb.x, z: sb.z, r2: r * r })
+    for (const d of spaceBaseDiscs(sb)) excl.push({ x: d.x, z: d.z, r2: (d.r + GLACIAL_SPACE_BASE_MARGIN) ** 2 })
     if (sb.featured) excl.push({ x: sb.featured.x, z: sb.featured.z, r2: 38 * 38 })
   }
   for (const a of data.arches ?? []) {

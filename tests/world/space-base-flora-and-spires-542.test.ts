@@ -5,6 +5,7 @@
  * 2. Every spire across all 4 base archetypes must be grounded (`y <= 1.5`) so `emitSpire`
  *    roots its shaft into terrain instead of terminating in mid-air outside an elevated deck rim.
  */
+import { spaceBaseDiscs } from '../../src/world/architecture/baseFootprint'
 import { afterEach, describe, expect, it } from 'vitest'
 import { wrapDelta } from '../../shared/wrap'
 import { applyPlanet } from '../../src/world/planets'
@@ -43,15 +44,18 @@ describe('Space Base flora exclusion & spire grounding (#542)', () => {
     const allSucculents = [...succulents.paddles, ...succulents.rosettes]
     expect(allSucculents.length).toBeGreaterThan(0)
 
+    // The rule a player would notice broken: a plant standing on a deck, a ramp or its run-out.
+    // Flora may grow between the structures of a base, so the check is per structure (#542).
     for (const sb of bases) {
-      const reach = Math.max(sb.gradeRadius ?? 0, sb.footprintRadius, sb.plinthRadius)
-      for (const s of allSucculents) {
-        const dist = Math.hypot(wrapDelta(s.x, sb.x, data.size), wrapDelta(s.z, sb.z, data.size))
-        expect(dist, `succulent at (${s.x.toFixed(1)}, ${s.z.toFixed(1)}) overlaps Space Base`).toBeGreaterThanOrEqual(reach)
-      }
-      for (const g of grottos) {
-        const dist = Math.hypot(wrapDelta(g.x, sb.x, data.size), wrapDelta(g.z, sb.z, data.size))
-        expect(dist, `grotto at (${g.x.toFixed(1)}, ${g.z.toFixed(1)}) overlaps Space Base`).toBeGreaterThanOrEqual(reach)
+      for (const d of spaceBaseDiscs(sb)) {
+        for (const s of allSucculents) {
+          const dist = Math.hypot(wrapDelta(s.x, d.x, data.size), wrapDelta(s.z, d.z, data.size))
+          expect(dist, `succulent at (${s.x.toFixed(1)}, ${s.z.toFixed(1)}) stands on a Space Base structure`).toBeGreaterThanOrEqual(d.r)
+        }
+        for (const g of grottos) {
+          const dist = Math.hypot(wrapDelta(g.x, d.x, data.size), wrapDelta(g.z, d.z, data.size))
+          expect(dist, `grotto at (${g.x.toFixed(1)}, ${g.z.toFixed(1)}) stands on a Space Base structure`).toBeGreaterThanOrEqual(d.r)
+        }
       }
     }
   })
