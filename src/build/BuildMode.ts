@@ -5,12 +5,19 @@
  * of procedural structures, structural components, etc - and create and save their own bases on
  * their own worlds", taking "particular inspiration from Fortnite-style custom ingame modeling".
  *
- * How it plays:
- *  - Desktop: O opens it. The camera becomes the roam camera (W A S D, Q, E), the cursor is free,
- *    and the chosen piece follows the cursor as it will be built. Click places it and keeps the
- *    piece in hand. The wheel turns it, right drag looks around.
- *  - Touch: the Build chip opens it. Driving and looking stay as they are. A tap sets the piece
- *    down as a preview and the Place button builds it.
+ * How it plays. The owner, 24 December 2026: "Build should be a vertical panel using the same
+ * styling and other paradigms as all our other panels", "positioned between world and settings for
+ * any players who have access to build mode in the active world", with "a special camera called
+ * build camera, which you can toggle on and off from the top of the build mode panel", and
+ * "clicking the panel and interacting with it should be what does this": there is no key for it.
+ *  - The Build card opens like any other. With nothing in hand the game plays on as it was.
+ *  - Picking a piece, a brush or Remove starts building, and the build camera comes on with the
+ *    first one unless the player has turned it off. It flies free of the vehicle, whose brakes
+ *    stay locked until it goes off. Without it the player builds from their own camera, and drives.
+ *  - Desktop: the piece follows the cursor as it will be built. Click places it and keeps it in
+ *    hand. The wheel turns it, right drag looks around, Escape puts it down.
+ *  - Touch: a tap sets the piece down as a preview and the Place button builds it.
+ *  - Closing the card, or the panels, puts everything down and gives back the player's camera.
  *  - A piece pointed at a deck or roof stands on it. A piece pointed at the ground seats itself
  *    on a foundation, on water too.
  *
@@ -43,6 +50,7 @@ import { BUILD_HALVES, buildClearance, buildEveryone, buildGuestBrush, buildType
 import { nearestImage, wrapCoord, wrapDelta } from '../../shared/wrap'
 import { groundUnder, levelUnder, type Spot } from './cursorRay'
 import { copyCurveState } from '../world/curve'
+import { createSwitch, type Switch } from '../ui/inspector/switch'
 import { blockedByVehicle, clearArrival, piecesToHold } from './vehicleGuard'
 import { MADE_WITH_NOTHING, reshapeAsk, type MadeWith } from './reshapeAsk'
 import './build-mode.css'
@@ -72,9 +80,21 @@ export interface BuildHost {
   setPreview(placement: SpaceBasePlacement | null): void
   movePreview(x: number, y: number, z: number, yaw: number): void
   onWorldRebuilt(listener: () => void): () => void
-  /** Free the cursor and fly the camera while building (on touch the drive stick flies it); restore on leaving. */
-  enterFreeCamera(): void
-  leaveFreeCamera(): void
+  /** The Build card in the side panel: there while this player may build here, taken out while not. */
+  card(body: HTMLElement | null, summary: () => string): void
+  /** Whether that card is open on screen. */
+  cardOpen(): boolean
+  /**
+   * The build camera on, looking down at the vehicle, whose brakes lock; or off, and the player's own
+   * camera and controls back. `reach`: how far off the ground in the middle of the view is, m.
+   */
+  buildCamera(reach: (() => number) | null): void
+  /** False once the player has switched to a camera of their own, which ends the build camera. */
+  buildCameraHolds(): boolean
+  /** A held button: turn round what is in view (right 1, left -1), go farther (1) or closer (-1). */
+  moveCamera(turn: number, zoom: number): void
+  /** Straight down on what is in view and back, or over to the player's vehicle. */
+  aimCamera(at: 'above' | 'vehicle'): void
   /** False while anyone else is in the room. Decides building only where the room carries no builds. */
   solo(): boolean
   /**
@@ -118,8 +138,10 @@ export interface BuildHost {
   solidAt?(x: number, y: number, z: number): boolean
 }
 
-/** Opens and closes build mode. No other part of the game may use it (build-key.test.ts). */
-export const BUILD_KEY = 'KeyO'
+/** Remembered from the switch at the top of the Build card: whether the build camera comes on with the first piece picked up. */
+const cameraComesOn = defineParam<boolean>({
+  id: 'build.camera', label: 'Build camera comes on when you start building', group: 'Build', scope: 'client', default: true,
+})
 const STORE = 'mira.build.v1:'
 /** The least time between two remakings of the world for ground other players shape, painted or paved, s: each costs this device a stretch of slower frames. */
 const othersGround = defineParam<number>({
@@ -145,10 +167,10 @@ const BRUSHES: readonly Brush[] = [
   // Roads and rivers (pathBrushes.ts): `kind` is unused for them.
   ...PATH_BRUSHES.map(b => ({ ...b, kind: SCULPT.smooth })),
 ]
-const LAND = 'Land'
-/** The keys build mode's tools answer to (onKey), beside T and Escape. */
+const LAND = 'Land', PLANTS = 'Plants'
+/** The keys the tools answer to while something is in hand (onKey), beside Escape. */
 const BUILD_KEYS: ReadonlySet<string> = new Set(['KeyR', 'BracketRight', 'BracketLeft', 'Period', 'Comma', 'KeyX', 'KeyG', 'Enter'])
-type DockGroup = PieceGroup | typeof LAND
+type Shelf = PieceGroup | typeof LAND | typeof PLANTS
 
 /** A world's build in its four parts (shared/buildState.ts). Never changed in place, so the parts tell what changed by being other lists. */
 interface Build { readonly p: readonly BuildPiece[]; readonly s: readonly SculptStamp[]; readonly c: readonly ScatterStamp[]; readonly r: PlayerPaths }
@@ -182,6 +204,17 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text 
 const icon = (path: string): string =>
   `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${path}"/></svg>`
 
+/** One of the card's folds, drawn as every other card's (Inspector.fold). */
+interface Fold { readonly element: HTMLDetailsElement; readonly count: HTMLElement; readonly grid: HTMLElement }
+const foldOf = (name: string, grid: HTMLElement, open = false): Fold => {
+  const element = el('details', 'wi-group'), summary = el('summary'), count = el('small')
+  element.dataset.group = name
+  element.open = open
+  summary.append(el('span', '', name), count)
+  element.append(summary, grid)
+  return { element, count, grid }
+}
+
 /** How long each frame may look for ground that will hold a pond, ms. */
 const POND_FRAME_MS = 3
 const POND_REFUSED: Record<PondRefusal, string> = {
@@ -193,7 +226,7 @@ const POND_REFUSED: Record<PondRefusal, string> = {
   full: 'This world has all the ponds it can hold. Undo or clear some.',
 }
 
-/** Why the room took something back (or build mode never sent it), in the dock's words. */
+/** Why the room took something back (or build mode never sent it), in the card's words. */
 const REFUSED: Partial<Record<BuildRefusal, string>> = {
   closed: 'Only the player who started this world builds here now.',
   size: 'That is larger than this world lets a guest build.',
@@ -227,10 +260,13 @@ export class BuildMode {
   private keepTimer: ReturnType<typeof setTimeout> | undefined
   private readonly cache = new PlacementCache()
   private key = ''
-  private active = false
-  private tool: 'place' | 'erase' | 'land' = 'place'
+  /** The card is open on screen, and this player may build here. */
+  private opened = false
+  /** What is in hand. Nothing, until the player picks something from the card. */
+  private tool: 'none' | 'place' | 'erase' | 'land' = 'none'
+  /** The build camera is on. */
+  private flying = false
   private kind: PieceKind = PIECE_KINDS[0]
-  private group: DockGroup = PIECE_GROUPS[0]
   private yaw = 0
   private scale = 1
   private lift = 0
@@ -250,6 +286,7 @@ export class BuildMode {
   private shownAt = ''
   private settle = 0
   private frame = 0
+  /** The Build card is in the side panel. */
   private offered = false
   /** Whether what is built and shaped is in the world at all, and whether this player may change it. */
   private shown = true
@@ -272,9 +309,9 @@ export class BuildMode {
   private arrivedFor = 0
   /** Pieces of the build kept out of the world because a vehicle stands where they go (waiting). */
   private held: ReadonlySet<number> = new Set()
-  /** The waiting pieces the dock has spoken of. */
+  /** The waiting pieces the card has spoken of. */
   private toldHeld: ReadonlySet<number> = this.held
-  /** A line the dock shows in place of the tool's hint for a moment: why something was refused. */
+  /** A line the card shows in place of the tool's hint for a moment: why something was refused. */
   private notice: { text: string; until: number } | null = null
   /** The redo steps the last remember() discarded, handed back if that step turns out empty. */
   private redoBefore: Build[] = []
@@ -288,15 +325,24 @@ export class BuildMode {
   private gates: Gate[] = []
   private courseShown = 0
   private readonly courseChip = el('div', 'mira-course')
-  private readonly chip = el('button', 'mira-build-chip')
-  private readonly dock = el('div', 'mira-build-dock')
-  private readonly tabs = el('div', 'mb-tabs')
-  private readonly shelf = el('div', 'mb-shelf')
-  private readonly hint = el('div', 'mb-hint')
-  private readonly count = el('span', 'mb-count')
+  /** The card's contents: the build camera, what there is to build with, and the tools for what is in hand. */
+  private readonly body = el('div', 'build-body')
+  private readonly shelves = new Map<Shelf, Fold>()
+  private readonly picks = new Map<PieceKind | Brush | ScatterBrush, HTMLButtonElement>()
+  /** What the cursor or the keyboard rests on in the card, described at its foot. */
+  private described: { readonly name: string; readonly blurb: string } | null = null
+  private readonly inHand = el('strong', 'mb-in-hand')
+  private readonly hint = el('span', 'mb-hint')
   private readonly primary = el('button', 'mb-primary')
-  private readonly tools = el('div', 'mb-tools')
+  private readonly sizeName = el('small', '', 'Size')
+  private readonly liftName = el('small', '', 'Height')
   private readonly finishRow = el('div', 'mb-finishes')
+  private readonly clearing = foldOf('Clear', el('div', 'mb-clear card-actions'))
+  private readonly cameraRow = el('div', 'mb-camera-row')
+  private cameraSwitch!: Switch
+  private everyone!: Switch
+  /** What the card's header says while it is closed. */
+  private summary = ''
   private toolButtons: Record<string, HTMLButtonElement> = {}
 
   constructor(private readonly host: BuildHost) {
@@ -310,17 +356,21 @@ export class BuildMode {
     window.addEventListener('pointerup', e => this.onPointerUp(e), capture)
     window.addEventListener('pointercancel', () => { this.looking = false; this.tap = null; if (this.stroke) this.dropEmptyStep(); this.stroke = null }, capture)
     window.addEventListener('wheel', e => this.onWheel(e), { capture: true, passive: false, signal })
-    const off = host.onWorldRebuilt(() => { this.shownShape = ''; this.pondGround = ''; this.takeUp(true) })
+    const off = host.onWorldRebuilt(() => { this.shownShape = ''; this.pondGround = ''; this.renderPlants(); this.takeUp(true) })
     signal.addEventListener('abort', off, { once: true })
     // Turning deck fusing on or off rebuilds what stands, so the setting shows at once.
     const offFuse = params.onChange(id => { if (id === buildFuse.def.id) this.apply() })
     signal.addEventListener('abort', offFuse, { once: true })
-    window.addEventListener('pagehide', () => this.keepTheirs(), { signal })
+    // The camera's mode is remembered between visits: a page left while building must not come back to a build camera with no card open.
+    window.addEventListener('pagehide', () => { this.putDown(); this.fly(false); this.keepTheirs() }, { signal })
     this.takeUp(true)
     this.tick()
   }
 
-  get isActive(): boolean { return this.active }
+  /** Building: something is in hand, or the build camera is on. */
+  get isActive(): boolean { return this.opened && (this.flying || this.tool !== 'none') }
+  /** The Build card is there for this player to open. */
+  get available(): boolean { return this.offered }
   /** The pieces in hand, for checks and for sharing later. */
   get pieces(): readonly BuildPiece[] { return this.now.p }
   /** Counts every change to what stands or is shaped here (wayOut.ts). */
@@ -337,14 +387,14 @@ export class BuildMode {
   }
 
   dispose(): void {
-    this.close()
+    this.leave()
+    if (this.offered) this.host.card(null, () => '')
     this.keepTheirs()
     if (this.host.room) this.host.room.onRefused = null
     clearTimeout(this.reshapeTimer)
     this.abort.abort()
     cancelAnimationFrame(this.frame)
-    this.chip.remove()
-    this.dock.remove()
+    this.body.remove()
     this.courseChip.remove()
   }
 
@@ -710,43 +760,60 @@ export class BuildMode {
   }
 
   // -------------------------------------------------------------------------------------------
-  // Opening and closing
+  // Starting and stopping
 
-  open(): void {
-    if (this.active || !this.host.playing()) return
-    this.takeUp()
-    this.active = true
-    this.pointer = null
-    // The overview camera on touch too: from the driving view the vehicle fills the middle of the
-    // screen and the vehicle guard refuses almost every tap.
-    this.host.enterFreeCamera()
-    document.documentElement.classList.add('mira-building')
-    this.dock.hidden = false
-    this.clearing = false
-    this.armed = null
-    this.chip.classList.add('is-on')
-    this.renderShelf()
+  /** The card has closed, or the world is left: everything is put down and the player has their own camera back. */
+  private leave(): void {
+    if (!this.opened) return
+    this.opened = false
+    this.putDown()
+    this.fly(false)
     this.renderState()
   }
 
-  close(): void {
-    if (!this.active) return
-    this.active = false
-    // A brush still pressed is let go: the pointer's release is not seen once build mode is closed.
+  /** Nothing in hand. The card and the camera stay as they are. */
+  private putDown(): void {
+    // A brush still pressed is let go: the pointer's release is not seen once nothing is in hand.
     if (this.stroke) this.dropEmptyStep()
     this.stroke = null
     this.spanStart = null
     this.looking = false
     this.candidate = null
+    this.target = null
     this.shownShape = ''
+    this.paths.close()
     this.host.setPreview(null)
-    this.host.leaveFreeCamera()
-    document.documentElement.classList.remove('mira-building')
-    this.dock.hidden = true
-    this.chip.classList.remove('is-on')
+    this.tool = 'none'
+    this.renderState()
   }
 
-  toggle(): void { if (this.active) this.close(); else this.open() }
+  /** Take something in hand from the card. */
+  private pickUp(tool: 'place' | 'erase' | 'land'): void {
+    this.tool = tool
+    this.stroke = null
+    this.spanStart = null
+    this.shownShape = ''
+    this.host.setPreview(null)
+    // From the driving view the vehicle fills the middle of the screen and the horizon the rest.
+    if (cameraComesOn.value) this.fly(true)
+    this.renderState()
+  }
+
+  /** The build camera on or off. */
+  private fly(on: boolean): void {
+    if (on === this.flying || (on && !this.opened)) return
+    this.flying = on
+    this.looking = false
+    this.host.buildCamera(on ? () => this.reach() : null)
+    this.renderState()
+  }
+
+  /** How far off the ground in the middle of the view is, m. */
+  private reach(): number {
+    this.host.camera.updateMatrixWorld()
+    this.ray.setFromCamera(this.ndc.set(0, 0), this.host.camera)
+    return groundUnder(this.ray.ray, copyCurveState(this.bend), (x, z) => this.surface(x, z), REACH, this.spot)
+  }
 
   // -------------------------------------------------------------------------------------------
   // Where the cursor points
@@ -842,7 +909,7 @@ export class BuildMode {
   private get guest(): boolean { return this.live && !this.host.room!.isBuilder }
 
   /**
-   * Why a guest may not add this here, in the dock's words, or null. The room asks the same of
+   * Why a guest may not add this here, in the card's words, or null. The room asks the same of
    * everything it is sent (shared/buildState.ts guestRefusal, and its limits), so this only says it sooner.
    * `more`: false when it carries on something already counted, as the next stretch of a road does.
    */
@@ -920,12 +987,12 @@ export class BuildMode {
     return piecesToHold(this.placed, this.now.p, [...(own ? [own] : []), ...(this.host.bots?.() ?? [])], this.size, (x, z) => this.host.heightAt(x, z))
   }
 
-  /** Lets waiting pieces in as their ground clears, and says in the dock what they wait for. */
+  /** Lets waiting pieces in as their ground clears, and says in the card what they wait for. */
   private watchHeld(): void {
     if (!this.held.size) return
     const now = this.waiting()
     if ([...this.held].some(id => !now.has(id))) this.apply()
-    if (!this.held.size || !this.active) return
+    if (!this.held.size || !this.opened) return
     const own = this.host.vehicle?.()
     if (own && this.now.p.some(p => this.held.has(p.id) && blockedByVehicle(p, [own], this.size, (x, z) => this.host.heightAt(x, z)))) {
       this.refuse('Some pieces are waiting for your vehicle to drive clear of where they stand.')
@@ -993,16 +1060,20 @@ export class BuildMode {
   private tick = (): void => {
     this.frame = requestAnimationFrame(this.tick)
     const playing = this.host.playing()
-    // No Build button for a guest who may not build here. Its key still says who may.
-    const offer = playing && (!this.live || this.host.room!.mayEdit)
-    if (offer !== this.offered) { this.offered = offer; document.documentElement.classList.toggle('mira-can-build', offer) }
     this.takeUp()
+    // The card is there for whoever may build in this world, and for nobody else.
+    const offer = playing ? (this.live ? this.host.room!.mayEdit : this.shown) : this.offered
+    if (offer !== this.offered) { this.offered = offer; this.host.card(offer ? this.body : null, () => this.summary) }
     this.watchHeld()
+    const opened = playing && offer && this.host.cardOpen()
+    if (!opened) this.leave()
+    else if (!this.opened) { this.opened = true; this.renderPlants(); this.renderState() }
+    // The player went to another camera by its own key: that is the build camera off.
+    if (this.flying && !this.host.buildCameraHolds()) this.fly(false)
     this.runCourse(playing)
     this.setViewOnly(!this.canEdit)
-    if (!this.active) return
-    if (!playing) { this.close(); return }
-    if (!this.canEdit) {
+    if (!this.opened) return
+    if (!this.canEdit || this.tool === 'none') {
       this.candidate = null
       this.target = null
       this.showPreview(null)
@@ -1046,7 +1117,7 @@ export class BuildMode {
   }
 
   private runCourse(playing: boolean): void {
-    const v = playing && !this.active && this.gates.length >= 2 ? this.host.vehicle?.() : null
+    const v = playing && !this.isActive && this.gates.length >= 2 ? this.host.vehicle?.() : null
     if (!v) {
       if (this.course.running || !this.courseChip.hidden) { this.course.reset(); this.say('') }
       return
@@ -1099,7 +1170,7 @@ export class BuildMode {
 
   /** Build, remove or set a span's first end, whichever the tool and cursor call for. */
   act(): void {
-    if (!this.active || !this.canEdit) return
+    if (!this.opened || !this.canEdit || this.tool === 'none') return
     if (this.tool === 'land') {
       const ground = this.pick(true)
       if (ground) { this.beginStroke(ground); this.stroke = null; this.dropEmptyStep() }
@@ -1205,7 +1276,7 @@ export class BuildMode {
     this.paint(hit)
   }
 
-  /** Whether the room would take the brush in hand here, for a guest; the dock says why not. */
+  /** Whether the room would take the brush in hand here, for a guest; the card says why not. */
   private mayBrush(at: Hit): boolean {
     this.rule = this.guest ? this.brushRule(at.x, at.z) : null
     return !this.rule
@@ -1243,25 +1314,24 @@ export class BuildMode {
   /** The sculpt kind of the brush in hand, or -1 for a scatter brush. */
   private get sculptKind(): SculptKind | -1 { return 'kind' in this.brush ? this.brush.kind : -1 }
 
+  /** Take a brush in hand, or put it down when it is already there. */
   private chooseBrush(brush: Brush | ScatterBrush): void {
+    if (this.tool === 'land' && this.brush === brush) { this.putDown(); return }
     this.brush = brush
     this.paths.close()
-    this.tool = 'land'
-    this.spanStart = null
-    this.shownShape = ''
-    this.host.setPreview(null)
-    this.renderShelf()
-    this.renderState()
+    this.pickUp('land')
   }
 
+  /** Take a piece in hand, or put it down when it is already there. */
   private choose(kind: PieceKind): void {
+    if (this.tool === 'place' && this.kind === kind) { this.putDown(); return }
     this.kind = kind
-    this.tool = 'place'
-    this.spanStart = null
-    this.shownShape = ''
-    this.host.setPreview(null)
-    this.renderShelf()
-    this.renderState()
+    this.pickUp('place')
+  }
+
+  private toggleErase(): void {
+    if (this.tool === 'erase') this.putDown()
+    else this.pickUp('erase')
   }
 
   private turnBy(steps: number): void { this.yaw = Math.round((this.yaw + steps * TURN) / TURN) * TURN }
@@ -1279,33 +1349,29 @@ export class BuildMode {
   // -------------------------------------------------------------------------------------------
   // Input
 
-  private onCanvas(e: Event): boolean { return this.active && e.target === this.host.canvas }
+  /** A press or a wheel on the world that building takes: something is in hand, or the build camera is on. */
+  private onCanvas(e: Event): boolean { return this.isActive && e.target === this.host.canvas }
 
   private onKey(e: KeyboardEvent): void {
-    if (isEditableTarget(e.target) || e.altKey) return
+    if (!this.opened || isEditableTarget(e.target) || e.altKey) return
     const command = e.ctrlKey || e.metaKey
-    if (!this.active) {
-      if (e.code === BUILD_KEY && !command && !e.repeat && this.host.playing()) { this.open(); e.preventDefault(); e.stopImmediatePropagation() }
-      return
-    }
     let used = true
     if (command && e.code === 'KeyZ') { if (e.shiftKey) this.redo(); else this.undo() }
-    else if (command) used = false
-    else if (e.code === 'Escape') { if (this.spanStart) this.spanStart = null; else this.close() }
-    else if (e.code === BUILD_KEY) { if (!e.repeat) this.close() }
-    // A player who may only look has no tools: their keys do nothing, and stay out of the game's.
-    // Enter still presses Done when Done has the focus.
-    else if (!this.canEdit) used = BUILD_KEYS.has(e.code) && !(e.code === 'Enter' && e.target instanceof HTMLElement && this.dock.contains(e.target))
+    // With nothing in hand every other key is the game's.
+    else if (command || this.tool === 'none') used = false
+    else if (e.code === 'Escape') { if (this.spanStart) this.spanStart = null; else this.putDown() }
+    // While the build is not theirs to change the tools rest: their keys do nothing, and stay out of the game's.
+    else if (!this.canEdit) used = BUILD_KEYS.has(e.code) && !(e.code === 'Enter' && e.target instanceof HTMLElement && this.body.contains(e.target))
     else if (e.code === 'KeyR') this.turnBy(e.shiftKey ? -1 : 1)
     else if (e.code === 'BracketRight') this.sizeBy(1)
     else if (e.code === 'BracketLeft') this.sizeBy(-1)
     else if (e.code === 'Period') this.liftBy(1)
     else if (e.code === 'Comma') this.liftBy(-1)
-    else if (e.code === 'KeyX') { this.tool = this.tool === 'erase' ? 'place' : 'erase'; this.renderState() }
+    else if (e.code === 'KeyX') this.toggleErase()
     else if (e.code === 'KeyG') { this.grid = !this.grid; this.renderState() }
     else if (e.code === 'Enter') {
-      // A dock button focused by keyboard is pressed by Enter, as any button is.
-      if (e.target instanceof HTMLElement && this.dock.contains(e.target) && e.target.closest('button')) return
+      // A button of the card focused by keyboard is pressed by Enter, as any button is.
+      if (e.target instanceof HTMLElement && this.body.contains(e.target) && e.target.closest('button, summary')) return
       this.act()
     }
     else used = false
@@ -1322,6 +1388,8 @@ export class BuildMode {
     e.stopImmediatePropagation()
     e.preventDefault()
     this.pointer = { x: e.clientX, y: e.clientY }
+    // With nothing in hand the build camera is looked round with either button.
+    if (e.button === 0 && this.tool === 'none') { this.looking = true; return }
     if (e.button === 0 && !this.canEdit) return
     if (e.button === 0 && this.tool === 'land') { const ground = this.pick(true); if (ground) this.beginStroke(ground) }
     else if (e.button === 0) this.act()
@@ -1329,7 +1397,7 @@ export class BuildMode {
   }
 
   private onPointerMove(e: PointerEvent): void {
-    if (!this.active || e.pointerType === 'touch') return
+    if (!this.isActive || e.pointerType === 'touch') return
     if (this.looking) {
       window.dispatchEvent(new CustomEvent('mira:look', { detail: { dx: e.movementX, dy: e.movementY } }))
       e.stopImmediatePropagation()
@@ -1339,7 +1407,7 @@ export class BuildMode {
   }
 
   private onPointerUp(e: PointerEvent): void {
-    if (!this.active) return
+    if (!this.isActive) return
     if (e.pointerType === 'touch') {
       const tap = this.tap
       this.tap = null
@@ -1354,7 +1422,8 @@ export class BuildMode {
   }
 
   private onWheel(e: WheelEvent): void {
-    if (!this.onCanvas(e) || this.tool === 'erase') return
+    // A pinch, and any wheel with nothing to turn or size, is the camera's (ChaseCamera.zoom).
+    if (!this.onCanvas(e) || this.tool === 'erase' || this.tool === 'none' || e.ctrlKey) return
     e.preventDefault()
     e.stopImmediatePropagation()
     const step = e.deltaY > 0 ? 1 : -1
@@ -1363,112 +1432,168 @@ export class BuildMode {
   }
 
   // -------------------------------------------------------------------------------------------
-  // The dock
+  // The card
 
+  /** `tip` names the button and, where it has one, its key. */
   private button(label: string, tip: string, run: () => void, path?: string): HTMLButtonElement {
     const b = el('button', 'mb-tool')
     b.type = 'button'
     if (path) { b.innerHTML = icon(path); b.setAttribute('aria-label', label) } else b.textContent = label
-    b.title = tip
-    b.addEventListener('click', e => { e.stopPropagation(); run(); b.blur() })
+    b.dataset.tip = tip
+    // Clicked with a mouse or a finger it lets the focus go, or the next Space or Enter would press it again.
+    b.addEventListener('click', e => { run(); if (e.detail) b.blur() })
     return b
   }
 
+  /** A camera button that goes on for as long as it is held. */
+  private holding(label: string, path: string, turn: number, zoom: number): HTMLButtonElement {
+    const b = this.button(label, label, () => {}, path)
+    const { signal } = this.abort
+    b.addEventListener('pointerdown', e => { b.setPointerCapture(e.pointerId); this.host.moveCamera(turn, zoom) }, { signal })
+    b.addEventListener('keydown', e => { if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); this.host.moveCamera(turn, zoom) } }, { signal })
+    for (const end of ['pointerup', 'pointercancel', 'lostpointercapture', 'keyup', 'blur'] as const) b.addEventListener(end, () => this.host.moveCamera(0, 0), { signal })
+    return b
+  }
+
+  /** Something to build with. Pressing it takes it in hand, and pressing it again puts it down. */
+  private pickOf(item: PieceKind | Brush | ScatterBrush, run: () => void): HTMLButtonElement {
+    const b = el('button', 'mb-pick')
+    b.type = 'button'
+    b.innerHTML = icon(item.icon)
+    b.append(el('span', '', item.name))
+    b.setAttribute('aria-description', item.blurb)
+    b.setAttribute('aria-pressed', 'false')
+    b.dataset.search = `${item.name} ${item.blurb} build`
+    b.addEventListener('click', e => { run(); if (e.detail) b.blur() })
+    const describe = (on: boolean) => { if (on) this.described = item; else if (this.described === item) this.described = null }
+    b.addEventListener('pointerenter', e => describe(e.pointerType === 'mouse'))
+    b.addEventListener('focus', () => describe(true))
+    for (const end of ['pointerleave', 'click', 'blur'] as const) b.addEventListener(end, () => describe(false))
+    this.picks.set(item, b)
+    return b
+  }
+
+  private shelf(name: Shelf, items: readonly HTMLButtonElement[], open = false): void {
+    const fold = foldOf(name, el('div', 'mb-grid'), open)
+    fold.count.textContent = String(items.length)
+    fold.grid.dataset.search = `${name} build`
+    fold.grid.append(...items)
+    this.shelves.set(name, fold)
+  }
+
   private buildDom(): void {
-    this.chip.type = 'button'
-    this.chip.innerHTML = `${icon('M4 20h16M6 20V10l6-5 6 5v10M10 20v-5h4v5')}<span>Build</span><kbd>${BUILD_KEY.slice(3)}</kbd>`
-    this.chip.title = 'Build your own base here'
-    this.chip.addEventListener('click', e => { e.stopPropagation(); this.toggle(); this.chip.blur() })
+    const { signal } = this.abort
+    this.cameraSwitch = createSwitch('Build camera', { word: false, className: 'mb-camera-switch', signal, onChange: on => { params.set(cameraComesOn.def.id, on); this.fly(on) } })
+    this.cameraRow.setAttribute('role', 'group')
+    this.cameraRow.setAttribute('aria-label', 'Build camera')
+    this.cameraRow.append(
+      this.holding('Turn the view left', 'M5 12a7 7 0 1 0 2.2-5.1M7.2 2.8v4.1h4.1', -1, 0),
+      this.holding('Turn the view right', 'M19 12a7 7 0 1 1-2.2-5.1M16.8 2.8v4.1h-4.1', 1, 0),
+      this.holding('Closer', 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.3 15.3L20 20M10.5 7.8v5.4M7.8 10.5h5.4', 0, -1),
+      this.holding('Farther', 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.3 15.3L20 20M7.8 10.5h5.4', 0, 1),
+      this.button('From above', 'From above, and back', () => this.host.aimCamera('above'), 'M12 3v9M8.5 8.5L12 12l3.5-3.5M3 17l9-3.5 9 3.5-9 3.5z'),
+      this.button('Find my vehicle', 'Find my vehicle', () => this.host.aimCamera('vehicle'), 'M12 7.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9zM12 2.5v5M12 16.5v5M2.5 12h5M16.5 12h5'),
+    )
+    const camera = el('div', 'mb-camera')
+    camera.dataset.scrollHeaderRule = ''
+    camera.append(this.cameraSwitch.element, this.cameraRow)
 
-    const head = el('div', 'mb-head')
-    const title = el('div', 'mb-title', 'Build')
-    const done = this.button('Done', `Leave build mode (${BUILD_KEY.slice(3)} or Esc)`, () => this.close())
-    done.classList.add('mb-done')
-    const t = this.toolButtons
-    // Only for whoever started the world, and only where others can come (renderState). Off until they say so.
-    t.everyone = this.button('Everyone can build', 'Let everyone in this world build in it. What they build stays when you turn this off, and you can remove any of it.',
-      () => { params.set(buildEveryone.def.id, !buildEveryone.value); this.renderState() })
-    t.everyone.classList.add('mb-everyone')
-    t.everyone.setAttribute('role', 'switch')
-    head.append(title, this.count, this.hint, t.everyone, done)
-
-    t.erase = this.button('Remove', 'Remove pieces (X)', () => { this.tool = this.tool === 'erase' ? 'place' : 'erase'; this.renderState() }, 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10 11v6M14 11v6')
-    // The piece is in the drawing: Undo and Redo stand close by with curved arrows of their own.
-    t.left = this.button('Turn left', 'Turn left (Shift R, or the wheel)', () => this.turnBy(-1), 'M8 12h8v8H8zM19.5 10.5A8 8 0 0 0 5 8M4.5 3.5V8H9')
-    t.right = this.button('Turn right', 'Turn right (R, or the wheel)', () => this.turnBy(1), 'M8 12h8v8H8zM4.5 10.5A8 8 0 0 1 19 8M19.5 3.5V8H15')
-    t.smaller = this.button('Smaller', 'Smaller ( [ )', () => this.sizeBy(-1), 'M5 12h14')
-    t.size = this.button('100%', 'Size', () => { if (this.tool !== 'land') this.scale = 1; this.renderState() })
-    t.size.classList.add('mb-read')
-    t.bigger = this.button('Bigger', 'Bigger ( ] )', () => this.sizeBy(1), 'M5 12h14M12 5v14')
-    t.lower = this.button('Lower', 'Lower ( , )', () => this.liftBy(-1), 'M12 4v14M6 13l6 6 6-6')
-    t.lift = this.button('0 m', 'Height above the ground', () => { if (this.tool !== 'land') this.lift = 0; this.renderState() })
-    t.lift.classList.add('mb-read')
-    t.raise = this.button('Raise', 'Raise ( . )', () => this.liftBy(1), 'M12 20V6M6 11l6-6 6 6')
-    t.grid = this.button('Snap', 'Snap to a 2 m grid and to deck centres (G)', () => { this.grid = !this.grid; this.renderState() }, 'M4 9h16M4 15h16M9 4v16M15 4v16')
-    t.shuffle = this.button('Shuffle', 'A different version of this base', () => { this.seed = (this.seed * 1664525 + 1013904223) >>> 0; this.shownShape = '' }, 'M4 7h3l10 10h3M4 17h3l3-3M14 10l3-3h3M18 4l3 3-3 3M18 14l3 3-3 3')
-    t.undo = this.button('Undo', 'Undo (Ctrl Z)', () => this.undo(), 'M8 6L3 10l5 4M3 10h11a6 6 0 0 1 0 12h-2')
-    t.redo = this.button('Redo', 'Redo (Ctrl Shift Z)', () => this.redo(), 'M16 6l5 4-5 4M21 10H10a6 6 0 0 0 0 12h2')
-    t.clear = this.button('Clear', 'Remove everything you built and shaped in this world', () => {
-      // Where friends have built, whose work is chosen on the shelf.
-      if ([...this.clearable().keys()].some(who => who !== null)) { this.clearing = !this.clearing; this.armed = null; this.renderShelf(); this.renderState() }
-      else this.clearTwice(null)
-    })
-    this.tools.append(t.erase, el('i'), t.left, t.right, el('i'), t.smaller, t.size, t.bigger, el('i'), t.lower, t.lift, t.raise, el('i'), t.grid, t.shuffle, el('i'), t.undo, t.redo, t.clear)
-
+    this.finishRow.setAttribute('role', 'group')
+    this.finishRow.setAttribute('aria-label', 'Finish')
+    this.finishRow.append(el('span', '', 'Finish'))
     for (const finish of FINISHES) {
       const b = el('button', 'mb-finish')
       b.type = 'button'
-      b.title = `Finish: ${finish.name}`
-      b.setAttribute('aria-label', b.title)
+      b.dataset.tip = finish.name
+      b.setAttribute('aria-label', `Finish: ${finish.name}`)
       b.style.setProperty('--swatch', finish.swatch)
       b.dataset.finish = finish.id ?? ''
-      b.addEventListener('click', e => { e.stopPropagation(); this.finish = finish.id; this.shownShape = ''; this.renderState(); b.blur() })
+      b.addEventListener('click', e => { this.finish = finish.id; this.shownShape = ''; this.renderState(); if (e.detail) b.blur() })
       this.finishRow.append(b)
     }
 
+    for (const group of PIECE_GROUPS) this.shelf(group, PIECE_KINDS.filter(k => k.group === group).map(k => this.pickOf(k, () => this.choose(k))), group === PIECE_GROUPS[0])
+    if (this.host.reshape) {
+      this.shelf(LAND, BRUSHES.map(b => this.pickOf(b, () => this.chooseBrush(b))))
+      this.shelf(PLANTS, [])
+    }
+
+    // Only for whoever started the world, and only where others can come (renderState). Off until they say so.
+    this.everyone = createSwitch('Everyone can build', { className: 'mb-everyone', signal, onChange: on => { params.set(buildEveryone.def.id, on); this.renderState() } })
+    this.everyone.element.title = 'Let everyone in this world build in it. What they build stays when you turn this off, and you can remove any of it.'
+    const t = this.toolButtons
+    t.clear = el('button', 'panel-action')
+    t.clear.type = 'button'
+    t.clear.addEventListener('click', () => this.clearTwice(null))
+
+    const scroll = el('div', 'mb-scroll')
+    scroll.dataset.cardScroll = ''
+    scroll.append(this.finishRow, ...[...this.shelves.values()].map(fold => fold.element), this.clearing.element, this.everyone.element)
+
+    t.undo = this.button('Undo', 'Undo (Ctrl Z)', () => this.undo(), 'M8 6L3 10l5 4M3 10h11a6 6 0 0 1 0 12h-2')
+    t.redo = this.button('Redo', 'Redo (Ctrl Shift Z)', () => this.redo(), 'M16 6l5 4-5 4M21 10H10a6 6 0 0 0 0 12h2')
+    t.erase = this.button('Remove', 'Remove pieces (X)', () => this.toggleErase(), 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10 11v6M14 11v6')
+    // The piece is in the drawing: Undo and Redo stand close by with curved arrows of their own.
+    t.left = this.button('Turn left', 'Turn left (Shift R)', () => this.turnBy(-1), 'M8 12h8v8H8zM19.5 10.5A8 8 0 0 0 5 8M4.5 3.5V8H9')
+    t.right = this.button('Turn right', 'Turn right (R)', () => this.turnBy(1), 'M8 12h8v8H8zM4.5 10.5A8 8 0 0 1 19 8M19.5 3.5V8H15')
+    t.grid = this.button('Snap', 'Snap to a grid (G)', () => { this.grid = !this.grid; this.renderState() }, 'M4 9h16M4 15h16M9 4v16M15 4v16')
+    t.shuffle = this.button('Shuffle', 'Another version of this base', () => { this.seed = (this.seed * 1664525 + 1013904223) >>> 0; this.shownShape = '' }, 'M4 7h3l10 10h3M4 17h3l3-3M14 10l3-3h3M18 4l3 3-3 3M18 14l3 3-3 3')
+    t.smaller = this.button('Smaller', 'Smaller ( [ )', () => this.sizeBy(-1), 'M5 12h14')
+    t.size = this.button('100%', 'Back to its own size', () => { if (this.tool !== 'land') this.scale = 1; this.renderState() })
+    t.bigger = this.button('Bigger', 'Bigger ( ] )', () => this.sizeBy(1), 'M5 12h14M12 5v14')
+    t.lower = this.button('Lower', 'Lower ( , )', () => this.liftBy(-1), 'M12 4v14M6 13l6 6 6-6')
+    t.lift = this.button('0 m', 'Back to the ground', () => { if (this.tool !== 'land') this.lift = 0; this.renderState() })
+    t.raise = this.button('Raise', 'Raise ( . )', () => this.liftBy(1), 'M12 20V6M6 11l6-6 6 6')
+    const tools = el('div', 'mb-tools')
+    tools.append(t.undo, t.redo, t.erase, t.left, t.right, t.grid, t.shuffle)
+    const stepper = (less: HTMLElement, name: HTMLElement, value: HTMLElement, more: HTMLElement) => {
+      const box = el('div', 'mb-stepper'), middle = el('div')
+      middle.append(name, value)
+      box.append(less, middle, more)
+      return box
+    }
     this.primary.type = 'button'
-    this.primary.addEventListener('click', e => { e.stopPropagation(); this.act(); this.primary.blur() })
+    this.primary.addEventListener('click', e => { this.act(); if (e.detail) this.primary.blur() })
+    const measures = el('div', 'mb-measures')
+    measures.append(stepper(t.smaller, this.sizeName, t.size, t.bigger), stepper(t.lower, this.liftName, t.lift, t.raise), this.primary)
+    const say = el('p', 'mb-say')
+    say.append(this.inHand, this.hint)
+    const foot = el('div', 'mb-foot')
+    foot.append(say, tools, measures)
+    this.body.append(camera, scroll, foot)
+    this.resting = [scroll, tools, measures]
 
-    for (const group of [...PIECE_GROUPS, ...(this.host.reshape ? [LAND] as const : [])]) {
-      const tab = el('button', 'mb-tab', group)
-      tab.type = 'button'
-      tab.dataset.group = group
-      tab.addEventListener('click', e => { e.stopPropagation(); this.group = group; this.clearing = false; this.renderShelf(); this.renderState(); tab.blur() })
-      this.tabs.append(tab)
-    }
-
-    const lower = el('div', 'mb-lower')
-    lower.append(this.tools, this.finishRow, this.primary)
-    this.dock.append(head, this.tabs, this.shelf, lower)
-    this.dock.hidden = true
-    // Presses on the dock are not presses on the world behind it.
-    for (const name of ['pointerdown', 'pointerup', 'wheel', 'click'] as const) {
-      this.dock.addEventListener(name, e => e.stopPropagation())
-      this.chip.addEventListener(name, e => e.stopPropagation())
-    }
     this.courseChip.hidden = true
     this.courseChip.setAttribute('role', 'status')
-    document.body.append(this.chip, this.dock, this.courseChip)
-    this.renderShelf()
+    document.body.append(this.courseChip)
+    this.renderPlants()
     this.renderState()
   }
 
-  /**
-   * The dock for a player who may only look (a guest in a host's world, or anyone while the build
-   * is not theirs to change): its tabs, cards, tools and finishes are dimmed (build-mode.css
-   * .is-view-only) and inert, so nothing there takes a click or the keyboard's focus and nothing
-   * looks live. The line that says why (renderHint) and Done are what is left.
-   */
+  /** The planting brushes this world has plants for. */
+  private renderPlants(): void {
+    const fold = this.shelves.get(PLANTS)
+    if (!fold) return
+    const kinds = this.host.scatterKinds?.() ?? []
+    if (fold.element.dataset.kinds === kinds.join()) return
+    fold.element.dataset.kinds = kinds.join()
+    const brushes = scatterBrushesFor(kinds)
+    if (this.tool === 'land' && 'scatter' in this.brush) this.putDown()
+    fold.grid.replaceChildren(...brushes.map(b => this.pickOf(b, () => this.chooseBrush(b))))
+    fold.count.textContent = String(brushes.length)
+    fold.element.hidden = !brushes.length
+  }
+
+  /** What rests while the build is not theirs to change for a moment (the room's copy has yet to come, or its builder is away). */
+  private resting: HTMLElement[] = []
   private viewOnly = false
   private setViewOnly(on: boolean): void {
     if (on === this.viewOnly) return
     this.viewOnly = on
-    this.dock.classList.toggle('is-view-only', on)
-    for (const part of [this.tabs, this.shelf, this.tools, this.finishRow, this.primary]) part.inert = on
+    this.body.classList.toggle('is-view-only', on)
+    for (const part of this.resting) part.inert = on
   }
 
-  /** True while the shelf shows whose work can be cleared, in place of what can be built. */
-  private clearing = false
   /** What a second press would clear, for a few seconds after the first. */
   private armed: { who: string | null; until: number } | null = null
 
@@ -1481,81 +1606,62 @@ export class BuildMode {
     this.renderState()
   }
 
+  private shownClearing = ''
+  /** One button for each person whose work this player may clear, their own first. */
   private renderClearing(): void {
-    this.shelf.replaceChildren(...[...this.clearable()].map(([who, count]) => {
-      const card = el('button', 'mb-card'), sure = this.armed?.who === who
-      card.type = 'button'
-      card.classList.toggle('is-on', sure)
-      card.innerHTML = icon('M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13')
-      card.append(el('span', 'mb-name', `${who ?? 'Yours'} (${count})${sure ? '?' : ''}`),
-        el('span', 'mb-blurb', sure ? 'Press again to remove all of it. Undo brings it back.' : `Everything ${who ?? 'you'} built and shaped here.`))
-      card.addEventListener('click', e => { e.stopPropagation(); this.clearTwice(who) })
-      return card
-    }))
-  }
-
-  private renderShelf(): void {
-    for (const tab of this.tabs.children) tab.classList.toggle('is-on', !this.clearing && (tab as HTMLElement).dataset.group === this.group)
-    if (this.clearing) { this.renderClearing(); return }
-    if (this.group === LAND) {
-      this.shelf.replaceChildren(...[...BRUSHES, ...scatterBrushesFor(this.host.scatterKinds?.())].map(brush => {
-        const card = el('button', 'mb-card')
-        card.type = 'button'
-        card.classList.toggle('is-on', brush === this.brush && this.tool === 'land')
-        card.innerHTML = icon(brush.icon)
-        card.append(el('span', 'mb-name', brush.name), el('span', 'mb-blurb', brush.blurb))
-        card.addEventListener('click', e => { e.stopPropagation(); this.chooseBrush(brush); card.blur() })
-        return card
-      }))
-      return
-    }
-    this.shelf.replaceChildren(...PIECE_KINDS.filter(k => k.group === this.group).map(kind => {
-      const card = el('button', 'mb-card')
-      card.type = 'button'
-      card.classList.toggle('is-on', kind === this.kind && this.tool === 'place')
-      card.innerHTML = icon(kind.icon)
-      card.append(el('span', 'mb-name', kind.name), el('span', 'mb-blurb', kind.blurb))
-      card.addEventListener('click', e => { e.stopPropagation(); this.choose(kind); card.blur() })
-      return card
+    const clearable = this.clearable(), own = this.toolButtons.clear
+    const label = (who: string | null, count: number) => this.armed?.who === who ? 'Press again to clear' : `${who ?? 'What I built'} (${count})`
+    this.clearing.count.textContent = String([...clearable.values()].reduce((sum, n) => sum + n, 0))
+    own.disabled = !clearable.has(null)
+    own.textContent = label(null, clearable.get(null) ?? 0)
+    own.classList.toggle('is-warning', !!this.armed && this.armed.who === null)
+    const others = [...clearable].filter((entry): entry is [string, number] => entry[0] !== null)
+    const now = others.map(([who, count]) => label(who, count)).join('|')
+    if (now === this.shownClearing && this.clearing.grid.children.length) return
+    this.shownClearing = now
+    this.clearing.grid.replaceChildren(own, ...others.map(([who, count]) => {
+      const b = el('button', 'panel-action', label(who, count))
+      b.type = 'button'
+      b.classList.toggle('is-warning', this.armed?.who === who)
+      b.addEventListener('click', () => this.clearTwice(who))
+      return b
     }))
   }
 
   private renderState(): void {
     const t = this.toolButtons
-    if (!t.clear) return
-    t.everyone.hidden = !this.live || !this.host.room!.isBuilder
-    t.everyone.setAttribute('aria-checked', String(buildEveryone.value))
+    if (!t.raise) return
+    const page = document.documentElement.classList
+    page.toggle('mira-building', this.isActive)
+    page.toggle('mira-build-in-hand', this.opened && this.tool !== 'none')
+    this.cameraSwitch.set(this.flying)
+    this.cameraRow.inert = !this.flying
+    this.cameraRow.classList.toggle('is-off', !this.flying)
+    this.everyone.element.hidden = !this.live || !this.host.room!.isBuilder
+    this.everyone.set(buildEveryone.value)
     const placing = this.tool === 'place'
     const shaping = this.tool === 'land'
     const sized = (shaping && !this.brush.path) || (placing && !this.kind.fixedSize && !this.kind.form)
     const lifted = shaping ? this.sculptKind === SCULPT.raise || this.sculptKind === SCULPT.carve : placing && this.kind.form !== 'span'
-    t.erase.classList.toggle('is-on', this.tool === 'erase')
-    t.grid.classList.toggle('is-on', this.grid)
+    const on = (b: HTMLElement, is: boolean) => { b.classList.toggle('is-on', is); b.setAttribute('aria-pressed', String(is)) }
+    on(t.erase, this.tool === 'erase')
+    on(t.grid, this.grid)
+    this.sizeName.textContent = shaping ? 'Width' : 'Size'
     t.size.textContent = shaping ? `${this.brushWidth} m` : `${Math.round(this.scale * 100)}%`
-    t.size.title = shaping ? 'Brush width' : 'Size'
+    this.liftName.textContent = shaping ? 'Strength' : 'Height'
     t.lift.textContent = shaping ? `${this.brushStrength} m` : `${this.lift > 0 ? '+' : ''}${this.lift} m`
-    t.lift.title = shaping ? 'Brush strength' : 'Height above the ground'
     for (const b of [t.smaller, t.size, t.bigger]) b.disabled = !sized
     for (const b of [t.lower, t.lift, t.raise]) b.disabled = !lifted
     for (const b of [t.left, t.right]) b.disabled = !placing || this.kind.form === 'span'
-    t.shuffle.hidden = !placing || this.kind.form !== 'base'
-    t.undo.disabled = !this.history.length
-    t.redo.disabled = !this.undone.length
-    const clearable = this.clearable()
-    if (this.clearing && ![...clearable.keys()].some(who => who !== null)) { this.clearing = false; this.renderShelf() }
-    t.clear.disabled = !clearable.size
-    t.clear.classList.toggle('is-on', this.clearing)
-    t.clear.textContent = !this.clearing && this.armed ? 'Clear all?' : 'Clear'
-    for (const b of this.finishRow.children) b.classList.toggle('is-on', ((b as HTMLElement).dataset.finish || undefined) === this.finish)
-    if (this.clearing) this.renderClearing()
-    else for (const card of this.shelf.children) {
-      const name = card.querySelector('.mb-name')?.textContent
-      card.classList.toggle('is-on', (placing && name === this.kind.name) || (shaping && name === this.brush.name))
-    }
+    t.shuffle.disabled = !placing || this.kind.form !== 'base'
+    t.undo.disabled = !this.history.length || !this.canEdit
+    t.redo.disabled = !this.undone.length || !this.canEdit
+    for (const b of this.finishRow.children) if ((b as HTMLElement).dataset.finish !== undefined) on(b as HTMLElement, ((b as HTMLElement).dataset.finish || undefined) === this.finish)
+    for (const [item, b] of this.picks) on(b, item === (placing ? this.kind : shaping ? this.brush : null))
+    this.renderClearing()
     // A guest's count is their own: how much of the world is still theirs to fill.
     const { used, most } = this.guest && this.canEdit ? this.host.room!.allowance('piece') : { used: this.now.p.length, most: MAX_PIECES }
-    this.count.textContent = `${used} of ${most}`
-    this.chip.classList.toggle('has-pieces', this.now.p.length > 0)
+    this.summary = `${used} of ${most}`
   }
 
   private lastHint = ''
@@ -1564,13 +1670,11 @@ export class BuildMode {
     let text: string
     let action = 'Place'
     let can = false
+    let name = this.tool === 'none' ? 'Nothing in hand' : this.tool === 'erase' ? 'Remove' : this.tool === 'land' ? this.brush.name : this.kind.name
     if (!this.canEdit) {
-      const room = this.host.room
-      text = !this.live ? 'Building is for solo worlds for now. Your base comes back when you have this world to yourself.'
-        : room!.mayEdit && room!.heldWorld !== this.key ? 'Nothing can be built here until the player who started this world is back.'
-        : room!.mayEdit ? 'Fetching what is built in this world.'
-          : room!.builderHere ? 'Only the player who started this world builds here. What they build and shape, you see and drive on.'
-            : 'The player who started this world is away, and only they build here. What they built stays. To build your own, start a new world.'
+      text = this.host.room!.heldWorld !== this.key ? 'Nothing can be built here until the player who started this world is back.' : 'Fetching what is built in this world.'
+    } else if (this.tool === 'none') {
+      text = 'Choose a piece to build with, or a brush to shape the land.'
     } else if (this.rule) {
       text = this.rule
       action = this.tool === 'land' ? 'Shape' : this.tool === 'erase' ? 'Remove' : 'Place'
@@ -1612,13 +1716,15 @@ export class BuildMode {
         : this.parkedUnder ? 'A vehicle is in the way. Build beside it, or wait until it is clear.'
           : touch ? 'Tap the ground, a deck or a roof.' : 'Point at the ground, a deck or a roof.'
     }
+    if (this.canEdit && this.described) { name = this.described.name; text = this.described.blurb }
     if (this.notice) {
       if (performance.now() < this.notice.until) text = this.notice.text
       else this.notice = null
     }
-    const state = `${text}|${action}|${can}`
+    const state = `${name}|${text}|${action}|${can}`
     if (state === this.lastHint) return
     this.lastHint = state
+    this.inHand.textContent = name
     this.hint.textContent = text
     this.primary.textContent = action
     this.primary.disabled = !can

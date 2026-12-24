@@ -18,16 +18,17 @@ import { PIECE_KINDS } from '../../src/build/playerBase'
 import { RoomBuild } from '../../src/build/roomBuild'
 import { joinRoom } from './joinRoom'
 
-/** As much of a page as the dock needs: it is made and labelled, never drawn. */
+/** As much of a page as the Build card needs: it is made and labelled, never drawn. */
 class El {
   children: El[] = []; dataset: Record<string, string> = {}; attributes: Record<string, string> = {}
-  classes = new Set<string>(); hidden = false; disabled = false; inert = false; title = ''; type = ''; innerHTML = ''
+  classes = new Set<string>(); hidden = false; disabled = false; inert = false; checked = false; open = false; title = ''; type = ''; innerHTML = ''
   style = { setProperty: () => {} }
   private words = ''; private heard: [string, (e: unknown) => void][] = []
   classList = {
     add: (c: string) => { this.classes.add(c) }, remove: (c: string) => { this.classes.delete(c) }, contains: (c: string) => this.classes.has(c),
     toggle: (c: string, on = !this.classes.has(c)) => { if (on) this.classes.add(c); else this.classes.delete(c) },
   }
+  get className(): string { return [...this.classes].join(' ') }
   set className(v: string) { this.classes = new Set(v.split(' ')) }
   get textContent(): string { return this.words + this.children.map(c => c.textContent).join('') }
   set textContent(v: string) { this.words = v; this.children = [] }
@@ -47,37 +48,43 @@ let room: Room
 let page: { store: Map<string, string>; frames: (() => void)[] }
 const PAD = PIECE_KINDS.find(k => k.id === 'pad')!, GATE = PIECE_KINDS.find(k => k.id === 'gate')!
 
-interface Dock { toolButtons: Record<string, El>; hint: El; count: El; tool: string; kind: unknown; brushRadius: number; choose(k: unknown): void; chooseBrush(b: unknown): void; pick: () => unknown; stroke: unknown }
+interface Fold { grid: El }
+interface Dock { toolButtons: Record<string, El>; hint: El; summary: string; shelves: Map<string, Fold>; everyone: { element: El; checked: boolean }; tool: string; kind: unknown; brushRadius: number; choose(k: unknown): void; chooseBrush(b: unknown): void; pick: () => unknown; stroke: unknown }
 
 function player(name: string, token: string, store = new Map<string, string>(), online = true) {
   const mine = { store, frames: [] as (() => void)[] }
   const on = <T>(run: () => T): T => { const was = page; page = mine; try { return run() } finally { page = was } }
   const copy = new RoomBuild()
-  const me = { key: KEY, vehicle: { x: 900, y: 31, z: 900 }, bots: [] as { x: number; y: number; z: number }[], reshaped: 0, standing: 0 }
+  const me = { key: KEY, vehicle: { x: 900, y: 31, z: 900 }, bots: [] as { x: number; y: number; z: number }[], reshaped: 0, standing: 0,
+    /** The Build card in the side panel, whether it is open, and whether its camera flies. */
+    card: false, open: false, flying: false, holds: true }
   let net: ReturnType<typeof joinRoom> | null = null
   const rebuilt: (() => void)[] = []
   const host: BuildHost = {
     canvas: new El() as never, camera: new THREE.PerspectiveCamera(), room: copy,
     heightAt: () => 30, liquidHeightAt: () => -Infinity, look: () => 0, worldKey: () => me.key, playing: () => true, touch: () => false,
     setPlayerBases: placements => { me.standing = placements.length }, setPreview: () => {}, movePreview: () => {},
-    onWorldRebuilt: run => { rebuilt.push(run); return () => {} }, enterFreeCamera: () => {}, leaveFreeCamera: () => {},
+    onWorldRebuilt: run => { rebuilt.push(run); return () => {} }, 
+    card: body => { me.card = body !== null; if (!body) me.open = false }, cardOpen: () => me.open,
+    buildCamera: reach => { me.flying = reach !== null }, buildCameraHolds: () => me.holds, moveCamera: () => {}, aimCamera: () => {},
     solo: () => !net, reshape: () => { me.reshaped++ }, vehicle: () => me.vehicle, others: () => me.bots, bots: () => me.bots, worldSize: () => 4096,
   }
   const mode = on(() => new BuildMode(host)), dock = mode as unknown as Dock
   const join = () => { net = joinRoom(room, name, true, token, copy, token.slice(0, 1).repeat(32)) }
   if (online) on(join)
+  /** The card is opened by its header and seen open a frame later. */
+  const openCard = () => { if (me.open) return; me.open = true; for (const run of mine.frames.splice(0)) run() }
   const at = (x: number, z: number) => { dock.pick = () => ({ x, y: 30, z }) }
   return {
     mode, dock, copy, me, store, on, rebuilt,
     get net() { return net! },
     /** One frame of this player's game, after what the room has said. */
     frame: () => on(() => { net?.pump(); for (const run of mine.frames.splice(0)) run() }),
-    build: (x: number, z = 0, kind = PAD) => on(() => { if (!mode.isActive) mode.open(); dock.choose(kind); at(x, z); mode.act() }),
-    /** Press and let go of a Land tab brush, by its card's place. */
+    build: (x: number, z = 0, kind = PAD) => on(() => { openCard(); if (dock.tool !== 'place' || dock.kind !== kind) dock.choose(kind); at(x, z); mode.act() }),
+    /** Press and let go of a Land brush, by its place in the fold. */
     brush: (x: number, z: number, card = 0) => on(() => {
-      if (!mode.isActive) mode.open()
-      ;(mode as unknown as { group: string; renderShelf(): void }).group = 'Land'; (mode as unknown as { renderShelf(): void }).renderShelf()
-      if (dock.tool !== 'land' || card !== last) { (mode as unknown as { shelf: El }).shelf.children[card].click(); last = card }
+      openCard()
+      if (dock.tool !== 'land' || card !== last) { dock.shelves.get('Land')!.grid.children[card].click(); last = card }
       at(x, z); mode.act()
     }),
     undo: () => on(() => mode.undo()), redo: () => on(() => mode.redo()), clear: (who?: string) => on(() => mode.clear(who)),
@@ -224,29 +231,67 @@ describe('a world friends built in', () => {
   })
 })
 
-describe('a guest\'s own dock', () => {
+describe('the Build card', () => {
+  const pad = (who: Player) => who.dock.shelves.get('Foundations')!.grid.children[0]
+  const open = (who: Player) => { who.me.open = true; play(100, who) }
+
+  it('changes nothing until something is picked from it, and gives everything back when it closes', () => {
+    const me = player('Me', HOST, undefined, false)
+    play(100, me); open(me)
+    expect([me.mode.isActive, me.me.flying]).toEqual([false, false])
+    me.on(() => { me.mode.act(); pad(me).click() })
+    expect([me.mode.isActive, me.me.flying, me.dock.tool]).toEqual([true, true, 'place'])
+    // Pressed again it is put down. The camera stays until its own switch or the card says otherwise.
+    me.on(() => pad(me).click())
+    expect([me.dock.tool, me.me.flying]).toEqual(['none', true])
+    me.on(() => pad(me).click()); me.me.open = false; play(100, me)
+    expect([me.mode.isActive, me.me.flying, me.dock.tool]).toEqual([false, false, 'none'])
+    // Opened again it does not go on building by itself.
+    open(me)
+    expect([me.mode.isActive, me.me.flying]).toEqual([false, false])
+  })
+
+  it('leaves the camera alone for a player who turned it off, and lets go of it when they change camera', () => {
+    const me = player('Me', HOST, undefined, false)
+    play(100, me); open(me)
+    me.on(() => pad(me).click())
+    // C, or the Camera setting: theirs now, with the piece still in hand.
+    me.me.holds = false; play(100, me)
+    expect([me.me.flying, me.dock.tool]).toEqual([false, 'place'])
+    me.me.holds = true
+    params.set('build.camera', false)
+    try {
+      me.me.open = false; play(100, me); open(me)
+      me.on(() => pad(me).click())
+      expect([me.me.flying, me.mode.isActive]).toEqual([false, true])
+    } finally { params.set('build.camera', true) }
+  })
+})
+
+describe('a guest\'s own card', () => {
   it('says how much is still theirs, will not take away another\'s piece, and closes with the world', () => {
     const host = player('Host', HOST), sam = player('Sam', SAM)
     host.build(0); play(1000, host, sam)
-    const chip = () => (document as unknown as { documentElement: El }).documentElement.classes.has('mira-can-build')
-    sam.frame()
-    expect(chip()).toBe(false)
+    // No card for a player who may not build here.
+    expect([host.me.card, sam.me.card]).toEqual([true, false])
     open(host); play(300, host, sam)
     sam.build(200); play(1000, host, sam)
-    expect(sam.dock.count.textContent).toBe('1 of 40')
-    expect(host.dock.count.textContent).toBe('2 of 240')
+    expect(sam.me.card).toBe(true)
+    expect(sam.dock.summary).toBe('1 of 40')
+    expect(host.dock.summary).toBe('2 of 240')
     sam.on(() => { sam.dock.tool = 'erase'; sam.dock.pick = () => ({ x: 0, y: 30, z: 0 }) }); sam.frame()
     expect(sam.dock.hint.textContent).toContain('Host built this')
     sam.on(() => sam.mode.act()); play(800, host, sam)
     expect(new Set(host.xs())).toEqual(new Set([0, 200]))
-    expect(sam.dock.toolButtons.everyone.hidden).toBe(true)
-    expect(host.dock.toolButtons.everyone.hidden).toBe(false)
-    expect(host.dock.toolButtons.everyone.attributes['aria-checked']).toBe('true')
+    expect(sam.dock.everyone.element.hidden).toBe(true)
+    expect(host.dock.everyone.element.hidden).toBe(false)
+    expect(host.dock.everyone.checked).toBe(true)
     // Their brush is no wider than the world lets it be.
     sam.brush(700, 700); sam.on(() => { for (let i = 0; i < 20; i++) (sam.mode as unknown as { sizeBy(n: number): void }).sizeBy(1) })
     expect(sam.dock.toolButtons.size.textContent).toBe('60 m')
     open(host, false); play(300, host, sam)
     expect(sam.dock.toolButtons.clear.disabled).toBe(true)
+    expect([sam.me.card, sam.mode.isActive, sam.me.flying]).toEqual([false, false, false])
   })
 
   it('keeps a friend\'s new piece out of the world while it stands where this player is', () => {

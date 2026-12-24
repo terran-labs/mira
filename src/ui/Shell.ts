@@ -81,7 +81,7 @@ import { ColorPaletteModal } from './ColorPaletteModal'
 import { PauseGestureTracker, attachPauseGestures } from './pauseGesture'
 import { PauseOrbitController, attachPauseOrbit } from './pauseOrbit'
 import { installTooltips } from './tooltip'
-import { Inspector } from './inspector/Inspector'
+import { Inspector, type ExtraCardOptions } from './inspector/Inspector'
 import { buggyForwardHeld, FocusHud, omegaRideDriveTelemetry } from './inspector/FocusHud'
 import { bindSwitch, switchWord } from './inspector/switch'
 import { RaceHud, type RaceRole } from './RaceHud'
@@ -1054,7 +1054,7 @@ export class Shell implements System {
     let outside: { id: number; x: number; y: number; at: number } | null = null
     // All touch screens (phones, foldables, tablets) show Close controls and allow tapping any
     // non-button area outside the open controls to close them and return to driving.
-    const panelsUp = () => this.touch.available && this.playing && this.inspector.open
+    const panelsUp = () => this.touch.available && this.playing && this.inspector.open && !this.worldInUse()
     const beside = (event: PointerEvent) => {
       const target = event.target
       if (!(target instanceof Element)) return false
@@ -2777,7 +2777,7 @@ export class Shell implements System {
     return locked
   }
   /** Add a card to the end of the sidebar's stack (Players, Chat). */
-  addCard(id: string, title: string, body: HTMLElement, summary: () => string): HTMLElement { return this.inspector.addCard(id, title, body, summary) }
+  addCard(id: string, title: string, body: HTMLElement, summary: () => string, options?: ExtraCardOptions): HTMLElement { return this.inspector.addCard(id, title, body, summary, options) }
   /** Take an added card out of the stack. */
   removeCard(id: string): void { this.inspector.removeCard(id) }
   /** Refit an open card after an internal view or tab switch. */
@@ -2793,6 +2793,13 @@ export class Shell implements System {
     if (Math.round(interfaceMode.value) !== 0) setInterfaceMode(0)
     this.showPanels(); this.inspector.revealCard(id)
   }
+  /** Whether a card is open and the panels are showing it. */
+  cardShown(id: string): boolean { return this.inspector.open && this.inspector.isCardOpen(id) }
+  /**
+   * True while the open world takes presses for something other than driving (build mode, #542): a drive key then
+   * leaves the cursor free, and a tap beside the panels is the world's and does not close them.
+   */
+  worldInUse: () => boolean = () => false
   private modeBeforeCard: number | null = null
   /** True while the sidebar is showing. */
   get panelsOpen(): boolean { return this.inspector.open }
@@ -3433,7 +3440,7 @@ export class Shell implements System {
     const field = (element: unknown) => element instanceof HTMLElement && (element.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(element.tagName) || element.closest('[role=listbox]') !== null)
     // The vehicle picker owns the arrow keys while it has focus (a radiogroup), as a list does.
     const typing = chatTyping || field(event.target) || field(document.activeElement) || (event.target instanceof Element && event.target.closest('[role=radiogroup], [role=slider]') !== null)
-    if (!typing && !event.repeat && this.started && !this.menuVisible && DRIVE_KEYS.has(event.code) && this.capturesCursor && document.pointerLockElement !== this.game.canvas) void this.captureCursor()
+    if (!typing && !event.repeat && this.started && !this.menuVisible && DRIVE_KEYS.has(event.code) && this.capturesCursor && !this.worldInUse() && document.pointerLockElement !== this.game.canvas) void this.captureCursor()
     if (event.code === 'Escape') {
       if (event.target instanceof HTMLSelectElement) return
       // The eject dialog, player panel, and chat mute menu close before Escape frees the cursor or pauses.

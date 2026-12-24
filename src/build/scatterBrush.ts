@@ -1,6 +1,6 @@
 /**
  * The scatter brushes of build mode's Land tab (#542): paint the world's own trees and ground
- * flora, or clear them. The stamps and what they do are in scatter.ts; this is the dock's side.
+ * flora, or clear them. The stamps and what they do are in scatter.ts; this is the Build card's side.
  *
  * Which brushes a world offers comes from what it grows (the owner rejected effects for things a
  * world does not have): trees only where the world grows trees, flora only where it has ground
