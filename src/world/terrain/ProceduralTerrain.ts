@@ -1061,8 +1061,8 @@ export class ProceduralTerrain implements Terrain {
   /** The rebuild in progress, if any. A newer one supersedes it. */
   private building = 0
   private built: Promise<void> = Promise.resolve()
-  /** True when no staged rebuild is in progress. */
-  get ready(): boolean { return this.building === 0 }
+  /** True when the ground is the one in the parameters: no rebuild is queued or in progress. */
+  get ready(): boolean { return this.building === 0 && !this.pending }
   /** Resolves when the world in the parameters is fully built (now, if it already is). */
   whenReady(): Promise<void> { return this.built }
 
