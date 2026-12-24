@@ -429,10 +429,10 @@ describe('swapping the player vehicle in place',()=>{
    swapper.dispose();slot.current.dispose();w.physics.free()
   }
  })
- // Bug caught (#970): a Space tap in a Cyber build without thrusters (Knobby, Tracks, Leviathan)
- // left the toggle on, and the swap to Standard carried it, so Standard arrived boosting with no
+ // Bug caught (#970): a Space tap in a Cyber build without thrusters (Knobby, Leviathan; Tracks is
+ // lab only and cannot be swapped into in play) left the toggle on, and the swap to Standard carried it, so Standard arrived boosting with no
  // key held and nothing but another Space press would stop it.
- it.each([['Knobby',1],['Tracks',2],['Leviathan',3]] as const)('a Space tap in Cyber %s does not arrive in Standard as a burning thruster (#970)',(_name,config)=>{
+ it.each([['Knobby',1],['Leviathan',3]] as const)('a Space tap in Cyber %s does not arrive in Standard as a burning thruster (#970)',(_name,config)=>{
   const w=world(),{slot,swapper}=player(w,'cyber')
   try{
    w.step(10)
