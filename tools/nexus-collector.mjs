@@ -39,9 +39,10 @@ const COUNT = /^\s*(?:Tests|Test Files)\s+(?:.*\d+ (?:passed|failed|skipped)|no 
 const COUNT_FAILED = /^\s*(?:Tests|Test Files)\s.*\b[1-9]\d* failed\b|^\s*Errors\s+[1-9]\d* errors?\b|^[#ℹ] fail [1-9]/
 const FAILED_FILE = /\bFAIL\s+(\S+?\.test\.[mc]?[jt]sx?)\b/
 const TYPE_ERROR = /\berror TS\d+:/
-const TYPECHECK = /\b(?:tsc|typecheck)(?:[ _]?(?:exit|rc|code)\s*[= ]?|\s*=)\s*(\d+)\b/i // "tsc exit 2", "TYPECHECK_RC=0"
+const TYPECHECK = /\b(?:tsc|typecheck)(?:(?:[ _]?(?:exit|rc|code|status))+\s*[=:]?|\s*=)\s*(\d+)\b/i // "tsc exit code 2", "TYPECHECK_RC=0"
 // A line that starts with FAIL, or with a word in capitals and says FAIL: how our browser checks and Python's tests report.
-const CHECK_FAILED = /^\s*(?:[A-Z]{2,}\b.*)?(?<!\b0 )\bFAIL(?:ED)?\b|^=+ .*\b[1-9]\d* failed\b/
+// REQUEST FAILED is a request the page gave up, which the smoke test prints in a run that passes.
+const CHECK_FAILED = /^\s*(?!REQUEST FAILED )(?:[A-Z]{2,}\b.*)?(?<!\b0 )\bFAIL(?:ED)?\b|^=+ .*\b[1-9]\d* failed\b/
 const typecheckFailed = (l) => TYPE_ERROR.test(l) || Number(TYPECHECK.exec(l)?.[1] ?? 0) > 0
 const checkFailed = (l) => CHECK_FAILED.test(l) && !FAILED_FILE.test(l) && !TYPE_ERROR.test(l)
 
@@ -72,7 +73,8 @@ export function resultLine(job, lines) {
 }
 
 /** The words of a shell command, with its quotes read and its separators kept as words of their own. */
-const words = (command) => (command.match(/"(?:\\.|[^"\\])*"|'[^']*'|[^\s;|&()<>"']+|[;|&()<>\n]/g) ?? []).map((w) => w.replace(/^(["'])([\s\S]*)\1$/, '$2'))
+const tokens = (command) => command.match(/"(?:\\.|[^"\\])*"|'[^']*'|[^\s;|&()<>"']+|[;|&()<>\n]/g) ?? []
+const words = (command) => tokens(command).map((w) => w.replace(/^(["'])([\s\S]*)\1$/, '$2'))
 const commandOf = (args) => String(args?.at(-1) ?? '').replace(/2>&1/g, ' ')
 const TAKES_VALUE = /^(-t|--testNamePattern|--exclude|--maxWorkers|--minWorkers|--config|-c|--reporter|--root|--dir|--project|--shard|--test-name-pattern|--testTimeout|--retry)$/
 const NARROWS = /(^|\s)(-t|--testNamePattern|--exclude|--shard|--project|--changed|--test-name-pattern|--test-only)(=|\s)/
@@ -180,6 +182,26 @@ export function passedTests(job, state) {
   return [...new Set([...ticked, ...exact, ...types])].sort()
 }
 
+// What a marked job may do besides running tests. None of these can start a test run that is not counted.
+const PLAIN = /^(?:echo|printf|sed|cp|mv|rm|mkdir|diff|grep|cat|head|tail|wc|cd|test|\[|true|exit|set|git (?:checkout|restore|show|diff|apply|revert|cherry-pick|log|status|rev-parse)|npx tsc|npx vitest run|node --test)$/
+
+/** How many test runs a command starts, or null when it does anything else that might start one: npm, a loop, a script. */
+function testsStarted(command) {
+  const all = tokens(command)
+  if (all.some((t) => /`|^".*\$\(/s.test(t))) return null
+  let runs = 0
+  for (let i = 0; i < all.length; i++) {
+    if (i && !/^[;|&(\n]$/.test(all[i - 1])) continue
+    let at = i
+    while (/^(?:[A-Za-z_]\w*=.*|!)$/.test(all[at] ?? '')) at++
+    if (at >= all.length || /^[;|&()\n]$/.test(all[at])) continue // only a variable, or nothing between two separators
+    const first = [1, 2, 3].map((n) => all.slice(at, at + n).join(' ')).find((t) => PLAIN.test(t))
+    if (!first) return null
+    if (/run$|--test$/.test(first)) runs++
+  }
+  return runs
+}
+
 const MARKED = /(?:\bvitest run|\bnode --test)\b[^;&|<>()\n]*[;\n]\s*echo\s+["']?[\w .-]*WANT_FAIL=\$\?/g
 
 /**
@@ -190,20 +212,24 @@ const MARKED = /(?:\bvitest run|\bnode --test)\b[^;&|<>()\n]*[;\n]\s*echo\s+["']
 export function meantToFail(job, state) {
   if (state !== 'failed' || job.rc !== 0) return null
   const command = commandOf(job.args), { runs, failing, typecheck, checks } = readJob(job)
-  const marks = command.split('WANT_FAIL').length - 1, started = command.match(/\bvitest run\b|\bnode --test\b/g)?.length ?? 0
-  if (!marks || marks !== command.match(MARKED)?.length || runs.length < started) return null // fewer: one ended before it could report
+  const marks = command.split('WANT_FAIL').length - 1
+  if (!marks || marks !== command.match(MARKED)?.length || runs.length !== testsStarted(command)) return null // fewer: one ended before it could report
   if (typecheck || checks.length || !failing.length || !failing.every((r) => r.id && r.wanted)) return null
   return failing[0].wanted
 }
 
-const SAYS_SO = [/WANT_FAIL|should fail|must not be 0|failure is what|\bunfixed\b|\bred ?-?proof|\bold[_ ](?:game[_ ])?code|\bwithout the\b/i, /! ?(?:npx |\S*\/)?vitest run/,
+const SAYS_SO = [/should fail|must not be 0|failure is what|\bunfixed\b|\bred ?-?proof|\bold[_ ](?:game[_ ])?code|\bwithout the\b/i, /! ?(?:npx |\S*\/)?vitest run/,
   /\bgit show [\w~^.-]+:(?:src|shared|server)\/\S+ > \S/, /\bgit checkout (?:-q )?(?!HEAD -)[\w~^.-]+ -- (?:src|shared|server)/]
 
-/** Words that sound as if a failure was wanted, for the person who settles it. They excuse nothing. */
+/**
+ * Words that sound as if a failure was wanted, for the person who settles it. They excuse nothing. A mark
+ * comes before any other phrase: when it did not excuse the job, something else failed beside the proof.
+ */
 export function mayBeMeant(job, state) {
   if (state !== 'failed') return null
-  const said = [...String(job.args?.at(-1) ?? '').split(/;|&&|\|\||\n|["']/), ...(job.evidence ?? []).flat().filter((l) => /^=+ /.test(l)), job.name ?? '']
-  return said.map((t) => t.trim()).find((t) => SAYS_SO.some((p) => p.test(t)))?.slice(0, 200) ?? null
+  const said = [...String(job.args?.at(-1) ?? '').split(/;|&&|\|\||\n|["']/), ...(job.evidence ?? []).flat().filter((l) => /^=+ |WANT_FAIL/.test(l)), job.name ?? ''].map((t) => t.trim())
+  const mark = said.find((t) => t.includes('WANT_FAIL'))
+  return (mark ? mark.slice(Math.max(0, mark.indexOf('WANT_FAIL') - 100)) : said.find((t) => SAYS_SO.some((p) => p.test(t))))?.slice(0, 200) ?? null
 }
 
 /** One job in the ledger's row format, with a few fields more. */

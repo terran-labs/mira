@@ -39,8 +39,8 @@ test('a job with no usable result is lost, never passed', () => {
 
 // Bug: a typecheck error, a browser check that failed or an error outside any test ended 0, and nobody was told.
 test('a failure that is not a test is a failure too', () => {
-  for (const line of ['server/room.ts(13,74): error TS2300: Duplicate identifier', 'TSC=2', 'tsc exit 1', ' Test Files  1 failed | 3 passed (4)', '      Errors  1 error', 'FAIL TimeoutError: locator.click', 'GL ERROR PROBE: FAILED', 'FAILED (failures=1)', '==== 1 failed, 3 passed in 0.2s ====']) assert.equal(stateOf(job('a', { evidence: [[line]] }), ['rc=0']), 'failed', line)
-  for (const line of ['TSC=0', 'typecheck=0 errors', '      Tests  9 passed (9)', 'SUMMARY 12 PASSED, 0 FAILED', `ok when a run would FAIL`, 'ℹ fail 0']) assert.equal(stateOf(job('a', { evidence: [[line]] }), ['rc=0']), 'passed', line)
+  for (const line of ['server/room.ts(13,74): error TS2300: Duplicate identifier', 'TSC=2', 'tsc exit 1', 'tsc exit code 2', 'typecheck rc: 2', ' Test Files  1 failed | 3 passed (4)', '      Errors  1 error', 'FAIL TimeoutError: locator.click', 'GL ERROR PROBE: FAILED', 'FAILED (failures=1)', '==== 1 failed, 3 passed in 0.2s ====']) assert.equal(stateOf(job('a', { evidence: [[line]] }), ['rc=0']), 'failed', line)
+  for (const line of ['TSC=0', 'typecheck=0 errors', '      Tests  9 passed (9)', 'SUMMARY 12 PASSED, 0 FAILED', 'REQUEST FAILED http://127.0.0.1/a.js net::ERR_ABORTED', 'tsc exit code 0', `ok when a run would FAIL`, 'ℹ fail 0']) assert.equal(stateOf(job('a', { evidence: [[line]] }), ['rc=0']), 'passed', line)
   assert.match(resultLine(job('a', { evidence: [['a.ts(1,1): error TS2300: x']] }), ['rc=0']), /^rc=0, but the typecheck failed; a\.ts/)
   assert.deepEqual(rowOf(job('a', { evidence: [['GL ERROR PROBE: FAILED']] })).failedChecks, ['GL ERROR PROBE: FAILED'])
 })
@@ -147,6 +147,9 @@ test('only the job\'s own mark excuses a failure, and only the run it stands beh
   assert.equal(meantToFail(job('a', { args: [proof], evidence: [[...one(1), 'WANT_FAIL=1'], one(2)] }), 'failed'), null) // and so may one in the job's own file
   for (const words of ['echo "== without the fix"', 'git checkout abc -- src', 'echo WANT_FAIL', '# WANT_FAIL=$?']) assert.equal(meant(`${words}; npx vitest run ${A}`, ...one(1)), null, words)
   assert.equal(meantToFail({ ...ran(`npx vitest run ${A}`, ...one(1)), name: 'old-code-unfixed' }, 'failed'), null)
+  // Bug: a run that the command does not show failed, the proof found no test and printed no count, and its mark excused the other.
+  for (const hidden of ['npm test', 'for f in a b; do npx vitest run $f; done', 'ls tests | xargs npx vitest run', 'bash tools/check.sh', 'A=$(npm test)', 'echo "$(npm test)"', 'echo `npm test`', 'nice npx vitest run x', 'npx vitest --run']) assert.equal(meant(`${hidden}; ${proof}`, ...one(1), 'WANT_FAIL=1'), null, hidden)
+  assert.equal(meant(`sed -i.bak 's/a || b/(c)/' src/x.ts; echo EDITED=$(diff src/x.ts.bak src/x.ts | grep -c '^>') && ${proof}; A=$?; exit 0`, ...one(1), 'WANT_FAIL=1'), 'WANT_FAIL=1')
 })
 
 test('words that sound like a wanted failure are quoted for a person', () => {
@@ -154,6 +157,11 @@ test('words that sound like a wanted failure are quoted for a person', () => {
   assert.match(sounds(`npx vitest run ${A}; echo "== without the fix"`), /without the fix/)
   assert.match(sounds('git show HEAD~1:src/x.ts > src/x.ts'), /^git show/)
   assert.equal(sounds(`npx vitest run ${A}`), null)
+  // Bug: a real failure beside a proof was quoted by the proof's heading, so it looked like a proof that only lacked its mark.
+  const refused = ran(`echo "== without the fix"; npx vitest run ${A}; echo WANT_FAIL=$?; npx vitest run ${B}`, '== without the fix', ...ends(1, '1 failed (1)'), 'WANT_FAIL=1', ...ends(2, '1 failed (1)'))
+  assert.equal(meantToFail(refused, 'failed'), null)
+  assert.match(mayBeMeant(refused, 'failed'), /WANT_FAIL/)
+  assert.match(sounds('bash tools/check.sh # old code', '== without the fix', 'WANT_FAIL=1'), /WANT_FAIL/)
 })
 
 // Bug: a record written before a field existed was read as if the field were empty.
@@ -219,6 +227,10 @@ test('the reader reports every state, writes nothing, and fails when there is no
     for (let since = 0, more = true; more && parts.length < 9;) { const part = JSON.parse(read(since, 0).stdout); parts.push(...part.jobs.filter((j) => j.folder === 'done').map((j) => j.id)); since = part.now; more = part.more }
     assert.deepEqual(parts.sort(), ['d', 'kept', 'nofile'])
     for (const f of ['done/kept.json', 'results/kept.tgz', 'results/kept.txt']) rmSync(join(home, 'mira-queue', f))
+    // Bug: a job that ended during one read came back twice, as running and as done.
+    put('running', 'd', { started: T })
+    assert.deepEqual(JSON.parse(read(0).stdout).jobs.filter((j) => j.id === 'd').map((j) => j.folder), ['done'])
+    rmSync(join(home, 'mira-queue', 'running', 'd.json'))
     // Bug: every read every minute carried two days of results again.
     assert.deepEqual(JSON.parse(read(Date.now() / 1000 + 60).stdout).jobs.map((j) => j.id).sort(), ['r', 'w'])
     assert.deepEqual(readdirSync(home, { recursive: true }).sort(), before)

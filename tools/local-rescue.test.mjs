@@ -130,7 +130,7 @@ function setUp(name) {
     return { ...r, record: JSON.parse(readFileSync(record, 'utf8')) }
   }
   const remote = () => Object.fromEntries(git('ls-remote', 'origin', 'refs/heads/*').split('\n').map((l) => l.split('\t').reverse()).map(([ref, sha]) => [ref.replace('refs/heads/', ''), sha]))
-  return { at, repo, nexus, bin, git, write, commit, tool, remote }
+  return { at, repo, nexus, bin, env, git, write, commit, tool, remote }
 }
 
 // Bug: a scheduled job that already runs at low priority stopped before it read anything (Nexus, 24 December 2026).
@@ -142,7 +142,7 @@ test('it runs when it is started at a lower priority than its own', () => {
 })
 
 test('push sends the ready branches and nothing else; a plain run sends nothing', () => {
-  const { at, bin, git, commit, tool, remote, write, repo } = setUp('push')
+  const { at, bin, env, git, commit, tool, remote, write, repo } = setUp('push')
   const main = git('rev-parse', 'main')
   const branch = (name, path, text = 'x\n') => { git('checkout', '-q', '-b', name, main); return commit(path, text) }
   const good = branch('fix/12-good', 'src/b.ts')
@@ -155,6 +155,22 @@ test('push sends the ready branches and nothing else; a plain run sends nothing'
   branch('fix/17-disguised', 'src/h.ts', 'a\0b\n')
   branch('fix/18-told', 'src/i.ts')
   git('commit', '-q', '--amend', '-m', `use ${FAKE_TOKEN}`)
+  // A repository inside this one, committed by accident. Bug: git grep stops at it, and it held every branch.
+  git('checkout', '-q', '-b', 'fix/19-nested', main)
+  git('update-index', '--add', '--cacheinfo', `160000,${main},nested`)
+  git('commit', '-qm', 'nested')
+  // Deleted on origin because of what it held. This Mac still remembers it, and another branch stands on it.
+  const bare = join(at, 'origin.git'), onOrigin = (...a) => execFileSync('git', ['-C', bare, ...a], { env, encoding: 'utf8' }).trim()
+  const gone = branch('feat/30-private', 'src/key.ts', `const k = '${FAKE_TOKEN}'\n`)
+  git('push', '-q', 'origin', 'feat/30-private')
+  onOrigin('update-ref', '-d', 'refs/heads/feat/30-private')
+  git('checkout', '-q', '-b', 'fix/31-on-top')
+  git('branch', '-qD', 'feat/30-private')
+  commit('src/clean.ts', 'x\n')
+  // The same with a ref that is no branch of origin's at all.
+  branch('fix/33-parked', 'src/key2.ts', `const k = '${FAKE_TOKEN}'\n`)
+  git('update-ref', 'refs/remotes/npc/parked', 'HEAD')
+  commit('src/clean2.ts', 'x\n')
   const theirs = branch('fix/15-moved', 'src/e.ts')
   git('push', '-q', 'origin', 'fix/15-moved')
   git('reset', '-q', '--hard', main)
@@ -179,8 +195,14 @@ test('push sends the ready branches and nothing else; a plain run sends nothing'
   assert.match(row('fix/17-disguised').heldBecause, /binary files/)
   assert.match(row('fix/18-told').heldBecause, /message of an unpushed commit/)
   // Bug: a held branch came with a command to push it, ready to be pasted.
-  for (const r of record.rows) assert.equal(Boolean(r.pushCommand), r.push === 'ready' || r.branch === null, r.branch)
-  assert.match(record.rows.find((r) => r.branch === null).pushCommand, /refs\/heads\/rescue\/loose-/)
+  for (const r of record.rows) assert.equal(Boolean(r.pushCommand), r.push === 'ready', r.branch)
+  // Bug: it was a plain git push, which checks nothing at the time it is pasted.
+  assert.match(row('fix/12-good').pushCommand, /local-rescue\.mjs --push --only fix\/12-good$/)
+  assert.match(record.rows.find((r) => r.branch === null).heldBecause, /git branch fix\/<issue>-<name>/)
+  assert.match(row('fix/19-nested').heldBecause, /another repository/)
+  // Bug: commits that origin had deleted counted as public, so they were neither listed nor searched, and went out below a clean one.
+  assert.equal(git('rev-parse', 'refs/remotes/origin/feat/30-private'), gone)
+  for (const b of ['fix/31-on-top', 'fix/33-parked']) { assert.equal(row(b).unpushed, 2, b); assert.match(row(b).heldBecause, /looks like a secret/, b) }
 
   // Bug: the search for secrets was stopped by its time limit, which read as "none found", and everything was pushed.
   const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
@@ -199,6 +221,24 @@ test('push sends the ready branches and nothing else; a plain run sends nothing'
   assert.deepEqual(remote(), before)
   writeFileSync(join(bin, 'gh'), `#!/bin/sh\ncat "${join(at, 'deleted')}"\n`)
 
+  // Bug: a branch went from origin after the commits had been looked at, and what stood on it went out unseen.
+  branch('feat/40-base', 'src/key3.ts', `const k = '${FAKE_TOKEN}'\n`)
+  git('push', '-q', 'origin', 'feat/40-base')
+  git('checkout', '-q', '-b', 'fix/41-on-base')
+  git('branch', '-qD', 'feat/40-base')
+  commit('src/clean3.ts', 'x\n')
+  git('checkout', '-q', 'main')
+  assert.equal(tool('--only', 'fix/41-on-base').record.rows[0].push, 'ready')
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase " $* " in *" grep "*) "${real}" -C "${bare}" update-ref -d refs/heads/feat/40-base ;; esac\nexec "${real}" "$@"\n`)
+  chmodSync(join(bin, 'git'), 0o755)
+  const raced = tool('--push', '--only', 'fix/41-on-base')
+  rmSync(join(bin, 'git'))
+  assert.equal(raced.status, 1)
+  assert.match(raced.stderr, /origin has changed since/)
+  assert.deepEqual(remote(), before)
+  git('update-ref', '-d', 'refs/remotes/origin/feat/40-base')
+  git('branch', '-qD', 'fix/41-on-base')
+
   assert.equal(tool('--push', '--all').status, 0)
   assert.deepEqual(remote(), { main, 'fix/12-good': good, 'fix/15-moved': theirs })
 })
@@ -216,6 +256,9 @@ test('a second run on the same record does nothing, and a lock left by a dead on
   writeFileSync(lock, String(spawnSync('true').pid)) // ended
   assert.notEqual(tool().record.at, first.at)
   assert.ok(!existsSync(lock))
+  writeFileSync(lock, '') // Bug: an empty lock named process 0, which always answers, and the run went on without a lock of its own.
+  assert.equal(tool().status, 0)
+  assert.ok(!existsSync(lock))
 })
 
 // Bug: one git command that failed ended the run without a word, and the page went on showing the old list as if it were new.
@@ -228,6 +271,20 @@ test('when the repository cannot be read the old rows stay, and the record says 
   const bad = tool()
   assert.equal(bad.status, 1)
   assert.deepEqual([bad.record.ok, bad.record.goodAt, bad.record.rows.length], [false, good.at, 1])
+})
+
+// Bug: one broken worktree kept the whole record from ever being good again.
+test('a worktree that cannot be read is named, and the rest of the record is good', () => {
+  const { at, repo, git, write, tool } = setUp('broken')
+  write('src/a.ts', 'edited\n')
+  git('worktree', 'add', '-q', '-b', 'fix/2-broken', join(at, 'broken'))
+  writeFileSync(join(repo, '.git/worktrees/broken/index'), 'not an index')
+  const r = tool()
+  assert.equal(r.status, 0, r.stderr)
+  assert.deepEqual([r.record.ok, r.record.goodAt], [true, r.record.at])
+  assert.deepEqual(r.record.unreadable.map((u) => u.path), [join(at, 'broken')])
+  assert.deepEqual(r.record.rows.map((row) => row.path), [repo])
+  assert.equal(tool('--only', join(at, 'broken')).record.ok, false) // nothing at all was read
 })
 
 test('backup copies uncommitted files, leaves secrets unread, and sends only what changed after that', () => {
