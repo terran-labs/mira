@@ -13,6 +13,14 @@ Two things do not move:
 - **Any mesh we load is made by us,** by our own scripts or our own hands. No downloaded, bought or scanned mesh, ever, and none used as a base to sculpt over or bake from.
 - **The owner decides.** You run the test and recommend. A new model file ships only after the owner approves that type by name, because it changes the build rules in `AGENTS.md`.
 
+## Vehicles are already decided
+
+**Every vehicle that is fully generated today stays generated** (owner, 24 December 2026, #1065). Players are to build their own vehicles from scratch one day, and customise the ones we have. A vehicle made from parameters can take part in that. A prepared file cannot.
+
+- The head to head below does not apply to these vehicles. Do not recommend a loaded mesh for one.
+- Put the effort into the shared vehicle skin system (`src/vehicles/skins/`) and its parameters wherever you can, so that the next vehicle, and later a player's own, gains from it too.
+- Omega keeps the loaded parts already approved by name, and gains no more.
+
 ## What each route buys and what it costs
 
 | | Generated on the device | Prepared and loaded |
