@@ -23,7 +23,7 @@ import { ROAD_DIST_CAP } from '../generate'
 import { AO_LEAST, CAVITY_FULL_SLOPE, CAVITY_RADII } from '../cavity'
 import { smoothstep } from '../noise'
 import {
-  CAVERN_REACH, VOLUME_HEADROOM, type CavernPlacement, type RockSample,
+  CAVERN_REACH, FLOOR_LIFT, VOLUME_HEADROOM, type CavernPlacement, type RockSample,
   centreline, floorAt, hasChamber, hasLiftedRockFloor, isSpringOutlet, isVolcanoChamber, magmaBasinDrop, openGroundSink, planDistance, rockField, rockFieldColumn, samplePatch, toLocal, toWorld, tunnelEndS,
 } from './cavernShape'
 import { noise3 } from './field'
@@ -653,6 +653,19 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             // steep outlet skin vertices near their field intersections at the throat.
             const delta = skinY - y
             y += isOutlet ? Math.max(-voxel, Math.min(voxel, delta)) : delta
+          }
+          // At ground level the field's 1.4 m smooth minimum scoops out
+          // 35 cm exactly where the cut grass stops. Restore the driven
+          // grade, letting the apron follow the falling hill outside.
+          if (real && distIn < 1 && y < floorY + FLOOR_LIFT && y > floorY - 1.5
+            && original > floorY - 1.5 && nY > 0.3 && planDistance(c, s, t) < 0) {
+            const grade = floorY + FLOOR_LIFT
+            // Never raise the outside apron above the meadow. Keep a
+            // small buried overlap where the terrain falls below grade.
+            y = Math.max(y, Math.min(grade, original - 0.015))
+            // Both sides of the overlap use the clipmap rather than
+            // alternating dotted patches of grass and bare rock.
+            skin = Math.max(skin, 0.95 * (1 - smoothstep(0.08, 0.65, Math.abs(y - original))))
           }
           if (onFloor && c.magmaPool) {
             y -= magmaBasinDrop(c, world.x, world.z)

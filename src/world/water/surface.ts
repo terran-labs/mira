@@ -67,6 +67,7 @@ import { cloudShade } from '../weather/cloudShadow'
 import { enableF16, fastSimplex3, useShaderF16 } from '../../core/shaderF16'
 import { resolvedQualityProfile } from '../../core/quality'
 import { RIVER_DRAPE_DEPTH } from '../terrain/lava'
+import { aerationLight, riverFlow } from './riverFlow'
 import { createMobileSeaSurface } from './mobileSea'
 import { calmLakeOptics, clearLakeOptics } from './calmOptics'
 import { createCanopyBed, type CanopyWorld } from './canopyBed'
@@ -734,7 +735,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
     return createMobileSeaSurface(mode, {
       hermite, invHermite, waterPath, sightPath, callWaterOpacity, waterNoise3DFn,
       callChopSlot, swellSlotF16, waterBodyLiftedF16,
-      chopLostBase, configureWaterBlending, filteredRoughness, riverSkirt: RIVER_SKIRT,
+      chopLostBase, configureWaterBlending, filteredRoughness,
     }, alpineAscentLake, calmLake)
   }
   // The level, waves and shoaling are one body's, the same for every mesh and pass that draws
@@ -1422,12 +1423,13 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       const rxR = float(0).toVar(), rzR = float(0).toVar()
       const active = float(1).sub(settle).mul(near)
       If(active.greaterThan(0.001), () => {
-        const along = riverUv.y.sub(time.mul(flowSpeed))
+        // A spatially varying speed multiplied by clock time shears the UVs without limit.
+        const along = riverUv.y.sub(time.mul(3.6))
         const q = vec3(riverUv.x.mul(0.6), along.mul(0.35), drift).toVar()
         rxR.assign(waterNoise3DFn(q))
         rzR.assign(waterNoise3DFn(q.add(vec3(17.3, 5.1, 0))))
       })
-      const rippleGain = float(0.18).add(steep.mul(0.6)).mul(float(1).sub(settle)).toVar()
+      const rippleGain = float(0.18).add(steep.min(1.2).mul(0.38)).mul(float(1).sub(settle)).toVar()
       const sMag = rippleGain.mul(near).toVar()
       const wKeep = resolved(2.5).toVar()
       out.x.assign(rxR.mul(sMag).mul(wKeep))
@@ -1631,28 +1633,9 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       outFoam.assign(mix(sFoam, sFoam.mul(settle), isRiverF))
     })
     If(uIsRiver, () => {
-      // River breaking whitewater.
-      const d = depth.toVar()
-      If(faceDirection.greaterThan(0).and(settle.lessThan(0.998)).and(d.greaterThan(0.05)), () => {
-        const froude = flowSpeed.mul(inverseSqrt(d.mul(9.81)))
-        const breaking = max(max(max(churn, float(0)), hermite(steep, 0.3, 1.25).mul(0.85)), hermite(froude, 2, 0.5).mul(hermite(d, 0.15, 1 / 0.45)).mul(0.3))
-        const brk = breaking.mul(float(1).sub(settle)).toVar()
-        If(brk.greaterThan(0.002), () => {
-          const ridge = (n: THREE.Node<'float'>) => { const r = float(1).sub(abs(n)).toVar(); const r2 = r.mul(r).toVar(); return r2.mul(r2) }
-          const along = riverUv.y.sub(time.mul(flowSpeed)).toVar()
-          const lace = max(
-            ridge(waterNoise3DFn(vec3(riverUv.x.mul(1.2), along.mul(0.08), drift.mul(0.3)))),
-            ridge(waterNoise3DFn(vec3(riverUv.x.mul(3.3), along.mul(0.2).sub(time.mul(0.3)), drift.mul(0.5).add(9)))).mul(0.85),
-          ).toVar()
-          const laceLo = float(0.62).sub(brk.mul(0.5)).toVar()
-          If(lace.greaterThan(laceLo), () => {
-            const dFade = float(1).toVar()
-            If(d.lessThan(0.3), () => { dFade.assign(hermite(d, 0.05, 4)) })
-            outFoam.assign(max(outFoam, smoothstep(laceLo, float(0.85).sub(brk.mul(0.35)), lace).mul(brk.min(1)).mul(dFade)))
-          })
-        })
-      })
-      outRiverFade.assign(mix(hermite(sightPath(depth, grazingHere), 0.02, 1 / 0.33), float(1), settle).mul(mix(hermite(edge, 0, 1 / RIVER_SKIRT), float(1), settle.mul(whole))).mul(thin))
+      const flow = riverFlow(waterNoise3DFn, riverUv, depth, edge, steep, flowSpeed, churn, riverSlope.w, settle, whole).toVar()
+      outFoam.assign(max(outFoam, flow.x))
+      outRiverFade.assign(flow.y.mul(thin))
     })
     // On Sierra V4, the combined amount is a coverage fraction for the optical terms.
     // Keep full breaking whitewater on flowing rivers (settle = 0) and ease to the calm
@@ -1670,6 +1653,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
     .setGroup(renderGroup)
     .onRenderUpdate(() => -CLARITY_TENTH / Math.max(1e-4, waterClarity.value))
   const extinction = clearLook ? negInvClarity1.mul((calm ?? clearLook).extinction) : negInvClarity1
+  const current = waterModeU.y.mul(float(1).sub(settle)).mul(smoothstep(0.08, 0.58, steep))
   const foamOpacity = foam.mul(0.9)
   const surfaceOpacity = Fn(() => {
     // Plain blending reads along the straight screen ray. Its bed estimate uses the local
@@ -1871,7 +1855,9 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   // The sun's (or the night key's) glint and crest light are drawn as emission but are reflected
   // light: deep in a cave the water cannot see the sky they come from (#715). 1 outside a cave.
   const glint = calm ? sunPathGlow.mul(calm.glint(depth, lakeGust)) : clearLook ? sunPathGlow.mul(clearLook.glint) : sunPathGlow
-  const aboveLight = glint.add(crestLight)
+  // Light scattered inside aerated water persists on the shaded side of the ravine.
+  const sprayLight = aerationLight(foam, current, liquidDaylightNode)
+  const aboveLight = glint.add(crestLight).add(sprayLight)
   if (calm && glacialGravel) {
     const cosine = lakeNormal.dot(toEye).clamp(0, 1).toVar()
     const ray = lakeNormal.mul(cosine.mul(2)).sub(toEye).toVar()
@@ -1980,7 +1966,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
         const slick = wLo.mul(farBreak.min(1)).mul(seaWindStrength).mul(patchiness).mul(SLICK_ROUGHNESS)
         out.assign(filteredRoughness(float(0.05).add(foam.mul(0.6)).add(abs(rx).mul(0.03)).add(slick).max(0.02), lost.add(kernel)))
       }
-      if (glacialGravel) If(glacialGravel.greaterThan(0.5), () => { out.assign(out.min(calmLakeOptics.roughnessCeiling(lakeGust))) })
+      if (glacialGravel) If(glacialGravel.greaterThan(0.5), () => { out.assign(mix(out.min(calmLakeOptics.roughnessCeiling(lakeGust)), out.max(0.22), current)) })
     })
     return out
   })()
@@ -2013,7 +1999,10 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
     coverage: max(shoreClear, foamOpacity).mul(riverFade).mul(inAirSurface),
     // Keep the bed's shore coverage over a hull just under the surface.
     // Receiver distance still drives the light transmitted through it.
-    coverageAt: distance => max(max(shoreClear, hermite(distance, 0, invShoreFade)), foamOpacity).mul(riverFade).mul(inAirSurface),
+    coverageAt: distance => max(max(shoreClear, hermite(distance, 0, invShoreFade)), foamOpacity)
+      .mul(riverFade).mul(inAirSurface)
+      // The depth receiver is the rendered rock, including coarse terrain and outcrops.
+      .mul(mix(float(1), smoothstep(0.015, 0.48, distance), waterModeU.y.mul(float(1).sub(settle)))),
     // Caustics on the shallow bed and the bank's contact shade (caustics.ts, #762).
     bedLight: (point, bedDepth) => bedLight(point, bedDepth, seaNoiseTime, sunDir.y, liquidDaylightNode,
       smoothstep(0.005, 0.06, slopeSq.sqrt()), causticGain),
@@ -2163,6 +2152,36 @@ export const RIVER_SKIRT = 0.75
 const RIVER_CHURN_RUN = 6
 
 /**
+ * A straight ribbon edge can bridge a notch even when both ends are underground.
+ * The difference between water and a heightfield triangle is linear. Its maximum
+ * is therefore at an endpoint or a crossing of a grid line or cell diagonal.
+ * Lower both ends by the worst excess. Later segments can only lower them further.
+ */
+function tuckRiverEdge(
+  ground: { heightAt(x: number, z: number): number },
+  positions: Float32Array, a: number, b: number, cell: number, floor: number,
+): void {
+  const x = positions[a], z = positions[a + 2], y = positions[a + 1]
+  const dx = positions[b] - x, dz = positions[b + 2] - z, dy = positions[b + 1] - y
+  let excess = 0
+  function crossings(start: number, delta: number): void {
+    const lo = Math.min(start, start + delta), hi = Math.max(start, start + delta)
+    for (let k = Math.floor(lo / cell) + 1; k * cell < hi; k++) {
+      const t = (k * cell - start) / delta
+      const bed = ground.heightAt(x + t * dx, z + t * dz)
+      excess = Math.max(excess, y + t * dy - bed + 0.3)
+    }
+  }
+  crossings(x, dx)
+  crossings(z, dz)
+  crossings(x + z, dx + dz)
+  if (excess > 0) {
+    positions[a + 1] = Math.max(floor, y - excess)
+    positions[b + 1] = Math.max(floor, positions[b + 1] - excess)
+  }
+}
+
+/**
  * A ribbon at the river's true surface (`points[].y`), carrying for the water material: uv
  * (across in metres, along in metres), `groundHeight` (the bed under each vertex),
  * `flowSpeed` (m/s from Manning's formula, as the physics uses) and `slope` (fall over run).
@@ -2194,12 +2213,15 @@ export function buildRiverSurface(
      * terrain banks (`<= g - 0.30`) or drop underground with `edge = 0` so no water projects in air.
      */
     bankTucked?: boolean
+    /** Water only. Lava keeps its crust above the bed along steep banks. */
+    waterBanks?: { cell: number; carvedHead: boolean }
     /** Custom bank-tuck skirt width per side when `bankTucked` is enabled (default `1.25` m). */
     skirt?: number
     /** Optional per-point contained wet half-widths matching `points.length` (`bankTucked` mode). */
     halfWidths?: readonly { left: number; right: number }[]
   } = {},
 ): THREE.BufferGeometry {
+  const banks = options.waterBanks
   const bankTucked = Boolean(options.bankTucked)
   const skirtW = bankTucked ? (options.skirt ?? 1.25) : RIVER_SKIRT
   // Columns across, as offsets from the centre line: about `step` apart, one on the centre line,
@@ -2375,6 +2397,29 @@ export function buildRiverSurface(
         vy = isSkirt ? Math.min(held, Math.max(g + RIVER_EDGE_CLEARANCE, seatY)) : held
         edgeVal = half - absOff
       }
+      const onLand = banks && seatY < p.y - 0.15
+      if (banks) {
+        // The centre follows the hydraulic line. Roll the margins into
+        // the local bed instead of hoisting them onto the cliff face.
+        if (isSkirt) {
+          edgeVal = 0
+          if (onLand) vy = Math.min(p.y, g - 0.35)
+        } else {
+          if (onLand) {
+            const side = bankTucked ? (offset < 0 ? p.leftHalf : p.rightHalf) : inner
+            const roll = Math.min(1, Math.max(0, (absOff / Math.max(0.01, side) - 0.48) / 0.52))
+            const clearance = slope > 0.3 && !banks.carvedHead ? 0.45 : 0
+            const core = Math.min(g + RIVER_DRAPE_DEPTH, Math.max(vy, g + clearance))
+            // A deep roll in a pinched channel presents a vertical face
+            // upstream. Limit the visible crossfall and bury the rest
+            // beyond the point where the water has faded completely.
+            const rim = Math.max(g + 0.08, core - side * 0.18)
+            vy = Math.min(p.y + clearance, core + (rim - core) * roll * roll)
+          }
+          if (Math.fround(vy) <= g) edgeVal = 0
+        }
+      }
+      if (banks && !bankTucked && !isSkirt && edgeVal > 0) edgeVal += 1.25 - RIVER_SKIRT
       // Never draw a river ribbon or bank skirt submerged below ocean sea level (#518).
       if (vy < floorY) vy = floorY
       const v3 = vi * 3, v2 = vi * 2
@@ -2383,6 +2428,12 @@ export function buildRiverSurface(
       positions[v3 + 2] = z
       uvs[v2] = offset
       uvs[v2 + 1] = distance
+      if (banks && isSkirt && onLand && i > 0) {
+        const prior = v3 - cols * 3
+        if (!seatFn || seatFn(positions[prior], positions[prior + 2]) < prev.y - 0.15) {
+          tuckRiverEdge(ground, positions, prior, v3, banks.cell, floorY)
+        }
+      }
       bed[vi] = g
       speed[vi] = colSpeed
       slopes[vi] = slope

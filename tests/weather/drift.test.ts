@@ -1,6 +1,7 @@
 /** Clouds and particles follow the wind (src/world/weather/clouds.ts and windDrift). */
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
+import { cloudSpeed } from '../../src/world/sky/skyParams'
 import { advanceCloudDrift, currentWindFrame, setWeatherClock, storminess, windAt, windDrift, windHeading } from '../../src/world/weather'
 import '../../src/world/terrain/settings'
 
@@ -8,13 +9,13 @@ const T = 1_794_700_000
 afterEach(() => { params.set(storminess.def.id, storminess.def.default); params.set('world.atmosphere', 1); setWeatherClock(() => Date.now() / 1000) })
 
 describe('cloud drift', () => {
-  it('keeps today\'s speed at storminess 0, pointed downwind', () => {
+  it('carries the configured diagonal speed downwind in calm air', () => {
     setWeatherClock(() => T)
     params.set(storminess.def.id, 0)
     const o = { x: 0, y: 0 }
-    advanceCloudDrift(o, 0.00002, 10)
-    // Today: 0.00002 per second on each axis.
-    expect(Math.hypot(o.x, o.y)).toBeCloseTo(Math.hypot(0.0002, 0.0002), 12)
+    const speed = cloudSpeed.def.default
+    advanceCloudDrift(o, speed, 10)
+    expect(Math.hypot(o.x, o.y)).toBeCloseTo(Math.SQRT2 * speed * 10, 12)
     const a = windHeading(currentWindFrame(null), T)
     expect(-o.x / Math.hypot(o.x, o.y)).toBeCloseTo(Math.cos(a), 9)
     expect(-o.y / Math.hypot(o.x, o.y)).toBeCloseTo(Math.sin(a), 9)

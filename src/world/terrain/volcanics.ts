@@ -14,8 +14,8 @@
  */
 import * as THREE from 'three/webgpu'
 import { deferTextureDispose } from '../../core/textureLifecycle'
-import { Fn, If, attribute, dot, float, fract, inverseSqrt, mix, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
-import { fastFractalNoise3 } from '../../core/shaderF16'
+import { Fn, If, attribute, dot, float, fract, inverseSqrt, mix, positionGeometry, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { fastFractalNoise3, fastNoise3 } from '../../core/shaderF16'
 import { createSoftDepthTexture, particleLightingNodes, softParticleDepthFactor } from '../../fx/softDepth'
 import { worldGravity } from '../../../shared/params'
 import { seaLevel, seaSettled } from '../seaLevel'
@@ -35,6 +35,7 @@ import { setWaterSplitBed } from '../water/sideOfSurface'
 import type { TerrainData } from './generate'
 import { sampleMagmaGeyser, type MagmaGeyserState } from './geysers'
 import { createSeaIceMaterial, seaFrozen, SEA_ICE_FRICTION } from './seaIce'
+import { bakeIceShore } from './iceShore'
 import { AlpineIceGround, alpineIceLine, liquidFallSheetAtIceLine, splitWaterAtIceLine } from './alpineIce'
 import { alpineAscentActive } from './alpineValley'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
@@ -53,7 +54,7 @@ import { surfMaxAmplitude } from '../../../shared/water/surfBreaks'
 import { VISUAL_DETAIL_MAX, buildBedTexture, buildRiverSurface, buildStillSurface, createWaterSurface, shoal, type WaterBed } from '../water/surface'
 import { LENS_BAND, updateDrawnSea } from '../water/drawnSurface'
 import { setSeaShield } from '../water/seaShield'
-import { WaterfallMist, fallsFromRivers } from '../water/mist'
+import { WaterfallMist, cascadeSpraySources, fallsFromRivers } from '../water/mist'
 import { springBed, visitSpringBed } from './springCaveLayout'
 import { type ConfluencePoint, blendCascadeShelves, clipRiverAboveLevel, computeContainedHalfWidths, confluenceLine, createFallMaterial, drapedRivers, receivingWater, riverCrossing, riverPieces, seatLevel, waterRiverLines } from '../water/falls'
 import { paletteFor } from './palettes'
@@ -407,6 +408,38 @@ interface PendingWaterRiver {
   carvedHead: boolean
 }
 
+/** Keep frozen reaches on the same surveyed mesh and collider. Only
+ * river ice needs the bank fade, never the ocean or still lake material. */
+function frozenRiverMaterial(): THREE.MeshStandardNodeMaterial {
+  const ice = createSeaIceMaterial()
+  ice.customProgramCacheKey = () => 'frozen-river'
+  ice.transparent = true
+  ice.depthWrite = false
+  const edge = attribute<'float'>('edge', 'float')
+  const depth = positionGeometry.y.sub(attribute<'float'>('groundHeight', 'float'))
+  const frost = fastNoise3(vec3(uv().mul(0.73), 9)).mul(0.22).add(1)
+  const interior = edge.sub(1.25)
+  const span = interior.div(interior.add(uv().x.abs()).max(0.4))
+  ice.opacityNode = smoothstep(0.02, 0.48, depth).mul(smoothstep(0, 0.72, span.mul(frost)))
+  return ice
+}
+
+function waterRibbon(ground: Ground, cell: number, seaLevel: number, seated: boolean, v2: boolean, item: PendingWaterRiver): THREE.BufferGeometry {
+  const { river: r, riverLine, riverBlendAt, spacing, carvedHead } = item
+  return buildRiverSurface(
+    ground, riverLine, r.width + (v2 ? 2.5 : 1.5),
+    slope => riverSpeed(slope, waterRiverMaxSpeed.value), spacing,
+    {
+      seat: seated || v2 ? seatLevel(r, riverBlendAt) : undefined,
+      minY: seaLevel,
+      alongSurface: true,
+      bankTucked: v2,
+      waterBanks: { cell, carvedHead },
+      halfWidths: v2 ? computeContainedHalfWidths(ground, riverLine, r.width * 0.5, riverBlendAt, true) : undefined,
+    },
+  )
+}
+
 interface PendingLavaRiver {
   river: TerrainData['lava']['rivers'][number]
   riverLine: readonly (ConfluencePoint | { x: number; y: number; z: number })[]
@@ -498,6 +531,7 @@ export class Volcanics implements System {
   private clipLevel = -1
   private apron: THREE.Mesh | null = null
   private readonly seaIce = createSeaIceMaterial()
+  private readonly riverIce = frozenRiverMaterial()
   /** The same ice on the clipmap's rings. */
   private readonly seaIceClip = createSeaIceMaterial({ clipmap: true })
   /** Lake, pools and rivers, with their canonical centres, culling bounds, and whether their uvs are world metres. */
@@ -800,25 +834,8 @@ export class Volcanics implements System {
   }
 
   private buildPendingWaterRiver(p: PendingInland, item: PendingWaterRiver): void {
-    const { river: r, riverLine, riverBlendAt, spacing, carvedHead } = item
-    const ribbon = p.v2
-      ? buildRiverSurface(
-        p.ground, riverLine, r.width + 2.5,
-        (slope) => riverSpeed(slope, waterRiverMaxSpeed.value), spacing,
-        {
-          seat: seatLevel(r, riverBlendAt),
-          minY: p.seaLevel,
-          bankTucked: true,
-          skirt: 1.25,
-          halfWidths: computeContainedHalfWidths(p.ground, riverLine, r.width * 0.5, riverBlendAt, !!r.cascade),
-        },
-      )
-      : buildRiverSurface(
-        p.ground, riverLine, r.width + 1.5,
-        (slope) => riverSpeed(slope, waterRiverMaxSpeed.value), spacing,
-        p.seated ? { seat: seatLevel(r, riverBlendAt), minY: p.seaLevel } : { minY: p.seaLevel },
-      )
-    if (!carvedHead) clearCascadeBed(ribbon, p.v2, r.width * 0.5)
+    const { spacing } = item
+    const ribbon = waterRibbon(p.ground, p.data.cell, p.seaLevel, p.seated, p.v2, item)
     this.addMesh(ribbon, p.riverMaterial ?? this.newRiver.material, false, spacing, p.seated ? RIVER_OVER_STILL : 0, false)
     this.hasRiverMesh = true
   }
@@ -942,10 +959,12 @@ export class Volcanics implements System {
       const layout = clipmapLayoutFor(this.clipLevel)
       const seaOrder = this.seaIsLava ? this.lavaSea.renderOrder : WATER_RENDER_ORDER
       this.clip = new Clipmap(layout, seaMaterial === this.seaIce ? this.seaIceClip : seaMaterial)
+      if (seaMaterial === this.seaIce) this.clip.setIceGround(this.sampler)
       this.clip.renderOrder = seaOrder
       markStaticCurveTree(this.clip.group)
       this.group.add(this.clip.group)
       this.apron = new THREE.Mesh(apronGeometry(ground, clipmapReach(layout)), seaMaterial)
+      bakeIceShore(this.apron.geometry)
       this.apron.renderOrder = seaOrder
       this.apron.frustumCulled = false
       this.apron.matrixAutoUpdate = false
@@ -987,7 +1006,22 @@ export class Volcanics implements System {
       const { ice, water } = worldUv
         ? (geometry.getAttribute('position').getY(0) >= iceLine ? { ice: geometry, water: undefined } : { ice: undefined, water: geometry })
         : splitWaterAtIceLine(geometry, iceLine)
+      // Clipping creates new vertices on the snowline. The terrain below
+      // an intersection is not necessarily on the interpolated bed plane.
+      if (ice && water) {
+        for (const part of [ice, water]) {
+          const pos = part.getAttribute('position'), edge = part.getAttribute('edge')
+          const bed = part.getAttribute('groundHeight')
+          for (let i = 0; i < pos.count; i++) {
+            if (pos.getY(i) !== iceLine) continue
+            const y = ground.heightAt(pos.getX(i), pos.getZ(i))
+            bed.setX(i, y)
+            if (y >= iceLine) edge.setX(i, 0)
+          }
+        }
+      }
       if (ice) {
+        bakeIceShore(ice, worldUv ? this.sampler : undefined)
         ice.computeVertexNormals()
         this.alpineIceGround.add(ice)
         const positions = ice.getAttribute('position')
@@ -998,7 +1032,7 @@ export class Volcanics implements System {
             .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
             .setFriction(SEA_ICE_FRICTION),
         )
-        const mesh = this.addMesh(ice, this.seaIce, false, spacing, 0, hot, collider)
+        const mesh = this.addMesh(ice, worldUv ? this.seaIce : this.riverIce, false, spacing, 0, hot, collider)
         if (data.settings.springRevision === 1 && outlet?.springSurvey) {
           mesh.userData.iceOutlet = new THREE.Vector4(outlet.x, outlet.z, outlet.dirX, outlet.dirZ)
           mesh.userData.iceBounds = new THREE.Vector4(-outlet.apron, outlet.length + outlet.chamberLong,
@@ -1147,27 +1181,11 @@ export class Volcanics implements System {
         // to their height makes spikes above the waterline at the carved throat (#572, #705).
         const outlet = r.source ? atHead(r.source) : undefined
         const carvedHead = !!outlet
+        const item = { river: r, riverLine, riverBlendAt: v2 ? riverBlendAt : blendAt, spacing, carvedHead }
         if (defer) {
-          pendingRivers.push({ river: r, riverLine, riverBlendAt: v2 ? riverBlendAt : blendAt, spacing, carvedHead })
+          pendingRivers.push(item)
         } else {
-          const ribbon = v2
-            ? buildRiverSurface(
-              ground, riverLine, r.width + 2.5,
-              (slope) => riverSpeed(slope, waterRiverMaxSpeed.value), spacing,
-              {
-                seat: seatLevel(r, riverBlendAt),
-                minY: seaLevel,
-                bankTucked: true,
-                skirt: 1.25,
-                halfWidths: computeContainedHalfWidths(ground, riverLine, r.width * 0.5, riverBlendAt, !!r.cascade),
-              },
-            )
-            : buildRiverSurface(
-              ground, riverLine, r.width + 1.5,
-              (slope) => riverSpeed(slope, waterRiverMaxSpeed.value), spacing,
-              seated ? { seat: seatLevel(r, blendAt), minY: seaLevel } : { minY: seaLevel },
-            )
-          if (!carvedHead) clearCascadeBed(ribbon, v2, r.width * 0.5)
+          const ribbon = waterRibbon(ground, data.cell, seaLevel, seated, v2, item)
           // Seated, a river is drawn after the still water it runs onto, every frame from every
           // side (they were sorted by distance, and whichever came second covered the other where
           // the water composites what is behind it). Still below everything drawn over the water.
@@ -1182,8 +1200,9 @@ export class Volcanics implements System {
         drawn.push({ ...pieces, width: r.width })
       }
       const falls = fallsFromRivers(drawn).filter(fall => fall.y < iceLine)
+      if (level >= 3) falls.push(...cascadeSpraySources(drawn, iceLine))
       this.hasFalls = falls.length > 0
-      this.mist.set(falls, data.size)
+      this.mist.set(falls, data.size, level, worldGravity.value)
       if (defer && (pendingStills.length > 0 || pendingRivers.length > 0)) {
         this.pendingInland = {
           revision: this.warmRevision,
@@ -1549,6 +1568,7 @@ export class Volcanics implements System {
       const clipMat = want === this.seaIce ? this.seaIceClip : want
       if (this.clip.material !== clipMat) {
         this.clip.material = clipMat
+        this.clip.setIceGround(want === this.seaIce ? this.sampler : undefined)
         markStaticCurveTree(this.clip.group)
       }
       this.clip.renderOrder = this.seaIsLava ? this.lavaSea.renderOrder : WATER_RENDER_ORDER
@@ -1733,6 +1753,7 @@ export class Volcanics implements System {
     for (const l of [this.lavaSea, this.lavaRiver, this.ocean, this.basinWater, this.newRiver]) l?.material.dispose()
     this.ascentLake?.material.dispose()
     this.calmLake?.material.dispose()
+    this.riverIce.dispose()
     this.seaIce.dispose()
     this.seaIceClip.dispose()
   }
