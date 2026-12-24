@@ -31,6 +31,7 @@
  * Math.pow, no sorts. Periodic on the tile, so the wrap seam stays exact. No renderer imports.
  */
 import { pperlin, smoothstep, subSeed } from '../noise'
+import { glaciate } from './glaciate'
 
 /** What the pass needs from the terrain: plain data, so tests and tools can call it directly. */
 export interface GeomorphGrid {
@@ -98,6 +99,58 @@ export const GEOMORPH = {
   /** Erosion filter: couloir spacings (metres, each dividing the tile) and depth per metre of spacing. */
   gullySpacings: [64, 32, 16] as readonly number[],
   gullyDepth: 0.3,
+  /** Rock strata: how far (in bands) the beds are folded, and the fold's wavelength as cells per tile. */
+  strataWarp: 0.9,
+  strataCells: 6,
+  /**
+   * The glaciated range (#1009). 0 here: the #807 landscape is unchanged. GLACIATED below turns it on.
+   * summit: the range's height over its valley floor, metres, instead of the crag field's own height.
+   * massive: 0 to 1, how far middling uplift is raised toward the tops, so ranges are broad massifs.
+   */
+  glaciate: 0,
+  summit: 0,
+  massive: 0,
+  /** Equilibrium line as a share of the summit: snow gathers above it, ice melts below. */
+  iceLine: 0.42,
+  /** Ice thickness (m) of a glacier fed by iceCatchment m^2, and bed wear (m) per step under it. */
+  iceThickness: 46,
+  iceCatchment: 90000,
+  iceWear: 2.2,
+  /** Steps per ice age (two are run: a thick early one, then valley ice inside its trough). */
+  iceSteps: 10,
+  /** Melt below the line as a multiple of snowfall above it, cells the ice floods sideways, and bed polish. */
+  iceMelt: 1.6,
+  iceReach: 5,
+  icePolish: 0.6,
+} as const
+
+/**
+ * The glaciated range's tuning (#1009), over GEOMORPH. Broad uplift on a wider base, lower summits,
+ * loose rock at 35 degrees and the hardest beds near 58, folded strata, light crest sharpening and
+ * shallow gullies: relief at long wavelength, where the #807 values packed it into needles.
+ */
+export const GLACIATED = {
+  glaciate: 1,
+  summit: 170,
+  massive: 0.55,
+  upliftRadius: 96,
+  footprintReach: 56,
+  upliftShare: 0.5,
+  upliftGain: 1.6,
+  erodibility: 0.006,
+  channelArea: 6000,
+  glacial: 0,
+  steps32: 36,
+  steps16: 12,
+  steps8: 3,
+  screeTalus: 0.7,
+  cliffTalus: 1.6,
+  bandHeight: 30,
+  strataWarp: 2.2,
+  strataCells: 3,
+  detail: 0.1,
+  sharpen: 0.2,
+  gullyDepth: 0.1,
 } as const
 
 type Tuning = { -readonly [K in keyof typeof GEOMORPH]: (typeof GEOMORPH)[K] extends readonly number[] ? readonly number[] : number }
@@ -976,14 +1029,23 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     if (broad[k] > topBroad) topBroad = broad[k]
   }
   if (!(topBroad > 1)) return null
-  const gain = 0.82 * topSource / topBroad
+  const gain = T.glaciate ? T.summit / topBroad : 0.82 * topSource / topBroad
   const target = new Float64Array(fineCount)
   // The ranges keep the crag field's footprint, dilated a little for their aprons: the meadows,
   // the lake basins and the pads' approaches stay open.
   const inside = new Float64Array(fineCount)
   for (let k = 0; k < fineCount; k++) inside[k] = excess[k] > 8 ? 1 : 0
   const footprint = blur(inside, fineN, Math.max(1, Math.round(T.footprintReach / fineCell)), 2, fineScratch)
-  for (let k = 0; k < fineCount; k++) target[k] = broad[k] * gain * smoothstep(0.04, 0.5, footprint[k])
+  if (T.glaciate) {
+    // Broad massifs: middling uplift is raised toward the tops, so a range is a body with valleys
+    // cut into it, not a crowd of separate points.
+    for (let k = 0; k < fineCount; k++) {
+      const u = broad[k] / topBroad
+      target[k] = T.summit * (u + T.massive * (u * (2 - u) - u)) * smoothstep(0.04, 0.5, footprint[k])
+    }
+  } else {
+    for (let k = 0; k < fineCount; k++) target[k] = broad[k] * gain * smoothstep(0.04, 0.5, footprint[k])
+  }
   lap('uplift')
 
   // Rock hardness: banded with height, so hard strata stand as cliff bands between scree ledges,
@@ -993,16 +1055,17 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
   const talus = (n: number, c: number, h: Float64Array, fixed: Uint8Array) => {
     const out = new Float64Array(n * n)
     const invBand = 1 / T.bandHeight
+    const strataCells = T.strataCells
     for (let j = 0; j < n; j++) {
       const row = j * n
       const zNorm = (j * c) / size
-      const pz6 = zNorm * 6, pz4 = zNorm * 4
+      const pz6 = zNorm * strataCells, pz4 = zNorm * 4
       for (let i = 0; i < n; i++) {
         const k = row + i
         if (fixed[k]) continue
         const xNorm = (i * c) / size
-        const warp = pperlin(xNorm * 6, pz6, seed, 6, 6)
-        const band = h[k] * invBand + 0.9 * warp
+        const warp = pperlin(xNorm * strataCells, pz6, seed, strataCells, strataCells)
+        const band = h[k] * invBand + T.strataWarp * warp
         const f = band - Math.floor(band)
         const massive = 0.5 + 0.5 * pperlin(xNorm * 4, pz4, seed + 3, 4, 4)
         const hard = clamp(smoothstep(0.55, 0.7, f) * (1 - smoothstep(0.88, 0.97, f)) * 0.8 + 0.45 * massive - 0.15, 0, 1)
@@ -1032,6 +1095,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
   }
   let relief: Float64Array | null = null
   let fH: Float64Array = source
+  let iceCover: Float64Array | null = null, iceN = 0
   for (let level = 0; T.streamPower && level < levels.length; level++) {
     const { factor, steps } = levels[level]
     const depth = levels.length - 1 - level
@@ -1056,7 +1120,27 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         }
       }
     }
-    evolve(h, lFloor, uplift, talus(n, c, h, fixed), fixed, n, c, steps, T, relSnow(lFloor), seed + level)
+    const repose = talus(n, c, h, fixed)
+    evolve(h, lFloor, uplift, repose, fixed, n, c, steps, T, relSnow(lFloor), seed + level)
+    if (T.glaciate && factor === 2) {
+      // The ice ages, on the 16 m lattice: rivers have cut the valleys, ice now widens them.
+      const hard = new Float64Array(n * n)
+      for (let k = 0; k < hard.length; k++) hard[k] = fixed[k] ? 0 : clamp((repose[k] / c - T.screeTalus) / talusSpan, 0, 1)
+      let lo = Infinity
+      for (let k = 0; k < lFloor.length; k++) if (lFloor[k] < lo) lo = lFloor[k]
+      const line = lo + T.iceLine * topTarget
+      const ice = glaciate(h, lFloor, fixed, hard, n, c, {
+        stages: [
+          { ela: line - 0.12 * topTarget, thickness: 1.5 * T.iceThickness, wear: T.iceWear, iterations: T.iceSteps },
+          { ela: line, thickness: T.iceThickness, wear: 0.8 * T.iceWear, iterations: T.iceSteps },
+        ],
+        balanceSpan: 0.3 * topTarget, melt: T.iceMelt, fluxRef: T.iceCatchment,
+        lateralSlope: 0.06, lateralReach: T.iceReach, hardResist: 0.65,
+        screeTan: T.screeTalus, cliffTan: T.cliffTalus, polish: T.icePolish,
+      })
+      iceCover = ice.cover
+      iceN = n
+    }
     relief = new Float64Array(n * n)
     for (let k = 0; k < h.length; k++) relief[k] = h[k] - lFloor[k]
     fH = h
@@ -1069,7 +1153,9 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     const d = fH[k] - floor[k]
     if (d > topNew) topNew = d
   }
-  const restore = topNew > 1 ? Math.min(T.restoreCap, topSource * 0.97 / topNew) : 1
+  const restore = topNew <= 1 ? 1
+    : T.glaciate ? clamp(T.summit / topNew, 0.6, T.restoreCap)
+    : Math.min(T.restoreCap, topSource * 0.97 / topNew)
 
   // 5. Back to the 4 m grid.
   const newRelief = new Float64Array(fineCount)
@@ -1080,7 +1166,8 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     const v = r + T.sharpen * (r - smoothRelief[k]) * smoothstep(10, 80, r)
     newRelief[k] = v > 0 ? v : 0
   }
-  const apron = apronField(newRelief, fineN, fineCell, seed + 211, T, fineScratch)
+  // The glaciated range grows its own scree from the ice model's rockfall, so it takes no painted apron.
+  const apron = T.glaciate ? new Float64Array(fineCount) : apronField(newRelief, fineN, fineCell, seed + 211, T, fineScratch)
   for (let k = 0; k < fineCount; k++) if (apron[k] > newRelief[k]) newRelief[k] = apron[k]
   lap('apron')
 
@@ -1236,5 +1323,5 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
   for (let j = 0; j < resolution; j++) heights[j * resolution + span] = heights[j * resolution]
   for (let i = 0; i < resolution; i++) heights[span * resolution + i] = heights[i]
   lap('compose')
-  return { fineN, floor, relief: newRelief }
+  return { fineN, floor, relief: newRelief, iceCover, iceN }
 }
