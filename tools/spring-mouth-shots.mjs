@@ -56,6 +56,16 @@ try {
     page.on('console', m => {
       if (m.type() === 'error' || /GPUValidationError|Destroyed texture/i.test(m.text())) messages.push({ tag, kind: m.type(), text: m.text().slice(0, 600) })
     })
+    // SHADERS=vIceRoofShade: the size of every shader module the page compiles whose source holds
+    // that text (a varying's name picks one material), for a cost a frame cannot show.
+    if (process.env.SHADERS) await page.addInitScript(mark => {
+      window.__shaders = []
+      const make = GPUDevice.prototype.createShaderModule
+      GPUDevice.prototype.createShaderModule = function (d) {
+        if (d?.code?.includes(mark)) window.__shaders.push(`${/@fragment/.test(d.code) ? 'fragment' : 'vertex'} ${d.code.length} chars, ${d.code.split('\n').length} lines${/enable f16/.test(d.code) ? ', f16' : ''}`)
+        return make.call(this, d)
+      }
+    }, process.env.SHADERS)
     console.log('opening', tag)
     await page.goto(`${base}?world=${type}.${seed}~terrain.springRevision=${legacy ? 0 : 1}&autoplay=1&vehicle=buggy&bots=0&daydream=0&gfx=${gfx}&room=springs${Date.now()}`,
       { waitUntil: 'domcontentloaded', timeout: 120_000 })
@@ -300,6 +310,7 @@ try {
         await ticks(page, 10)
       }
     }
+    if (process.env.SHADERS) for (const line of [...new Set(await page.evaluate(() => window.__shaders ?? ['no WebGPU shader hook']))]) console.log('shader', tag, process.env.SHADERS, line)
     await page.close()
   }
   // Two sheets per size, a row for each world so siblings sit side by side: the mouths from down
