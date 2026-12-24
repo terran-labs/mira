@@ -80,7 +80,7 @@ import { CloudHandover } from './cloudHandover'
 import { filterCloudVolume } from './cloudStrata'
 import { sampleCompositeFog, volumetricFog, volumetricFogAmount, volumetricFogSpec } from './volumetricFog'
 import { AlienSkyMesh, rayLight, skyCloudField, skyScatter } from '../../world/sky/AlienSkyMesh'
-import { paintedDeckBuildId, paintedDeckKey } from '../../world/sky/paintedDeck'
+import { paintedDeckBuildId, paintedDeckKey, paintedLookOf } from '../../world/sky/paintedDeck'
 import { atmoLive } from '../../world/sky/planetaryAtmo'
 import { BURST_CORE, RAY_DARK, burstReach, burstSwing, createBurstUniforms, writeBurstFrame } from './sunburst'
 import { rayGlowShare } from '../../world/sky/skyMath'
@@ -3037,6 +3037,7 @@ export class PostChain {
       // otherwise the sky shader's own cloud field.
       const skyClouds = (this.sun as SunSource).clouds
       const cloudNode = <T,>(initial: T, read: () => T) => (uniform(initial as never) as N).setGroup(renderGroup).onRenderUpdate(read)
+      const paintedLook = paintedLookOf(spec.paintedDeck)
       const skyCloud = skyClouds ? {
         coverage: cloudNode(0, () => (cloudCover && this.u.cloudActive.value >= 1) || skyClouds.atmosphere <= 0 ? 0 : skyClouds.coverage), density: cloudNode(0, () => skyClouds.density),
         scale: cloudNode(0, () => skyClouds.scale), elevation: cloudNode(0, () => skyClouds.elevation), speed: cloudNode(0, () => skyClouds.speed),
@@ -3044,6 +3045,8 @@ export class PostChain {
         offset: uniform(new THREE.Vector2()).setGroup(renderGroup).onRenderUpdate((_f, self) => { self.value.set(skyClouds.offset.x, skyClouds.offset.y) }),
         invFadeTop: cloudNode(1 / (0.03 + 0.06 * 0.5), () => 1 / (0.03 + 0.06 * skyClouds.elevation)),
         scaleOverElev: cloudNode(0.0002 / 0.55, () => skyClouds.scale / (1 - 0.9 * skyClouds.elevation)),
+        // The painted deck stands in the world, and these passes are drawn with a quad's camera: the eye is the chain's own.
+        ...(paintedLook ? { painted: { look: paintedLook, origin: u.camPos } } : {}),
       } : null
       const volumeCover = cloudCover
       const sky = this.sky
