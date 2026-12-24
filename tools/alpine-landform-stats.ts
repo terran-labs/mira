@@ -15,6 +15,7 @@
  */
 import { applyPlanet } from '../src/world/planets'
 import { params } from '../shared/params'
+import sharp from 'sharp'
 import { currentTerrainSettings } from '../src/world/terrain/settings'
 import { defaultPasses, generateTerrain, type TerrainData } from '../src/world/terrain/generate'
 import { alpineGeomorph } from '../src/world/terrain/alpineGeo/geomorph'
@@ -29,6 +30,10 @@ const args = process.argv.slice(2)
 const seeds = args.filter(a => !a.startsWith('--')).map(Number)
 const tune = Object.fromEntries((args.find(a => a.startsWith('--tune='))?.slice(7) ?? '').split(',').filter(Boolean)
   .map(kv => { const [k, v] = kv.split(':'); return [k, Number(v)] }))
+/** --map=dir: write reach-seed<seed>.png there. Bright green reached above the meadow line, dark
+ * green reached below it, yellow standable but not reached, then tan, grey and dark by steepness;
+ * the horn's disc is tinted red and the lakes are blue. */
+const mapDir = args.find(a => a.startsWith('--map='))?.slice(6)
 const sets = (args.find(a => a.startsWith('--set='))?.slice(6) ?? '').split(',').filter(Boolean)
   .map(kv => { const [id, v] = kv.split(':'); return [id, Number(v)] as const })
 
@@ -47,7 +52,7 @@ function world(seed: number): { data: TerrainData; ms: number } {
   return { data, ms: performance.now() - t0 }
 }
 
-function report(seed: number) {
+async function report(seed: number) {
   const { data: d, ms } = world(seed)
   const n = d.resolution, m = n - 1, h = d.heights, c = d.cell, half = d.size / 2
   const wrap = (i: number) => ((i % m) + m) % m
@@ -78,14 +83,29 @@ function report(seed: number) {
   const v = d.layout.volcano
   const hornR = v.radius * 1.15
   let top = -Infinity, topX = 0, topZ = 0, topOut = -Infinity, topOutX = 0, topOutZ = 0
+  const rgb = mapDir ? new Uint8Array(m * m * 3) : null
   const perBand = BANDS.slice(1).map(() => ({ cells: 0, sum: 0, slopes: [] as number[], stand: 0, reach: 0 }))
   for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
     const k = j * m + i, y = at(i, j), x = i * c - half, z = j * c - half
     if (y > top) { top = y; topX = x; topZ = z }
     let dx = x - v.x, dz = z - v.z
     dx -= d.size * Math.round(dx / d.size); dz -= d.size * Math.round(dz / d.size)
-    if (dx * dx + dz * dz > hornR * hornR && y > topOut) { topOut = y; topOutX = x; topOutZ = z }
+    const inHorn = dx * dx + dz * dz <= hornR * hornR
+    if (!inHorn && y > topOut) { topOut = y; topOutX = x; topOutZ = z }
     const rel = y - padY
+    if (rgb) {
+      const t = slope[k], o = k * 3
+      let r = 60, g = 56, b = 52
+      if (seen[k]) { if (rel >= 15) { r = 70; g = 230; b = 90 } else { r = 40; g = 120; b = 60 } }
+      else if (t <= CLIMB) { r = 235; g = 215; b = 70 }
+      else if (t <= 0.577) { r = 190; g = 160; b = 120 }
+      else if (t <= 1) { r = 130; g = 130; b = 130 }
+      if (d.lava.pools.some(p => { let px = x - p.x, pz = z - p.z; px -= d.size * Math.round(px / d.size); pz -= d.size * Math.round(pz / d.size); return px * px + pz * pz < p.radius * p.radius && y < p.surface })) { r = 50; g = 110; b = 220 }
+      if (inHorn) r = Math.min(255, r + 50)
+      rgb[o] = r; rgb[o + 1] = g; rgb[o + 2] = b
+    }
+    // The horn is not this mode's ground: its disc is left out of the bands.
+    if (inHorn) continue
     let b = 0
     while (rel >= BANDS[b + 1]) b++
     const band = perBand[b]
@@ -95,6 +115,7 @@ function report(seed: number) {
   }
 
   const deg = (t: number) => Math.atan(t) * 180 / Math.PI
+  if (rgb && mapDir) await sharp(Buffer.from(rgb), { raw: { width: m, height: m, channels: 3 } }).png().toFile(`${mapDir}/reach-seed${seed}.png`)
   const total = m * m
   const rows = perBand.map((band, b) => {
     // Numeric sort of a typed copy: used only for this report's percentile.
@@ -129,4 +150,4 @@ function report(seed: number) {
   console.table(rows)
 }
 
-for (const seed of seeds.length ? seeds : [349433, 894493]) report(seed)
+for (const seed of seeds.length ? seeds : [349433, 894493]) await report(seed)
