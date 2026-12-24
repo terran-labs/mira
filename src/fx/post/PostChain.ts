@@ -75,6 +75,7 @@ import { CloudBackdrop } from './CloudBackdrop'
 import { CurvedVelocity } from './CurvedVelocity'
 import { getNormalsOnlyPrePassSkip, getPrePassSkip } from '../../core/prePassSkip'
 import { cloudVolume, sampleCompositeCloud } from './clouds'
+import { cloudBillow, cloudBillowWanted } from './cloudBillow'
 import { CloudTemporal } from './cloudTemporal'
 import { filterCloudVolume } from './cloudStrata'
 import { sampleCompositeFog, volumetricFog, volumetricFogAmount, volumetricFogSpec } from './volumetricFog'
@@ -1445,7 +1446,8 @@ export class PostChain {
     // Motion blur and heat shimmer share one composite, built only if one is wanted.
     const motionOn = effects && vPostMotionBlur > 0
     const composeOn = effects && (motionOn || vPostHeat > 0)
-    const key = `${glassOnly ? 'glass-only|' : ''}${flatGlass ? 'gF|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${sunProbeOn ? 'p' : ''}${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}${flareRework ? 'r' : ''}|${aoOn}${aoStub ? 's' : ''}${aoScale !== 0.5 ? `@${aoScale}` : ''}|${giOn}${giStub ? 's' : ''}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}${cloudChromaClamp ? 'y' : ''}${cloudAdaptive ? 'a' : ''}${cloudBeforeTaau ? 'b' : ''}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}|${temporalOn}|aa${aaMode}${velocityMrt && !rawVelocityMrt ? 'v' : ''}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}${contactStubLight ? `s:${contactStubLight.uuid}` : ''}|${toneMap}|${renderer.outputColorSpace}`
+    // Billow detail (#859) is part of the cloud composite: a graph with it is another graph.
+    const key = `${cloudsOn && cloudBillowWanted() ? 'billow|' : ''}${glassOnly ? 'glass-only|' : ''}${flatGlass ? 'gF|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${sunProbeOn ? 'p' : ''}${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}${flareRework ? 'r' : ''}|${aoOn}${aoStub ? 's' : ''}${aoScale !== 0.5 ? `@${aoScale}` : ''}|${giOn}${giStub ? 's' : ''}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}${cloudChromaClamp ? 'y' : ''}${cloudAdaptive ? 'a' : ''}${cloudBeforeTaau ? 'b' : ''}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}|${temporalOn}|aa${aaMode}${velocityMrt && !rawVelocityMrt ? 'v' : ''}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}${contactStubLight ? `s:${contactStubLight.uuid}` : ''}|${toneMap}|${renderer.outputColorSpace}`
     if (!preset) {
       const s = this.liveSpec
       s.glassOnly = glassOnly; s.key = key; s.tier = tier; s.glowOn = glowOn; s.sunProbeOn = sunProbeOn; s.shaftsOn = shaftsOn; s.shaftRework = shaftRework
@@ -2362,6 +2364,8 @@ export class PostChain {
       }
     }
     const inlineCloud = cloudCover && { volume: backdrop?.volume ?? cloudCover }
+    // Billow detail on the composited deck (#859): in the graph only when a setting asks for it.
+    const cloudBillowOn = !!inlineCloud && cloudBillowWanted()
 
     // The scene colour as the eye sees it this frame: heat shimmer bends where it reads from,
     // camera motion blur smears it. A vehicle touching or going into a liquid never blurs or
@@ -2536,7 +2540,8 @@ export class PostChain {
         const cloud = vec4(0).toVar()
         // Skip full-res cloud bilateral upsample while clouds are off or submerged underwater.
         if (inlineCloud) If(u.cloudActive.greaterThan(0).and(vis.greaterThan(0.0005)), () => {
-          const deck = sampleCompositeCloud(inlineCloud.volume, cloudDepth, u.projInv, float(1), ctx.d0, ctx, tier === 'base')
+          let deck: N = sampleCompositeCloud(inlineCloud.volume, cloudDepth, u.projInv, float(1), ctx.d0, ctx, tier === 'base')
+          if (cloudBillowOn) { ctx.ensureRay(); deck = cloudBillow(deck, ctx.ray, u.camPos) }
           cloud.assign(deck.mul(vis.mul(u.cloudActive)))
         })
         const bankShare = float(0).toVar()
@@ -2587,7 +2592,8 @@ export class PostChain {
         const result = vec3(opacity ? vec3(0) : inHdr).toVar()
         const vis = ctx.vis
         If(u.cloudActive.greaterThan(0).and(vis.greaterThan(0.0005)), () => {
-          const deck = sampleCompositeCloud(inlineCloud.volume, cloudDepth, u.projInv, float(1), ctx.d0, ctx, tier === 'base')
+          let deck: N = sampleCompositeCloud(inlineCloud.volume, cloudDepth, u.projInv, float(1), ctx.d0, ctx, tier === 'base')
+          if (cloudBillowOn) { ctx.ensureRay(); deck = cloudBillow(deck, ctx.ray, u.camPos) }
           const cloud = deck.mul(vis.mul(u.cloudActive)).toVar()
           result.assign(compositeAtmosphere(inHdr, cloud, float(0), ctx, opacity))
         })

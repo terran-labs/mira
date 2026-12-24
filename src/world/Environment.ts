@@ -62,6 +62,7 @@ import { skyMarsWispsDebug, skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightnes
 import { marsRealismActive } from './terrain/marsRegolith'
 import { MARS_CIRRUS_SUN_LIFT, marsDayStars, marsInsideAir, marsDustOwnsAureole, marsGlowClear, marsSunsetDisc, marsDustOptics, marsSkyActive, marsSunScale, sunDiscShape, type MarsSkySettings } from './sky/marsSky'
 import { cloudShade, cloudShadowNoiseReady, resetCloudShadow, syncCloudShadowTexture, updateCloudShadow, type CloudShadowFrame } from './weather/cloudShadow'
+import { updateCloudBillow } from '../fx/post/cloudBillow'
 import { disposeAirVolume } from './weather/airVolume'
 import { deferTextureDispose } from '../core/textureLifecycle'
 import { type FogBanks, createFogBanks } from './weather/fogBanks'
@@ -955,6 +956,7 @@ export function createEnvironment(
     f.weatherAmount = postCloudWeather.value
     f.weatherTexture = weatherMap.texture
     updateCloudShadow(f)
+    updateCloudBillow(f)
   }
 
   const unlisten = params.onChange((id, value) => {
