@@ -16,17 +16,18 @@ const heard = [
 const seat = (i: number) => () => ({ x: i, y: 0, z: 0 })
 /** Everything the band plays when nobody joins in. */
 const alone = (tune: HornTune): HornNote[] => [...tune.notes, ...(tune.gap?.own ?? []).map(([beat, ...note]): HornNote => [tune.gap!.until + beat, ...note])]
-/** `honks` are when somebody nearby presses their horn, on the same clock as the notes; the degrees they were given come back. */
-function perform(index: number, bots: number, bpm: number, theme = themes[0], honks: number[] = []) {
+/** The music writes its notes this long before they are heard; a honk answers what is heard. */
+const AHEAD = .35
+/** `honks` are when a horn nearby sounds, on the clock the notes are heard by, and whose it is; the degrees they were given come back. */
+function perform(index: number, bots: number, bpm: number, theme = themes[0], honks: readonly (readonly [at: number, who?: number])[] = []) {
   const player = new HornBandPlayer(), notes: { bot: number; degree: number; upper: number; time: number; seconds: number }[] = []
   const sound: HornSound = (p, degree, upper, time, seconds) => notes.push({ bot: p()!.x, degree, upper, time, seconds })
   player.start(hornTune(index, theme), Array.from({ length: bots }, (_, i) => seat(i)), 0.4)
   const step = 15 / bpm
   const waiting = [...honks], given: (number | undefined)[] = []
-  // The music writes its notes a third of a second before they are heard, and a honk comes when it is heard.
   for (let i = 3; player.playing && i < 2000; i++) {
-    while (waiting.length && waiting[0] <= i * step - .35) given.push(player.honk(waiting.shift()!))
-    player.step(i * step, step, i % 16, sound)
+    while (waiting.length && waiting[0][0] <= i * step - AHEAD) { const [at, who = 0] = waiting.shift()!; given.push(player.honk(who, at)) }
+    player.step(i * step, step, i % 16, sound, i * step - AHEAD)
   }
   return { notes, given, done: !player.playing, step }
 }
@@ -71,29 +72,51 @@ describe('horn tunes', () => {
   })
 
   // The bots stop before the "two bits" of Shave and a Haircut and leave them to the player (#1023).
-  it('gives a player the two bits, and answers them', () => {
-    const [shave, , , , cut] = perform(1, 3, 88).notes, beat = (cut.time - shave.time) / 3
-    const { notes, given, done } = perform(1, 3, 88, themes[0], [cut.time + 2 * beat, cut.time + 3 * beat])
-    expect(given).toEqual([-1, 0])
-    const answer = notes.filter(n => n.time > cut.time)
-    // Bug caught: the band playing the player's notes over them, or never noticing.
-    expect(Math.min(...answer.map(n => n.time))).toBeGreaterThan(cut.time + 3 * beat)
-    expect(answer[0].degree).toBe(0)
-    expect(done).toBe(true)
+  // Bugs caught: in slow music the second honk refused and played over by the band (at 78 a minute and
+  // below, on the very beat), and no time to notice that the gap is yours.
+  it('gives a player the two bits at every tempo, early, late or on the beat, and answers them', () => {
+    for (const bpm of [58, 64, 78, 84, 88, 110]) {
+      const [shave, , , , cut] = perform(1, 3, bpm).notes, beat = (cut.time - shave.time) / 3
+      for (const [first, second] of [[0, 0], [-.04, -.04], [.04, .04], [.5, .5], [0, .4]]) {
+        const at = [cut.time + 2 * beat + first, cut.time + 3 * beat + second], { notes, given, done } = perform(1, 3, bpm, themes[0], [[at[0]], [at[1]]])
+        const where = `${bpm} a minute, ${first} and ${second} s late`
+        expect(given, where).toEqual([-1, 0])
+        const answer = notes.filter(n => n.time > cut.time)
+        expect(answer[0].time, where).toBeGreaterThan(at[1])
+        // The whole band answers with a chord climbing in three, not the note the player already played.
+        expect(new Set(answer.map(n => n.time)).size, where).toBe(3)
+        expect(done).toBe(true)
+      }
+    }
+  })
+  // Bug caught: two friends honking together, each taking the other's note.
+  it('gives every player both notes, together or in turn', () => {
+    const [shave, , , , cut] = perform(1, 3, 64).notes, beat = (cut.time - shave.time) / 3, two = cut.time + 2 * beat, bits = two + beat
+    expect(perform(1, 3, 64, themes[0], [[two, 0], [two + .02, 7], [bits, 0], [bits + .02, 7]]).given).toEqual([-1, -1, 0, 0])
+    // A friend's music runs up to half a bar ahead of ours. Bug caught: their two honks ending our turn before we had it.
+    for (const bpm of [58, 78, 110]) for (const ahead of [.5, 1, 120 / bpm]) {
+      const [first, , , , last] = perform(1, 3, bpm).notes, b = (last.time - first.time) / 3, due = [last.time + 2 * b, last.time + 3 * b]
+      const honks = [[due[0] - ahead, 7], [due[1] - ahead, 7], [due[0], 0], [due[1], 0]].sort((x, y) => x[0] - y[0]) as [number, number][]
+      const { given, notes } = perform(1, 3, bpm, themes[0], honks), where = `${bpm} a minute, a friend ${ahead} s ahead`
+      expect(given.filter((_, i) => honks[i][1] === 0), where).toEqual([-1, 0])
+      expect(notes.find(n => n.time > last.time)!.time, where).toBeGreaterThan(due[1])
+    }
+    // Somebody honking for reasons of their own during the call has not used up anybody's note.
+    expect(perform(1, 3, 64, themes[0], [[cut.time - beat, 7], [two, 0], [bits, 0]]).given).toEqual([undefined, -1, 0])
   })
   // Bug caught: a tune left hanging for ever, waiting for somebody who never honks, or honks only once.
   it('finishes by itself for whoever does not join in, or gives up half way', () => {
     const last = (r: ReturnType<typeof perform>) => new Set(r.notes.filter(n => n.time > r.notes[4].time).map(n => n.time)).size
-    const quiet = perform(1, 3, 88), cut = quiet.notes[4].time, half = perform(1, 3, 88, themes[0], [cut + .7])
+    const quiet = perform(1, 3, 88), cut = quiet.notes[4].time, half = perform(1, 3, 88, themes[0], [[cut + .7]])
     expect(quiet.done).toBe(true); expect(last(quiet)).toBe(2)
     expect(half.given).toEqual([-1]); expect(half.done).toBe(true); expect(last(half)).toBe(1)
   })
   // Bug caught: your ordinary horn changing its note because some bots were in the middle of a tune.
   it('leaves a honk alone before the gap, after it, and in every other tune', () => {
     const [shave, , , , cut] = perform(1, 3, 88).notes, beat = (cut.time - shave.time) / 3
-    expect(perform(1, 3, 88, themes[0], [cut.time - beat, cut.time + 4.1 * beat]).given).toEqual([undefined, undefined])
+    expect(perform(1, 3, 88, themes[0], [[cut.time - beat], [cut.time + 5.2 * beat]]).given).toEqual([undefined, undefined])
     for (let index = 0; index < HORN_TUNES.length; index++) if (index !== 1) {
-      expect(perform(index, 3, 88, themes[0], [1, 2, 3, 4, 5, 6]).given.every(d => d === undefined)).toBe(true)
+      expect(perform(index, 3, 88, themes[0], [[1], [2], [3], [4], [5], [6]]).given.every(d => d === undefined)).toBe(true)
     }
   })
 

@@ -66,8 +66,6 @@ const TUNE_SOLO_LEVEL = 1.13
 const TUNE_REACH = 250
 /** Metres from the first bot within which a honk can fill the gap it left in a tune: as near as they play to anybody. */
 const TUNE_JOIN = 80
-/** Seconds early another player's honk may be and still fill it: their music, and so their bots, may be that far ahead of ours. */
-const TUNE_EARLY = 1
 /** Metres above the surface at which a vehicle's bottom counts as going in (issue 498). */
 const ENTRY_BAND=.3
 /**
@@ -1399,10 +1397,10 @@ export class GameAudio implements System {
     o.delay = time - this.context!.currentTime; o.seconds = seconds; o.level = hornLevel.value * (alone ? TUNE_SOLO_LEVEL : TUNE_LEVEL) * (first && finitePos(first) ? replyLift(this.distanceTo(first), away) : 1)
     this.cue('horn', at, o, true)
   }
-  /** A horn sounded at `at`: the note of the bots' tune it fills in, if they are close by and have left it one. */
-  private tuneHonk(at: Position, early: number): number | undefined {
+  /** Horn `from` sounds at `at`: the note of the bots' tune it fills in, if they are close by and have left it one. */
+  private tuneHonk(from: number, at: Position): number | undefined {
     const first = this.tunes?.first?.()
-    return first && finitePos(first) && this.distanceTo(first, at) < TUNE_JOIN ? this.tunes.honk(this.context!.currentTime, early) : undefined
+    return first && finitePos(first) && this.distanceTo(first, at) < TUNE_JOIN ? this.tunes.honk(from, this.context!.currentTime) : undefined
   }
   /** Metres from the listener, or from `here`, to the nearest image of `at`. */
   private distanceTo(at: Position, here: Position = this.position): number {
@@ -1414,7 +1412,7 @@ export class GameAudio implements System {
     return this.score?.degreeHz(degree) ??
       HORN_HZ * 2 ** ((MODES.major[((degree % 7) + 7) % 7] + 12 * Math.floor(degree / 7)) / 12)
   }
-  private readonly tuneStep = (time: number, seconds: number, position: number): void => this.tunes.step(time, seconds, position, this.tuneSound)
+  private readonly tuneStep = (time: number, seconds: number, position: number): void => this.tunes.step(time, seconds, position, this.tuneSound, this.context!.currentTime)
   /** Each frame, before the music schedules its next sixteenths. */
   private updateTunes(now: number): void {
     const score = this.score, playing = this.tunes?.playing === true
@@ -1452,7 +1450,7 @@ export class GameAudio implements System {
     const route = this.cueRoute('horn', position, at !== undefined)
     if (!route) return
     const horn: HeldHorn = { voice: undefined!, sent: hz, root: this.score?.hornHz ?? hz, minor: this.score?.hornMinor === true, part: hornConvoy.value ? part : 0, at, node: route.node }
-    horn.degree = this.tuneHonk(position ?? this.position, at ? TUNE_EARLY : 0)
+    horn.degree = this.tuneHonk(from, position ?? this.position)
     const note: CueOptions = convoyHorn(horn.part, horn.root, horn.minor, {})
     if (horn.degree !== undefined) { note.hz = this.tuneHz(horn.degree); note.ratio = this.tuneHz(horn.degree + 2) / note.hz }
     note.level = hornLevel.value
@@ -1472,7 +1470,11 @@ export class GameAudio implements System {
         if (!at) { horn.voice.release(); continue }
         this.placePanner(horn.node, at)
       }
-      if (horn.degree !== undefined) continue
+      if (horn.degree !== undefined) {
+        if (this.tunes?.playing) continue
+        // The tune is over: back to the chord.
+        horn.degree = undefined; horn.root = NaN
+      }
       const root = this.score?.hornHz ?? horn.sent, minor = this.score?.hornMinor === true
       if (root === horn.root && minor === horn.minor) continue
       horn.root = root; horn.minor = minor

@@ -79,7 +79,14 @@ describe('horn', () => {
       audio.hornUp(); audio.hornDown()
       expect(first === HORN_HZ).toBe(own)
       expect(notes[2].hz).toBe(HORN_HZ)
-      if (!own) expect(first).toBeLessThan(HORN_HZ)
+      if (!own) {
+        expect(first).toBeLessThan(HORN_HZ)
+        // Bug caught: a held horn left on the tune's note while the music moves on without it.
+        audio.score = { hornHz: 500, hornMinor: false }; pass(.05)
+        expect(notes[2].hz).toBe(HORN_HZ)
+        tunes.stop(); pass(.05)
+        expect(notes[2].hz).toBe(500)
+      }
       vi.restoreAllMocks()
     }
   })
