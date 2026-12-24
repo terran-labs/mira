@@ -151,10 +151,18 @@ export const GEOMORPH = {
    */
   trough: 0,
   troughGrade: 1.6,
-  /** Width in metres of a bedding ledge in a full trough wall, zero to leave the face alone. */
+  /** Maximum tread width in metres at unit grade, zero for no bedding. */
   troughLedge: 0,
   /** Mean elevation of the dipping bed in world metres, independent of the local wall height. */
   troughBed: 29,
+  /** Vertical separation of successive resistant beds in metres. */
+  troughPitch: 15,
+  /** Peak to trough displacement in plan, metres from bay to buttress. */
+  troughSpur: 0,
+  /** Lab only. Print changed cell counts globally and within 64 m of the probe in x and z. */
+  troughReport: 0,
+  troughProbeX: 0,
+  troughProbeZ: 0,
   troughGaps: 0.4,
   /** How much further in the grass runs at a gap, as a share of the massif's width. */
   gapReach: 0,
@@ -229,7 +237,8 @@ export const GLACIATED = {
   troughRamp: 0.12,
   arete: 0.3,
   trough: 70,
-  troughLedge: 12,
+  troughLedge: 8,
+  troughSpur: 26,
   screeTalus: 0.7,
   cliffTalus: 2.2,
   bandHeight: 52,
@@ -1145,8 +1154,8 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
   const target = new Float64Array(fineCount)
   /** The glaciated range only: 1 on open ground, rising to 2 with how far up the rock of a peak a cell stands. */
   const zoneT = new Float32Array(T.glaciate ? fineCount : 0)
-  const ledges = T.glaciate && T.troughLedge > 0 && T.troughGrade > 0
-    ? troughLedges(fineN, cell, T.troughGrade, T.troughLedge, T.troughBed, subSeed(options.seed, 10091))
+  const ledges = T.glaciate && T.troughGrade > 0 && (T.troughLedge > 0 || T.troughSpur > 0 || T.troughReport)
+    ? troughLedges(fineN, cell, subSeed(options.seed, 10091), T)
     : null
   /** Cirques cut into the glaciated range, on the 8 m lattice: centre cell, floor height over the valley floor, radius (m). */
   const cirques: { i: number; j: number; floor: number; radius: number }[] = []
@@ -1318,7 +1327,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
               y += (wall - y) * walled
               // Rock from just above the foot to the lip; the foot itself is left to settle as scree.
               wallRock = walled * (s < 1 ? smoothstep(0.08, 0.3, s) : 1 - smoothstep(0, 16, t * wHere - foot - high / T.troughGrade))
-              if (ledges && walled === 1 && t <= t3 && high >= 20) ledges.walls[k] = high
+              if (ledges && walled === 1 && t <= t3 && high >= 20) ledges.mark(k, i, j, high, dist)
             }
           }
         }
@@ -1722,15 +1731,16 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
       const fineRelief = original - sourceUp[u]
       const posRel = relU > 0 ? relU : 0
       let carved = floorUp[u] + posRel + T.detail * fineRelief * smoothstep(4, 40, relU)
-      if (ledges) carved = ledges.shape(i, j, floorUp[u], carved, reliefUp)
       const weight = pad * smoothstep(1, 10, peak) * maskW
       if (weight <= 0) continue
+      if (ledges) carved = ledges.shape(i, j, floorUp[u], carved, reliefUp, original, weight)
       heights[k] = Math.fround(original + (carved - original) * weight)
     }
   }
   for (let j = 0; j < resolution; j++) heights[j * resolution + span] = heights[j * resolution]
   for (let i = 0; i < resolution; i++) heights[span * resolution + i] = heights[i]
   lap('compose')
+  ledges?.audit?.print()
   return {
     fineN, floor, relief: newRelief,
     /** Cirques cut into the glaciated range: centre (world metres) and radius. Empty in the eroded ranges. */
