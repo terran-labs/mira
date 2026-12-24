@@ -5,6 +5,7 @@ import { deferTextureDispose } from '../../../core/textureLifecycle'
 import type { RAPIER } from '../../../core/physics'
 import { qualityLevel, resolvedQualityProfile } from '../../../core/quality'
 import { viewState } from '../../../core/renderOptions'
+import { LOD_FADE_SHOWN } from '../../lod/lodFadeNode'
 import { terminatorLive } from '../../sky/terminator'
 import {
   AstraFloraPhysics,
@@ -29,6 +30,7 @@ function makeWarmGeometry(): T.BufferGeometry {
   geo.setAttribute('color', new T.Float32BufferAttribute([1, 1, 1, 1, 1, 1, 1, 1, 1], 3))
   geo.setAttribute('sap', new T.Float32BufferAttribute([0, 0, 0, 0, 0, 0, 0, 0, 0], 3))
   geo.setAttribute('uv', new T.Float32BufferAttribute([0, 0, 1, 0, 0, 1], 2))
+  geo.setAttribute('lodFade', new T.InstancedBufferAttribute(new Float32Array([LOD_FADE_SHOWN]), 1))
   geo.computeBoundingSphere()
   return geo
 }
@@ -67,6 +69,8 @@ export class BiomeFloraSystem implements System {
   private readonly warmMatrix = new T.Matrix4()
   private readonly warmColor = new T.Color(1, 1, 1)
   private dirty = true
+  /** Seconds since the plants were last drawn into their meshes. */
+  private elapsed = 0
 
   constructor(
     scene: T.Scene,
@@ -345,11 +349,17 @@ export class BiomeFloraSystem implements System {
     forest.shadows.update(this.camera, true, this.dirty)
     this.camera.updateMatrixWorld()
     this.projection.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
-    if (!this.dirty && this.projection.equals(this.previous)) return
+    if (dt > 0) this.elapsed += Math.min(.1, dt)
+    // A change of level runs on the clock, so it is drawn to its end with a still camera too.
+    if (!this.dirty && !forest.fading && this.projection.equals(this.previous)) {
+      this.elapsed = 0
+      return
+    }
     this.previous.copy(this.projection)
     this.dirty = false
     this.frustum.setFromProjectionMatrix(this.projection, this.camera.coordinateSystem)
-    forest.update(this.camera.position, this.frustum, this.drawDistance, mobile)
+    forest.update(this.camera.position, this.frustum, this.drawDistance, mobile, (this.camera as T.PerspectiveCamera).fov, this.elapsed)
+    this.elapsed = 0
   }
 
   private release() {

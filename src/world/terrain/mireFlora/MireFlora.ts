@@ -1,4 +1,4 @@
-import type { Camera, Mesh, Scene } from 'three/webgpu'
+import { Frustum, Matrix4, type Mesh, type PerspectiveCamera, type Scene } from 'three/webgpu'
 import type { System } from '../../../core/Game'
 import type { RAPIER } from '../../../core/physics'
 import type { HeightSampler } from '../sampler'
@@ -13,9 +13,11 @@ export class MireFlora implements System {
   private retryAt = 0
   private grove?: ReturnType<typeof createGrove>
   private loading?: Promise<void>
+  private readonly frustum = new Frustum()
+  private readonly projection = new Matrix4()
 
   constructor(
-    private scene: Scene, private sampler: HeightSampler, private camera: Camera,
+    private scene: Scene, private sampler: HeightSampler, private camera: PerspectiveCamera,
     private entered: () => boolean, private grottos: () => readonly Site[],
     private level: Water, private waves: Water, private sun: () => number,
     private world?: RAPIER.World,
@@ -100,7 +102,12 @@ export class MireFlora implements System {
 
   update(dt: number) {
     this.startLoad()
-    this.grove?.update(dt, this.camera.position, this.sun())
+    if (!this.grove) return
+    const { camera, frustum, projection } = this
+    camera.updateMatrixWorld()
+    projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+    frustum.setFromProjectionMatrix(projection, camera.coordinateSystem, camera.reversedDepth)
+    this.grove.update(dt, camera.position, this.sun(), camera.fov, frustum)
   }
 
   dispose() { this.clear() }

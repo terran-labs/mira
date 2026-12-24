@@ -5,6 +5,7 @@ import { stationaryHistory } from '../chainSlots'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { PlantShadowReach, plantShadowMask } from '../plantShadows'
 import { usePlantIrradiance } from '../vegBlend'
+import { lodDitherKeep } from '../../lod/lodFadeNode'
 
 /** Whole to 142 m, 17 m on phones, as the drawn plants' shadows were. */
 export const DESERT_SHADOWS = new PlantShadowReach(() => resolvedQualityProfile() === 'mobile' ? 17 : 142)
@@ -18,7 +19,7 @@ export function desertSurface(atlas: T.Texture, mobile: boolean) {
   // Standard applies vertex colour and instanceColor once after colorNode.
   mat.colorNode = vec3(detail.r.mul(1.18).add(.082)).add(vec3(.83, .47, .11).mul(detail.b))
     .add(detail.g.mul(.24))
-  mat.opacityNode = detail.a
+  mat.opacityNode = detail.a.mul(lodDitherKeep(attribute<'float'>('lodFade', 'float')))
   mat.roughnessNode = float(.66).sub(detail.g.mul(.28)).sub(detail.b.mul(.2))
   const scatter = vec3(1, .47, .13).mul(rim).mul(daylight.mul(.125).add(.065))
   const light = detail.g.mul(.87).add(detail.b.mul(.93)).add(.16).add(rim.mul(.38))

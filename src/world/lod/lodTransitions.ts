@@ -35,6 +35,20 @@ export const lodHysteresis = defineParam({
   default: 0.08, min: 0, max: 0.3, step: 0.01,
 })
 
+/**
+ * Whether kinds that are solid today hand over through a screen mask. The mask discards pixels, and
+ * on a phone that gives up some of the hidden surface removal its GPU does for free. The cost is
+ * not measured yet, so phones leave it off (docs/PERFORMANCE-STANDARDS.md, section 4). Kinds with
+ * leaf cutouts discard already and always hand over.
+ */
+export const lodSolidMask = defineParam({
+  id: 'lod.solidMask', label: 'Solid shapes fade between levels (0 not on phones, 1 always, 2 never)', group: 'Graphics', scope: 'client',
+  default: 0, min: 0, max: 2, step: 1,
+})
+export function solidMask(mobile: boolean): boolean {
+  return lodSolidMask.value === 1 || (lodSolidMask.value === 0 && !mobile)
+}
+
 /** How a kind shows a switch. Every one of them spreads the change over the fade. */
 export type LodTransition =
   /** Both levels drawn, each pixel kept by one of them through complementary screen masks. */
@@ -113,6 +127,17 @@ export function wantedLevel(metric: number, reaches: readonly number[], current:
   let held = current
   for (let k = current; k < level; k++) { if (metric > reaches[k] * (1 + margin)) held = k + 1; else break }
   return held
+}
+
+/** The last share of a kind's reach over which it thins out. */
+const EDGE = 0.15
+
+/**
+ * How much of an object is left at `distance` from the end of its kind's `reach`: whole until the
+ * last stretch, nothing at the end, so a kind thins out object by object and no stand appears at a line.
+ */
+export function lodEdge(distance: number, reach: number): number {
+  return Math.min(1, Math.max(0, (reach - distance) / (reach * EDGE)))
 }
 
 /**

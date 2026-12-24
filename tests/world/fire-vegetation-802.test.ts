@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { Scene, Vector3, type WebGPURenderer } from 'three/webgpu'
+import { attribute } from 'three/tsl'
+import { DataTexture, Mesh, Scene, Vector3, type WebGPURenderer } from 'three/webgpu'
 import { wrapDistance } from '../../shared/wrap'
 import { PLANETS } from '../../src/world/planets'
 import { settingsForRecipe } from '../../src/world/planetMap'
@@ -14,6 +15,11 @@ import { fireSites } from '../../src/world/terrain/fireFlora/layout'
 import { createFireFlora } from '../../src/world/terrain/fireFlora/FireFlora'
 import { grow, species } from '../../src/world/terrain/fireFlora/plants'
 import { fireLevels } from '../../src/world/terrain/fireFlora/mips'
+import { fireSurface } from '../../src/world/terrain/fireFlora/surface'
+import { impostorGeometry, impostorMaterial, type ImpostorAtlas } from '../../src/world/terrain/conifers/coniferImpostor'
+import { lodDitherKeep } from '../../src/world/lod/lodFadeNode'
+import { lodLevelMesh } from '../../src/world/lod/lodInstances'
+import { validateShaderMesh } from '../lib/shaderScope'
 
 describe('Fire vegetation (#802)', () => {
   it('allocates no scene or atlas resources outside Fire', () => {
@@ -81,14 +87,28 @@ describe('Fire vegetation (#802)', () => {
     expect(mip.data[0]).toBe(255)
     expect(mip.data[7]).toBe(0)
   })
-  it.each(species)('%s stays inside the mesh and vertex buffer limits', (kind) => {
+  it.each(species)('%s stays inside the mesh limits', (kind) => {
     for (const lod of [0, 1, 2] as const) {
       const g = grow(kind, lod, 802)
       expect(g.index!.count / 3).toBeLessThanOrEqual([12000, 3200, 450][lod])
-      expect(Object.keys(g.attributes).length + 1).toBeLessThanOrEqual(8)
       expect(g.boundingSphere!.radius).toBeGreaterThan(0)
       for (const a of Object.values(g.attributes)) expect(a.array.every(Number.isFinite)).toBe(true)
       g.dispose()
     }
+  })
+  // A plant that binds a ninth vertex buffer, or whose shader does not build, is not drawn at all.
+  it.each([false, true])('draws a plant and its impostor part way through a hand-over, phone %s', (phone) => {
+    const map = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
+    const { material } = fireSurface(map, phone, new Vector3(0, 1, 0))
+    for (const kind of species) {
+      const { mesh } = lodLevelMesh(grow(kind, 1, 802), material, 1, kind, { tinted: false })
+      mesh.count = 1
+      expect(validateShaderMesh(mesh), kind).toEqual([])
+    }
+    const baked = { color: map, normal: map, variants: [{ radius: 1, centerY: 1, col: 0, row: 0 }], cols: 1, rows: 1, frame: 48 }
+    const far = lodLevelMesh(impostorGeometry(1), material, 1, 'far', { tinted: false }).mesh.geometry
+    const uniforms = { near: { value: 0 }, band: { value: 1 }, worldSize: { value: 0 }, far: { value: 900 } }
+    const keep = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
+    expect(validateShaderMesh(new Mesh(far, impostorMaterial(baked as unknown as ImpostorAtlas, uniforms, phone ? 2 : 3, keep)))).toEqual([])
   })
 })

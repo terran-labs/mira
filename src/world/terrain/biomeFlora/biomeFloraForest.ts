@@ -1,11 +1,13 @@
 import * as T from 'three/webgpu'
 import { nearestImage } from '../../../../shared/wrap'
-import { resolvedQualityProfile } from '../../../core/quality'
+import { qualityBudget, resolvedQualityProfile } from '../../../core/quality'
+import { lodLevelMesh, lodWholeShape, placeLod, uploadLod, type LodLevelMesh } from '../../lod/lodInstances'
+import { lodEdge, LodField, lodViewFactor, registerLodKind } from '../../lod/lodTransitions'
 import { composeTiltedMatrix } from '../astraFloraPhysics'
 import { PlantShadows } from '../plantShadows'
 import { DESERT_SHADOWS } from './biomeFloraMaterial'
 import type { DesertFloraSite } from './desertLayout'
-import { grow, species, type Tier } from './desertSpecies'
+import { grow, species } from './desertSpecies'
 
 const tiers = ['hero', 'mid', 'far'] as const
 
@@ -29,28 +31,26 @@ export function buildDesertVariants(): DesertVariant[] {
   return species.map(buildDesertVariant)
 }
 
-function batch(geometry: T.BufferGeometry, material: T.Material, count: number, name: string) {
-  const mesh = new T.InstancedMesh(geometry, material, count)
-  mesh.name = name
-  mesh.frustumCulled = false
-  mesh.receiveShadow = true
-  mesh.visible = false
-  mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
-  mesh.setColorAt(0, new T.Color())
-  mesh.instanceColor!.setUsage(T.StreamDrawUsage)
-  mesh.count = 0
-  return { mesh, cost: geometry.index!.count / 3 }
-}
+/**
+ * The Desert plants' levels (issue 1015): each plant's own distance for its own height. The
+ * small profile draws its full and mid shapes over a shorter reach, which is what holds its cost;
+ * before, a count of full plants and a triangle allowance were dealt out nearest first.
+ */
+const view = { detail: 1, small: false }
+export const DESERT_LOD = registerLodKind({
+  id: 'desert.flora', levels: tiers, transition: 'dither', shadow: 'separate',
+  reaches: () => [(view.small ? 17 : 40) * view.detail, (view.small ? 75 : 142) * view.detail],
+})
 
-type Batch = ReturnType<typeof batch>
 interface Plant {
-  batches: Batch[]
+  index: number
+  batches: LodLevelMesh[]
   matrix: T.Matrix4
   color: T.Color
   center: T.Vector3
   radius: number
   distance: number
-  tier: Tier
+  size: number
   tilt: T.Quaternion
 }
 
@@ -58,14 +58,18 @@ export function emptyStats() {
   return { hero: 0, mid: 0, far: 0, triangles: 0, drawCalls: 0 }
 }
 
-/** One instanced draw per visible species and tier. The three meshes share
- * a silhouette and atlas, so the distance tiers need no offscreen bake. */
+/** One instanced draw per visible species and level. The three meshes share a silhouette and
+ * atlas, and a plant changing level is drawn at both while they hand over (`lod/lodInstances.ts`). */
 export class BiomeFloraForest {
   readonly stats = emptyStats()
   readonly tilts: T.Quaternion[] = []
   /** One shape for each plant at every distance: the mid one, or the light one on phones. */
   readonly shadows: PlantShadows
-  private readonly batches: Batch[][] = []
+  /** Plants part way through a change of level: while any are, update with a still camera too. */
+  get fading() { return this.field.fading }
+  private readonly field: LodField
+  private readonly casters: T.BufferGeometry[] = []
+  private readonly batches: LodLevelMesh[][] = []
   private readonly plants: Plant[] = []
   private readonly visible: Plant[] = []
   private readonly sphere = new T.Sphere()
@@ -79,13 +83,18 @@ export class BiomeFloraForest {
   ) {
     for (const v of variants) {
       const count = Math.max(1, sites.filter(s => s.species === v.species).length)
-      const set = tiers.map(t => batch(v[t], material, count, v.species + ' ' + t))
+      const set = tiers.map(t => lodLevelMesh(v[t], material, count, v.species + ' ' + t))
       for (const b of set) group.add(b.mesh)
       this.batches.push(set)
     }
+    this.field = new LodField(DESERT_LOD, sites.length)
     this.shadows = new PlantShadows(group, DESERT_SHADOWS)
     const phone = resolvedQualityProfile() === 'mobile'
-    const casts = variants.map(v => this.shadows.kind(v.species, phone ? v.far : v.mid, material))
+    const casts = variants.map(v => {
+      const shape = lodWholeShape(phone ? v.far : v.mid, Math.max(1, sites.length))
+      this.casters.push(shape)
+      return this.shadows.kind(v.species, shape, material)
+    })
     for (const s of sites) {
       const batches = this.batches[species.indexOf(s.species)]
       const bounds = batches[0].mesh.geometry.boundingSphere!
@@ -94,9 +103,9 @@ export class BiomeFloraForest {
       this.tilts.push(tilt)
       this.shadows.plant(casts[species.indexOf(s.species)], s.x, s.y, s.z, s.yaw, s.girth, s.height, tilt)
       this.plants.push({
-        batches, matrix, color: new T.Color(.85 + .24 * s.tint, .97, 1.1 - .32 * s.tint),
+        index: this.plants.length, batches, matrix, color: new T.Color(.85 + .24 * s.tint, .97, 1.1 - .32 * s.tint),
         center: bounds.center.clone().applyMatrix4(matrix),
-        radius: bounds.radius * Math.max(s.height, s.girth), distance: 0, tier: 2, tilt,
+        radius: bounds.radius * Math.max(s.height, s.girth), distance: 0, size: Math.max(s.height, s.girth), tilt,
       })
     }
     this.shadows.ready(size)
@@ -107,8 +116,9 @@ export class BiomeFloraForest {
     return this.batches[index]?.[1]?.mesh.geometry
   }
 
-  update(eye: T.Vector3, frustum: T.Frustum, range: number, mobile: boolean) {
-    const { visible, sphere, stats } = this
+  /** `fov` in degrees; `dt` the seconds since the last update that drew. */
+  update(eye: T.Vector3, frustum: T.Frustum, range: number, mobile: boolean, fov: number, dt: number) {
+    const { visible, sphere, stats, field } = this
     visible.length = 0
     const reach = Math.min(range, mobile ? 320 : 760)
     for (let i = 0; i < this.sites.length; i++) {
@@ -120,63 +130,31 @@ export class BiomeFloraForest {
       if (d2 > reach * reach || !frustum.intersectsSphere(sphere)) continue
       composeTiltedMatrix(p.matrix, x, s.y, z, s.yaw, s.girth, s.height, s.girth, p.tilt)
       p.distance = Math.sqrt(d2)
-      p.tier = 2
       visible.push(p)
     }
+    // Nearest first, so near leaves hide far ones before those are shaded. Order only: no level
+    // depends on it.
     visible.sort((a, b) => a.distance - b.distance)
 
-    // Reserve distant silhouettes first. Charge only the difference when
-    // upgrading, so a grove of large crowns cannot exhaust the phone budget.
-    let total = 0
-    for (let i = 0; i < visible.length; i++) {
-      const cost = visible[i].batches[2].cost
-      if (mobile && total + cost > 24000) {
-        visible.length = i
-        break
-      }
-      total += cost
-    }
-    let heroes = 0
-    for (const p of visible) {
-      if (p.distance > (mobile ? 17 : 40) || heroes >= (mobile ? 6 : 14)) break
-      const extra = p.batches[0].cost - p.batches[2].cost
-      if (mobile && total + extra > 47500) continue
-      p.tier = 0
-      total += extra
-      heroes++
-    }
-    for (const p of visible) {
-      if (p.distance > (mobile ? 65 : 142)) break
-      if (p.tier === 0) continue
-      const extra = p.batches[1].cost - p.batches[2].cost
-      if (mobile && total + extra > 68000) continue
-      p.tier = 1
-      total += extra
-    }
-
-    stats.triangles = total
-    stats.hero = stats.mid = stats.far = stats.drawCalls = 0
+    view.small = mobile
+    view.detail = qualityBudget(resolvedQualityProfile()).detail
+    const reaches = DESERT_LOD.reaches(), zoom = lodViewFactor(fov)
     for (const set of this.batches) for (const { mesh } of set) mesh.count = 0
+    stats.triangles = stats.hero = stats.mid = stats.far = stats.drawCalls = 0
+    field.begin()
     for (const p of visible) {
-      const mesh = p.batches[p.tier].mesh
-      mesh.setMatrixAt(mesh.count, p.matrix)
-      mesh.setColorAt(mesh.count++, p.color)
-      stats[tiers[p.tier]]++
+      field.step(p.index, p.distance * zoom / p.size, dt, reaches)
+      stats.triangles += placeLod(p.batches, field, p.index, p.matrix, p.color, lodEdge(p.distance, reach))
     }
-    for (const set of this.batches) for (const { mesh } of set) {
-      mesh.visible = mesh.count > 0
-      if (!mesh.visible) continue
-      stats.drawCalls++
-      for (const attr of [mesh.instanceMatrix, mesh.instanceColor!]) {
-        attr.clearUpdateRanges()
-        attr.addUpdateRange(0, mesh.count * attr.itemSize)
-        attr.needsUpdate = true
-      }
-    }
+    for (const set of this.batches) set.forEach((level, k) => {
+      stats[tiers[k]] += level.mesh.count
+      if (uploadLod(level)) stats.drawCalls++
+    })
   }
 
   dispose() {
     this.shadows.clear()
+    for (const shape of this.casters) shape.dispose()
     for (const set of this.batches) for (const { mesh } of set) {
       mesh.removeFromParent()
       mesh.dispose()
