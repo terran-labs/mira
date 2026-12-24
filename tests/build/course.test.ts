@@ -26,7 +26,7 @@ describe('a course of race gates', () => {
   })
 
   it('runs the gates in the order placed and times first to last', () => {
-    const gates = gatesOf([gate(7, 0, -100), gate(2, 0, 0), gate(5, 0, -50), { id: 9, k: 'pad', x: 0, y: 0, z: 0, r: 0, s: 1, g: 1 }])
+    const gates = gatesOf([gate(7, 0, 0), gate(2, 0, -50), gate(5, 0, -100), { id: 9, k: 'pad', x: 0, y: 0, z: 0, r: 0, s: 1, g: 1 }])
     expect(gates.map(g => g.z)).toEqual([0, -50, -100])
     const run = new CourseRun()
     const events: string[] = []

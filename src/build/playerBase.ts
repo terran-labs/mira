@@ -19,6 +19,7 @@ import {
 } from '../world/architecture/grammar'
 import type { SpaceBasePlacement } from '../world/architecture/spaceBaseLayout'
 import { defineParam } from '../../shared/params'
+import { BUILD_SPAN_LEAST, BUILD_SPAN_MOST } from '../../shared/buildState'
 import { MAX_SAVED_COORD, buildTileSize, intoTile, tileDelta } from './tile'
 
 /**
@@ -412,7 +413,18 @@ export function pieceTops(p: BuildPiece): { x: number; y: number; z: number; r: 
 /** Whether a span between two points is gentle enough to drive. */
 export function spanAllowed(x: number, y: number, z: number, x2: number, y2: number, z2: number): boolean {
   const run = Math.hypot(x2 - x, z2 - z)
-  return run >= 8 && run <= 220 && Math.abs(y2 - y) <= run * BUILD_RAMP_TAN
+  return run >= BUILD_SPAN_LEAST && run <= BUILD_SPAN_MOST && Math.abs(y2 - y) <= run * BUILD_RAMP_TAN
+}
+
+/**
+ * What a piece's own variety is drawn from: its seed, or for one saved without it, where it stands.
+ * Never its id, which is this screen's own: in a room everybody must make the same piece of it.
+ */
+function seedOf(p: BuildPiece): number {
+  if (p.seed !== undefined) return p.seed
+  let h = 2166136261
+  for (const v of [p.x, p.y, p.z]) h = Math.imul(h ^ Math.round(v * 100), 16777619)
+  return h >>> 0
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -626,7 +638,7 @@ export class PlacementCache {
     const first = members[0]
     const kind = pieceKind(first.k)!
     if (kind.form === 'base') {
-      const seed = first.seed ?? first.id
+      const seed = seedOf(first)
       const key = `b|${first.k}|${first.x}|${first.y}|${first.z}|${first.r}|${seed}|${first.c ?? world.look}`
       return {
         key,
@@ -640,10 +652,10 @@ export class PlacementCache {
         },
       }
     }
-    // The lowest standing piece is the island's origin: its base is local y = 0, the ground.
+    // The lowest standing piece is the island's origin, the first built of two as low: its base is local y = 0, the ground.
     const solids = members.filter(p => pieceKind(p.k)!.form !== 'span')
     const origin = solids.length
-      ? solids.reduce((a, b) => (b.y < a.y || (b.y === a.y && b.id < a.id) ? b : a))
+      ? solids.reduce((a, b) => (b.y < a.y ? b : a))
       : first
     const spanOnly = !solids.length
     const ox = origin.x, oz = origin.z
@@ -657,7 +669,7 @@ export class PlacementCache {
     const depths = members.map(p => (p.g && pieceKind(p.k)!.make ? Math.round(fall(world, p, pieceRadius(p)) * 2) / 2 : 0))
     const fuse = !!buildFuse.value
     const key = `i|${fuse ? 'f' : 'p'}|${origin.c ?? world.look}|` + members.map((p, i) =>
-      `${p.id},${p.k},${p.x},${p.y},${p.z},${p.r},${p.s},${p.g},${p.x2 ?? ''},${p.y2 ?? ''},${p.z2 ?? ''},${p.g2 ?? ''},${depths[i]}`).join('|')
+      `${seedOf(p)},${p.k},${p.x},${p.y},${p.z},${p.r},${p.s},${p.g},${p.x2 ?? ''},${p.y2 ?? ''},${p.z2 ?? ''},${p.g2 ?? ''},${depths[i]}`).join('|')
 
     return {
       key,
@@ -673,7 +685,7 @@ export class PlacementCache {
             return
           }
           const s = pieceScale(p)
-          const made = k.make!({ s, seed: (p.id * 2654435761) >>> 0, palette, depth: depths[i], grounded: p.g === 1 })
+          const made = k.make!({ s, seed: Math.imul(seedOf(p) + 1, 2654435761) >>> 0, palette, depth: depths[i], grounded: p.g === 1 })
           const [lx, ly, lz] = toLocal(p.x, p.y, p.z)
           for (const prim of made) primitives.push(p === origin ? prim : movePrimitive(prim, lx, ly, lz, p.r - oyaw))
           reach = Math.max(reach, Math.hypot(p.x - ox, p.z - oz) + k.radius * s + (p.g ? depths[i] * SKIRT_SPREAD + 2 : 0))
@@ -682,14 +694,14 @@ export class PlacementCache {
         const plan: SpaceBasePlan = {
           archetype: 'geodesic-overpass',
           title: 'Player base', subtitle: '',
-          seed: origin.id, palette, primitives,
+          seed: seedOf(origin), palette, primitives,
           footprintRadius: reach,
           scaleVehiclePose: { x: 0, y: 0, z: 0, yaw: 0 },
           // The collider is always the fused floor; the setting only chooses what is drawn.
           fuseDecks: true, fuseDrawn: fuse,
         }
         return {
-          x: ox, y: oy, z: oz, yaw: oyaw, archetype: 'geodesic-overpass', look: world.look, seed: origin.id,
+          x: ox, y: oy, z: oz, yaw: oyaw, archetype: 'geodesic-overpass', look: world.look, seed: seedOf(origin),
           footprintRadius: reach, plinthRadius: 0, plan,
         }
       },

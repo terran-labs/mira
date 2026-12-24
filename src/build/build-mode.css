@@ -106,6 +106,17 @@ html.mira-building .mira-build-chip { display: none; }
 .mira-build-dock .mb-read { min-width: 48px; color: var(--mb-dim); }
 .mira-build-dock .mb-done { border-color: var(--mb-line); padding: 0 14px; letter-spacing: .1em; text-transform: uppercase; font-size: 10.5px; height: 30px; }
 
+/* Whether everybody may build here: a switch, for whoever started the world alone. */
+.mira-build-dock .mb-everyone { height: 30px; gap: 8px; padding: 0 12px 0 8px; border-color: var(--mb-line); color: var(--mb-dim); }
+.mira-build-dock .mb-everyone::before {
+  content: ''; width: 24px; height: 14px; border-radius: 7px; border: 1px solid var(--mb-line);
+  background: radial-gradient(circle at 6px 50%, currentColor 0 4px, transparent 4.5px);
+}
+.mira-build-dock .mb-everyone[aria-checked='true'] { color: var(--mb-ink); }
+.mira-build-dock .mb-everyone[aria-checked='true']::before {
+  border-color: var(--mb-lit); color: var(--mb-lit); background: radial-gradient(circle at 16px 50%, currentColor 0 4px, transparent 4.5px) rgb(150 225 255 / .16);
+}
+
 .mb-finishes { flex: none; display: flex; gap: 6px; align-items: center; }
 .mira-build-dock .mb-finish {
   width: 22px; height: 22px; padding: 0; border-radius: 50%;
@@ -129,7 +140,8 @@ html.mira-building .mira-build-chip { display: none; }
   /* A phone on its side is 390 px tall: the dock keeps to about a third of it. */
   .mb-head { min-height: 24px; gap: 8px; }
   .mb-title { display: none; }
-  .mira-build-dock .mb-done { height: 24px; padding: 0 10px; }
+  .mira-build-dock .mb-done, .mira-build-dock .mb-everyone { height: 24px; padding: 0 10px; }
+  .mira-build-dock .mb-everyone { padding-left: 6px; }
   .mira-build-dock .mb-tab { height: 24px; padding: 0 9px; font-size: 10px; }
   .mira-build-dock .mb-card {
     width: auto; min-height: 0; height: 32px; padding: 0 10px 0 8px;

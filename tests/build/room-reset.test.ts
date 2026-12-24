@@ -18,7 +18,7 @@ describe('a world reset', () => {
     const builder = new RoomBuild(), guest = new RoomBuild()
     builder.onWelcome(true, undefined, { send: m => { sent.push(m) }, builder: () => 1, me: () => 1 })
     guest.onWelcome(true, KEY, { send: () => {}, builder: () => 1, me: () => 2 })
-    for (const h of ['p', 's', 'c', 'r']) guest.onPart({ h, w: KEY, rev: 1, from: 1, i: 0, n: 1, d: h === 'p' ? deck(3) : [] })
+    for (const h of ['p', 's', 'c', 'r']) guest.onPart({ h, w: KEY, rev: 1, i: 0, n: 1, d: h === 'p' ? deck(3) : [], ns: h === 'p' ? [1, 2, 3] : [], as: h === 'p' ? [0, 0, 0] : [] })
     expect(guest.ready(KEY)).toBe(true)
     expect(guest.pieces(KEY)!.length).toBe(3)
     builder.push('p', KEY, deck(3))

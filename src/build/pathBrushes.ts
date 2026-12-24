@@ -11,9 +11,9 @@
  */
 import { hasMarsOceans, KIND_VOLCANIC, currentTerrainSettings } from '../world/terrain/settings'
 import { freeSource } from '../world/terrain/heldGround'
-import { HELD_WALL, MAX_RIVERS, MAX_ROAD_POINTS, MAX_ROADS, NO_PATHS, parsePaths, pathTuning, walkCourse, type PlayerPaths } from '../world/terrain/playerPaths'
+import { HELD_WALL, MAX_RIVERS, MAX_ROAD_POINTS, MAX_ROADS, NO_PATHS, pathTuning, pathsKey, walkCourse, type PlayerPaths } from '../world/terrain/playerPaths'
 import type { DeckSpec } from '../world/architecture/grammar'
-import { pathsFor, savePaths } from './pathStore'
+import { itemText } from './roomBuild'
 
 export type PathBrushKind = 'road' | 'river'
 
@@ -45,8 +45,8 @@ export function pathHint(kind: PathBrushKind, paths: PlayerPaths, drawing: boole
 }
 
 /**
- * The paths of one world while it is being built on. BuildMode owns undo: it reads `paths` into its
- * history and hands a previous value back through `set`.
+ * The road and river brushes at work. Build mode holds the paths, their undo and where they are kept
+ * (`change`), and hands back what then stands (`follow`): in a room, with everybody else's among them.
  */
 export class PathEditor {
   paths: PlayerPaths = NO_PATHS
@@ -55,41 +55,32 @@ export class PathEditor {
   private last: { x: number; z: number } | null = null
   /** The first point of a road not yet laid: a road needs two. */
   private pending: number[] | null = null
-  private key = ''
-  /** False while the paths in hand are a room's and not the player's own save: changes are then not stored here. */
-  store = true
-  /** Told of every change made through `set`, so build mode can send it to the room. */
-  onChange: ((paths: PlayerPaths) => void) | null = null
 
-  load(key: string): void {
-    this.key = key
-    this.store = true
-    this.paths = pathsFor(key)
-    this.close()
-  }
+  constructor(private readonly change: (paths: PlayerPaths) => void) {}
 
-  /** Take up paths that are not this player's save (a room's build): shown and edited, never stored. */
-  show(key: string, paths: PlayerPaths, store: boolean): void {
-    this.key = key
-    this.store = store
+  /** The paths as they now stand. The road being drawn is carried on wherever it went in the list. */
+  follow(paths: PlayerPaths): void {
+    if (paths === this.paths) return
+    if (this.pending) this.open = paths.r.length
+    else if (this.open >= 0) {
+      const line = this.paths.r[this.open], text = line && itemText('r', line as number[])
+      this.open = paths.r.findIndex(other => other === line || itemText('r', other as number[]) === text)
+      if (this.open < 0) this.close()
+    }
     this.paths = paths
-    this.close()
   }
 
   /** Stop carrying the current road on; the next press starts a new one. */
   close(): void { this.open = -1; this.last = null; this.pending = null }
 
   get drawing(): boolean { return this.open >= 0 }
-  get any(): boolean { return this.paths.r.length > 0 || this.paths.s.length > 0 }
 
-  /** Replace the paths (undo, redo, clear). Returns true when they changed. */
-  set(paths: PlayerPaths): boolean {
-    if (paths === this.paths) return false
-    if (this.store) { savePaths(this.key, paths); this.paths = pathsFor(this.key) }
-    else this.paths = parsePaths(paths)
-    this.onChange?.(this.paths)
-    if (this.open >= this.paths.r.length) this.close()
-    return true
+  /** Returns true when the paths that then stand are not what they were. */
+  private set(paths: PlayerPaths): boolean {
+    const was = this.paths
+    this.paths = paths
+    this.change(paths)
+    return pathsKey(this.paths) !== pathsKey(was)
   }
 
   /** A press of the brush at (x, z). Returns true when the paths changed and the ground should follow. */

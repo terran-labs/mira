@@ -8,9 +8,10 @@
  * already knows before it changes shared state.
  */
 import {
-  BUILD_HALVES, BUILD_SENDS_PER_10S, BuildAssembler, buildParts, cleanBuildHalf, cleanBuildKey, isBuildHalf,
-  type BuildHalf,
+  BUILD_EDIT_CHARS, BUILD_EDIT_DROPS, BUILD_EDIT_RATE, BUILD_HALVES, BUILD_SENDS_PER_10S, BUILDER_PARAMS, BuildAssembler, MAX_BUILD_AUTHORS,
+  buildClearance, buildEveryone, buildGuestBrush, buildGuestShare, buildParts, cleanBuildKey, isBuildHalf, type BuildHalf, type BuildRefusal,
 } from '../shared/buildState'
+import { BUILDER_KEY, BuildBook, type EditDone } from './buildBook'
 import { publicRoomAddress, type CreatedPublicWorld } from '../shared/publicRooms'
 import { foldPublicSearch, PUBLIC_SEARCH_LIMIT, publicPlayerQuery } from '../shared/publicSearch'
 import {
@@ -330,6 +331,9 @@ const RESPONDING_MS = 1500
 const CHARGE_RELAY_MS = 80
 /** Seconds a `held` stuck report keeps a player off the hill if its `freed` never arrives. */
 const HELD_STUCK_S = 600
+/** Edits to the build are stored once nobody has built for this long, or this often while somebody goes on, ms (Room.tickBuild). */
+const BUILD_SAVE_PAUSE_MS = 2000
+const BUILD_SAVE_MOST_MS = 10_000
 /**
  * How often a transport ticks the room on its own clock while a time based rule is in play
  * (see Room.needsClock), ms. Without it the room only notices time when a message arrives,
@@ -602,6 +606,7 @@ export class Room {
     this.tickHost(this.now())
     this.tickKoth(this.now())
     this.tickRace()
+    this.tickBuild(this.now())
   }
 
   /**
@@ -612,6 +617,8 @@ export class Room {
    * can hibernate.
    */
   get needsClock(): boolean {
+    // Edits not stored yet: the room must not sleep on them (tickBuild).
+    if (this.unsavedHalves.size) return true
     const timed = (this.mode === MODE_KOTH && (this.koth.zone !== null || this.koth.resetAt > 0)) || this.race !== null
     if (!timed) return false
     for (const p of this.players.values()) if (!p.heldUntil && p.lastState && !p.lastState.paused) return true
@@ -860,6 +867,9 @@ export class Room {
         break
       case 'build':
         this.onBuild(peer, player, msg)
+        break
+      case 'build-edit':
+        this.onBuildEdit(peer, player, msg, data.length)
         break
       case 'reset':
         // Same permission as moving a shared slider.
@@ -1272,12 +1282,13 @@ export class Room {
   }
 
   /** Client world-generation capabilities for hibernation recovery (adopt). */
-  capabilitiesOf(peer: Peer): { alpineRelief4?: true; terrainRevision?: number } {
+  capabilitiesOf(peer: Peer): { alpineRelief4?: true; terrainRevision?: number; buildSync?: true } {
     const p = this.players.get(peer)
     if (!p) return {}
     return {
       ...(p.alpineRelief4 ? { alpineRelief4: true as const } : {}),
       ...(p.terrainRevision ? { terrainRevision: p.terrainRevision } : {}),
+      ...(this.buildCapable.get(p) ? { buildSync: true as const } : {}),
     }
   }
 
@@ -1396,7 +1407,7 @@ export class Room {
   /** Re-attach a peer that was already joined before the process hibernated. No broadcast. */
   adopt(peer: Peer, info: PlayerInfo, token?: string | null, paused?: boolean, session?: unknown,
     wasInVoice = false, state?: string | null, channel = this.worldChannel, page?: string | null,
-    caps?: { alpineRelief4?: boolean; terrainRevision?: number }): void {
+    caps?: { alpineRelief4?: boolean; terrainRevision?: number; buildSync?: boolean }): void {
     this.peerChannels.set(peer, channel)
     // After hibernation the room is restored from storage first, which holds a place for
     // everyone on its roster, and then the sockets that are still connected are adopted. A
@@ -1411,6 +1422,7 @@ export class Room {
       if (isToken(token)) held.token = token
       held.page = isToken(page) ? page : null
       if (caps?.alpineRelief4) held.alpineRelief4 = true
+      if (caps?.buildSync) this.buildCapable.set(held, true)
       if (caps?.terrainRevision !== undefined) held.terrainRevision = cleanRevision(caps.terrainRevision)
       if (paused !== undefined) held.pausedBefore = paused
       if (adoptedState && (!held.lastState || adoptedState.t >= held.lastState.t)) {
@@ -1433,6 +1445,7 @@ export class Room {
     // Not a new arrival: waking from hibernation must not make a parked room look active.
     player.joinedAt = 0
     if (caps?.alpineRelief4) player.alpineRelief4 = true
+    if (caps?.buildSync) this.buildCapable.set(player, true)
     if (caps?.terrainRevision !== undefined) player.terrainRevision = cleanRevision(caps.terrainRevision)
     this.voice.restoreState(peer, player, wasInVoice)
     player.token = isToken(token) ? token : null
@@ -1493,7 +1506,8 @@ export class Room {
     })
     const acceptsIncoming = (id: string) => {
       const identity = id === 'world.seed' || id === 'world.nameSeed' || recipeKeys.has(id)
-      return !((this.createdWorld || freshSierra) && (identity || id === 'terrain.look'))
+      // A world starts closed: only its builder's own word, once it is theirs, opens it to everyone (onParam).
+      return !BUILDER_PARAMS.has(id) && !((this.createdWorld || freshSierra) && (identity || id === 'terrain.look'))
         && !(alpine && Object.hasOwn(alpine, id)) && !(wrongPlanet && identity)
     }
     const proposedVersion = this.alpineVersion(id => {
@@ -1584,6 +1598,7 @@ export class Room {
       player.windowStart = this.now()
       player.stateCount = player.jsonCount = 0
       this.buildCapable.set(player, msg.buildSync === 1)
+      this.buildInbox.delete(player)
       this.welcome(peer, player, msg.largeWelcome === true, msg.sparseWorld === true)
       this.persist()
       return
@@ -2050,9 +2065,11 @@ export class Room {
     // Nobody may raise the terrain revision past what every player here can build.
     const revisionTooHigh = id === REVISION_ID && Number(this.validateParam(id, raw) ?? 0) > this.lowestRevision()
     const incompatible = ((writesSierra || prospective === sierra) && !this.allPlayersSupportSierra()) || revisionTooHigh
-    if (pinned || incompatible || ((this.locked || hostOnly) && player.info.id !== this.host)) {
+    // Who may build is for whoever started the world to say, host seat or not, lock or not (#542).
+    const builders = BUILDER_PARAMS.has(id)
+    if (pinned || incompatible || (builders ? player.info.id !== this.builderId() : (this.locked || hostOnly) && player.info.id !== this.host)) {
       // Snap the sender's slider back to the room's value.
-      const current = this.values.get(id) ?? (hostOnly ? this.paramDefault(id) : undefined)
+      const current = this.values.get(id) ?? (hostOnly || builders ? this.paramDefault(id) : undefined)
       const peer = this.peerOf(player)
       if (current !== undefined && peer) this.sendTo(peer, { type: 'param', id, value: current, from: 0 })
       return
@@ -2088,43 +2105,117 @@ export class Room {
   // -------------------------------------------------------------------------------------------
   // Player-built bases and hand-shaped ground (#542, shared/buildState.ts)
 
-  /** The one build this room holds: for world `w`, each half already checked, with a revision each. */
-  private build: { w: string; d: Record<BuildHalf, unknown[]>; rev: Record<BuildHalf, number>; from: number } | null = null
+  /** The one build this room holds: every item with a number and an author (server/buildBook.ts). */
+  private build: BuildBook | null = null
   /** Which players' clients said they read `build` messages. Older clients are never sent one. */
   private buildCapable = new WeakMap<Player, boolean>()
-  private buildInbox = new WeakMap<Player, { parts: BuildAssembler; sends: number[] }>()
+  /** What a player is sending: the parts of a whole half, and how fast. Forgotten when they connect again. */
+  private buildInbox = new WeakMap<Player, { parts: BuildAssembler; sends: number[]; tokens: number; at: number; q: Partial<Record<BuildHalf, number>> }>()
+
+  private inboxOf(player: Player) {
+    let inbox = this.buildInbox.get(player)
+    if (!inbox) this.buildInbox.set(player, inbox = { parts: new BuildAssembler(), sends: [], tokens: Infinity, at: this.now(), q: {} })
+    return inbox
+  }
 
   /**
-   * A part of a whole half from a client. Only whoever started the world may set its build, host or
-   * not (see builder), so nobody else can replace a half, or empty the build by naming another
-   * world. Each send replaces that half outright, so the last complete send wins. Everything is
-   * validated here; what does not pass is dropped, and anyone else's send is answered with the
-   * room's own state so the sender's view snaps back.
+   * A part of a whole half: how a world's build starts, and how much of it is replaced at once. Only
+   * whoever started the world may, host or not (see builder), so nobody else can replace a half or
+   * empty the build by naming another world; and not once somebody else has work in that half, which
+   * a whole half would take away: then changes are edits. Everything is checked here.
    */
   private onBuild(peer: Peer, player: Player, msg: Extract<ClientMessage, { type: 'build' }>): void {
     const half = isBuildHalf(msg.h) ? msg.h : null
     const w = cleanBuildKey(msg.w)
     if (!half || !w || typeof msg.q !== 'number') return
     if (player.info.id !== this.builderId()) {
-      if (msg.i === 0) this.sendBuild(peer, player)
+      if (msg.i === 0) { this.refuseBuild(peer, half, msg.q, 'closed'); this.sendBuild(peer, player) }
       return
     }
-    let inbox = this.buildInbox.get(player)
-    if (!inbox) this.buildInbox.set(player, inbox = { parts: new BuildAssembler(), sends: [] })
-    const raw = inbox.parts.add(half, w, msg.q, msg.i, msg.n, msg.d)
+    const inbox = this.inboxOf(player)
+    const raw = inbox.parts.add(half, w, msg.q, msg)
     if (!raw) return
     const now = this.now()
     inbox.sends = inbox.sends.filter(t => now - t < 10_000)
-    if (inbox.sends.length >= BUILD_SENDS_PER_10S) return
+    if (inbox.sends.length >= BUILD_SENDS_PER_10S) { this.refuseBuild(peer, half, msg.q, 'rate'); return }
     inbox.sends.push(now)
-    const otherWorld = !this.build || this.build.w !== w
-    if (otherWorld) this.build = { w, d: { p: [], s: [], c: [], r: [] }, rev: { p: 0, s: 0, c: 0, r: 0 }, from: player.info.id }
-    const build = this.build!
-    build.from = player.info.id
-    build.d[half] = cleanBuildHalf(half, raw)
-    build.rev[half]++
-    this.storeBuildHalf(half, otherWorld)
-    for (const [other, p] of this.players) if (other !== peer) this.sendBuildHalf(other, p, half)
+    const held = this.build
+    // Whoever started the world has taken the room to another. Friends' work in the old one is kept
+    // on their device (BuildMode), and comes back with them.
+    const other = !!held && held.w !== w
+    const book = held && !other ? held : new BuildBook(w)
+    // Numbers go on from the last world's, so nobody mistakes one world's item for another's.
+    if (held && other) { book.next = held.next; book.reserved = held.reserved }
+    const who = (Array.isArray(msg.who) ? msg.who : []).slice(0, MAX_BUILD_AUTHORS - 1).map(name => cleanName(name, 0))
+    book.authors[0].name = player.info.name
+    const done = book.replace(half, raw, who)
+    if (typeof done === 'string') { this.refuseBuild(peer, half, msg.q, done); return }
+    this.build = book
+    book.reserve(0)
+    if (other && this.buildStored) for (const h of BUILD_HALVES) if (h !== half) this.onBuildStore?.(buildHalfKey(h), null)
+    this.unsavedHalves.add(half)
+    this.saveBuild()
+    this.sendTo(peer, { type: 'build-ok', h: half, w, q: msg.q, n: done.n, who: done.who })
+    for (const [to, p] of this.players) {
+      if (to === peer) continue
+      this.sendBuildAuthors(to, p)
+      this.sendBuildHalf(to, p, half)
+    }
+  }
+
+  /**
+   * One change to one half, from anybody who may build: whoever started the world, and everybody
+   * while they have opened it (`build.everyone`), whether or not they are here. What passes gets the
+   * next numbers and goes to everyone at once, its sender included; what does not is answered to its
+   * sender alone, with the reason, and changes nothing.
+   */
+  private onBuildEdit(peer: Peer, player: Player, msg: Extract<ClientMessage, { type: 'build-edit' }>, chars: number): void {
+    const half = isBuildHalf(msg.h) ? msg.h : null
+    if (!half || typeof msg.q !== 'number' || !Number.isInteger(msg.q)) return
+    const inbox = this.inboxOf(player)
+    // Sent again because no answer came in time: it has been answered since.
+    if (msg.q <= (inbox.q[half] ?? 0)) return
+    const builder = player.info.id === this.builderId()
+    const now = this.now()
+    const rate = builder ? BUILD_EDIT_RATE.builder : BUILD_EDIT_RATE.guest
+    inbox.tokens = Math.min(rate.burst, inbox.tokens + (now - inbox.at) / 1000 * rate.perSecond)
+    inbox.at = now
+    if (inbox.tokens < 1) { this.refuseBuild(peer, half, msg.q, 'rate'); return }
+    inbox.tokens--
+    inbox.q[half] = msg.q
+    const book = this.build
+    if (!builder && !this.paramBool(buildEveryone.def)) { this.refuseBuild(peer, half, msg.q, 'closed'); return }
+    if (!book || book.w !== cleanBuildKey(msg.w)) { this.refuseBuild(peer, half, msg.q, 'world'); return }
+    if (chars > BUILD_EDIT_CHARS) { this.refuseBuild(peer, half, msg.q, 'size'); return }
+    const by = { key: builder ? BUILDER_KEY : this.buildAuthorKey(peer, player), name: player.info.name, builder }
+    const vehicles: { x: number; z: number }[] = []
+    if (!builder) for (const p of this.players.values()) if (p !== player && !p.info.bot && !p.heldUntil && p.lastState) vehicles.push({ x: p.lastState.p[0], z: p.lastState.p[2] })
+    const done = book.edit(half, by, msg.add, msg.drop, {
+      vehicles, clearance: this.paramNumber(buildClearance.def), brush: this.paramNumber(buildGuestBrush.def),
+      sharePercent: this.paramNumber(buildGuestShare.def), size: this.wrapSize(),
+    })
+    if (typeof done === 'string') { this.refuseBuild(peer, half, msg.q, done); return }
+    if (book.reserve(0)) this.onBuildStore?.(BUILD_META_KEY, this.buildMeta(book))
+    if (done.add.length || done.drop.length) this.buildChanged(half)
+    this.sendBuildEdit(half, done, player.info.id, msg.q, done.a > 0 ? book.authors[done.a].name : undefined)
+  }
+
+  private refuseBuild(peer: Peer, h: BuildHalf, q: number, why: BuildRefusal): void {
+    this.sendTo(peer, { type: 'build-no', h, q, why })
+  }
+
+  private sendBuildEdit(h: BuildHalf, done: EditDone, from: number, q: number, name?: string): void {
+    const w = this.build!.w
+    for (const [to, p] of this.players) if (this.buildCapable.get(p)) this.sendTo(to, { type: 'build-edit', h, w, n: done.n, a: done.a, from, q, add: done.add, drop: done.drop, ...(name ? { name } : {}) })
+  }
+
+  /**
+   * What tells a guest again as the owner of what they made: the digest the Worker makes from their
+   * browser's cookie, which a client cannot choose; without one (a local server) what the client says of itself.
+   */
+  private buildAuthorKey(peer: Peer, player: Player): string {
+    const cookie = this.todayKeys.get(peer)
+    return cookie ? `k:${cookie}` : player.aid ? `a:${player.aid}` : player.token ? `t:${player.token}` : `p:${player.info.id}`
   }
 
   /**
@@ -2144,68 +2235,90 @@ export class Room {
   }
 
   private sendBuildHalf(peer: Peer, player: Player, half: BuildHalf): void {
-    const build = this.build
-    if (!build || !this.buildCapable.get(player)) return
-    const parts = buildParts<unknown>(half, build.d[half])
-    const rev = build.rev[half]
-    parts.forEach((d, i) => this.sendTo(peer, { type: 'build', h: half, w: build.w, rev, from: build.from, i, n: parts.length, d }))
+    const book = this.build
+    if (!book || !this.buildCapable.get(player)) return
+    const { d, ns, as } = book.stored(half)
+    const parts = buildParts<unknown>(half, d)
+    let at = 0
+    parts.forEach((part, i) => {
+      this.sendTo(peer, { type: 'build', h: half, w: book.w, rev: book.rev[half], i, n: parts.length, d: part, ns: ns.slice(at, at + part.length), as: as.slice(at, at + part.length) })
+      at += part.length
+    })
   }
 
-  /**
-   * True while storage holds any part of a build. A room that never had one writes and deletes
-   * nothing when it empties.
-   */
-  private buildStored = false
+  /** Who made what stands here, by name, and which of them this player is. */
+  private sendBuildAuthors(peer: Peer, player: Player): void {
+    const book = this.build
+    if (!book || !this.buildCapable.get(player)) return
+    const key = player.info.id === this.builderId() ? BUILDER_KEY : this.buildAuthorKey(peer, player)
+    this.sendTo(peer, {
+      type: 'build-authors', w: book.w, you: book.authors.findIndex(a => a.key === key), lost: [book.lost[0], book.lost[1]],
+      list: book.authors.map(({ key, name }, a) => ({ a, name, ...(key ? {} : { past: true as const }) })),
+    })
+  }
 
-  /**
-   * Store the half just accepted, with the entry that names its world and revisions. A room that
-   * sleeps with people in it wakes with only what was stored: without this a later joiner would
-   * find no base until the builder's next edit, and then only that half of it. Whole halves arrive
-   * at most BUILD_SENDS_PER_10S times in ten seconds, so each is written as it is accepted and no
-   * timer is needed. `otherWorld`: this half begins a build for another world, so the old world's
-   * other halves are forgotten.
-   */
-  private storeBuildHalf(half: BuildHalf, otherWorld: boolean): void {
-    const build = this.build
-    if (!build || !this.onBuildStore) return
-    if (otherWorld && this.buildStored) for (const other of BUILD_HALVES) if (other !== half) this.onBuildStore(buildHalfKey(other), null)
-    this.onBuildStore(buildHalfKey(half), build.d[half])
-    this.onBuildStore(BUILD_META_KEY, { w: build.w, rev: { ...build.rev }, from: build.from, at: this.builder?.at ?? 0 })
+  // The build is stored apart from the room's snapshot: one entry for each half, and one that names
+  // the world, the authors and the numbers set aside. A room that sleeps with people in it wakes with
+  // only that. A whole half is stored as it is accepted. Edits wait for a pause, so a brush drawn
+  // across a hill does not store the half thirty times.
+
+  /** True while storage holds any part of a build. A room that never had one writes and deletes nothing when it empties. */
+  private buildStored = false
+  private readonly unsavedHalves = new Set<BuildHalf>()
+  private firstUnsavedAt = 0
+  private lastEditAt = 0
+
+  private buildChanged(half: BuildHalf): void {
+    this.lastEditAt = this.now()
+    if (!this.unsavedHalves.size) this.firstUnsavedAt = this.lastEditAt
+    this.unsavedHalves.add(half)
+  }
+
+  /** Store what edits have changed, once nobody has built for a moment, or often enough while somebody goes on. */
+  private tickBuild(now: number): void {
+    if (this.unsavedHalves.size && (now - this.lastEditAt >= BUILD_SAVE_PAUSE_MS || now - this.firstUnsavedAt >= BUILD_SAVE_MOST_MS)) this.saveBuild()
+  }
+
+  private buildMeta(book: BuildBook) { return { ...book.meta(), at: this.builder?.at ?? 0 } }
+
+  private saveBuild(): void {
+    const book = this.build
+    if (!book || !this.onBuildStore) { this.unsavedHalves.clear(); return }
+    for (const half of this.unsavedHalves) this.onBuildStore(buildHalfKey(half), book.stored(half))
+    this.unsavedHalves.clear()
+    book.top = book.next
+    this.onBuildStore(BUILD_META_KEY, this.buildMeta(book))
     this.buildStored = true
   }
 
   /** Forget the build, in memory and in storage: the last player left, or the world was started afresh or reset. */
   private dropBuild(): void {
     this.build = null
+    this.unsavedHalves.clear()
     if (!this.buildStored) return
     this.buildStored = false
     for (const key of BUILD_STORE_KEYS) this.onBuildStore?.(key, null)
   }
 
   /**
-   * Take back what storage held (restore). Every half goes through the same checks as a send from
-   * a client: storage may be older than this build of the room. A build with nobody recorded as
+   * Take back what storage held (restore). Every item goes through the same checks as one from a
+   * client: storage may be older than this build of the room. A build with nobody recorded as
    * having started the world belongs to no one here, so it is forgotten, never handed on.
    */
   private restoreBuild(stored: Readonly<Record<string, unknown>> | undefined): void {
     this.build = null
+    this.unsavedHalves.clear()
     this.buildStored = !!stored && BUILD_STORE_KEYS.some(key => stored[key] !== undefined && stored[key] !== null)
     if (!stored || !this.buildStored) return
-    const meta = stored[BUILD_META_KEY] as { w?: unknown; rev?: Record<string, unknown>; from?: unknown; at?: unknown } | null | undefined
-    const w = cleanBuildKey(meta?.w)
-    if (!this.builder || !meta || !w || !this.builder.at || meta.at !== this.builder.at) { this.dropBuild(); return }
-    const count = (raw: unknown) => typeof raw === 'number' && Number.isInteger(raw) && raw >= 0 ? raw : 0
-    const d = { p: [], s: [], c: [], r: [] } as Record<BuildHalf, unknown[]>
-    const rev = { p: 0, s: 0, c: 0, r: 0 } as Record<BuildHalf, number>
-    for (const half of BUILD_HALVES) {
-      d[half] = cleanBuildHalf(half, stored[buildHalfKey(half)])
-      rev[half] = count(meta.rev?.[half])
-    }
-    this.build = { w, d, rev, from: count(meta.from) }
+    const meta = stored[BUILD_META_KEY] as { at?: unknown } | null | undefined
+    const book = this.builder?.at && meta?.at === this.builder.at ? BuildBook.restore(meta, half => stored[buildHalfKey(half)]) : null
+    if (!book) { this.dropBuild(); return }
+    this.build = book
   }
 
-  /** Everything the room holds, to one player: on joining, and to correct a refused edit. */
+  /** Everything the room holds, to one player: on joining, and to correct a refused send. */
   private sendBuild(peer: Peer, player: Player): void {
+    this.sendBuildAuthors(peer, player)
     // What the ground is made with first, the pieces that stand on it last.
     for (const half of BUILD_HALVES) this.sendBuildHalf(peer, player, half)
   }

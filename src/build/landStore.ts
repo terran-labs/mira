@@ -35,7 +35,8 @@ export function saveLand(key: string, stamps: readonly SculptStamp[]): void {
 /** The room's side of the question, as the stores need it (roomBuild.ts). */
 export interface RoomSide {
   readonly live: boolean
-  readonly mayEdit: boolean
+  /** True when this player started the world: only their save becomes the room's. */
+  readonly isBuilder: boolean
   readonly heldWorld: string | null
 }
 export interface RoomLand extends RoomSide { land(key: string): readonly SculptStamp[] | null }
@@ -51,15 +52,15 @@ export function buildAllowed(othersInRoom: number): boolean {
 
 /**
  * Whose build the world is made with, for any part of it (ground, plants, paths, pieces).
- *  - In a room that carries builds: the room's, for everyone. A host whose room holds nothing for
- *    this world yet brings their own, which build mode then sends (BuildMode.takeUp).
+ *  - In a room that carries builds: the room's, for everyone. Whoever started the world brings their
+ *    own while the room holds nothing for it yet, which build mode then sends (BuildMode.takeUp).
  *  - Otherwise the player's own when alone, none in company.
  * `held` is the room's part for this world, null when the room holds none or it has not arrived.
  */
 export function inPlay<T>(key: string, othersInRoom: number, room: RoomSide | undefined, held: T | null | undefined, own: () => T, none: T): T {
   if (room?.live) {
     if (room.heldWorld === key) return held ?? none
-    return room.mayEdit ? own() : none
+    return room.isBuilder ? own() : none
   }
   return buildAllowed(othersInRoom) ? own() : none
 }

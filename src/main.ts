@@ -1197,6 +1197,7 @@ async function main(): Promise<void> {
       vehicle.teleport(new Vector3(x, y + vehicle.restHeight(), z), headingOf(vehicle.body.rotation()))
     },
     others: otherVehicles,
+    players: () => [...(sessionNetwork?.remotes.values() ?? [])].filter(r => !r.info.bot && !isBotId(r.info.id)).map(r => ({ x: r.vehicle.object.position.x, z: r.vehicle.object.position.z })),
     enterFreeCamera: () => {
       cameraBeforeBuild = camMode.value
       // On a phone the drive stick flies this camera over the ground and the vehicle stays

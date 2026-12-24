@@ -171,6 +171,8 @@ interface Attachment {
   /** Client terrain-generation capabilities kept across hibernation wakes. */
   alpineRelief4?: true
   terrainRevision?: number
+  /** The client reads the room's build (#542): without it a woken room would stop sending them what others build. */
+  buildSync?: true
   /** The release this room object seats when it is not the deployment's own (releaseRoomId). */
   release?: string
   /** The release this socket's client said it runs, as the Worker passed it on (#836). */
@@ -1575,7 +1577,7 @@ export class RoomDO {
           const state = room.stateOf(peer)
           const kept = room.sessionOf(peer)
           const caps = room.capabilitiesOf(peer)
-          ws.serializeAttachment({ ...att, info, token: room.token(peer), page: room.pageOf(peer), ...(room.pausedOf(peer) ? { paused: true } : {}), ...(state ? { state } : {}), ...(kept ? { session: kept.session, sv: kept.version } : {}), ...(room.automatedOf(peer) ? { auto: true as const } : {}), ...(caps.alpineRelief4 ? { alpineRelief4: true as const } : {}), ...(caps.terrainRevision ? { terrainRevision: caps.terrainRevision } : {}) } satisfies Attachment)
+          ws.serializeAttachment({ ...att, info, token: room.token(peer), page: room.pageOf(peer), ...(room.pausedOf(peer) ? { paused: true } : {}), ...(state ? { state } : {}), ...(kept ? { session: kept.session, sv: kept.version } : {}), ...(room.automatedOf(peer) ? { auto: true as const } : {}), ...(caps.alpineRelief4 ? { alpineRelief4: true as const } : {}), ...(caps.terrainRevision ? { terrainRevision: caps.terrainRevision } : {}), ...(caps.buildSync ? { buildSync: true as const } : {}) } satisfies Attachment)
           if (state) this.stateWrittenAt.set(ws, Date.now())
         }
       } else {
@@ -1824,7 +1826,7 @@ export class RoomDO {
       const att = ws.deserializeAttachment() as Attachment | null
       const socketChannel = attachmentChannel(att)
       if (att) room.setPlayersTodayKey(this.peer(ws), readPlayersTodayDigest(att.pt), att.auto === true)
-      if (att?.info) room.adopt(this.peer(ws), att.info, att.token, att.paused === true, att.session, att.voiceReady === true, att.state, socketChannel, att.page, { alpineRelief4: att.alpineRelief4 === true, terrainRevision: att.terrainRevision })
+      if (att?.info) room.adopt(this.peer(ws), att.info, att.token, att.paused === true, att.session, att.voiceReady === true, att.state, socketChannel, att.page, { alpineRelief4: att.alpineRelief4 === true, terrainRevision: att.terrainRevision, buildSync: att.buildSync === true })
       else room.connect(this.peer(ws), socketChannel)
     }
     this.room = room
