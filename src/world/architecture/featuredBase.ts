@@ -7,7 +7,7 @@ export const featured: Readonly<Record<RecipeId, FeaturedDesign>> = {
   volcanic: 'geodesic-overpass',
   desert: 'star-pavilion-biosphere',
   alpine: 'arrival-court',
-  archipelago: 'geodesic-overpass',
+  archipelago: 'tropic-harbour',
   ice: 'spiral-skydeck',
   moon: 'pavilion-hangar',
   swamp: 'mire-spire-atrium',

@@ -63,6 +63,7 @@ function designs(): { id: string; plan: SpaceBasePlan; districtStart?: number; d
     for (const id of [
       ...BASE_ARCHETYPE_IDS, ...DESERT_SANCTUARY_IDS,
       ...ARES_BASE_IDS,
+      'tropic-harbour',
       'arrival-court',
     ] as const) {
       const ground = () => 0
