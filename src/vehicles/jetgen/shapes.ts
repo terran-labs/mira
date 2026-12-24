@@ -498,18 +498,19 @@ export class Builder {
     this.add('dark', loft(this.onSkin(angleDeg)([[z0 - .04, halfWidth * .82, height * .8, 3.6], [z0 + .07, halfWidth * .82, height * .8, 3.6]], .0, .04, 1)))
   }
 
-  /** Roll the lip back into a narrowing dark passage. Its back wall sits
-   * forward of the hull bulge, so the rising skin cannot plug the opening. */
+  /** Seat the outer cowl in the skin but keep the entire passage above
+   * it. Otherwise a three-quarter view looks down onto paint in the duct. */
   private duct(z: number, angle: number, w: number, h: number, exponent: number): void {
     const section = this.onSkin(angle)
-    const edge = (dz: number, width: number, height: number) => {
-      const row = [z + dz, w * width, h * height, exponent]
-      return section([row, row], 0, .035, 1)[0]
+    const edge = (dz: number, width: number, floor: number, roof: number) => {
+      const centre = h * (roof + floor) * .5, radius = h * (roof - floor) * .5
+      const row = [z + dz, w * width, radius, exponent]
+      return section([row, row], -centre, radius, 1)[0]
     }
-    const rim = edge(-.185, .91, 1.04)
-    const inlet = edge(-.177, .78, .86)
-    const back = edge(-.052, .62, .65)
-    this.add('paint', loft([rim, edge(.055, .95, .9)], false, false))
+    const rim = edge(-.185, .91, -.14, 1.2)
+    const inlet = edge(-.177, .8, .09, 1.06)
+    const back = edge(-.078, .67, .22, .87)
+    this.add('paint', loft([rim, edge(.055, .95, -.29, .9)], false, false))
     this.add('chrome', loft([rim, inlet], false, false, true))
     this.add('dark', loft([inlet, back], false, true, true))
   }
