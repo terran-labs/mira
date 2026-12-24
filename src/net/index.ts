@@ -76,6 +76,8 @@ import { RemoteCharges } from '../gear/remoteCharges'
 import { ChargeAimReporter } from '../../shared/chargeAim'
 import { decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { receiveCreatureEvent, resetCreatureEvents } from '../world/creatures/events'
+import { decodeUfoVisit, encodeUfoVisit, type UfoVisit } from '../../shared/ufoVisits'
+import { receiveUfoVisit, resetUfoVisits } from '../world/ufo/visitRoom'
 import { Pesters } from '../gear/pester/Pesters'
 import { PortalGun } from '../gear/portal/PortalGun'
 import { pesterAllowed, pesterBump, pesterCooldown, pesterMax } from '../gear/pester/params'
@@ -386,6 +388,8 @@ export class NetClient implements System {
   private roomChargeAim = false
   /** This room agrees animals' trips (welcome `creatures`, shared/creatureEvents.ts). */
   private roomCreatures = false
+  /** This room keeps the world's UFO visit (welcome `ufo`, shared/ufoVisits.ts). */
+  private roomUfo = false
   /** This room relays shared Portal Gun pairs (`portal`, #37). */
   private roomPortals = false
   /** The room accepts player reports (its welcome announced `canReport: true`). */
@@ -1120,6 +1124,16 @@ export class NetClient implements System {
   /** Propose an animal's trip; it plays here only once the room relays it back. */
   sendCreature(e: CreatureEvent): void {
     if (this.creaturesAgreed) this.send({ type: 'creature', e: encodeCreatureEvent(e) })
+  }
+
+  /** A room that keeps the world's UFO visit is connected. */
+  get ufoAgreed(): boolean {
+    return this.connected && this.roomUfo
+  }
+
+  /** Propose a UFO visit to us, or its replan; it plays here only once the room relays it back. */
+  sendUfoVisit(v: UfoVisit): void {
+    if (this.ufoAgreed) this.send({ type: 'ufo', v: encodeUfoVisit(v) })
   }
 
   get isHost(): boolean {
@@ -2950,6 +2964,8 @@ export class NetClient implements System {
         this.roomChargeAim = msg.chargeAim === true
         this.roomCreatures = Array.isArray(msg.creatures)
         resetCreatureEvents((msg.creatures ?? []).flatMap(raw => decodeCreatureEvent(raw) ?? []))
+        this.roomUfo = msg.ufo !== undefined
+        resetUfoVisits(msg.ufo ? decodeUfoVisit(msg.ufo) : null)
         this.roomCanReport = msg.canReport === true
         this.uiDirty = true
         this.chargeAim.reset()
@@ -3080,6 +3096,11 @@ export class NetClient implements System {
         if (e) receiveCreatureEvent(e)
         break
       }
+      case 'ufo': {
+        const v = decodeUfoVisit(msg.v)
+        if (v) receiveUfoVisit(v)
+        break
+      }
       case 'charge':
         // Our own bots' charges are drawn by their own gear here.
         if (msg.from !== this.id && this.players.has(msg.from) && !this.botGear.has(msg.from)) this.remoteCharges.apply(msg.from, msg.c)
@@ -3147,6 +3168,8 @@ export class NetClient implements System {
         applyRoomWorld(msg.params)
         // The room forgot the old world's animal trips with it.
         resetCreatureEvents()
+        // Nor does it keep a craft whose flight was planned over the old ground.
+        resetUfoVisits()
         this.zoneTimer = 0
         this.mapTimer = 0
         this.onGame({ type: 'game', game: msg.game })

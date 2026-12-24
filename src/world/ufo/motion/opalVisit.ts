@@ -1,4 +1,17 @@
-/** The local UFO encounter shared by Phone home and the UFO Studies world links. */
+/**
+ * A UFO visit to one player, drawn the same on every client in the room (#1006).
+ *
+ * The client of the player visited plans each flight round their position and view, exactly as
+ * before, and proposes it (`propose`). Every client, the planner included, then flies the craft
+ * from the record the room relays (`record`): the flight's own time is the room clock minus the
+ * record's start, never a sum of frame times, so a caller, an onlooker and somebody who joins
+ * half way through all sample the same plan at the same instant. The small ways the craft
+ * answers the player's driving are worked out from that player's position against the record's
+ * anchor, which every client has.
+ *
+ * With no `record`, `propose` and `now` given it is its own room: a visit on one screen, timed
+ * by its own frames (the UFO Studies link, tests).
+ */
 import * as THREE from 'three/webgpu'
 import type { Game, System } from '../../../core/Game'
 import { curveOffset } from '../../curve'
@@ -11,6 +24,8 @@ import {
   type OpalVisitPlan,
 } from './visitFlight'
 import type { OpalVisitChoice } from './opalVisitSwitch'
+import { UFO_VISIT_LEAD, visitEnd, type UfoVisit, type VisitFlight } from '../../../../shared/ufoVisits'
+import { visitFlightOf, visitPlanOf } from './visitFlight'
 
 export { VISIT_APPROACH_S, VISIT_PAUSE_S, VISIT_DEPART_SLOWER } from './visitFlight'
 
@@ -36,12 +51,36 @@ const MAX_SETTLED_VIEW_RATE = 0.4
 const HIDDEN_APPROACH_S = 5
 const REFRAME_DISTANCE = 112
 const NO_REACTION = { x: 0, z: 0, speed: 0 }
+/** Seconds past a proposed start with no answer from the room before the planner gives it up. */
+const ECHO_GRACE = 2.5
+
+/** One planned flight, as the planner proposes it: the record less who and which craft. */
+export interface VisitDraft {
+  /** Room seconds the flight's own time is zero. */
+  t0: number
+  /** Where the visited player is taken to be at t0, and the velocity the plan leads them by. */
+  anchor: { x: number; y: number; z: number }
+  lead: { x: number; z: number }
+  flight: VisitFlight
+}
 
 export interface OpalVisitOptions {
   game: Pick<Game, 'scene' | 'camera'>
   terrain: VisitTerrain
+  /** The visited player's vehicle as drawn here: ours when the craft comes to us, theirs otherwise. */
   player: () => THREE.Object3D | undefined
   ready: () => boolean
+  /** Room seconds, the clock every client samples the flight on. */
+  now?: () => number
+  /** The newest record of this visit the room relayed, while it plays. */
+  record?: () => UfoVisit | undefined
+  /**
+   * Present on the visited player's own client, which plans the flights: offer one to the room.
+   * False when it could not be sent. Absent on every other client, which only flies records.
+   */
+  propose?: (draft: VisitDraft) => boolean
+  /** Take the craft back instead of disposing it (a craft built ahead and kept). */
+  retire?: (craft: Craft) => void
   choice: OpalVisitChoice
   signal: AbortSignal
   /** Hold automatic idle cruising (Daydream) while the craft is here. */
@@ -78,9 +117,25 @@ export function createOpalVisit(o: OpalVisitOptions): System {
   let stage: OpalVisitStage = 'waiting'
   let settled = 0, prepared = 0, t = 0
   let craft: Craft | null = null
-  let plan: OpalVisitPlan | null = null
+  interface Flight { record: UfoVisit; plan: OpalVisitPlan; fadeFrom: number }
+  /** The flight being flown, and its accepted replan waiting for its start. */
+  let active: Flight | null = null, pending: Flight | null = null
+  let seen: UfoVisit | undefined
+  /** Room seconds by which a proposal must be answered, or 0 when none is out. */
+  let awaiting = 0
   let held = false
-  let reacquired = false, reframed = false, fadeRemaining = 0
+  let reacquired = false, reframed = false
+  // On its own, the visit is its own room: one record slot and a clock of summed frames.
+  let ownClock = 0, ownRecord: UfoVisit | undefined
+  const solo = !o.record && !o.propose
+  const now = o.now ?? (() => ownClock)
+  const record = o.record ?? (() => ownRecord)
+  const propose = solo
+    ? (draft: VisitDraft) => {
+        ownRecord = { who: 0, k: 0, shape: 0, finish: 0, rev: (ownRecord?.rev ?? -1) + 1, ...draft }
+        return true
+      }
+    : o.propose
   let recovered = false, greetingSeen = false
   let settledViewFor = 0, settledMotionFor = 0, greetingVisibleFor = 0, behindFor = 0
   let radius = o.choice.shape.visitScale / 2
@@ -100,6 +155,7 @@ export function createOpalVisit(o: OpalVisitOptions): System {
   const velocity = new THREE.Vector2(), frameVelocity = new THREE.Vector2()
   const drift = new THREE.Vector2()
   const displacement = new THREE.Vector2()
+  const anchor = new THREE.Vector3()
   const followX = { at: 0, velocity: 0 }, followZ = { at: 0, velocity: 0 }, movement = { at: 0, velocity: 0 }
 
   const remove = () => {
@@ -109,7 +165,8 @@ export function createOpalVisit(o: OpalVisitOptions): System {
     if (craft) {
       unregisterAcrossWater(craft.object)
       craft.object.removeFromParent()
-      craft.dispose()
+      if (o.retire) o.retire(craft)
+      else craft.dispose()
       craft = null
     }
     if (held) o.hold?.(false)
@@ -120,16 +177,19 @@ export function createOpalVisit(o: OpalVisitOptions): System {
 
   const place = () => {
     const player = o.player()
-    if (!player) return
+    const flown = record()
+    // An onlooker's craft waits where the flight was planned if the visited player is not drawn here.
+    if (!player && !flown) return
     try {
       const built = o.build ? o.build(o.choice) : noseForward(generateCraft({
         classId: o.choice.shape.classId, form: o.choice.shape.form, seed: o.choice.shape.seed,
         scale: o.choice.shape.visitScale, style: o.choice.finish, lod: 0,
       }))
-      if (o.signal.aborted) { built.dispose(); return }
+      if (o.signal.aborted) { if (o.retire) o.retire(built); else built.dispose(); return }
       craft = built
       radius = craft.anchors?.hullEnvelope.boundingRadius ?? radius
-      player.getWorldPosition(previousPlayer)
+      if (player) player.getWorldPosition(previousPlayer)
+      else previousPlayer.set(flown!.anchor.x, flown!.anchor.y, flown!.anchor.z)
       const { x, y, z } = previousPlayer
       if (!Number.isFinite(x + y + z)) { remove(); return }
       const top = terrainCeiling(o.terrain, { minX: x, maxX: x, minZ: z, maxZ: z }, radius, y, 60)
@@ -138,9 +198,10 @@ export function createOpalVisit(o: OpalVisitOptions): System {
       craft.setPresence(0, 1, 0)
       registerAcrossWater(craft.object, 'above')
       o.game.scene.add(craft.object)
-      stage = 'preparing'
-      held = true
-      o.hold?.(true)
+      // Only the planner warms a craft before its first flight: an onlooker's is already due.
+      stage = propose ? 'preparing' : 'flying'
+      // Only the player visited is kept from idle cruising: the craft came to them.
+      if (propose) { held = true; o.hold?.(true) }
     } catch {
       remove()
     }
@@ -229,7 +290,18 @@ export function createOpalVisit(o: OpalVisitOptions): System {
     return best
   }
 
-  function beginFlight(approach?: number) {
+  /** Offer a planned flight to the room. It is flown once the room relays it back. */
+  function offer(next: OpalVisitPlan, from: { x: number; y: number; z: number }, lead: { x: number; z: number }, t0: number): boolean {
+    if (!propose?.({ t0, anchor: { x: from.x, y: from.y, z: from.z }, lead, flight: visitFlightOf(next) })) return false
+    awaiting = t0 + ECHO_GRACE
+    return true
+  }
+
+  /**
+   * Plan a flight from afar and offer it, to begin `leadTime` seconds from now: long enough for
+   * the record to reach everyone, and for a craft already in view to fade first.
+   */
+  function beginFlight(leadTime: number, approach?: number) {
     try {
       drift.copy(velocity).clampLength(0, MAX_LEAD_SPEED)
       o.game.camera.getWorldDirection(cameraForward)
@@ -238,23 +310,21 @@ export function createOpalVisit(o: OpalVisitOptions): System {
       plannedView.copy(view)
       settledViewFor = 0
       const lead = { x: drift.x, z: drift.y }
+      // Where the player will be when the flight's own time starts.
+      anchor.set(previousPlayer.x + lead.x * leadTime, previousPlayer.y, previousPlayer.z + lead.z * leadTime)
       const side = o.choice.shape.seed % 2 ? -1 : 1
-      const ground = o.terrain.heightAt(previousPlayer.x, previousPlayer.z)
-      const flightHeight = Number.isFinite(ground) ? Math.max(0, previousPlayer.y - ground - 4) : 0
+      const ground = o.terrain.heightAt(anchor.x, anchor.z)
+      const flightHeight = Number.isFinite(ground) ? Math.max(0, anchor.y - ground - 4) : 0
       const obstacles = visitObstacles(o.game.scene)
       const duration = approach ?? (drift.length() > 120 ? REACQUIRE_APPROACH_S : undefined)
       const build = (hover: ReturnType<typeof visitHover>, direction: number) =>
         planVisitFlight(o.terrain, hover, radius, direction, lead, obstacles, duration, flightHeight)
-      plan = drift.length() <= COAST_SPEED && view.lengthSq() > 0.9
-        ? chooseGreeting(previousPlayer, VISIT_HOVER_DISTANCE, lead, side, build)
-        : build(visitHover(previousPlayer, view, (x, z) => o.terrain.heightAt(x, z), radius), side)
-      displacement.set(0, 0)
-      followX.at = followX.velocity = followZ.at = followZ.velocity = 0
-      t = 0
-      yaw = undefined
-      stage = 'flying'
+      const next = drift.length() <= COAST_SPEED && view.lengthSq() > 0.9
+        ? chooseGreeting(anchor, VISIT_HOVER_DISTANCE, lead, side, build)
+        : build(visitHover(anchor, view, (x, z) => o.terrain.heightAt(x, z), radius), side)
+      if ((!next || !offer(next, anchor, lead, now() + leadTime)) && !active) remove()
     } catch {
-      remove()
+      if (!active) remove()
     }
   }
 
@@ -301,7 +371,7 @@ export function createOpalVisit(o: OpalVisitOptions): System {
 
   function reframe(flight: OpalVisitPlan, dt: number) {
     const untilMeeting = flight.approach - t
-    if (reacquired || recovered || fadeRemaining > 0 || untilMeeting > REFRAME_WINDOW_S
+    if (reacquired || recovered || untilMeeting > REFRAME_WINDOW_S
       || untilMeeting < -flight.pause / 2 || velocity.length() > COAST_SPEED || drift.length() > COAST_SPEED) {
       behindFor = 0
       return
@@ -316,7 +386,7 @@ export function createOpalVisit(o: OpalVisitOptions): System {
     // to the nose. Keep the current approach during that part of the coast.
     const reversedCoast = view.dot(plannedView) < -0.5 && velocity.length() > CHASE_COAST_CUTOFF
     if (reversedCoast || settledViewFor < VIEW_SETTLE_S
-      || (!recover && (reframed || untilMeeting < 0.4))) return
+      || (!recover && (reframed || untilMeeting < 0.4 + UFO_VISIT_LEAD))) return
 
     const nearby = o.terrain.wrapSize
     playerImage.set(visitImage(previousPlayer.x, current.x, nearby), previousPlayer.y,
@@ -338,30 +408,50 @@ export function createOpalVisit(o: OpalVisitOptions): System {
       recovered = true
       next = chooseGreeting(playerImage, REFRAME_DISTANCE, lead, side, (hover, direction) =>
         planVisitFlight(o.terrain, hover, radius, direction, lead, obstacles, HIDDEN_APPROACH_S, altitude))
-      yaw = undefined
     } else {
-      const before = sampleVisitFlight(flight, t - 0.01, NO_REACTION)
-      const after = sampleVisitFlight(flight, t + 0.01, NO_REACTION)
-      const join = { ...current, vx: (after.x - before.x) / 0.02, vy: (after.y - before.y) / 0.02,
+      // Everyone changes flight at the same room instant, a moment from now, so the new flight
+      // joins the old one where the old one will be then.
+      const at = t + UFO_VISIT_LEAD
+      const joinAt = sampleVisitFlight(flight, at, NO_REACTION)
+      const before = sampleVisitFlight(flight, at - 0.01, NO_REACTION)
+      const after = sampleVisitFlight(flight, at + 0.01, NO_REACTION)
+      const join = { ...joinAt, vx: (after.x - before.x) / 0.02, vy: (after.y - before.y) / 0.02,
         vz: (after.z - before.z) / 0.02 }
       next = chooseGreeting(playerImage, REFRAME_DISTANCE, lead, side, (hover, direction) =>
         continueVisitFlight(o.terrain, hover, radius, direction, lead, obstacles, altitude, join))
     }
     if (!next) return
     drift.set(lead.x, lead.z)
-    displacement.set(0, 0)
+    offer(next, playerImage, lead, now() + UFO_VISIT_LEAD)
+  }
+
+  /** Take up the room's newest record of this visit: flown from its start. */
+  function adopt() {
+    const next = record()
+    if (!next || next === seen) return
+    seen = next
+    awaiting = 0
+    pending = { record: next, plan: visitPlanOf(next.flight), fadeFrom: Math.max(1e-3, next.t0 - now()) }
+  }
+
+  function start(flight: Flight) {
+    active = flight
+    pending = null
+    // A flight from afar picks its heading afresh; a continued one keeps turning from where it was.
+    if (!flight.plan.continued) yaw = undefined
     followX.at = followX.velocity = followZ.at = followZ.velocity = 0
-    plan = next
-    t = 0
-    return next
   }
 
   return {
     update(dt: number) {
       if (stage === 'done' || !(dt > 0) || !Number.isFinite(dt)) return
+      ownClock += dt
       if (stage === 'waiting') {
-        settled = o.ready() && o.player() ? settled + dt : 0
-        if (settled >= VISIT_SETTLE_S) place()
+        if (propose) {
+          settled = o.ready() && o.player() ? settled + dt : 0
+          if (settled >= VISIT_SETTLE_S) place()
+        } else if (!record()) remove()
+        else if (o.ready()) place()
         return
       }
       if (!craft) return
@@ -369,34 +459,47 @@ export function createOpalVisit(o: OpalVisitOptions): System {
       if (travel) velocity.lerp(frameVelocity.set(travel.dx / dt, travel.dz / dt), -Math.expm1(-3 * dt))
       if (stage === 'preparing') {
         prepared += dt
-        if (prepared >= VISIT_PREPARE_S) beginFlight()
+        if (prepared >= VISIT_PREPARE_S) {
+          stage = 'flying'
+          beginFlight(UFO_VISIT_LEAD)
+        }
         return
       }
-      if (!plan) return
-      t = Math.min(t + dt, plan.total)
+      const clock = now()
+      adopt()
+      // The room let go of the visit (a new world, or its end came): so does the craft.
+      if (seen && !record()) { remove(); return }
+      if (pending && clock >= pending.record.t0) start(pending)
+      if (!active) {
+        // Nothing to fly: an onlooker's record is gone, or the room never answered the planner.
+        if (!pending && (!propose || !awaiting || clock > awaiting)) remove()
+        return
+      }
+      const flight = active.plan, flown = active.record
+      t = Math.max(0, Math.min(clock - flown.t0, flight.total))
+      // How far the visited player has strayed from where the plan expects them: the same on
+      // every client, since it comes from their position and the record alone.
       if (travel) {
-        displacement.x += travel.dx - drift.x * dt
-        displacement.y += travel.dz - drift.y * dt
-        displacement.clampLength(0, 90)
+        const size = o.terrain.wrapSize
+        displacement.set(
+          visitImage(playerPosition.x, flown.anchor.x, size) - flown.anchor.x - flown.lead.x * t,
+          visitImage(playerPosition.z, flown.anchor.z, size) - flown.anchor.z - flown.lead.z * t,
+        ).clampLength(0, 90)
       }
-      const untilMeeting = plan.approach - t
-      if (!reacquired && !recovered && t >= 1 && untilMeeting > REACQUIRE_FADE_S) {
-        const missX = displacement.x + (velocity.x - drift.x) * untilMeeting
-        const missZ = displacement.y + (velocity.y - drift.y) * untilMeeting
-        if (Math.hypot(missX, missZ) > INTERCEPT_SLACK) {
-          reacquired = true
-          fadeRemaining = REACQUIRE_FADE_S
+      if (propose && !pending && !(awaiting && clock <= awaiting)) {
+        const untilMeeting = flight.approach - t
+        if (!reacquired && !recovered && t >= 1 && untilMeeting > REACQUIRE_FADE_S) {
+          const missX = displacement.x + (velocity.x - flown.lead.x) * untilMeeting
+          const missZ = displacement.y + (velocity.y - flown.lead.z) * untilMeeting
+          if (Math.hypot(missX, missZ) > INTERCEPT_SLACK) {
+            // Too far to meet: fade out on everyone's screen and come in again from afar.
+            reacquired = true
+            beginFlight(REACQUIRE_FADE_S, REACQUIRE_APPROACH_S)
+          }
         }
-      } else if (fadeRemaining > 0) {
-        fadeRemaining -= dt
-        if (fadeRemaining <= 0) {
-          craft.setPresence(0, 1, 0)
-          beginFlight(REACQUIRE_APPROACH_S)
-          return
-        }
+        observeView(dt)
+        reframe(flight, dt)
       }
-      observeView(dt)
-      const flight = reframe(plan, dt) ?? plan
       track(followX, visitFollowTarget(displacement.x), dt)
       track(followZ, visitFollowTarget(displacement.y), dt)
       track(movement, Math.min(travel?.speed ?? 0, 48), dt)
@@ -409,7 +512,8 @@ export function createOpalVisit(o: OpalVisitOptions): System {
       const x = visitImage(sample.x, eye.x, o.terrain.wrapSize)
       const z = visitImage(sample.z, eye.z, o.terrain.wrapSize)
       if (!Number.isFinite(x + sample.y + z + sample.yaw)) return
-      const fade = fadeRemaining > 0 ? visitEase(fadeRemaining / REACQUIRE_FADE_S) : 1
+      // A flight from afar is waiting to start: this one fades out before it does.
+      const fade = pending && !pending.plan.continued ? visitEase((pending.record.t0 - clock) / pending.fadeFrom) : 1
       const presence = visitPresence(sample.presence * fade, Math.hypot(x - eye.x, z - eye.z), sample.reach, o.terrain.wrapSize)
       craft.object.position.set(x, sample.y, z)
       if (yaw === undefined) yaw = sample.yaw
@@ -423,7 +527,7 @@ export function createOpalVisit(o: OpalVisitOptions): System {
       craft.object.rotation.set(sample.pitch, yaw, sample.roll, 'YXZ')
       craft.setPresence(presence, 1 - presence, sample.glow * presence)
       craft.update(dt)
-      if (t >= flight.total) remove()
+      if (!pending && clock >= visitEnd(flown)) remove()
     },
     dispose: remove,
   }
