@@ -41,8 +41,8 @@ function world(seed: number) {
   return { data, sampler, ground: (x: number, z: number) => sampler.heightAt(x, z), clear: (x: number, z: number, r: number) => !trees.overlaps(x, z, r) }
 }
 
-// The owner's own hillside, and two others.
-const SEEDS = [894493, 1, 4242]
+// The owner's own hillside, one with several carved shelves, and another.
+const SEEDS = [894493, 2024, 4242]
 const worlds = new Map<number, ReturnType<typeof world>>()
 beforeAll(() => { for (const seed of SEEDS) worlds.set(seed, world(seed)) }, 120_000)
 afterEach(() => {
