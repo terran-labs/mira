@@ -16,7 +16,7 @@ import { goatBands, goatLinger, goatPace, goatScurry } from '../../shared/faunaP
 import { CAST } from '../../src/world/creatures/cast'
 import { planResidents, Residents } from '../../src/world/creatures/glacialFauna/residents'
 import {
-  MEET, MEET_ANIMALS, MEET_ARM_MOST, MEET_ASPECT, MEET_AT, MEET_BIG, MEET_CAMERA_BACK, MEET_CAMERA_RISE, MEET_CLOSEST, MEET_LENS, MEET_SHARE, MEET_DRAUGHT, MEET_FURTHEST, MEET_HERD, MEET_LEVEL, MEET_NEAREST, MEET_SHOW, MEET_SHOW_BY, MEET_SHOW_FROM, MEET_SHOW_REACH, MEET_SMALL, MEET_STAND, MEET_SWIMMER, meetAfloat, meetAnimal, meetAtVent, meetBand,
+  MEET, MEET_ANIMALS, MEET_ARM_MOST, MEET_ASPECT, MEET_AT, MEET_BIG, MEET_CAMERA_BACK, MEET_CAMERA_RISE, MEET_CLOSEST, MEET_LENS, MEET_SHARE, MEET_DRAUGHT, MEET_EASY, MEET_FURTHEST, MEET_HERD, MEET_LEVEL, MEET_NEAREST, MEET_SHOW, MEET_SHOW_BY, MEET_SHOW_FROM, MEET_SHOW_REACH, MEET_SMALL, MEET_STAND, MEET_SWIMMER, meetAfloat, meetAnimal, meetAtVent, meetBand,
   meetCameraRoom, meetFind, meetOpen, meetPicture, meetRank, meetSide, meetSmall, headingOf, meetLink, meetRefused, meetSees, meetSeesHerd, meetStartAt, meetSurface, meetWithin, planWhereabouts, startAsked, startLink, startNear, swimWhereabouts,
   type MeetAnimal, type MeetGround, type MeetSpot, type Whereabouts,
 } from '../../src/world/creatures/meet'
@@ -37,7 +37,7 @@ import type { MeetStart } from '../../src/world/Terrain'
 import { hourWhere } from '../../src/world/sky/hourWhere'
 import { sunDayEpoch, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { planGoats } from '../../src/world/creatures/worldFauna/goatHabitat'
-import { multiLakeFaunaFrame, planDeerFamily } from '../../src/world/creatures/worldFauna/species'
+import { multiLakeFaunaFrame, planDeerFamily, type FaunaFrame } from '../../src/world/creatures/worldFauna/species'
 import { sierraBasinFrame } from '../../src/world/terrain/glacialBasinFrame'
 import { freshwaterLakesOf } from '../../src/world/terrain/forestLayout'
 import { usesGlacialBasinPasses } from '../../src/world/terrain/worldTraits'
@@ -605,11 +605,12 @@ describe('in the worlds the table names', () => {
       if (goats.length >= WANTED_GOAT_WORLDS) break
       const alpine = world('alpine', seed)
       // The frame the Alpine recipe gives its animals (ALPINE_FAUNA_RECIPE), and the level of its lake.
-      const frame = usesGlacialBasinPasses(alpine.data) ? sierraBasinFrame(alpine.data) : multiLakeFaunaFrame(alpine.data, alpine.sampler)
+      const frame: FaunaFrame = usesGlacialBasinPasses(alpine.data) ? sierraBasinFrame(alpine.data) : multiLakeFaunaFrame(alpine.data, alpine.sampler)
       const level = frame.waterY ?? (frame.lake as { waterY?: number }).waterY ?? 0
       const herds = planDeerFamily(seed, frame, alpine.ground.heightAt, Number.isFinite(level) ? level : 0, alpine.clear, alpine.data.size)
       // The herd lives on a shore, so its ground has the lakes: no start is put in one. A lake is water where the ground is under its level, within its own reach.
       const lakes = freshwaterLakesOf(alpine.data), size = alpine.data.size
+      console.info(`[meet test] deer on Alpine ${seed}: pad at ${frame.pad.x.toFixed(0)}, ${frame.pad.z.toFixed(0)}; lake level ${level.toFixed(1)}; ${lakes.length} lakes${lakes.map(l => ` (${l.x.toFixed(0)}, ${l.z.toFixed(0)}, r ${l.radius.toFixed(0)}, level ${l.elevation.toFixed(1)}${l.primary ? ', the first' : ''})`).slice(0, 3).join('')}`)
       const shore: MeetGround = {
         ...alpine.ground,
         liquidHeightAt: (x, z) => {
@@ -722,6 +723,23 @@ describe('in the worlds the table names', () => {
     // The bug this would catch: round 15's first frames, a deer 19 m off behind a bank and bears half behind the buggy.
     expect(deer.length, 'Alpine worlds with deer').toBeGreaterThanOrEqual(1)
     console.info(`[meet test] deer planned on ${deer.length} Alpine worlds: ${deer.map(d => `${d.seed} (${d.homes.length} herds)`).join(', ')}`)
+    /** What the ground is like round an animal, for the line of a world whose picture is small: how steep, how wet and how wooded, ring by ring. */
+    const lie = (ground: MeetGround, at: Whereabouts): string => {
+      const deg = (up: number) => (Math.acos(Math.min(1, Math.max(-1, up))) * 180 / Math.PI).toFixed(0)
+      const ring = (from: number, to: number) => {
+        let flat = -1, wet = 0, wood = 0, easy = 0, n = 0
+        for (let r = from; r <= to; r += 1.5) for (let k = 0; k < 24; k++) {
+          const x = at.x + Math.cos(k * Math.PI / 12) * r, z = at.z + Math.sin(k * Math.PI / 12) * r, up = ground.upAt(x, z)
+          n++
+          if (ground.liquidHeightAt(x, z) > ground.heightAt(x, z) + .15) { wet++; continue }
+          if (ground.clear?.(x, z, 4) === false) wood++
+          if (up >= MEET_EASY) easy++
+          flat = Math.max(flat, up)
+        }
+        return `${from} to ${to} m: gentlest ${deg(flat)} deg, ${easy} of ${n} under 20 deg, ${wet} wet, ${wood} within 4 m of a trunk`
+      }
+      return `it stands at ${at.x.toFixed(0)}, ${at.z.toFixed(0)}, ${at.y.toFixed(1)} m up on ${deg(ground.upAt(at.x, at.z))} deg; ${ring(4.5, 7.5)}; ${ring(8, 11)}; ${ring(12, 16)}`
+    }
     const tell = (name: string, homes: Home[]) => {
       const by: Record<string, number> = {}, why: Record<string, number> = {}, small: string[] = []
       let where = ''
@@ -743,7 +761,11 @@ describe('in the worlds the table names', () => {
         least = Math.min(least, best!.spot!.share ?? 0)
         longest = Math.max(longest, best!.spot!.arm)
         where ||= `${best!.animal.x.toFixed(0)}, ${best!.animal.z.toFixed(0)}`
-        if (meetSmall(best!.spot!) || best!.spot!.share === undefined) small.push(`${t}: ${((best!.spot!.share ?? 0) * 100).toFixed(1)}% by ${best!.spot!.by}`)
+        if (meetSmall(best!.spot!) || best!.spot!.share === undefined) {
+          // The first small moment of a world says what the ground round the animal is like, and everything that turned the nearer places down.
+          if (!small.length) console.info(`[meet test] ${name} at ${t}, ${((best!.spot!.share ?? 0) * 100).toFixed(1)}% by ${best!.spot!.by}: ${lie(homes[0].ground, best!.animal)}; refused ${JSON.stringify(best!.refused)}`)
+          small.push(`${t}: ${((best!.spot!.share ?? 0) * 100).toFixed(1)}% by ${best!.spot!.by}`)
+        }
         // What turned the nearer places down, where the start is not one of them.
         const refused = meetRefused(best!.refused)
         if (refused) why[refused.replace(/, \d+ of \d+ places/, '')] = (why[refused.replace(/, \d+ of \d+ places/, '')] ?? 0) + 1
