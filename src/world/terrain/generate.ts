@@ -1268,12 +1268,15 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
       const ap = x * p.dirX + localZ * p.dirZ
       if (ap <= 0) continue
       const pr = L.spawnRadius
-      const inward = smoothstep(pr + 70, pr + 20, ap)
+      // The pad's corridor stops just past the pad. An outer road's runs on through the band to
+      // the coast, a wash through the mesas, so it never ends as a notch closed by cliff.
+      const inward = i === 0 ? smoothstep(pr + 70, pr + 20, ap) : 1
       if (inward > 0) {
         const crossP = -x * p.dirZ + localZ * p.dirX
         // |approachMeander| <= 50 * sqrt(2) < 71, so |crossP| >= 230 always yields |lp| > 150 (smoothstep === 0).
         if (crossP > -230 && crossP < 230) {
-          const lp = crossP - approachMeander(pr - ap, S.approach + 31 * i)
+          // Beyond the pad ring the wash wanders on its own seed; both are zero at the ring.
+          const lp = crossP - (ap <= pr || i === 0 ? approachMeander(pr - ap, S.approach + 31 * i) : approachMeander(ap - pr, S.approach + 31 * i + 17))
           const a = lp < 0 ? -lp : lp
           clear *= 1 - inward * (i === 0 ? smoothstep(150, 80, a) : smoothstep(84, 45, a))
           if (clear <= 0) break

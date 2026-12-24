@@ -137,7 +137,7 @@ interface KindRow { kind: string; worlds: number; roads: number; openEnds: numbe
 const table: KindRow[] = []
 const worst: string[] = []
 const origins: Record<string, string | number>[] = []
-const arrivals = new Map<string, { kind: string; worlds: number; laid: number; coast: number; join: number; viewpoint: number; meadow: number; loop: number; served: number; possible: number; fewest: number; underFour: number; saddles: number; buildMs: number }>()
+const arrivals = new Map<string, { kind: string; worlds: number; laid: number; coast: number; join: number; viewpoint: number; meadow: number; loop: number; circuit: number; served: number; possible: number; fewest: number; underFour: number; saddles: number; buildMs: number }>()
 const refusals = new Map<string, { n: number; reachable: number; furthest: number }>()
 
 for (const kind of kinds) {
@@ -151,7 +151,7 @@ for (const kind of kinds) {
     const data = generateTerrain(seed, settings)
     if (flag('--arrive')) {
       const laid = data.roads.filter(r => r.arrives)
-      const a = arrivals.get(kind) ?? { kind, worlds: 0, laid: 0, coast: 0, join: 0, viewpoint: 0, meadow: 0, loop: 0, served: 0, possible: 0, fewest: 99, underFour: 0, saddles: 0, buildMs: 0 }
+      const a = arrivals.get(kind) ?? { kind, worlds: 0, laid: 0, coast: 0, join: 0, viewpoint: 0, meadow: 0, loop: 0, circuit: 0, served: 0, possible: 0, fewest: 99, underFour: 0, saddles: 0, buildMs: 0 }
       a.worlds++
       a.laid += laid.length
       for (const r of laid) a[r.arrives!]++

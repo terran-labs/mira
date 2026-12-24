@@ -60,7 +60,7 @@ export interface Road {
   /** Fords along this road, filled by the lava pass when `terrain.fords` is on. Usually empty. */
   fords: RoadFord[]
   /** What an outer road's far end arrives at (roadArrivals.ts, #1009). Absent on every other road. */
-  arrives?: 'coast' | 'join' | 'viewpoint' | 'meadow' | 'loop'
+  arrives?: 'coast' | 'join' | 'viewpoint' | 'meadow' | 'loop' | 'circuit'
 }
 
 /** Grade the volcano road is planned at, leaving room under the cap to smooth bumps. */

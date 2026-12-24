@@ -12,6 +12,8 @@
  * and the road is laid only if it arrives somewhere. In order:
  *
  *   coast      the sea's edge, on a world with a sea
+ *   circuit    out from the foot ring and home to it further round, where there is ground to
+ *              drive and nowhere to arrive
  *   join       the neighbouring approach, well out from the foot ring, so the two make a loop
  *   viewpoint  open ground that stands above its surroundings
  *   meadow     a broad level floor: most of the ground for 100 m around is gentle and can be
@@ -148,7 +150,20 @@ export function arrivingApproaches(
   const L = data.layout, v = L.volcano, half = data.size / 2
   const wet = data.settings.dry === 0
   const sea = wet && !isLandlocked(data.settings) && !hasMarsOceans(data.settings)
-  const anchors = L.routeAnchors
+  /** The route anchors, 0 to count - 1. */
+  const count = L.routeAnchors.length
+  // After them, a way back onto the foot ring halfway between each pair of neighbouring
+  // directions: where a circuit, a road out from one direction and home again, rejoins the ring.
+  const anchors = [...L.routeAnchors]
+  for (let index = 1; index < count; index++) {
+    const a = L.routeAnchors[index], b = L.routeAnchors[index === count - 1 ? 1 : index + 1]
+    const mx = a.dirX + b.dirX, mz = a.dirZ + b.dirZ, len = Math.sqrt(mx * mx + mz * mz)
+    // Neighbours a quarter turn apart or more (the pair either side of the arrival pad) share none.
+    const dirX = len > 1.5 ? mx / len : 0, dirZ = len > 1.5 ? mz / len : 0
+    anchors.push({ dirX, dirZ, x: v.x + dirX * L.spawnRadius, z: v.z + dirZ * L.spawnRadius })
+  }
+  /** The way back between `index` and the next direction round (`toNext`) or the one before. */
+  const between = (index: number, toNext: boolean) => count + (toNext ? index : index === 1 ? count - 1 : index - 1) - 1
   const n = Math.floor(data.size / LS), N = n * n
   const X = (i: number) => -half + i * LS
 
@@ -250,7 +265,7 @@ export function arrivingApproaches(
 
   interface Start { vertex: RoadPoint; node: number }
   const starts: (Start | null)[] = anchors.map((a, index) => {
-    if (index === 0) return null
+    if (index === 0 || (a.dirX === 0 && a.dirZ === 0)) return null
     const fr = footRadius(data, a.dirX, a.dirZ)
     const ix = v.x + a.dirX * fr, iz = v.z + a.dirZ * fr
     let vertex: RoadPoint | null = null, best = sq(40)
@@ -420,7 +435,6 @@ export function arrivingApproaches(
   }
 
   const toNeighbour = (index: number): Road | null => {
-    const count = anchors.length
     const sides = [index === count - 1 ? 1 : index + 1, index === 1 ? count - 1 : index - 1].filter(o => roads[o])
     if (!sides.length) return null
     search(index, SEARCH_GRADE, SEARCH_CROSS, DOT_SADDLE)
@@ -428,7 +442,7 @@ export function arrivingApproaches(
       const points = roads[other]!.points
       // Join the outer half of the neighbour (the middle of one that is itself a loop), so the
       // two make a circuit and not a second way onto the foot ring.
-      const loop = roads[other]!.arrives === 'loop'
+      const loop = roads[other]!.arrives === 'loop' || roads[other]!.arrives === 'circuit'
       let pick = -1, pickAt = -1, cost = Infinity
       for (let t = loop ? Math.ceil(points.length * 0.25) : 2; t < points.length * (loop ? 0.75 : 0.55); t++) {
         const k = Math.round((points[t].z + half) / LS) * n + Math.round((points[t].x + half) / LS)
@@ -477,8 +491,13 @@ export function arrivingApproaches(
     return null
   }
 
-  /** One road for two neighbouring directions that have none: out from one, across, and in by the other. */
-  const toLoop = (index: number, other: number): Road | null => {
+  /**
+   * One road for two neighbouring directions that have none: out from one, across, and in by the
+   * other. With `circuit`, `other` is a way back between two directions instead: the road serves
+   * `index` alone, keeps clear of the roads already laid, and is held to a length that makes it a
+   * drive and not a second ring (twice the gap between its two ends on the ring, plus 400 m).
+   */
+  const toLoop = (index: number, other: number, circuit = false): Road | null => {
     search(other, SEARCH_GRADE, SEARCH_CROSS, DOT_SEARCH)
     distB = dist
     prevB = prev
@@ -491,8 +510,16 @@ export function arrivingApproaches(
       line.push(starts[other]!.vertex, ...inward.reverse())
       for (let q = k; q >= 0; q = prev[q]) line.push(nodeXZ(q))
       line.push(starts[index]!.vertex)
-      const road = build(line, starts[other]!.vertex.y, starts[index]!.vertex.y, 'loop')
+      const road = build(line, starts[other]!.vertex.y, starts[index]!.vertex.y, circuit ? 'circuit' : 'loop')
       if (!road) continue
+      if (circuit) {
+        const a = starts[other]!.vertex, b = starts[index]!.vertex
+        const gap = Math.sqrt(sq(a.x - b.x) + sq(a.z - b.z))
+        if (road.points.length * 4 > 2 * gap + 400) { why = 'the circuit would be too long'; continue }
+        if (road.points.some(p => nearRoad[Math.round((p.z + half) / LS) * n + Math.round((p.x + half) / LS)])) {
+          why = 'the circuit would run beside another road'; continue
+        }
+      }
       // The two legs must stay apart: one road, not a road doubled back along itself.
       const points = road.points
       let doubled = false
@@ -509,7 +536,6 @@ export function arrivingApproaches(
 
   /** A direction left without a road: note the crossing to its neighbour if only steepness refused it. */
   const noteSaddle = (index: number) => {
-    const count = anchors.length
     const sides = [index === count - 1 ? 1 : index + 1, index === 1 ? count - 1 : index - 1].filter(o => starts[o])
     if (!sides.length) return
     search(index, SADDLE_GRADE, SADDLE_CROSS, DOT_SADDLE)
@@ -536,8 +562,7 @@ export function arrivingApproaches(
     }
   }
 
-  const count = anchors.length
-  const open = () => anchors.map((_, index) => index).filter(index => index > 0 && starts[index] && !roads[index] && !served[index])
+  const open = () => L.routeAnchors.map((_, index) => index).filter(index => index > 0 && starts[index] && !roads[index] && !served[index])
   if (sea) for (const index of open()) { const road = toCoast(index); if (road) accept(index, road) }
   for (const index of open()) { const road = toNeighbour(index); if (road) accept(index, road) }
   for (const index of open()) { const road = toOpenGround(index); if (road) accept(index, road) }
@@ -554,6 +579,14 @@ export function arrivingApproaches(
   }
   // A road laid in the last two rounds may be the neighbour another direction was waiting for.
   for (const index of open()) { const road = toNeighbour(index); if (road) accept(index, road) }
+  // Ground to drive and nowhere to arrive (dunes, mostly): out and home again by the next way back.
+  for (const index of open()) {
+    for (const way of [between(index, true), between(index, false)]) {
+      if (!starts[way]) continue
+      const road = toLoop(index, way, true)
+      if (road) { accept(index, road); break }
+    }
+  }
   for (const index of open()) noteSaddle(index)
   for (let index = 1; index < count; index++) {
     if (roads[index] || served[index]) continue
@@ -588,5 +621,5 @@ export function arrivingApproaches(
     }
     ;(data.roadRefusals ??= []).push({ index, reachable: settled * LS * LS / 10000, furthest, why })
   }
-  return roads
+  return roads.slice(0, count)
 }
