@@ -144,6 +144,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
   waves: Water = (x, z) => level(x, z, sampler.data), world?: RAPIER.World, kept?: { skin?: GroveSkin }) {
   const sites = mireSites(sampler, level, grottos)
   if (!sites.length) return null
+  const here: Water = (x, z) => level(x, z, sampler.data)
   const size = sampler.data.size
   const own = kept ? kept.skin ??= groveSkin() : groveSkin(), skin = own.skin
   const batches = new Map<Kind, ReturnType<typeof batch>[]>()
@@ -262,8 +263,8 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
       for (const item of ordered) {
         const { p, d, x, z, tiers } = item
         if (p.floating) {
-          const water = level(p.x, p.z)
-          if (water !== p.y && !poolFits(sampler, level, p.x, p.z, water, p.scale)) continue
+          const water = here(p.x, p.z)
+          if (water !== p.y && !poolFits(sampler, here, p.x, p.z, water, p.scale)) continue
           if (dt > 0) item.y = waves(p.x, p.z) + .035
         }
         let tier = d < hero * hero && heroes > 0 ? 0 : d < mid * mid ? 1 : 2
