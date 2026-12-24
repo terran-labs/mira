@@ -289,7 +289,7 @@ export class ProceduralTerrain implements Terrain {
     this.followCamera()
     this.volcanics.afterCamera()
     this.fauna?.update(this.game.time)
-    this.goatTrails.update(this.fauna?.goats?.(), this.game.camera)
+    this.goatTrails.update(this.fauna?.goats(), this.game.camera)
     this.jointSlots.update(this.game.camera)
   }
   private fauna?: CastHandle
@@ -324,7 +324,7 @@ export class ProceduralTerrain implements Terrain {
       grove: { waterAt: this.plantWaterAt, grottos: this.grottos.layout() },
     })
     // Before the cover replants, so the grass leaves the new trails bare in one pass.
-    this.goatTrails?.update(this.fauna?.goats?.(), this.game.camera)
+    this.goatTrails?.update(this.fauna?.goats(), this.game.camera)
   }
 
   /** The still water level the marsh plants are planted by: each lake's own, NaN in lava and ice.
@@ -664,7 +664,7 @@ export class ProceduralTerrain implements Terrain {
     this.marsPebbles = game.add(new MarsPebbles(game.scene, this.sampler, game.camera, this.look, () => this.clip?.field ?? null), 'Mars pebbles')
     this.goatTrails = new GoatTrails(game.scene, this.sampler)
     this.jointSlots = new JointSlots(game.scene, this.sampler)
-    this.goatTrails.update(this.fauna?.goats?.(), game.camera)
+    this.goatTrails.update(this.fauna?.goats(), game.camera)
     this.cover = game.add(new GroundCover(
       game.scene, this.sampler, game.camera,
       () => game.renderer.toneMappingExposure / Math.max(1e-3, dayExposure()),

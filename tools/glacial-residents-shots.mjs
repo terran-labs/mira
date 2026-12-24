@@ -66,7 +66,7 @@ const initHook = () => {
 
 const install = () => {
   const s = window.mira, game = s.game, V = game.camera.position.constructor
-  window.residents = () => s.terrain.fauna?.residents
+  window.residents = () => s.terrain.fauna?.glacial?.residents
   /**
    * Run the animals' room clock on the page's frame clock, from `ahead` seconds after now. The room
    * clock is wall time, so on a slow machine everybody would otherwise walk fast between frames.

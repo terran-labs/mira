@@ -561,7 +561,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   update(0)
   return {
     update, dispose, residents, plans, triangles: batch.triangles,
-    creatures: plans.yetiPlan, smallCreatures: plans.bearPlan,
+    creatures: plans.yetiPlan, smallCreatures: plans.bearPlan, goats: () => undefined,
   }
 }
 
