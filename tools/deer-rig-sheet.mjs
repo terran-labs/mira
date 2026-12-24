@@ -57,9 +57,10 @@ try {
     let slope = 0
     const lake = new T.Mesh(new T.PlaneGeometry(6, 8), new T.MeshStandardMaterial({ color: 0x6c9cac }))
     lake.rotation.x = -Math.PI/2
-    lake.position.set(3.54, -.028, 0)
+    const edge = species.legs[0].footX + species.shore + .012
+    lake.position.set(3 + edge, -.012, 0)
     scene.add(lake)
-    const land = (x, z) => lake.visible && x > .54 ? -.11 : z*slope
+    const land = (x, z) => lake.visible && x > edge ? -.11 : z*slope
     const { rig, animate } = muleDeer({ batch, palette, mobile, random: randomStream(7) }, root, kind,
       species.legs, trunkHeight(member), land)
     batch.build(top, shorn ? grey : palette.fur, shorn ? grey : palette.polished, false)
@@ -76,14 +77,14 @@ try {
       root.userData.level = column
       slope = label === 'Cross slope' ? .32 : 0
       lake.visible = drink
-      plane.position.x = drink ? -7.46 : 0
+      plane.position.x = drink ? edge-8 : 0
       plane.rotation.x = -Math.PI/2 - Math.atan(slope)
       const at = newCreaturePose(4)
       at.hx = 1
       at.roll = -Math.atan(slope)
       for (const [j, leg] of species.legs.entries()) {
         const foot = at.feet[j]
-        foot.x = leg.footX + (drink && j === 0 ? .115 : 0)
+        foot.x = leg.footX + (drink && j === 0 ? species.shore : 0)
         foot.z = leg.footZ
         foot.y = land(foot.x, foot.z)
         foot.hx = 1

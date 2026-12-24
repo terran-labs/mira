@@ -62,11 +62,13 @@ it.each(family.flatMap(kind => [false,true].map(mobile => ({kind,mobile}))))(
       const member = { spec, legs: [], seed: 7, x: 0, z: 0, hx: 1, hz: 0 }
       const root = joint(top,kind)
       root.scale.setScalar(spec.scale)
-      let bank = false, slope = 0
+      let bank = false, slope = 0, downhill = 0
       const waterY = 11
-      const ground = (x: number, z: number) => waterY + spec.scale * (bank && x > .43*spec.scale ? -.14 : .025) + slope*z
-      const { rig, animate } = muleDeer({ mobile, batch, palette, random: randomStream(7) },root,kind,
+      const ground = (x: number, z: number) => downhill ? waterY + (.55*spec.scale-x)*downhill
+        : waterY + spec.scale * (bank && x > .43*spec.scale ? -.14 : .025) + slope*z
+      const { rig, animate, drinks } = muleDeer({ mobile, batch, palette, random: randomStream(7) },root,kind,
         spec.species.legs,trunkHeight(member),ground)
+      expect(drinks).toBe(true)
       batch.build(top,palette.fur,palette.polished,false)
       const meshes = top.children.filter((o): o is THREE.SkinnedMesh =>
         o instanceof THREE.SkinnedMesh && o.name.startsWith(kind + ','))
@@ -74,8 +76,9 @@ it.each(family.flatMap(kind => [false,true].map(mobile => ({kind,mobile}))))(
       meshes.forEach(checkBends)
       expect(meshes[0].skeleton.bones.length).toBeLessThanOrEqual(32)
       const at = newCreaturePose(4), point = new THREE.Vector3()
-      const sample = (feed: number, stride: number) => {
-        standPose(member,member,ground,at)
+      const sample = (feed: number, stride: number, front?: number) => {
+        const ahead = front === undefined ? undefined : { foot: front, by: spec.species.shore! }
+        standPose(member,{...member,ahead},ground,at)
         if (stride) {
           const foot = at.feet[0]
           foot.stance = 0
@@ -107,6 +110,14 @@ it.each(family.flatMap(kind => [false,true].map(mobile => ({kind,mobile}))))(
       expect(sipping.y).toBeGreaterThanOrEqual(waterY - .002)
       expect(sipping.y).toBeLessThan(waterY + .02*spec.scale)
       bank = false
+      // The last step onto the bank can leave either forehoof ahead.
+      // The lowered chest has to keep all four soles on the same prints.
+      expect(spec.species.shore).toBeGreaterThan(0)
+      for (const grade of [.2,.34]) {
+        downhill = grade
+        for (const front of [0,1]) for (const feed of [0,.5,1]) sample(feed,0,front)
+      }
+      downhill = 0
       slope = .23
       for (const stride of [.1,.5,.85]) sample(0,stride)
       sample(0,0)
