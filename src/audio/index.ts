@@ -1258,7 +1258,7 @@ export class GameAudio implements System {
     const now = context.currentTime
     if (now - this.hornAt < hornGap.value) return
     this.hornAt = now
-    convoyHorn(hornConvoy.value ? this.hornVoice ?? 0 : 0, hz, this.score?.hornMinor === true, this.hornOptions)
+    convoyHorn(hornConvoy.value ? this.hornVoice?.() ?? 0 : 0, hz, this.score?.hornMinor === true, this.hornOptions)
     this.hornOptions.level = hornLevel.value
     this.cue('horn', undefined, this.hornOptions)
     this.onHornSounded?.(hz)
@@ -1268,15 +1268,16 @@ export class GameAudio implements System {
   onHornSounded?: (hz: number) => void
   /**
    * Which part of the chord this player's horn takes in a musical convoy (#869): networking
-   * sets it to the player's number in the room, the same number others hear them by.
+   * answers with their place among the people in the room, the same place others hear them by.
+   * Nobody else there, or no room at all, is place 0, the plain horn.
    */
-  hornVoice?: number
+  hornVoice?: () => number
   /**
    * Another player's horn, heard from their vehicle at `position`. `hz` is the pitch they heard.
    * A listener whose own music is playing hears it on their own chord instead, so it is in key
    * for them too; with the music off it sounds at the sender's pitch. Follows the air, the
-   * cue limit, pause and mute like any other positioned cue. `voice` is the sender's number in
-   * the room: in a musical convoy (#869) it picks their part of the chord.
+   * cue limit, pause and mute like any other positioned cue. `voice` is the sender's place
+   * among the people in the room: in a musical convoy (#869) it picks their part of the chord.
    */
   remoteHorn(position: Position, hz: number, voice = 0): void {
     if (this.context?.state !== 'running' || this.paused || !this.enabled) return

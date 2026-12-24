@@ -1,8 +1,9 @@
-/** Musical convoy (#869): with the setting on, players' horns share one chord; off, nothing changes. */
+/** Musical convoy (#869): players' horns share one chord; with the setting off, every horn is the plain one. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GameAudio, convoyHorn } from '../../src/audio'
 import { HORN_HZ } from '../../src/audio/Cues'
 import { hornConvoy } from '../../src/audio/params'
+import { NetClient } from '../../src/net/index'
 
 function fixture(hornMinor = false) {
   const audio = Object.assign(Object.create(GameAudio.prototype), {
@@ -34,21 +35,33 @@ describe('musical convoy', () => {
     const lows = [0, 1, 2].map(voice => convoyHorn(voice, 300, false, { hz: 0 }).hz)
     expect(new Set(lows).size).toBe(3)
   })
-  // Bug caught: the experiment changing anyone's horn before the owner turns it on (#680).
-  it('is off by default, and then every horn is the plain one', () => {
-    expect(hornConvoy.def.default).toBe(false)
-    const audio = fixture(); audio.hornVoice = 2
+  // Bug caught: the setting not turning it off, for you or for the horns you hear.
+  it('turned off, every horn is the plain one', () => {
+    hornConvoy.value = false
+    const audio = fixture(); audio.hornVoice = () => 2
     audio.horn(); audio.remoteHorn({ x: 0, y: 0, z: 0 }, 440, 1)
     for (const call of audio.cue.mock.calls) { expect(call[2].hz).toBe(300); expect(call[2].ratio).toBe(1.25) }
   })
-  it('when on, pitches my horn by my number and theirs by theirs, and still reports the root', () => {
+  it('when on, pitches my horn by my place and theirs by theirs, and still reports the root', () => {
     hornConvoy.value = true
-    const audio = fixture(); audio.hornVoice = 1
+    const audio = fixture(); audio.hornVoice = () => 1
     const sent: number[] = []; audio.onHornSounded = (hz: number) => sent.push(hz)
     audio.horn()
     expect(audio.cue.mock.calls[0][2].hz).toBeCloseTo(375, 6)
     expect(sent).toEqual([300])
     audio.remoteHorn({ x: 0, y: 0, z: 0 }, 440, 2)
     expect(audio.cue.mock.calls[1][2].hz).toBeCloseTo(225, 6)
+  })
+  // Bug caught: two friends left in an old room, numbers 1 and 4, honking the same notes; or
+  // someone alone in a room, or with only bots, never getting the plain horn.
+  it('gives the people present different parts, whatever their numbers, and one person the plain horn', () => {
+    const client = Object.assign(Object.create(NetClient.prototype), { players: new Map() }) as {
+      players: Map<number, { id: number; bot?: boolean }>; hornPlace(id: number): number
+    }
+    const here = (...people: { id: number; bot?: boolean }[]) => { client.players = new Map(people.map(p => [p.id, p])) }
+    here({ id: 9 }, { id: 1 }, { id: 4 }, { id: 2, bot: true })
+    expect([1, 4, 9].map(id => client.hornPlace(id))).toEqual([0, 1, 2])
+    here({ id: 7 }, { id: 3, bot: true })
+    expect(client.hornPlace(7)).toBe(0)
   })
 })
