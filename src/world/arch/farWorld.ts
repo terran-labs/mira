@@ -4,7 +4,8 @@
  * The far view draws another world as it really is. This file makes the data for that picture
  * from the same generator the world itself is built with (`generateTerrain` through
  * `settingsForRecipe`, as the lobby's globes are in `planetMap.ts`): the same heights at about
- * 129 samples a side, the ground's colour from the world's own palette, its sea (water, lava,
+ * 129 samples a side and at the world's own 4 m round the arch, what stands on it
+ * (`farStanding.ts`), the ground's colour from the world's own palette, its sea (water, lava,
  * ice or none) and level, and its sky, sun and air from the scattering model the sky is drawn
  * with (`sky/skyMath.ts`).
  *
@@ -16,10 +17,11 @@ import { tileSize } from '../../../shared/protocol'
 import type { PlanetRecipe } from '../planetRecipes'
 import { ATMO_EYE_HEIGHT, createAtmoState, planetarySkyRadiance, updateAtmoState } from '../sky/planetaryAtmo'
 import { settingsForRecipe } from '../planetMap'
-import { generateTerrain, passesForWorld, shapeHeight, type TerrainData, type TerrainPass } from '../terrain/generate'
+import { generateTerrain, passesForWorld, type TerrainData, type TerrainPass } from '../terrain/generate'
 import { TREE_STRIDE } from '../terrain/forest'
 import { glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from '../terrain/glacialFields'
 import { paletteFor, SEA_ICE } from '../terrain/palettes'
+import { ROAD_FLAT_HALF } from '../terrain/roadConstants'
 import {
   BADLANDS_PROVINCE_COLORS, KALRAITH_OBSIDIAN_COLORS, LOOK_BADLANDS, LOOK_KALRAITH,
   badlandsProvinces, kalraithObsidianZone, type BadlandsProvinces,
@@ -28,6 +30,7 @@ import { KIND_VOLCANIC } from '../terrain/settings'
 import { SKY_PRESETS } from '../sky/presets'
 import { autoExposure, horizonColors, lowSunGrade, luminance, skyRadiance, solarCoordinates, sunDirection, sunlightColor, wrapHour, type RGB, type SkyParams, type Vec3 } from '../sky/skyMath'
 import { archWorldRecipe, archWorldSettings, asPlayed } from './archGround'
+import { FarStandingBuilder, addFarBases, type FarStanding } from './farStanding'
 import { archGroundOf, archSite } from './archLayout'
 import type { ArchDestination, ArchSite } from './contract'
 
@@ -42,12 +45,12 @@ export const FAR_SKY_EL = 14
 /**
  * The finer ground round the far arch: samples a side and metres between them. The coarse copy's
  * 16 m samples read as soft blobs right in front of the opening, where the eye is; this ring is the
- * world's own analytic height field at the world's own 4 m spacing, for the 256 m round the arch.
+ * world's own ground at its own 4 m spacing, for the 512 m square round the arch.
  */
 export const FAR_FINE_SIDE = 129
 export const FAR_FINE_CELL = 4
 /** Metres at the ring's edge over which it eases onto the coarse ground. */
-const FAR_FINE_EASE = 64
+const FAR_FINE_EASE = 32
 
 export interface FarFine {
   /** World (x, z) of the ring's middle sample. */
@@ -55,6 +58,8 @@ export interface FarFine {
   cz: number
   /** Row major, z rows: heights[iz * FAR_FINE_SIDE + ix] at (cx + (ix - half) * cell, cz + (iz - half) * cell). */
   heights: Float32Array
+  /** As `FarWorld.colors`, at each of the ring's own samples: a road is a road's width here, not a sample's. */
+  colors: Uint8Array
 }
 
 export type FarLiquidKind = 'water' | 'lava' | 'ice' | 'none'
@@ -116,13 +121,14 @@ export interface FarWorld {
     clouds: number
   }
   /**
-   * Where this world's arch stands, found by the same search the world itself uses (`archLayout.ts`)
-   * on the same full resolution ground, so it is the world's own site. Only when the caller names
-   * the centre (it already knows the site) is the search run on this coarse copy instead.
+   * Where this world's arch stands: the site the caller knows, or the one found by the search the
+   * world itself uses (`archLayout.ts`) on the same ground.
    */
   site: ArchSite
-  /** The finer ground round the far arch (or round the centre asked for). */
+  /** The finer ground round the far arch. */
   fine: FarFine
+  /** What stands on this world, about the far arch: its space bases. */
+  standing: FarStanding
   /** Haze per metre from the recipe's weather and air density. */
   air: { density: number }
   /** Milliseconds each stage took, for the report. */
@@ -140,6 +146,8 @@ function mixInto(out: Rgb3, c: Rgb3, t: number): void {
 const TREE = rgb(0x1d3a1a)
 const LAVA_HOT = rgb(0xff7a1a)
 const GLACIER = rgb(0xb8d3d7)
+/** How far from its middle a road shows on the finer ring, metres: its lane and its worn edge. */
+const ROAD_SHOWN = ROAD_FLAT_HALF + 2
 
 const now = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now())
 
@@ -325,21 +333,21 @@ function stamp(grid: Float32Array, n: number, size: number, x: number, z: number
 /**
  * A world's ground, one terrain pass to a step. generateTerrain runs its passes in one call: to
  * yield between them it is given one pass that only notes the settings the passes are meant to
- * see, and the world's own passes are run here. `resolution` absent: the world's own, 4 m cells.
+ * see, and the world's own passes are run here, at the world's own 4 m cells.
  */
-function* terrainSteps(seed: number, settings: ReturnType<typeof settingsForRecipe>, resolution: number | undefined, timings: Record<string, number>, prefix: string): Generator<string, TerrainData, void> {
+function* terrainSteps(seed: number, settings: ReturnType<typeof settingsForRecipe>, timings: Record<string, number>): Generator<string, TerrainData, void> {
   let t = now()
   let generationDry = settings.dry
   const note: TerrainPass = { name: 'note', run: d => { generationDry = d.settings.dry } }
-  const data: TerrainData = generateTerrain(seed, settings, resolution === undefined ? { passes: [note] } : { resolution, passes: [note] })
+  const data: TerrainData = generateTerrain(seed, settings, { passes: [note] })
   data.settings.dry = generationDry
-  timings[prefix + 'layout'] = now() - t
-  yield prefix + 'layout'
+  timings.layout = now() - t
+  yield 'layout'
   for (const pass of passesForWorld(data)) {
     t = now()
     pass.run(data)
-    timings[prefix + pass.name] = now() - t
-    yield prefix + pass.name
+    timings[pass.name] = now() - t
+    yield pass.name
   }
   data.settings.dry = settings.dry
   return data
@@ -349,57 +357,56 @@ function* terrainSteps(seed: number, settings: ReturnType<typeof settingsForReci
  * The far world in steps. Each `next()` does one terrain pass or one band of rows and yields a
  * label, so a caller with no worker can spend a frame's spare milliseconds on it; the last returns
  * the world. `hour` sets the destination's time of day (absent: the hour its recipe opens at).
- * `centre` is where the finer ring is built; absent, round the arch site found on the copy.
+ * `known` is the far arch's site where the caller has it, which spares the search for it.
  */
-export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution = FAR_WORLD_CELLS, centre?: readonly [number, number]): Generator<string, FarWorld, void> {
+export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution = FAR_WORLD_CELLS, known?: ArchSite): Generator<string, FarWorld, void> {
   const timings: Record<string, number> = {}
   let t = now()
   // The ground a player who enters that world stands on, not the bare recipe's (archGround.ts).
   const recipe = archWorldRecipe(dest)
   const settings = archWorldSettings(dest)
-  const data = yield* terrainSteps(dest.seed, settings, resolution, timings, '')
-
-  // Where the far arch stands. The search wants the ground the world itself is built on: on the
-  // 129 cell copy it landed up to 125 m off and 61 degrees round. So unless the caller already
-  // knows the site (`centre`), the world's full ground is generated here too, searched, and let go.
-  // The copy is only for drawing.
+  // The ground is the world's own at its own spacing, and the copy is samples of it. A copy generated
+  // at 16 m is another world in its details: its passes choose other places for a base, a road or a
+  // pad, and level the ground there and not where the real one stands.
+  const full = asPlayed(yield* terrainSteps(dest.seed, settings, timings))
   const sea = { level: num(recipe, 'world.lavaAltitude', 0), frozen: recipe.values['world.seaKind'] !== 0 && recipe.values['world.seaFrozen'] === true }
-  let site: ArchSite
-  if (centre) {
-    t = now()
-    site = archSite(archGroundOf(data, sea), recipe.id, dest.seed)
-    timings.site = now() - t
-  } else {
-    const full = yield* terrainSteps(dest.seed, settings, undefined, timings, 'full.')
-    t = now()
-    site = archSite(archGroundOf(asPlayed(full), sea), recipe.id, dest.seed)
-    timings.site = now() - t
-  }
+  t = now()
+  const site = known ?? archSite(archGroundOf(full, sea), recipe.id, dest.seed)
+  timings.site = now() - t
   yield 'site'
 
-  // The finer ring: the analytic height field (the shape pass's own function) on a 4 m lattice.
-  // Later passes cut roads, lakes and pads into the real ground; where the copy differs from the
-  // analytic height by more than a few metres the copy is right, and the ring keeps to it. At its
-  // edge it eases onto the copy, so the two meet without a step.
   t = now()
-  const fine: FarFine = { cx: centre ? centre[0] : site.pose.p[0], cz: centre ? centre[1] : site.pose.p[2], heights: new Float32Array(FAR_FINE_SIDE * FAR_FINE_SIDE) }
-  {
-    const fh = (FAR_FINE_SIDE - 1) / 2, reach = fh * FAR_FINE_CELL
-    const coarse = { resolution: data.resolution, size: data.size, cell: data.cell, heights: data.heights }
-    for (let iz = 0; iz < FAR_FINE_SIDE; iz++) {
-      const z = fine.cz + (iz - fh) * FAR_FINE_CELL
-      for (let ix = 0; ix < FAR_FINE_SIDE; ix++) {
-        const x = fine.cx + (ix - fh) * FAR_FINE_CELL
-        const low = farHeightAt(coarse, x, z)
-        const shaped = shapeHeight(data.layout, settings, x, z)
-        const d = Math.max(Math.abs(ix - fh), Math.abs(iz - fh)) * FAR_FINE_CELL
-        const w = Number.isFinite(shaped) ? smooth(reach, reach - FAR_FINE_EASE, d) * smooth(14, 6, Math.abs(shaped - low)) : 0
-        fine.heights[iz * FAR_FINE_SIDE + ix] = low + (shaped - low) * w || low
-      }
-      if (iz % 16 === 15) { timings.fine = (timings.fine ?? 0) + now() - t; yield 'fine'; t = now() }
-    }
+  const ground = { resolution: full.resolution, size: full.size, cell: full.cell, heights: full.heights }
+  const data = {
+    resolution, size: full.size, cell: full.size / (resolution - 1), layout: full.layout, lava: full.lava, trees: full.trees,
+    heights: new Float32Array(resolution * resolution), volcanic: new Float32Array(resolution * resolution), roadDist: new Float32Array(resolution * resolution),
   }
-  timings.fine = (timings.fine ?? 0) + now() - t
+  const every = (full.resolution - 1) / (resolution - 1)
+  for (let iz = 0; iz < resolution; iz++) for (let ix = 0; ix < resolution; ix++) {
+    const from = Math.round(iz * every) * full.resolution + Math.round(ix * every), i = iz * resolution + ix
+    data.heights[i] = full.heights[from]; data.volcanic[i] = full.volcanic[from]; data.roadDist[i] = full.roadDist[from]
+  }
+
+  // The finer ring: the same ground on a 4 m lattice about the arch. At its edge it eases onto the
+  // copy, so the two meet without a step.
+  const fine: FarFine = { cx: site.pose.p[0], cz: site.pose.p[2], heights: new Float32Array(FAR_FINE_SIDE * FAR_FINE_SIDE), colors: new Uint8Array(FAR_FINE_SIDE * FAR_FINE_SIDE * 4) }
+  const fineHalf = (FAR_FINE_SIDE - 1) / 2, reach = fineHalf * FAR_FINE_CELL
+  /** How much of the ring's own ground shows at a sample: all of it, down to none at the edge. */
+  const own = (ix: number, iz: number): number => smooth(reach, reach - FAR_FINE_EASE, Math.max(Math.abs(ix - fineHalf), Math.abs(iz - fineHalf)) * FAR_FINE_CELL)
+  for (let iz = 0; iz < FAR_FINE_SIDE; iz++) for (let ix = 0; ix < FAR_FINE_SIDE; ix++) {
+    const x = fine.cx + (ix - fineHalf) * FAR_FINE_CELL, z = fine.cz + (iz - fineHalf) * FAR_FINE_CELL
+    const low = farHeightAt(data, x, z)
+    fine.heights[iz * FAR_FINE_SIDE + ix] = low + (farHeightAt(ground, x, z) - low) * own(ix, iz)
+  }
+  timings.copy = now() - t
+  yield 'copy'
+
+  t = now()
+  const things = new FarStandingBuilder()
+  addFarBases(things, full.spaceBases ?? [], (x, z) => farHeightAt(ground, x, z), fine.cx, fine.cz, full.size)
+  const standing = things.finish()
+  timings.standing = now() - t
+  yield 'standing'
 
   t = now()
   const n = data.resolution, size = data.size, half = size / 2, cell = data.cell, H = data.heights, last = n - 1
@@ -425,13 +432,16 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
     alkali: rgb(BADLANDS_PROVINCE_COLORS.alkaliFlat), basalt: rgb(BADLANDS_PROVINCE_COLORS.basaltDark), hoodoo: rgb(BADLANDS_PROVINCE_COLORS.hoodooOchre),
   }
   // Lakes, pools and rivers as a mask, and trees as a density, on the copy's own grid.
-  const wet = new Float32Array(n * n), trees = new Float32Array(n * n)
   const { lake, rivers, pools } = data.lava
-  if (lake) stamp(wet, n, size, lake.x, lake.z, lake.radius)
-  for (const p of pools) stamp(wet, n, size, p.x, p.z, p.radius)
-  for (const r of rivers) for (const p of r.points) stamp(wet, n, size, p.x, p.z, Math.max(r.width * 0.5, cell * 0.6))
-  // Fire's old forest is not planted in the game (archGround.ts `asPlayed`).
-  const tr = settings.look === 0 ? new Float32Array(0) : data.trees
+  const wetness = (side: number): Float32Array => {
+    const mask = new Float32Array(side * side), between = size / (side - 1)
+    if (lake) stamp(mask, side, size, lake.x, lake.z, lake.radius)
+    for (const p of pools) stamp(mask, side, size, p.x, p.z, p.radius)
+    for (const r of rivers) for (const p of r.points) stamp(mask, side, size, p.x, p.z, Math.max(r.width * 0.5, between * 0.6))
+    return mask
+  }
+  const wet = wetness(n), wetFull = wetness(full.resolution), trees = new Float32Array(n * n)
+  const tr = data.trees
   for (let i = 0; i + TREE_STRIDE - 1 < tr.length; i += TREE_STRIDE) {
     const ix = Math.round((tr[i] + half) / cell), iz = Math.round((tr[i + 2] + half) / cell)
     if (ix >= 0 && iz >= 0 && ix < n && iz < n) trees[iz * n + ix] = Math.min(1, trees[iz * n + ix] + 0.34)
@@ -443,19 +453,14 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
   const colors = new Uint8Array(n * n * 4), depth = new Uint8Array(n * n)
   const col: Rgb3 = [0, 0, 0], rock: Rgb3 = [0, 0, 0]
   const prov: BadlandsProvinces = { painted: 1, alkali: 0, basalt: 0, hoodoo: 0 }
-  let lowest = Infinity, highest = -Infinity
-  const inv2Cell = 0.5 / cell
-  for (let iz = 0; iz < n; iz++) {
-    const zr = (iz % last) * n, zm = ((iz - 1 + last) % last) * n, zp = ((iz + 1) % last) * n
-    const wz = -half + iz * cell
-    for (let ix = 0; ix < n; ix++) {
-      const i = iz * n + ix, x0 = ix % last, xm = (ix - 1 + last) % last, xp = (ix + 1) % last
-      const h = H[i]
-      if (h < lowest) lowest = h
-      if (h > highest) highest = h
-      const gx = (H[zr + xp] - H[zr + xm]) * inv2Cell, gz = (H[zp + x0] - H[zm + x0]) * inv2Cell
+  /**
+   * One sample's colour into `col`, and its dryness back: the ground at world (wx, wz), `h` high,
+   * on a slope of (gx, gz), with `vol` of volcanic rock, `wetHere` of open liquid and `leaf` of tree
+   * cover on it, and a road whose middle is `road` metres off. A road shows out to `wide` metres
+   * from its middle, `share` of its colour.
+   */
+  const colourAt = (wx: number, wz: number, h: number, gx: number, gz: number, vol: number, wetHere: number, leaf: number, road: number, wide: number, share: number): number => {
       const slope = 1 - 1 / Math.sqrt(gx * gx + gz * gz + 1)
-      const wx = -half + ix * cell
       // A cheap stable variation, so flats are not one flat colour before the shader adds its grain.
       const v = 0.5 + 0.5 * Math.sin(wx * 0.011 + Math.sin(wz * 0.007) * 2.1) * Math.cos(wz * 0.013 + Math.sin(wx * 0.005) * 1.7)
       col[0] = C.gd[0]; col[1] = C.gd[1]; col[2] = C.gd[2]
@@ -463,7 +468,6 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
       const cliff = smooth(0.1, 0.34, slope)
       rock[0] = C.rd[0] + (C.rl[0] - C.rd[0]) * v; rock[1] = C.rd[1] + (C.rl[1] - C.rd[1]) * v; rock[2] = C.rd[2] + (C.rl[2] - C.rd[2]) * v
       mixInto(col, rock, cliff * 0.75)
-      const vol = data.volcanic[i]
       if (vol > 0) {
         rock[0] = C.ba[0] + (C.bb[0] - C.ba[0]) * v; rock[1] = C.ba[1] + (C.bb[1] - C.ba[1]) * v; rock[2] = C.ba[2] + (C.bb[2] - C.ba[2]) * v
         mixInto(col, rock, clamp01(vol * (0.45 + smooth(0.03, 0.2, slope) * 0.35)))
@@ -482,25 +486,45 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
       }
       if (glacial) mixInto(col, GLACIER, sampleGlacialField(wx, wz, size, glacial) * 0.9)
       if (!dry) mixInto(col, C.shore, smooth(8, 2, h - seaLevel) * 0.9)
-      if (trees[i] > 0) mixInto(col, TREE, clamp01(trees[i] * 1.4) * 0.75)
+      if (leaf > 0) mixInto(col, TREE, clamp01(leaf * 1.4) * 0.75)
       if (!glacial && h + v * 40 > effSnow) {
         const amt = smooth(effSnow, effSnow + (alpineBroaden ? 36 : 50), h + v * 40) * smooth(alpineBroaden ? 0.62 : 0.5, 0.2, slope)
         mixInto(col, C.snow, alpineBroaden ? clamp01(amt * 1.15) : amt)
       }
-      const road = data.roadDist[i]
-      if (road < cell) mixInto(col, C.road, smooth(cell, cell * 0.25, road) * 0.5)
-      let dryness = 1
-      const w = wet[i]
-      if (w > 0.3) {
-        const tWet = smooth(0.3, 0.6, w)
-        mixInto(col, inlandLava ? LAVA_HOT : frozen ? rgb(SEA_ICE.floe) : C.shallow, tWet * (inlandLava ? 1 : 0.8))
-        dryness = 1 - tWet
-      }
-      const o = i * 4
+      if (road < wide) mixInto(col, C.road, smooth(wide, wide * 0.25, road) * share)
+      if (wetHere <= 0.3) return 1
+      const tWet = smooth(0.3, 0.6, wetHere)
+      mixInto(col, inlandLava ? LAVA_HOT : frozen ? rgb(SEA_ICE.floe) : C.shallow, tWet * (inlandLava ? 1 : 0.8))
+      return 1 - tWet
+  }
+  let lowest = Infinity, highest = -Infinity
+  const inv2Cell = 0.5 / cell
+  for (let iz = 0; iz < n; iz++) {
+    const zr = (iz % last) * n, zm = ((iz - 1 + last) % last) * n, zp = ((iz + 1) % last) * n
+    for (let ix = 0; ix < n; ix++) {
+      const i = iz * n + ix, x0 = ix % last, xm = (ix - 1 + last) % last, xp = (ix + 1) % last, h = H[i], o = i * 4
+      if (h < lowest) lowest = h
+      if (h > highest) highest = h
+      const dryness = colourAt(-half + ix * cell, -half + iz * cell, h, (H[zr + xp] - H[zr + xm]) * inv2Cell, (H[zp + x0] - H[zm + x0]) * inv2Cell, data.volcanic[i], wet[i], trees[i], data.roadDist[i], cell, 0.5)
       colors[o] = col[0] + 0.5; colors[o + 1] = col[1] + 0.5; colors[o + 2] = col[2] + 0.5; colors[o + 3] = dryness * 255 + 0.5
       depth[i] = dry ? 0 : clamp01((seaLevel - h) / FAR_DEPTH_SPAN) * 255 + 0.5
     }
     if (iz % 32 === 31) yield 'colour'
+  }
+  // The ring's own colours, from the ground's own samples, easing onto the copy's as its heights do.
+  {
+    const F = full.heights, fn = full.resolution, fl = fn - 1, wrap = (i: number): number => ((i % fl) + fl) % fl
+    const under = [0, 0, 0, 0]
+    for (let iz = 0; iz < FAR_FINE_SIDE; iz++) for (let ix = 0; ix < FAR_FINE_SIDE; ix++) {
+      const x = fine.cx + (ix - fineHalf) * FAR_FINE_CELL, z = fine.cz + (iz - fineHalf) * FAR_FINE_CELL
+      const gx = wrap(Math.round((x + half) / full.cell)), gz = wrap(Math.round((z + half) / full.cell)), at = gz * fn + gx
+      const leaf = trees[wrapTo(Math.round((z + half) / cell), last) * n + wrapTo(Math.round((x + half) / cell), last)]
+      const dryness = colourAt(-half + gx * full.cell, -half + gz * full.cell, F[at], (F[gz * fn + wrap(gx + 1)] - F[gz * fn + wrap(gx - 1)]) / (2 * full.cell), (F[wrap(gz + 1) * fn + gx] - F[wrap(gz - 1) * fn + gx]) / (2 * full.cell), full.volcanic[at], wetFull[at], leaf * 0.5, full.roadDist[at], ROAD_SHOWN, 0.8)
+      const share = own(ix, iz), o = (iz * FAR_FINE_SIDE + ix) * 4
+      farColourAt(colors, n, size, x, z, under)
+      for (let k = 0; k < 3; k++) fine.colors[o + k] = under[k] + (col[k] - under[k]) * share + 0.5
+      fine.colors[o + 3] = under[3] + (dryness * 255 - under[3]) * share + 0.5
+    }
   }
   timings.colour = now() - t
 
@@ -519,13 +543,13 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
     inlandLava,
     rock: { dark: groundPal.rockDark, light: groundPal.rockLight, banded },
     snow: { colour: pal.snow, line: Number.isFinite(effSnow) ? effSnow : 1e9 },
-    site, fine, sky, air, timings,
+    site, fine, standing, sky, air, timings,
   }
 }
 
 /** The far world in one call: a worker's whole job, and a test's. */
-export function buildFarWorld(dest: ArchDestination, hour?: number, resolution = FAR_WORLD_CELLS, centre?: readonly [number, number]): FarWorld {
-  const steps = farWorldSteps(dest, hour, resolution, centre)
+export function buildFarWorld(dest: ArchDestination, hour?: number, resolution = FAR_WORLD_CELLS, known?: ArchSite): FarWorld {
+  const steps = farWorldSteps(dest, hour, resolution, known)
   for (;;) {
     const r = steps.next()
     if (r.done) return r.value
@@ -534,10 +558,27 @@ export function buildFarWorld(dest: ArchDestination, hour?: number, resolution =
 
 /** The buffers to hand over with a far world posted from a worker. */
 export function farWorldTransfers(w: FarWorld): ArrayBuffer[] {
-  return [w.heights.buffer as ArrayBuffer, w.colors.buffer as ArrayBuffer, w.depth.buffer as ArrayBuffer, w.sky.dome.buffer as ArrayBuffer, w.fine.heights.buffer as ArrayBuffer]
+  const { positions, normals, colors, indices } = w.standing
+  return [w.heights, w.colors, w.depth, w.sky.dome, w.fine.heights, w.fine.colors, positions, normals, colors, indices].map(a => a.buffer as ArrayBuffer)
 }
 
-/** Ground height at world (x, z), bilinear on the coarse grid, wrapping. */
+const wrapTo = (i: number, side: number): number => ((i % side) + side) % side
+
+/** The copy's colour and dryness at world (x, z) into `out`, between its four samples, through the wrap. */
+function farColourAt(colors: Uint8Array, n: number, size: number, x: number, z: number, out: number[]): void {
+  const last = n - 1, cell = size / last
+  let fx = ((x + size / 2) / cell) % last, fz = ((z + size / 2) / cell) % last
+  if (fx < 0) fx += last
+  if (fz < 0) fz += last
+  const ix = Math.min(Math.floor(fx), last - 1), iz = Math.min(Math.floor(fz), last - 1), tx = fx - ix, tz = fz - iz
+  const a = (iz * n + ix) * 4, d = a + n * 4
+  for (let k = 0; k < 4; k++) {
+    const top = colors[a + k] + (colors[a + 4 + k] - colors[a + k]) * tx, bottom = colors[d + k] + (colors[d + 4 + k] - colors[d + k]) * tx
+    out[k] = top + (bottom - top) * tz
+  }
+}
+
+/** Ground height at world (x, z), bilinear on the grid, wrapping. */
 export function farHeightAt(w: Pick<FarWorld, 'resolution' | 'size' | 'cell' | 'heights'>, x: number, z: number): number {
   const n = w.resolution, last = n - 1
   let gx = ((x + w.size / 2) / w.cell) % last, gz = ((z + w.size / 2) / w.cell) % last

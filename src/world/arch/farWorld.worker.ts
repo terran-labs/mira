@@ -23,9 +23,7 @@ scope.onmessage = event => {
   const { id, dest, hour } = event.data
   try {
     const t = performance.now()
-    const known = event.data.site
-    const world = buildFarWorld(dest, hour, undefined, known ? [known.pose.p[0], known.pose.p[2]] : undefined)
-    const site = known ?? world.site, [cx, , cz] = site.pose.p
+    const world = buildFarWorld(dest, hour, undefined, event.data.site), { site } = world, [cx, , cz] = site.pose.p
     const mesh = buildFarMesh(world, cx, cz), fine = buildFarFineMesh(world, cx, cz, site), deck = buildFarDeck(world, site)
     const ms = performance.now() - t
     scope.postMessage({ id, world, mesh, fine, deck, ms }, [...farWorldTransfers(world), ...[mesh, fine].flatMap(m => [m.positions.buffer as ArrayBuffer, m.normals.buffer as ArrayBuffer, m.colors.buffer as ArrayBuffer]), ...[deck.positions, deck.normals, deck.local, deck.bed, deck.indices].map(a => a.buffer as ArrayBuffer)])

@@ -22,6 +22,10 @@ import { farEyeOverSill } from '../../src/world/arch/farSight'
 import { FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, buildFarWorld, farHeightAt, farRecipe, farSky, farWorldSteps } from '../../src/world/arch/farWorld'
 import { archFarView, farViewTier } from '../../src/world/arch/farViewParams'
 import { archGroundOf, archSite } from '../../src/world/arch/archLayout'
+import { FarStandingBuilder, addFarBase } from '../../src/world/arch/farStanding'
+import { generateWorldSpaceBase, selectSpaceBaseArchetype } from '../../src/world/architecture/archetypes'
+import { buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
+import { gardenDesign } from '../../src/world/architecture/spaceBaseGardens'
 import { wrapCoord } from '../../shared/wrap'
 
 // Each far world also generates the destination's full ground to find its arch site: seconds, not milliseconds, on a busy machine.
@@ -32,7 +36,7 @@ const allFinite = (a: ArrayLike<number>) => { for (let i = 0; i < a.length; i++)
 
 describe('world arch far world', () => {
   it('gives every destination a finite ground, sky and sun', () => {
-    const times: string[] = []
+    const times: string[] = [], standing: string[] = []
     for (const recipe of DESTINATIONS) {
       const t = performance.now()
       const w = buildFarWorld({ recipe, seed: 7 })
@@ -52,7 +56,13 @@ describe('world arch far world', () => {
       const mesh = buildFarMesh(w, 120, -340)
       expect(mesh.positions.length).toBe(FAR_MESH_SIDE * FAR_MESH_SIDE * 3)
       expect(allFinite(mesh.positions) && allFinite(mesh.normals)).toBe(true)
+      // One vertex that is not a number tears a sheet across the whole opening.
+      const { positions, normals, indices } = w.standing
+      expect(allFinite(positions) && allFinite(normals)).toBe(true)
+      expect(indices.reduce((most, i) => Math.max(most, i), 0)).toBeLessThan(positions.length / 3)
+      standing.push(`${recipe} ${indices.length / 3}`)
     }
+    console.log('far world standing triangles: ' + standing.join(', '))
     // For the report, not asserted: one generation per destination on this machine.
     console.log('far world generation: ' + times.join(', '))
   })
@@ -60,10 +70,11 @@ describe('world arch far world', () => {
   it('is the destination\'s own ground: the same heights the world is built from', () => {
     const dest = { recipe: 'alpine', seed: 4 }
     const w = buildFarWorld(dest)
-    const real = generateTerrain(dest.seed, archWorldSettings(dest), { resolution: FAR_WORLD_CELLS })
+    const real = asPlayed(generateTerrain(dest.seed, archWorldSettings(dest)))
     expect(w.size).toBe(real.size)
+    const every = (real.resolution - 1) / (w.resolution - 1)
     let worst = 0
-    for (let i = 0; i < real.heights.length; i++) worst = Math.max(worst, Math.abs(real.heights[i] - w.heights[i]))
+    for (let z = 0; z < w.resolution; z++) for (let x = 0; x < w.resolution; x++) worst = Math.max(worst, Math.abs(real.heights[z * every * real.resolution + x * every] - w.heights[z * w.resolution + x]))
     expect(worst).toBe(0)
     // And the mesh stands on it: the vertex nearest the centre is the copy's own sample there.
     const mesh = buildFarMesh(w, 200, 96)
@@ -136,6 +147,32 @@ describe('world arch far world', () => {
   it('falls back to a known world for a recipe it does not know, instead of an empty opening', () => {
     const w = buildFarWorld({ recipe: 'no-such-world', seed: 1 })
     expect(allFinite(w.heights)).toBe(true)
+  })
+})
+
+describe('world arch far skyline', () => {
+  it('stands each space base in the outline the game gives it', () => {
+    // The player picks out a tower through the opening and drives in to find it. The far view builds
+    // its own plain shapes, so a base that changes in the game must change here too.
+    const faults: string[] = [], counts: string[] = []
+    for (const [biome, look] of [['volcanic', 0], ['desert', 1], ['alpine', 2], ['archipelago', 3], ['ice', 4], ['moon', 5], ['swamp', 8]] as const) {
+      for (const slot of [0, 1]) {
+        const id = selectSpaceBaseArchetype(look, slot, 77), { plan, detail } = gardenDesign(biome, generateWorldSpaceBase(id, look, 77))
+        const { bounds } = buildSpaceBaseGeometry(plan, 3, false, () => 0, detail)
+        const m = new FarStandingBuilder()
+        m.place(0, 0, 0, 0)
+        addFarBase(m, plan)
+        detail?.(m, plan, 2)
+        const { positions } = m.finish(), low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity]
+        for (let i = 0; i < positions.length; i++) { low[i % 3] = Math.min(low[i % 3], positions[i]); high[i % 3] = Math.max(high[i % 3], positions[i]) }
+        // How far under the ground a footing goes is nobody's business: the top and the four sides.
+        const off = Math.max(Math.abs(high[1] - bounds.max[1]), ...[0, 2].flatMap(k => [Math.abs(low[k] - bounds.min[k]), Math.abs(high[k] - bounds.max[k])]))
+        if (off > 3) faults.push(`${biome} ${id}: ${off.toFixed(1)} m off`)
+        counts.push(`${id} ${m.triangles}`)
+      }
+    }
+    console.log('far base triangles: ' + counts.join(', '))
+    expect(faults).toEqual([])
   })
 })
 

@@ -99,9 +99,8 @@ function heldUnderDeck(height: number, right: number, along: number, sill: numbe
 }
 
 /**
- * The finer ring as vertex arrays, in the same frame as the far ground built about (cx, cz). Its
- * colour is the coarse copy's, read between its samples; its shape and its normals are its own.
- * With the far arch's `site` the ground is held clear of its deck.
+ * The finer ring as vertex arrays, in the same frame as the far ground built about (cx, cz). With
+ * the far arch's `site` the ground is held clear of its deck.
  */
 export function buildFarFineMesh(w: FarWorld, cx: number, cz: number, site: ArchSite | null = null, out: FarMesh = emptyFarMesh(FAR_FINE_SIDE)): FarMesh {
   const s = FAR_FINE_SIDE, half = (s - 1) / 2, cell = FAR_FINE_CELL
@@ -115,26 +114,17 @@ export function buildFarFineMesh(w: FarWorld, cx: number, cz: number, site: Arch
     }
   }
   const { positions, normals, colors } = out
-  const n = w.resolution, last = n - 1, inv2 = 0.5 / cell
+  const inv2 = 0.5 / cell
   const at = (i: number, j: number) => H[Math.min(s - 1, Math.max(0, j)) * s + Math.min(s - 1, Math.max(0, i))]
   for (let j = 0; j < s; j++) for (let i = 0; i < s; i++) {
-    const v = j * s + i, p = v * 3, c = v * 4
+    const v = j * s + i, p = v * 3
     const x = w.fine.cx + (i - half) * cell, z = w.fine.cz + (j - half) * cell
     positions[p] = x - cx; positions[p + 1] = H[v]; positions[p + 2] = z - cz
     const gx = (at(i + 1, j) - at(i - 1, j)) * inv2, gz = (at(i, j + 1) - at(i, j - 1)) * inv2
     const inv = 1 / Math.sqrt(gx * gx + gz * gz + 1)
     normals[p] = -gx * inv; normals[p + 1] = inv; normals[p + 2] = -gz * inv
-    // The coarse colour between its four samples round this point, through the wrap.
-    let fx = ((x + w.size / 2) / w.cell) % last, fz = ((z + w.size / 2) / w.cell) % last
-    if (fx < 0) fx += last
-    if (fz < 0) fz += last
-    const ix = Math.min(Math.floor(fx), last - 1), iz = Math.min(Math.floor(fz), last - 1), tx = fx - ix, tz = fz - iz
-    const a = (iz * n + ix) * 4, b = a + 4, d = a + n * 4, e = d + 4
-    for (let k = 0; k < 4; k++) {
-      const top = w.colors[a + k] + (w.colors[b + k] - w.colors[a + k]) * tx, bottom = w.colors[d + k] + (w.colors[e + k] - w.colors[d + k]) * tx
-      colors[c + k] = top + (bottom - top) * tz + 0.5
-    }
   }
+  colors.set(w.fine.colors)
   return out
 }
 
