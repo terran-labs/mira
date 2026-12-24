@@ -237,3 +237,49 @@ describe('voice comes back by itself', () => {
     vc.dispose()
   })
 })
+
+// Opening a microphone takes a moment (#855). The bug: one picked in that moment was refused, the
+// first one stayed, and the player was told that the second could not be opened.
+describe('picking a second microphone while the first is still opening', () => {
+  /** A live session on the built-in microphone that, like the real one, opens one at a time. */
+  async function picking() {
+    const c = await turnedOn()
+    const mic = { using: 'builtin', settle: undefined as ((opens: boolean) => void) | undefined }
+    Object.defineProperty(made.at(-1)!, 'inputId', { get: () => mic.using })
+    Object.assign(made.at(-1)!, {
+      setInput: (id: string) => mic.settle ? Promise.resolve(false) : new Promise<boolean>(done => {
+        mic.settle = opens => { mic.settle = undefined; if (opens) mic.using = id; done(opens) }
+      }),
+    })
+    const inner = c.vc as unknown as { inputPick: { value: string; onchange(): void }; message: string }
+    const pick = (id: string) => { inner.inputPick.value = id; inner.inputPick.onchange() }
+    const settle = async (opens: boolean) => { mic.settle!(opens); await c.settle() }
+    return { mic, inner, pick, settle }
+  }
+
+  it('ends on the last one picked, and reports no fault', async () => {
+    const { mic, inner, pick, settle } = await picking()
+    pick('headset'); pick('desk'); pick('camera')
+    await settle(true)
+    await settle(true)
+    expect(mic).toEqual({ using: 'camera', settle: undefined })
+    expect(inner.message).toBe('')
+  })
+
+  it('reports no fault when the player went back to the one in use and the other never opened', async () => {
+    const { mic, inner, pick, settle } = await picking()
+    pick('headset'); pick('builtin')
+    await settle(false)
+    expect(mic).toEqual({ using: 'builtin', settle: undefined })
+    expect(inner.message).toBe('')
+  })
+
+  it('still says so when the last one picked cannot be opened', async () => {
+    const { mic, inner, pick, settle } = await picking()
+    pick('headset'); pick('desk')
+    await settle(true)
+    await settle(false)
+    expect(mic).toEqual({ using: 'headset', settle: undefined })
+    expect(inner.message).not.toBe('')
+  })
+})

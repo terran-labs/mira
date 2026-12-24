@@ -418,17 +418,32 @@ export class VoiceControl {
     this.render()
   }
 
+  /** The microphone picked last, and the session a switch is under way in. */
+  private pickedInput = ''
+  private choosingIn?: VoiceSession
+  /**
+   * Switch to the microphone picked last. A session switches one at a time, so one picked while
+   * another is still opening waits for that to settle, instead of being refused and shown as a fault.
+   */
   private async chooseInput(id: string): Promise<void> {
     const session = this.session
-    if (!session || !id || id === session.inputId) return
-    const ok = await session.setInput(id)
-    if (this.session !== session) return
-    if (ok) {
-      try { localStore()?.setItem(MIC_KEY, id) } catch { /* private mode: the choice lasts for this visit */ }
-      this.message = ''
-    } else {
-      this.message = 'That microphone could not be opened. Still using the one before.'
+    if (!session || !id) return
+    this.pickedInput = id
+    if (this.choosingIn === session || id === session.inputId) return
+    this.choosingIn = session
+    let ok = true
+    try {
+      for (let next = id; ; next = this.pickedInput) {
+        // Picked back to the one in use while another was opening: nothing to do, and nothing failed.
+        ok = next === session.inputId || await session.setInput(next)
+        if (this.session !== session) return
+        if (ok) try { localStore()?.setItem(MIC_KEY, next) } catch { /* private mode: the choice lasts for this visit */ }
+        if (next === this.pickedInput) break
+      }
+    } finally {
+      if (this.choosingIn === session) this.choosingIn = undefined
     }
+    this.message = ok ? '' : 'That microphone could not be opened. Still using the one before.'
     this.inputsKey = ''
     await this.refreshInputs()
     this.render()
