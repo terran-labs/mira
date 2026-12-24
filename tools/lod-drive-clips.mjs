@@ -6,7 +6,7 @@
  * every run. Needs `npx vite build` in that checkout first.
  *
  *   node tools/lod-drive-clips.mjs --dir <built checkout> --out <folder> --tag before
- *     [--shots grove,palm] [--world tropic|desert|fire|mire] [--sizes desktop,phone] [--palm-sizes palm,phone] [--levels 3] [--stills] [--line <file>]
+ *     [--shots grove,palm] [--world tropic|desert|fire|mire|ferns|lava|talus] [--sizes desktop,phone] [--palm-sizes palm,phone] [--levels 3] [--stills] [--line <file>]
  *     [--speed 9] [--seconds 12] [--query webgl=1] [--params '{"lod.fadeSeconds":0}'] [--port 5915] [--minutes 40]
  *
  * Arriquis Tropic, seed 751482, from the owner's report of 24 December 2026.
@@ -19,7 +19,8 @@
  *   not, or that slows, is refused: three takes were lost to trunks before this.
  * palm: the camera moves steadily toward one tree fern standing alone, from far to near, so the
  *   plant passes every switch in the middle of the picture. Crop it to compare one plant. --world
- *   films another world's tallest kind the same way (WORLDS below); the grove shot is Tropic only.
+ *   films another world's tallest kind the same way (WORLDS below), or a cascade fern, a stone on a
+ *   lava bank or a block of Alpine talus among its neighbours; the grove shot is Tropic only.
  *
  * Writes <tag>-<shot>-<size>-L<level>.mp4 (or numbered .png stills once a second with --stills)
  * and a .json trace: per frame the vehicle's speed, vertical speed, throttle, wheels on the ground
@@ -51,6 +52,10 @@ const WORLDS = {
   desert: { planet: 'desert', seed: '8021', kind: 'Sunvault', from: 150, to: 20, look: 5, room: 0 },
   fire: { planet: 'volcanic', seed: '1', kind: 'araucaria', from: 115, to: 22, look: 6, room: 0 },
   mire: { planet: 'swamp', seed: '1', kind: 'spire', from: 165, to: 30, look: 5.5, room: 0 },
+  // These stand in groups, which is what a player meets, so there is no room to ask for beside them.
+  ferns: { planet: 'archipelago', seed: '8526', kind: 'fern', from: 125, to: 25, look: 1.5, room: -99 },
+  lava: { planet: 'volcanic', seed: '1', kind: 'stone', from: 60, to: 8, look: 0, room: -99 },
+  talus: { planet: 'alpine', seed: '1', kind: 'stone', from: 150, to: 14, look: 0.5, room: -99 },
 }
 const WORLD = opt('world', 'tropic'), PLACE = WORLDS[WORLD]
 if (!PLACE) throw new Error(`--world is one of ${Object.keys(WORLDS).join(', ')}`)
@@ -152,6 +157,22 @@ function aim({ at, back, ahead }) {
  */
 function plantsOf(world) {
   const t = window.mira.terrain, lean = (material) => material.userData.leanFog === 'fx'
+  if (world === 'ferns' || world === 'lava' || world === 'talus') {
+    // Each instance of a mesh as a place and a size, for builds that keep no list of their own.
+    const placed = (mesh, x, z, kind, unit) => Array.from({ length: mesh.count }, (_, i) => {
+      const e = mesh.instanceMatrix.array.slice(i * 16, i * 16 + 16), wide = (k) => Math.hypot(e[k], e[k + 1], e[k + 2])
+      return { x: e[12] + x, y: e[13], z: e[14] + z, kind, scale: Math.max(wide(0), wide(4), wide(8)) / unit }
+    })
+    const ferns = t.cascadeFerns, rocks = t.volcanics.bankRocks, { talus, talusStones } = t.outcroppings
+    const from = {
+      ferns: () => ferns.stands.flatMap((s) => (s.sites ? s.sites.map((p) => ({ x: p.x, y: p.y, z: p.z, kind: 'fern', scale: p.scale / 1.86 })) : placed(s.meshes[0], s.x, s.z, 'fern', 1.86))),
+      lava: () => (rocks.stones ? rocks.stones.map((p) => ({ x: p.x, y: p.y, z: p.z, kind: 'stone', scale: Math.max(p.sx, p.sy, p.sz) })) : rocks.blocks.flatMap((b) => placed(b.fine, b.x, b.z, 'stone', 1))),
+      talus: () => talusStones.filter((p) => p.kind === 0).map((p) => ({ x: p.x, y: p.y, z: p.z, kind: 'stone', scale: p.radius / 2.5 })),
+    }[world]
+    const sites = window.__places ??= from()
+    return { sites, field: world === 'ferns' ? ferns.field : world === 'lava' ? rocks.field : undefined, stats: {},
+      mobile: world === 'ferns' ? lean(ferns.material) : world === 'lava' ? rocks.material.userData.leanFog === 'underwater' : lean(talus.material) }
+  }
   if (world === 'desert') {
     const { forest, mobile } = t.biomeFlora.resources
     return { sites: t.biomeFlora.layout().sites.map((p) => ({ x: p.x, y: p.y, z: p.z, kind: p.species, scale: Math.max(p.height, p.girth) })), field: forest.field, stats: forest.stats, mobile }
