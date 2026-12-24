@@ -65,6 +65,28 @@ export function springHoldAt(data: TerrainData, c: CavernPlacement, x: number, z
   return rise > STEEP * reach ? undefined : { ...roof, sink: Math.min(rise + ROOT, roof.thick - 0.3) }
 }
 
+/**
+ * The ground by a cave's door as it is now, worn down where the water has taken the hill's old ground away.
+ * `foot` is its lowest point under something `reach` metres wide, so nothing stands with an edge in the air.
+ * Undefined where it is too steep or broken to stand on, or deep in under a roof.
+ */
+export function springFooting(data: TerrainData, c: CavernPlacement, x: number, z: number, reach: number): { y: number; foot: number } | undefined {
+  const at = (px: number, pz: number): number | undefined => {
+    const hill = groundBefore(c, data.cell, data.size / 2, px, pz)
+    for (const under of [0.45, 0.9]) if (solvedRockAt(c.solved!, px, hill - under, pz) < 0) return solvedFloorAt(c.solved!, px, pz, hill - under)
+    return hill
+  }
+  const y = at(x, z)
+  if (y === undefined) return undefined
+  let foot = y
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]]) {
+    const near = at(x + dx * reach, z + dz * reach)
+    if (near === undefined || Math.abs(near - y) > 1.2 * reach) return undefined
+    foot = Math.min(foot, near)
+  }
+  return { y, foot }
+}
+
 /** The mouth's roof along one line running in from the open air, `side` metres to the right of its middle. */
 function* roofInward(data: TerrainData, c: CavernPlacement, side: number, from: number, to: number): Generator<BrowPoint | undefined> {
   const m = c.mouths![0]

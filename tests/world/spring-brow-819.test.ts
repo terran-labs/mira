@@ -1,7 +1,7 @@
 /**
  * What hangs at a spring cave's mouth (#819): roots and vines on Tropic, ice on Glacial. The faults a player
- * would meet: a root or an icicle hanging from open air, one that blocks the way in, and a mouth that is
- * dressed differently for two players in the same world.
+ * would meet: a root or an icicle hanging from open air, one that blocks the way in, a palm standing on
+ * ground the cave has taken away, and a mouth that is dressed differently for two players in the same world.
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
@@ -9,6 +9,7 @@ import { terrainCaves } from '../../shared/previewParams'
 import { wrapDelta } from '../../shared/wrap'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
+import { applyRealHoleOpenings, supportBelowAt, terrainSurfaceAt } from '../../src/world/terrain/caves/realHoles'
 import { springRoofAt } from '../../src/world/terrain/caves/springBrow'
 import { type TerrainData, generateTerrain } from '../../src/world/terrain/generate'
 import { planSpringIce } from '../../src/world/terrain/glacialFlora/springIce'
@@ -54,6 +55,11 @@ describe('what hangs at a spring (#819)', () => {
       for (const p of garden.filter(q => q.kind === 'sunscroll')) {
         expect(sampleGrid(data, data.roadDist, p.x, p.z)).toBeGreaterThan(8)
         for (const s of data.layout.spawns) expect(Math.hypot(wrapDelta(p.x, s.x, data.size), wrapDelta(p.z, s.z, data.size))).toBeGreaterThan(20)
+      }
+      applyRealHoleOpenings(data)
+      for (const p of garden.filter(q => q.kind === 'sunscroll')) {
+        const under = p.y - supportBelowAt(data, p.x, p.y + 1, p.z, terrainSurfaceAt(data, p.x, p.z)).y
+        expect(under, `the palm at ${p.x} ${p.z} over its ground`).toBeLessThan(0.3)
       }
     }
   }, 60_000)

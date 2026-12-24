@@ -57,7 +57,7 @@ describe('Live Glacial procedural vegetation (#802)', () => {
 
   it('renders finite meshes within the WebGPU and triangle budgets at every tier', () => {
     const variants = buildGlacialVariants()
-    expect(variants.map((v) => v.kind)).toEqual(['bristlecone', 'sunrose', 'chimes'])
+    expect(variants.map((v) => v.kind)).toEqual([...species])
     for (const v of variants)
       for (const [i, geo] of [v.hero, v.mid, v.far].entries()) {
         assertFiniteGeometry(geo, v.kind)
