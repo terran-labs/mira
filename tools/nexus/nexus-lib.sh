@@ -5,6 +5,7 @@ RUNNER="$HOME/mira-runner"
 unset MIRA_HEAVY_ROOT MIRA_HEAVY_SLOTS MIRA_HEAVY_LANE MIRA_HEAVY_TIMEOUT_S NEXUS_INNER NEXUS_NESTED
 export PATH="$NODE_HOME/bin:$HOME/toolchains/ffmpeg/bin:/usr/bin:/bin:/usr/sbin:/sbin" NO_COLOR=1
 export FFMPEG="$HOME/toolchains/ffmpeg/bin/ffmpeg"
+[ -x "$FFMPEG" ] || { FFMPEG=/opt/homebrew/bin/ffmpeg; PATH="$PATH:/opt/homebrew/bin"; }  # that other Mac's own
 # The box is shared: Vitest gets eight workers only when that many cores were idle over the last five seconds.
 # Never fewer than four: a suite keeps this number to its end, and one that began with two in a short spike held
 # its slot for 17 minutes. Our jobs run at low priority, so other people's work goes first either way.
