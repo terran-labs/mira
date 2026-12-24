@@ -3,6 +3,8 @@
  *
  * The bugs this catches:
  *  - a knob that floats, is buried whole, or has a non-finite pose or shell;
+ *  - a knob seated as a low flat slab on gentle ground, which is what the owner's rock read as
+ *    from a vehicle (the standing rule, KNOB_STAND, taken from the module so retuning moves it);
  *  - a knob shell that no longer matches the wall shell's layout, which the contact table, the
  *    collider and the shared material all index by;
  *  - scree that hangs in the air, or that shifts when the scree share is changed.
@@ -14,7 +16,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { applyPlanet } from '../../src/world/planets'
 import { composeBands } from '../../src/world/terrain/alpineCliffs/bands'
 import { buildButtress } from '../../src/world/terrain/alpineCliffs/buttress'
-import { buildKnob, KNOB_LAP, plantKnobAprons } from '../../src/world/terrain/alpineCliffs/meadow'
+import { buildKnob, KNOB_LAP, KNOB_STAND, plantKnobAprons } from '../../src/world/terrain/alpineCliffs/meadow'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { plantAlpineOutcroppings } from '../../src/world/terrain/outcropRecipes'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -57,6 +59,9 @@ describe('Meadow outcrops (#1033)', () => {
       // The crown stands over the ground at the middle, so the rock is seen and can be driven onto.
       expect(k.topY - sampler.heightAt(k.x, k.z)).toBeGreaterThan(2)
       expect(k.sy).toBeLessThan(20)
+      // It stands: the rock showing on its downhill side is no less than KNOB_STAND of its widest
+      // span. A tenth of slack covers the two rounds the seat takes to settle.
+      expect((k.topY - low) / (2 * Math.max(k.sx, k.sz))).toBeGreaterThan(KNOB_STAND * 0.9)
     }
   })
 

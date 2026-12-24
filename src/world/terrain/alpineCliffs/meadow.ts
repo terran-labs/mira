@@ -126,12 +126,24 @@ function sculptKnob(i: number, j: number): ShellSample {
 export const buildKnob = (lod: number): THREE.BufferGeometry => buildShell(lod, sculptKnob)
 
 const RING = 16
+/** The most rock a knob shows on its downhill side, in metres. More than this is a wall's work. */
+const MAX_SHOWN = 11
+/** A knob's crown over the ground at its middle, in metres: the least, the most its size asks for, and the most the standing rule may raise it to. */
+const CROWN_MIN = 3.2, CROWN_SIZED = 5.5, CROWN_MAX = 6.5
+/**
+ * The least a knob stands, as a share of its width: the rock showing on its downhill side over its
+ * widest span. Below about a third a knob on gentle ground reads as a paving slab from a vehicle
+ * (seed 853714, the first knob seen from the driving pose, 24 December 2026).
+ */
+export const KNOB_STAND = 1 / 3
 
 /**
  * Seat a knob on its site: the plucked face turned downhill, the seat ring just under the lowest
- * ground round the footprint, and a crown 3.2 to 5.5 m over the ground at its middle. The uphill
+ * ground round the footprint, and a crown 3.2 to 6.5 m over the ground at its middle. The uphill
  * side of the back therefore runs into the slope. A footprint whose downhill fall would show more
- * than a knob's worth of rock is drawn smaller round the same centre.
+ * than a knob's worth of rock is drawn smaller round the same centre. One that would stand lower
+ * than KNOB_STAND of its width, as on gentle ground, has its crown raised and is then drawn
+ * narrower until it does.
  */
 export function seatKnob(sampler: HeightSampler, it: TerrainOutcropping): TerrainOutcropping {
   const h = (x: number, z: number) => sampler.heightAt(x, z)
@@ -141,7 +153,7 @@ export function seatKnob(sampler: HeightSampler, it: TerrainOutcropping): Terrai
   const yaw = Math.hypot(gx, gz) > 0.03 ? Math.atan2(-gx, -gz) : it.yaw
   const c = Math.cos(yaw), s = Math.sin(yaw)
   const centre = h(it.x, it.z)
-  const crown = Math.max(3.2, Math.min(5.5, reach * 0.34))
+  let crown = Math.max(CROWN_MIN, Math.min(CROWN_SIZED, reach * 0.34))
   const survey = (scale: number) => {
     let low = centre, high = centre
     for (let k = 0; k < RING; k++) {
@@ -153,9 +165,16 @@ export function seatKnob(sampler: HeightSampler, it: TerrainOutcropping): Terrai
     return { low, high }
   }
   let scale = 1, foot = survey(scale)
-  const MAX_SHOWN = 11
   if (centre + crown - foot.low > MAX_SHOWN) {
     scale = Math.max(0.45, Math.min(1, (MAX_SHOWN - crown) / Math.max(1e-3, centre - foot.low)))
+    foot = survey(scale)
+  }
+  // The standing rule. Narrowing lifts the lowest ground of the footprint a little, so go round twice.
+  const span = 2 * Math.max(it.sx, it.sz)
+  const short = () => span * scale * KNOB_STAND - (centre + crown - foot.low)
+  if (short() > 0) crown = Math.min(CROWN_MAX, crown + short())
+  for (let pass = 0; pass < 2 && short() > 0.05; pass++) {
+    scale = Math.max(0.3, (centre + crown - foot.low) / (span * KNOB_STAND))
     foot = survey(scale)
   }
   const sx = it.sx * scale, sz = it.sz * scale
