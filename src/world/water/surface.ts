@@ -64,7 +64,7 @@ import { fogLayersOf } from '../weather/fog'
 import { airTo, applyAir } from '../weather/atmosphere'
 import { LAND_SHADE_SEA, landShadow, landShadowNow, landSunlight } from '../weather/terrainShade'
 import { cloudShade } from '../weather/cloudShadow'
-import { enableF16, fastSimplex3, useShaderF16 } from '../../core/shaderF16'
+import { compact, enableF16, fastSimplex3, useShaderF16 } from '../../core/shaderF16'
 import { resolvedQualityProfile } from '../../core/quality'
 import { RIVER_DRAPE_DEPTH } from '../terrain/lava'
 import { aerationLight, riverFlow } from './riverFlow'
@@ -588,7 +588,7 @@ const callChopSlot = (along: N, across: N, k: N, cOff: N, sOff: N, phase: N, slo
   return chopSlotFn(along, across, k, cOff, sOff, phase, slope, keep, warp)
 })()
 
-const swellSlotF16 = wgslFn(`
+const swellSlotF16 = wgslFn(compact(`
 fn swellSlotF16(
   px : f32, pz : f32, u : vec4<f32>, wMeta : vec4<f32>, sw : vec2<f32>,
   shadeDistFade : f32, fpGone : f32, invFpSpan : f32,
@@ -623,7 +623,7 @@ fn swellSlotF16(
   }
   return vec4<f32>(f32(sxW), f32(szW), f32(csW), f32(dl));
 }
-`)
+`))
 
 const waterSunPathCoreF16 = wgslFn(`
 fn waterSunPathCoreF16(
