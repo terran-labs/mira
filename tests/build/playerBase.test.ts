@@ -6,9 +6,10 @@
  *  - a piece standing on a deck joins that deck's island, so their rails and ramps meet;
  *  - an edit rebuilds only the island it touched.
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
+import { params } from '../../shared/params'
 import {
-  EMPTY_SAVE, PIECE_KINDS, PlacementCache, STOREY, parseSave, serializeSave, spanAllowed,
+  EMPTY_SAVE, PIECE_KINDS, PlacementCache, STOREY, parseSave, seabedDome, serializeSave, spanAllowed,
   type BuildPiece, type BuildSave, type BuildWorld,
 } from '../../src/build/playerBase'
 import { buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
@@ -26,8 +27,11 @@ function finite(values: ArrayLike<number>): boolean {
 }
 
 describe('player base library', () => {
+  // Every card, the seabed dome's included, whatever its setting.
+  afterEach(() => params.set(seabedDome.def.id, seabedDome.def.default))
   const solid = PIECE_KINDS.filter(k => k.form !== 'span')
   it.each(solid.map(k => [k.id, k] as const))('%s builds a finite mesh and collider', (_, kind) => {
+    params.set(seabedDome.def.id, true)
     for (const world of [flat, slope]) {
       const p = piece(1, kind.id, 40, world.ground(40, -30) + 1, -30, { r: 0.7, seed: 9 })
       const [placement] = new PlacementCache().placements(save(p), world)

@@ -97,7 +97,7 @@ describe('the air pocket answers only a query that asks from inside it', () => {
 
   it('with no pockets, ProceduralTerrain answers exactly as it did, y or no y', () => {
     setDryPockets([])
-    const terrain = Object.create(ProceduralTerrain.prototype) as ProceduralTerrain & { restSurface: number }
+    const terrain = Object.create(ProceduralTerrain.prototype) as ProceduralTerrain
     // The open liquid, whatever it is, comes from liquidBodyAt; here a plain sea with a slope.
     ;(terrain as unknown as { liquidBodyAt(x: number, z: number): null }).liquidBodyAt = function (this: { restSurface: number }, x: number, z: number) {
       this.restSurface = 30 + x * 0.01 - z * 0.003
