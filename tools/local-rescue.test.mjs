@@ -15,12 +15,19 @@ const FAKE_TOKEN = 'ghp_' + 'a1'.repeat(18) // put together here, so no scanner 
 // Bug: a key was copied or published because its name was not on the list, or an edited test about
 // "secrets" in a cave was left out of the backup and lost.
 test('files named like secrets are caught, and known source files are not', () => {
-  for (const p of ['.env', 'server/.env.local', '.dev.vars', 'creator-links.txt', 'a/AuthKey_9X.p8', 'cert.pem', 'id_ed25519', 'my-api-token.txt', 'cloudflareToken.json', '.ssh/config', 'notes/credentials.md', 'signing key.txt']) assert.ok(looksSecret(p), p)
-  for (const p of ['src/ui/keycap.ts', 'docs/keyframes.css', 'src/monkey.png', 'tests/ui/pause-keys.test.ts', 'src/tokenizer.ts']) assert.ok(!looksSecret(p), p)
+  for (const p of ['.env', 'server/.env.local', '.dev.vars', 'creator-links.txt', 'a/AuthKey_9X.p8', 'cert.pem', 'id_ed25519', 'my-api-token.txt', 'cloudflareToken.json', '.ssh/config', 'notes/credentials.md', 'signing key.txt', '.envrc', 'prod.env', 'server/production.env.local', '.git-credentials', 'service-account-x.json']) assert.ok(looksSecret(p), p)
+  for (const p of ['src/ui/keycap.ts', 'docs/keyframes.css', 'src/monkey.png', 'tests/ui/pause-keys.test.ts', 'src/tokenizer.ts', 'src/env.ts', 'src/environment.ts', 'src/vite-env.d.ts']) assert.ok(!looksSecret(p), p)
   assert.ok(!looksSecret('tests/world/spring-cave-secrets-519.test.ts', true))
   assert.ok(looksSecret('server/.env', true))
   assert.ok(holdsSecret(`x = "${FAKE_TOKEN}"`))
-  assert.ok(!holdsSecret('const token = readToken()'))
+})
+
+// Bug: a key went out because its text was written in another way than the few the list knew. Each is put together here.
+test('a secret is known by its shape or by the name before it, and code that handles one is not', () => {
+  const v = 'a1B2'.repeat(12)
+  for (const text of [`token: ${v.slice(0, 12)}`, `apiKey = "${v.slice(0, 20)}"`, `"password": "correct-horse"`, `client_secret=${v}`, 'eyJ' + `${v}.${v}.${v}`, 'sk_' + `live_${v.slice(0, 24)}`, 'npm_' + v.slice(0, 36),
+    `Authorization: Bearer ${v.slice(0, 40)}`, 'https://me:' + `${v.slice(0, 8)}@example.com/x`, `API_TOKEN=${v.slice(0, 16)}`, [...`token: ${v}`].join('\0')]) assert.ok(holdsSecret(text), text.slice(0, 12))
+  for (const text of ['const token = readToken()', 'token: string', 'password: process.env.PASSWORD', 'if (token === null) return', 'headers.set("authorization", `Bearer ${token}`)', 'apiKey?: string', 'const secret = crypto.randomUUID()', 'http://localhost:5173/x@2']) assert.ok(!holdsSecret(text), text)
 })
 
 // Bug: two days of frames filled the disk on Nexus, or an edit to a tracked picture was left out.
@@ -36,28 +43,37 @@ test('build output and the pictures under .runtime are left out; tracked and ord
 
 // Bug: work went to the public repository that should not have, or a branch was forced over another.
 test('a branch is held for every reason the coordinator named', () => {
-  const base = { branch: 'fix/1008-new-world', lastCommit: 1000, adds: [{ blob: 'b', path: 'src/a.ts' }], sizes: new Map([['b', 10]]), published: new Set(['tests/cave-secrets.test.ts']), remoteTip: null, follows: true }
+  const origin = (tips = {}, deleted = {}) => ({ tips: new Map(Object.entries(tips)), deleted: new Map(Object.entries(deleted)) })
+  const checked = (more) => ({ checked: { secret: new Set(), text: new Set(['b']), message: false, ...more } })
+  const base = { branch: 'fix/1008-new-world', lastCommit: 1000, adds: [{ blob: 'b', path: 'src/a.ts' }], sizes: new Map([['b', 10]]), published: new Set(['tests/cave-secrets.test.ts']), origin: origin({ main: 'm' }), follows: true, ...checked() }
   const why = (more, options = {}) => heldBecause({ ...base, ...more }, { now: 1000, all: false, ...options })
-  const adds = (path) => ({ adds: [{ blob: 'b', path }] })
+  const adds = (path) => ({ adds: [{ blob: 'b', path }] }), there = { origin: origin({ 'fix/1008-new-world': 'abc' }, { 'fix/1008-new-world': '2026-12-20T01:02:03Z' }) }
   assert.equal(why({}), null)
-  assert.equal(why({ remoteTip: 'abc', follows: true }), null)
+  assert.equal(why(there), null) // deleted once, and back since
   for (const branch of ['main', 'release/beta-3538']) assert.match(why({ branch }), /never pushed/)
-  assert.match(why({ remoteTip: 'abc', follows: false }), /never forces/)
+  assert.match(why({ ...there, follows: false }), /never forces/)
+  assert.match(why({ origin: origin({ main: 'm' }, { 'fix/1008-new-world': '2026-12-20T01:02:03Z' }) }), /was deleted on origin on 2026-12-20/)
   assert.match(why({ branch: 'ui/player-panel' }), /git branch -m ui\/player-panel ui\/<issue>-player-panel/)
-  assert.match(why(adds('docs/shot.png')), /media or archives: docs\/shot\.png/)
+  for (const path of ['docs/shot.png', 'a/rock.PLY', 'a/rock.dae', 'a/rock.usda', 'notes.pdf', 'saves.sqlite']) assert.match(why(adds(path)), /media, meshes, data or archives/, path)
   assert.match(why(adds('server/api-token.ts')), /looks like a secret/)
   assert.equal(why(adds('tests/cave-secrets.test.ts')), null)
-  assert.match(why({ secretBlobs: new Set(['b']) }), /looks like a secret/)
+  assert.match(why(checked({ secret: new Set(['b']) })), /add what looks like a secret/)
+  assert.match(why(checked({ message: true })), /the message of an unpushed commit/)
+  assert.match(why(checked({ text: new Set() })), /binary files: src\/a\.ts/) // whatever its name says
   assert.match(why(adds('.runtime/look.mjs')), /private working files/)
   assert.match(why({ sizes: new Map([['b', 51 * 1024 * 1024]]) }), /over 50 MB/)
   assert.match(why({ sizes: new Map() }), /over 50 MB/) // a size nobody could read is no permission
+  assert.match(why({ adds: ['b', 'c', 'd'].map((blob) => ({ blob, path: `src/${blob}.ts` })), sizes: new Map([['b', 8e6], ['c', 8e6], ['d', 8e6]]), ...checked({ text: new Set(['b', 'c', 'd']) }) }), /23 MB in all/)
+  // Bug: a search for secrets that was stopped, or an origin that did not answer, read as permission.
+  assert.match(why({ checked: null }), /could not be checked for secrets/)
+  assert.match(why({ origin: null }), /origin could not be asked/)
   assert.match(why({}, { now: 1000 + 8 * 86400 }), /over 7 days old/)
   assert.equal(why({}, { now: 1000 + 8 * 86400, all: true }), null)
-  assert.match(why(adds('shot.png'), { all: true }), /media/) // --all lifts the age, nothing else
+  for (const more of [adds('shot.png'), { checked: null }, { origin: null }]) assert.ok(why(more, { all: true })) // --all lifts the age, nothing else
 })
 
 test('git status is read whole, with odd names and deletions', () => {
-  assert.deepEqual(parseStatus(' M a b.ts\0?? new "file".md\0 D gone.ts\0D  gone2.ts\0MM both.ts\0'), { changed: ['a b.ts', 'both.ts'], deleted: ['gone.ts', 'gone2.ts'], untracked: ['new "file".md'] })
+  assert.deepEqual(parseStatus(' M a b.ts\0?? new "file".md\0 D gone.ts\0D  gone2.ts\0MM both.ts\0!! notes/\0'), { changed: ['a b.ts', 'both.ts'], deleted: ['gone.ts', 'gone2.ts'], untracked: ['new "file".md'], ignored: ['notes/'] })
 })
 
 // Bug: a tar was deleted on Nexus and its files still counted as saved; or a file edited after the copy did.
@@ -97,6 +113,8 @@ function setUp(name) {
   const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.com', PATH: `${bin}${delimiter}${process.env.PATH}` }
   writeFileSync(join(bin, 'ssh'), `#!/bin/sh\nwhile [ "$1" = -o ]; do shift 2; done\nshift\ncd "${nexus}" && exec sh -c "$*"\n`)
   chmodSync(join(bin, 'ssh'), 0o755)
+  writeFileSync(join(bin, 'gh'), `#!/bin/sh\ncat "${join(at, 'deleted')}" 2>/dev/null || true\n`) // what GitHub says was deleted
+  chmodSync(join(bin, 'gh'), 0o755)
   const git = (...a) => execFileSync('git', ['-C', repo, ...a], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
   const write = (path, text, where = repo) => { mkdirSync(dirname(join(where, path)), { recursive: true }); writeFileSync(join(where, path), text) }
   const commit = (path, text) => { write(path, text); git('add', '-A'); git('commit', '-qm', path); return git('rev-parse', 'HEAD') }
@@ -124,7 +142,7 @@ test('it runs when it is started at a lower priority than its own', () => {
 })
 
 test('push sends the ready branches and nothing else; a plain run sends nothing', () => {
-  const { git, commit, tool, remote, write, repo } = setUp('push')
+  const { at, bin, git, commit, tool, remote, write, repo } = setUp('push')
   const main = git('rev-parse', 'main')
   const branch = (name, path, text = 'x\n') => { git('checkout', '-q', '-b', name, main); return commit(path, text) }
   const good = branch('fix/12-good', 'src/b.ts')
@@ -132,6 +150,11 @@ test('push sends the ready branches and nothing else; a plain run sends nothing'
   commit('src/later.ts', 'the picture is in an older commit of the branch\n')
   branch('fix/14-token', 'src/c.ts', `const k = '${FAKE_TOKEN}'\n`)
   branch('ui/no-number', 'src/d.ts')
+  branch('fix/16-deleted', 'src/g.ts')
+  writeFileSync(join(at, 'deleted'), 'refs/heads/fix/16-deleted\t2026-12-20T01:02:03Z\n')
+  branch('fix/17-disguised', 'src/h.ts', 'a\0b\n')
+  branch('fix/18-told', 'src/i.ts')
+  git('commit', '-q', '--amend', '-m', `use ${FAKE_TOKEN}`)
   const theirs = branch('fix/15-moved', 'src/e.ts')
   git('push', '-q', 'origin', 'fix/15-moved')
   git('reset', '-q', '--hard', main)
@@ -152,15 +175,65 @@ test('push sends the ready branches and nothing else; a plain run sends nothing'
   assert.match(row('fix/14-token').heldBecause, /looks like a secret/)
   assert.match(row('fix/15-moved').heldBecause, /never forces/)
   assert.match(row('main').heldBecause, /never pushed/)
+  assert.match(row('fix/16-deleted').heldBecause, /deleted on origin/)
+  assert.match(row('fix/17-disguised').heldBecause, /binary files/)
+  assert.match(row('fix/18-told').heldBecause, /message of an unpushed commit/)
+  // Bug: a held branch came with a command to push it, ready to be pasted.
+  for (const r of record.rows) assert.equal(Boolean(r.pushCommand), r.push === 'ready' || r.branch === null, r.branch)
   assert.match(record.rows.find((r) => r.branch === null).pushCommand, /refs\/heads\/rescue\/loose-/)
+
+  // Bug: the search for secrets was stopped by its time limit, which read as "none found", and everything was pushed.
+  const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase " $* " in *" grep "*) kill -TERM $$ ;; esac\nexec "${real}" "$@"\n`)
+  chmodSync(join(bin, 'git'), 0o755)
+  const stopped = tool('--push', '--all')
+  assert.equal(stopped.status, 1)
+  assert.match(stopped.stderr, /could not be checked for secrets/)
+  assert.ok(stopped.record.rows.every((r) => r.push !== 'ready' && !r.pushCommand))
+  assert.deepEqual(remote(), before)
+  rmSync(join(bin, 'git'))
+  // Bug: nobody asked origin, so a branch deleted there came back.
+  writeFileSync(join(bin, 'gh'), '#!/bin/sh\nexit 1\n')
+  const unasked = tool('--push', '--all')
+  assert.equal(unasked.status, 1)
+  assert.deepEqual(remote(), before)
+  writeFileSync(join(bin, 'gh'), `#!/bin/sh\ncat "${join(at, 'deleted')}"\n`)
 
   assert.equal(tool('--push', '--all').status, 0)
   assert.deepEqual(remote(), { main, 'fix/12-good': good, 'fix/15-moved': theirs })
 })
 
+// Bug: the hourly run and one started by hand wrote over each other's index, and files copied by one counted as lost.
+test('a second run on the same record does nothing, and a lock left by a dead one is taken over', () => {
+  const { at, tool } = setUp('lock')
+  const lock = join(at, 'record-index.json.lock')
+  const first = tool().record
+  assert.ok(!existsSync(lock))
+  writeFileSync(lock, String(process.pid))
+  const second = tool()
+  assert.equal(second.status, 75)
+  assert.equal(second.record.at, first.at)
+  writeFileSync(lock, String(spawnSync('true').pid)) // ended
+  assert.notEqual(tool().record.at, first.at)
+  assert.ok(!existsSync(lock))
+})
+
+// Bug: one git command that failed ended the run without a word, and the page went on showing the old list as if it were new.
+test('when the repository cannot be read the old rows stay, and the record says so', () => {
+  const { bin, write, tool } = setUp('unread')
+  write('src/a.ts', 'edited\n')
+  const good = tool().record
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase " $* " in *" log "*) exit 128 ;; esac\nexec "${execFileSync('which', ['git'], { encoding: 'utf8' }).trim()}" "$@"\n`)
+  chmodSync(join(bin, 'git'), 0o755)
+  const bad = tool()
+  assert.equal(bad.status, 1)
+  assert.deepEqual([bad.record.ok, bad.record.goodAt, bad.record.rows.length], [false, good.at, 1])
+})
+
 test('backup copies uncommitted files, leaves secrets unread, and sends only what changed after that', () => {
   const { at, repo, nexus, write, tool, git } = setUp('backup')
   write('src/a.ts', 'edited\n'); write('src/new file.ts', 'new\n'); write('.env', 'K=1\n'); write('note.md', `see ${FAKE_TOKEN}\n`); write('node_modules/x.js', 'x\n')
+  appendFileSync(join(repo, '.git/info/exclude'), 'private.txt\n'); write('private.txt', 'x\n')
   chmodSync(join(repo, '.env'), 0o000) // opening it would fail loudly
   assert.ok(!existsSync(join(nexus, 'mira-rescue')))
   assert.equal(tool().record.rows[0].copiedAt, null)
@@ -175,6 +248,7 @@ test('backup copies uncommitted files, leaves secrets unread, and sends only wha
   const row = first.record.rows[0]
   assert.ok(row.copiedAt >= row.newestEdit)
   assert.deepEqual(row.skipped.secretLike.sort(), ['.env', 'note.md'])
+  assert.deepEqual(row.skipped.ignored, ['private.txt']) // Bug: a file git ignores was neither copied nor named, so nobody knew it had no copy.
   assert.ok(!(first.stdout + first.stderr + JSON.stringify(first.record)).includes(FAKE_TOKEN))
   const manifest = JSON.parse(readFileSync(join(nexus, 'mira-rescue', `${tars()[0]}.json`), 'utf8'))
   assert.equal(manifest.head, git('rev-parse', 'HEAD'))
