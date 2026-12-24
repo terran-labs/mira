@@ -48,7 +48,7 @@ for (const seed of [373048, 1, 4242, 90210]) {
     for (let i = 0; i < members.length; i++) {
       const frame = newFamilyPose(), other = newFamilyPose()
       let perched = false, airborne = false
-      for (const hour of [12, 18, 23]) {
+      for (const hour of [12, 17.75, 18, 23]) {
         const points = [frame.body, ...frame.moths]
         const previous = points.map(() => new THREE.Vector3())
         for (let k = 0; k <= Math.ceil(cycle * 10); k++) {
@@ -62,8 +62,7 @@ for (const seed of [373048, 1, 4242, 90210]) {
           for (let j = 0; j < points.length; j++) {
             const p = points[j]
             check(p, j > 0)
-            // A jump at a leg boundary or a cut from shell to flight would
-            // cover more than a body length in a tenth of a second.
+            // Bound per-frame travel across the leg and takeoff boundaries.
             const last = previous[j]
             if (k && Math.hypot(p.x - last.x, p.y - last.y, p.z - last.z) > (j ? 1 : .25)) throw Error('Motion jumped at ' + t)
             last.set(p.x, p.y, p.z)
@@ -90,11 +89,17 @@ it('stops to watch a passing driver and rejoins the walk without losing ground',
   volcanicPose(plan, 0, stoppedAt + 1, 12, land, a, visitor)
   volcanicPose(plan, 0, stoppedAt + 2, 12, land, b, visitor)
   expect(a.body).toEqual(b.body)
+  for (const foot of a.body.feet) expect(foot.y).toBeCloseTo(land(foot.x, foot.z))
   expect(a.look.pitch).toBeLessThan(0)
   expect(a.look.yaw).toBeGreaterThan(0)
   volcanicPose(plan, 0, stoppedAt + 16, 12, land, a, visitor)
   volcanicPose(plan, 0, stoppedAt + 16, 12, land, b)
   expect(a.body).toEqual(b.body)
+})
+
+it('keeps the entire terrain clear when occupied banks are rejected', () => {
+  const { data, land } = world(1)
+  expect(planVolcanic(data, land, 0, () => false)).toBeUndefined()
 })
 
 it('warms on mount, freezes for paused and repeated frames, and releases the scene and registry', () => {

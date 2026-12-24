@@ -43,7 +43,13 @@ export function volcanicPose(plan: CreaturePlan, index: number, t: number, hour:
   const phase = member.seed % 631 * .01
   const day = ease(Math.min(hour - 5.5, 18.5 - hour) / 1.5)
   const still = ease(Math.min(body.since, body.until) / 4)
-  const attention = visitor?.attention ?? 0
+  const watching = visitor?.stoppedAt === undefined ? 0 : ease(Math.min(t - visitor.stoppedAt, visitor.stoppedAt + 4 - t))
+  const attention = Math.max(visitor?.attention ?? 0, watching)
+  // Finish putting the raised foot down as the grazer comes to a halt.
+  if (watching > 0) for (const foot of body.feet) {
+    foot.y += (ground(foot.x, foot.z) - foot.y) * watching
+    foot.lift *= 1 - watching
+  }
   const browse = still * (.5 + .5 * Math.sin(t * (.61 + .03 * index) + phase)) * (1 - attention)
   const breath = .5 + .5 * Math.sin(.82 * t + phase)
   look.bask = Math.min(1, glow * (.21 + still * (.59 + .18 * breath)))
@@ -55,6 +61,9 @@ export function volcanicPose(plan: CreaturePlan, index: number, t: number, hour:
 
   const air = 1 - day * still
   const lift = ease((air - .12) / .88), drift = ease((air - .32) / .68)
+  // Only twilight moves the centre from the shell to the plume. A footfall
+  // must never pull a moth all the way across the bank at half light.
+  const plume = ease((1 - day - .32) / .68)
   const stop = group.stops[index % 2]
   const cp = Math.cos(body.pitch), sp = Math.sin(body.pitch), cr = Math.cos(body.roll), sr = Math.sin(body.roll)
   for (let j = 0; j < moths.length; j++) {
@@ -69,12 +78,11 @@ export function volcanicPose(plan: CreaturePlan, index: number, t: number, hour:
     const angle = t * (.81 + .08 * index + .04 * j) + phase + j * Math.PI
     const rise = .5 + .5 * Math.sin(.38 * t + phase + j * 1.7)
     const radius = (.82 + .48 * index + .35 * rise) * (1 - .38 * day)
-    const x = stop.x + (body.x - stop.x) * day + Math.cos(angle) * radius
-    const z = stop.z + (body.z - stop.z) * day + Math.sin(angle) * radius
-    moth.x = sx + (x - sx) * drift
-    moth.z = sz + (z - sz) * drift
-    const high = ground(moth.x, moth.z) + 1.72 + .34 * j + (3.1 - 2.2 * day) * rise
-    moth.y = sy + (high - sy) * lift
+    moth.x = sx + (body.x - sx + Math.cos(angle) * radius) * drift + (stop.x - body.x) * plume
+    moth.z = sz + (body.z - sz + Math.sin(angle) * radius) * drift + (stop.z - body.z) * plume
+    const high = 1.72 + .34 * j + (3.1 - 2.2 * day) * rise
+    const seat = sy - ground(sx, sz)
+    moth.y = ground(moth.x, moth.z) + seat + (high - seat) * lift
     moth.yaw = side * 1.13 + 1.35 * Math.sin(angle) * lift
     moth.bank = .26 * Math.sin(angle + .7) * lift
     moth.wings.spread = ease(air / .27)

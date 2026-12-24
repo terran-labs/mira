@@ -128,7 +128,7 @@ export function createVolcanicFauna(ctx: WorldFaunaContext): FamilyHandle {
     const range = faunaRange.value
     top.visible = range > 0
     for (let i = 0; i < families.length; i++) {
-      const { root, member, model, frame, moths, visitor } = families[i]
+      const { member, model, frame, moths, visitor } = families[i]
       notice(frame, visitor, vehicles, data.size, shown, dt, room)
       volcanicPose(plan!, i, shown, hour, land, frame, visitor, glow.value, beat.value)
       applyCreaturePose(model.rig, member, frame.body)
@@ -139,7 +139,6 @@ export function createVolcanicFauna(ctx: WorldFaunaContext): FamilyHandle {
         wing.root.rotation.set(p.bank, p.yaw, 0, 'YXZ')
         wing.model.pose(p.wings)
       }
-      root.userData.basking = frame.look.bask
     }
     // Each near animal needs a second draw for gloss. Reserve three extra
     // draws on phones and give them to the closest animals.
@@ -154,7 +153,10 @@ export function createVolcanicFauna(ctx: WorldFaunaContext): FamilyHandle {
       root.visible = d < ((mobile ? 85 : 145) * range * (moth ? .36 : 1)) ** 2
       const near = (mobile ? 4 : 6) * range * (moth ? .5 : 1)
       const middle = near * (faunaDetail.value ? 4 : 2)
-      root.userData.level = d < near * near && extra-- > 0 ? 0 : d < middle * middle ? 1 : 2
+      if (d < near * near && extra > 0) {
+        root.userData.level = 0
+        extra--
+      } else root.userData.level = d < middle * middle ? 1 : 2
     }
     guards.update(dt, seconds, vehicles, top.position)
     batch.sync()

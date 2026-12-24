@@ -1,5 +1,5 @@
 import type * as THREE from 'three/webgpu'
-import { faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
+import { faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
 import type { Game } from '../../../core/Game'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
 import { deflectVehicle, type WorldPerson } from '../../people'
@@ -27,6 +27,7 @@ export function guardResidents(game: Game, residents: Resident[], size: number, 
   let now = 0, step = 0, warmed: CreatureShieldVisual | undefined
 
   const unregister = registerWildlifeSource(visit => {
+    if (!faunaRange.value) return
     for (const { actor, moth } of shields) {
       visit(actor.x, actor.y, actor.z, actor.radius, moth ? 1 : 3, moth ? 'cinder-moth' : 'basalt-tortoise',
         moth ? 'Cinder moths' : 'Basalt tortoises', true)
