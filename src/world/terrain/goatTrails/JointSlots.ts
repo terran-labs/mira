@@ -1,13 +1,16 @@
 /**
  * Joint slots drawn on bare granite (#820, fissure option A; placement in slotLayout.ts). Each slot
- * is a narrow dark opening with a pale, freshly broken lip, lying on the ground as a thin draped
- * ribbon like the goat trails. Slots are tiny, so they are built only in the chunks round the
+ * is a recess, drawn on a thin ribbon draped on the ground like the goat trails: a dark floor with
+ * rubble and moss caught in it, two inner walls whose normals lean across the opening so the real
+ * sun lights the one facing it and leaves the other in shade, and a rounded, pale broken lip either
+ * side. The coordinator's review of the first frames (23 December 2026) found a hairline that read
+ * as a pen stroke; a joint has width, a shaded wall, a lit lip and debris in it. Slots are tiny, so they are built only in the chunks round the
  * camera, a couple a frame, and fade out well before the terrain's coarser rings.
  *
  * A look only: no collider or ground changes. The material samples no texture (#772).
  */
 import * as T from 'three/webgpu'
-import { attribute, cameraPosition, float, mix, positionWorld, smoothstep, uniform, vec3 } from 'three/tsl'
+import { attribute, cameraPosition, cameraViewMatrix, float, mix, normalWorld, normalize, positionWorld, select, smoothstep, uniform, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../../../shared/params'
 import { nearestImage, wrapCoord } from '../../../../shared/wrap'
 import { fastNoise3 } from '../../../core/shaderF16'
@@ -30,8 +33,8 @@ export const jointSlotReach = defineParam<number>({
   group: 'Terrain', scope: 'client', id: 'terrain.jointSlotReach', label: 'Joint slots seen to (m)', default: 70, min: 20, max: 140, step: 5,
 })
 
-/** How far past a slot's open edge its lip and shading reach, metres. */
-const LIP = 0.22
+/** How far past a slot's open edge its rounded lip reaches, metres. */
+const LIP = 0.2
 /** Chunks built per frame at most, so walking into new rock never costs a long frame. */
 const BUILDS_PER_FRAME = 2
 
@@ -51,7 +54,7 @@ export class JointSlots {
     this.group.name = 'Joint slots'
     scene.add(this.group)
     this.material = this.makeMaterial()
-    this.group.add(warmMesh(this.material))
+    this.group.add(warmMesh(this.material, true))
   }
 
   private makeMaterial(): T.MeshStandardNodeMaterial {
@@ -60,17 +63,36 @@ export class JointSlots {
       polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6,
     })
     const t: N = attribute('trail', 'vec3') // across (m, signed), wear, half open width
+    const sideXZ: N = attribute('side', 'vec2') // the direction across the slot, x and z
     const p: N = positionWorld
     const fine: N = fastNoise3(p.mul(4.3)).toVar()
+    const grit: N = fastNoise3(p.mul(14)).toVar()
+    const damp: N = fastNoise3(p.mul(1.7)).toVar()
     const across: N = t.x.abs()
     // The opening wanders and pinches along its length.
-    const open: N = t.z.mul(float(0.75).add(fine.mul(0.35))).max(0.02)
-    const slot: N = float(1).sub(smoothstep(open.mul(0.6), open, across)).toVar()
-    const lip: N = float(1).sub(smoothstep(open, open.add(LIP), across)).sub(slot).max(0)
+    const open: N = t.z.mul(float(0.8).add(fine.mul(0.3))).max(0.03)
+    const slot: N = float(1).sub(smoothstep(open.mul(0.9), open, across)).toVar()
+    // 0 on the slot's floor line, 1 at its open edge; the lip runs 1 to 0 over LIP beyond the edge.
+    const wall: N = across.div(open).clamp(0, 1).toVar()
+    const lip: N = float(1).sub(smoothstep(open, open.add(LIP), across)).sub(slot).max(0).toVar()
+    // Toward the middle of the slot from this side.
+    const inward: N = vec3(sideXZ.x, 0, sideXZ.y).mul(select(t.x.greaterThan(0), float(-1), float(1)))
+    // Inner walls lean steeply across the opening; the rounded lip leans in gently; the floor is level.
+    const lean: N = slot.mul(smoothstep(0.3, 0.5, wall)).mul(0.8).add(lip.mul(0.45))
+    const n: N = normalize(mix(normalWorld, inward, lean))
+    m.normalNode = normalize(cameraViewMatrix.mul(vec4(n, 0)).xyz)
+    const rock: N = vec3(mix(float(0.36), float(0.62), fine.mul(0.5).add(0.5)))
+    // Deeper is darker: the walls fall into shadow toward a floor the sky barely reaches.
+    const depthShade: N = mix(float(0.06), float(0.5), smoothstep(0.25, 1, wall))
+    const rubble: N = smoothstep(0.42, 0.58, grit).mul(float(1).sub(smoothstep(0.2, 0.55, wall)))
+    const moss: N = smoothstep(0.15, 0.55, damp).mul(float(1).sub(smoothstep(0.5, 0.95, wall))).mul(0.7)
+    const inner: N = mix(mix(rock.mul(depthShade), vec3(0.2, 0.19, 0.17), rubble.mul(0.8)), vec3(0.07, 0.1, 0.045), moss)
+    // The broken lip is fresher and paler than the weathered face round it.
+    const lipColor: N = rock.mul(1.12).min(0.8)
     const toEye: N = p.sub(cameraPosition).length()
     const near: N = float(1).sub(smoothstep(this.reach.mul(0.6), this.reach, toEye))
-    m.colorNode = mix(vec3(mix(float(0.36), float(0.62), fine.mul(0.5).add(0.5))), vec3(0.025), slot)
-    m.opacityNode = slot.mul(0.94).add(lip.mul(0.35)).mul(t.y.min(1)).mul(this.strength).mul(near)
+    m.colorNode = mix(lipColor, inner, slot)
+    m.opacityNode = slot.mul(0.97).add(lip.mul(lip).mul(0.6)).mul(t.y.min(1)).mul(this.strength).mul(near)
     m.roughnessNode = float(0.92)
     m.metalnessNode = float(0)
     return m
@@ -125,7 +147,7 @@ export class JointSlots {
         built++
         const ox = Math.floor(wrapCoord(mx, size) / SLOT_CHUNK), oz = Math.floor(wrapCoord(mz, size) / SLOT_CHUNK)
         const lines = slotsInChunk(this.world, ox, oz)
-        const mesh = new T.Mesh(lines.length ? ribbon(lines, this.world.ground, LIP + 0.05, 0.035) : new T.BufferGeometry(), this.material)
+        const mesh = new T.Mesh(lines.length ? ribbon(lines, this.world.ground, LIP + 0.05, 0.035, true) : new T.BufferGeometry(), this.material)
         mesh.name = 'joint slots'
         mesh.receiveShadow = true
         registerAcrossWater(mesh, 'above')
@@ -156,10 +178,11 @@ export class JointSlots {
     for (const c of [...this.chunks.values()]) this.drop(c)
   }
 
-  /** Triangles in the chunks built now, for the performance standard and captures. */
+  /** Triangles drawn now (chunks shown round the camera), for the performance standard and captures. */
   triangles(): number {
     let n = 0
-    for (const c of this.chunks.values()) n += (c.mesh.geometry.index?.count ?? 0) / 3
+    if (!(jointSlotStrength.value > 0)) return 0
+    for (const c of this.chunks.values()) if (c.mesh.visible) n += (c.mesh.geometry.index?.count ?? 0) / 3
     return n
   }
 

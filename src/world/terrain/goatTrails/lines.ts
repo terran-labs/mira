@@ -43,6 +43,8 @@ export interface TrailLine {
 export interface TrailOptions {
   /** Half width of the leader's tread, metres; the followers' braids are narrower. */
   half: number
+  /** The world's trees (TerrainData.trees, TREE_STRIDE numbers each): trails bend round their trunks. */
+  trees?: Float32Array
 }
 
 /** How hard each member of a band wears its line, in GOAT_MEMBERS order: nanny, kid, yearling, billy. */
@@ -126,14 +128,47 @@ export function goatTrailLines(bands: GoatBands | undefined, ledges: readonly Go
       lastAt = along
     }
   }
+  if (options.trees?.length) for (const line of lines) roundTrunks(line, options.trees, size)
   return lines
+}
+
+/** Numbers per tree in TerrainData.trees (forest.ts TREE_STRIDE), and a trunk's radius per unit scale. */
+const TREE_STRIDE = 5
+const TRUNK_RADIUS = 0.4
+/** Room a trail leaves round a trunk beyond its own half width, metres. */
+const TRUNK_ROOM = 0.35
+
+/**
+ * A trail goes round a trunk, never through it: points within a trunk's room are pushed out to its
+ * edge, and their neighbours part of the way, so the thread bows round the tree. The goats' planner
+ * keeps them clear of trees on a coarse grid; this keeps the drawn thread clear at its own scale.
+ */
+function roundTrunks(line: TrailLine, trees: Float32Array, size: number): void {
+  const p = line.pts as Float32Array, n = p.length / 2
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
+  for (let i = 0; i < n; i++) { x0 = Math.min(x0, p[2 * i]); x1 = Math.max(x1, p[2 * i]); z0 = Math.min(z0, p[2 * i + 1]); z1 = Math.max(z1, p[2 * i + 1]) }
+  const pad = 4
+  for (let t = 0; t < trees.length; t += TREE_STRIDE) {
+    const tx = trees[t], tz = trees[t + 2]
+    const cx = (x0 + x1) / 2 + wrapDelta((x0 + x1) / 2, tx, size), cz = (z0 + z1) / 2 + wrapDelta((z0 + z1) / 2, tz, size)
+    if (cx < x0 - pad || cx > x1 + pad || cz < z0 - pad || cz > z1 + pad) continue
+    const room = trees[t + 3] * TRUNK_RADIUS + TRUNK_ROOM + line.half
+    for (let i = 0; i < n; i++) {
+      const dx = wrapDelta(cx, p[2 * i], size), dz = wrapDelta(cz, p[2 * i + 1], size), d = Math.hypot(dx, dz)
+      if (d >= room + 1.5) continue
+      // Out to the room's edge and a little more, easing to no push 1.5 m beyond it, so the bend is smooth.
+      const want = d < room ? room + 0.35 : d + 0.35 * (room + 1.5 - d) / 1.5
+      const ux = d > 1e-4 ? dx / d : 1, uz = d > 1e-4 ? dz / d : 0
+      p[2 * i] += ux * (want - d); p[2 * i + 1] += uz * (want - d)
+    }
+  }
 }
 
 /** Hermite falloff from 1 inside `a` to 0 beyond `b`. */
 const fall = (d: number, a: number, b: number) => d <= a ? 1 : d >= b ? 0 : (t => 1 - t * t * (3 - 2 * t))((d - a) / (b - a))
 
-/** How far a trail's worn edge fades into the grass beyond its tread, metres. */
-export const TRAIL_EDGE = 0.7
+/** How far a trail's worn edge fades into the grass beyond its tread, metres: a few blades. */
+export const TRAIL_EDGE = 0.15
 
 /**
  * The lines bucketed on a coarse grid, for asking how worn one spot is. Groundcover asks this for
