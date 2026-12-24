@@ -477,6 +477,7 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
     vi.spyOn(performance, 'now').mockImplementation(() => now)
     const frame = () => { now += 1000 / 60; chain.render(renderer, scene, camera); return priv.u.fog.value }
     try {
+      setParam('post.cloudHandover', 0.6)
       applyPreset(4, 'desktop')
       const whole = frame()
       const built = priv.built!
@@ -518,8 +519,50 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
     }
   })
 
+  // Bug this catches: a fade nobody turned on. With no length set a level step is today's swap, on its own frame.
+  it('swaps the mist volume on the step frame when no handover length is set (#954)', () => {
+    const renderer = makeRenderer(1280, 720)
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(60, 1280 / 720, 0.1, 2000)
+    camera.position.set(0, 50, 0)
+    camera.updateMatrixWorld()
+    let level: QualityLevel = 4
+    const chain = new PostChain(
+      {
+        quality: {
+          get postTier() { return levelsForProfile('desktop')[level].postTier },
+          postBudget: 1,
+          getQualityState: () => ({ level }),
+        },
+      },
+      { sunDirection: new THREE.Vector3(0, 0.35, -0.93).normalize(), clouds: makeStubClouds() },
+    )
+    vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const priv = chain as unknown as ChainPriv
+    let now = 1000
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const frame = () => { now += 1000 / 60; chain.render(renderer, scene, camera); return priv.u.fog.value }
+    try {
+      setParam('post.cloudHandover', 0)
+      applyPreset(4, 'desktop')
+      const whole = frame()
+      expect(whole).toBeGreaterThan(0)
+      level = 3
+      applyPreset(3, 'desktop')
+      expect(frame()).toBe(0)
+      expect(priv.froxelWanted).toBe(false)
+      level = 4
+      applyPreset(4, 'desktop')
+      expect(frame()).toBe(whole)
+      expect(priv.froxelWanted).toBe(true)
+      expect(froxelBeamShare()).toBe(1)
+    } finally {
+      chain.dispose()
+    }
+  })
+
   // Bugs this catches: mist that stays away for most of a second after every shed, and a headlight beam that
-  // dims with the budget, or not, depending on a setting for how long clouds take to cross.
+  // crosses to the cones as the budget falls with no handover length set, where it is to swap as before.
   it.each([0, 0.6])('brings the mist volume back with the budget after a shed, handover %s s (#954)', (seconds) => {
     const renderer = makeRenderer(1280, 720)
     const scene = new THREE.Scene()
@@ -548,14 +591,14 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
       expect(frame(1)).toBe(1)
       for (const share of [0.75, 0.5, 0.25]) {
         expect(frame(share)).toBeCloseTo(share, 6)
-        expect(froxelBeamShare()).toBeCloseTo(share, 6)
+        expect(froxelBeamShare()).toBeCloseTo(seconds > 0 ? share : 1, 6)
       }
       expect(frame(0)).toBe(0)
       expect(priv.froxelWanted).toBe(false)
       expect(froxelBeamShare()).toBe(0)
       for (const share of [0.25, 0.5, 1]) {
         expect(frame(share)).toBeCloseTo(share, 6)
-        expect(froxelBeamShare()).toBeCloseTo(share, 6)
+        expect(froxelBeamShare()).toBeCloseTo(seconds > 0 ? share : 1, 6)
       }
     } finally {
       chain.dispose()

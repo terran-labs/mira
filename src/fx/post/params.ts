@@ -153,7 +153,8 @@ export const postHistoryGap = defineParam({ id: 'post.historyGap', label: 'Longe
 /**
  * Issue 954: seconds the marched clouds and the sky dome's painted clouds take to hand over when a graphics
  * level crosses the line where the march exists. Both are drawn for that long and their shares add to 1
- * (cloudHandover.ts). 0 swaps them in one frame, as before. A preview: the default stays at 0 until the owner
+ * (cloudHandover.ts). The mist volume and the headlight beams it draws cross with it. 0 swaps them all in one
+ * frame, as before. A preview: the default stays at 0 until the owner
  * has seen a capture of the fade; 0.6 s is the length it was built and captured at.
  */
 export const postCloudHandover = defineParam({ id: 'post.cloudHandover', label: 'Cloud handover between dome and volume (s)', group: g, scope: c, default: 0, min: 0, max: 3, step: 0.1 })

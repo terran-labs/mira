@@ -94,7 +94,7 @@ import { skyBankFactor, skyBankSeaLift, unifiedFogOn } from '../../world/weather
 import { cloudShade } from '../../world/weather/cloudShadow'
 import { mistMatch, type MistMatch } from '../../world/weather/mistLayer'
 import { FroxelFogNode } from './froxelFog'
-import { hasFreshFroxelLamps, setFroxelBeamShare, setFroxelLampsActive, setFroxelVolumeEnabled } from './froxelLamps'
+import { froxelBeamsCross, hasFreshFroxelLamps, setFroxelBeamShare, setFroxelLampsActive, setFroxelVolumeEnabled } from './froxelLamps'
 import { froxelGrid } from './froxelGrid'
 import { REFERENCE_HEIGHT, evalPostWaterSurface, lensCoverNow, meniscusProfile, postWaterMedium, screenMedium, waterMeniscusBlur, waterMeniscusWidth } from '../../world/water/drawnSurface'
 import type { CloudInputs } from '../../world/Environment'
@@ -1140,17 +1140,21 @@ export class PostChain {
       seconds: P.postCloudHandover.value, snap,
     })
     // The mist volume crosses on the same clock. Without the volume's sunlight its picture has no weight to
-    // fade: it swaps.
+    // fade: it swaps. At a length of 0 nothing crosses: `froxelWanted`, `u.fog` and the beams below then read
+    // the settings and the budget alone, as before #954.
+    const crossing = froxelBeamsCross()
+    const mistAsked = Number(P.postFroxelFog.value) > 0 && Number(P.postFroxelSlices.value) > 0
     const mist = this.mistHandover.step({
-      wanted: Number(P.postFroxelFog.value) > 0 && Number(P.postFroxelSlices.value) > 0,
+      wanted: mistAsked,
       able: effects && !!b.froxelFog, dt: handoverDt,
       seconds: P.postCloudHandover.value, snap: snap || !spec.froxelSun,
     })
     // A shed budget has already taken the volume out of the picture (`fade`), so it sleeps, and its own fade is
     // forgotten: when the budget comes back the volume is whole at once under that ramp, never later than it.
     if (!effects) this.mistHandover.reset()
-    // The cones draw whatever part of a beam the volume does not show, through a level step and a shed alike.
-    setFroxelBeamShare(spec.froxelSun ? fade * mist.share : 1)
+    // With a length set the cones draw whatever part of a beam the volume does not show, through a level step
+    // and a shed alike. Without one the volume has the whole beam until it stops.
+    setFroxelBeamShare(crossing && spec.froxelSun ? fade * mist.share : 1)
     const volumeShare = fairShare * handover.share
     if (this.updateCloudPasses(b, handover.draw)) {
       // Within a fade the passes start and stop at a share of 0, where nothing on screen changes: only the
@@ -1215,10 +1219,10 @@ export class PostChain {
     u.optics.value = effects ? submergedOptics(lens?.kind, lens?.depth ?? 0) * underwaterOptics.value * fade : 0
     u.focus.value = focusAmount
     // The shared atlas applies the lens mask at each output pixel, including a split waterline.
-    const froxelWanted = mist.draw
+    const froxelWanted = crossing ? mist.draw : effects && mistAsked
     const fogWanted = !froxelWanted && effects && Number(P.postVolumetricFog.value) > 0 && Number(P.postVolumetricFogSteps.value) > 0
     this.froxelWanted = froxelWanted
-    u.fog.value = froxelWanted && spec.froxelSun && cover !== 'under' ? fade * mist.share : 0
+    u.fog.value = froxelWanted && spec.froxelSun && cover !== 'under' ? (crossing ? fade * mist.share : fade) : 0
     if (fogWanted && spec.fogSteps > 0 && air > 0) {
       const fogSubmerged = cover === null ? underwaterAmountForCamera(camera) : cover === 'under' ? 1 : 0
       u.fog.value = volumetricFogAmount(1, fade, fogSubmerged)

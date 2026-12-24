@@ -10,7 +10,7 @@
  */
 import { renderGroup, uniform } from 'three/tsl'
 import { FROXEL_LAMPS, FROXEL_NO_WATER_CEIL, type FroxelLamp } from './froxelGrid'
-import { postFroxelBeamKeep } from './params'
+import { postCloudHandover, postFroxelBeamKeep } from './params'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -78,6 +78,11 @@ export function isFroxelLampsActive(): boolean { return state.active > 0 }
 export function setFroxelBeamShare(share: number): void {
   state.share = !(share < WHOLE) ? 1 : Math.max(0, share)
 }
+/**
+ * Whether a beam crosses between the volume and the cones while the volume fades (#954): only with a fade
+ * length set (post.cloudHandover). At 0 they swap as before: no cone draws while the volume does.
+ */
+export function froxelBeamsCross(): boolean { return Number(postCloudHandover.value) > 0 }
 /** The volume's part of every dry beam: 0 with no volume, 1 when it draws them whole. The cones draw the rest. */
 export function froxelBeamShare(): number { return state.volumeEnabled ? state.share : 0 }
 /** The most of its cone a lamp keeps on top of the volume, seen square from the side (#860): 0 to 1. */

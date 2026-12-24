@@ -24,7 +24,7 @@ import { VEHICLE_KINDS } from '../../src/vehicles'
 import { qualityLevel } from '../../src/core/quality'
 import { params } from '../../shared/params'
 import { setFroxelBeamShare, setFroxelVolumeEnabled } from '../../src/fx/post/froxelLamps'
-import { postFroxelBeamKeep } from '../../src/fx/post/params'
+import { postCloudHandover, postFroxelBeamKeep } from '../../src/fx/post/params'
 
 const restore: (() => void)[] = []
 afterEach(() => { while (restore.length) restore.pop()!() })
@@ -34,12 +34,13 @@ const CONE_KINDS = VEHICLE_KINDS.map(v => v.kind).filter(k => hasCone(k) && k in
 
 /** One vehicle's lamps `lampHeight` above (negative: below) a sea at 0 over a bed 30 m down. */
 function rig(kind: keyof typeof LAMP_POSES, lampHeight: number, opts: { froxel: boolean; night: number; share?: number; drawnShare?: number }) {
-  const prev = { lights: headlightsEnabled.value, cones: headlightCones.value, quality: qualityLevel.value, keep: postFroxelBeamKeep.value }
+  const prev = { lights: headlightsEnabled.value, cones: headlightCones.value, quality: qualityLevel.value, keep: postFroxelBeamKeep.value, handover: postCloudHandover.value }
   restore.push(() => {
     headlightsEnabled.value = prev.lights
     params.set(headlightCones.def.id, prev.cones)
     qualityLevel.value = prev.quality
     postFroxelBeamKeep.value = prev.keep
+    postCloudHandover.value = prev.handover
     setFroxelVolumeEnabled(false)
     setFroxelBeamShare(1)
   })
@@ -48,6 +49,8 @@ function rig(kind: keyof typeof LAMP_POSES, lampHeight: number, opts: { froxel: 
   qualityLevel.value = 4
   // No cone kept beside the volume (#860), so what these count is the hand over alone.
   postFroxelBeamKeep.value = 0
+  // A beam crosses between the volume and its cone only with a handover length set (#954).
+  postCloudHandover.value = 0.6
   setFroxelVolumeEnabled(opts.froxel)
   setFroxelBeamShare(opts.share ?? 1)
   const systems: System[] = []
