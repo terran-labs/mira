@@ -114,14 +114,14 @@ export function dressWindRock(mat: THREE.MeshStandardNodeMaterial): void {
   const lee = (normalWorld as N).x.mul(MARS_WIND[0]).add((normalWorld as N).z.mul(MARS_WIND[1])).toVar()
   const ragged = flute.sub(0.5).mul(0.5).add(broad.sub(0.5).mul(0.5)).add(grain.sub(0.5).mul(0.22)).toVar()
 
-  const basalt = mix(color(0x46291a), color(0x7a5238), broad.mul(0.42).add(flute.mul(0.26)).add(grain.mul(0.32)))
+  const basalt = mix(color(0x40291d), color(0x715040), broad.mul(0.42).add(flute.mul(0.26)).add(grain.mul(0.32)))
   const banded = mix(basalt, color(MARS_COLORS.hematiteBed), smoothstep(0.52, 0.88, strata).mul(0.3))
   // Pits and the troughs of the flutes see less sky.
   const stone = banded.mul(float(1).sub(pit.mul(0.45))).mul(smoothstep(0.1, 0.62, flute).mul(0.3).add(0.7))
 
   // Dust lies on anything level enough to hold it and stops short where the wind cuts.
   const settle = up.sub(wear.x.mul(0.62)).add(lee.mul(0.14)).add(ragged.mul(0.55)).toVar()
-  const dust = smoothstep(0.35, 0.5, settle).mul(ice.mul(-0.72).add(1)).toVar()
+  const dust = smoothstep(0.35, 0.5, settle).mul(ice.mul(-0.84).add(1)).toVar()
   const rust = mix(color(0x8a4526), color(MARS_COLORS.dustMantle), broad.mul(0.5).add(grain.mul(0.3)))
   const drift = float(1).sub(smoothstep(0, 0.07, clear.sub(max(lee.add(0.15), 0).mul(0.34)).sub(ragged.mul(0.2)).add(0.05)))
     .mul(smoothstep(-0.1, 0.3, lee)).toVar()
