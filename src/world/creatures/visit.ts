@@ -110,16 +110,71 @@ export function planTrip(group: CreatureGroup, index: number, home: CreatureSeat
  * them and stands looking.
  */
 export function planVisit(group: CreatureGroup, index: number, home: CreatureSeat, start: number,
-  px: number, pz: number, spare: number, opts?: VisitOptions): CreatureVisit | undefined {
+  px: number, pz: number, spare: number, opts?: VisitOptions, parked?: VisitParked): CreatureVisit | undefined {
   const rest = opts?.rest ?? VISIT_TRIP.rest
   const least = opts?.least ?? VISIT_TRIP.least
   // As far as it would like to come, or less where the ground between them will not let it.
   for (const share of VISIT_SHARES) {
-    const target = visitTarget(group, index, home, px, pz, share, opts)
-    if (!target) return
-    const trip = planTrip(group, index, home, start, target[0], target[1], rest, least, spare, VISIT_TRIP.gaze)
-    if (trip) return trip
+    const straight = visitTarget(group, index, home, px, pz, share, opts)
+    if (!straight) return
+    // Beside the nose first; straight at the person, as before, where the ground there will not have it.
+    const beside = parked && visitTarget(group, index, home, px, pz, share, opts, parked)
+    for (const target of beside && (beside[0] !== straight[0] || beside[1] !== straight[1]) ? [beside, straight] : [straight]) {
+      const trip = planTrip(group, index, home, start, target[0], target[1], rest, least, spare, VISIT_TRIP.gaze)
+      if (trip) return trip
+    }
   }
+}
+
+/**
+ * A parked vehicle a visit is paid to: the way it faces (radians about +Y, 0 facing -Z, as a
+ * spawn heading) and the radius of its hull seen from above (`WorldPerson.hull`).
+ */
+export interface VisitParked {
+  heading: number
+  hull?: number
+}
+
+/**
+ * A visitor to a parked vehicle stops at least this far to one side of the line through its
+ * nose, metres, or `VISIT_BESIDE_ROOM` outside the circle round its hull where that is wider
+ * (#1065). An animal that stops dead ahead is hidden from the driver by the hull: the chase
+ * camera looks along that line from behind.
+ */
+export const VISIT_BESIDE = 3
+const VISIT_BESIDE_ROOM = .4
+/** An animal within this of the line through the nose is dead ahead: it goes to the left. Metres. */
+const VISIT_DEAD_AHEAD = .5
+
+/**
+ * The stop wide of a parked vehicle's nose for an animal that would have stopped at (sx, sz) on
+ * its straight walk from `home` to the vehicle at (px, pz), or nothing where that stop needs no
+ * moving: it is behind the vehicle, or wide of it already. The stop is on the side the animal
+ * comes from, as near the place it would have stopped as a walk no longer than `maxWalk` allows.
+ */
+function stopBeside(home: CreatureSeat, px: number, pz: number, sx: number, sz: number, maxWalk: number, parked: VisitParked): [number, number] | undefined {
+  const h = parked.heading
+  if (!Number.isFinite(h)) return
+  const hull = Number.isFinite(parked.hull) ? Math.max(0, parked.hull!) : 0
+  // The vehicle's own right and forward, on the ground.
+  const rx = Math.cos(h), rz = -Math.sin(h), fx = -Math.sin(h), fz = -Math.cos(h)
+  const across = (sx - px) * rx + (sz - pz) * rz, ahead = (sx - px) * fx + (sz - pz) * fz
+  const wide = Math.max(VISIT_BESIDE, hull + VISIT_BESIDE_ROOM)
+  if (ahead < -hull || Math.abs(across) >= wide) return
+  const from = (home.x - px) * rx + (home.z - pz) * rz, along = (home.x - px) * fx + (home.z - pz) * fz
+  let side = (from > VISIT_DEAD_AHEAD ? 1 : -1) * wide, at: number
+  const over = side - from, spare = maxWalk * maxWalk - over * over
+  if (spare > 0) {
+    // It can reach that line: the place on it nearest where it would have stopped.
+    const k = Math.sqrt(spare)
+    at = Math.min(Math.max(ahead, along - k), along + k)
+  } else {
+    // Too far across for its walk: as far toward the place as it goes.
+    const d = Math.hypot(over, ahead - along)
+    side = from + over / d * maxWalk
+    at = along + (ahead - along) / d * maxWalk
+  }
+  return [px + rx * side + fx * at, pz + rz * side + fz * at]
 }
 
 /** The shares of its wished walk a visit tries in turn, until one plans. */
@@ -128,9 +183,10 @@ export const VISIT_SHARES = [1, .7, .45] as const
 /**
  * Where a visit from `home` toward a person at (px, pz) walks to at `share` of the walk it would
  * like, on the quarter metre, or nothing when the person is too near, too far, or the walk would
- * be too short to read.
+ * be too short to read. With `parked`, the vehicle that person sits in, the animal stops wide of
+ * its nose instead of in front of it (`stopBeside`), where that walk is long enough to read.
  */
-export function visitTarget(group: CreatureGroup, index: number, home: CreatureSeat, px: number, pz: number, share = 1, opts?: VisitOptions): [number, number] | undefined {
+export function visitTarget(group: CreatureGroup, index: number, home: CreatureSeat, px: number, pz: number, share = 1, opts?: VisitOptions, parked?: VisitParked): [number, number] | undefined {
   if (!Number.isFinite(px + pz + share)) return
   const spec = group.members[index].spec, scale = spec.scale
   const dx = px - home.x, dz = pz - home.z
@@ -140,7 +196,16 @@ export function visitTarget(group: CreatureGroup, index: number, home: CreatureS
   if (distance < near || distance > far) return
   const maxWalk = opts?.maxWalk ?? (2.2 + 2.2 * scale)
   const reach = Math.min(distance - keeps, maxWalk) * share
-  if (reach < 1.2 * spec.species.radius * scale + (opts ? .35 : .4)) return
+  const least = 1.2 * spec.species.radius * scale + (opts ? .35 : .4)
+  if (reach < least) return
+  if (parked && share > 0) {
+    const whole = reach / share
+    const beside = stopBeside(home, px, pz, home.x + dx / distance * whole, home.z + dz / distance * whole, maxWalk, parked)
+    if (beside) {
+      const bx = (beside[0] - home.x) * share, bz = (beside[1] - home.z) * share
+      if (Math.hypot(bx, bz) >= least) return [quarter(home.x + bx), quarter(home.z + bz)]
+    }
+  }
   // Quantised, so two clients that see the person a hand's breadth apart still agree.
   return [quarter(home.x + dx / distance * reach), quarter(home.z + dz / distance * reach)]
 }

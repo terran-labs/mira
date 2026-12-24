@@ -157,9 +157,11 @@ export class Residents {
         const gx = standing.x + this.dx(standing.x, guest.x), gz = standing.z + this.dx(standing.z, guest.z)
         // In a room the visit is proposed, and plays only once the room's record comes back.
         let planned: boolean
-        if (agreeing) planned = Boolean(proposeCreatureTrip(plan, planKey, group, index, CREATURE_VISIT, shown, gx, gz, guest.id))
+        // It stops wide of a parked vehicle's nose, where the driver can see it (visit.ts).
+        const parked = guest.heading === undefined ? undefined : { heading: guest.heading, hull: guest.hull }
+        if (agreeing) planned = Boolean(proposeCreatureTrip(plan, planKey, group, index, CREATURE_VISIT, shown, gx, gz, guest.id, parked))
         else {
-          one.trip = planVisit(herd, index, standing, Math.ceil(shown * 2) / 2, gx, gz, spare)
+          one.trip = planVisit(herd, index, standing, Math.ceil(shown * 2) / 2, gx, gz, spare, undefined, parked)
           one.visitor = guest.id
           planned = Boolean(one.trip)
         }
