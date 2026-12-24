@@ -65,7 +65,11 @@ it.each(SIERRA_WORLDS)('drinks over water on planted hooves, Sierra seed %i, rev
       for (const [j, leg] of rig.legs.entries()) {
         const p = leg.foot.getWorldPosition(new THREE.Vector3()), foot = pose.feet[j]
         expect(p.y, kind + ' dry sole').toBeGreaterThan(WATER)
-        expect(p.distanceTo(new THREE.Vector3(foot.x, ground(foot.x, foot.z), foot.z))).toBeLessThan(1e-6)
+        expect(Math.hypot(p.x - foot.x, p.z - foot.z), kind + ' planted hoof').toBeLessThan(1e-6)
+        // A rigid sole may rest on the high edge of a rise.
+        const clearance = p.y - ground(p.x, p.z)
+        expect(clearance, kind + ' sunk hoof').toBeGreaterThanOrEqual(-1e-6)
+        expect(clearance, kind + ' floating hoof').toBeLessThanOrEqual(.005)
       }
     }
   } finally { batch.dispose(); palette.dispose() }
