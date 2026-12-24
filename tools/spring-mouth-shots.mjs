@@ -176,13 +176,12 @@ try {
             return { h: +atlas.data[k].toFixed(2), g: +atlas.data[k + 1].toFixed(3), b: +atlas.data[k + 2].toFixed(3), n: [ox / l, oy / l, oz / l].map(v => +v.toFixed(3)), sink: Math.floor(w / 2 ** 22) }
           }
           const hit = (px, py) => {
-            // Two points on the pixel's ray, both unprojected: the camera's own position is not its
-            // world position when it hangs from a rig.
-            const nx = px / innerWidth * 2 - 1, ny = 1 - py / innerHeight * 2
-            const o = new V(nx, ny, 0.2).unproject(cam), far = new V(nx, ny, 0.8).unproject(cam)
-            const d = far.sub(o).normalize()
-            if (d.dot(fwd) < 0) d.negate()
-            o.copy(eye)
+            // The pixel's ray from the camera's world axes and its field of view. Unprojecting through
+            // the camera's stored inverse projection gave one direction for every pixel here.
+            const nx = px / innerWidth * 2 - 1, ny = 1 - py / innerHeight * 2, t = Math.tan(cam.fov * Math.PI / 360)
+            const e = cam.matrixWorld.elements, o = eye.clone()
+            const d = new V(e[0], e[1], e[2]).normalize().multiplyScalar(nx * t * innerWidth / innerHeight)
+              .add(new V(e[4], e[5], e[6]).normalize().multiplyScalar(ny * t)).add(fwd).normalize()
             let best = null
             for (const m of meshes) {
               const g = m.geometry, P = g.getAttribute('position').array, F = g.getAttribute('insetFrame').array, I = g.getIndex().array
