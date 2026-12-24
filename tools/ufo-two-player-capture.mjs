@@ -57,10 +57,21 @@ try {
   for (const page of pages) await page.evaluate(() => { window.mira.bots.remote = false; window.mira.params.set?.('bots.count', 0, 'local') })
   // Bob parks beside Alice, or far across the world, facing the same way.
   const at = await a.evaluate(() => { const p = window.mira.player.object.position; return [p.x, p.z] })
-  await b.evaluate(([x, z, off]) => {
-    const s = window.mira, bx = x + off, bz = z + (off > 100 ? off : 6)
-    s.player.teleport({ x: bx, y: s.terrain.heightAt(bx, bz) + 2, z: bz }, 0)
-  }, [...at, far ? 900 : 12])
+  const placed = await b.evaluate(([x, z, far]) => {
+    const s = window.mira
+    if (!far) { s.player.teleport({ x: x + 12, y: s.terrain.heightAt(x + 12, z + 6) + 2, z: z + 6 }, 0); return [x + 12, z + 6] }
+    // Dry ground well above the sea or lava, about 900 m off, nose toward Alice so the light is ahead.
+    const sea = s.params.get('world.lavaAltitude')?.value ?? 0
+    for (const range of [900, 800, 1000, 700]) for (let k = 0; k < 16; k++) {
+      const a = k * Math.PI / 8, bx = x + range * Math.cos(a), bz = z + range * Math.sin(a), h = s.terrain.heightAt(bx, bz)
+      if (!(h > sea + 6)) continue
+      s.player.teleport({ x: bx, y: h + 2, z: bz }, Math.atan2(bx - x, bz - z))
+      return [bx, bz, h]
+    }
+    return null
+  }, [...at, far])
+  console.log('PLACED', JSON.stringify(placed))
+  if (!placed) throw new Error('no dry ground for the far player')
   await a.waitForTimeout(6000)
   const before = await Promise.all(pages.map(sample))
   console.log('BEFORE', JSON.stringify(before))
