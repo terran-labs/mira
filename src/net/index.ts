@@ -2261,7 +2261,9 @@ export class NetClient implements System {
   private forcedBotTeleport?: WeakSet<Vehicle>
 
   private vehicleState(vehicle: Vehicle) {
-    return { ...vehicle.getState(), hoverSub: vehicle.kind === 'hovercraft' && vehicle.wingsOpen && !vehicle.zorbed }
+    // One spare state bit, read by kind: the hovercraft's submarine mode, a rider's wave (#889).
+    const kindBit = vehicle.kind === 'hovercraft' ? vehicle.wingsOpen : vehicle.kind === 'rey' && vehicle.waving
+    return { ...vehicle.getState(), hoverSub: kindBit && !vehicle.zorbed }
   }
 
   private sendState(): void {
@@ -2766,6 +2768,8 @@ export class NetClient implements System {
       return
     }
     const s = this.vehicleState(this.ctx.player)
+    // A wave's timer runs in the physics step, which a pause stops: a paused rider is not waving (#889).
+    if (this.ctx.player.kind === 'rey') s.hoverSub = false
     this.conn.send(encodeState({ id: 0, t: this.clock.now(), ...s, p: this.canonical(s.p), v: [0, 0, 0], w: [0, 0, 0], paused: true, userPaused: this.pauseReason === 'user' }) as Uint8Array<ArrayBuffer>)
     this.stats.heartbeats++
   }
