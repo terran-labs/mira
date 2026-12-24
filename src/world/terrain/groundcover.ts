@@ -49,8 +49,8 @@ import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { System } from '../../core/Game'
 import { markStaticCurveTree } from '../curve'
 import { FLORA, type Ground, type LayerSpec, type Plant, type PlantShape, setTint, unit } from './flora'
-import { lavaSurfaceAt, riverStripAt } from './lava'
-import { BANK_RISE, RIVER_MARGIN } from '../water/riverBed'
+import { type LavaPool, lavaSurfaceAt, riverStripAt, riverStripSide } from './lava'
+import { BANK_REACH, RIVER_MARGIN, bankAt, bankGrass, bankSetting } from '../water/riverBed'
 import { bankAllowsPlant, bankMarginNow } from './lavaBanks'
 import { KIND_VOLCANIC } from './settings'
 import { RIVER_WIDEN, waterRiverLines } from '../water/falls'
@@ -67,7 +67,7 @@ import { ALPINE_VALLEY_START, alpineAscentActive, alpineValleyActive, alpineVall
 import { alpineCanopyLine } from './alpineCanopy'
 import { SIERRA_PLANT_HEIGHT, SIERRA_TREE_LINE, freshwaterLakesOf, isMultiLakeWorld, nearestFreshwaterLake, sierraBankCover, sierraForestActive, sierraPad, sierraZoneSite, type SierraZoneSite } from './forestLayout'
 import { sierraBasinFrame, type SierraBasinFrame } from './glacialBasinFrame'
-import { isFreshwaterWorld, usesGlacialBasinPasses } from './worldTraits'
+import { isFreshwaterWorld, poolHasBank, usesGlacialBasinPasses } from './worldTraits'
 import { prepareSierraRootContacts, shadeSierraContacts, sierraShoreBoulderProximity, type ShoreBoulderProximity } from './sceneryFootprints'
 import { makeSierraShoreField, SIERRA_FLOOR_SUPPORT, SIERRA_SHINGLE_DRY, sierraDryFootprint, sierraFloorCover } from './glacialShore'
 import { seaLevel, seaSettled } from '../seaLevel'
@@ -1148,7 +1148,7 @@ class Layer {
   private readonly nearArchs: { x: number; z: number; dirX: number; dirZ: number; alongHalf: number; acrossHalf: number }[] = []
   private readonly nearCaves: { x: number; z: number; r2: number }[] = []
   private readonly nearPiers: { x: number; z: number; pr2: number }[] = []
-  private readonly nearPools: { x: number; z: number; radius: number }[] = []
+  private readonly nearPools: LavaPool[] = []
   private readonly nearRivers: { bounds: { minX: number; maxX: number; minZ: number; maxZ: number }; points: readonly { x: number; z: number }[]; halfW: number }[] = []
   private hasNearLava = false
   private hasNearCavern = false
@@ -2126,19 +2126,44 @@ class Layer {
     // right down to `body.elevation + dryMargin` (+0.05 m for edge, +0.16 m for sward/grass) with zero submersion.
     const waterMargin = this.multiLake ? dryMargin : 0.3
     if (this.hasNearLava && lavaSurfaceAt(data.lava, wx, wz, -1e9, rivers) > y - waterMargin) return false
-    // Keep every planted species back from damp gravel, including flowers and scatter.
+    // Every planted species thins out and shortens down the bank, as the ground's own turf does
+    // (riverBed.ts), and none stands on the damp gravel.
+    let bank = Infinity
     if (this.nearRivers.length && rivers && data.settings.kind !== KIND_VOLCANIC && !this.spec.motes) {
       for (let i = 0; i < rivers.length; i++) {
         const { width, bounds } = data.lava.rivers[i]
-        const near = width * 0.5 + RIVER_MARGIN, half = near + RIVER_WIDEN
+        const half = width * 0.5 + BANK_REACH
         // The image of this spot nearest the river: its bank may lie across the world's seam.
         const rx = nearestImage(wx, (bounds.minX + bounds.maxX) * 0.5, worldSize)
         const rz = nearestImage(wz, (bounds.minZ + bounds.maxZ) * 0.5, worldSize)
         if (rx < bounds.minX - half || rx > bounds.maxX + half || rz < bounds.minZ - half || rz > bounds.maxZ + half) continue
-        if (riverStripAt(rivers[i], near, rx, rz) >= y - BANK_RISE) return false
-        // The water may run on to the bank of a wider channel: nothing grows on ground under it.
-        if (riverStripAt(rivers[i], half, rx, rz) >= y + 0.1) return false
+        const rise = y - riverStripAt(rivers[i], half, rx, rz)
+        if (rise === Infinity) continue
+        let out = riverStripSide[0] - width * 0.5
+        if (out < RIVER_MARGIN + RIVER_WIDEN) {
+          // The water may run on to the bank of a wider channel: nothing grows on ground under it, and
+          // low ground out there is the water's edge, however far it lies from the planned one.
+          if (rise <= (out < RIVER_MARGIN ? 0.06 : -0.1)) return false
+          out = Math.min(out, Math.max(0, rise) / 0.06)
+        }
+        bank = Math.min(bank, bankAt(out, rise))
       }
+    }
+    // The same round a pool.
+    if (this.nearPools.length && !this.spec.motes) {
+      for (const pool of this.nearPools) {
+        if (!poolHasBank(data, pool, sea)) continue
+        const rise = y - pool.surface
+        if (rise < 0) continue
+        const dx = nearestImage(wx, pool.x, worldSize) - pool.x, dz = nearestImage(wz, pool.z, worldSize) - pool.z
+        const past = Math.hypot(dx, dz) - pool.radius
+        if (past < BANK_REACH) bank = Math.min(bank, bankAt(Math.max(past, rise * UP.y / Math.sqrt(Math.max(0.0016, 1 - UP.y * UP.y))), rise))
+      }
+    }
+    if (bank < 2) {
+      const grown = bankGrass(bank)
+      if (!(unit(phash2(cx, cz, this.seed + 15, cells), 8) < grown)) return false
+      roadScale *= 0.45 + 0.55 * grown
     }
     // The hot margin beside lava grows nothing (issue 401, lavaBanks.ts): its edge is ragged over
     // a few metres and thinned plant by plant, so the bare ground has no drawn outline.
@@ -2826,6 +2851,7 @@ export class GroundCover implements System {
   /** The sliders the planting was last done for: a change in any replants. */
   private plantedCover = Number.NaN
   private plantedBankMargin = Number.NaN
+  private plantedRiverBank = Number.NaN
   private plantedRoad = Number.NaN
   private plantedFlowers = Number.NaN
   private plantedNight = Number.NaN
@@ -3939,6 +3965,7 @@ export class GroundCover implements System {
     this.plantedGlades = fireflyGlades.value
     this.plantedWildflowers = wildflowers.value
     this.plantedBankMargin = bankMarginNow()
+    this.plantedRiverBank = bankSetting()
     this.plantedCaptureReach = captureGroundCoverReach.value
     this.plantedSierraSea = glacial ? seaLevel() : undefined
     this.plantedUndergrowth = coverUndergrowth.value
@@ -4018,6 +4045,7 @@ export class GroundCover implements System {
       || fireflyGlades.value !== this.plantedGlades
       || wildflowers.value !== this.plantedWildflowers
       || bankMarginNow() !== this.plantedBankMargin
+      || bankSetting() !== this.plantedRiverBank
       || captureGroundCoverReach.value !== this.plantedCaptureReach
       || coverUndergrowth.value !== this.plantedUndergrowth
       || coverTundra.value !== this.plantedTundra

@@ -1616,6 +1616,9 @@ function compileRiverPoints(pts: readonly RiverPoint[]): RiverPointsIndex {
  * height runs linearly between the two cross-sections. Where strips overlap on the inside of a
  * bend the stretch the point is nearest across wins. Square at both ends; -Infinity outside.
  */
+/** How far from the centre line riverStripAt last found its spot. Read it straight after a call that found one. */
+export const riverStripSide = new Float64Array(1)
+
 export function riverStripAt(pts: readonly RiverPoint[], half: number, x: number, z: number): number {
   if (!Number.isFinite(x) || !Number.isFinite(z) || !(half > 0)) return -Infinity
   const index = compileRiverStrip(pts)
@@ -1654,6 +1657,7 @@ export function riverStripAt(pts: readonly RiverPoint[], half: number, x: number
       }
     }
   }
+  riverStripSide[0] = best
   return y
 }
 

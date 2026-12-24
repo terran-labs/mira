@@ -10,7 +10,8 @@
  */
 import type { TerrainData } from './generate'
 import { LOOK_MARS, marsRealismActive } from './marsRegolith'
-import { alpineRevision } from './settings'
+import type { LavaPool } from './lava'
+import { KIND_VOLCANIC, alpineRevision } from './settings'
 import { isGlacialBasin, isGlacialLandform, isSierra } from './glacialBasin'
 
 type WorldSettings = Pick<TerrainData, 'settings'>
@@ -29,6 +30,15 @@ export function hasMountainLakeWater(data: WorldSettings): boolean {
  */
 export function isFreshwaterWorld(data: WorldSettings): boolean {
   return isGlacialBasin(data)
+}
+
+/**
+ * A pool of cold water above the sea, whose shore blends into the ground as a river's bank does
+ * (riverBed.ts). Glacial lakes lie on a shingle of their own (glacialShore.ts), and a hot spring
+ * on its mineral crust.
+ */
+export function poolHasBank(data: WorldSettings, pool: LavaPool, sea: number): boolean {
+  return !pool.hotSpring && pool.surface > sea + 0.02 && !isFreshwaterWorld(data) && Math.round(data.settings.kind) !== KIND_VOLCANIC
 }
 
 /** Salt-water life belongs here: reefs, kelp glow, grottos, wrecks, crabs and whale sharks. */

@@ -2941,7 +2941,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       }
       if (!biomeLava) {
         shadeRiverBed(p, out, {
-          distance: camDist, normal: surfaceNormal, sun: sunDir, daylight: sunDaylight,
+          distance: camDist, normal: surfaceNormal, sun: sunDir, daylight: sunDaylight, paved: max(paved, padShoulder),
           pixel: pDx.dot(pDx).mul(pDy.dot(pDy)).sqrt().sqrt(), lean: isLeanMobile,
           dapple: resolvedQualityProfile() === 'mobile' ? float(1) : midPassCopyAllowed() ? null : float(1).sub(midPassCopyNode),
         })

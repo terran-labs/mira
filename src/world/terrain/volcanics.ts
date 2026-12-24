@@ -46,7 +46,7 @@ import { type RiverDrop, lavaSurfaceAt, riverSpeed } from './lava'
 import { isSpringOutlet } from './caves/cavernShape'
 import { nearCavern } from './caves/cavernLayout'
 import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
-import { hasMountainLakeWater } from './worldTraits'
+import { hasMountainLakeWater, poolHasBank } from './worldTraits'
 import { waterUnderwater } from '../water/underwater'
 import { Clipmap, clipmapLayoutFor, clipmapReach } from '../water/clipmap'
 import { qualityLevel } from '../../core/quality'
@@ -1193,7 +1193,8 @@ export class Volcanics implements System {
         drawn.push({ ...pieces, width: r.width })
         beds.push(item.halfWidths ? { points: riverLine, width: r.width, halves: item.halfWidths } : { points: pieces.points, width: r.width })
       }
-      setRiverBed(this.scene, beds, data.size, waterRiverMaxSpeed.value, data.settings.look)
+      setRiverBed(this.scene, beds, data.size, waterRiverMaxSpeed.value, data.settings.look,
+        lava.pools.filter(p => p.surface < iceLine && poolHasBank(data, p, seaLevel)))
       const falls = fallsFromRivers(drawn).filter(fall => fall.y < iceLine)
       if (level >= 3) falls.push(...cascadeSpraySources(drawn, iceLine))
       this.hasFalls = falls.length > 0
