@@ -220,14 +220,11 @@ interface SolidRockSpec {
   x: number
   y: number
   z: number
-  hx: number
-  hy: number
-  hz: number
   qx: number
   qy: number
   qz: number
   qw: number
-  shape?: THREE.BufferGeometry
+  shape: THREE.BufferGeometry
   scale: MarsRock
   collider: RAPIER.Collider | null
   wx: number
@@ -693,7 +690,7 @@ export class MarsRocks implements System {
       else bucket.v1.push(r)
 
       if (r.solid) {
-        this.addSolidCollider(r)
+        this.addSolidCollider(r, fineGeos[r.variant])
         this.solidObstaclesList.push({ x: r.x, z: r.z, radius: r.radius + 0.45, topY: r.y + r.sy * 1.1 })
         this.solidPlanted++
       }
@@ -754,15 +751,12 @@ export class MarsRocks implements System {
     markStaticCurveTree(this.group)
   }
 
-  private addSolidCollider(r: MarsRock, shape?: THREE.BufferGeometry): void {
-    const hx = Math.max(0.35, r.sx * 0.68)
-    const hy = Math.max(0.32, r.sy * 0.62)
-    const hz = Math.max(0.35, r.sz * 0.68)
-    const cy = shape ? r.y : r.y + hy * 0.72
+  /** Every solid stone is as solid as its near mesh is drawn, never a box around it (#830). */
+  private addSolidCollider(r: MarsRock, shape: THREE.BufferGeometry): void {
     this.rotEuler.set(r.pitch, r.yaw, r.roll, 'YXZ')
     const q = this.rotQuat.setFromEuler(this.rotEuler)
     const spec: SolidRockSpec = {
-      x: r.x, y: cy, z: r.z, hx, hy, hz,
+      x: r.x, y: r.y, z: r.z,
       qx: q.x, qy: q.y, qz: q.z, qw: q.w,
       shape, scale: r, collider: null, wx: NaN, wz: NaN,
     }
@@ -771,11 +765,11 @@ export class MarsRocks implements System {
       return
     }
     const collider = this.createSpecCollider(spec, r.x, r.z)
-    this.colliders.push({ collider, x: r.x, y: cy, z: r.z, wx: r.x, wz: r.z })
+    this.colliders.push({ collider, x: r.x, y: r.y, z: r.z, wx: r.x, wz: r.z })
   }
 
   private createSpecCollider(s: SolidRockSpec, wx: number, wz: number): RAPIER.Collider {
-    const desc = (s.shape ? graniteCollider(graniteSurface(s.shape, s.scale)) : RAPIER.ColliderDesc.cuboid(s.hx, s.hy, s.hz))
+    const desc = graniteCollider(graniteSurface(s.shape, s.scale))
       .setTranslation(wx, s.y, wz)
       .setFriction(0.85)
       .setRestitution(0.15)

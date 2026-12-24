@@ -1,5 +1,6 @@
 /** Tab-local recovery. Read before building terrain; restore only after room welcome. */
 import { longFrames } from './longFrames'
+import { holdRestoredOverlap } from './restoredOverlap'
 import { Vector3, Quaternion } from 'three/webgpu'
 import { params, worldSeed, type ParamValue } from '../../shared/params'
 import type { Game, System } from './Game'
@@ -186,6 +187,8 @@ export class ResumeSession implements System {
       o.player.body.setRotation(q, true)
       o.player.body.setLinvel(new Vector3(...s.v), true)
       o.player.body.setAngvel(new Vector3(...s.w), true)
+      // Scenery may have changed shape since the save: let the vehicle drive out of it (#830).
+      if (o.game.world) holdRestoredOverlap(o.game.world, o.player)
       // Reset both interpolation endpoints to the restored pose.
       o.player.postPhysics(0); o.player.postPhysics(0)
       o.game.input.state.special = s.special

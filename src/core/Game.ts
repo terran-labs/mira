@@ -77,6 +77,7 @@ import { climbShowroomStandIns, drawCoveredShowroomVariant, syncShowroomEnvironm
 import { PipelineCounter } from './performanceHistory'
 import { setNativeFrameRate, thermalStatus } from './thermal'
 import { FIXED_DT, RAPIER, createWorld, initPhysics } from './physics'
+import { restoredOverlapStep } from './restoredOverlap'
 import { advanceCaptureClock, beginCaptureClock, capturing, endCaptureClock, enterCaptureStep, leaveCaptureStep } from './clock'
 import type { CapturedFrame, CaptureLens, FrameGrabber, LensView, MatteFrame, MatteSubject, SubjectMatte } from './captureFrame'
 
@@ -195,15 +196,17 @@ type RapierWorldInternals = RAPIER.World & {
  */
 export function stepPhysicsWorld(world: RAPIER.World): void {
   const w = world as RapierWorldInternals
+  // Null in ordinary play: only a vehicle restored inside something needs contacts filtered (#830).
+  const passing = restoredOverlapStep(world)
   if (w.physicsPipeline && w.softBodies && w.softBodies.len() === 0 && w.bodies && w.colliders) {
     w.physicsPipeline.step(
       w.gravity, w.integrationParameters, w.islands, w.broadPhase, w.narrowPhase,
       w.bodies, w.colliders, w.softBodies, w.impulseJoints, w.multibodyJoints,
-      w.ccdSolver, undefined, undefined,
+      w.ccdSolver, passing?.events, passing?.hooks,
     )
     return
   }
-  world.step()
+  world.step(passing?.events, passing?.hooks)
 }
 
 /** A normal frame through the production post chain, drawn with the entry overlay opaque. */

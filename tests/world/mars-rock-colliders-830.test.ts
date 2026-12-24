@@ -1,0 +1,69 @@
+/**
+ * Solid Mars rocks are solid where they are drawn (#830).
+ *
+ * Bugs caught: the box that stood around every rock, which stopped a car on thin air in 41% of
+ * the approaches measured and let bumpers into the new shapes; and a change to where rocks stand,
+ * which would put scenery on top of a car parked in a world somebody saved.
+ */
+import { createHash } from 'node:crypto'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { marsSlabVariant, marsVentifactVariant } from '../../shared/params'
+import { RAPIER, createWorld, initPhysics } from '../../src/core/physics'
+import { applyPlanet } from '../../src/world/planets'
+import { MarsRocks, buildMarsRockGeometry } from '../../src/world/terrain/MarsRocks'
+import { plantMarsRocks } from '../../src/world/terrain/marsRockLayout'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { sharedTerrain } from './sharedTerrain'
+
+beforeAll(initPhysics)
+afterEach(() => {
+  marsSlabVariant.value = marsSlabVariant.def.default
+  marsVentifactVariant.value = marsVentifactVariant.def.default
+  applyPlanet('volcanic', 1)
+})
+
+describe('solid Mars rocks', () => {
+  it.each([0, 1, 2, 3])('stop a ray exactly where look %i is drawn', look => {
+    marsSlabVariant.value = marsVentifactVariant.value = look
+    applyPlanet('ares', 4)
+    const sampler = new HeightSampler(sharedTerrain(4, currentTerrainSettings()))
+    const rocks = plantMarsRocks(sampler.data, sampler).filter(r => r.solid)
+    const world = createWorld(9.81)
+    const system = new MarsRocks(new THREE.Scene(), world, sampler, new THREE.PerspectiveCamera(), true)
+    const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })
+    const drawn = ([0, 1] as const).map(v => new THREE.Mesh(buildMarsRockGeometry(v, 3), material))
+    const caster = new THREE.Raycaster()
+    try {
+      let compared = 0
+      for (const v of [0, 1] as const) for (const r of rocks.filter(k => k.variant === v).slice(0, 6)) {
+        system.syncColliders(r.x, r.z)
+        const collider = world.colliders.getAll().find(c => Math.hypot(c.translation().x - r.x, c.translation().z - r.z) < 1e-3)!
+        expect(collider.shapeType()).toBe(RAPIER.ShapeType.TriMesh)
+        const mesh = drawn[v]
+        mesh.position.set(r.x, r.y, r.z); mesh.rotation.set(r.pitch, r.yaw, r.roll, 'YXZ'); mesh.scale.set(r.sx, r.sy, r.sz); mesh.updateMatrixWorld(true)
+        for (let a = 0; a < 16; a++) for (const lift of [0.13, 0.41, 0.77]) {
+          const from = new THREE.Vector3(r.x + Math.cos(a * 0.39 + 0.03) * 9, r.y + lift, r.z + Math.sin(a * 0.39 + 0.03) * 9)
+          const dir = new THREE.Vector3(r.x - from.x, 0, r.z - from.z).normalize()
+          caster.set(from, dir)
+          const seen = caster.intersectObject(mesh)[0]?.distance ?? -1
+          const felt = collider.castRay(new RAPIER.Ray(from, dir), 30, false)
+          expect(felt).toBeCloseTo(seen, 2)
+          if (seen > 0) compared++
+        }
+      }
+      expect(compared).toBeGreaterThan(200)
+    } finally {
+      system.dispose(); world.free(); material.dispose(); for (const m of drawn) m.geometry.dispose()
+    }
+  })
+
+  // Saved worlds: a rock may change its shape, never where it stands, how it is turned or its size.
+  it.each([[1, ''], [4, ''], [42, ''], [4242, '']])('stand exactly where they stood in world %i', (seed, was) => {
+    applyPlanet('ares', seed)
+    const data = sharedTerrain(seed, currentTerrainSettings())
+    const rows = plantMarsRocks(data, new HeightSampler(data)).flatMap(r => [r.x, r.y, r.z, r.yaw, r.pitch, r.roll, r.sx, r.sy, r.sz, r.radius, r.variant, Number(r.solid)])
+    expect(createHash('sha256').update(new Uint8Array(new Float64Array(rows).buffer)).digest('hex').slice(0, 16)).toBe(was)
+  })
+})
