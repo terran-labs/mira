@@ -2,7 +2,7 @@
 // (skins/sharedPlain.ts). Bugs it catches: an unmerged part, a far faced copy or a silhouette
 // building a program of its own (70 to 80 KB of WGSL each on a cold entry); a part drawn with a
 // colour copied when it was made, so a later recolour misses it; a textured or see-through part
-// forced into the palette, which cannot draw it.
+// forced into the palette, which cannot draw it; a second vehicle's glass building the shader again.
 import { afterEach, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { params } from '../../shared/params'
@@ -81,6 +81,27 @@ it('draws an unmerged plain part with the merged body\'s shader, reading its own
     // Parts the palette cannot draw keep a material of their own.
     for (const m of [decal.material, glass.material] as T.Material[]) expect(m.userData.paletteDrawn).toBeUndefined()
   } finally { dispose() }
+})
+
+it('gives every vehicle\'s own see-through part one shader graph, each with its own colour', () => {
+  params.set(vehicleShading.def.id, 0)
+  const pane = (color: number) => {
+    const { owner: vehicle, at } = owner(), root = new T.Group()
+    const mesh = new T.Mesh(new T.BoxGeometry(), setRole(new T.MeshStandardMaterial({ color, transparent: true, opacity: .86 }), 'trim'))
+    root.add(mesh); vehicle.add(root)
+    const source = mesh.material, dispose = applySharedPlainShowroom(root)
+    at(5, false)
+    return { material: mesh.material as T.Material as T.MeshStandardNodeMaterial, source, dispose }
+  }
+  const a = pane(0x030508), b = pane(0x884422)
+  try {
+    expect(a.material).not.toBe(b.material)
+    expect(isWaterHalfMaterial(a.material)).toBe(true)
+    // Three looks a built shader up by this key.
+    expect(b.material.customProgramCacheKey()).toBe(a.material.customProgramCacheKey())
+    expect(b.material.color).toBe(b.source.color)
+    expect(b.material.emissive).toBe(b.source.emissive)
+  } finally { a.dispose(); b.dispose() }
 })
 
 it('draws a far faced copy with the same shader, reading the part it copies', () => {

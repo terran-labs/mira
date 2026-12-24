@@ -250,6 +250,7 @@ export function applySharedPlainShowroom(root: T.Object3D, options: { metallicPa
   const decorate: Decorate = Object.assign((group: T.Object3D) => {
     const packed = new Map<StandardNode, PackedGraph>()
     const basic = new Map<T.Mesh, Standard>()
+    const split = new Set<StandardNode>()
     const palette = new Map<Standard, StandardNode>()
     group.traverse(object => {
       if (!(object instanceof T.Mesh) || Array.isArray(object.material)) return
@@ -299,6 +300,9 @@ export function applySharedPlainShowroom(root: T.Object3D, options: { metallicPa
         packed.set(source, graph)
       } else if (source instanceof T.MeshStandardMaterial) {
         basic.set(object, source)
+      } else if (source instanceof T.MeshStandardNodeMaterial && !source.emissiveNode) {
+        // Glass split at the waterline (showroom.ts plainSplit): the converted parts' glow, not a graph a vehicle.
+        split.add(source)
       }
     })
 
@@ -318,12 +322,16 @@ export function applySharedPlainShowroom(root: T.Object3D, options: { metallicPa
       }
       mesh.material = material
     }
+    for (const material of split) {
+      material.emissiveNode = emission
+      material.userData.lavaGlow = plainEmission !== undefined
+    }
     addLavaGlow(group)
     for (const [material, graph] of packed) {
       graph.decorated ??= material.emissiveNode ?? undefined
       material.emissiveNode = graph.decorated ?? null
     }
-    for (const material of converted.values()) {
+    for (const material of [...converted.values(), ...split]) {
       plainEmission ??= material.emissiveNode ?? undefined
       material.emissiveNode = plainEmission ?? null
     }

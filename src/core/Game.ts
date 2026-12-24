@@ -1062,7 +1062,8 @@ export class Game {
   private readonly preparations: PlayPreparation[] = []
   /**
    * Build what `look` needs to be drawn beside the frames of play, before it is shown: for a model whose
-   * files arrive after the covered entry is over (#1008). `look` must be out of the scene. True once built.
+   * files arrive after the covered entry is over (#1008). `look` is out of the scene, or hidden on its
+   * vehicle (PlayPreparation). True once built.
    */
   prepareInPlay(look: THREE.Object3D, expose: (draw: () => void) => void, signal: AbortSignal): Promise<boolean> {
     const preparation = new PlayPreparation(look, expose, signal)

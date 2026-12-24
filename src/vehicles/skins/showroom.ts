@@ -169,8 +169,9 @@ interface Warm { key: string; group: T.Group | null; drawn: boolean; frames: num
 const warmQueue: Warm[] = []
 /** Counts for automated checks: sets warmed, turns given up or cancelled, and proxies now in a scene. */
 /**
- * A distant part's single-sided copy (applyShowroom faceForward) to the plain part it copies: a
- * decoration that reads a part's live values (its paint, sharedPlain.ts) reads them there.
+ * A distant part's single-sided copy (applyShowroom faceForward), or a see-through part's copy split at
+ * the waterline, to the plain part it copies: a decoration that reads a part's live values (its paint,
+ * sharedPlain.ts) reads them there.
  */
 export const twinSources = new WeakMap<T.Material, T.MeshStandardMaterial>()
 
@@ -2401,6 +2402,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
           node.color = source.color
           node.emissive = source.emissive
           node.userData = { ...source.userData, cloudedTransparency: true }
+          if (sharePlainPacked) twinSources.set(node, source)
           variant = weighWaterHalf(node)
           shared.set(source, variant)
           built.add(variant)

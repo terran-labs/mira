@@ -5,7 +5,8 @@
  * built first: a parked twin of the truck wears the body, and play builds the twin's pipelines beside
  * its own frames (core/playPreparation.ts). Trucks of one kind share them, as parked bots' do. The
  * twin stays until the truck has drawn a few frames, since the renderer frees a pipeline with its last
- * user.
+ * user. For a truck whose body replaces its stand-in's parts as it mounts (Omega); one whose body hangs
+ * beside the stand-in prepares the body itself (Cyber.buildBeside).
  */
 import type { Game } from '../core/Game'
 import type { Vehicle } from './Vehicle'

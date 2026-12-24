@@ -1,6 +1,6 @@
 // A real drive of #1008: New World for Me with the room service away, then back.
 //
-//   node tools/new-world-room-away.mjs <folder for frames> [desktop|phone] [--built <dist>] [--all-away] [--biome <id>] [--vehicle <kind>] [--switch <kind>] [--hang]
+//   node tools/new-world-room-away.mjs <folder for frames> [desktop|phone] [--built <dist>] [--all-away] [--biome <id>] [--vehicle <kind>] [--switch <kind>] [--hang] [--gfx <level>]
 //
 // --built serves a production build instead of the dev server: the only one to time an entry on.
 // --all-away stops the page's own server too once the card is open, so nothing answers: every
@@ -28,6 +28,7 @@ const out = resolve(process.argv[2] ?? join(tmpdir(), 'mira-1008-frames'))
 const flag = name => { const at = process.argv.indexOf(name); return at < 0 ? undefined : process.argv[at + 1] }
 const only = process.argv[3]?.startsWith('--') ? undefined : process.argv[3]
 const built = flag('--built'), allAway = process.argv.includes('--all-away')
+const gfx = flag('--gfx') ?? '1'
 const biome = flag('--biome') ?? 'volcanic', vehicle = flag('--vehicle'), switchTo = flag('--switch'), hang = process.argv.includes('--hang')
 assert.ok(!only || only === 'desktop' || only === 'phone', `unknown size: ${only}`)
 mkdirSync(out, { recursive: true })
@@ -164,7 +165,7 @@ try {
       }
     })
 
-    await page.goto(`${base}?gfx=1${vehicle ? `&vehicle=${vehicle}` : ''}`, { waitUntil: 'commit' })
+    await page.goto(`${base}?gfx=${gfx}${vehicle ? `&vehicle=${vehicle}` : ''}`, { waitUntil: 'commit' })
     await page.waitForFunction(id => window.mira?.shell && document.querySelector(`.galaxy-label[data-world="${id}"], .galaxy-world-key[data-world="${id}"]`), biome, { timeout: 120_000 })
     await page.evaluate(() => {
       window.__drive1008 = 'same page'
@@ -242,10 +243,10 @@ try {
     // The vehicle may still be rolling. A move by the game would be a jump: sample its place
     // ten times a second from here to the end and look at the longest single step.
     await page.evaluate(hours => {
-      const track = window.__track1008 = { gap: 0, longest: 0, excess: 0, last: null, speed: 0, hours: [] }
+      const track = window.__track1008 = { gap: 0, slow: [], longest: 0, excess: 0, last: null, speed: 0, hours: [] }
       // The longest wait between two frames: what a piece arriving in view costs.
       let drawn = performance.now()
-      const tick = () => { const at = performance.now(); track.gap = Math.max(track.gap, at - drawn); drawn = at; requestAnimationFrame(tick) }
+      const tick = () => { const at = performance.now(), gap = at - drawn; track.gap = Math.max(track.gap, gap); if (gap > 100) track.slow.push([Math.round(at), Math.round(gap)]); drawn = at; requestAnimationFrame(tick) }
       requestAnimationFrame(tick)
       let sky
       let place
@@ -290,11 +291,12 @@ try {
       // been built for before it is mounted, so nothing under the player's own vehicle is built.
       if (switchTo) await page.evaluate(() => {
         const mira = window.mira, backend = mira.game.renderer.backend
-        const { createNodeBuilder, createRenderPipeline } = backend, log = window.__built1008 = { seen: [], mounted: null }
+        const { createNodeBuilder, createRenderPipeline } = backend, log = window.__built1008 = { seen: [], mounted: null, from: performance.now() }
         const whose = object => {
+          // A micrometre tall is a body being built for ahead of its mount (core/playPreparation.ts).
           for (let o = object; o; o = o.parent) {
+            if (o.scale.x === 1e-6) return 'ahead'
             if (o === mira.player.object) return 'truck'
-            if (o.parent === mira.game.scene && o.scale.x === 1e-6) return 'twin'
           }
           return 'world'
         }
@@ -318,11 +320,16 @@ try {
       if (switchTo) {
         const built = await page.evaluate(() => { const { seen, mounted } = window.__built1008; return seen.map(one => ({ ...one, at: mounted === null ? null : Math.round(one.at - mounted) })) })
         const of = whose => built.filter(one => one.whose === whose), list = ones => JSON.stringify(ones.slice(0, 12).map(one => `${one.at} ms ${one.what} ${one.name}`))
-        const twin = of('twin'), truck = of('truck')
-        console.log(`${view.name} built ahead for the ${switchTo}: ${twin.filter(one => one.what === 'shader').length} shaders, ${twin.filter(one => one.what === 'pipeline').length} pipelines, ${twin.filter(one => one.waits).length} of them waited for; for the rest of the world: ${of('world').length}`)
+        const ahead = of('ahead'), truck = of('truck')
+        console.log(`${view.name} built ahead for the ${switchTo}: ${ahead.filter(one => one.what === 'shader').length} shaders, ${ahead.filter(one => one.what === 'pipeline').length} pipelines, ${ahead.filter(one => one.waits).length} of them waited for; for the rest of the world: ${of('world').length}`)
         record(`${view.name}: mounting the ${switchTo}'s body builds nothing`, truck.length === 0, truck.length ? list(truck) : 'no shader and no pipeline')
       }
       console.log(`${view.name} longest frame while the pieces arrived: ${await page.evaluate(() => Math.round(window.__track1008.gap))} ms`)
+      // Where the long frames fall: [end, length] in ms from just before the server came back.
+      if (switchTo) console.log(`${view.name} frames over 100 ms:`, JSON.stringify(await page.evaluate(() => {
+        const { seen, mounted, from } = window.__built1008, since = at => at === null ? null : Math.round(at - from)
+        return { slow: window.__track1008.slow.filter(([at]) => at > from).map(([at, gap]) => [since(at), gap]), mounted: since(mounted), built: seen.map(one => `${since(one.at)} ${one.whose} ${one.what} ${one.name}`) }
+      })))
     }
 
     // The room service comes back behind the player.

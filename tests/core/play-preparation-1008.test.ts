@@ -58,6 +58,21 @@ describe('a model built for in play', () => {
     expect(seen.every(one => one.worldDrawn && one.behind && one.bodySize < 1e-5)).toBe(true)
   })
 
+  it('a body that hangs hidden on its vehicle is built for where it hangs, and is hidden again after each draw', async () => {
+    const { scene, camera, look, body, renderer, asked, seen, draw, arrive } = play()
+    const truck = new THREE.Group().add(look)
+    scene.add(truck); look.visible = false; look.scale.setScalar(2)
+    const work = new PlayPreparation(look, make => make(), new AbortController().signal)
+    for (let i = 0; i < 40 && !work.over; i++) {
+      work.frame(renderer, scene, camera, draw)
+      expect([look.parent, look.visible, look.scale.x, look.position.x]).toEqual([truck, false, 2, 40])
+      arrive(); await tick()
+    }
+    expect(await work.done).toBe(true)
+    expect(asked.filter(one => one.object === body)).toEqual([{ object: body, async: true }])
+    expect(seen.every(one => one.bodySize < 1e-5)).toBe(true)
+  })
+
   it('given up, it settles at once and leaves nothing in the scene', async () => {
     const { scene, camera, look, world, renderer, draw } = play(), stop = new AbortController()
     const work = new PlayPreparation(look, make => make(), stop.signal)

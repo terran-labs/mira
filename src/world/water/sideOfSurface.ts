@@ -552,6 +552,11 @@ export function syncWaterHalves(cameraY?: number): void {
   }
 }
 
+/** Draw every beyond-water clone under `root` in the next draw, wherever it is, as a covered draw does; the next sync culls them again. */
+export function showWaterHalves(root: THREE.Object3D): void {
+  if (hasWaterSplit()) root.traverse(o => { if (o.userData.waterFarHalf === true) o.visible = true })
+}
+
 /** CPU twin of the half weight, for tests: `cameraBelow` 0 or 1, `surface` the sea surface there. */
 export function beyondSurface(y: number, surface: number, cameraBelow: number): number {
   const u = Math.min(1, Math.max(0, (SIDE_BAND - (y - surface)) / (2 * SIDE_BAND)))

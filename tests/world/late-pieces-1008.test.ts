@@ -95,9 +95,12 @@ describe('pieces that could not be fetched arrive later (#1008)', () => {
     await vi.waitFor(() => expect(looks).toHaveLength(1), 20_000)
     truck.update(1 / 60, 1); await settle()
     expect(truck.bodyReady, 'mounted before its pipelines were built').toBe(false)
-    expect(looks[0].parent, 'the twin is only in the scene inside a draw').toBeNull()
+    // Cyber's own new body waits hidden on the truck; Omega's parked twin stays out of the scene.
+    if (kind === 'cyber') expect([truck.object.children.includes(looks[0]), looks[0].visible]).toEqual([true, false])
+    else expect(looks[0].parent).toBeNull()
     built(true)
     await vi.waitFor(() => expect(truck.bodyReady).toBe(true), 20_000)
+    if (kind === 'cyber') expect(looks[0].visible).toBe(true)
     truck.dispose()
   }, 60_000)
 
