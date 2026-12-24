@@ -142,6 +142,8 @@ export class Rey extends Vehicle {
   private liveDetail = false
   private resetMotion = true
   private readonly remoteContact = { point: new THREE.Vector3(), normal: new THREE.Vector3() }
+  private readonly localGroundNormal = new THREE.Vector3(0, 1, 0)
+  private remoteSupport = false
   private readonly supportOffset = new THREE.Vector3()
   private readonly supportTorque = new THREE.Vector3()
   private readonly footProbe = (x: number, z: number, referenceY: number, out: ReyGroundContact): boolean => {
@@ -149,6 +151,16 @@ export class Rey extends Vehicle {
     if (Math.abs(sample.surfaceY - (referenceY - REY_REST_HEIGHT)) > 0.55) return false
     out.point.set(x, sample.surfaceY, z)
     out.normal.set(sample.nx, sample.ny, sample.nz)
+    return true
+  }
+  // A distant rider shares one tangent plane across both soles and the tail.
+  // Use the same ground query as the close view so bridges still win over the valley below.
+  private readonly remotePlane = (x: number, z: number, referenceY: number, out: ReyGroundContact): boolean => {
+    const { point, normal } = this.remoteContact
+    const height = point.y - ((x - point.x) * normal.x + (z - point.z) * normal.z) / normal.y
+    if (Math.abs(height - (referenceY - REY_REST_HEIGHT)) > .55) return false
+    out.point.set(x, height, z)
+    out.normal.copy(normal)
     return true
   }
   private detachShowroom?: () => void
@@ -524,6 +536,7 @@ export class Rey extends Vehicle {
 
     // Copy the centre sample before the four suspension probes reuse the sampler.
     const { liquidY, isLiquid, nx, ny, nz, surfaceVy } = gnd
+    this.localGroundNormal.set(nx, ny, nz)
     const supportCount = this.boardActive ? this.applyBoardSupport(dt, m, g, p, v, w, surfaceY - gnd.surfaceY) : 0
     const footY = p.y - REY_REST_HEIGHT
     const clearance = footY - surfaceY
@@ -1108,6 +1121,19 @@ export class Rey extends Vehicle {
     }
     const { x, y, z } = this.object.position
     const near = this.hoverboard.detail === 0
+    if (!this.isLocal && !showBoard) {
+      const { point } = this.remoteContact
+      // Refresh after half a capsule radius of travel, including a landing or change of floor.
+      if (near || this.resetMotion || !this.remoteSupport ||
+          Math.hypot(x - point.x, y - REY_REST_HEIGHT - point.y, z - point.z) > CAPSULE_RADIUS * .5) {
+        this.remoteSupport = this.footProbe(x, z, y, this.remoteContact)
+      }
+    } else this.remoteSupport = false
+    // Fast uphill travel is not a jump. Judge takeoff by speed away from the surface.
+    const normal = this.isLocal ? this.localGroundNormal : this.remoteContact.normal
+    const separation = v.x * normal.x + v.y * normal.y + v.z * normal.z
+    const grounded = this.isLocal ? this.groundedNow
+      : showBoard ? Math.abs(v.y) < 1.8 : this.remoteSupport && Math.abs(separation) < 1.8
     const pose: ReyPoseInput = {
       dt,
       riderName: this.name,
@@ -1115,11 +1141,9 @@ export class Rey extends Vehicle {
       speed: horizSpd,
       forwardSpeed: fwdSpd,
       lateralSpeed: latSpd,
-      verticalSpeed: v.y,
+      verticalSpeed: grounded && !showBoard ? separation : v.y,
       steer: this.input.x,
-      grounded: this.isLocal
-        ? this.groundedNow
-        : Math.abs(v.y) < 1.8 && (showBoard || !near || this.footProbe(x, z, y, this.remoteContact)),
+      grounded,
       boardBlend: this.hoverboard.deployed,
       bankRad: this.isLocal ? this.bankRad : renderedBank,
       glideBlend: this.glideBlend,
@@ -1129,8 +1153,7 @@ export class Rey extends Vehicle {
       crouch: this.crouchPulse,
       boardActive: showBoard,
       physicalBank: true,
-      // Remote silhouettes do not need collision queries for each boot.
-      terrain: near ? this.footProbe : undefined,
+      terrain: near ? this.footProbe : this.remoteSupport ? this.remotePlane : undefined,
       swimming: near && !showBoard && (this.terrain.liquidHeightAt?.(x, z, y) ?? -Infinity) > y - 0.55,
       reset: this.resetMotion,
     }

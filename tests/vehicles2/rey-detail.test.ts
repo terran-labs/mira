@@ -5,7 +5,7 @@ import { initPhysics } from '../../src/core/physics'
 import { vehicleDetail } from '../../src/vehicles/Vehicle'
 import { Rey } from '../../src/vehicles/rey/Rey'
 import { reyDetailLevel, type ReyDetail } from '../../src/vehicles/rey/detail'
-import { reyNearPixels } from '../../src/vehicles/rey/params'
+import { REY_REST_HEIGHT, reyNearPixels } from '../../src/vehicles/rey/params'
 import { DETAIL_FAR_RATIO, detailLevel, vehicleDetailNear } from '../../src/vehicles/skins/mergeStatic'
 import { harness } from './harness'
 
@@ -74,6 +74,50 @@ describe('Rey’s detail selection', () => {
         expect(reyDetailLevel(distance, true, last, band, undefined, 348)).toBe(expected)
         expect(reyDetailLevel(distance, true, last, band, camera, 0)).toBe(expected)
       }
+    }
+  })
+
+  it('keeps both boots seated on a cross slope as a distant rider comes into view', () => {
+    const h = harness(9.81, false)
+    const slope = .31
+    const normal = new Vector3(-slope, 1, 0).normalize()
+    h.terrain.heightAt = x => x * slope
+    h.terrain.normalAt = (_x, _z, out) => out.copy(normal)
+    const camera = new PerspectiveCamera(80, 1)
+    Object.assign(h.game, { camera })
+    const rey = new Rey(h.game, h.terrain, new Vector3(0, REY_REST_HEIGHT, 0))
+    rey.isLocal = false
+    const boots = [rey.rig.leftLeg.ankle, rey.rig.rightLeg.ankle]
+    const sole = () => boots.map(ankle => ankle.localToWorld(new Vector3(0, -.109, -.039)))
+    try {
+      let planted: Vector3[] | undefined
+      for (const [level, distance] of [[2, FAR_DISTANCE * 2], [1, NEAR_DISTANCE * 2], [0, 3]]) {
+        camera.position.z = distance
+        rey.update(1 / 60, 1)
+        expect(rey.rig.detail).toBe(level)
+        const start = planted ?? sole()
+        planted = start
+        sole().forEach((p, side) => {
+          expect(p.distanceTo(start[side])).toBeLessThan(1e-5)
+          expect(p.y).toBeCloseTo(slope * p.x, 5)
+          const up = new Vector3(0, 1, 0).transformDirection(boots[side].matrixWorld)
+          expect(up.dot(normal)).toBeCloseTo(1, 5)
+        })
+      }
+      // He can climb faster than the vertical threshold used to recognise a jump.
+      // Running parallel to the slope should still put a boot down.
+      const start = rey.footfalls
+      const speed = 11
+      for (let i = 1; i <= 36; i++) {
+        const x = i * speed / 60
+        rey.snapPose(new Vector3(x, REY_REST_HEIGHT + slope * x, 0), rey.object.quaternion)
+        rey.body.setLinvel({ x: speed, y: speed * slope, z: 0 }, true)
+        rey.update(1 / 60, 1)
+      }
+      expect(rey.footfalls).toBeGreaterThan(start)
+    } finally {
+      rey.dispose()
+      h.world.free()
     }
   })
 
