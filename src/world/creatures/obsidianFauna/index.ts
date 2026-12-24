@@ -297,21 +297,30 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
   function planWalkOver(guest: WorldPerson, simTime: number) {
     const leader = animals[0].pose
     const gx = leader.x + dxW(leader.x, guest.x), gz = leader.z + dxW(leader.z, guest.z)
+    // Everyone is home before the first of them has to step off, so the file leaves as one.
+    let common = Infinity
+    for (let i = 0; i < animals.length; i++) common = Math.min(common, creatureStanding(pack.plan, 0, i, shown, standing))
     const trips: (CreatureVisit | undefined)[] = []
-    for (let i = 0; i < animals.length; i++) {
+    let why = ''
+    for (let i = 0; i < animals.length && !why; i++) {
       // Each sets off a beat after the one in front and stops a little further back, so they
       // arrive as a line; the smallest notices last.
-      const delay = .8 * i + (i === EMBERLING_LATE ? 1.6 : 0)
-      const spare = creatureStanding(pack.plan, 0, i, shown, standing) - 3 - delay
-      trips.push(spare > 8 ? planVisit(group, i, standing, Math.ceil(shown * 2) / 2 + delay, gx, gz, spare,
-        { near: 3, far: 18, keeps: 2.4 + .6 * i, maxWalk: 9, rest: 9, least: 2.5 }) : undefined)
+      const delay = .6 * i + (i === EMBERLING_LATE ? 1.2 : 0)
+      creatureStanding(pack.plan, 0, i, shown, standing)
+      const spare = common - 2.5 - delay
+      const trip = spare > 6 ? planVisit(group, i, standing, Math.ceil(shown * 2) / 2 + delay, gx, gz, spare,
+        { near: 3, far: 18, keeps: 2.4 + .6 * i, maxWalk: 9, rest: 9, least: 2 }) : undefined
+      if (!trip) why = `member ${i} could not plan a walk with ${spare.toFixed(1)} s in hand`
+      trips.push(trip)
     }
     // It is the pack that comes over or nobody: one Emberling left behind would look worried.
-    if (trips.every(Boolean)) {
+    if (!why) {
       for (let i = 0; i < animals.length; i++) animals[i].trip = trips[i]
       visitor = guest.id
       nextVisit = Math.max(...trips.map(trip => trip!.end)) + 25
     } else nextVisit = simTime + 5
+    // For tools and tests: why the last walk-over did or did not happen.
+    top.userData.walkOver = why || 'came'
   }
 
   function update(seconds: number) {
@@ -393,7 +402,7 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
       // The walk over starts only from a lookout with all five standing, and only where trips
       // are this client's to decide.
       if (patient && !creatureRoom() && simTime > nextVisit && !animals.some(animal => animal.trip) &&
-          animals.every(animal => !animal.pose.moving && animal.pose.look > .99 && animal.frame.hop === 0 && animal.pose.until > 18)) {
+          animals.every(animal => !animal.pose.moving && animal.pose.look > .99 && animal.frame.hop === 0 && animal.pose.until > 15)) {
         planWalkOver(patient, simTime)
       }
     }
