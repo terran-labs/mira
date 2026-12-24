@@ -13,7 +13,7 @@
 import './voice.css'
 import type { ClientMessage, ServerMessage } from '../../shared/protocol'
 import { params } from '../../shared/params'
-import { DEFAULT_VOICE_CHANNEL, voiceOn, type VoiceChannel, type VoiceEndReason } from '../../shared/voice'
+import { DEFAULT_VOICE_CHANNEL, voiceOn, type VoiceChannel, type VoiceEndReason, VOICE_RENEW_COVER_MS, VOICE_RENEW_HARD_BYTES, VOICE_RENEW_MIN_AGE_MS, VOICE_RENEW_SOFT_BYTES, VOICE_ROSTER_GRACE_MS } from '../../shared/voice'
 import type { GameAudio, Position } from '../audio'
 import { VoiceSession, type VoiceServerMessage } from './VoiceSession'
 import { describeFailure, failureName } from './captureFailure'
@@ -49,6 +49,8 @@ export interface VoiceHost {
   overlay?: HTMLElement
   /** The sidebar covers play: the card has the same controls, so the chip steps aside. */
   panelsOpen?(): boolean
+  /** The player's own pause holds: the panels are out of sight, whatever panelsOpen says. */
+  paused?(): boolean
   /** True while the player is typing in Chat or another text input. */
   isTyping?(): boolean
 }
@@ -96,6 +98,12 @@ const RETRY_DELAY_MS = 1_500
 /** Tries in a row before giving up; a session that stayed live this long starts the count again. */
 const RETRY_LIMIT = 4
 const RETRY_RESET_MS = 20_000
+
+// The player's own pause keeps voice (#966), but it stops the game loop that drives this control.
+/** With no frame for this long the loop is taken as stopped, and the control drives itself. */
+const LOOP_STOPPED_MS = 250
+/** How often it then does: often enough for the talking marks. */
+const SELF_STEP_MS = 100
 
 export class VoiceControl {
   private readonly body = document.createElement('div')
@@ -154,6 +162,36 @@ export class VoiceControl {
   private readonly onVoiceChange?: () => void
   private readonly unsubscribe: () => void
   private readonly pageExit = () => this.stop(true, 'page')
+  /**
+   * The page is hidden: another tab, another app, or a locked phone. The player cannot hear the
+   * room then (the game's sound stops with the page), so their microphone must not send. It is
+   * muted under this flag, apart from the player's own mute (`keptMute`), which is what comes
+   * back when the page does. The game loop does not run while hidden, hence a listener.
+   */
+  private away = false
+  private readonly onVisibility = () => {
+    const away = document.hidden === true
+    if (away === this.away) return
+    this.away = away
+    this.applyMute()
+  }
+  /** The mute the session should have now: the player's own, or the hidden page's. */
+  private get wantMute(): boolean { return this.keptMute || this.away }
+  /** What the room was last told of this session's microphone (#966); undefined until it is told. */
+  private micTold?: boolean
+  private tellMic(): void {
+    const session = this.session
+    if (!session || session.state.status !== 'live' || this.host.switches.listenOnly) return
+    const open = !session.state.muted
+    if (open === this.micTold) return
+    this.micTold = open
+    this.host.send({ type: 'voice-mic', open })
+  }
+  private applyMute(): void {
+    const session = this.session
+    if (!session || session.state.status !== 'live' || this.host.switches.listenOnly) return
+    if (session.state.muted !== this.wantMute) session.setMuted(this.wantMute)
+  }
   private readonly onKeyDown = (event: KeyboardEvent) => {
     if (event.repeat || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
     if (event.code !== 'KeyM') return
@@ -221,9 +259,17 @@ export class VoiceControl {
     window.addEventListener('keydown', this.onKeyDown)
     // A headset plugged in or pulled out while voice is on updates the list.
     globalThis.navigator?.mediaDevices?.addEventListener?.('devicechange', this.onDevices)
+    document.addEventListener('visibilitychange', this.onVisibility)
+    this.away = document.hidden === true
     this.render()
   }
 
+  /** What the controls show that no message announces: a change in it draws them again. */
+  private get lookKey(): number {
+    return (this.host.isHost() ? 1 : 0) | (voiceOn.value ? 2 : 0) | (this.driving ? 4 : 0) | (this.panelsShown ? 8 : 0) | (this.host.paused?.() === true ? 16 : 0)
+  }
+  /** The Voice tab can be seen, so the chip steps aside. A pause hides the panels, open or not, and keeps the chip. */
+  private get panelsShown(): boolean { return this.host.panelsOpen?.() === true && this.host.paused?.() !== true }
   private get live(): boolean { return this.session?.state.status === 'live' }
 
   /** The room offers voice and the socket is up. A different room ends the wish to be in voice: other people are there. */
@@ -248,13 +294,15 @@ export class VoiceControl {
     if (!this.connected || !voiceOn.value || !this.driving || this.starting || this.session) return
     const epoch = ++this.epoch
     this.starting = true
+    this.micTold = undefined
+    this.ticker ??= setInterval(this.tick, SELF_STEP_MS)
     this.message = ''
     // A return (the choice is still standing) keeps the mute and the channel; a fresh tap does not.
     const returning = this.wanted
     if (!returning) { this.keptMute = false; this.keptChannel = DEFAULT_VOICE_CHANNEL }
     try {
       const session = this.session = new VoiceSession({
-        muted: this.keptMute,
+        muted: this.wantMute,
         listenOnly: this.host.switches.listenOnly,
         inputId: rememberedMic(),
         echoCancellation: this.host.switches.echoCancellation,
@@ -265,6 +313,7 @@ export class VoiceControl {
         onState: state => {
           if (this.session !== session) return
           if (state.status === 'error' || (state.status === 'off' && state.ended)) {
+            this.renewing = false
             const again = this.wanted && (state.ended ? RETRY_ENDS.has(state.ended) : RETRY_FAILURES.has(state.failure ?? ''))
             this.message = again ? 'Voice dropped. Reconnecting…' : state.ended ? endText[state.ended] : describeFailure(state.failure ?? 'UnknownError')
             if (again) this.retryAt = performance.now() + RETRY_DELAY_MS
@@ -278,6 +327,8 @@ export class VoiceControl {
             this.readout.afterLeave()
             session.dispose()
           }
+          // The first word waits for the join to be sent (below): the room ignores one before it.
+          if (this.micTold !== undefined) this.tellMic()
           this.render()
         },
       })
@@ -295,6 +346,11 @@ export class VoiceControl {
       this.wanted = true
       this.wantedRoom = this.roomName
       this.liveSince = performance.now()
+      // The page may have been hidden, or come back, while the session was connecting: settle the
+      // microphone now, or it would be open on a hidden page (or stay shut on a visible one).
+      this.applyMute()
+      this.endRenewal()
+      this.tellMic()
       this.sentMutes = ''
       this.sendMutes()
       // The room starts everyone on the default channel: ask for the one the player had.
@@ -331,11 +387,17 @@ export class VoiceControl {
         return
       case 'voice-ready':
         if (!this.session) return
-        if (msg.enabled) this.members.add(msg.from)
-        else {
-          this.members.delete(msg.from)
-          this.remoteChannels.delete(msg.from)
+        if (msg.enabled) {
+          // Back within the grace (their connection renewed): they never left the list. The room
+          // starts them on the default channel again until they say otherwise.
+          if (this.leaving.delete(msg.from)) this.remoteChannels.delete(msg.from)
+          this.members.add(msg.from)
+        } else if (this.members.has(msg.from)) {
+          this.leaving.set(msg.from, performance.now() + VOICE_ROSTER_GRACE_MS)
           this.pendingStreams.delete(msg.from)
+          // Only the row lingers: from this moment they are not marked as speaking anywhere.
+          if (this.talking.has(msg.from)) this.setTalking(msg.from, false)
+          return
         }
         this.render()
         return
@@ -349,8 +411,27 @@ export class VoiceControl {
     }
   }
 
-  /** Per frame: speech follows vehicles; voice ends on leaving play or when the room turns it off. */
+  private lastFrame = 0
+  private ticker?: ReturnType<typeof setInterval>
+  /**
+   * While voice is on or wanted, stand in for the game loop whenever it is stopped, so the marks,
+   * the return after a drop and the renewal all work through a pause. Not on a hidden page.
+   */
+  private readonly tick = () => {
+    if (!this.session && !this.starting && !this.wanted) { clearInterval(this.ticker); this.ticker = undefined; return }
+    if (this.away || performance.now() - this.lastFrame < LOOP_STOPPED_MS) return
+    this.step(this.driving)
+  }
+
+  /** Per frame, from the game loop. */
   update(driving: boolean): void {
+    this.lastFrame = performance.now()
+    this.step(driving)
+    this.readout.frame(driving, this.live)
+  }
+
+  /** Speech follows vehicles; voice ends on leaving play or when the room turns it off. */
+  private step(driving: boolean): void {
     if ((!driving || !voiceOn.value) && (this.session || this.starting)) {
       this.stop(true, driving ? 'room off' : 'not driving')
       // The host's switch ends the choice; a spell outside the world only pauses it.
@@ -362,25 +443,83 @@ export class VoiceControl {
     if (driving && !this.driving) { this.retries = 0; this.retryAt = 0 }
     this.driving = driving
     this.rejoin(performance.now())
-    this.readout.frame(driving, this.live)
+    this.renew(performance.now())
+    this.sweepLeaving(performance.now())
     this.showLevel()
     this.positionSpeakers()
     this.readLevels(performance.now())
-    const key = (this.host.isHost() ? 1 : 0) | (voiceOn.value ? 2 : 0) | (driving ? 4 : 0) | (this.host.panelsOpen?.() === true ? 8 : 0)
-    if (key !== this.lastKey) this.render()
+    if (this.lookKey !== this.lastKey) this.render()
+  }
+
+  /**
+   * A connection that has grown towards the room's limit is replaced by a fresh one before the
+   * room would refuse it and end voice (#937, shared/voice.ts). It goes through the same path as
+   * any return (#853), so the mute and the channel carry over. Past the soft mark it waits for a
+   * moment when nobody is heard speaking; past the hard mark it does not wait.
+   */
+  private renew(now: number): void {
+    // A renewal that never came back live must not leave the control frozen on a stale picture.
+    if (this.renewing && now - this.renewingSince > VOICE_RENEW_COVER_MS) this.endRenewal()
+    const session = this.session
+    if (!session || !this.live || !this.wanted || this.renewing || now - this.liveSince < VOICE_RENEW_MIN_AGE_MS) return
+    const bytes = session.answerBytes
+    if (!(bytes >= VOICE_RENEW_SOFT_BYTES)) return
+    // Below the hard mark, wait until nobody is heard and this player is not speaking either.
+    const speaking = this.anySpeaking || (session.state.speaking && !session.state.muted)
+    // Nor while a microphone just picked is still opening (#855): the new session would open the one before.
+    if (bytes < VOICE_RENEW_HARD_BYTES && (speaking || this.choosingIn === session)) return
+    this.renewals++
+    this.renewing = true
+    this.renewingSince = now
+    this.stop(true, 'renew')
+    this.retryAt = 0
+  }
+  /** Players who left voice, and when each drops out of the list if they have not come back (VOICE_ROSTER_GRACE_MS). */
+  private readonly leaving = new Map<number, number>()
+  private sweepLeaving(now: number): void {
+    if (this.leaving.size === 0) return
+    let changed = false
+    for (const [id, at] of this.leaving) {
+      if (now < at) continue
+      this.leaving.delete(id)
+      this.members.delete(id)
+      this.remoteChannels.delete(id)
+      changed = true
+    }
+    if (changed) this.render()
+  }
+  /** Sessions replaced for size since the page loaded, for diagnostics. */
+  renewals = 0
+  /**
+   * True from a renewal's stop until its new session is live (or fails, or the cover time runs
+   * out). While it is true the control keeps showing what it showed: voice stays "on", the mute
+   * button and the list stay as they were, and nothing announces a leave. The start that follows
+   * is not counted as a retry of a failed connection.
+   */
+  private renewing = false
+  private renewingSince = 0
+  private endRenewal(): void {
+    if (!this.renewing) return
+    this.renewing = false
+    // A mute tapped during the renewal holds on the new session.
+    this.applyMute()
+    this.render()
   }
 
   /** Start again when the player's choice stands and the room and world are back; a few tries, then stop asking. */
   private rejoin(now: number): void {
     if (this.live && this.retries && now - this.liveSince > RETRY_RESET_MS) this.retries = 0
     if (!this.wanted || this.session || this.starting || !this.connected || !this.driving || !voiceOn.value || now < this.retryAt) return
-    if (++this.retries > RETRY_LIMIT) {
-      this.wanted = false
-      this.message = 'Voice could not reconnect. Turn it on again to retry.'
-      this.render()
-      return
+    // The start that follows a renewal is not a retry of a failed connection: it is not counted.
+    if (!this.renewing) {
+      if (++this.retries > RETRY_LIMIT) {
+        this.wanted = false
+        this.message = 'Voice could not reconnect. Turn it on again to retry.'
+        this.render()
+        return
+      }
+      this.retryAt = now + RETRY_DELAY_MS * this.retries
     }
-    this.retryAt = now + RETRY_DELAY_MS * this.retries
     void this.start()
   }
 
@@ -460,7 +599,9 @@ export class VoiceControl {
     if (now < this.nextLevels) return
     this.nextLevels = now + SPEAKING_POLL_MS
     for (const [id, speaker] of this.speakers) {
-      const loud = !this.host.muted(id) && speaker.level() >= SPEAKING_LEVEL
+      // Someone on their way out of the list (the roster grace) is never marked, whatever still plays.
+      if (this.leaving.has(id)) { if (this.talking.has(id)) this.setTalking(id, false); continue }
+      const loud =!this.host.muted(id) && speaker.level() >= SPEAKING_LEVEL
       if (loud) this.lastSpeech.set(id, now)
       const on = loud || (this.talking.has(id) && !this.host.muted(id) && now - (this.lastSpeech.get(id) ?? -Infinity) < SPEAKING_HOLD_MS)
       if (on !== this.talking.has(id)) this.setTalking(id, on)
@@ -476,9 +617,16 @@ export class VoiceControl {
 
   private toggleMute(): void {
     const s = this.session
+    if (this.renewing && !this.host.switches.listenOnly) {
+      // Between two sessions: the tap must not be lost, and the microphone must never open unmuted after it.
+      this.keptMute = !this.keptMute
+      s?.setMuted(this.wantMute)
+      setText(this.mic, this.keptMute ? 'Unmute mic' : 'Mute mic')
+      return
+    }
     if (!s || s.state.status !== 'live' || this.host.switches.listenOnly) return
-    s.setMuted(!s.state.muted)
-    this.keptMute = s.state.muted
+    this.keptMute = !this.keptMute
+    s.setMuted(this.wantMute)
   }
 
   private sendMutes(): void {
@@ -527,6 +675,12 @@ export class VoiceControl {
   }
 
   private summary(): string {
+    if (!this.renewing) this.shownSummary = this.currentSummary()
+    return this.shownSummary
+  }
+  private shownSummary = ''
+
+  private currentSummary(): string {
     const s = this.session?.state
     if (!this.connected) return ''
     if (!voiceOn.value) return 'Off in this room'
@@ -538,7 +692,9 @@ export class VoiceControl {
   }
 
   private render(): void {
-    this.lastKey = (this.host.isHost() ? 1 : 0) | (voiceOn.value ? 2 : 0) | (this.driving ? 4 : 0) | (this.host.panelsOpen?.() === true ? 8 : 0)
+    // A renewal is invisible: the control keeps its last picture until the new session is live.
+    if (this.renewing) return
+    this.lastKey = this.lookKey
     const s = this.session?.state
     const live = s?.status === 'live'
     const listen = this.host.switches.listenOnly
@@ -575,9 +731,15 @@ export class VoiceControl {
     this.room.hidden = !this.host.isHost() || !this.connected
     setText(this.room, allowed ? 'Turn voice off for this room' : 'Allow voice in this room')
     // The chip: one tap (or M) to mute while driving, only while voice is on.
-    const chipShown = live && this.driving && !listen && this.host.panelsOpen?.() !== true
+    // In a pause it also stands through a drop and the return, so the pause bar above it never jumps.
+    const chipShown = (live || (this.wanted && this.host.paused?.() === true)) && this.driving && !listen && !this.panelsShown
     this.chip.hidden = !chipShown
-    if (chipShown) {
+    this.chip.disabled = !live // while voice is away there is no microphone to open or close
+    if (chipShown && !live) {
+      setText(this.chip, 'Voice reconnecting')
+      setAttr(this.chip, 'aria-label', 'Voice reconnecting. The microphone is off')
+      this.chip.dataset.state = 'away'
+    } else if (chipShown) {
       setText(this.chip, s!.muted ? 'Mic muted · M' : s!.speaking ? 'Speaking · M' : 'Mic on · M')
       setAttr(this.chip, 'aria-label', s!.muted ? 'Microphone muted. Unmute (M)' : 'Microphone on. Mute (M)')
       const chipState = s!.muted ? 'muted' : s!.speaking ? 'speaking' : 'on'
@@ -635,6 +797,7 @@ export class VoiceControl {
 
   stop(notify = true, why = 'other'): void {
     if (this.session || this.starting) this.lastStop = why
+    if (why !== 'renew') this.renewing = false
     const had = !!this.session || this.starting
     this.epoch++
     this.starting = false
@@ -649,6 +812,7 @@ export class VoiceControl {
 
   private clear(): void {
     this.members.clear()
+    this.leaving.clear()
     this.remoteChannels.clear()
     this.pendingStreams.clear()
     this.channel = DEFAULT_VOICE_CHANNEL
@@ -665,6 +829,8 @@ export class VoiceControl {
     window.removeEventListener('pagehide', this.pageExit)
     window.removeEventListener('keydown', this.onKeyDown)
     globalThis.navigator?.mediaDevices?.removeEventListener?.('devicechange', this.onDevices)
+    document.removeEventListener('visibilitychange', this.onVisibility)
+    clearInterval(this.ticker); this.ticker = undefined
     this.stop()
     this.readout.dispose()
     this.chip.remove()

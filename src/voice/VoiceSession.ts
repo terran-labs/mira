@@ -106,6 +106,9 @@ export class VoiceSession {
   private sender?: RTCRtpSender
   private inputRms = 0
   private readonly counts = { offers: 0, answers: 0, drops: 0, refreshes: 0, failures: 0 }
+  private answerSize = 0
+  /** Size of the last answer sent to the room, in characters (SDP is ASCII): it grows with every subscription the room re-adds (#937). */
+  get answerBytes(): number { return this.answerSize }
 
   constructor(private readonly options: VoiceSessionOptions) {
     if (options.muted && !options.listenOnly) this.current = { ...this.current, muted: true }
@@ -385,6 +388,7 @@ export class VoiceSession {
         await connection.setLocalDescription(answer)
         if (!this.isCurrent(connection) || !connection.localDescription) return
         this.counts.answers++
+        this.answerSize = connection.localDescription.sdp.length
         this.options.send({ type: 'voice-answer', gen: this.gen, sdp: connection.localDescription.sdp })
         return
       }

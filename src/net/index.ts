@@ -12,6 +12,7 @@ import { deviceFacts } from './deviceFacts'
 import { longFrames } from '../core/longFrames'
 import * as THREE from 'three/webgpu'
 import { joinedText } from '../ui/toastText'
+import { pausedNote } from '../ui/pausedNote'
 import { ChatChannel } from './chat'
 import type { VoiceControl, VoiceSwitches } from '../voice/VoiceControl'
 import type { GameAudio } from '../audio'
@@ -75,6 +76,7 @@ import { BigRed } from '../gear/BigRed'
 import { RemoteCharges } from '../gear/remoteCharges'
 import { ChargeAimReporter } from '../../shared/chargeAim'
 import { decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
+import { decodeHornTune, encodeHornTune, TUNE_LEAD } from '../../shared/botTune'
 import { receiveCreatureEvent, resetCreatureEvents } from '../world/creatures/events'
 import { Pesters } from '../gear/pester/Pesters'
 import { PortalGun } from '../gear/portal/PortalGun'
@@ -91,7 +93,7 @@ import { botManagement, canModerate, type ModerationReason, type RoomKind } from
 import type { ReportReasonId, ReportResult, ReportStatus } from '../../shared/report'
 import { deviceLabelSync, deviceModel } from '../core/device'
 import { localStore } from '../core/safeStorage'
-import { CLOSE_EJECTED, type BanishChoice, type BotTraits, type BotTraitsPatch } from '../../shared/protocol'
+import { CLOSE_EJECTED, cleanHornHz, cleanHornMs, type BanishChoice, type BotTraits, type BotTraitsPatch } from '../../shared/protocol'
 import type { BotGearOption } from '../bots/gear'
 import { seededRandom } from '../bots/random'
 import { playWithMe } from '../bots/play/PlayDirector'
@@ -132,6 +134,18 @@ import { grappleGroundHeight } from '../gear/bungee/drape'
 
 /** The slice of GameAudio (src/audio) networking uses. */
 export interface NetAudio {
+  /** Set by networking: called as the local horn starts, with its pitch, and as it is let go, with how long it was held in ms (#847, #1039). */
+  onHornDown?: (hz: number) => void
+  onHornUp?: (ms: number) => void
+  /** Another player's horn, heard from their vehicle (#847): one toot, from a game that cannot hold it. Optional, like `cue`. */
+  remoteHorn?(position: { x: number; y: number; z: number }, hz: number, voice?: number): void
+  /** Bots play a tune on their horns (#1023), each heard from where `players` says it is, `wait` seconds from now. */
+  hornTune?(tune: number, players: readonly (() => { x: number; y: number; z: number } | undefined)[], wait: number): void
+  /** Player `from` holds their horn, wherever `at` says they are, until they let go (#1039). */
+  remoteHornDown?(from: number, at: () => { x: number; y: number; z: number } | undefined, hz: number, voice?: number): void
+  remoteHornUp?(from: number, ms: number): void
+  /** The local player's place among the people in the room, which picks their horn's part in a musical convoy (#869). */
+  hornVoice?: () => number
   voiceContext?: AudioContext
   unlock?: GameAudio['unlock']
   attachSpeech?: GameAudio['attachSpeech']
@@ -384,6 +398,9 @@ export class NetClient implements System {
   private readonly botChargeAim = new Map<number, ChargeAimReporter>()
   /** The room relays charge aims (its welcome says so); an older room is told nothing. */
   private roomChargeAim = false
+  /** The room relays horns (#847). An older room would log ours as a malformed message. */
+  private roomHorn = false
+  private roomTunes = false
   /** This room agrees animals' trips (welcome `creatures`, shared/creatureEvents.ts). */
   private roomCreatures = false
   /** This room relays shared Portal Gun pairs (`portal`, #37). */
@@ -415,6 +432,10 @@ export class NetClient implements System {
   /** Chat lines, mutes and display rules (src/net/chat.ts). */
   readonly chat: ChatChannel
   private voice?: VoiceControl
+  /** Whose microphone is open to the room, true, or off, false, as the room last said (#966). */
+  private readonly mics = new Map<number, boolean>()
+  /** Counts the room's words about microphones, so the player list knows to look again. */
+  micsRevision = 0
   private voiceRoom = 0
   private readonly listenerAbort = new AbortController()
   private readonly offHooks: (() => void)[] = []
@@ -446,6 +467,7 @@ export class NetClient implements System {
         unmountVoice: this.ctx.unmountVoice,
         overlay: this.ctx.voiceOverlay,
         panelsOpen: this.ctx.voicePanelsOpen,
+        paused: () => this.pauseReason === 'user',
         isTyping: () => this.ctx.game.input.typing,
       })
     }
@@ -558,6 +580,13 @@ export class NetClient implements System {
 
   constructor(private readonly ctx: NetContext) {
     const { game, player } = ctx
+    // Our horn, told to a room that relays horns (#847). The audio paces it; we only pass it on.
+    if (ctx.audio) {
+      ctx.audio.onHornDown = hz => { if (this.connected && this.roomHorn) this.send({ type: 'horn', hz, hold: true }) }
+      ctx.audio.onHornUp = ms => { if (this.connected && this.roomHorn) this.send({ type: 'horn', end: ms }) }
+      // With the room gone the list of people lingers, and a horn on its own is the plain one.
+      ctx.audio.hornVoice = () => this.connected ? this.hornPlace(this.id) : 0
+    }
     this.kind = cleanKind(announcedKind(ctx.kind)) ?? cleanKind((player as VehicleExtras).kind) ?? 'buggy'
     this.vcfg = cleanVehicleConfig((player as VehicleExtras).config)
     this.lastPlayerTeleportSeq = player.teleportSeq ?? 0
@@ -980,7 +1009,11 @@ export class NetClient implements System {
     this.onDisconnect(false)
     this.players.clear()
     this.unsentWorld.clear()
+    // A closing page writes its saved spot after this (core/resume.ts), and what it saves is only
+    // brought back for a host: who was host stays readable until then (lastKnownHost, #1071).
+    const host = resetMode ? 0 : this.game.host
     this.resetLocalMatchState(resetMode)
+    this.game.host = host
   }
 
   returnToWorld(spawn = false): void {
@@ -1124,6 +1157,17 @@ export class NetClient implements System {
 
   get isHost(): boolean {
     return this.connected && this.lastKnownHost
+  }
+
+  /**
+   * Ask the room to have these bots of ours play a tune on their horns (#1023), first in line
+   * first. It sounds here once the room relays it back. False when there is no such room to ask.
+   */
+  playBotTune(tune: number, band: readonly Vehicle[]): boolean {
+    if (!this.isHost || !this.roomTunes || !this.bots) return false
+    const ids = band.flatMap(v => { const i = this.bots!.vehicles.indexOf(v); return i < 0 ? [] : [BOT_ID_BASE + i] })
+    if (ids.length) this.send({ type: 'tune', e: encodeHornTune({ tune, start: this.clock.now() + TUNE_LEAD, band: ids }) })
+    return true
   }
 
   /** The pagehide save can run after our deliberate departure has closed the socket. */
@@ -1620,7 +1664,7 @@ export class NetClient implements System {
       if (state) note = note ? `${note} · ${state}` : state
       tag.note = note
     }
-    for (const [id, r] of this.remotes) if (this.shown(id)) add(id, r.vehicle, r.paused ? 'PAUSED' : !r.responding ? 'NOT RESPONDING' : '')
+    for (const [id, r] of this.remotes) if (this.shown(id)) add(id, r.vehicle, r.paused ? pausedNote(this.mics.get(id)) : !r.responding ? 'NOT RESPONDING' : '')
     if (this.bots && !this.bots.remote) for (const [id, vehicle] of liveBots(this.bots.vehicles, this.ctx.game.world)) {
       if (!this.remotes.has(id)) add(id, vehicle)
     }
@@ -1717,6 +1761,7 @@ export class NetClient implements System {
 
   dispose(): void {
     this.pendingPadStack = null
+    if (this.ctx.audio) { this.ctx.audio.onHornDown = undefined; this.ctx.audio.onHornUp = undefined; this.ctx.audio.hornVoice = undefined }
     this.listenerAbort.abort()
     for (const off of this.offHooks.splice(0)) off()
     this.chat.dispose()
@@ -1824,6 +1869,8 @@ export class NetClient implements System {
   private readonly botRams = new BotRamReporter(RAM_REPEAT)
   /** Whether a remote person's game is paused (a hidden tab). */
   pausedOf(id: number): boolean { return this.remotes.get(id)?.paused ?? false }
+  /** Whether that player's microphone is open to the room; undefined when nobody can say (#966). */
+  micOpenOf(id: number): boolean | undefined { return this.mics.get(id) }
   /** Host: player `by` broke free of bot `bot`'s cord themselves. The play director counts these. */
   onBotUnhooked: (by: number, bot: number) => void = () => {}
   /** The last hit (accepted by the room) or Yoink grab or fling on each vehicle id: by whom, when in game seconds. */
@@ -2261,7 +2308,9 @@ export class NetClient implements System {
   private forcedBotTeleport?: WeakSet<Vehicle>
 
   private vehicleState(vehicle: Vehicle) {
-    return { ...vehicle.getState(), hoverSub: vehicle.kind === 'hovercraft' && vehicle.wingsOpen && !vehicle.zorbed }
+    // One spare state bit, read by kind: the hovercraft's submarine mode, a rider's wave (#889).
+    const kindBit = vehicle.kind === 'hovercraft' ? vehicle.wingsOpen : vehicle.kind === 'rey' && vehicle.waving
+    return { ...vehicle.getState(), hoverSub: kindBit && !vehicle.zorbed }
   }
 
   private sendState(): void {
@@ -2690,6 +2739,8 @@ export class NetClient implements System {
       ;(v as VehicleExtras).setColors?.(body, accent, info.trim ?? DEFAULT_TRIM)
       // Still waiting its turn to be shown: the new vehicle waits in its place, unseen.
       if (this.arrivals?.replace(info.id, v)) return
+      // Its body is still on its way: it waits parked and is revealed once mounted (#1025).
+      if (this.arrivals?.admitForBody(info.id, v, !isBotId(info.id))) return
       try {
         this.ctx.onRemoteVehicleChanged?.(v)
       } catch (err) {
@@ -2766,6 +2817,8 @@ export class NetClient implements System {
       return
     }
     const s = this.vehicleState(this.ctx.player)
+    // A wave's timer runs in the physics step, which a pause stops: a paused rider is not waving (#889).
+    if (this.ctx.player.kind === 'rey') s.hoverSub = false
     this.conn.send(encodeState({ id: 0, t: this.clock.now(), ...s, p: this.canonical(s.p), v: [0, 0, 0], w: [0, 0, 0], paused: true, userPaused: this.pauseReason === 'user' }) as Uint8Array<ArrayBuffer>)
     this.stats.heartbeats++
   }
@@ -2905,6 +2958,24 @@ export class NetClient implements System {
     }
   }
 
+  /** Where another player's horn is now, or nothing once it can no longer be heard: they left, we lost the room, or they were muted here. */
+  private hornAt(id: number): { x: number; y: number; z: number } | undefined {
+    return this.connected && !this.chat.muted.has(id) ? this.remotes.get(id)?.vehicle.object.position : undefined
+  }
+
+  /**
+   * A player's place among the people here, by who arrived first (#869). Everyone holds the same
+   * list, so everyone hears the same player on the same part of the chord. The first three
+   * people take its three parts and a fourth starts again at the root, so in a bigger room two
+   * people may share a part. Room numbers alone would not do: they only climb, so players 1 and
+   * 4, once 2 and 3 have left, would share one with nobody on the others.
+   */
+  private hornPlace(id: number): number {
+    let place = 0
+    for (const p of this.players.values()) if (!p.bot && p.id < id) place++
+    return place
+  }
+
   private onMessage(msg: ServerMessage): void {
     // Anything the room says may change what the status, scores or tags show.
     this.uiDirty = true
@@ -2919,10 +2990,18 @@ export class NetClient implements System {
       case 'voice-channel':
         this.voice?.receive(msg)
         break
+      case 'voice-mics':
+        this.micsRevision++
+        this.mics.clear()
+        if (Array.isArray(msg.off)) for (const id of msg.off) this.mics.set(id, false)
+        if (Array.isArray(msg.open)) for (const id of msg.open) this.mics.set(id, true)
+        break
       case 'race':
         this.raceBridge.receive(msg.race)
         break
       case 'welcome': {
+        this.micsRevision++
+        this.mics.clear() // the room says again, after this, if anyone is in voice
         const sierraWelcome = msg.params['terrain.kind'] === KIND_ALPINE && msg.params['terrain.alpineAscent'] === 1
           && msg.params['terrain.alpineRelief'] === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
         if (this.offeredSierra && msg.alpineRelief4 !== true && !sierraWelcome) {
@@ -2944,6 +3023,8 @@ export class NetClient implements System {
         // Bot-on-bot rams are reported only to a room that says it understands them.
         this.botRams.enabled = msg.botRams === true
         this.roomChargeAim = msg.chargeAim === true
+        this.roomHorn = msg.horn === true
+        this.roomTunes = msg.tunes === true
         this.roomCreatures = Array.isArray(msg.creatures)
         resetCreatureEvents((msg.creatures ?? []).flatMap(raw => decodeCreatureEvent(raw) ?? []))
         this.roomCanReport = msg.canReport === true
@@ -3076,10 +3157,33 @@ export class NetClient implements System {
         if (e) receiveCreatureEvent(e)
         break
       }
+      case 'tune': {
+        const e = decodeHornTune(msg.e)
+        // A tune that began a while ago, held up by a hidden tab, is over for everyone else.
+        const wait = e ? e.start - this.clock.now() : 0
+        if (!e || wait < -3 || wait > 10) break
+        const players = e.band.map(id => () => this.chat.muted.has(id) ? undefined : this.vehicleOf(id)?.object.position)
+        try { this.ctx.audio?.hornTune?.(e.tune, players, wait) } catch { /* audio without a horn */ }
+        break
+      }
       case 'charge':
         // Our own bots' charges are drawn by their own gear here.
         if (msg.from !== this.id && this.players.has(msg.from) && !this.botGear.has(msg.from)) this.remoteCharges.apply(msg.from, msg.c)
         break
+      case 'horn': {
+        // Heard from where their vehicle is drawn here. One we cannot see is one we cannot hear,
+        // and a player we muted is muted here too.
+        const { from } = msg, audio = this.ctx.audio
+        if (from === this.id) break
+        try {
+          if ('end' in msg) { audio?.remoteHornUp?.(from, cleanHornMs(msg.end) ?? 0); break }
+          const hz = cleanHornHz(msg.hz), at = this.hornAt(from)
+          if (!at || hz === null) break
+          if (msg.hold) audio?.remoteHornDown?.(from, () => this.hornAt(from), hz, this.hornPlace(from))
+          else audio?.remoteHorn?.(at, hz, this.hornPlace(from))
+        } catch { /* audio without a horn */ }
+        break
+      }
       case 'cord':
         if (this.players.has(msg.from)) (this.botGear.get(msg.from)?.bungee ?? this.bungee).applyRemote(msg.from, msg.cord, this.clock.now() - msg.t)
         break
@@ -3336,7 +3440,7 @@ export class NetClient implements System {
     }
     const a = msg.actor ? this.nameOf(msg.actor) : ''
     const b = msg.target ? this.nameOf(msg.target) : ''
-    const is = (name: string) => (name === 'You' ? 'are' : 'is')
+    const is = (name: string) => (name === 'You' ? 'are' : 'is'), was = (name: string) => (name === 'You' ? 'were' : 'was')
     switch (msg.event) {
       case 'ram': this.event(`${a} rammed ${b} and ${is(a)} it`); break
       case 'laser': this.event(`${a} tagged ${b} with a beam and ${is(a)} it`); break
@@ -3357,9 +3461,9 @@ export class NetClient implements System {
         if (msg.actor === this.id) this.applyHostBotOverrides()
         break
       }
-      case 'mute': this.event(msg.muted ? `${b} was muted for everyone` : `${b} can be heard again`); break
+      case 'mute': this.event(msg.muted ? `${b} ${was(b)} muted for everyone` : `${b} can be heard again`); break
       case 'eject':
-        this.event(`${b} was ejected from this world`)
+        this.event(`${b} ${was(b)} ejected from this world`)
         // The host's simulation drops that very bot (the room has already lowered the count).
         if (msg.target !== undefined && isBotId(msg.target) && this.isHost) this.bots?.ejectBot?.(msg.target - BOT_ID_BASE)
         break

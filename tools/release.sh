@@ -61,13 +61,14 @@ cd "$(dirname "$0")/.."
 . tools/smoke-run.sh
 # A release builds, runs wrangler and two Chromes: hold one machine-wide heavy slot throughout.
 # It also holds the machine until it exits: the hold names this PID, which exec keeps through
-# heavy.sh, so the hold lifts by itself when the release ends or dies, and says 'running', so
-# heavy.py lets one other job share a slot beside it (tools/heavy.py; tools/ship.sh holds it
-# fully, 'gate', while it waits for the load to fall before starting this). From each deploy (or
-# a dry run's smoke) to the end of its checks the hold says 'quiet': see machine().
+# heavy.sh, so the hold lifts by itself when the release ends or dies. It starts as 'gate', the
+# full hold tools/ship.sh had while it waited for the load to fall, so no job slips in between.
+# A beta then goes 'quiet' for its unit suite; other releases go 'running', which lets one other
+# job share a slot. From each deploy (or a dry run's smoke) to the end of its checks the hold says
+# 'quiet' again: see machine().
 if [ -z "${MIRA_RELEASE_SLOT:-}" ] && [ -x tools/heavy.sh ]; then
   # Refused, with nothing started, while another release has the machine (#832).
-  python3 tools/heavy.py hold running "$$" || exit 3
+  python3 tools/heavy.py hold gate "$$" || exit 3
   # A release may run long (R2, both addresses, a rollback): its own limit, not the 30 minute default.
   MIRA_HEAVY_TIMEOUT_S="${MIRA_HEAVY_TIMEOUT_S:-7200}" MIRA_HEAVY_RELEASE=1 MIRA_RELEASE_SLOT=1 exec tools/heavy.sh env MIRA_RELEASE_SLOT=1 "$(pwd)/tools/release.sh" "$@"
 fi
@@ -294,12 +295,21 @@ if [ -n "$PROMOTE" ]; then
     || fail "production is on $LIVE_VER, which $PROMOTE_ID does not know: production moved on after this beta was built. Ship a new beta."
 fi
 
+# machine quiet|running: change this release's own hold. Quiet lets no heavy job start beside the
+# unit suite, smoke tests and public checks, and first waits (at most ten minutes, before the deploy, never
+# after it) for one already running; typechecks and named unit tests go on. Never fails a release.
+machine() { [ -z "${MIRA_RELEASE_SLOT:-}" ] || python3 tools/heavy.py phase "$1" || true; }
+
 if [ -n "$BETA" ] && [ -z "$RESUME" ]; then
+  # On 24 December 2026 a test that needs 5 s ran past its 60 s limit beside other jobs, load 72.
+  machine quiet
   if [ -n "${MIRA_BETA_EXTRA_CHECKS:-}" ]; then
     run_tier beta --extra "$MIRA_BETA_EXTRA_CHECKS"
   else
     run_tier beta
   fi
+else
+  machine running
 fi
 
 # --- Freeze ---------------------------------------------------------------------------------
@@ -378,11 +388,6 @@ settle() { : >>"$3"; node tools/settle-gate.mjs "$@"; }
 # while it is set, for any reason, rolls back.
 DEPLOYED=""
 STAGING_DEPLOYED=""
-
-# machine quiet|running: change this release's own hold. Quiet lets no heavy job start beside the
-# smoke tests and public checks, and first waits (at most ten minutes, before the deploy, never
-# after it) for one already running; typechecks and named unit tests go on. Never fails a release.
-machine() { [ -z "${MIRA_RELEASE_SLOT:-}" ] || python3 tools/heavy.py phase "$1" || true; }
 
 roll_back_staging() {
   echo "Rolling staging back to Worker version $STAGING_PREV_VERSION (build $STAGING_LIVE_ID)." >&2
@@ -486,6 +491,8 @@ else
   # Promote skips this: the same bytes were deployed and checked here when they shipped as a beta.
   if [ -z "$PROMOTE" ]; then
   machine quiet
+  # Wait for an idle machine here, before the deploy: after it, an unchecked build is on the beta address.
+  [ -n "$STUB" ] || python3 tools/smoke-busy.py wait staging || true
   if [ -n "$RESUME" ]; then
   # Nothing is copied or deployed: the checks read the frozen copy itself. (STAGING_DEST stays
   # unset: on_exit removes it, and it must never name a frozen copy.)
@@ -538,7 +545,9 @@ else
     # Staging has its own crash budget, larger than production's: a crash is the machine, not
     # the game, so it is a rerun, up to four; a game failure stops the release at once.
     _prod_crashes="${MIRA_CRASH_COUNT:-}"; MIRA_CRASH_COUNT="$(mktemp /tmp/syn3h-crash-count-staging.XXXXXX)"; MIRA_CRASH_CAP=4
-    _staging_ok=1; run_smoke "$STAGING_URL" "$LOG-staging-smoke.log" "$SHOT_PARENT/evidence" || _staging_ok=""
+    _staging_ok=1; MIRA_BUSY_WAIT_S=0; export MIRA_BUSY_WAIT_S
+    run_smoke "$STAGING_URL" "$LOG-staging-smoke.log" "$SHOT_PARENT/evidence" || _staging_ok=""
+    unset MIRA_BUSY_WAIT_S
     MIRA_CRASH_CAP=2; if [ -n "$_prod_crashes" ]; then MIRA_CRASH_COUNT="$_prod_crashes"; else unset MIRA_CRASH_COUNT; fi
     [ -n "$_staging_ok" ] || fail "net-smoke failed on staging (production untouched; see $LOG-staging-smoke.log)"
   fi
@@ -563,6 +572,18 @@ else
       printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$CALVER" "$MILESTONE" "$COMMIT" "$BWHEN" "$ID" "$FINGERPRINT" >> release-notes/betas.tsv
     fi
     STAGING_DEPLOYED=""
+    # Room voice through the real relay (#841): two pages with fake microphones in a fresh room.
+    # Reported, never fatal: the beta is accepted and recorded by now, and a fault in the relay
+    # service or in this check is no reason to take it down.
+    if [ -z "$STUB" ]; then
+      echo "Checking room voice on $BETA_URL (about a minute)..."
+      if node tools/voice-smoke.mjs "$BETA_URL" >"$LOG-beta-voice.log" 2>&1; then
+        echo "VOICE CHECK: passed, $(grep -c '^VOICE PASS' "$LOG-beta-voice.log") checks on $BETA_URL"
+      else
+        grep '^VOICE FAIL' "$LOG-beta-voice.log" >&2 || tail -5 "$LOG-beta-voice.log" >&2 || true
+        printf 'VOICE CHECK FAILED on %s. The beta stands; tell the coordinator (log: %s).\n' "$BETA_URL" "$LOG-beta-voice.log" >&2
+      fi
+    fi
     echo
     echo "BETA OK: $CALVER ($MILESTONE $COMMIT), frozen as $ID, is live at $BETA_URL. Production was not touched."
     echo "Promote only on the owner's approval of $CALVER in their own words:"

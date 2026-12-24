@@ -2,6 +2,42 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Thursday 24 December (about 11:47 AM PST): the art guide is approved, and loading a prepared mesh becomes a question to test (`#1065`)
+
+**Decided** by the owner after reading the art guide for modeling agents, in three parts:
+
+1. **All 26 numbered rules (N1 to N26) are approved.** They cover form, skeletons, animation, fur, wetness, glow, how plants and rocks meet the ground, triangle limits, and the proof shown before a model is accepted.
+2. **Generating at run time stays the default. A prepared mesh may be tested against it for each new type of entity.** The modeler runs the comparison and recommends one. A type is loaded only after the owner approves it by name.
+3. **The Expert Modeler profile builds every model:** creatures, characters, vegetation, vehicles and the rest (named by the owner about 11:45 AM the same day). Other builders keep the systems, tests, captures and review. The owner wants the choice of modeling agent looked at again when new models are released.
+
+**Why.** Nobody had written down how to rig, animate or ground a model here, and the first mountain goats showed it in their necks. The owner also asked whether generating everything costs quality. Our own record is mixed. The generated fir (`#762`) read better than a premade spruce at 400 m and was close at 40 m, but the note written at the time still found it lighter up close, against more than four times the triangles. The entry of 19 December below gives that comparison to the fir outright. The prepared Omega body (`#783`) and the loaded Alpine rock surface (`#762`) both beat the generated versions. No animal has been made both ways.
+
+**What it changes.** The rules live in `.claude/skills/mira-art-style/SKILL.md` and the files beside it, and `generate-or-load.md` there sets out what each route costs and what a fair test is. `AGENTS.md` section 1, `docs/ART-STYLE.md` sections 4 and 5 and `docs/PERFORMANCE-STANDARDS.md` section 4 agree with them. The mountain goat is the first head to head. The size limits, the ban on third-party meshes and the rule that the first download and the lobby request no model file are unchanged (`#1025`), so the build gate still refuses every model file except Omega's until the owner approves another type.
+
+## Thursday 24 December (9:52 PST): a saved world opens on the improved terrain (`#819`)
+
+**Decided** by the owner, asked whether saved worlds should get the new spring caves: "Yes, replace the huts everywhere. Note: You weren't supposed to remove the spring caves. You were supposed to make them look completely unique and gorgeous. We have already talked about this. In cases where we're improving the terrain with things that are just better in every way, like this, saving a world should take you to that world with the improved terrain. If you want to play things exactly as they were, that's what the previous version system is for. Please ensure you're not doing a bunch of extra work to save old worlds in new versions of the game when players can instead just play the old version of the game."
+
+**What it changes.** This is the rule for all terrain work, not only the caves. A change that is better in every way goes to every world, new, saved or shared, with no setting that keeps the old ground, no legacy value, no row in `shared/worldLinkVersion.ts` and no code that rebuilds the old ground. Where a setting is needed, its improved value is the registry default, so a save that says nothing about it gets it. An old save or link must still open its own world, on whole ground (`tests/world/saved-link-ground.test.ts`). A row is only for a matter of taste, or for a change that would wreck something a player made or chose. Row 1 (river banks, `#816`) shipped before this and stays.
+
+## Thursday 24 December (about 9:15 AM PST): the build's gzip ceiling is a round 10 MiB (`#1000`)
+
+**Decided** by the owner, asked whether the gzip ceiling should go back to the 8.2 MiB of `#476` or to 9.0 MiB: "Let's just have this be a round number and go with 10 megabytes. More importantly, builds don't need to always be as absolutely optimized as they possibly can."
+**Why.** The ceiling had been raised to 10.5 MiB for the terrain packs (`#762`) and a branch proposed lowering both totals to just above what the build needs. The owner does not want the ceilings used to squeeze every build.
+**What it changes.** `LIMITS.maxTotalGzipBytes` in `tools/build-size-check.mjs` is 10.0 MiB, down from 10.5. The raw total stays at 23.5 MiB and no other limit moves. The build stood at 18.79 MiB raw and 8.47 MiB gzip that morning, so nothing has to shrink. The proposal to lower both totals (`perf/1000-lower-build-size-ceilings`) is dropped. A ceiling changes again only on the owner's word.
+
+## Thursday 24 December (about 4:25 AM PST): helpers default to Claude, Astra for 3D modeling
+
+**Decided** by the owner, lifting a one-night rule that kept helpers on the connected Claude accounts only: "Rule is over. You've made excellent progress tonight. Allow any thread to delegate to Astra if it is doing 3D modeling or any other tasks that Astra is really good at. In my experience, Pico seems to be better than Astra at everything other than 3D modeling specifically."
+**Why.** The earlier line in `ops/PROTOCOL.md` named Astra for systems, physics, architecture and UI, and a builder spawned a helper on another provider from it that night.
+**What it changes.** `ops/PROTOCOL.md` section 1, Mode 2: helpers default to the Claude profiles (Fable for look and craft, Opus for systems and checks); any thread may delegate to Astra for 3D modeling or other work Astra is really good at.
+
+## Thursday 24 December (about 3:10 AM PST): keep Omega's model files, tighten the rule (`#1025`)
+
+**Decided** by the owner, asked whether shipped model files should stay: "Keep Omega, tighten the rule".
+**Why.** The build carried model files nothing requested in play: four cliff meshes, 618 KB with their texture, shipped in every build until `#957` removed them. The Omega's sculpted body is the one case where a generated shape did not match a real vehicle.
+**What it changes.** The first download contains no model file and the lobby requests none. Geometry is generated by default. The one exception is a sculpted real-world vehicle the owner has approved by name (Omega, `#783`): geometry only, no textures, meshopt compressed, built from checked-in scripts, at most 250 KiB a file and 1.2 MiB together, requested only when its vehicle is needed and mounted under the covered preparation. Every model file in the deployed build must be reachable by a player, and a new one needs the owner's approval naming it. `tools/build-size-check.mjs` fails a build that ships a model file no deployed script names, or whose `index.html` names one, and its test fails when a source file outside `MODEL_LOADERS` imports one.
+
 ## Sunday 20 December (14:40 PST): never hold back beta deploys for active players (`#761`)
 
 **Decided** by the owner as a standing order: "NEVER hold back a beta because a player is in it."
@@ -79,7 +115,7 @@ One entry per owner decision: date, what was decided, why, and what it changes.
 ## Tuesday 8 December: build size gate, zero reference meshes, anchor sync, and player-facing notes
 
 **Decided** by the owner:
-- **Build size and zero embedded media (`#476`):** no video/animation binaries (`.mp4`, `.mov`, `.webm`, `.avi`, `.gif`), GLBs, or dead images in `dist/`; enforced by `tools/build-size-check.mjs` (`<= 21.0 MiB` raw / `<= 8.2 MiB` gzip, `<= 250 KiB` per non-share-card image).
+- **Build size and zero embedded media (`#476`):** no video/animation binaries (`.mp4`, `.mov`, `.webm`, `.avi`, `.gif`), GLBs, or dead images in `dist/`; enforced by `tools/build-size-check.mjs` (then 21.0 MiB raw and 8.2 MiB gzip; `<= 250 KiB` per non-share-card image). The totals were raised to 23.5 MiB raw and 10.5 MiB gzip (20 December 2026, `f05390542`, `#762`), and the owner then set the gzip total to a round 10 (24 December 2026, `#1000`), so they are now `<= 23.5 MiB` raw / `<= 10 MiB` gzip, and checked vehicle model files were allowed by `#783`. `LIMITS` in the tool holds the current numbers, and `docs/PERFORMANCE-STANDARDS.md`, section 9, lists them.
 - **Zero third-party reference meshes in git:** keep downloaded `.glb`/`.fbx`/`.blend` files strictly in `/tmp/` and never commit or cite them.
 - **Vehicle anchor sync (`#474`, `#475`):** geometry/silhouette/ride-height/cabin changes must update cameras, `noseLocal`, `towHitchLocal`, weapon/thruster ports, lamps, hubs, and cockpit cutouts in the same change (`src/vehicles/PATTERN.md` Rule 9).
 - **Edited player release notes:** after a day's Updates heading listed dozens of technical bullets ("Focus on how it impacts the player's experience, not just a boring list of technical changes. Make it engaging, snarky, and worth reading"), every release day carries an edited `release-notes/days/YYYY-MM-DD.md` summary (1-3 plain paragraphs, Terran Labs/Freed voice, no technical jargon or banned words; `release-notes/README.md`).

@@ -8,10 +8,15 @@ import { serveStable } from './serve-stable.mjs'
 import {
   MIN_PRODUCTION_TIMEOUT_S,
   REQUIRED_PRODUCTION_CHECKS,
+  parseCaveDriveReport,
+  finishProductionTier,
+  runCaveDriveReport,
+  runCommand,
   TIER_TIMEOUT_DEFAULTS,
   failureExcerpt,
   formatSummary,
   parseBrowserChecks,
+  describeUltraProbe,
   parseGlErrorProbe,
   parseNetSmoke,
   parsePublicCheck,
@@ -139,6 +144,18 @@ test('parseGlErrorProbe requires both webgl and webgpu clean lines and marker', 
   assert.equal(parseGlErrorProbe(clean.replace('webgl: GL errors by phase {}', 'webgl: GL errors by phase {\n "play: err": {}\n}'), 0).ok, false)
 })
 
+test('describeUltraProbe names what Ultra built, and never reads an unfinished run as clean', () => {
+  const run = (built) => `webgpu: GL errors by phase {}\nwebgpu: built in play ${built}\nwebgpu: page errors 0 []`
+  assert.equal(describeUltraProbe(run('0 {}'), 0), 'Ultra, report only: 0 built in play')
+  assert.equal(
+    describeUltraProbe(run('3 {"effects dropped":["graph a","pipeline a"],"effects back":["graph b"]}'), 1),
+    'Ultra, report only: LOOK AT THIS: 3 built in play (effects dropped 2, effects back 1)',
+  )
+  assert.match(describeUltraProbe('webgpu: 26 s dwell, 0 native builds []', 1), /did not finish \(exit 1\)/)
+  assert.match(describeUltraProbe(run('0 {}'), 1), /LOOK AT THIS: 0 built in play, but the probe failed/)
+  assert.match(describeUltraProbe(`webgpu: effects dropped did not happen (post effects are full, expected base)\n${run('0 {}')}`, 1), /LOOK AT THIS: effects dropped did not happen/)
+})
+
 test('parseQualityFrameCost requires 6 WebGPU + 6 WebGL 2 rows with finite metrics and rejects partial tables', () => {
   const makeRow = (b, q, gpu = '2.50') => `| ${b} | ${q} | 1.10 | 0.80 | 1.90 | 2.40 | ${gpu} |`
   const levels = ['Minimal', 'Low', 'Medium', 'High', 'Cinematic', 'Ultra']
@@ -248,6 +265,9 @@ test('release.sh wires beta tier before Freeze, beta live summary before BETA OK
   assert.ok(at('run_tier production') > at('need_secrets wrangler.toml syn3h')) // rename-keep
   assert.ok(at('run_tier production') < at('# --- Deploy'))
   assert.ok(at('# --- Deploy') < at('\n  DEPLOYED=1\n'))
+  // The unit suite gets the machine to itself, and the function it calls is defined by then.
+  assert.match(release, /\nif \[ -n "\$BETA" \] && \[ -z "\$RESUME" \]; then\n(?: {2}#.*\n)* {2}machine quiet\n/)
+  assert.ok(at('machine() {') > 0 && at('machine() {') < at('run_tier beta'))
   // Production is checked in a browser too, so the machine goes quiet before its deploy (#832).
   assert.match(release, /\n {2}machine quiet\n {2}echo "Deploying from the frozen copy/)
 
@@ -315,3 +335,78 @@ test('serveStable serves a snapshot even when snapshot node_modules is a danglin
   }
 })
 
+test('the cave drive report is counted from its table and never decides the tier', () => {
+  const table = [
+    '| World | Gravity | Mouths | Drives | Stopped short | Seconds |',
+    '| --- | --- | --- | --- | --- | --- |',
+    '| alpine 7 | 9.81 | 12 | 60 | 0 | 31 |',
+    '| moon 1 | 1.62 | 4 | 20 | 0 | 9 |',
+    '',
+    'Every vehicle drove in through every mouth.',
+  ].join('\n')
+  assert.deepEqual(parseCaveDriveReport(table, 0), { ok: true, counted: '2 worlds, 80 drives, 0 stopped short' })
+  const faulty = table.replace('| 4 | 20 | 0 | 9 |', '| 4 | 20 | 3 | 9 |')
+  assert.deepEqual(parseCaveDriveReport(faulty, 1), { ok: false, counted: '2 worlds, 80 drives, 3 stopped short' })
+  assert.equal(parseCaveDriveReport('Error: Cannot find module', 1).ok, false)
+
+  const passing = { tier: 'production', passed: true, checks: [{ name: 'browser-core', ok: true, counted: '5/5' }] }
+  const summary = formatSummary({ ...passing, reports: [{ name: 'cave-drive-report', ...parseCaveDriveReport(faulty, 1) }] })
+  assert.match(summary, /TIER SUMMARY \(production\): PASS \(1\/1 checks/)
+  assert.match(summary, /LOOK  cave-drive-report\s+2 worlds, 80 drives, 3 stopped short\s+\(report only\)/)
+})
+
+test('a cave report that throws, or never finishes, still leaves the receipt and the exit code alone', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mira-tier-report-'))
+  const passing = () => ({ tier: 'production', id: 'frozen-x', passed: true, checks: [{ name: 'browser-core', ok: true, counted: '5/5' }], reports: [] })
+  const read = (file) => JSON.parse(readFileSync(file, 'utf8'))
+  try {
+    // The receipt is on disk before the report starts.
+    const early = join(dir, 'early.json')
+    let seenAtStart = null
+    const okRun = async () => { seenAtStart = read(early); return { exitCode: 0, durationS: 1, output: '| alpine 7 | 9.81 | 2 | 10 | 0 | 3 |' } }
+    assert.equal(await finishProductionTier({ report: passing(), receiptPath: early, runReport: okRun, log: () => {} }), 0)
+    assert.deepEqual(seenAtStart.reports, [])
+    assert.equal(read(early).reports[0].counted, '1 worlds, 10 drives, 0 stopped short')
+
+    // The report throws: did not run, LOOK, receipt kept, exit 0.
+    const thrown = join(dir, 'thrown.json')
+    assert.equal(await finishProductionTier({ report: passing(), receiptPath: thrown, runReport: () => { throw new Error('git worktree add failed') }, log: () => {} }), 0)
+    assert.equal(read(thrown).passed, true)
+    assert.deepEqual(read(thrown).reports, [{ name: 'cave-drive-report', ok: false, counted: 'did not run', reason: 'git worktree add failed' }])
+
+    // The command is stopped at its limit: did not finish.
+    const stopped = await runCaveDriveReport(async () => ({ timedOut: true, exitCode: 143, output: '', durationS: 2 }), 2)
+    assert.equal(stopped.ok, false)
+    assert.equal(stopped.counted, 'did not finish')
+    assert.match(formatSummary({ ...passing(), reports: [stopped] }), /LOOK  cave-drive-report\s+did not finish/)
+
+    // A failing tier stays failing whatever the report says, and a faulty report does not fail a passing one.
+    const failing = { ...passing(), passed: false }
+    const cleanRun = async () => ({ exitCode: 0, durationS: 1, output: '| alpine 7 | 9.81 | 2 | 10 | 0 | 3 |' })
+    assert.equal(await finishProductionTier({ report: failing, runReport: cleanRun, log: () => {} }), 1)
+    const faulty = async () => ({ exitCode: 1, durationS: 1, output: '| moon 1 | 1.62 | 2 | 10 | 4 | 3 |' })
+    assert.equal(await finishProductionTier({ report: passing(), runReport: faulty, log: () => {} }), 0)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a cave report that never returns is given up on at its limit', async () => {
+  const never = () => new Promise(() => {})
+  const t0 = Date.now()
+  const entry = await runCaveDriveReport(never, 0.05, 0) // a 50 ms limit and no grace
+  assert.equal(entry.counted, 'did not finish')
+  assert.ok(Date.now() - t0 < 2000)
+})
+
+test('a command given a time limit is stopped at it and says so', async () => {
+  const t0 = Date.now()
+  const res = await runCommand('sleep', ['30'], { timeoutMs: 200 })
+  assert.equal(res.timedOut, true)
+  assert.notEqual(res.exitCode, 0)
+  assert.ok(Date.now() - t0 < 5000, 'the sleeping command was not stopped')
+  // Without a limit a command runs to its end and is not marked.
+  const quick = await runCommand('true', [])
+  assert.equal(quick.timedOut, false)
+  assert.equal(quick.exitCode, 0)
+})

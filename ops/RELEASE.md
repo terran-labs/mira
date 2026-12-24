@@ -18,9 +18,18 @@ shared heavy slots, not the unit suite, were what made releases slow.
 - **Beta:** typecheck, the unit suite, a short works-at-all check on the beta address (loads,
   enter a world, drive, two players), and the new feature's own checks.
 - **Production:** all of that plus the core browser checks (`ops/browser-core.json`, run by
-  `node tools/browser-checks.mjs`), the nothing-built-in-play probe, the GL error probe on WebGL 2, the per-frame
+  `node tools/browser-checks.mjs`), the nothing-built-in-play probe (and a report of the same probe at Ultra, about two minutes), the GL error probe on WebGL 2, the per-frame
   cost probe, the latency smoke, the runtime assets check and the reconnect check. Run once,
-  on the exact beta build.
+  on the exact beta build. When those pass it also runs the cave drive sweep
+  (`npx tsx tools/cave-drive-report.ts`: every wheeled vehicle into every cave mouth on 14
+  worlds, #720) from the frozen release's commit and prints the result under the tier summary.
+  That line is a report: `NOTE` means every drive got in. `LOOK` means somebody should read it
+  before promoting: a vehicle stopped short of a mouth, or the report could not run, or it did
+  not finish inside its time limit (900 s, `MIRA_CAVE_REPORT_TIMEOUT_S`). It never fails the
+  tier, the tier's receipt is written before it starts, and it is skipped when the tier is run
+  with `--only`. If a tier is stopped while the report runs, its temporary checkout under `/tmp`
+  can stay listed by `git worktree list`; the next report run prunes it, and `git worktree prune`
+  does the same by hand.
 
 A long production-tier job sets its own heavy time limit, and its report counts result lines.
 `tools/release-tiers.mjs` runs these tiers directly, refuses short heavy timeouts on
@@ -33,12 +42,16 @@ never change).
 ## The two steps
 
 1. **Beta.** The Orchestrator assembles the train on the Foreman's word, runs the train's checks,
-   then `tools/ship.sh <n> "note" --beta` (gap, dry run, load gate, then `tools/release.sh <n>
+   then `tools/ship.sh <n> "note" --beta` (gap, load gate, dry run, load gate again, then `tools/release.sh <n>
    "note" --beta`). That freezes the build, deploys the frozen copy unedited to the staging
    Worker, checks it there (settle, frozen versions, full two-player smoke) and at
    https://beta.mira.cc/ (certificate, socket, short public check), and records it in
    `release-notes/betas.tsv` (version, milestone, commit, time, frozen id; commit it with the
-   beta's record). Production is
+   beta's record). Each two-player smoke waits up to ten minutes for half the processor to be idle
+   (on staging, before the deploy), then goes on; `ship.sh` ends with how busy the machine was, and
+   the operator passes those lines on (`tools/smoke-busy.py`, #920). Last, it checks room voice
+   between two players on the live beta. A failure there prints `VOICE CHECK FAILED` and leaves the
+   beta up: pass it on with the version. Production is
    not touched and no production tag is made. The Orchestrator tells the Foreman the version and
    the frozen id; the Foreman tells the owner.
 2. **Promote.** Before asking for the owner's words, the coordinator runs

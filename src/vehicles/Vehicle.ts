@@ -44,6 +44,8 @@ import { ZORB_CHEAP_DISTANCE, ZORB_DEFAULT_CAM_OFFSET, ZorbBall, type ZorbShield
  * world space that belong with it (tyre marks, dust, trails) can move too. Listeners must not
  * move the vehicle.
  */
+/** One foot coming down: where, which way it pointed (level, unit length) and which foot (#887). */
+export interface Footfall { readonly point: THREE.Vector3; readonly facing: THREE.Vector3; readonly side: -1 | 1 }
 export interface TileShiftEvent { type: 'tileshift'; dx: number; dz: number }
 export type VehicleObjectEvents = THREE.Object3DEventMap & { tileshift: TileShiftEvent }
 
@@ -310,9 +312,21 @@ export abstract class Vehicle implements System {
   get unloadedWheelSpeed(): number { return 0 }
   /** True while wings (or a flight mode) are deployed. For audio and effects. */
   wingsOpen = false
+  /**
+   * True while a rider with arms is waving (#889). Set by the local rider's own step and, on
+   * every other screen, from the state it sends (net/RemotePlayer.ts). Only ever a pose.
+   */
+  waving = false
   /** Current visible wing tip in vehicle-local coordinates; writes into caller-owned storage.
    * False means no anchor is available, so effects must discard the previous trail point. */
   getWingTip(_side: -1 | 1, _out: THREE.Vector3): boolean { return false }
+  /**
+   * How many feet this vehicle has put down so far, for one that walks (#883). It only counts
+   * up; a listener plays a step when it changes. Zero for anything on wheels, tracks or air.
+   */
+  get footfalls(): number { return 0 }
+  /** Where the newest of those feet came down, in world space; undefined for anything that does not walk (#887). */
+  get lastFootfall(): Footfall | undefined { return undefined }
   /** True on the fixed step the wheels touched down after being fully airborne. For effects. */
   landedThisStep = false
   /** Downward speed in m/s at the last touchdown (valid when `landedThisStep`). For effects. */
@@ -510,6 +524,49 @@ export abstract class Vehicle implements System {
     this.object.visible = next === 0
     // Only the cull skips the parts' matrices: a concealed arrival's ghost copies them (arrivalLook.ts).
     this.matrixWalk.setCulled((next & VehicleHidden.cull) !== 0)
+    this.flushUnseen()
+  }
+
+  /**
+   * True when this vehicle's body arrives after it is built and must mount out of sight. Whoever
+   * reveals such a vehicle (a remote arrival, the player's own switch, a covered warm-up) waits for
+   * `waitForCoveredBody` first, so the stand-in is never shown and then replaced (#1025).
+   */
+  readonly mountsUnseen: boolean = false
+  /** True once the body the player should see is mounted. Vehicles built whole are always ready. */
+  get bodyReady(): boolean { return true }
+  /** Settles when the body has mounted, or will not: false when the stand-in stays. Never rejects. */
+  waitForCoveredBody(): Promise<boolean> { return Promise.resolve(true) }
+
+  /**
+   * True while a change to this vehicle's meshes would be seen: it is in the scene, the world is
+   * in view, and the round-world cull has not put it behind the camera or over the horizon. A
+   * concealed arrival and a hidden ride body count as seen: their stand-ins copy these meshes.
+   */
+  get seen(): boolean {
+    return this.object.parent !== null
+      && (this.hiddenReasons & VehicleHidden.cull) === 0
+      && (this.game as { worldInView?: boolean }).worldInView === true
+  }
+  private readonly unseenWork: { work: () => void; done: (ran: boolean) => void }[] = []
+  /**
+   * Run `work` (a body mount) only while it cannot be seen: now, or the first moment the vehicle is
+   * parked, culled or covered. Resolves true once it has run, false if the vehicle was disposed
+   * first or the work threw. The bug this prevents: a hitch and a pop when a truck's sculpted body
+   * replaces its stand-in in front of the player.
+   */
+  protected whenUnseen(work: () => void): Promise<boolean> {
+    if (!this.seen) { work(); return Promise.resolve(true) }
+    return new Promise(done => { this.unseenWork.push({ work, done }) })
+  }
+  private flushUnseen(): void {
+    if (this.unseenWork.length === 0 || this.seen) return
+    for (const { work, done } of this.unseenWork.splice(0)) {
+      try { work(); done(true) } catch (error) {
+        console.warn('A held body mount failed; keeping the stand-in', error)
+        done(false)
+      }
+    }
   }
   /** Drop every reason and show the vehicle: a parked model given out again or reset for reuse. */
   clearHidden(): void {
@@ -1141,7 +1198,7 @@ export abstract class Vehicle implements System {
     }
     this.throttleGesture.reset()
     this.body.setEnabled(!parked)
-    if (parked) this.object.removeFromParent()
+    if (parked) { this.object.removeFromParent(); this.flushUnseen() }
     else this.game.scene.add(this.object)
     if (parked && this.zorbShield) { releaseZorbShield(this.zorbShield); this.zorbShield = null }
   }
@@ -1241,6 +1298,7 @@ export abstract class Vehicle implements System {
   }
 
   update(dt: number, alpha: number): void {
+    if (this.unseenWork.length > 0) this.flushUnseen()
     const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
     const safeAlpha = Number.isFinite(alpha) ? Math.max(0, Math.min(1, alpha)) : 1
     const p = this.prevPos, c = this.currPos
@@ -1475,6 +1533,7 @@ export abstract class Vehicle implements System {
   }
 
   dispose(): void {
+    for (const { done } of this.unseenWork.splice(0)) done(false)
     activeVehicles.delete(this)
     clearMushroomTrip(this.body.handle)
     this.sanctuaryPainted = false

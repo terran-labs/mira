@@ -57,15 +57,13 @@ describe('allowlist', () => {
     expect(allowed({ kind: 'model', path: '/assets/vehicles/omega-unhashed.glb' })).toBeNull()
     expect(allowed({ kind: 'model', path: '/assets/omega-base.a1b2c3d4.glb' })).toBeNull()
   })
-  it('allows hashed biome KTX2 terrain packs, Hero Cliff Kit assets, and the Basis transcoder under /assets/terrain/', () => {
+  it('allows hashed biome KTX2 terrain packs and the Basis transcoder under /assets/terrain/, and nothing under cliffs/ (#957)', () => {
     expect(allowed({ kind: 'image', path: '/assets/terrain/alpine-512.Blg9-wQT.ktx2' })).toBeTruthy()
     expect(allowed({ kind: 'image', path: '/assets/terrain/alpine-1k.Dk_0Vk7_.ktx2' })).toBeTruthy()
-    expect(allowed({ kind: 'model', path: '/assets/terrain/cliffs/alpine-cliff-face.a1b2c3d4.glb' })).toBeTruthy()
-    expect(allowed({ kind: 'image', path: '/assets/terrain/cliffs/alpine-cliff-maps.a1b2c3d4.ktx2' })).toBeTruthy()
+    expect(allowed({ kind: 'model', path: '/assets/terrain/cliffs/alpine-cliff-face.a1b2c3d4.glb' })).toBeNull()
+    expect(allowed({ kind: 'image', path: '/assets/terrain/cliffs/alpine-cliff-maps.a1b2c3d4.ktx2' })).toBeNull()
     expect(allowed({ kind: 'wasm', path: '/assets/terrain/basis/basis_transcoder.wasm' })).toBeTruthy()
     expect(allowed({ kind: 'image', path: '/assets/terrain/alpine-512.ktx2' })).toBeNull()
-    expect(allowed({ kind: 'model', path: '/assets/terrain/cliffs/alpine-cliff-face.glb' })).toBeNull()
-    expect(allowed({ kind: 'image', path: '/assets/terrain/cliffs/alpine-cliff-maps.ktx2' })).toBeNull()
     expect(allowed({ kind: 'image', path: '/terrain/alpine-512.Blg9-wQT.ktx2' })).toBeNull()
     expect(allowed({ kind: 'wasm', path: '/assets/terrain/basis/other.wasm' })).toBeNull()
   })

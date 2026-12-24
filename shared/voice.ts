@@ -39,6 +39,26 @@ export type VoiceEndReason = 'off' | 'full' | 'unavailable' | 'error' | 'reset' 
 export const MAX_VOICE_SDP_BYTES = 20_000
 /** Voice negotiation frames may exceed the ordinary JSON budget, up to this many characters (including JSON escapes). */
 export const MAX_VOICE_JSON_BYTES = MAX_VOICE_SDP_BYTES + 8_192
+/**
+ * Renewing a grown connection (#937). Each time the room stops sending a speaker and starts
+ * again (a per-player mute lifted, a return to earshot), the listener's connection gains a media
+ * slot the media service never reuses, about 570 bytes of answer each (measured on beta: 3,139
+ * bytes at the start, 20,134 after 30 returns). An answer over MAX_VOICE_SDP_BYTES is refused and
+ * that listener's voice ends. So the browser starts a fresh voice session before it gets there:
+ * past the soft mark as soon as nobody is heard speaking, past the hard mark at once, since a
+ * moment's gap beats a dropped voice. Never within VOICE_RENEW_MIN_AGE_MS of a join or a return,
+ * so one renewal cannot chain into the next.
+ */
+export const VOICE_RENEW_SOFT_BYTES = Math.round(MAX_VOICE_SDP_BYTES * 0.6)
+export const VOICE_RENEW_HARD_BYTES = Math.round(MAX_VOICE_SDP_BYTES * 0.85)
+export const VOICE_RENEW_MIN_AGE_MS = 10_000
+/** A renewal that has not come back live in this long stops being hidden: the control shows what is true again. */
+export const VOICE_RENEW_COVER_MS = 8_000
+/**
+ * A player who leaves voice stays in the others' voice lists for this long, so one whose
+ * connection renews (a leave and a join within a second or two) does not blink out and back.
+ */
+export const VOICE_ROSTER_GRACE_MS = 3_000
 /** Message types allowed the larger budget above. */
 export const VOICE_SDP_MESSAGES: ReadonlySet<string> = new Set(['voice-publish', 'voice-answer', 'voice-offer'])
 /** TURN credential lifetime the room asks for, seconds. Refreshed before expiry while in voice. */
