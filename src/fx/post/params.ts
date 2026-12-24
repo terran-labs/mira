@@ -120,11 +120,11 @@ export const postShaftShade = defineParam({ id: 'post.shaftShade', label: 'Sun s
  */
 export const postShaftShadeCovered = defineParam({ id: 'post.shaftShadeCovered', label: 'Sun shaft shade left when the sun is covered', group: g, scope: c, default: 0.5, min: 0, max: 1, step: 0.05 })
 /**
- * How slowly that shade follows the disc being covered and uncovered, seconds (0: at once). A cliff edge
- * crosses the disc in about eight frames, and the shade reaches 45 degrees round the sun, so followed at
- * once it stepped the whole sky's light (#823).
+ * How slowly the glare and that shade follow the disc being covered and uncovered, seconds (0: at once).
+ * A cliff edge crosses the disc in a few frames, and both reach far round the sun, so followed at once
+ * they stepped the whole sky's light (#823).
  */
-export const postShaftShadeEase = defineParam({ id: 'post.shaftShadeEase', label: 'Sun shaft shade: time to follow a covered sun (s)', group: g, scope: c, default: 0.5, min: 0, max: 3, step: 0.05 })
+export const postCoveredSunEase = defineParam({ id: 'post.coveredSunEase', label: 'Sun glare and shade: time to follow a covered sun (s)', group: g, scope: c, default: 0.5, min: 0, max: 3, step: 0.05 })
 export const postLowSun = defineParam({ id: 'post.lowSun', label: 'Extra shafts at low sun', group: g, scope: c, default: 0.6, min: 0, max: 3, step: 0.05 })
 /**
  * The sun's glare: share of the light round the sun that is the lens's own glare from the sun's

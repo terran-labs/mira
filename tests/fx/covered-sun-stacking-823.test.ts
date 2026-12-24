@@ -16,8 +16,8 @@ vi.mock('../../src/fx/post/sunGlare', async original => {
 import { params, type ParamValue } from '../../shared/params'
 import { presetFor, qualityProfile } from '../../src/core/quality'
 import { PostChain } from '../../src/fx/post/PostChain'
-import { postShaftShadeCovered, postShaftShadeEase, postSunGlare, postSunGlareReach } from '../../src/fx/post/params'
-import { coveredSunKept, coveredSunKeptCpu, shaftSeenStep, shaftShadeShareCpu, sunGlareFactorCpu } from '../../src/fx/post/sunGlare'
+import { postShaftShadeCovered, postCoveredSunEase, postSunGlare, postSunGlareReach } from '../../src/fx/post/params'
+import { coveredSunKept, coveredSunKeptCpu, coveredSunStep, shaftShadeShareCpu, sunGlareFactorCpu } from '../../src/fx/post/sunGlare'
 
 const saved = new Map<string, ParamValue>()
 afterEach(() => {
@@ -96,18 +96,18 @@ describe('a covered sun darkens the sky once (#823)', () => {
   })
 
   it('follows a cliff over the disc without a step in the sky, alike at any frame rate, and starts fresh after a cut', () => {
-    const ease = postShaftShadeEase.value, covered = postShaftShadeCovered.value
+    const ease = postCoveredSunEase.value, covered = postShaftShadeCovered.value
     const after = (fps: number, seconds: number) => {
       let seen = 1
-      for (let i = 0; i < Math.round(seconds * fps); i++) seen += (0 - seen) * shaftSeenStep(1 / fps, ease, false)
+      for (let i = 0; i < Math.round(seconds * fps); i++) seen += (0 - seen) * coveredSunStep(1 / fps, ease, false)
       return seen
     }
     // The disc gone in one frame moves the shade by less than a twentieth of itself a frame at 60.
-    expect(shaftShadeShareCpu(covered, 1) - shaftShadeShareCpu(covered, 1 - shaftSeenStep(1 / 60, ease, false))).toBeLessThan(0.05)
+    expect(shaftShadeShareCpu(covered, 1) - shaftShadeShareCpu(covered, 1 - coveredSunStep(1 / 60, ease, false))).toBeLessThan(0.05)
     expect(after(120, 1)).toBeCloseTo(after(30, 1), 6)
     expect(after(60, ease * 5)).toBeLessThan(0.01)
-    expect(shaftSeenStep(1 / 60, ease, true)).toBe(1)
-    expect(shaftSeenStep(Number.NaN, ease, false)).toBe(1)
-    expect(shaftSeenStep(1 / 60, 0, false)).toBe(1)
+    expect(coveredSunStep(1 / 60, ease, true)).toBe(1)
+    expect(coveredSunStep(Number.NaN, ease, false)).toBe(1)
+    expect(coveredSunStep(1 / 60, 0, false)).toBe(1)
   })
 })

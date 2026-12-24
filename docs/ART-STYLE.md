@@ -220,7 +220,7 @@ A mountain over a low sun never leaves a dark slab in the sky. The owner, on a p
 "large dark bands that look terrible". The lost glare and the ridge's shade (`post.shaftShade`) read the
 same covered sun, so the stronger one counts and they never multiply. The ridge's shade is whole while the
 sun shows in a gap, which keeps its rays bold (`#494`), and eases as land covers the disc
-(`post.shaftShadeCovered`). It follows the disc over time (`post.shaftShadeEase`), so a cliff or a vehicle
+(`post.shaftShadeCovered`). Both follow the disc over time (`post.coveredSunEase`), so a cliff or a vehicle
 crossing the sun never steps the light of the whole sky. The mountain's own shadow through
 the air keeps most of the sky's light inside it (`sky.shaftSkyFloor`), so it reads as a soft graded wedge
 and the rest of the dusk sky stays lit.

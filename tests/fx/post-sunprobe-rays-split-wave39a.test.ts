@@ -121,7 +121,8 @@ describe('PostChain sunProbeOn vs shaftsOn split (Wave 39A, #151 / #445)', () =>
     expect(medium.built.hasRaysFirst).toBe(false)
     expect(medium.built.hasRays).toBe(false)
     expect(medium.built.rideLayers).toBe(1)
-    expect(medium.built.disposables - medium.built.rideLayers).toBe(3)
+    // The probe carries the 2x1 copy of itself that the glare eases from (#823).
+    expect(medium.built.disposables - medium.built.rideLayers).toBe(4)
 
     expect(shaderScopeErrors(medium.wgslF32.vertex, medium.wgslF32.fragment, 'wgsl')).toEqual([])
     expect(shaderScopeErrors(medium.wgslF16.vertex, medium.wgslF16.fragment, 'wgsl')).toEqual([])
@@ -138,8 +139,7 @@ describe('PostChain sunProbeOn vs shaftsOn split (Wave 39A, #151 / #445)', () =>
     expect(mediumWithShafts.built.hasMask).toBe(true)
     expect(mediumWithShafts.built.hasRaysFirst).toBe(true)
     expect(mediumWithShafts.built.hasRays).toBe(true)
-    // The mask, both blurs, and the 2x1 copy of the probe the ridge shade eases from (#823).
-    expect(mediumWithShafts.built.disposables).toBe(medium.built.disposables + 4)
+    expect(mediumWithShafts.built.disposables).toBe(medium.built.disposables + 3)
 
     expect(medium.wgslF32.fragment.length).toBeLessThan(mediumWithShafts.wgslF32.fragment.length - 3500)
     expect(medium.wgslF16.fragment.length).toBeLessThan(mediumWithShafts.wgslF16.fragment.length - 3500)
