@@ -26,7 +26,7 @@ import { JetPlume, createPlumeGeometry, shareable, type PlumeFittings, type Plum
 import { params } from '../../../shared/params'
 import { headlightDrl } from '../effects/headlights'
 import { CYBER_CONFIG, cyberWrapTint } from './params'
-import { CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, cyberArches, cyberMaxHubY, type ArchOutline, type CyberShape, type Station } from './shape'
+import { BAJA_RADIUS_SCALE, BAJA_WHEEL_OUTSET, CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, cyberArches, cyberMaxHubY, type ArchOutline, type CyberShape, type Station } from './shape'
 import type { CyberThrusterMode } from './Cyber'
 import { LEVIATHAN_CARRY } from './leviathanCarry'
 import { CyberLinkages } from './cyberLinkages'
@@ -542,7 +542,12 @@ export class CyberSkin implements BuggySkin {
         if (!(o instanceof T.Mesh)) return
         const srcMat = Array.isArray(o.material) ? o.material[0] : o.material
         const matName = srcMat?.name ?? ''
-        const mat = this.mapGlbMaterial(matName)
+        // At silhouette distance the glass and fixed bed cover are opaque parts of
+        // the same draw. Only closer models need a separate retractable cover.
+        const opaqueGlass = far || (six && target === this.lod1)
+        const mat = opaqueGlass && matName === 'CyberGlass' ? this.solarCell
+          : far && matName === 'CyberTonneau' ? this.darkAlloy
+          : this.mapGlbMaterial(matName)
         const geo = o.geometry.clone()
         mat4.multiplyMatrices(invRoot, o.matrixWorld)
         if (extraMat) mat4.premultiply(extraMat)
@@ -602,12 +607,23 @@ export class CyberSkin implements BuggySkin {
 
     const appendPlainLodWheels = (target: T.Group, segments: number, far: boolean) => {
       const halfW = this.config === CYBER_CONFIG.knobby ? CYBER_BAJA_TYRE_HALF_WIDTH : this.shape.tyreHalfWidth
-      const r = this.shape.wheelRadius
+      const baja = this.config === CYBER_CONFIG.knobby
+      const r = this.shape.wheelRadius * (baja ? BAJA_RADIUS_SCALE : 1)
+      const hubX = this.shape.hub.x + (baja ? BAJA_WHEEL_OUTSET : 0)
       const hubY = this.restHubY()
       for (const w of this.layout) {
-        const wg = new T.CylinderGeometry(r, r, halfW * 2, segments)
-        wg.rotateZ(Math.PI / 2)
-        wg.translate(w.side * this.shape.hub.x, hubY, -this.shape.hub.z * w.axle)
+        // Triangulate the end faces from the rim, without two centre vertices.
+        // Six sides cost 20 triangles instead of 24. Retain a vertex at ground level.
+        const ring = new T.Shape()
+        for (let i = 0; i < segments; i++) {
+          const angle = i * 2 * Math.PI / segments
+          const x = r * Math.sin(angle), y = -r * Math.cos(angle)
+          if (i) ring.lineTo(x, y)
+          else ring.moveTo(x, y)
+        }
+        const wg = new T.ExtrudeGeometry(ring, { depth: halfW * 2, bevelEnabled: false })
+        wg.translate(0, 0, -halfW).rotateY(Math.PI / 2)
+        wg.translate(w.side * hubX, hubY, -this.shape.hub.z * w.axle)
         const wm = new T.Mesh(wg, this.liner)
         wm.name = 'LOD_Wheel'
         wm.castShadow = !far

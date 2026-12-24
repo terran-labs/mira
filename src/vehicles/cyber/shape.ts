@@ -93,7 +93,8 @@ export const LEVIATHAN_SHAPE: CyberShape = {
  * tyre size, whose width grows by half its size step) so the outer track is unchanged.
  */
 export const CYBER_BAJA_TYRE_HALF_WIDTH = 0.21
-export const BAJA_WHEEL_OUTSET = 0.14 - (CYBER_BAJA_TYRE_HALF_WIDTH - CYBER_SHAPE.tyreHalfWidth) * (1 + (1.17 - 1) * 0.5)
+export const BAJA_RADIUS_SCALE = 1.17
+export const BAJA_WHEEL_OUTSET = 0.14 - (CYBER_BAJA_TYRE_HALF_WIDTH - CYBER_SHAPE.tyreHalfWidth) * (1 + (BAJA_RADIUS_SCALE - 1) * 0.5)
 
 /**
  * The wheel arches in the side view, from cyber_build.py (ARCHES, BUILDS): each is (z, y) points in
