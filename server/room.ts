@@ -1699,6 +1699,7 @@ export class Room {
     this.welcome(peer, player, msg.largeWelcome === true, msg.sparseWorld === true)
     logEvent('hello', { room: this.tag, player: info.id, bot: false, players: this.players.size, host: this.host === info.id })
     this.broadcast({ type: 'join', player: info }, peer)
+    if (builderNow !== builderBefore && this.players.size > 1) this.broadcast({ type: 'game', game: this.gameState(), actor: 0 }, peer)
     // Being "it" by default is news only while a game of tag is on.
     this.broadcast({ type: 'game', game: this.gameState(), event: this.mode === MODE_TAG && this.it === info.id ? 'default' : undefined, actor: this.mode === MODE_TAG ? this.it : 0 })
     this.persist()
@@ -1758,7 +1759,6 @@ export class Room {
       for (const e of savedPortals) this.sendTo(peer, { type: 'portal', from: e.from, portal: { slot: e.slot, p: e.p, n: e.n, up: e.up } })
     }
     this.sendBuild(peer, player)
-    if (builderNow !== builderBefore && this.players.size > 1) this.broadcast({ type: 'game', game: this.gameState(), actor: 0 }, peer)
     // Show the newcomer where everyone already is, even players and bots standing still.
     for (const other of this.players.values()) {
       if (other !== player && other.lastState) peer.send(encodeStored(other))
