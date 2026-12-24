@@ -45,7 +45,7 @@ export type DeerSkeleton = ReturnType<typeof deerSkeleton>
 
 /** Use the room's time throughout, including follow-through. The same pose can be
  * sampled out of order by the shield fit, the laboratory and a late joiner. */
-export function deerMotion(root: THREE.Group, b: DeerSkeleton, lip: THREE.Vector3, land: Ground, kind: string) {
+export function deerMotion(root: THREE.Group, b: DeerSkeleton, lip: THREE.Vector3, land: Ground, kind: string, offset: number) {
   const { pelvis, loin, chest, base, middle, upper, head, jaw, lids, gaze, ears, tail, tip, limbs } = b
   const neck = new Chain([base, middle, upper], head, [1.64, .94, .85], [.69, .21, .10])
   const flag = new Chain([tail, tip], new THREE.Group(), [.88, .67], [.61, .39])
@@ -91,7 +91,7 @@ export function deerMotion(root: THREE.Group, b: DeerSkeleton, lip: THREE.Vector
     // Keep the base seated between the blades. Only the chest can yield.
     neck.spread(.61 * lookAt(.17), (carry - .2 * b.trunk.rotation.z) * (1 - dip) - 2.03 * dip)
     placeOf(chest, root, where, parent)
-    const chew = t * (fawn ? 8.4 : 6.15) + .43 * Math.sin(1.43 * t)
+    const chew = offset + t * (fawn ? 8.4 : 6.15) + .43 * Math.sin(1.43 * t)
     angles.set(.185 * play * Math.sin(t * 2.3), lookAt(.075) + .057 * dip * Math.sin(t * 1.49),
       (.42 * carry - .036) * (1 - dip) - dip * (fawn ? .96 : .88), 'YZX')
     wanted.setFromEuler(angles).premultiply(parent.invert())
@@ -104,7 +104,11 @@ export function deerMotion(root: THREE.Group, b: DeerSkeleton, lip: THREE.Vector
       head.localToWorld(where.copy(lip))
       sipping = land(where.x, where.z) < level
     }
-    const bite = near ? (sipping ? .17 : 1) * (dip + .41 * rest) : 0
+    // After a mouthful the doe chews on the way up. One ear stays on
+    // the sound behind her while the other follows the direction she looks.
+    const listening = near && kind === 'doe' ? (1-pace) *
+      (1-smooth(alert,.36,.94)) * (1-smooth(look.until ?? 0,1,3)) : 0
+    const bite = near ? (sipping ? .17 : 1) * Math.max(dip,.41*rest,.82*listening) : 0
     const swallow = buck && near ? smooth(look.until ?? 0, 1, 2) * (1 - smooth(look.until ?? 0, 2, 3)) : 0
     jaw.rotation.set(.024 * bite * Math.cos(chew), .021 * bite * Math.sin(chew),
       -.022 * bite * (1 + Math.sin(chew)) + .024 * swallow)
@@ -116,11 +120,11 @@ export function deerMotion(root: THREE.Group, b: DeerSkeleton, lip: THREE.Vector
     lids.position.y = -.005 - .026 * (lids.scale.y - 1)
     gaze.rotation.set(0, .032 * lookAt(0), near ? -.32 * angles.z : 0)
     for (const [i, ear] of ears.entries()) {
-      const listen = Math.max(0, Math.sin(.86 * t + 2.9 * i)) ** 8
+      const listen = Math.max(0, Math.sin(.86 * t + 2.9 * i + offset)) ** 8
       const flick = Math.max(0, Math.cos(1.82 * t + 2.7 * i + .45 * Math.sin(t))) ** 34
       const s = sides[i]
       ear.rotation.set(near ? s * (.34 * flick - .18 * alert + .22 * rest) : 0,
-        near ? s * (.2 * alert - .56 * listen - .29 * dip * i + .35 * play * (1 - i)) + .25 * lookAt(.25) : 0, 0)
+        near ? s * (.2 * alert - .56 * listen - (.29 * dip + .47 * listening) * i + .35 * play * (1 - i)) + .25 * lookAt(.25) : 0, 0)
       limitTurn(ear.quaternion, .82)
     }
     flag.trail(t, .105, (time, out) => {

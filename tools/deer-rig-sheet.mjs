@@ -1,5 +1,5 @@
 /** Standalone pose and distance comparisons. Run through tools/heavy.sh with
- * node tools/deer-rig-sheet.mjs output.png [desktop|phone] [buck|doe|fawn] [rig|coat|levels]
+ * node tools/deer-rig-sheet.mjs output.png [desktop|phone] [buck|doe|fawn] [rig|coat|levels|face]
  */
 import { writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
@@ -30,10 +30,11 @@ try {
     const { joint, materials, randomStream } = await import('/src/world/creatures/worldFauna/sculpt.ts')
     const { applyCreatureLegs, applyCreaturePose, trunkHeight } = await import('/src/world/creatures/rig.ts')
     const { newCreaturePose, settlePose } = await import('/src/world/creatures/pose.ts')
-    const levels = view === 'levels', shorn = view === 'rig'
-    const lines = levels ? ['Standing', 'Grazing', 'Long stride'] :
+    const levels = view === 'levels', shorn = view === 'rig', portrait = view === 'face'
+    const lines = portrait ? ['Listening', 'Chewing', 'Blink', 'Looking back'] :
+      levels ? ['Standing', 'Grazing', 'Long stride', 'At a distance'] :
       ['Standing', 'Grazing', 'Drinking', 'Long stride', 'Looking back', 'Foreleg folded', 'Cross slope']
-    const w = mobile ? 390 : 600, h = mobile ? 375 : 480
+    const w = mobile ? 390 : 600, h = portrait ? Math.round(w*.73) : mobile ? 375 : 480
     const sheet = document.createElement('canvas')
     sheet.width = (levels ? 3 : shorn ? 2 : 1)*w
     sheet.height = lines.length*h
@@ -91,12 +92,21 @@ try {
       }
       settlePose(member, land, at)
       applyCreaturePose(rig, member, at)
-      animate(2.7, { feed: +(label === 'Grazing' || drink), drink: +drink, waterY: lake.position.y,
-        alert: +back, turn: 2.4, rest: 0, pace: +(stride || folded), stride: stride ? 0 : .27, gait: stride ? species.fast : undefined })
+      const time = label === 'Blink' ? 0 : label === 'Chewing' ? 3.05 : 2.7
+      animate(time, { feed: +(label === 'Grazing' || drink), drink: +drink, waterY: lake.position.y,
+        alert: +back, turn: 1.02, rest: 0, until: .9, pace: +(stride || folded), stride: stride ? 0 : .27, gait: stride ? species.fast : undefined })
       applyCreatureLegs(rig, member, at)
       batch.sync()
       camera.position.set(slope ? 3.95 : back ? -1.5 : .49, back ? 2.96 : 1.23, slope ? 1.5 : 4)
       camera.lookAt(.12, .97, 0)
+      camera.zoom = label === 'At a distance' ? .24 : 1
+      if (portrait) {
+        const eye = root.getObjectByName('Gaze').getWorldPosition(new T.Vector3())
+        camera.position.copy(eye).add(new T.Vector3(back ? -2.6 : 2.4,.5,3.4))
+        camera.lookAt(eye.x, eye.y+.05, eye.z)
+        camera.zoom = 3.55
+      }
+      camera.updateProjectionMatrix()
       renderer.render(scene, camera)
       const point = bone => {
         const p = new T.Vector3().setFromMatrixPosition(bone.matrixWorld).project(camera)

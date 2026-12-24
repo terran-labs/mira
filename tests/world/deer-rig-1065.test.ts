@@ -9,7 +9,7 @@ import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { SIERRA_DEER_FAMILY } from '../../src/world/creatures/worldFauna/species'
 
 const family = ['doe', 'fawn', 'buck']
-const built = ['buck']
+const built = ['buck', 'doe']
 
 // A seam between two rigid bones can split even when the weights at both ends are legal.
 function checkBends(mesh: THREE.SkinnedMesh) {

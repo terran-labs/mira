@@ -88,8 +88,9 @@ function deerLeg(ctx: Coat, body: Sculpt, socket: Socket, root: THREE.Group, spe
   hoof.finish(true)
 }
 
-function hide(ctx: Coat, root: THREE.Group, b: DeerSkeleton, legs: readonly LegSpec[], coat: THREE.Color, bulk: number) {
+function hide(ctx: Coat, root: THREE.Group, b: DeerSkeleton, legs: readonly LegSpec[], coat: THREE.Color, bulk: number, kind: string) {
   const { pelvis, loin, chest, base, middle, upper, head, tail, tip } = b
+  const buck = kind === 'buck'
   const forward = V(1,0)
   const back = strand(root, pelvis, [
     { bone: loin, at: V(-.195,.86), way: forward, soft: .23 },
@@ -112,7 +113,15 @@ function hide(ctx: Coat, root: THREE.Group, b: DeerSkeleton, legs: readonly LegS
     [.224,.824,0,.239,.191],[.285,.849,0,.252,.182],[.337,.889,0,.266,.164],
     [.382,.94,0,.276,.149],[.422,1.001,0,.272,.135],[.462,1.071,0,.25,.118],
     [.503,1.155,0,.207,.098],[.545,1.232,0,.158,.087],[.583,1.291,0,.128,.081],
-  ].map(([x,y,z,h,w]) => [x,y,z,h*bulk,w*bulk])
+  ].map(([x,y,z,h,w]) => {
+    // A narrower brisket and a long, fine throat leave the doe's lower jaw
+    // clear of her neck, even with the muzzle folded down to the grass.
+    const throat = smooth(x,.24,.49) * (1 - smooth(x,.52,.624))
+    const rib = 1 - smooth(x,.20,.46)
+    const depth = buck ? 1 : 1 - .19*throat - .056*rib
+    const width = buck ? 1 : 1 - .16*throat - .068*rib
+    return [x,y + h*(1-depth)*.56,z,h*bulk*depth,w*bulk*width]
+  })
   const skull = [
     [-.046,-.018,.119,.094], [.001,.002,.112,.101], [.047,-.005,.1,.098],
     [.083,-.025,.089,.088],[.124,-.05,.073,.07],[.17,-.077,.057,.053],
@@ -121,7 +130,7 @@ function hide(ctx: Coat, root: THREE.Group, b: DeerSkeleton, legs: readonly LegS
   body.loft([...trunk,...skull], (p,h,f) => {
     const x = p.x, eye = ((x-.733)/.058)**2 + ((p.y-1.345)/.039)**2
     const ridge = smooth(h,.31,1)
-    const chestnut = mix(coat,chocolate,(.16+.38*smooth(x,.17,.53))*ridge)
+    const chestnut = mix(coat,chocolate,(.16+(buck ? .38 : .21)*smooth(x,.17,.53))*ridge)
     const rump = (1-smooth(x,-.505,-.37)) * (1-smooth(h,.28,.89))
     const pale = (1-smooth(h,-.99,-.62)) * (.57+.38*smooth(x,.43,.65))
     const hide = mix(chestnut,ivory, Math.max(pale,.97*rump))
@@ -157,10 +166,10 @@ function forkedAntler(head: Sculpt, side: number, variation: number) {
   head.oval([-.063,.129,side*.078],[.031,.017,.028],0x795b3f,.13,7,true)
 }
 
-function face(ctx: Coat, root: THREE.Group, b: DeerSkeleton, coat: THREE.Color) {
+function face(ctx: Coat, root: THREE.Group, b: DeerSkeleton, coat: THREE.Color, kind: string) {
   const { head, ears, jaw, lids, gaze } = b
   const bone = fixed(root, head)
-  const rack = new Sculpt(ctx, head, 'Forked rack', false, bone)
+  const rack = kind === 'buck' ? new Sculpt(ctx, head, 'Forked rack', false, bone) : undefined
   const snout = new Sculpt(ctx, head, 'Muzzle', true, bone)
   const lower = new Sculpt(ctx, head, 'Jaw', false, strand(root,head,[
     { bone: jaw, at: V(.748,1.261), way: V(.46,-1), soft: .081 },
@@ -174,7 +183,7 @@ function face(ctx: Coat, root: THREE.Group, b: DeerSkeleton, coat: THREE.Color) 
   const eyes = new Sculpt(ctx, gaze, 'Cinnamon eyes', true, fixed(root,gaze))
   const eyelids = new Sculpt(ctx, lids, 'Upper lids', false, fixed(root,lids))
   for (const [i,s] of sides.entries()) {
-    forkedAntler(rack,s,.955+.09*ctx.random())
+    if (rack) forkedAntler(rack,s,.955+.09*ctx.random())
     snout.tube([[.245,-.113,s*.042,.001],[.26,-.103,s*.044,.006],
       [.274,-.106,s*.039,.005],[.28,-.115,s*.032,.001]],black,5,1)
     lower.tube([[.179,-.125,s*.044,.001],[.222,-.134,s*.043,.0027],
@@ -202,7 +211,7 @@ function face(ctx: Coat, root: THREE.Group, b: DeerSkeleton, coat: THREE.Color) 
     }, { rings: 11, nearRings: 16, steps: 3, axis: [0,1,0] })
     ear.finish()
   }
-  rack.finish()
+  rack?.finish()
   snout.finish()
   lower.finish()
   eyes.finish()
@@ -212,9 +221,10 @@ function face(ctx: Coat, root: THREE.Group, b: DeerSkeleton, coat: THREE.Color) 
 
 export function buildDeer(ctx: Coat, root: THREE.Group, kind: string, legs: readonly LegSpec[], height: number, land: Ground) {
   const bones = deerSkeleton(root,legs,height)
-  const coat = mix(color(0x88644a), ash, .14+.4*ctx.random())
-  hide(ctx,root,bones,legs,coat,.986+.028*ctx.random())
-  const lip = face(ctx,root,bones,coat)
+  const coat = kind === 'buck' ? mix(color(0x88644a), ash, .14+.4*ctx.random())
+    : mix(color(0xad7850),ash,.08+.32*ctx.random())
+  hide(ctx,root,bones,legs,coat,.986+.028*ctx.random(),kind)
+  const lip = face(ctx,root,bones,coat,kind)
   const rig: CreatureRig = { root, trunk:bones.trunk, legs:bones.limbs, fold:[.95,.45], tread:land }
-  return { rig, animate:deerMotion(root,bones,lip,land,kind) }
+  return { rig, animate:deerMotion(root,bones,lip,land,kind,ctx.random()*2*Math.PI) }
 }
