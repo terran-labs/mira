@@ -71,14 +71,16 @@ export function nightSolidGlow(clock: N, night: N, tone: N, emissive: N): N {
       const turn = clock.mul(BEACON_RATE)
       const facing = to.xz.div(span.max(0.001)).dot(vec2(cos(turn), sin(turn))).max(0)
       const reach = beacon.w.max(1)
-      const patch = facing.pow(40)
-        .mul(float(1).sub(smoothstep(reach.mul(0.25), reach, span)))
+      // A wide soft lobe that fades from the foot of the spire outward: at a power of 40 and
+      // 0.55 it was a hard white wedge, the brightest thing in the frame.
+      const patch = facing.pow(10)
+        .mul(float(1).sub(smoothstep(reach.mul(0.08), reach.mul(0.85), span)))
         .mul(smoothstep(0, 4, to.y.negate()))
         .mul(beacon.w.greaterThan(0.5).select(1, 0))
       const warm = vec3(1, 0.93, 0.78)
-      const swept = warm.mul(tone.mul(0.6).add(0.4)).mul(patch.mul(0.55))
+      const swept = warm.mul(tone.mul(0.6).add(0.4)).mul(patch.mul(0.2))
 
-      out.assign(chase.add(warm.mul(lamp.mul(4))).add(swept).mul(night))
+      out.assign(chase.add(warm.mul(lamp.mul(3))).add(swept).mul(night))
     })
     return out
   })()

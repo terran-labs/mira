@@ -99,7 +99,10 @@ export function createSpaceBaseSolidMaterial(
   const own = baseCol.mul(surfAttr.z).mul(pulse).mul(gain)
   // After dusk: landing lights along the glow inlays and the beacon (baseNight.ts). Nothing by day.
   const glow = night ? own.add(nightSolidGlow(clock, night, baseCol, surfAttr.z)) : own
-  mat.emissiveNode = skipInNormalsPrePass(sweep ? glow.mul(sweep.w).add(sweep.xyz) : glow, vec3(0.0))
+  // What the edge has not reached yet gives off no light of its own: the shade to the fourth
+  // power is 1 at rest and next to nothing ahead of the edge, so bloom cannot bring it back.
+  const built = sweep ? sweep.w.mul(sweep.w).mul(sweep.w).mul(sweep.w) : null
+  mat.emissiveNode = skipInNormalsPrePass(sweep && built ? glow.mul(built).add(sweep.xyz) : glow, vec3(0.0))
   return mat
 }
 
@@ -147,7 +150,7 @@ export function createGeodesicGlassMaterial(
   const opacity = warmth ? dayOpacity.add(warmth.mul(0.12)) : dayOpacity
   // Glass not yet reached by the build-in edge is a faint pane; the edge itself lights it.
   const sweep = arrival ? arrivalSweep(arrival.clock, arrival.look, arrival.seconds, arrival.gain, arrival.tint).toVar() : null
-  mat.emissiveNode = sweep ? glassGlow.add(sweep.xyz.mul(0.6)) : glassGlow
+  mat.emissiveNode = sweep ? glassGlow.mul(sweep.w.mul(sweep.w).mul(sweep.w).mul(sweep.w)).add(sweep.xyz.mul(0.6)) : glassGlow
   mat.opacityNode = sweep ? opacity.mul(sweep.w.max(0.2)) : opacity
   return mat
 }

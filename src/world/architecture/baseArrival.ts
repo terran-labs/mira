@@ -89,9 +89,12 @@ export function arrivalSweep(clock: N, look: N, seconds: N, gain: N, tint: N): N
       const lines = vec3(1).sub(smoothstep(0.012, 0.03, cell)).mul(vec3(1).sub(normalLocal.abs()))
       const grid = max(lines.x, max(lines.y, lines.z))
 
-      const scanGlow = tint.mul(edge.mul(edge).mul(6))
+      // Strengths sized to stay under the bloom's white: at 6 and 9 the scan and the heat both
+      // clipped to one white blob and could not be told apart (Nexus frames, 23 December 2026).
+      const scanGlow = tint.mul(edge.mul(edge).mul(2.5))
       const latticeGlow = tint.mul(edge.mul(1.5).add(grid.mul(ahead).mul(2.2)))
-      const heatGlow = vec3(1, 0.82, 0.55).mul(edge.mul(9)).add(vec3(1, 0.35, 0.08).mul(trail.mul(trail).mul(2.5)))
+      // Heat is orange at the edge and cools to deep red behind it; the scan is the base's own tint.
+      const heatGlow = vec3(1, 0.58, 0.2).mul(edge.mul(4)).add(vec3(1, 0.28, 0.05).mul(trail.mul(trail).mul(2.2)))
       const glow = heat.select(heatGlow, lattice.select(latticeGlow, scanGlow))
       // How dark the piece is before the edge reaches it: a dim silhouette, near black under
       // the lattice, or cold metal waiting for the heat.
