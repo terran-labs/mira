@@ -26,10 +26,12 @@ export interface BubbleRide {
   carried: boolean; idle: number; rest: number
   /** How far its body is turned from the way its pose faces, toward where it is walking, and how far it means to turn, radians. */
   turn: number; aim: number
+  /** Where its pose had it last. */
+  px: number; pz: number
   hooves: Hoof[]
 }
 export const newBubbleRide = (): BubbleRide => ({
-  x: 0, z: 0, lift: 0, y: 0, side: 1, hx: 1, hz: 0, carried: false, idle: 0, rest: 0, turn: 0, aim: 0,
+  x: 0, z: 0, lift: 0, y: 0, side: 1, hx: 1, hz: 0, carried: false, idle: 0, rest: 0, turn: 0, aim: 0, px: NaN, pz: NaN,
   hooves: Array.from({ length: 4 }, () => ({ x: 0, z: 0, fromX: 0, fromZ: 0, step: 1 })),
 })
 
@@ -58,8 +60,8 @@ const PACE = 1.4, BACK = .7, WALK = 2
 const STEP = .18, RISE = .1
 /** The fastest a bubble goes, metres a second, and how long it keeps hold once the goat could stand clear by itself, seconds. */
 const OUT = 9, HOLD = .5
-/** How high it floats, metres, and how fast it goes up over ground that rises under it, and comes down into a drop, metres a second. */
-const LIFT = .3, CLIMB = 6, SINK = 1.2
+/** How high it floats, metres, and how fast it comes down into a drop it is carried over, metres a second. */
+const LIFT = .3, SINK = 1.2
 /** How close two of them stand side by side, as a share of the room their bodies take. */
 const ABREAST = .9
 /** A vehicle's half width, as a share of the radius of its hull. */
@@ -68,8 +70,8 @@ const FLANK = .75
 const STEEP = 1.3, SLOPE = .86
 /** How far from its middle a goat of unit scale feels for an edge, and the most one side may be above the other, metres. */
 const FEEL = .35, EDGE = .65
-/** How far the ground may stand up under its belly before it will not turn across it, metres at unit scale. */
-const RIDGE = .08
+/** How far a hoof of unit scale may be left behind before its body waits for it to turn any further, metres. */
+const TRAIL = .16
 /** The furthest it is taken from its place, metres, where there is a choice. */
 const STRAY = 4.5
 
@@ -81,6 +83,9 @@ const ease = (v: number) => { const t = v < 0 ? 0 : v > 1 ? 1 : v; return t * t 
  */
 export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, vehicles: readonly Rammer[], dt: number,
   delta: (from: number, to: number) => number, rise: (dx: number, dz: number) => number): boolean {
+  // The clock has jumped and it is somewhere else altogether: whatever it was stepping round is not here.
+  if (Math.abs(delta(ride.px, at.x)) + Math.abs(delta(ride.pz, at.z)) > 1.5 + 4 * dt) Object.assign(ride, newBubbleRide())
+  ride.px = at.x; ride.pz = at.z
   const { hooves } = ride
   const off = () => ride.lift > 0 || ride.x !== 0 || ride.z !== 0 || ride.turn !== 0 || hooves.some(hoof => hoof.x !== 0 || hoof.z !== 0)
   if (!(dt > 0) || !Number.isFinite(at.x + at.y + at.z + goat.radius)) return off()
@@ -92,11 +97,6 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
     if (Math.abs(rise(x, z)) > .2 + SLOPE * Math.hypot(x, z)) return true
     const a = rise(x + f, z), b = rise(x - f, z), c = rise(x, z + f), d = rise(x, z - f)
     return Math.max(a, b, c, d) - Math.min(a, b, c, d) > EDGE * goat.scale
-  }
-  /** Whether the ground under its middle stands up above that under its shoulders and haunches, were it turned so far. */
-  const ridge = (x: number, z: number, turn: number) => {
-    const c = Math.cos(turn) * f, s = Math.sin(turn) * f, dx = at.hx * c - at.hz * s, dz = at.hx * s + at.hz * c
-    return rise(x, z) - (rise(x + dx, z + dz) + rise(x - dx, z - dz)) / 2 > RIDGE * goat.scale
   }
   /** The ground that holds it up: on a slope what is under its middle, at an edge the higher side. */
   const floor = (x: number, z: number) =>
@@ -157,14 +157,13 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
   ride.lift += ((ride.carried ? LIFT : 0) - ride.lift) * Math.min(1, dt * 7)
   if (!ride.carried && ride.lift < .004) ride.lift = 0
   // From the ground it was picked up off it goes level out over a drop, and then gently down.
-  const from = wasUp ? ride.y : rise(wasX, wasZ)
-  ride.y = ride.lift > 0 ? Math.max(Math.min(floor(ride.x, ride.z), from + CLIMB * dt), from - SINK * dt) : 0
+  ride.y = ride.lift > 0 ? Math.max(floor(ride.x, ride.z), (wasUp ? ride.y : rise(wasX, wasZ)) - SINK * dt) : 0
   if (!pushed && !staying && ride.x === 0 && ride.z === 0) ride.id = undefined
   // More than a pace or so and it turns to walk there, as anything on four legs does.
   if (ride.x === 0 && ride.z === 0 && !pushed) ride.aim = 0
   else if (!ride.carried && gap > .6) ride.aim = Math.atan2(at.hx * gz - at.hz * gx, at.hx * gx + at.hz * gz)
-  // Not where that would lay its belly across a ridge.
-  if (!ride.carried && !(ride.aim && ridge(ride.x, ride.z, ride.aim))) {
+  // Its hooves lead: a body that turned ahead of them would be pulled down to reach them.
+  if (!ride.carried && hooves.every((hoof, i) => { const [x, z] = hoofGoal(ride, at, i); return Math.hypot(hoof.x - x, hoof.z - z) < TRAIL * goat.scale })) {
     const more = Math.atan2(Math.sin(ride.aim - ride.turn), Math.cos(ride.aim - ride.turn)), most = TURN * dt
     ride.turn = Math.abs(more) <= most ? ride.aim : ride.turn + Math.sign(more) * most
   }
@@ -172,14 +171,16 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
   return off()
 }
 
+/** Where the turned body wants a hoof, from where its pose has it. */
+function hoofGoal(ride: BubbleRide, at: CreaturePose, i: number): [number, number] {
+  const c = Math.cos(ride.turn) - 1, s = Math.sin(ride.turn), fx = at.feet[i].x - at.x, fz = at.feet[i].z - at.z
+  return [ride.x + fx * c - fz * s, ride.z + fx * s + fz * c]
+}
+
 /** Keep the hooves under the body: a planted one stays exactly where it is until its turn to step. */
 function walkHooves(ride: BubbleRide, at: CreaturePose, vx: number, vz: number, scale: number, dt: number): void {
-  const { hooves } = ride, time = STEP * Math.sqrt(scale), c = Math.cos(ride.turn) - 1, s = Math.sin(ride.turn)
-  /** Where the turned body wants this hoof, from where its pose has it. */
-  const goal = (i: number, ahead: number) => {
-    const fx = at.feet[i].x - at.x, fz = at.feet[i].z - at.z
-    return [ride.x + fx * c - fz * s + vx * ahead, ride.z + fx * s + fz * c + vz * ahead]
-  }
+  const { hooves } = ride, time = STEP * Math.sqrt(scale)
+  const goal = (i: number, ahead: number) => { const [x, z] = hoofGoal(ride, at, i); return [x + vx * ahead, z + vz * ahead] }
   if (ride.carried || ride.lift > .02) {
     // Off the ground they hang under it, trailing a little, and do nothing: it is not running anywhere.
     for (const [i, hoof] of hooves.entries()) {

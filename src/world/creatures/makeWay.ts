@@ -21,6 +21,8 @@ export const NEAR = 12
 const SETTLED = 1
 /** Seconds ahead that a goat considers what it is about to do. It sets off up to one second after deciding. */
 const FORESIGHT = 3
+/** Seconds more that it stands than the vehicle should need to be gone: a driver slows and turns. */
+const SPARE = 2
 /** As fast as any of them bounds, metres a second. */
 const STRIDES = 3.5
 /** The longest one trip waits for a vehicle, seconds. Another follows it while the vehicle is still there. */
@@ -171,7 +173,7 @@ export function heedVehicle(group: CreatureGroup, index: number, trip: CreatureV
   const rx = at.x - p.x, rz = at.z - p.z, off = Math.sqrt(rx * rx + rz * rz)
   if (off > NEAR + EDGE + FORESIGHT * (speed + STRIDES)) return
   const slow = speed < least
-  const gone = now + (slow ? 20 : Math.min(PATIENCE, Math.max(0, (rx * p.vx + rz * p.vz) / speed + NEAR) / speed))
+  const gone = now + (slow ? 20 : Math.min(PATIENCE, Math.max(0, (rx * p.vx + rz * p.vz) / speed + NEAR) / speed + SPARE))
   const still = trip && !trip.gaze && now >= trip.start ? trip : undefined
   if (still && !current && off < NEAR && creatureStep(group, index, trip, now + 1.75, at)?.leg === still.back && span(still.back) > 0) return gone
   if (slow) return
