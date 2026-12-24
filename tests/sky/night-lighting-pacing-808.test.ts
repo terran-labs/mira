@@ -147,8 +147,6 @@ describe('#808 Phase 2: shorter stylized nights (sun.nightShare = 0.24)', () => 
   it('defaults to 0.24 identically on beta and production (#680)', () => {
     expect(sunNightShare.def.default).toBe(0.24)
     expect(sunNightShare.def.scope).toBe('world')
-    expect(sunNightShare.def.min).toBe(0.15)
-    expect(sunNightShare.def.max).toBe(0.50)
     applyChannelDefaults('beta')
     expect(sunNightShare.value).toBe(0.24)
     applyChannelDefaults('production')

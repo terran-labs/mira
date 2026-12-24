@@ -235,9 +235,10 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity
    taps meant for the rail (BRAKE sat over the Sea choice on a phone held sideways). */
 :root .mira-shell.exploration-ui.has-touch.has-inspector ~ .touch-controls * { pointer-events: none; }
 @media (max-width: 700px), (max-height: 500px) { .mira-shell .world-inspector { top: 58px; right: max(10px, env(safe-area-inset-right)); width: min(340px, calc(100vw - 20px)); max-height: calc(100dvh - 68px); } }
-/* Day length (dayLength.ts): a log slider, the length in minutes, and a line under them saying
-   whether the planet's orbit sets it, with a way back to that default. */
+/* Clock, Day and Night (dayLength.ts): the clock choice, then two log sliders in minutes, each with
+   a line under it: whose clock it is, or whether the planet sets the length. */
 .mira-shell .world-inspector .wi-row:is(.wi-day, .wi-clock) .wi-day-note { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -2px 0 2px; font: 400 11.5px/1.3 system-ui, sans-serif; color: rgb(226 226 226 / .72); }
+.mira-shell .world-inspector .wi-row.wi-day.is-choice .wi-day-note { flex: 1 0 100%; }
 .mira-shell .world-inspector .wi-row.wi-day.is-orbit .wi-day-note span::before { content: '◉ '; color: var(--s3-accent-2); }
 .mira-shell .world-inspector label.wi-pause-time.s3-switch-field { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; }
 .mira-shell .world-inspector .wi-pause-time .s3-switch { grid-area: 1 / 3; }

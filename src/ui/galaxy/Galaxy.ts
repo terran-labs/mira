@@ -11,7 +11,8 @@
  */
 import { readGamepads } from '../../../shared/gamepad'
 import type { LobbyPopulationSnapshot } from '../../../shared/lobbyPopulation'
-import { currentHour, dayNow, effectiveDayLength, hourAt, planetDayLength, seasonOrbitTime, sunPath, surfaceObserver } from '../../world/sky/dayCycle'
+import { CLOCK_REAL, sunNightShare } from '../../world/sky/dayParams'
+import { REAL_DAY, currentHour, dayNow, effectiveDayLength, hourAt, planetDayLength, seasonOrbitTime, sunPath, surfaceObserver } from '../../world/sky/dayCycle'
 import { solarCoordinates } from '../../world/sky/skyMath'
 import { sunSpatialScale, sunTilt, sunTimeOfDay } from '../../world/sky/skyParams'
 import { lunarLock } from '../../world/sky/dayParams'
@@ -4081,8 +4082,10 @@ export class Galaxy {
     if (this.roomPlanet === world.id && currentPlanet().id === recipe) return currentHour(time)
     const saved = world.overrides
     if (saved && ('sun.dayLength' in saved || 'sun.dayEpoch' in saved || 'sun.timeOfDay' in saved)) {
-      const seconds = effectiveDayLength(Number(saved['sun.dayLength'] ?? -1), recipe)
-      return hourAt(Number(saved['sun.timeOfDay'] ?? sunTimeOfDay.def.default), Number(saved['sun.dayEpoch'] ?? 0), seconds, time)
+      const real = saved['sun.clock'] === CLOCK_REAL && saved['sun.dayLength'] !== 0
+      const seconds = real ? REAL_DAY : effectiveDayLength(Number(saved['sun.dayLength'] ?? -1), recipe)
+      const share = real ? 0.5 : Number(saved['sun.nightShare'] ?? sunNightShare.def.default)
+      return hourAt(Number(saved['sun.timeOfDay'] ?? sunTimeOfDay.def.default), Number(saved['sun.dayEpoch'] ?? 0), seconds, time, share)
     }
     return utcSolarHour(recipe, time)
   }

@@ -106,7 +106,7 @@ export const SECTIONS: readonly SectionSpec[] = [
     { title: 'Game', ids: ['game.mode', 'race.auto'], open: true, flat: true },
   ] }),
   card({ id: 'world', title: 'World', blurb: 'The world and everything in it. Most of it is shared with the room.', scope: 'world', aliases: 'vehicles game', parts: [
-    { title: 'This world', leadIds: ['sun.timeOfDay', 'world.gravity'], groups: ['World'], open: true, flat: true },
+    { title: 'This world', leadIds: ['sun.timeOfDay', 'sun.clock', 'sun.dayLength', 'sun.nightShare', 'world.gravity'], groups: ['World'], open: true, flat: true },
     { title: 'Time and weather', groups: ['Sun', 'Sky', 'Weather'] },
     { title: 'Water', groups: ['Water', 'Liquid'], titles: { Water: 'Water and floating', Liquid: 'Wings in water' } },
     { title: 'Terrain', groups: ['Terrain', 'Lava'] },

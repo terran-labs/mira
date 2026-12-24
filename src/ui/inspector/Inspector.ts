@@ -23,8 +23,10 @@ import { applyPreset, matchPreset, presetsFor } from '../../../shared/presets'
 import { canEditWorld, resetWorld } from '../worldPermissions'
 import { buildTree, migrateOpenCards, CARD_ORDER, RETIRED_CARDS, describe, shownDef, shownValue, storedValue, exportDefs, exportSection, exportWorld, fraction, limits, parseWorld, pasteSummary, show, type GroupNode, type PropertyDef, type SectionNode } from './model'
 import './params'
-import { createDayPause, dayToPosition, fillDayLengthRow, showDay } from './dayLength'
-import { effectiveDayLength } from '../../world/sky/dayCycle'
+import { clockNote, createDayPause, fillHalfRow, halfReset, halfToPosition, ownHalves, showHalf } from './dayLength'
+import { planetDayLength } from '../../world/sky/dayCycle'
+import { sunClock, sunNightShare } from '../../world/sky/dayParams'
+import { currentPlanet } from '../../world/planets'
 import { defaultOf, differs, NOT_RESET, type ResetTarget } from './defaults'
 import { resetAllButton, resetButton, type ResetAllButton, type ResetButton } from '../resetControl'
 import { sunDayLength, sunTimeOfDay } from '../../world/sky/skyParams'
@@ -431,14 +433,15 @@ export class Inspector {
       }
       if (this.dirty) return
       this.rows.get(id)?.sync(value)
+      // Day and Night are two halves of the same settings, and the clock says which are in use.
+      if (id === sunDayLength.def.id || id === sunNightShare.def.id || id === sunClock.def.id) this.syncDayRows()
       if (id === 'gfx.quality') {
         const glass = params.get('hud.glass')
         if (glass) this.rows.get('hud.glass')?.sync(glass.value)
       }
       // The planet's default day length follows the biome and day-pace controls.
       if (id === 'terrain.look' || id === 'sun.dayFloor' || id === 'sun.dayCompression' || id === 'sun.spreadDays') {
-        const day = params.get(sunDayLength.def.id)
-        if (day) this.rows.get(sunDayLength.def.id)?.sync(day.value)
+        this.syncDayRows()
       }
       for (const sync of this.presetSyncs) sync()
       this.queueResets()
@@ -628,7 +631,7 @@ export class Inspector {
       const local = this.localClock
       if (local) {
         const localQ = Math.round(localHourOr(currentHour()) * 100) / 100
-        if (localQ !== this.lastLocalHour) { this.lastLocalHour = localQ; const h = Math.floor(localQ) % 24, m = Math.floor((localQ % 1) * 60); setLiveText(local.out, `${local.format(localQ)} · ${h < 10 ? '0' : ''}${h}:${m < 10 ? '0' : ''}${m}`) }
+        if (localQ !== this.lastLocalHour) { this.lastLocalHour = localQ; this.rows.get(sunClock.def.id)?.sync(sunClock.value); const h = Math.floor(localQ) % 24, m = Math.floor((localQ % 1) * 60); setLiveText(local.out, `${local.format(localQ)} · ${h < 10 ? '0' : ''}${h}:${m < 10 ? '0' : ''}${m}`) }
       }
     }
     this.syncVehicles()
@@ -1244,12 +1247,17 @@ export class Inspector {
         input.value = String(value); output.textContent = value + '%'
         input.setAttribute('aria-valuetext', output.textContent)
       }
-    } else if (def.id === sunDayLength.def.id) {
-      // Seconds stored, minutes shown, a log slider and the orbit default: its own control.
-      def = { ...def, label: 'Day length', limitsText: '20 s to 3 h on the slider, or stopped · default: the orbit' }
-      const day = fillDayLengthRow(row, def.id); sync = () => day()
-      format = value => Number(value) < 0 ? 'the orbit' : showDay(Number(value))
-      track = row.querySelector<HTMLInputElement>('input[type=range]'); notch = value => dayToPosition(effectiveDayLength(Number(value)))
+    } else if (def.id === sunDayLength.def.id || def.id === sunNightShare.def.id) {
+      // A whole cycle and a share stored, minutes of day and of night shown (dayLength.ts).
+      const half = def.id === sunDayLength.def.id ? 'day' : 'night', reset = halfReset(half)
+      def = { ...def, label: half === 'day' ? 'Day' : 'Night', min: undefined, max: undefined, limitsText: '1 to 30 minutes · default: the planet’s own · shared with everyone in the room' }
+      const fill = fillHalfRow(row, half); sync = () => fill()
+      const own = () => ownHalves(planetDayLength(currentPlanet().id))[half]
+      format = () => showHalf(own())
+      track = row.querySelector<HTMLInputElement>('input[type=range]'); notch = () => halfToPosition(own())
+      // Changed is a question about this half, not about the one setting the row is named after:
+      // a value the setting can never hold marks the row changed.
+      options = { ...options, reset: { value: () => reset.changed() ? -2 : params.get(def.id)?.value, apply: reset.apply } }
     } else if (options.stops) {
       label.textContent = def.label
       const input = document.createElement('input')
@@ -1285,7 +1293,13 @@ export class Inspector {
         return choices.options.find(option => option.value === selected)?.label ?? show(value, def)
       }
       row.classList.add('is-choice'); row.append(label, seg)
+      const clockLine = def.id === sunClock.def.id ? document.createElement('span') : null
+      if (clockLine) {
+        const note = document.createElement('small'); note.className = 'wi-day-note'; note.append(clockLine)
+        row.classList.add('wi-day'); row.append(note)
+      }
       sync = value => {
+        if (clockLine) setLiveText(clockLine, clockNote())
         const selected = choices.selected?.(Number(value)) ?? Math.round(Number(value))
         for (const button of seg.querySelectorAll<HTMLElement>('button')) {
           const on = Number(button.dataset.value) === selected
@@ -1431,6 +1445,10 @@ export class Inspector {
     this.editing = { field, finish }
     number.hidden = true; number.after(field)
     field.focus({ preventScroll: true }); field.select()
+  }
+  /** Day, Night and the clock choice describe one clock: a change to any setting of it shows on all three. */
+  private syncDayRows(): void {
+    for (const id of [sunDayLength.def.id, sunNightShare.def.id, sunClock.def.id]) this.rows.get(id)?.sync(params.get(id)!.value)
   }
   private resetQueued = false
   /** Refresh every reset once, after the current change settles and before the next paint. */

@@ -17,8 +17,8 @@
  */
 import { params } from '../../../shared/params'
 import { sunArrivalHour } from './dayParams'
-import { cyclePhaseFromSolarHour } from './dayCycle'
-import { sunNightShare, sunSpatialScale, sunTimeOfDay } from './skyParams'
+import { anchorRealTime, cyclePhaseFromSolarHour, effectiveNightShare, realTimeOn } from './dayCycle'
+import { sunSpatialScale, sunTimeOfDay } from './skyParams'
 import { wrapHour } from './skyMath'
 
 /** Solar sunrise and sunset, the hours the day clock's pacing is built round (dayCycle.ts). */
@@ -48,7 +48,7 @@ export function isDaylight(localHour: number): boolean {
  * Real seconds of daylight still ahead at a local solar hour, for a day of `dayLength` seconds:
  * 0 at night or with the clock stopped at night, Infinity with it stopped in the day.
  */
-export function daylightLeft(localHour: number, dayLength: number, nightShare: number = sunNightShare.value): number {
+export function daylightLeft(localHour: number, dayLength: number, nightShare: number = effectiveNightShare()): number {
   if (!isDaylight(localHour)) return 0
   if (!(dayLength > 0)) return Infinity
   return (cyclePhaseFromSolarHour(SUNSET_HOUR, nightShare) - cyclePhaseFromSolarHour(localHour, nightShare)) * dayLength
@@ -68,7 +68,7 @@ export interface ArrivalFacts {
 
 /**
  * The one predicate: may this arrival set the room's clock? Only a first arrival that did not
- * bring its own hour. #1002's Real time opts out here, since under it the hour is the real one.
+ * bring its own hour. Under Real time (#1002) it sets the hour of its own clock instead.
  */
 export function arrivalSetsClock(facts: ArrivalFacts): boolean {
   return facts.others === 0 && !facts.keepsHour
@@ -77,9 +77,15 @@ export function arrivalSetsClock(facts: ArrivalFacts): boolean {
 /**
  * Set the world's clock for a first arrival at a pad. A local change, so the day clock anchors
  * it at room time now (dayCycle.ts, bindDayClock) and a host's networking sends it to the room.
- * Returns the planet hour set, or null when this arrival leaves the clock alone.
+ * Returns the planet hour set, or null when this arrival leaves the clock alone. A world on Real
+ * time takes the first player's own clock, night or not, also from a link or a saved world: that
+ * is what the setting promises, and whose clock it is changes with who is first in the room.
  */
 export function setArrivalClock(padX: number, size: number, facts: ArrivalFacts): number | null {
+  if (realTimeOn() && facts.others === 0) {
+    anchorRealTime()
+    return sunTimeOfDay.value
+  }
   if (!arrivalSetsClock(facts)) return null
   const hour = arrivalPlanetHour(padX, size)
   params.set(sunTimeOfDay.def.id, hour)

@@ -3,7 +3,7 @@ import { params, type ParamSource } from '../../../shared/params'
 import { currentPlanet, PLANETS } from '../planets'
 import { orbitalPaths, solarDeclination } from '../../ui/galaxy/Galaxy'
 import { sunDayEpoch, sunDayLength, sunTimeOfDay } from './skyParams'
-import { dayCompression, dayFloor, spreadDays, sunNightShare, sunYearDays } from './dayParams'
+import { CLOCK_PLANET, CLOCK_REAL, dayCompression, dayFloor, spreadDays, sunClock, sunNightShare, sunYearDays } from './dayParams'
 import { wrapHour } from './skyMath'
 import { roomSeconds } from '../../core/clock'
 
@@ -109,7 +109,7 @@ export function seasonOrbitTime(now: number, path: SeasonPath, planetId: string 
   const yearDays = sunYearDays.value, rate = path.rate ?? 0
   if (!(yearDays > 0) || !(rate > 0)) return base
   const recipeDay = Math.max(1, planetDayLength(planetId))
-  const day = effectiveDayLength(sunDayLength.value, planetId)
+  const day = planetId === currentPlanet().id ? effectiveDayLength() : effectiveDayLength(sunDayLength.value, planetId)
   const epoch = sunDayEpoch.value
   const sinceAnchor = day > 0 && Number.isFinite(now) ? (now - epoch) / day : 0
   // Whole years drop out before the sum so the share keeps its precision at Unix-sized clocks.
@@ -209,8 +209,22 @@ export function planetDayLength(id: string): number {
   return Math.round(dayFloor.value + dayCompression.value * weight)
 }
 
-/** Seconds per day in effect for a setting on a planet: 0 when the clock is stopped. */
-export function effectiveDayLength(setting: number = sunDayLength.value, planetId: string = currentPlanet().id): number {
+/** One day of Real time, in seconds. */
+export const REAL_DAY = 86400
+/** True while the world follows a real clock (#1002). */
+export function realTimeOn(): boolean { return sunClock.value === CLOCK_REAL }
+/** Night's share of the day in effect: Real time keeps the sun on the hour, so its nights are half. */
+export function effectiveNightShare(): number { return realTimeOn() ? 0.5 : sunNightShare.value }
+
+/**
+ * Seconds per day in effect: 0 when the clock is stopped. Without a setting, this world's as it
+ * runs now, Real time included; with one, what that planet time setting means on a planet.
+ */
+export function effectiveDayLength(setting?: number, planetId: string = currentPlanet().id): number {
+  if (setting === undefined) {
+    setting = sunDayLength.value
+    if (setting !== 0 && realTimeOn()) return REAL_DAY
+  }
   if (setting < 0) {
     let cached = orbitDayLengthCache.get(planetId)
     if (cached === undefined) {
@@ -226,25 +240,42 @@ export function effectiveDayLength(setting: number = sunDayLength.value, planetI
 
 /** Twilight speed-transition half-width in solar-cycle fraction (1.5 h / 24 h = 1/16) around 06:00 and 18:00. */
 const NIGHT_WARP_HALF_W = 1.5 / 24
-/** Integral factor K = 1 - 4*w*(1 - 2/pi) so cyclePhaseFromSolarHour(18h) === 1 - nightShare exactly. */
-const NIGHT_WARP_K = 1 - 4 * NIGHT_WARP_HALF_W * (1 - 2 / Math.PI)
 const NIGHT_WARP_TWO_OVER_PI = 2 / Math.PI
-const NIGHT_WARP_HALF_PI_OVER_W = Math.PI / (2 * NIGHT_WARP_HALF_W)
+/**
+ * The most the day and night rates may differ from an even pace. At 1 the sun would stand still
+ * for the shorter half, so a very short night or day (#1002) narrows its twilight instead.
+ */
+const NIGHT_WARP_MAX_DELTA = 0.97
 
+const NIGHT_SHARE_MIN = sunNightShare.def.min!, NIGHT_SHARE_MAX = sunNightShare.def.max!
 function clampNightShare(nightShare: number): number {
   if (!Number.isFinite(nightShare)) return 0.5
-  return Math.min(0.5, Math.max(0.15, nightShare))
+  return Math.min(NIGHT_SHARE_MAX, Math.max(NIGHT_SHARE_MIN, nightShare))
+}
+
+const warp = { share: NaN, w: NIGHT_WARP_HALF_W, delta: 0 }
+/**
+ * The pacing for a clamped night share: the twilight half-width `w`, and `delta`, how much slower
+ * the sun crosses the day than an even pace (negative where night is the longer half). With
+ * K = 1 - 4*w*(1 - 2/pi), delta = (1 - 2*share) / K puts 18:00 at 1 - share exactly.
+ */
+function warpFor(share: number): typeof warp {
+  if (warp.share === share) return warp
+  const lean = 1 - 2 * share, squeeze = 4 * (1 - NIGHT_WARP_TWO_OVER_PI)
+  warp.w = Math.min(NIGHT_WARP_HALF_W, (1 - Math.abs(lean) / NIGHT_WARP_MAX_DELTA) / squeeze)
+  warp.delta = lean / (1 - warp.w * squeeze)
+  warp.share = share
+  return warp
 }
 
 /**
  * Maps solar fraction `u` in [0, 1) (0 = 06:00 sunrise, 0.5 = 18:00 sunset) to real-time cycle
- * phase `p` in [0, 1), with C1-continuous cosine-blended transitions over ±1.5 h around sunrise
+ * phase `p` in [0, 1), with C1-continuous cosine-blended transitions over ±`w` around sunrise
  * and sunset and exact day/night wall-time split `p(0.5) = 1 - nightShare` (#808).
  */
-function phaseFromSolarFrac(u: number, delta: number): number {
+function phaseFromSolarFrac(u: number, delta: number, w: number): number {
   if (delta === 0) return u
-  const w = NIGHT_WARP_HALF_W
-  const k = NIGHT_WARP_HALF_PI_OVER_W
+  const k = Math.PI / (2 * w)
   const invK = 1 / k
   const pW = w + delta * w * NIGHT_WARP_TWO_OVER_PI
   if (u <= w) {
@@ -274,9 +305,8 @@ function phaseFromSolarFrac(u: number, delta: number): number {
   return pNightEnd + (x + w) - delta * invK * Math.cos(k * x)
 }
 
-function phaseDerivAtSolarFrac(u: number, delta: number): number {
-  const w = NIGHT_WARP_HALF_W
-  const k = NIGHT_WARP_HALF_PI_OVER_W
+function phaseDerivAtSolarFrac(u: number, delta: number, w: number): number {
+  const k = Math.PI / (2 * w)
   if (u <= w) return 1 + delta * Math.sin(k * u)
   if (u <= 0.5 - w) return 1 + delta
   if (u <= 0.5 + w) return 1 - delta * Math.sin(k * (u - 0.5))
@@ -289,27 +319,26 @@ function phaseDerivAtSolarFrac(u: number, delta: number): number {
  * `p` in [0, 1) (with `p = 0` at 06:00 sunrise and `p = 1 - nightShare` at 18:00 sunset).
  * At `nightShare = 0.5`, reduces to exact linear pacing.
  */
-export function cyclePhaseFromSolarHour(hour: number, nightShare: number = sunNightShare.value): number {
+export function cyclePhaseFromSolarHour(hour: number, nightShare: number = effectiveNightShare()): number {
   const h = wrapHour(hour)
   const u = (((h - 6) % 24) + 24) % 24 / 24
   const ns = clampNightShare(nightShare)
   if (Math.abs(ns - 0.5) < 1e-9) return u
-  const delta = (1 - 2 * ns) / NIGHT_WARP_K
-  const p = phaseFromSolarFrac(u, delta)
+  const { delta, w } = warpFor(ns)
+  const p = phaseFromSolarFrac(u, delta, w)
   return p >= 1 ? p - 1 : p < 0 ? p + 1 : p
 }
 
 /**
  * Exact inverse of `cyclePhaseFromSolarHour`: maps normalized real-time cycle phase `p` in [0, 1)
  * back to solar hour `h` in [0, 24) (#808). Closed-form on the steady day/night interiors and
- * bracketed Newton-Raphson (< 1e-14 accuracy) on the ±1.5 h dawn/dusk arcs.
+ * bracketed Newton-Raphson (< 1e-14 accuracy) on the dawn and dusk arcs.
  */
-export function solarHourFromCyclePhase(phase: number, nightShare: number = sunNightShare.value): number {
+export function solarHourFromCyclePhase(phase: number, nightShare: number = effectiveNightShare()): number {
   const p = Number.isFinite(phase) ? ((phase % 1) + 1) % 1 : 0
   const ns = clampNightShare(nightShare)
   if (Math.abs(ns - 0.5) < 1e-9) return wrapHour(6 + p * 24)
-  const delta = (1 - 2 * ns) / NIGHT_WARP_K
-  const w = NIGHT_WARP_HALF_W
+  const { delta, w } = warpFor(ns)
   const dayEnd = 0.5 - w
   const duskEnd = 0.5 + w
   const nightEnd = 1 - w
@@ -330,11 +359,11 @@ export function solarHourFromCyclePhase(phase: number, nightShare: number = sunN
     else if (p < pDuskEnd) { lo = dayEnd; hi = duskEnd; pLo = pDayEnd; pHi = pDuskEnd }
     else { lo = nightEnd; hi = 1; pLo = pNightEnd; pHi = 1 }
     u = lo + (hi - lo) * ((p - pLo) / Math.max(1e-12, pHi - pLo))
-    for (let i = 0; i < 6; i++) {
-      const err = phaseFromSolarFrac(u, delta) - p
+    for (let i = 0; i < 40; i++) {
+      const err = phaseFromSolarFrac(u, delta, w) - p
       if (Math.abs(err) < 1e-14) break
       if (err < 0) lo = u; else hi = u
-      const next = u - err / Math.max(1e-6, phaseDerivAtSolarFrac(u, delta))
+      const next = u - err / Math.max(1e-6, phaseDerivAtSolarFrac(u, delta, w))
       u = next > lo && next < hi ? next : 0.5 * (lo + hi)
     }
   }
@@ -342,7 +371,7 @@ export function solarHourFromCyclePhase(phase: number, nightShare: number = sunN
 }
 
 /** The hour at room time `now` given an anchor hour, the room time it held, the day length, and night share. */
-export function hourAt(anchorHour: number, anchorTime: number, dayLength: number, now: number, nightShare: number = sunNightShare.value): number {
+export function hourAt(anchorHour: number, anchorTime: number, dayLength: number, now: number, nightShare: number = effectiveNightShare()): number {
   const elapsed = now - anchorTime
   if (!(dayLength > 0) || !Number.isFinite(dayLength) || !Number.isFinite(elapsed)) return wrapHour(anchorHour)
   const anchorPhase = cyclePhaseFromSolarHour(anchorHour, nightShare)
@@ -387,40 +416,68 @@ export function followHour(shown: number | undefined, target: number, dt: number
   return wrapHour(shown + diff * lastFollowK)
 }
 
+/** Hours the arrival pad's local time runs ahead of the planet's hour; main.ts supplies the pad. */
+let padHours: () => number = () => 0
+export function setPadHours(hours: () => number): void { padHours = hours }
+/** The hour at the arrival pad now: what a real clock is set to, and what the World card shows. */
+export function padHour(): number { return wrapHour(currentHour() + padHours()) }
+
+/** True while this module moves the anchor itself, so its own changes are not taken for a player's. */
+let anchoring = false
+function anchor(hour: number, source: ParamSource): void {
+  anchoring = true
+  try { params.set(sunTimeOfDay.def.id, hour, source); params.set(sunDayEpoch.def.id, dayNow(), source) } finally { anchoring = false }
+}
+
+/**
+ * Set the world to this computer's own clock: the pad stands at the hour the player's clock says
+ * (#1002). Called where Real time is switched on, and for the first player into a world that has it.
+ */
+export function anchorRealTime(source: ParamSource = 'local', wall: Date = new Date()): void {
+  anchor(wrapHour(wall.getHours() + wall.getMinutes() / 60 + wall.getSeconds() / 3600 - padHours()), source)
+}
+
 /**
  * Keep the anchor honest. Call once per page (the Environment does). When this client sets
  * the hour, it is anchored at now; when it changes the day length, or the planet changes the
  * orbit default, the anchor moves to the hour on screen first so only the pace changes; a new
- * planet starts at its recipe's hour. Settings arriving from the room are left as they are:
- * the host who sent them anchored them. Returns the unsubscribe.
+ * planet starts at its recipe's hour. Switching to Real time, or resuming it after a pause, sets
+ * the hour to this player's clock; choosing an hour by hand goes back to planet time. Settings
+ * arriving from the room are left as they are: the host who sent them anchored them. Returns the
+ * unsubscribe.
  */
 export function bindDayClock(): () => void {
-  let anchoring = false
   let recipeDay = planetDayLength(currentPlanet().id)
   if (sunDayLength.value < 0 && sunDayEpoch.value === 0) params.set(sunDayLength.def.id, recipeDay, 'preset')
   let length = effectiveDayLength()
-  let nightShare = sunNightShare.value
-  const anchor = (hour: number, source: ParamSource) => {
-    anchoring = true
-    try { params.set(sunTimeOfDay.def.id, hour, source); params.set(sunDayEpoch.def.id, dayNow(), source) } finally { anchoring = false }
-  }
+  let nightShare = effectiveNightShare()
   // A page that has never anchored starts its first world's day now, at that world's hour.
   if (sunDayEpoch.value === 0) anchor(sunTimeOfDay.value, 'preset')
+  /** The pace changed: keep the hour that was on screen, or take the real one. */
+  const repace = (source: ParamSource) => {
+    const before = length, beforeShare = nightShare
+    length = effectiveDayLength()
+    nightShare = effectiveNightShare()
+    if (source === 'remote' || (before === length && beforeShare === nightShare)) return
+    if (length > 0 && realTimeOn()) anchorRealTime(source)
+    else anchor(hourAt(sunTimeOfDay.value, sunDayEpoch.value, before, dayNow(), beforeShare), source)
+  }
   return params.onChange((id, value, source) => {
     if (anchoring) return
     if (id === sunTimeOfDay.def.id) {
       if (source !== 'remote') { anchoring = true; try { params.set(sunDayEpoch.def.id, dayNow(), source) } finally { anchoring = false } }
+      if (source === 'local' && realTimeOn()) {
+        anchoring = true
+        try { params.set(sunClock.def.id, CLOCK_PLANET, source) } finally { anchoring = false }
+        length = effectiveDayLength()
+        nightShare = effectiveNightShare()
+      }
     } else if (id === sunDayEpoch.def.id) {
       // A local reset puts the anchor back to 0: start the day again from now.
       if (source !== 'remote' && value === 0) anchor(sunTimeOfDay.value, source)
-    } else if (id === sunNightShare.def.id) {
-      const beforeShare = nightShare
-      nightShare = sunNightShare.value
-      if (source !== 'remote' && beforeShare !== nightShare) {
-        anchor(hourAt(sunTimeOfDay.value, sunDayEpoch.value, length, dayNow(), beforeShare), source)
-      }
+    } else if (id === sunNightShare.def.id || id === sunClock.def.id) {
+      repace(source)
     } else if (id === sunDayLength.def.id || id === 'terrain.look' || id === dayFloor.def.id || id === dayCompression.def.id || id === spreadDays.def.id) {
-      const before = length
       const previousRecipe = recipeDay
       recipeDay = planetDayLength(currentPlanet().id)
       if (source !== 'remote' && ((id === sunDayLength.def.id && value === ORBIT_DEFAULT)
@@ -428,10 +485,10 @@ export function bindDayClock(): () => void {
         anchoring = true
         try { params.set(sunDayLength.def.id, recipeDay, source) } finally { anchoring = false }
       }
-      length = effectiveDayLength()
-      if (source === 'remote') return
-      if (id === 'terrain.look') anchor(sunTimeOfDay.value, source)
-      else if (before !== length) anchor(hourAt(sunTimeOfDay.value, sunDayEpoch.value, before, dayNow(), nightShare), source)
+      if (id === 'terrain.look' && source !== 'remote') {
+        length = effectiveDayLength()
+        anchor(sunTimeOfDay.value, source)
+      } else repace(source)
     }
   })
 }

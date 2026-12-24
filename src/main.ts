@@ -87,7 +87,8 @@ import { WeatherSystem, applyWeatherQuery, setWeatherClock } from './world/weath
 import { DustDevils } from './world/weather/dustDevils'
 import { SpaceCrabs, type CrabVehicleThreat } from './world/terrain/SpaceCrabs'
 import { applyWordmarkQuery } from './ui/brand/wordmarkFlags'
-import { setDayClock } from './world/sky/dayCycle'
+import { setDayClock, setPadHours } from './world/sky/dayCycle'
+import { longitudeHours } from './world/sky/arrival'
 import { wrapHour } from './world/sky/skyMath'
 import { screenEdgesLine } from './ui/screenEdges'
 import { restoreHeadlightPreferences } from './vehicles/effects/headlights'
@@ -325,6 +326,9 @@ async function main(): Promise<void> {
       : null
 
     terrain = createTerrain(game, worldSeed.value)
+    // Real time (#1002) sets the hour at the arrival pad.
+    const ground = terrain
+    setPadHours(() => longitudeHours((ground.materializationPoint?.() ?? ground.spawnPoint(0)).position.x, ground.size))
     // Graphics levels thin out distant terrain on weaker devices.
     game.quality.attachTerrain(terrain)
     environment = game.add(createEnvironment(game, terrain, active => shell.setVisualResuming(active), { deferFogMap: true }), 'Environment and sky')

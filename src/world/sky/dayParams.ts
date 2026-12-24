@@ -14,9 +14,20 @@ export const sunDayLength = defineParam({ id: 'sun.dayLength', label: 'Day lengt
 /**
  * Share of each real-time cycle spent in solar night (18:00 to 06:00), C1-smooth across dawn and
  * dusk (#808). 0.24 gives stylized shorter nights (~24% night / ~76% day); 0.50 is linear 1:1.
- * Identical default on beta and production (#680).
+ * Identical default on beta and production (#680). The range holds
+ * every pair of the World card's Day and Night sliders (#1002): 1 minute of night in a 31 minute
+ * cycle, and the reverse.
  */
-export const sunNightShare = defineParam({ id: 'sun.nightShare', label: 'Night share of day', group: 'Sun', scope: w, default: 0.24, min: 0.15, max: 0.50, step: 0.01 })
+export const sunNightShare = defineParam({ id: 'sun.nightShare', label: 'Night share of day', group: 'Sun', scope: w, default: 0.24, min: 1 / 31, max: 30 / 31, step: 0.001 })
+/** `sun.clock` values. */
+export const CLOCK_PLANET = 0, CLOCK_REAL = 1
+/**
+ * Which clock the sun follows (#1002). Planet time is the planet's own quick day, paced by the two
+ * settings above. Real time is one day in 24 hours, set to the clock of the room's first player
+ * (sky/dayCycle.ts, anchorRealTime); the two settings above are kept for the way back. The owner,
+ * 24 December 2026, on who shares it: "Shared per room". Off by default everywhere (#680).
+ */
+export const sunClock = defineParam({ id: 'sun.clock', label: 'Clock (0 planet time, 1 real time)', group: 'Sun', scope: w, default: CLOCK_PLANET, min: 0, max: 1, step: 1 })
 /**
  * Room clock seconds (Unix time on the room's server) at which the hour was `sun.timeOfDay`.
  * Set with the hour, never by hand; the inspector hides it.

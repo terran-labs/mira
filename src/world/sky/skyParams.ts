@@ -71,7 +71,7 @@ export const skyIonoLayers = defineParam({ id: 'sky.ionoLayers', label: 'Ionosph
  */
 export const sunTimeOfDay = defineParam({ id: 'sun.timeOfDay', label: 'Planet time (UTC, h)', group: 'Sun', scope: w, default: 16.5, min: 0, max: 24, step: 0.01 })
 // Day length, night share, and the day clock's anchor live in dayParams.ts, which the room server imports.
-export { sunDayEpoch, sunDayLength, sunNightShare } from './dayParams'
+export { sunClock, sunDayEpoch, sunDayLength, sunNightShare } from './dayParams'
 export { sunSpatialScale } from '../../../shared/params'
 /** Latitude style tilt: the noon sun stands at 90 minus this many degrees. */
 export const sunTilt = defineParam({ id: 'sun.tilt', label: 'Tilt (latitude, °)', group: 'Sun', scope: w, default: 30, min: 0, max: 80, step: 0.5 })

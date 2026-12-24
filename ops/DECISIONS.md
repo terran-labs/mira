@@ -2,6 +2,12 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Thursday 24 December: Day and Night sliders, and a clock the room shares (`#1002`)
+
+**Decided** by the owner: "I think we should give players individual setting sliders for the length of the days and night that go between 1 minute and 30 minutes." and "We could also have some kind of radio button or drop down to switch between Solar time and realistic local time." Asked whether each player or the room holds these, he answered: "Shared per room".
+
+**What it changes.** The World card shows Clock, Day and Night in place of one Day length slider. Day and Night run from 1 to 30 minutes each, with the planet's own length among the stops; they are the two halves of the cycle that `sun.dayLength` and `sun.nightShare` already stored. Clock is Planet time (the default) or Real time (`sun.clock`): one day in 24 hours, with the landing at the hour on the first player's own clock. Real time takes precedence over `#1004`: whoever turned it on chose the real hour, night included. Choosing an hour by hand goes back to Planet time. The same on beta and production. Held by `tests/sky/day-night-clock-1002.test.ts`.
+
 ## Thursday 24 December: no player is dropped into a world at night (`#1004`)
 
 **Decided** by the owner: "We should also stop dropping players into worlds at night. I know at one point I said we should figure out realistically whether it was day or night on each planet, but it turns out night just isn't as fun to get dropped into."
