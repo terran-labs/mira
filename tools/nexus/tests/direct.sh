@@ -29,6 +29,9 @@ whole() { env NEXUS_QUEUE_JOB=test PATH="$H/elsewhere:$PATH" "$@" 2>&1 | grep -o
 { whole bash "$R/nexus-capture.sh" "$A" shots -- 'node tools/x.mjs --limit 9000'; whole bash "$R/nexus-capture.sh" "$A" shots --limit 1800 -- 'node tools/x.mjs'
   whole bash "$R/nexus-capture.sh" "$A" shots --server none --limit 7200 -- 'node tools/x.mjs'; whole bash "$R/nexus-run.sh" "$A" check --limit 3600 -- 'npm run test:tools'
   whole env NEXUS_TIMEOUT_S=60 bash "$R/nexus-capture.sh" "$A" shots --limit 7200 -- 'node tools/x.mjs'; } > "$H/whole.txt"
+# When a job will be stopped, as nexus-lib.sh tells it: with nothing inherited, with a later limit around it and with an earlier one.
+( eval "$(grep '^deadline()' "$R/nexus-lib.sh")"; now=$(date +%s)
+  for had in '' $((now + 9000)) $((now + 60)).5; do ( [ -z "$had" ] && unset MIRA_HEAVY_DEADLINE || export MIRA_HEAVY_DEADLINE="$had"; deadline 900.0; bash -c 'echo $((${MIRA_HEAVY_DEADLINE%.*} - '"$now"'))' ); done ) > "$H/deadline.txt" 2>&1
 for n in suite run capture cost build heavy; do echo "== $n rc=$(cat "$H/$n.rc")"; grep -E 'refused|add' "$H/$n.out" | cut -c1-200; done
 
 # Part two: the queue, with stand-in scripts. A live job waits for a suite slot beside the queue; cost-1 is
@@ -66,6 +69,7 @@ with contextlib.redirect_stdout(io.StringIO()):
 ends = [q.most({'type': 'capture', 'args': ['c', 'n', *limit, '--', 'x --limit 99999']}) for limit in ((), ('--limit', '1800'), ('--limit', '7200'), ('--limit', '10800'))]
 checks = {
     'and the queue ends it later than that, never before': ends == [7200, 7200, 8400, 12000] and q.most({'type': 'suite', 'args': ['c']}) == 7200,
+    'and is told when it will be stopped, by its own limit or by an earlier one around it': [abs(int(got) - want) <= 2 for got, want in zip((h / 'deadline.txt').read_text().split(), (900, 900, 60))] == [True] * 3,
     'a job may take as long as its --limit asks and 15 minutes more, and never less than 45 minutes': (h / 'whole.txt').read_text().split() == ['whole=2700', 'whole=2700', 'whole=8100', 'whole=4500', 'whole=60'],
     'a suite by hand is refused with its add line': rc('suite') == '2' and 'nexus-queue.py add suite ' in out('suite'),
     'a run by hand is refused with its add line': rc('run') == '2' and re.search(r"add run \w+ check -- npm\\ run\\ test:tools", out('run')) is not None,

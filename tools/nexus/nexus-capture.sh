@@ -47,7 +47,8 @@ for f in ${WITH[@]+"${WITH[@]}"}; do cp "$f" "$WT/tools/" || die "could not copy
 [ ! -f "$WT/tools/browser-checks.mjs" ] || sed -i '' "s#'node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', env.port, '--strictPort'#process.env.HOME + '/mira-runner/nexus-serve.mjs', env.port#" "$WT/tools/browser-checks.mjs"
 # NEXUS_NESTED: a nexus-build.sh in the command runs here and now. Waiting for a suite slot would hold this one idle.
 # The time it has is told to the command, under the name heavy.py uses: the release's production tier refuses to start
-# under too short a limit (tools/release-tiers.mjs), and could not see this one on 24 December 2026.
+# under too short a limit (tools/release-tiers.mjs), and could not see this one on 24 December 2026. A tier that reads the
+# time it will be stopped at instead (#1103) gets that from `deadline`, right before the command starts.
 export MIRA_HEAVY_TIMEOUT_S="${LIMIT%.*}" NEXUS_NESTED=1 NEXUS_OUT="$HOME/mira-out/$NAME" MIRA_VITE_CACHE="$WT/.vite-cache"; mkdir -p "$NEXUS_OUT"
 read -r NEXUS_PORT MIRA_ROOM_PORT < <(python3 -c 'import socket
 a, b = socket.socket(), socket.socket()
@@ -67,6 +68,7 @@ if [ "$SERVER" != none ]; then
   done
   say "server $SERVER_PID answers at $NEXUS_URL"
 fi
+deadline "$LIMIT"
 limit "$LIMIT" bash -c "$1" 2>&1 | tee "$NEXUS_OUT/capture.log"; RC=${PIPESTATUS[0]}
 # A run that includes the tool tests leaves the same loop behind as a suite does (nexus-strays.py).
 echo "strays from this job: $(python3 -I "$RUNNER/nexus-strays.py" "$WT" | tail -1 | cut -d" " -f2)"
