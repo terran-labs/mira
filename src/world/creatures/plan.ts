@@ -304,12 +304,16 @@ const NW = [1, 1, 1, 1, SQRT2, SQRT2, SQRT2, SQRT2]
  * open ground, so paths keep off the edge of a thicket when there is room. Ties break on the
  * cell index, so every engine expands in the same order.
  */
-function search(g: Grid, from: number, need: number, to = -1): { cost: Float64Array; prev: Int32Array } {
-  // The grid's own buffers, cleared: a caller reads the answer before it searches again (#1093).
-  let mine = scratch.get(g)
-  if (!mine) { const size = g.n * g.n; mine = { cost: new Float64Array(size), prev: new Int32Array(size), done: new Uint8Array(size), heap: [] }; scratch.set(g, mine) }
-  const { cost, prev, done, heap } = mine
-  cost.fill(Infinity); prev.fill(-1); done.fill(0)
+function search(g: Grid, from: number, need: number, to = -1, borrow = false): { cost: Float64Array; prev: Int32Array } {
+  // Fresh arrays, which the caller may keep. With `borrow`, the grid's own, valid only until the
+  // next borrowing search: for a caller whose answer never leaves it (route, #1093).
+  const size = g.n * g.n
+  let mine = borrow ? scratch.get(g) : undefined
+  if (borrow && !mine) { mine = { cost: new Float64Array(size), prev: new Int32Array(size), done: new Uint8Array(size), heap: [] }; scratch.set(g, mine) }
+  const cost = mine ? mine.cost.fill(Infinity) : new Float64Array(size).fill(Infinity)
+  const prev = mine ? mine.prev.fill(-1) : new Int32Array(size).fill(-1)
+  const done = mine ? mine.done.fill(0) : new Uint8Array(size)
+  const heap: number[] = mine ? mine.heap : []
   heap.length = 0; heap.push(from)
   const less = (a: number, b: number) => cost[a] < cost[b] || (cost[a] === cost[b] && a < b)
   cost[from] = 0
@@ -354,7 +358,7 @@ function search(g: Grid, from: number, need: number, to = -1): { cost: Float64Ar
   return { cost, prev }
 }
 
-/** Each grid's search buffers, kept off the plan so the plan holds only what it says. */
+/** Each grid's buffers for a borrowing search, kept off the plan so the plan holds only what it says. */
 const scratch = new WeakMap<Grid, { cost: Float64Array; prev: Int32Array; done: Uint8Array; heap: number[] }>()
 
 /**
@@ -390,7 +394,8 @@ function sight(g: Grid, ax: number, az: number, bx: number, bz: number, need: nu
 
 /** The searched cells, pulled taut wherever a straight line keeps its clearance. */
 function route(g: Grid, from: number, to: number, need: number, taut: boolean): number[] | undefined {
-  const { prev, cost } = search(g, from, need, to)
+  // Borrowed buffers: the answer is read here and nowhere else.
+  const { prev, cost } = search(g, from, need, to, true)
   if (!(cost[to] < Infinity)) return
   const cells: number[] = []
   for (let k = to; k >= 0; k = prev[k]) cells.push(k)
