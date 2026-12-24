@@ -26,6 +26,7 @@ import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import type { FloraPick, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
 import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { recipeIdForLook } from '../../../shared/recipes'
+import { withoutArchPlants } from '../arch/archClearing'
 import { archGroundOf, archHeading, archSite } from '../arch/archLayout'
 import type { ArchSite } from '../arch/contract'
 import { worldArch } from '../arch/params'
@@ -112,7 +113,7 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 const CONIFER_PREP_WAIT_MS = 2500
 import { createWorldFauna, hasWorldFaunaRecipe, type WorldFaunaHandle } from '../creatures/worldFauna'
 import { hasGlacialBasin } from './worldTraits'
-import { forestOccupancy } from './forest'
+import { TREE_STRIDE, forestOccupancy } from './forest'
 import { SceneryOccupancy } from './sceneryOccupancy'
 import { Volcanics } from './volcanics'
 import { activeVehicles } from '../../vehicles/Vehicle'
@@ -379,7 +380,10 @@ export class ProceduralTerrain implements Terrain {
   private landmarksSunkenRef: readonly unknown[] | null = null
   private landmarksWorldArch: ArchSite | null = null
   private worldArchCache: ArchSite | null = null
-  private worldArchVer = -1
+  private worldArchFor: TerrainData | null = null
+  /** The forest as generated, before the arch's clearing, and the world it belongs to. */
+  private worldArchTrees: Float32Array | null = null
+  private worldArchTreesFor: TerrainData | null = null
   private worldArchSea = NaN
   private worldArchFrozen = false
 
@@ -394,6 +398,7 @@ export class ProceduralTerrain implements Terrain {
     this.data = this.generate()
     // Fire replaces the old snags and crystal props, including their tree colliders.
     if (this.data.settings.look === 0) this.data.trees = new Float32Array(0)
+    this.seatWorldArch()
     applyRealHoleOpenings(this.data)
     recordInitialTerrainGeneration(this.lastGenerateMs)
     this.sampler = new HeightSampler(this.data)
@@ -1262,6 +1267,7 @@ export class ProceduralTerrain implements Terrain {
     this.fireFlora?.dispose()
     this.fireFlora = null
     if (this.data.settings.look === 0) this.data.trees = new Float32Array(0)
+    this.seatWorldArch()
     // Another world, or this one at another size: its patterns start where its positions say.
     if (!old || old.seed !== this.data.seed || old.size !== this.data.size) resetSeamShift()
     this.mireFlora?.clear()
@@ -2045,14 +2051,40 @@ export class ProceduralTerrain implements Terrain {
     // The setting, not the eased level: the site must not wander while the sea glides to it.
     const sea = worldLavaAltitude.value as number
     const frozen = seaFrozen() && (worldSeaKind.value as number) === 1
-    if (!this.worldArchCache || this.worldArchVer !== this.version || this.worldArchSea !== sea || this.worldArchFrozen !== frozen) {
+    if (!this.worldArchCache || this.worldArchFor !== this.data || this.worldArchSea !== sea || this.worldArchFrozen !== frozen) {
       const recipe = recipeIdForLook(Math.round(this.data.settings.look)) ?? 'volcanic'
-      this.worldArchCache = archSite(archGroundOf(this.data, { level: sea, frozen }), recipe, this.data.seed)
-      this.worldArchVer = this.version
+      // Always from the forest as generated: a client that cleared its trees for the arch and one
+      // that has not must score the same ground, or they could disagree after the sea moves.
+      const trees = this.worldArchTreesFor === this.data && this.worldArchTrees ? this.worldArchTrees : this.data.trees
+      const data = trees === this.data.trees ? this.data : { ...this.data, trees }
+      this.worldArchCache = archSite(archGroundOf(data, { level: sea, frozen }), recipe, this.data.seed)
+      this.worldArchFor = this.data
       this.worldArchSea = sea
       this.worldArchFrozen = frozen
     }
     return this.worldArchCache
+  }
+
+  /**
+   * Give the arch its ground on a world just generated, before anything is planted on it: record
+   * the site on the data, where the scenery systems reserve it (sceneryOccupancy.ts), and leave
+   * out the forest's plants that stand on the plinth or in the corridor through it.
+   *
+   * With `world.arch` off this changes nothing: no field is set and `data.trees` is the same
+   * array the generator made.
+   */
+  private seatWorldArch(): void {
+    const data = this.data
+    this.worldArchTrees = data.trees
+    this.worldArchTreesFor = data
+    this.worldArchCache = null
+    const site = this.worldArchSite()
+    if (!site) return
+    data.worldArch = site
+    const cleared = withoutArchPlants(site, data.trees, data.treeOriginalSlots, TREE_STRIDE, data.size, wrapCoord)
+    if (!cleared) return
+    data.trees = cleared.trees
+    if (cleared.slots) data.treeOriginalSlots = cleared.slots
   }
 
   landmarks(): readonly TerrainLandmark[] {

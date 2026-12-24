@@ -30,6 +30,8 @@ step tests 1200 npx vitest run \
   tests/world/arch-crossing.test.ts \
   tests/world/arch-far-view.test.ts \
   tests/world/arch-mesh.test.ts \
+  tests/world/arch-clearing.test.ts \
+  tests/world/mire-vegetation-802.test.ts \
   tests/ui/minimap-symbolism-557.test.ts \
   tests/ui/minimap-persistence-729.test.ts \
   tests/ui/wording.test.ts \
@@ -45,6 +47,6 @@ step tests 1200 npx vitest run \
   tests/vehicles2/no-reset.test.ts
 step living-docs-sync 120 node tools/living-docs.mjs sync
 git diff -- docs > "$OUT/living-docs.patch"
-grep -h "ARCH-SITE\|far world generation" "$OUT/tests.log" | tee -a "$OUT/summary.txt"
+grep -h "ARCH-SITE\|ARCH-AHEAD\|ARCH-CLEAR\|FAR-SITE\|far world generation" "$OUT/tests.log" | tee -a "$OUT/summary.txt"
 uptime | tee -a "$OUT/summary.txt"
 echo "wrote $OUT"

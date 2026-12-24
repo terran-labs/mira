@@ -18,11 +18,13 @@ import { spawn } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 
-const [outArg = '/tmp/world-arch-monolith', worldsArg = 'alpine:1,desert:1,archipelago:1', sizesArg = 'desktop,phone', looksArg = '0,1,2'] = process.argv.slice(2)
+const [outArg = '/tmp/world-arch-monolith', worldsArg = 'alpine:1,desert:1,archipelago:1', sizesArg = 'desktop,phone', looksArg = '0,1,2', hoursArg] = process.argv.slice(2)
 // NEXUS_OUT, when set, is where the frames go; pass `-` for the first argument then.
 const out = process.env.NEXUS_OUT || outArg
 const SIZES = { desktop: { width: 1440, height: 900, scale: 1 }, phone: { width: 412, height: 915, scale: 2 } }
-const HOURS = [['day', 14], ['dusk', 18.6]]
+const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
+// 18.6 is full night on Alpine (first pass, 24 December), so dusk is tried earlier and night kept.
+const HOURS = (hoursArg ?? 'day:14,dusk:17.3,night:18.6').split(',').map(h => { const [label, hour] = h.split(':'); return [label, Number(hour)] })
 const LOOK_NAMES = ['trilithon', 'obelisks', 'slab']
 const looks = looksArg.split(',').map(Number)
 await mkdir(out, { recursive: true })
@@ -105,9 +107,11 @@ const stand = ({ look, worldLook, name, towardSun }) => {
   const before = window.archBuilt
   const material = before?.material
   before?.dispose()
+  const t0 = performance.now()
   const built = window.archMod.buildArch(look, {
     look: worldLook, designation: window.archGlyphs.archDesignation(name, 98), wet: site.wet, ground,
   }, material)
+  const buildMs = +(performance.now() - t0).toFixed(1)
   built.seat(site.x, site.y + 5.5, site.z, yaw)
   built.setDestinationIndex(3)
   s.game.scene.add(built.group)
@@ -118,7 +122,7 @@ const stand = ({ look, worldLook, name, towardSun }) => {
   if (site.wet) for (let t = 20; t < 120; t += 2) { const p = world(-9, t); if (s.terrain.heightAt(p.x, p.z) > site.y - 0.4) { car = p; break } }
   const gy = Math.max(s.terrain.heightAt(car.x, car.z), s.terrain.liquidHeightAt?.(car.x, car.z) ?? -Infinity)
   s.player.teleport(new V(car.x, gy + 1.1, car.z), Math.atan2(car.x - site.x, car.z - site.z))
-  return { site, yaw, triangles: built.triangles, top: built.top, colliders: built.colliders.length }
+  return { site, yaw, buildMs, triangles: built.triangles, top: built.top, colliders: built.colliders.length }
 }
 
 /** Runs in the page: aim the camera. `wide` shows the surroundings, `close` the weathering and the plate. */
@@ -146,13 +150,21 @@ try {
     const [planet, seed] = spec.split(':')
     for (const sizeName of sizesArg.split(',')) {
       const size = SIZES[sizeName]
-      const page = await browser.newPage({ viewport: { width: size.width, height: size.height }, deviceScaleFactor: size.scale })
+      // A phone frame is a phone page: src/core/device.ts tells a phone by its user agent, not its size.
+      const page = await browser.newPage({
+        viewport: { width: size.width, height: size.height }, deviceScaleFactor: size.scale,
+        ...(sizeName === 'phone' ? { isMobile: true, hasTouch: true, userAgent: PHONE_AGENT } : {}),
+      })
       const errors = []
       page.on('pageerror', e => errors.push(`pageerror: ${e.message}`))
       page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
       await page.routeWebSocket(/\/ws/, socket => socket.close())
       await page.goto(`${base}?autoplay=1&vehicle=buggy&planet=${planet}&seed=${seed}&gfx=4`)
       await page.waitForFunction(() => window.mira?.game.tick > 10, null, { timeout: 240000 })
+      const profile = await page.evaluate(async () => (await import('/src/core/quality.ts')).resolvedQualityProfile())
+      const wanted = sizeName === 'phone' ? 'mobile' : profile
+      if (profile !== wanted) throw new Error(`${planet} ${sizeName}: the page runs the ${profile} profile, not mobile; its frames would be mislabelled`)
+      console.log(`${planet}:${seed} ${sizeName} profile ${profile}`)
       await page.evaluate(() => {
         const s = window.mira
         s.params.set('bots.count', 0); s.params.set('daydream.seconds', 0)
@@ -173,7 +185,11 @@ try {
         await ticks(page, 60)
         for (const look of looks) {
           const before = await page.evaluate(() => ({ ...window.gpuBuilt }))
-          const placed = await page.evaluate(stand, { look, worldLook: WORLD_LOOK[planet], name: WORLD_NAME[planet] ?? planet, towardSun: label === 'dusk' })
+          const standing = { look, worldLook: WORLD_LOOK[planet], name: WORLD_NAME[planet] ?? planet, towardSun: label !== 'day' }
+          await page.evaluate(stand, standing)
+          await ticks(page, 30)
+          // Twice: on the first pass of a page the game's own arrival can still move the buggy back.
+          const placed = await page.evaluate(stand, standing)
           await page.evaluate(aim, { shot: 'wide', look })
           // Four seconds for the buggy to come to rest before any frame of this look.
           await ticks(page, 240)
@@ -202,7 +218,7 @@ try {
           const after = await page.evaluate(() => ({ ...window.gpuBuilt }))
           const row = { planet, seed, size: sizeName, label, look: LOOK_NAMES[look], ...placed, buggySpeedAtFirstFrame: rest, ...stats, buildModules: after.modules - before.modules, buildPipelines: after.pipelines - before.pipelines, counted: after.counted, errors: errors.splice(0) }
           report.push(row)
-          console.log(`RESULT ${planet} ${sizeName} ${label} ${LOOK_NAMES[look]} triangles=${placed.triangles.join('/')} colliders=${placed.colliders} draws=${stats.drawCallsWithArch - stats.drawCallsWithout} switchPipelines=${stats.switchPipelines} switchModules=${stats.switchModules} buildPipelines=${row.buildPipelines} buggySpeed=${rest} errors=${row.errors.length}`)
+          console.log(`RESULT ${planet} ${sizeName} ${label} ${LOOK_NAMES[look]} triangles=${placed.triangles.join('/')} buildMs=${placed.buildMs} colliders=${placed.colliders} draws=${stats.drawCallsWithArch - stats.drawCallsWithout} switchPipelines=${stats.switchPipelines} switchModules=${stats.switchModules} buildPipelines=${row.buildPipelines} buggySpeed=${rest} errors=${row.errors.length}`)
           for (const e of row.errors) console.log(`  ${e.slice(0, 300)}`)
         }
       }

@@ -38,12 +38,13 @@ function search(recipe: string, seed: number) {
   const data = sharedTerrain(seed, currentTerrainSettings())
   const sea = { level: worldLavaAltitude.value as number, frozen: params.get('world.seaFrozen')?.value === true }
   const ground = archGroundOf(data, sea)
-  return { data, ground, found: archSiteSearch(ground, recipe, seed), again: archSiteSearch(archGroundOf(data, sea), recipe, seed) }
+  const why: Record<string, number> = {}
+  return { data, ground, why, found: archSiteSearch(ground, recipe, seed, why), again: archSiteSearch(archGroundOf(data, sea), recipe, seed) }
 }
 
 describe('world arch site (#993)', () => {
   it.each(cases)('%s seed %i: finite, canonical, dry or above the surface, clear of the landing, the same twice', (recipe, seed) => {
-    const { data, ground, found, again } = search(recipe, seed)
+    const { data, ground, found, again, why } = search(recipe, seed)
     const { site } = found
     const [x, y, z] = site.pose.p
     const [nx, ny, nz] = site.pose.n
@@ -90,7 +91,9 @@ describe('world arch site (#993)', () => {
 
     const bearing = (Math.atan2(found.dirX, -found.dirZ) * 180 / Math.PI + 360) % 360
     const facing = (Math.atan2(-Math.sin(ground.landing.heading), Math.cos(ground.landing.heading)) * 180 / Math.PI + 360) % 360
-    console.log(`ARCH-SITE recipe=${recipe} seed=${seed} distance=${distance.toFixed(1)} bearing=${bearing.toFixed(0)} landingFaces=${facing.toFixed(0)} wet=${site.wet} pass=${found.pass} sill=${sill.toFixed(2)} groundY=${site.groundY.toFixed(2)} x=${x.toFixed(1)} z=${z.toFixed(1)} heading=${archHeading(site).toFixed(3)} wallOver=${worst.toFixed(2)}`)
+    console.log(`ARCH-SITE recipe=${recipe} seed=${seed} distance=${distance.toFixed(1)} bearing=${bearing.toFixed(0)} landingFaces=${facing.toFixed(0)} wet=${site.wet} pass=${found.pass} ahead=${found.ahead} sill=${sill.toFixed(2)} groundY=${site.groundY.toFixed(2)} x=${x.toFixed(1)} z=${z.toFixed(1)} heading=${archHeading(site).toFixed(3)} wallOver=${worst.toFixed(2)}`)
+    // Why places ahead of the landing were ruled out, counted by reason (ok: strict, ahead and in sight).
+    console.log(`ARCH-AHEAD recipe=${recipe} seed=${seed} ${Object.entries(why).sort().map(([k, n]) => `${k}=${n}`).join(' ')}`)
   }, 60_000)
 })
 
