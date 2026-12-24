@@ -74,6 +74,47 @@ describe('merged ground cover draw', () => {
     } finally { jumped.cover.dispose(); fresh.cover.dispose() }
   })
 
+  // A kind of plant with none in reach of the spawn pad was never drawn behind the cover, so the
+  // first one the player drove up to had its shader built in view (#1045).
+  it('draws every kind of plant in a covered draw, including those that do not grow round the spawn', () => {
+    const { cover, camera, scene } = coverAt(false)
+    try {
+      const all = (cover as unknown as { layers: LayerView[] }).layers.flatMap((l) => l.allBatches)
+      const absent = () => all.filter((b) => b.drawn === 0)
+      const seen = () => all.map((b) => b.mesh.visible)
+      camera.position.set(pad.x, 0, pad.z)
+      cover.update()
+      const there = seen()
+      expect(absent().length).toBeGreaterThan(0)
+      cover.prepareCoveredDraw()
+      const missing = new Set(all.map((b) => b.mesh))
+      // What Game does for a covered draw: show each of these meshes, then hide it again.
+      for (const mesh of cover.precompileMeshes()) {
+        expect(mesh.parent).toBe(scene.getObjectByName('groundcover'))
+        if ((mesh.geometry as THREE.InstancedBufferGeometry).instanceCount > 0) missing.delete(mesh)
+      }
+      expect(missing.size).toBe(0)
+      // The plant drawn for an absent kind has no size, counts as none, and is not left on show.
+      for (const b of absent()) expect(b.paramArr[1]).toBe(0)
+      expect(absent().length).toBeGreaterThan(0)
+      expect(seen()).toEqual(there)
+      cover.update()
+      expect(seen()).toEqual(there)
+    } finally { cover.dispose() }
+  })
+
+  it('shows the merged mesh for a covered draw even where nothing grows', () => {
+    const { cover, layers, batches } = coverAt(true)
+    try {
+      for (const layer of layers) layer.visible = false
+      cover.update()
+      expect(cover.mergedDraw!.mesh.visible).toBe(false)
+      const shown = [...cover.precompileMeshes()]
+      expect(shown).toContain(cover.mergedDraw!.mesh)
+      for (const b of batches) expect(shown).not.toContain(b.mesh)
+    } finally { cover.dispose() }
+  })
+
   it('holds every batch plant, sorted, and finds each drawn vertex its plant and shape vertex', () => {
     const { cover, batches } = coverAt(true)
     try {
