@@ -46,6 +46,13 @@ let world: RAPIER.World
 const groupOf = (system: object) => (system as { group: THREE.Object3D }).group
 const casters = (system: object) => (system as { shadows: PlantShadows }).shadows
 
+/** `relief` 4 is today's Alpine; a saved world from before it draws its trees in patches. */
+function alpine(seed: number, relief: number): Bed {
+  const data = sharedTerrain(seed, { ...settingsForRecipe(planetById('alpine')!), alpineAscent: 1, alpineRelief: relief, treeCover: 0.7 })
+  const trees = new Trees(new THREE.Scene(), new HeightSampler(data), camera, world)
+  return { shadows: casters(trees), group: groupOf(trees), size: data.size, step: () => trees.update(), dispose: () => trees.dispose() }
+}
+
 /** A planted world and the systems in it that cast. */
 const BEDS: Record<string, () => Bed> = {
   conifers() {
@@ -62,12 +69,8 @@ const BEDS: Record<string, () => Bed> = {
       dispose() { forest.dispose(); material.dispose() },
     }
   },
-  'glacial tree patches'() {
-    const recipe = planetById('ice')!
-    const data = sharedTerrain(canonicalSeed(recipe.id), settingsForRecipe(recipe))
-    const trees = new Trees(new THREE.Scene(), new HeightSampler(data), camera, world)
-    return { shadows: casters(trees), group: groupOf(trees), size: data.size, step: () => trees.update(), dispose: () => trees.dispose() }
-  },
+  'Alpine bank willows': () => alpine(4, 4),
+  'older Alpine tree patches': () => alpine(1, 1),
   'glacial flora'() {
     const recipe = planetById('ice')!
     const data = sharedTerrain(canonicalSeed(recipe.id), settingsForRecipe(recipe))
@@ -148,9 +151,9 @@ describe.each(Object.keys(BEDS))('shadows of %s (#1007)', name => {
           return false
         }
 
-        // Beside the camera, all of it off screen, its shadow lying across the ground ahead.
-        const side = radius * 1.6 + 3
-        const eye: [number, number, number] = [x + side, y + 8, z], ahead: [number, number, number] = [x + side, y, z - 30]
+        // Ahead and past the edge of the picture, all of it off screen, its shadow lying across the ground in view.
+        const side = 23 + radius * 1.6
+        const eye: [number, number, number] = [x + side, y + 8, z + 20], ahead: [number, number, number] = [x + side, y, z - 10]
         expect(casts(eye, ahead, [-1, 0.25, 0]), `${kind.name}: off screen, shadow in view`).toBe(true)
         frustum.setFromProjectionMatrix(m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
         sphere.set(new THREE.Vector3(x, middle, z), radius)
