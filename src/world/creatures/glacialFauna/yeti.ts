@@ -81,10 +81,12 @@ export interface YetiLook {
   tilt: number
   /** Drawn in against the weather: head down, arms folded across the chest, 0 to 1. */
   huddle: number
-  /** Hands up at its shoulders, holding the feet of the child it carries, 0 to 1. */
+  /** Hands on the shins of the child riding on its shoulders, 0 to 1. */
   carry: number
   /** Lean over the supporting arm during the transfer. */
   lower?: number
+  /** Meet the other’s eyes during pickup. Positive is up towards the rider. */
+  glance?: number
   /** A seated child exploring the snow. */
   pat?: boolean
 }
