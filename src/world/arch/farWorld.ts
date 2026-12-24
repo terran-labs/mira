@@ -218,6 +218,8 @@ export interface FarSkyAt {
    * (`solarCoordinates`), so the recipe's hour is shifted and tilted as the game would there.
    */
   place?: readonly [number, number] | undefined
+  /** The frame has no colour grade, as at the lowest quality level. */
+  plain?: boolean | undefined
 }
 
 /**
@@ -293,7 +295,7 @@ export function farSky(recipe: PlanetRecipe, at?: number | FarSkyAt): { sky: Far
   const settled = num(recipe, 'sky.exposure', 0.3) * autoExposure(luminance(metered), num(recipe, 'sky.autoExposure', 0.8)) * (1 + 5 * starlit)
   const exposure = Number.isFinite(settled) && settled > 0 ? settled : 0.3
   const light = farLight(sun, p, { zenith, mean, exposure }, {
-    look: Math.round(num(recipe, 'terrain.look', 0)), intensity: num(recipe, 'sun.intensity', 12), ambient: num(recipe, 'sun.ambient', 0.6),
+    kind: num(recipe, 'terrain.kind', 0), look: Math.round(num(recipe, 'terrain.look', 0)), plain: when.plain === true, intensity: num(recipe, 'sun.intensity', 12), ambient: num(recipe, 'sun.ambient', 0.6),
     azimuth: num(recipe, 'sun.azimuth', 0), nightFill: num(recipe, 'sun.nightSkyFill', 0.38), fillSaturation: num(recipe, 'sky.fillSaturation', 1),
   })
   return {

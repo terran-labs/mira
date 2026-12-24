@@ -15,8 +15,9 @@ import { params } from '../../../shared/params'
 import { airlessFloor } from '../sky/airlessLighting'
 import { lowSunGrade, luminance, moonAmount, nightAmount, smoothstep, sunlightColor, wrapHour, type RGB, type SkyParams, type Vec3 } from '../sky/skyMath'
 import { NIGHT_SKY_DIR_Y, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from '../sky/starlightNight'
-import { CAVE_MIN_EDGE, CAVE_MIN_TINT, caveMinimum, exposedForShown, liveGrade, nightGroundMinimum, openGroundTarget } from '../terrain/caves/skyAccessParams'
+import { CAVE_MIN_EDGE, CAVE_MIN_TINT, caveMinimum, exposedForShown, nightGroundMinimum, openGroundTarget } from '../terrain/caves/skyAccessParams'
 import { paletteFor } from '../terrain/palettes'
+import { greyGrade, worldGrade } from './farGrade'
 
 /** The low sun's share in the sky's fill: the game's own number (`Environment.ts`). */
 const LOW_SUN_FILL = 0.45
@@ -39,7 +40,8 @@ export interface FarLight {
 
 /** The sky as the light needs it: its own radiance overhead and round the horizon, and the exposure the eye settles on under it. */
 export interface FarLightSky { zenith: RGB; mean: RGB; exposure: number }
-export interface FarLightWorld { look: number; intensity: number; ambient: number; azimuth: number; nightFill: number; fillSaturation: number }
+/** `plain`: the frame has no colour grade, as at the lowest quality level. */
+export interface FarLightWorld { kind: number; look: number; plain: boolean; intensity: number; ambient: number; azimuth: number; nightFill: number; fillSaturation: number }
 
 /** A player's own setting, or its default where the registry does not know it. */
 function own(id: string, fallback: number): number {
@@ -106,9 +108,9 @@ export function farLight(sun: Vec3, p: SkyParams, sky: FarLightSky, world: FarLi
   // The bounce off the ground (`lightRig.ts` `applyBounce`).
   const bounce = Math.max(0, own('light.bounce', 1)), up = Math.min(1, Math.max(0, moon > 0 ? key[1] * STARLIGHT_GROUND_SHARE : sun[1])) * bounce
   for (let i = 0; i < 3; i++) under[i] = under[i] * (1 - 0.5 * Math.min(1, bounce)) + albedo[i] * keyLight[i] * up
-  // The least open ground shows after dark (`skyAccessNodes.ts` `openGroundMinimumRadiance`), through the
-  // grade of the world the picture is seen in, since that is what it reaches the screen through.
-  const least = night * exposedForShown(openGroundTarget(Number(nightGroundMinimum.value), Number(caveMinimum.value)), liveGrade) / (CAVE_MIN_EDGE * Math.max(exposure, 0.02))
+  // The least open ground shows after dark (`skyAccessNodes.ts` `openGroundMinimumRadiance`), through that
+  // world's own grade: the picture is bent to show it (`farGrade.ts`).
+  const least = night * exposedForShown(openGroundTarget(Number(nightGroundMinimum.value), Number(caveMinimum.value)), greyGrade(worldGrade(world.kind, world.look, world.plain))) / (CAVE_MIN_EDGE * Math.max(exposure, 0.02))
   return {
     key, keyLight, sunUp: moon > 0 ? 0 : 1, fillSky: fill, fillGround: under,
     least: [CAVE_MIN_TINT[0] * least, CAVE_MIN_TINT[1] * least, CAVE_MIN_TINT[2] * least],

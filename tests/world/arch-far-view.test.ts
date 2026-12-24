@@ -19,6 +19,7 @@ import { presetCell } from '../../src/core/quality'
 import { archWorldSettings, asPlayed } from '../../src/world/arch/archGround'
 import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_RING_CENTRE_Y, ARCH_RING_RADIUS, FAR_VIEW_LIVE, FAR_VIEW_PAINTED, archOpeningOutlineBottom, archOpeningOutlineTop, type PortalPose } from '../../src/world/arch/contract'
 import { FarView } from '../../src/world/arch/FarView'
+import { FAR_GRADE_SIDE, gradeCube, graded, packFar, toneMapped, unpackFar, worldGrade } from '../../src/world/arch/farGrade'
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { trackedAcrossWater, unsortedTransparent } from '../../src/world/water/acrossSurface'
 import { FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, farGroundRings, farRingIndices } from '../../src/world/arch/farMesh'
@@ -223,6 +224,36 @@ describe('world arch threshold', () => {
         if (nearRadius === farRadius && nearSill === farSill) expect(farOver).toBeCloseTo(over, 6)
       }
     }
+  })
+})
+
+describe('world arch far colours', () => {
+  it('shows the far world in its own colours through this world\'s grade, and changes nothing once the two are one', () => {
+    const grades = DESTINATIONS.map(recipe => { const { values } = farRecipe({ recipe, seed: 7 }); return worldGrade(Number(values['terrain.kind'] ?? 0), Number(values['terrain.look'])) })
+    // As the picture's shader reads the cube: straight lines between its samples.
+    const read = (cube: Float32Array, x: readonly number[]) => {
+      const n = FAR_GRADE_SIDE, at = x.map(v => packFar(v) * (n - 1)), i = at.map(v => Math.min(n - 2, Math.floor(v))), out: [number, number, number] = [0, 0, 0]
+      for (let k = 0; k < 8; k++) {
+        const c = [k & 1, k >> 1 & 1, k >> 2], w = c.reduce((p, on, a) => p * (on ? at[a] - i[a] : 1 - at[a] + i[a]), 1), o = (((i[2] + c[2]) * n + i[1] + c[1]) * n + i[0] + c[0]) * 4
+        for (let a = 0; a < 3; a++) out[a] += cube[o + a] * w
+      }
+      return out.map(unpackFar) as [number, number, number]
+    }
+    // A night sky, sand in the sun, rock in shade, a pale sky and grey ground, as light already exposed.
+    const lights: [number, number, number][] = [[0.0085, 0.014, 0.027], [0.6, 0.33, 0.15], [0.09, 0.05, 0.035], [0.7, 0.85, 1.1], [0.18, 0.18, 0.18]]
+    const apart = (a: readonly number[], b: readonly number[]) => a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0)
+    grades.forEach((here, i) => grades.forEach((there, j) => {
+      const cube = gradeCube(1, here, there)
+      expect(allFinite(cube)).toBe(true)
+      let before = 0, after = 0
+      for (const x of lights) {
+        const wanted = graded(there, toneMapped(1, x)), bent = read(cube, x)
+        if (i === j) bent.forEach((v, a) => expect(v).toBeCloseTo(x[a], 2))
+        before += apart(graded(here, toneMapped(1, x)), wanted)
+        after += apart(graded(here, toneMapped(1, bent)), wanted)
+      }
+      if (i !== j) expect(after, `${DESTINATIONS[i]} looking into ${DESTINATIONS[j]}`).toBeLessThan(before / 2)
+    }))
   })
 })
 

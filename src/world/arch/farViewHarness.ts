@@ -129,7 +129,7 @@ const tier: FarViewTier = q.has('tier') ? Math.max(0, Math.min(2, Math.round(num
 bench.profile = profile; bench.level = level; bench.tier = tier
 // How the painted stills are painted comes from the level's row too: the light way on the mobile profile.
 archFarPaint.value = Number(presetCell(archFarPaint.def.id, level, profile) ?? archFarPaint.def.default)
-const view = new FarView({ renderer, tier: () => tier, curve: false, worker: !q.has('noworker'), holdGround: q.has('hold'), benchMarker: q.has('marker') })
+const view = new FarView({ renderer, tier: () => tier, curve: false, graded: false, worker: !q.has('noworker'), holdGround: q.has('hold'), benchMarker: q.has('marker') })
 scene.add(view.apertureMesh)
 // By default the far view finds the far arch's site itself; ?farSite=bench hands it the bench's own pick.
 view.setDestination(farDest, q.get('farSite') === 'bench' ? farSite : null)

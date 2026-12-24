@@ -36,10 +36,12 @@ import * as THREE from 'three/webgpu'
 import {
   Discard, Fn, If, abs, asin, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraWorldMatrix, clamp, cos, dot, exp,
   float, fract, getViewPosition, interleavedGradientNoise, length, max, min, mix, modelViewProjection, modelWorldMatrix, normalize, positionGeometry, positionLocal, pow, reflect, screenCoordinate, screenUV, select, sin,
-  smoothstep, sqrt, step, texture, uniform, vec2, vec3, vec4,
+  smoothstep, sqrt, step, texture, texture3D, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { registerPrePassSkip } from '../../core/prePassSkip'
+import { qualityBudget, qualityLevel, qualityProfile } from '../../core/quality'
 import { fastFractalNoise3, fastNoise3 } from '../../core/shaderF16'
+import type { Grade } from '../../fx/post/looks'
 import { rigidCurve } from '../../../shared/previewParams'
 import { orthonormalPortalFrame } from '../../gear/portal/portalMath'
 import { applyCurve, copyCurveState, curveOffsetAt, rigidCurveMatrix } from '../curve'
@@ -53,6 +55,7 @@ import {
   FAR_VIEW_LIVE, FAR_VIEW_LOW_RATE, FAR_VIEW_PAINTED,
   type ArchDestination, type ArchSite, type FarViewTier, type PortalPose,
 } from './contract'
+import { FAR_GRADE_SIDE, copyGrade, frameGrade, frameTone, gradeCube, noGrade, sameGrade, worldGrade } from './farGrade'
 import { FAR_FINE_CUT, FAR_FINE_REACH, FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, emptyFarMesh, farGroundRings, farMeshIndices, farRingIndices, type FarDeck, type FarMesh } from './farMesh'
 import { drawnAt, farEyeOverSill, farLines, horizonFall, type FarLines } from './farSight'
 import { emptyFarStanding, FAR_SURFACE, type FarStanding } from './farStanding'
@@ -163,6 +166,8 @@ export interface FarViewOptions {
   renderer: THREE.WebGPURenderer
   /** The tier to draw at; read every update, so a change of quality level is picked up behind its veil. Default: the `arch.farView` setting. */
   tier?: () => FarViewTier
+  /** The frame the opening is drawn in goes through the game's post chain, and so through this world's colour grade. Off for a bare test scene. */
+  graded?: boolean
   /** Bend the opening with the planet curve as the world's other objects are. Off for a flat test scene. */
   curve?: boolean
   /** Generate in a worker (default) or in slices on the main thread. */
@@ -225,6 +230,7 @@ export class FarView {
   private readonly renderer: THREE.WebGPURenderer
   private readonly tierOf: () => FarViewTier
   private readonly curve: boolean
+  private readonly graded: boolean
   private readonly useWorker: boolean
   private readonly holdGround: boolean
   private tier: FarViewTier
@@ -236,6 +242,17 @@ export class FarView {
   private readonly dome: THREE.Mesh
   private readonly skyTex: THREE.DataTexture
   private readonly depthTex: THREE.DataTexture
+  /** Packed light to the packed light that shows it, through this world's grade, as the far world's shows it (`farGrade.ts`). */
+  private readonly gradeTex: THREE.Data3DTexture
+  /** The grades the cube was made for, the tone map, and the far world's kind and look; and this frame's, to compare. */
+  private readonly gradeHere = noGrade()
+  private readonly gradeThere = noGrade()
+  private readonly gradeNow: [Grade, Grade] = [noGrade(), noGrade()]
+  private gradeTone = -1
+  private plainAt = NaN
+  private plainNow = false
+  private farKind = 0
+  private farLook = -1
   /** The painted tier's two stills from the far arch: 120 degrees across, and 40. */
   private wide: THREE.RenderTarget | null = null
   private long: THREE.RenderTarget | null = null
@@ -383,6 +400,7 @@ export class FarView {
     this.renderer = options.renderer
     this.tierOf = options.tier ?? (() => farViewTier())
     this.curve = options.curve !== false
+    this.graded = options.graded !== false
     this.useWorker = options.worker !== false && typeof Worker !== 'undefined'
     this.holdGround = options.holdGround === true
     if (options.glow !== undefined) this.glow.set(options.glow)
@@ -402,6 +420,15 @@ export class FarView {
     this.depthTex.minFilter = this.depthTex.magFilter = THREE.LinearFilter
     this.depthTex.generateMipmaps = false
     this.depthTex.needsUpdate = true
+
+    this.gradeTex = new THREE.Data3DTexture(new Uint16Array(FAR_GRADE_SIDE ** 3 * 4), FAR_GRADE_SIDE, FAR_GRADE_SIDE, FAR_GRADE_SIDE)
+    this.gradeTex.format = THREE.RGBAFormat
+    this.gradeTex.type = THREE.HalfFloatType
+    this.gradeTex.minFilter = this.gradeTex.magFilter = THREE.LinearFilter
+    this.gradeTex.generateMipmaps = false
+    this.fillGrades(gradeCube(frameTone(), this.gradeHere, this.gradeThere))
+    // One worked out here for nothing, under the cover the arch is raised in: the first in play is then a few milliseconds.
+    gradeCube(frameTone(), this.gradeHere, worldGrade(1, 1))
 
     const empty = emptyFarMesh()
     const groundGeo = new THREE.BufferGeometry()
@@ -630,6 +657,7 @@ export class FarView {
     this.prepare()
     this.pump()
     this.advance(dt)
+    this.matchGrades()
 
     // The far arch's frame on the face the driver comes out of, and the turn that carries a sight line through: -n in, +n out, up to up.
     const exit = archExitPose(this.site.pose, this.front)
@@ -842,7 +870,7 @@ export class FarView {
     for (const m of [this.apertureMesh, this.heldMesh, this.wipeMesh]) (m.material as THREE.Material).dispose()
     this.apertureMesh.geometry.dispose()
     for (const m of [this.ground, this.fine, this.sheet, this.dome, this.deck, this.standing]) { m.geometry.dispose(); (m.material as THREE.Material).dispose() }
-    this.skyTex.dispose(); this.depthTex.dispose()
+    this.skyTex.dispose(); this.depthTex.dispose(); this.gradeTex.dispose()
   }
 
   // -------------------------------------------------------------------------------------
@@ -947,7 +975,34 @@ export class FarView {
 
   /** The destination's sky for the sun handed in, or for its hour. */
   private skyNow(): ReturnType<typeof farSky> {
-    return farSky(farRecipe(this.dest!), { hour: this.hour, sun: this.sun ?? undefined, place: this.sunPlace ?? undefined })
+    return farSky(farRecipe(this.dest!), { hour: this.hour, sun: this.sun ?? undefined, place: this.sunPlace ?? undefined, plain: this.plain() })
+  }
+
+  /** True where the frame gets no colour grade: a bare scene, or a quality level without the post chain. */
+  private plain(): boolean {
+    const now = qualityLevel.value * 8 + qualityProfile.value
+    if (now !== this.plainAt) { this.plainAt = now; this.plainNow = !this.graded || qualityBudget().postTier === 'off' }
+    return this.plainNow
+  }
+
+  /**
+   * Show the far world in its own colours through this world's grade. Both are read again each frame:
+   * the moment the worlds change places behind the held view they are one and the same, and the picture
+   * must stand still through it. A few milliseconds when either has changed, else nothing.
+   */
+  private matchGrades(): void {
+    const plain = this.plain(), [here, there] = this.gradeNow, tone = frameTone()
+    frameGrade(plain, here); worldGrade(this.farKind, this.farLook, plain, there)
+    if (tone === this.gradeTone && sameGrade(here, this.gradeHere) && sameGrade(there, this.gradeThere)) return
+    this.gradeTone = tone
+    copyGrade(here, this.gradeHere); copyGrade(there, this.gradeThere)
+    this.fillGrades(gradeCube(tone, here, there))
+  }
+
+  private fillGrades(cube: Float32Array): void {
+    const data = this.gradeTex.image.data as unknown as Uint16Array
+    for (let i = 0; i < cube.length; i++) data[i] = THREE.DataUtils.toHalfFloat(cube[i])
+    this.gradeTex.needsUpdate = true
   }
 
   private applySky(s: ReturnType<typeof farSky>): void {
@@ -963,7 +1018,9 @@ export class FarView {
     this.uKey.value.fromArray(light.key); this.uSunlight.value.fromArray(light.keyLight); this.uSunUp.value = light.sunUp
     this.uLeast.value.set(...light.least, light.given)
     this.uFogToward.value.fromArray(sky.fog.toward); this.uFogAway.value.fromArray(sky.fog.away); this.uFogSide.value.fromArray(sky.fog.side)
-    this.farRadius = this.dest ? farPlanetRadius(farRecipe(this.dest)) : Infinity
+    const recipe = this.dest ? farRecipe(this.dest) : null
+    this.farRadius = recipe ? farPlanetRadius(recipe) : Infinity
+    this.farKind = Number(recipe?.values['terrain.kind'] ?? 0); this.farLook = Number(recipe?.values['terrain.look'] ?? -1)
     const round = Number.isFinite(this.farRadius) && this.farRadius > 0
     this.uRadius.value = round ? this.farRadius : 1e9
     this.uInvR.value = round ? 1 / this.farRadius : 0
@@ -1450,7 +1507,9 @@ export class FarView {
       const uv = clamp(vec2(across.div(out).sub(this.uWin.z), this.uWin.w.sub(up.div(out))).mul(this.uWin.xy), 0.002, 0.998)
       far = texture(plane!.texture, uv).rgb
     }
-    const seen = decodeFar(far).mul(this.uGain).mul(this.uDim.mul(this.uDim))
+    // Bent the other way from this world's colour grade, which the whole frame is about to go through, to the far world's own.
+    const own = texture3D(this.gradeTex, encodeFar(decodeFar(far)).mul((FAR_GRADE_SIDE - 1) / FAR_GRADE_SIDE).add(0.5 / FAR_GRADE_SIDE), float(0)).rgb
+    const seen = decodeFar(own).mul(this.uGain).mul(this.uDim.mul(this.uDim))
     // Nothing lies over the view. Only between destinations does the opening hold a little of the frame's own light.
     return seen.add(this.uGlow.mul(float(1).sub(this.uDim).mul(0.05)))
   }
