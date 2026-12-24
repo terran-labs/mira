@@ -169,11 +169,12 @@ describe('resume validation', () => {
   })
 
   it('saves the player\'s own camera while build mode has borrowed it (#542)', async () => {
+    vi.stubGlobal('window', new EventTarget()); vi.stubGlobal('document', new EventTarget())
     const { camMode } = await import('../../src/core/ChaseCamera')
     let borrowed: number | null = 1
     const setItem = vi.fn(), s = saved()
     const session = new ResumeSession({
-      game: { input: { state: { special: false } } }, terrain, room: 'lobby', saved: null, storage: { setItem },
+      game: { input: { state: { special: false } } }, terrain: {}, room: 'lobby', saved: null, storage: { setItem },
       player: { kind: 'buggy', spawnSlot: 0, colors: s.colors, wingsOpen: false, getState: () => s }, cameraMode: () => borrowed,
     } as any)
     try {
