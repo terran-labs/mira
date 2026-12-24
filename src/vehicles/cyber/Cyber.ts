@@ -1609,7 +1609,8 @@ export class Cyber extends Vehicle {
     this.tyre = this.build.tyreMul * cyberTireScale.value
     this.lift = cyberSuspensionLift.value
     const extra = this.wheelRadius - this.build.baseRadius
-    const floor = extra === 0 && this.lift === 0 ? -Infinity : this.terrain.heightAt(position.x, position.z) + this.restHeight()
+    // The ground beneath the position asked for: in a cavern its floor, not the hill above (#947).
+    const floor = extra === 0 && this.lift === 0 ? -Infinity : this.groundUnder(position.x, position.y, position.z) + this.restHeight()
     super.teleport(new THREE.Vector3(position.x, Math.max(position.y, floor), position.z), heading)
     this.resetTransientState()
     if (this.skinReady && this.skin) {

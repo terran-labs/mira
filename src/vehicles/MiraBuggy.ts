@@ -2612,9 +2612,11 @@ export class MiraBuggy extends Vehicle {
     // Take the new tyre size at once. With non-standard tyres, never place the body lower than
     // it rests on them (restHeight), so it cannot start with its tyres in the ground and be
     // thrown up by its springs. Spawn points are already higher than that; a resumed or held
-    // position is about at it.
+    // position is about at it. The ground is the one beneath the position asked for (#947):
+    // in a cavern that is its floor, where `heightAt` is the hill above and would put a
+    // vehicle resumed or rebuilt inside the cavern on top of it.
     this.updateTyres(0, false, true)
-    const floor = this.tyreExtra === 0 ? -Infinity : this.terrain.heightAt(position.x, position.z) + this.restHeight()
+    const floor = this.tyreExtra === 0 ? -Infinity : this.groundUnder(position.x, position.y, position.z) + this.restHeight()
     super.teleport(this.v4.copy(position).setY(Math.max(position.y, floor)), heading)
     this.resetTransientState()
   }
