@@ -61,13 +61,14 @@ cd "$(dirname "$0")/.."
 . tools/smoke-run.sh
 # A release builds, runs wrangler and two Chromes: hold one machine-wide heavy slot throughout.
 # It also holds the machine until it exits: the hold names this PID, which exec keeps through
-# heavy.sh, so the hold lifts by itself when the release ends or dies, and says 'running', so
-# heavy.py lets one other job share a slot beside it (tools/heavy.py; tools/ship.sh holds it
-# fully, 'gate', while it waits for the load to fall before starting this). From each deploy (or
-# a dry run's smoke) to the end of its checks the hold says 'quiet': see machine().
+# heavy.sh, so the hold lifts by itself when the release ends or dies. It starts as 'gate', the
+# full hold tools/ship.sh had while it waited for the load to fall, so no job slips in between.
+# A beta then goes 'quiet' for its unit suite; other releases go 'running', which lets one other
+# job share a slot. From each deploy (or a dry run's smoke) to the end of its checks the hold says
+# 'quiet' again: see machine().
 if [ -z "${MIRA_RELEASE_SLOT:-}" ] && [ -x tools/heavy.sh ]; then
   # Refused, with nothing started, while another release has the machine (#832).
-  python3 tools/heavy.py hold running "$$" || exit 3
+  python3 tools/heavy.py hold gate "$$" || exit 3
   # A release may run long (R2, both addresses, a rollback): its own limit, not the 30 minute default.
   MIRA_HEAVY_TIMEOUT_S="${MIRA_HEAVY_TIMEOUT_S:-7200}" MIRA_HEAVY_RELEASE=1 MIRA_RELEASE_SLOT=1 exec tools/heavy.sh env MIRA_RELEASE_SLOT=1 "$(pwd)/tools/release.sh" "$@"
 fi
@@ -294,12 +295,21 @@ if [ -n "$PROMOTE" ]; then
     || fail "production is on $LIVE_VER, which $PROMOTE_ID does not know: production moved on after this beta was built. Ship a new beta."
 fi
 
+# machine quiet|running: change this release's own hold. Quiet lets no heavy job start beside the
+# unit suite, smoke tests and public checks, and first waits (at most ten minutes, before the deploy, never
+# after it) for one already running; typechecks and named unit tests go on. Never fails a release.
+machine() { [ -z "${MIRA_RELEASE_SLOT:-}" ] || python3 tools/heavy.py phase "$1" || true; }
+
 if [ -n "$BETA" ] && [ -z "$RESUME" ]; then
+  # On 24 December 2026 a test that needs 5 s ran past its 60 s limit beside other jobs, load 72.
+  machine quiet
   if [ -n "${MIRA_BETA_EXTRA_CHECKS:-}" ]; then
     run_tier beta --extra "$MIRA_BETA_EXTRA_CHECKS"
   else
     run_tier beta
   fi
+else
+  machine running
 fi
 
 # --- Freeze ---------------------------------------------------------------------------------
@@ -378,11 +388,6 @@ settle() { : >>"$3"; node tools/settle-gate.mjs "$@"; }
 # while it is set, for any reason, rolls back.
 DEPLOYED=""
 STAGING_DEPLOYED=""
-
-# machine quiet|running: change this release's own hold. Quiet lets no heavy job start beside the
-# smoke tests and public checks, and first waits (at most ten minutes, before the deploy, never
-# after it) for one already running; typechecks and named unit tests go on. Never fails a release.
-machine() { [ -z "${MIRA_RELEASE_SLOT:-}" ] || python3 tools/heavy.py phase "$1" || true; }
 
 roll_back_staging() {
   echo "Rolling staging back to Worker version $STAGING_PREV_VERSION (build $STAGING_LIVE_ID)." >&2
