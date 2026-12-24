@@ -122,12 +122,13 @@ interface FormSpan {
 }
 
 /** Update only affected vertices in the existing draw, using the neutral form on every edit. */
-function applyProportion(geometry: T.BufferGeometry, spans: FormSpan[], scale: T.Vector3): void {
+function applyProportion(geometry: T.BufferGeometry, spans: FormSpan[], scale: T.Vector3, followFoot = false): void {
   const { position, normal } = geometry.attributes
   const stretch = new T.Matrix4().makeScale(scale.x, scale.y, scale.z)
   const transform = new T.Matrix4()
   const normalTransform = new T.Matrix3()
   const vector = new T.Vector3()
+  const rest = new T.Vector3()
   for (const span of spans) {
     // Most of a crowd never needs a second copy of the neutral geometry.
     // The spans are disjoint, so each can capture its original on first use.
@@ -143,9 +144,13 @@ function applyProportion(geometry: T.BufferGeometry, spans: FormSpan[], scale: T
     normalTransform.getNormalMatrix(transform)
     for (let i = 0; i < span.position.length; i += 3) {
       const vertex = span.offset + i / 3
+      // Boot sizing fades out with the ankle influence. The opening belongs to the shin.
+      const fixed = followFoot ? geometry.attributes.skinWeight.getY(vertex) : 0
       vector.fromArray(span.position, i).applyMatrix4(transform)
+      if (fixed) vector.lerp(rest.fromArray(span.position, i), fixed)
       position.setXYZ(vertex, vector.x, vector.y, vector.z)
       vector.fromArray(span.normal, i).applyNormalMatrix(normalTransform)
+      if (fixed) vector.lerp(rest.fromArray(span.normal, i), fixed).normalize()
       normal.setXYZ(vertex, vector.x, vector.y, vector.z)
     }
   }
@@ -225,6 +230,7 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   const at = (joint: T.Group, proportion?: Proportion, anchor?: T.Matrix4): AddForm => {
     const bone = mirrors.get(joint)
     const index = bone ? bones.indexOf(bone) : -1
+    const shin = proportion === 'boots' ? bones.indexOf(bone!.parent as T.Bone) : -1
     const surfaces = bone ? bodySurfaces : headSurfaces
     return (surface, geometry, localFrame = anchor, shade) => {
       geometry.clearGroups()
@@ -238,7 +244,11 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
         const weights = new Float32Array(count * 4)
         for (let i = 0; i < count; i++) {
           indices[4 * i] = index
-          weights[4 * i] = 1
+          // Bend through the instep, leaving the tread rigid and the upper band on the shin.
+          const flex = shin < 0 ? 0 : T.MathUtils.smoothstep(geometry.attributes.position.getY(i), -.077, .088)
+          if (flex) indices[4 * i + 1] = shin
+          weights[4 * i] = 1 - flex
+          weights[4 * i + 1] = flex
         }
         geometry.setAttribute('skinIndex', new T.Uint16BufferAttribute(indices, 4))
         geometry.setAttribute('skinWeight', new T.Float32BufferAttribute(weights, 4))
@@ -274,7 +284,7 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   const soleFrame = new T.Matrix4().makeTranslation(0, REY_SCULPT_SOLE_Y, REY_SCULPT_SOLE_Z)
   for (const [i, { hip, knee, ankle }] of [leftLeg, rightLeg].entries()) {
     limbForms(at(hip), level, 'thigh')
-    limbForms(at(knee), level, 'shin')
+    limbForms(at(knee), level, 'shin', ankle.position.y)
     bootForms(at(ankle, 'boots', soleFrame), level, i === 0 ? -1 : 1)
   }
   for (const { shoulder, elbow } of [leftArm, rightArm]) {
@@ -334,7 +344,7 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
     if (bootSize !== reyBootSize.value) {
       bootSize = reyBootSize.value
       // The tread grows in its own plane. Sole height and cuff height stay at their authored positions.
-      applyProportion(bodyGeometry, tunable.boots, scale.set(bootSize, 1, bootSize))
+      applyProportion(bodyGeometry, tunable.boots, scale.set(bootSize, 1, bootSize), true)
     }
     if (!attachedHead) {
       const start = boardBlend >= .5 ? 0 : boardIndices
