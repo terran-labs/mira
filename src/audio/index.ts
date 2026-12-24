@@ -24,8 +24,6 @@ import { CUE_NEAR, HORN_HZ, HORN_MAJOR, HORN_MINOR, synthCue, type Cue, type Cue
 import { HORN_LONGEST, HornVoice } from './HornVoice'
 import { HORN_HOLD_MS, HORN_HZ_MAX, HORN_HZ_MIN } from '../../shared/protocol'
 import { hornLevel } from './params'
-/** The local player's place among the horns sounding. Players in a room are numbered from 1. */
-const OWN_HORN = 0
 /** The most horns held at once that are worth hearing: a crowd leaning on them must leave room for everything else. */
 const HORNS_AT_ONCE = 6
 interface HeldHorn {
@@ -127,7 +125,7 @@ import { CREATURE_SOUND_HOOVES, CREATURE_SOUND_LOON, onCreatureSound } from '../
 import { landmarkResonance } from '../world/terrain/landmarkResonance'
 import { senseConvoy, senseRelief, type ConvoyVoice } from './scoreSenses'
 import { botTunes, hornConvoy } from './params'
-import { HornBandPlayer, hornTune, replyLift, type HornPlayer, type HornSound } from './hornTunes'
+import { HornBandPlayer, hornTune, OWN_HORN, replyLift, type HornPlayer, type HornSound } from './hornTunes'
 import { MODES } from './score/Composer'
 import { worldThemeFor } from './score/WorldThemes'
 import { audioContext, declareAudioSession, hadGesture, markSoundStarted, onGesture } from './unlock'

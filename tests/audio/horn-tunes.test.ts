@@ -100,6 +100,9 @@ describe('horn tunes', () => {
       const { given, notes } = perform(1, 3, bpm, themes[0], honks), where = `${bpm} a minute, a friend ${ahead} s ahead`
       expect(given.filter((_, i) => honks[i][1] === 0), where).toEqual([-1, 0])
       expect(notes.find(n => n.time > last.time)!.time, where).toBeGreaterThan(due[1])
+      // Nor do they hurry us: we may come in as late as we could alone.
+      const slow = [[due[0], 7], [due[1], 7], [due[0] + .6, 0], [due[1] + .6, 0]].sort((x, y) => x[0] - y[0]) as [number, number][]
+      expect(perform(1, 3, bpm, themes[0], slow).given.filter((_, i) => slow[i][1] === 0), where).toEqual([-1, 0])
     }
     // Somebody honking for reasons of their own during the call has not used up anybody's note.
     expect(perform(1, 3, 64, themes[0], [[cut.time - beat, 7], [two, 0], [bits, 0]]).given).toEqual([undefined, -1, 0])

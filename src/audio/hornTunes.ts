@@ -163,6 +163,8 @@ export function replyLift(first: number, own: number): number {
   return Math.min(REPLY, Math.max(1, loud(first) / REPLY / loud(own)))
 }
 
+/** The local player's place among the horns sounding. Players in a room are numbered from 1. */
+export const OWN_HORN = 0
 /** After one honk of two, how late the next may be, seconds, before the band plays it instead. */
 const HONK_LATE = .6
 
@@ -213,13 +215,13 @@ export class HornBandPlayer {
    * The melody has stopped at its gap: whether the band comes in on this step, and with what. Notes
    * are written up to a third of a second before they are heard, and a honk answers what is heard, so
    * how long to wait for one goes by `now` and only where an answer lands goes by the step's `time`.
+   * Another player's music, and so their honks, may be a beat ahead of ours: theirs never end our turn.
    */
   private comeIn(gap: HornGap, time: number, now: number): boolean {
-    if (this.count % this.perBeat !== 0 || this.count < (this.taken.size ? gap.due : gap.until) * this.perBeat) return false
+    if (this.count % this.perBeat !== 0 || this.count < (this.taken.has(OWN_HORN) ? gap.due : gap.until) * this.perBeat) return false
     const beat = this.perBeat * this.seconds
     let most = 0
     for (const { had, at } of this.taken.values()) {
-      // Another player's music, and so their honks, may be a beat ahead of ours: theirs never end our turn.
       if (had < gap.degrees.length ? now < at + beat + HONK_LATE : time < at + beat * .75) return false
       most = Math.max(most, had)
     }
