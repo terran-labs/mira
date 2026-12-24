@@ -72,6 +72,7 @@ import { SNOW_SHARE, SNOW_TINT, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER
 import { waterSeaFrozen } from '../water/params'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
 import { qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
+import { lavaPackFits } from '../../core/textureBudget'
 
 /** The ground maps a pack can name (`LayeredGroundLook.zones`). */
 const LAYERED_ZONES: Readonly<Record<'mire', LayeredGroundZones>> = { mire: { at: mireGroundZones, drowned: MIRE_MUD_DROWNED } }
@@ -4002,6 +4003,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const nextGranitic = ascent && relief === 4
       // World entry names the world's ground pack; every other pack leaves graphics memory (#926).
       worldPack = terrainPbrPackFor({ look, ascent, relief })
+      // The lava field is an array texture too, read by every lava world and always by Kalraith's look.
+      if ((nextLava || Math.round(look) === LOOK_KALRAITH) && !lavaPackFits()) worldPack = null
       setResidentTerrainPbrPack(worldPack)
       const nextLayered = layeredPackOf(worldPack)
       const nextSierra = nextGranitic || (ascent && relief === 3)

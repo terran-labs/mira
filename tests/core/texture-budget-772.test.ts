@@ -24,8 +24,8 @@ import { params } from '../../shared/params'
 import '../../src/world/terrain/settings'
 import { presetCell, presetFor, qualityLevel, qualityProfile, type QualityLevel } from '../../src/core/quality'
 import {
-  BASELINE_SAMPLED_TEXTURES, GROUND_SAMPLED_TEXTURES, GROUND_TEXTURES_BESIDE_CASCADES, LIVE_ONLY_TEXTURES, MAX_SUN_CASCADES,
-  grantedSampledTextures, noteGrantedSampledTextures, sampledTexturesToRequest, sunCascadesWithin,
+  BASELINE_SAMPLED_TEXTURES, GROUND_SAMPLED_TEXTURES, GROUND_TEXTURES_BESIDE_CASCADES, LAVA_PACK_TEXTURES_BESIDE_CASCADES, LIVE_ONLY_TEXTURES, MAX_SUN_CASCADES,
+  grantedSampledTextures, lavaPackFits, noteGrantedSampledTextures, sampledTexturesToRequest, sunCascadesWithin,
 } from '../../src/core/textureBudget'
 import { ClipmapField } from '../../src/world/terrain/clipmapField'
 import { type GroundNode, createTerrainMaterial } from '../../src/world/terrain/material'
@@ -85,7 +85,7 @@ function groundVariants(prof: 1 | 2, level: QualityLevel) {
   for (const [id, v] of Object.entries(presetFor(level))) params.set(id, v)
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   const env = createEnvironment({ scene, camera, renderer: {}, worldDrawDue: () => false } as unknown as Game, { size: 2048, heightAt: () => 0 } as unknown as Terrain)
-  const out: { tag: string; beside: number; depth: number }[] = []
+  const out: { tag: string; look: number; beside: number; depth: number }[] = []
   try {
     for (const spec of LOOKS) for (const kind of ['clipmap', 'mesh'] as const) {
       const { look, ascent = false, relief = 0, label } = spec
@@ -102,7 +102,7 @@ function groundVariants(prof: 1 | 2, level: QualityLevel) {
       geo.setAttribute('volcanic', new T.BufferAttribute(new Float32Array(n), 1))
       geo.setAttribute('road', new T.BufferAttribute(new Float32Array(n), 1))
       const t = fragmentTextures(new T.Mesh(geo, ground.material), scene, camera)
-      out.push({ tag: `${prof === 2 ? 'desktop' : 'phone'} level ${level} ${label} ${kind}`, beside: t.filter(x => !x.startsWith('texture_depth')).length, depth: t.filter(x => x.startsWith('texture_depth')).length })
+      out.push({ tag: `${prof === 2 ? 'desktop' : 'phone'} level ${level} ${label} ${kind}`, look, beside: t.filter(x => !x.startsWith('texture_depth')).length, depth: t.filter(x => x.startsWith('texture_depth')).length })
       ground.dispose(); geo.dispose()
     }
   } finally { env.dispose?.() }
@@ -143,7 +143,9 @@ describe('ground sampled textures (#772)', () => {
         }
         for (const v of groundVariants(prof, level)) {
           const beside = v.beside + LIVE_ONLY_TEXTURES
-          expect(beside, `${v.tag}: textures beside the cascades`).toBeLessThanOrEqual(GROUND_TEXTURES_BESIDE_CASCADES)
+          // Look 0 reads the lava field: with a ground pack on top it needs one more, and only where that fits (#926).
+          const most = v.look === 0 && lavaPackFits(limit) ? LAVA_PACK_TEXTURES_BESIDE_CASCADES : GROUND_TEXTURES_BESIDE_CASCADES
+          expect(beside, `${v.tag}: textures beside the cascades`).toBeLessThanOrEqual(most)
           expect(beside + v.depth, `${v.tag}: with its ${v.depth} cascades, granted ${limit}`).toBeLessThanOrEqual(limit)
         }
       }

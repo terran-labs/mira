@@ -43,8 +43,15 @@ export const LIVE_ONLY_TEXTURES = 4
 /** The most sun shadow cascades any level compiles (world/Environment.ts QUALITY, desktop Ultra). */
 export const MAX_SUN_CASCADES = 4
 
+/**
+ * A lava world's ground under a ground pack (#926): the lava field and the pack are an array texture
+ * each, so this one ground needs a texture more than any other. It is drawn only where it fits
+ * (`lavaPackFits`), so the sun's cascades are still budgeted from GROUND_TEXTURES_BESIDE_CASCADES.
+ */
+export const LAVA_PACK_TEXTURES_BESIDE_CASCADES = GROUND_TEXTURES_BESIDE_CASCADES + 1
+
 /** What the ground needs at its richest: asked of the device where the adapter allows it. */
-export const GROUND_SAMPLED_TEXTURES = GROUND_TEXTURES_BESIDE_CASCADES + MAX_SUN_CASCADES
+export const GROUND_SAMPLED_TEXTURES = LAVA_PACK_TEXTURES_BESIDE_CASCADES + MAX_SUN_CASCADES
 
 /**
  * The limit to put in requiredLimits: what the ground needs, capped by what the adapter reports, or
@@ -61,6 +68,15 @@ let granted = BASELINE_SAMPLED_TEXTURES
 /** What the started renderer may bind per fragment stage; BASELINE until noteGrantedSampledTextures runs. */
 export function grantedSampledTextures(): number {
   return granted
+}
+
+/**
+ * Whether a lava world may lay its ground pack on a device granted `limit`. Judged at the most
+ * cascades any level compiles, so a change of level can never leave that ground undrawable. On a
+ * device with less the world keeps its generated ground and its pack is not downloaded.
+ */
+export function lavaPackFits(limit = granted): boolean {
+  return limit >= GROUND_SAMPLED_TEXTURES
 }
 
 interface BudgetRenderer {

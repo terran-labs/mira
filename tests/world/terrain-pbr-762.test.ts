@@ -18,7 +18,7 @@ import { params } from '../../shared/params'
 import '../../src/world/terrain/settings'
 import { flashSwitches } from '../../src/core/flashSwitches'
 import { presetFor, qualityLevel, qualityProfile, type QualityLevel } from '../../src/core/quality'
-import { GROUND_SAMPLED_TEXTURES, GROUND_TEXTURES_BESIDE_CASCADES, LIVE_ONLY_TEXTURES, noteGrantedSampledTextures } from '../../src/core/textureBudget'
+import { GROUND_SAMPLED_TEXTURES, GROUND_TEXTURES_BESIDE_CASCADES, LAVA_PACK_TEXTURES_BESIDE_CASCADES, LIVE_ONLY_TEXTURES, noteGrantedSampledTextures } from '../../src/core/textureBudget'
 import { ClipmapField } from '../../src/world/terrain/clipmapField'
 import { createTerrainMaterial, type GroundNode } from '../../src/world/terrain/material'
 import { pbrRocksActive, terrainPbrRocks } from '../../src/world/terrain/pbrTerrainPacks'
@@ -41,15 +41,16 @@ const coverage = new T.DataTexture(new Uint8Array(4), 1, 1)
 const coverShade = (at: GroundNode, col: GroundNode): GroundNode => col.mul(texture(coverage, at.xz).r)
 
 /** Worlds on a layered pack, as setLook receives them: look, lava sea, lava lake, snow line. */
-const LAYERED_WORLDS = {
+type LayeredWorld = 'tropic' | 'mire' | 'mars' | 'volcanic' | 'desert'
+const LAYERED_WORLDS: Readonly<Record<LayeredWorld, readonly [number, boolean, boolean, number]>> = {
   tropic: [3, false, false, 20000],
   mire: [8, false, false, 20000],
   mars: [9, false, false, 220],
   volcanic: [0, true, false, 20000],
   desert: [1, false, false, 20000],
-} as const
+}
 
-function buildAlpineGroundWgsl(prof: 1 | 2, level: QualityLevel, pbr: 0 | 1, world: 'alpine' | keyof typeof LAYERED_WORLDS = 'alpine', shadeFirst = false) {
+function buildAlpineGroundWgsl(prof: 1 | 2, level: QualityLevel, pbr: 0 | 1, world: 'alpine' | LayeredWorld = 'alpine', shadeFirst = false) {
   noteGrantedSampledTextures({ backend: { isWebGPUBackend: true, device: { limits: { maxSampledTexturesPerShaderStage: GROUND_SAMPLED_TEXTURES } } } })
   params.set(qualityProfile.def.id, prof)
   params.set(qualityLevel.def.id, level)
@@ -162,10 +163,11 @@ describe('biome KTX2 PBR terrain packs (#762)', () => {
     // The bug this catches: a world that already paints more (Mars, lava banks) has no texture left for its pack.
     for (const world of ['mire', 'mars', 'volcanic', 'desert'] as const) {
       for (const [prof, level] of [[1, 2], [2, 5]] as [1 | 2, QualityLevel][]) {
-        const pbr = buildAlpineGroundWgsl(prof, level, 1, world)
-        console.log(`[wgsl-926] ${world} ${prof === 1 ? 'Phone Medium' : 'Desktop Ultra'}: ${(pbr.bytes / 1024).toFixed(1)} KB (${pbr.totalTex} tex, beside=${pbr.beside}, depth=${pbr.depth}), pack reads ${pbr.packReads}`)
-        expect(pbr.arrays, `${world}: one pack binding`).toBe(1)
-        expect(pbr.beside, `${world}: beside cascades`).toBeLessThanOrEqual(GROUND_TEXTURES_BESIDE_CASCADES)
+        const generated = buildAlpineGroundWgsl(prof, level, 0, world), pbr = buildAlpineGroundWgsl(prof, level, 1, world)
+        console.log(`[wgsl-926] ${world} ${prof === 1 ? 'Phone Medium' : 'Desktop Ultra'}: ${(pbr.bytes / 1024).toFixed(1)} KB (${pbr.totalTex} tex, beside=${pbr.beside}, depth=${pbr.depth}), pack reads ${pbr.packReads}; generated ${generated.totalTex} tex`)
+        // Volcanic's lava banks are an array texture of their own, so count what the pack adds.
+        expect(pbr.arrays - generated.arrays, `${world}: one pack binding`).toBe(1)
+        expect(pbr.beside, `${world}: beside cascades`).toBeLessThanOrEqual(world === 'volcanic' ? LAVA_PACK_TEXTURES_BESIDE_CASCADES : GROUND_TEXTURES_BESIDE_CASCADES)
         expect(pbr.totalTex, `${world}: total sampled textures`).toBeLessThanOrEqual(GROUND_SAMPLED_TEXTURES)
       }
     }
