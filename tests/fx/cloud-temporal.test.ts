@@ -213,13 +213,13 @@ it('steps the march once per drawn frame, whatever the frame cap skips (#824)', 
   }
 })
 
-it('uses damped far-sky retention and enables post.cloudFarSmooth on Desktop High (#824)', () => {
+it('uses damped far-sky retention and keeps desktop far cloud unsmoothed (#824)', () => {
   expect(CLOUD_FAR_SKY_SOFT_CLAMP).toBeGreaterThan(0)
   expect(CLOUD_FAR_SKY_SOFT_CLAMP).toBeLessThan(0.8)
   // At 0.88 blend, cleared sky decays below 2% within 8 frames (~0.13 s at 60 fps).
   expect(Math.pow(0.88 * CLOUD_FAR_SKY_SOFT_CLAMP, 8)).toBeLessThan(0.02)
-  // Desktop High (level 3) runs the same 0.35/16 march as Mobile Ultra and enables farSmooth via PRESET_TABLE.
-  expect(presetFor(3, 'desktop')['post.cloudFarSmooth']).toBe(1)
+  // The mean softens every far edge by about two cloud pixels; only the phone's coarse march pays that.
+  expect(presetFor(3, 'desktop')['post.cloudFarSmooth']).toBe(0)
   expect(presetFor(4, 'desktop')['post.cloudFarSmooth']).toBe(0)
   expect(presetFor(4, 'mobile')['post.cloudFarSmooth']).toBe(1)
   expect(presetFor(5, 'mobile')['post.cloudFarSmooth']).toBe(1)

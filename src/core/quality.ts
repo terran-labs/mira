@@ -258,10 +258,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'post.cloudHighRes': [false, false, false, false, D, D],
   'post.cloudChromaClamp': [false, false, false, D, D, D],
   'post.cloudAdaptive': [false, false, false, D, D, D],
-  // Far cloud's new sample through the balanced 3x3 mean (#709, #824). Desktop High runs the same
-  // 0.35 scale and 16-step march as Mobile Ultra, where the raw single-phase sample leaked march-phase
-  // flash through the 12% new-sample weight; Cinematic and Ultra keep the raw 0.5/24 sample.
-  'post.cloudFarSmooth': [D, D, D, 1, D, D],
+  // Far cloud's new sample through the balanced 3x3 mean (issue 709). Desktop keeps the raw sample at
+  // every level, so far edges stay crisp (#556): each pixel's march offset turns through the whole step
+  // in four drawn frames, which its history averages without help from its neighbours (#824).
+  'post.cloudFarSmooth': [D, D, D, D, D, D],
   // When Auto reduces post effects, smooth the quarter-resolution clouds (#709).
   'post.cloudUpsample': [0, 0, 0, 1, 1, 1],
   'post.cloudDetailFootprint': [0, 0, 0, 1, 1, 1],
