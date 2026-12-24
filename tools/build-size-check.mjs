@@ -23,8 +23,7 @@ import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 import {
-  GLB, TERRAIN_BASIS, TERRAIN_CLIFF_GLB, TERRAIN_CLIFF_KTX2, TERRAIN_KTX2, VEHICLE_GLB,
-  inspectTerrainCliffKtx2, inspectTerrainKtx2, inspectVehicleGlb,
+  GLB, TERRAIN_BASIS, TERRAIN_KTX2, VEHICLE_GLB, inspectTerrainKtx2, inspectVehicleGlb,
 } from './check-shipped-assets.mjs'
 
 const KiB = 1024
@@ -46,9 +45,6 @@ export const LIMITS = {
   maxTerrainKtx2MobileBytes: 600 * KiB,
   maxTerrainKtx2DesktopBytes: Math.round(1.5 * MiB),
   maxTotalTerrainKtx2Bytes: Math.round(2.5 * MiB),
-  maxTerrainCliffGlbBytes: 100 * KiB,
-  maxTerrainCliffKtx2Bytes: 600 * KiB,
-  maxTotalTerrainCliffKitBytes: 750 * KiB,
 }
 
 function walk(dir, out = []) {
@@ -62,7 +58,7 @@ function walk(dir, out = []) {
 
 function categoryOf(rel) {
   if (VIDEO_RE.test(rel)) return 'video'
-  if (KTX2_RE.test(rel) || TERRAIN_BASIS.test(rel) || TERRAIN_CLIFF_GLB.test(rel)) return 'terrain'
+  if (KTX2_RE.test(rel) || TERRAIN_BASIS.test(rel)) return 'terrain'
   if (rel.endsWith('.wasm')) return 'wasm'
   if (GLB.test(rel)) return 'glb'
   if (rel.startsWith('assets/lab/') || rel.startsWith('lab/')) return 'lab'
@@ -102,7 +98,6 @@ export function checkBuildSize(distDir, limits = LIMITS) {
   let totalGzip = 0
   let totalVehicleGlbRaw = 0
   let totalTerrainKtx2Raw = 0
-  let totalTerrainCliffKitRaw = 0
 
   for (const full of walk(distDir)) {
     const rel = relative(distDir, full).split(sep).join('/')
@@ -123,15 +118,7 @@ export function checkBuildSize(distDir, limits = LIMITS) {
     if (VIDEO_RE.test(rel)) {
       violations.push(`forbidden video/animation binary in dist/: ${rel} (${fmtBytes(raw)})`)
     } else if (GLB.test(rel)) {
-      if (TERRAIN_CLIFF_GLB.test(rel)) {
-        totalTerrainCliffKitRaw += raw
-        for (const problem of inspectVehicleGlb(buf)) {
-          violations.push(`invalid terrain cliff GLB in dist/: ${rel} (${problem})`)
-        }
-        if (raw > limits.maxTerrainCliffGlbBytes) {
-          violations.push(`terrain cliff GLB exceeds ${fmtBytes(limits.maxTerrainCliffGlbBytes)} ceiling: ${rel} (${fmtBytes(raw)})`)
-        }
-      } else if (!VEHICLE_GLB.test(rel)) {
+      if (!VEHICLE_GLB.test(rel)) {
         violations.push(`forbidden GLB in dist/: ${rel} (${fmtBytes(raw)})`)
       } else {
         totalVehicleGlbRaw += raw
@@ -143,15 +130,7 @@ export function checkBuildSize(distDir, limits = LIMITS) {
         }
       }
     } else if (KTX2_RE.test(rel)) {
-      if (TERRAIN_CLIFF_KTX2.test(rel)) {
-        totalTerrainCliffKitRaw += raw
-        for (const problem of inspectTerrainCliffKtx2(buf)) {
-          violations.push(`invalid terrain cliff KTX2 in dist/: ${rel} (${problem})`)
-        }
-        if (raw > limits.maxTerrainCliffKtx2Bytes) {
-          violations.push(`terrain cliff KTX2 exceeds ${fmtBytes(limits.maxTerrainCliffKtx2Bytes)} ceiling: ${rel} (${fmtBytes(raw)})`)
-        }
-      } else if (!TERRAIN_KTX2.test(rel)) {
+      if (!TERRAIN_KTX2.test(rel)) {
         violations.push(`forbidden KTX2 in dist/: ${rel} (${fmtBytes(raw)})`)
       } else {
         totalTerrainKtx2Raw += raw
@@ -180,9 +159,6 @@ export function checkBuildSize(distDir, limits = LIMITS) {
   }
   if (totalTerrainKtx2Raw > limits.maxTotalTerrainKtx2Bytes) {
     violations.push(`total terrain KTX2 packs ${fmtBytes(totalTerrainKtx2Raw)} exceeds ceiling ${fmtBytes(limits.maxTotalTerrainKtx2Bytes)}`)
-  }
-  if (totalTerrainCliffKitRaw > limits.maxTotalTerrainCliffKitBytes) {
-    violations.push(`total terrain cliff kit assets ${fmtBytes(totalTerrainCliffKitRaw)} exceeds ceiling ${fmtBytes(limits.maxTotalTerrainCliffKitBytes)}`)
   }
   if (totalRaw > limits.maxTotalRawBytes) {
     violations.push(`total deployed raw size ${fmtBytes(totalRaw)} exceeds ceiling ${fmtBytes(limits.maxTotalRawBytes)}`)
