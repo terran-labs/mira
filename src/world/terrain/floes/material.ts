@@ -39,12 +39,11 @@ export function floeMaterial(): THREE.MeshStandardNodeMaterial {
   })().toVar()
   const grain = fine.mul(resolve)
 
-  // A shear crack turns at two joints. Its fork narrows as it runs out into the snow.
-  // Break up the lips at grain scale and let the snow close the split in places.
+  // A shear crack turns at two joints. Break up the lips at grain scale
+  // and let the snow close the split in places.
   const fault = g.y.add(g.x.mul(0.56)).sub(g.x.add(0.14).abs().mul(0.63)).add(g.x.sub(0.32).abs().mul(0.54))
     .add(seed.mul(0.18)).sub(0.35).add(broad.mul(0.024)).add(drift.mul(0.004)).toVar()
-  const fork = g.x.sub(g.y.mul(0.63)).add(0.22).add(broad.mul(0.029))
-  const gap = min(fault.abs(), max(fork.abs().add(fault.mul(0.012)), fault.negate())).toVar()
+  const gap = fault.abs()
   const width = max(0, broad.mul(0.006).add(drift.mul(0.003)).add(grain.mul(0.002)).add(0.003))
   const split = smoothstep(0, gap.fwidth().add(0.0015), width.sub(gap))
 
