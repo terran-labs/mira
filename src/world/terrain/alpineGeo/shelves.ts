@@ -453,6 +453,11 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
     // below its own earlier stretch. Points far apart along the line at different levels must not
     // share floor, nor may either's cut wall dip below the other's floor.
     if (selfClash(path)) { tally('drop.selfClash'); continue }
+    // The finished line against floors already carved: the trace checked from its outer edge, the
+    // carve follows this smoothed centreline, and a claimed cell inside it would be left as a hole.
+    let clash = false
+    for (let k = 0; k < count && !clash; k++) clash = clashes(path[4 * k], path[4 * k + 1], path[4 * k + 3], path[4 * k + 2])
+    if (clash) { tally('drop.claimed'); continue }
     carved.push(carvePath(path))
     for (let k = 0; k < count; k++) taken.push(path[4 * k], path[4 * k + 1], path[4 * k + 3])
     shelves.push({ x: cx / approachStart, z: cz / approachStart, y: floor, length, width, approachWidth: T.approachWidth, path, approachStart })
