@@ -36,7 +36,7 @@
 
 Order: a release's suite and checks, then jobs marked next, then the rest, oldest first. A job for an issue named
 with accept counts as 30 minutes older than it is, so it goes ahead without ever holding an older job back for
-longer than that. A job's issue is the number in its name, or in its branch. A cost run keeps its place in
+longer than that. Any job that has waited 90 minutes counts as one of those, and after three hours as marked next. A job's issue is the number in its name, or in its branch. A cost run keeps its place in
 that order like any other job. When its turn comes the worker starts nothing else, lets what is running finish,
 runs it alone and then goes on with the queue. It is cut off and put back when release work arrives. Its result
 ends with the load before and after, and says UNMEASURED when either was above the number of cores. It takes its
@@ -101,6 +101,9 @@ KEEP_FREE_RUN = 1  # beside a `run`: typechecks and named tests are small and so
 ASIDE_RETRY_S = float(os.environ.get('NEXUS_ASIDE_RETRY_S', 60))  # a cost run that stood aside is tried again this often, as well as whenever a job ends
 ASIDE_LIMIT_S = float(os.environ.get('NEXUS_ASIDE_LIMIT_S', 3600))  # after standing aside this long it ends as UNMEASURED, so its owner is woken
 HEAD_START_S = 1800  # how much later than another job an accepted one may come and still go first
+# A job that has waited so long counts as accepted, and then as marked `next`, whoever sent it: on 24 December 2026 the
+# jobs of five issues that nobody had listed fell back all morning, until their builders asked by hand (#1066).
+AGED_ACCEPT_S, AGED_NEXT_S = 90 * 60, 3 * 3600
 # The gate. No new job starts while more than BUSY_LIMIT cores are busy (three quarters of them: 24 of Nexus's 32)
 # or while the one-minute load is above LOAD_LIMIT (twice the cores: 64). What is running finishes; a release waits
 # like the rest. Processors first and the load only as a backstop, because the load is not ours to drive: on
@@ -171,10 +174,12 @@ def rank(job, accept):
     of HEAD_START_S and not a class of its own, so a job is never overtaken by one that came later than that."""
     if job.get('first') or job.get('branch') in listed('urgent') or (job['type'] in ('suite', 'rest') and re.match(r'release/', job.get('branch') or '')):
         return (0, job['added']), 'release'
-    if job.get('next'):
-        return (1, job['added']), 'next'
-    if {job['id'], *job.get('issues', ())} & accept:
-        return (2, job['added']), 'to accept'
+    waited = time.time() - job['added']
+    if job.get('next') or waited > AGED_NEXT_S:
+        return (1, job['added']), 'next' if job.get('next') else 'next by age'
+    is_listed = {job['id'], *job.get('issues', ())} & accept
+    if is_listed or waited > AGED_ACCEPT_S:
+        return (2, job['added']), 'to accept' if is_listed else 'to accept by age'
     # 'in turn', not 'later': it is no hold. The job runs when its turn comes, and only counts as HEAD_START_S
     # younger than it is. The word was 'later' until 24 December 2026 and was read as 'waits to be lifted'.
     return (2, job['added'] + HEAD_START_S), 'in turn'
@@ -869,7 +874,7 @@ def work(hours, memory):
                     continue
                 if started >= 2:
                     break  # two at a time, then look again at what the box has left
-                if kind == 'capture' and lane(job) in away and rank(job, accept)[0][0] > 1 and may_be_lent(job):
+                if kind == 'capture' and lane(job) in away and not job.get('next') and rank(job, accept)[0][0] > 0 and may_be_lent(job):
                     continue  # its pictures are being made on the other Mac
                 if kind == 'cost':
                     # Its turn has come when nothing that goes before it still waits. From then on nothing else starts:

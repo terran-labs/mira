@@ -71,11 +71,28 @@ The report never decides a promotion; somebody reads its line first. Held by `te
 `list` prints one word for where a job stands. None of them is a hold: every job runs when its turn comes.
 
 - `release`: marked `first` or `urgent`, or a suite or rest on a `release/` branch. It goes first.
-- `next`: marked with `next`. After release work.
-- `to accept`: its issue or its own id is on the `accept` list.
+- `next`: marked with `next`. After release work. `next by age` is any job that has waited three hours: it stands
+  with these, the oldest first, so one marked a moment ago goes behind it. What cannot wait is marked `first`.
+- `to accept`: its issue or its own id is on the `accept` list. `to accept by age` is any job that has waited 90
+  minutes.
 - `in turn`: everything else. It counts as 30 minutes younger than it is, so accepted work that arrives
   within half an hour goes ahead of it. Nothing needs lifting. This word was `later` until 24 December
   2026, and was misread as "waits until someone lifts it".
+
+## A test that must fail
+
+To show that a test catches its bug, run it without the fix and mark that run with its own exit code:
+
+    npx vitest run tests/x.test.ts; echo WANT_FAIL=$?
+
+Put nothing between the run and the mark, and send neither through a pipe or to a file: the failure and the mark
+must both be in the job's log. A prefix is fine, as in `PROOF_LAMP_WANT_FAIL`. `node --test` works the same way.
+Mark every run in the job that must fail. A job with an unmarked failure counts as failed even when it ends 0.
+
+**Do not hide an exit code.** `npx vitest run ... | tail` and `npx tsc --noEmit; echo done` end 0 whatever they
+found. Write `npx tsc --noEmit; echo TSC=$?`, or let the command end the job. In the 48 hours to 24 December 2026,
+169 of our jobs ended 0 although something in them had failed, so the result collector (#1063) reports such a job as
+failed.
 
 ## A job whose commit was overtaken is skipped
 
@@ -245,6 +262,7 @@ home folder with stand-in scripts and touch nothing real. On Nexus, from a check
     bash tools/nexus/tests/gate.sh "$PWD/tools/nexus/nexus-queue.py"    # ends GATE TEST PASS 18/18
     bash tools/nexus/tests/fast.sh "$PWD/tools/nexus/nexus-queue.py"    # ends FAST TEST PASS 10/10
     bash tools/nexus/tests/stale.sh "$PWD/tools/nexus/nexus-queue.py"   # ends STALE TEST PASS 18/18
+    bash tools/nexus/tests/age.sh "$PWD/tools/nexus/nexus-queue.py"     # ends AGE TEST PASS 5/5
     bash tools/nexus/tests/away.sh "$PWD/tools/nexus/nexus-queue.py"    # ends AWAY TEST PASS 17/17
     bash tools/nexus/tests/short.sh "$PWD/tools/nexus/nexus-queue.py"   # ends SHORT TEST PASS 12/12
     bash tools/nexus/tests/fetch.sh "$PWD/tools/nexus/nexus-queue.py"   # ends FETCH TEST PASS 3/3

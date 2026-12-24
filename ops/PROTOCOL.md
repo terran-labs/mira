@@ -107,7 +107,8 @@ The M5 carries load from outside this project. A load rule there only binds the 
 4. **A typecheck or a unit test is not a measurement and may run on a loaded machine. A frame cost or a timing may not.** Report it as unmeasured when the one-minute load is above the machine's core count. The reason, from 11 December 2026: one build's frame cost measured 30 ms on one run and 312 ms on the next on a loaded Mac. A suite's wall time moves the same way: the same audit suite took 210 seconds on Nexus and 378 seconds on the M5 at a load of 45 to 60, so a time from a loaded machine is not compared with one from a quiet machine.
 5. **Threads do not inherit execution nodes from the thread that created them.** A lead that has the node runs the checks for its workers, and says so in the assignment.
 6. **During a release, browser captures wait for it.** A capture running beside the staging smoke yields when the release operator asks.
-7. **Read a machine's load and queue before restricting or recommending it.** A rule from an earlier hour is not evidence. On 24 December 2026 Nexus read a load of 24 at 2:41 AM and 82 at 2:51 AM.
+7. **A run that must fail is marked, and no run hides its exit code.** `npx vitest run tests/x.test.ts; echo WANT_FAIL=$?` shows that a test catches its bug, with nothing between the run and the mark and neither through a pipe. A job with an unmarked failure counts as failed even when it ends 0, so do not end a check in `| tail` or `; echo done`: write `npx tsc --noEmit; echo TSC=$?`, or let the command end the job (`tools/nexus/README.md`, "A test that must fail"). The reason: in the 48 hours to 24 December 2026, 169 of our Nexus jobs ended 0 although something in them had failed (`#1063`).
+8. **Read a machine's load and queue before restricting or recommending it.** A rule from an earlier hour is not evidence. On 24 December 2026 Nexus read a load of 24 at 2:41 AM and 82 at 2:51 AM.
 
 **The Nexus queue.** `~/mira-runner/README.md` on Nexus carries the same list.
 
@@ -121,7 +122,7 @@ The M5 carries load from outside this project. A load rule there only binds the 
 | `list` | Every job in the order it will start, its state and its last line |
 | `wait <id>` | Returns when that job is done, with its last lines |
 | `drop <id>` | Withdraws a job that has not started |
-| `first <id>`, `next <id>`, `urgent`, `accept` | Ordering, kept by the coordinator |
+| `first <id>`, `next <id>`, `urgent`, `accept` | Ordering, kept by the coordinator. A job that has waited 90 minutes counts as accepted by itself, and after three hours as marked `next`, so nobody has to ask |
 
 A job's result is `~/mira-queue/results/<id>.txt`. A cost run's result ends with a line such as `NEXUS COST LOAD before=12.0 after=14.5 cores=32: measured`, or says `UNMEASURED` when either load was above the core count.
 
