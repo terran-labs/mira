@@ -55,9 +55,9 @@ export class GoatTrails {
   private readonly material: T.MeshStandardNodeMaterial
   private readonly strength = uniform(1)
   private readonly reach = uniform(110)
-  private readonly soilDark = uniform(new T.Color())
-  private readonly soilLight = uniform(new T.Color())
-  private readonly scree = uniform(new T.Color())
+  private readonly soilDark: N = uniform(new T.Color())
+  private readonly soilLight: N = uniform(new T.Color())
+  private readonly scree: N = uniform(new T.Color())
 
   constructor(scene: T.Scene, private readonly sampler: HeightSampler) {
     this.group.name = 'Goat trails'
@@ -85,10 +85,10 @@ export class GoatTrails {
     const wear: N = t.y.min(1)
     m.opacityNode = tread.mul(wear.mul(0.8).add(0.12).min(0.92)).mul(this.strength).mul(near)
       .mul(smoothstep(-0.55, -0.2, fine.add(wear.mul(0.6))))
-    const soil: N = mix(vec3(this.soilDark), vec3(this.soilLight), coarse.mul(0.5).add(0.5).add(core.mul(0.25)).clamp(0, 1))
+    const soil: N = mix(this.soilDark, this.soilLight, coarse.mul(0.5).add(0.5).add(core.mul(0.25)).clamp(0, 1))
     // Loose granite scree along the edges and in patches, sparse on the packed line.
     const stones: N = smoothstep(0.35, 0.6, grit.add(fine.mul(0.4)).add(float(1).sub(core).mul(0.25)))
-    m.colorNode = mix(soil, vec3(this.scree), stones.mul(0.55))
+    m.colorNode = mix(soil, this.scree, stones.mul(0.55))
     m.roughnessNode = float(0.96).sub(stones.mul(0.08))
     m.metalnessNode = float(0)
     return m
