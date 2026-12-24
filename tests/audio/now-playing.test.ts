@@ -27,6 +27,16 @@ describe('now playing', () => {
       expect(told).toEqual(['High Pass', 'Glass Cavern'])
     } finally { musicMuted.value = musicMuted.def.default; muted.value = muted.def.default }
   })
+  // Bug caught: the title shown once per session, so Alpine, lobby, Alpine stayed silent the second time.
+  it('tells the title again on a new visit after returning to the lobby', () => {
+    const { audio, told } = fixture()
+    audio.syncNowPlaying()
+    audio.enabled = false; audio.setLobbyVisible(true)
+    audio.syncNowPlaying()
+    expect(told).toEqual(['High Pass'])
+    audio.enabled = true; audio.setLobbyVisible(false); audio.syncNowPlaying(); audio.syncNowPlaying()
+    expect(told).toEqual(['High Pass', 'High Pass'])
+  })
   // Bug caught: a title shown before any sound can play, on a reload ahead of the first tap.
   it('waits for the audio to run', () => {
     const { audio, told } = fixture()

@@ -563,6 +563,8 @@ export class GameAudio implements System {
   /** The score plays in the lobby and in play alike; it hears which through `enabled`. */
   setLobbyVisible(visible: boolean): void {
     if (!visible) return
+    // Back in the lobby the visit is over: the next world entry tells its title again (#848).
+    this.announcedTitle = null; this.toldTitle = null
     this.rollingSample = undefined
     this.stopRoomArrival?.()
     this.ambience?.dispose(); this.ambience = undefined; this.marineAt = -Infinity
