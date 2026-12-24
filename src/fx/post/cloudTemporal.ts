@@ -14,7 +14,7 @@ import type { CloudInputs } from '../../world/Environment'
 import { deckThickness, strataFor } from './cloudLook'
 import { rgbToYCoCg, yCoCgToRgb } from './temporalColor'
 import { cloudDeckRayLimit } from './cloudOrbit'
-import { postCloudBase, postCloudBillow, postCloudClamp, postCloudDepth, postCloudFarSmooth, postCloudFreshSmooth, postCloudJitterTurn, postCloudSkyHistory, postCloudTemporalBlend } from './params'
+import { postCloudBase, postCloudBillow, postCloudClamp, postCloudDepth, postCloudFarSkyKeep, postCloudFarSmooth, postCloudFreshSmooth, postCloudJitterTurn, postCloudSkyHistory, postCloudTemporalBlend } from './params'
 
 type N = any
 type CameraNodes = { projInv: N; prevClipFromView: N; camPos: N; camWorld: N }
@@ -168,8 +168,9 @@ export function clipCloudHistory(history: N, mean: N, secondMoment: N, gamma: N 
  * Damped history retention on far open-sky pixels (#824): avoids one-frame brightness snaps when a
  * drifting cloud rim or thin wisp briefly falls between jitter phases, while fading cleared sky in
  * ~6 frames (~0.1 s) and keeping hard clamping on near clouds and terrain/vehicle disocclusions.
+ * The share is `post.cloudFarSkyKeep` on the registry: 0 clears such a pixel in one frame, as before #824.
+ * Its ceiling is below 1 and it multiplies a history weight that is below 1, so a trail always fades.
  */
-export const CLOUD_FAR_SKY_SOFT_CLAMP = 0.65
 
 // Cancellation-free f32 neighborhood variance + hardware f16 history clamp & near-cloud temporal blend.
 const cloudTemporalResolveF16 = wgslFn(`
@@ -205,6 +206,7 @@ export class CloudTemporal extends Node {
   private readonly skyHistory = uniform(1)
   private readonly freshSmooth = uniform(1)
   private readonly farSmooth = uniform(0)
+  private readonly farSkyKeep = uniform(0.65)
   private readonly altitude = uniform(0)
   /** The deck's base and top heights, and 1 / the drawn planet's radius (0 flat). */
   private readonly slab: N = uniform(new Vector3())
@@ -265,6 +267,7 @@ export class CloudTemporal extends Node {
     this.skyHistory.value = postCloudSkyHistory.value
     this.freshSmooth.value = postCloudFreshSmooth.value
     this.farSmooth.value = postCloudFarSmooth.value
+    this.farSkyKeep.value = postCloudFarSkyKeep.value
     const pe = (this.camera.projInv.value as { elements: ArrayLike<number> }).elements
     ;(this.depthProj.value as Vector4).set(pe[10], pe[11], pe[14], pe[15])
     this.history.value = previous.texture
@@ -410,7 +413,7 @@ export class CloudTemporal extends Node {
               const source = channels(spatial)
               // Only where all nine taps are open sky (count 16). Beside a ridge or a vehicle the bilinear
               // history read mixes in its cloudless texels, which only the hard clamp takes back out.
-              const softKeep = select(skyKept.and(count.greaterThan(15.5)), float(1).sub(near).mul(CLOUD_FAR_SKY_SOFT_CLAMP), float(0)).toVar()
+              const softKeep = select(skyKept.and(count.greaterThan(15.5)), float(1).sub(near).mul(this.farSkyKeep), float(0)).toVar()
               let blended: N
               if (useF16) {
                 blended = cloudTemporalResolveF16({
@@ -454,7 +457,7 @@ export class CloudTemporal extends Node {
               const cloudDistance = cloudReprojectDistance(this.camera.camPos.y, worldY, this.slab.x, this.slab.y, this.slab.z).toVar()
               const distance = min(rayLimit, cloudDistance).toVar()
               const near = float(1).sub(smoothstep(CLOUD_NEAR_FROM, CLOUD_NEAR_TO, cloudDistance)).toVar()
-              const decay = this.weight.mul(CLOUD_FAR_SKY_SOFT_CLAMP).mul(float(1).sub(near)).toVar()
+              const decay = this.weight.mul(this.farSkyKeep).mul(float(1).sub(near)).toVar()
               If(decay.greaterThan(0.01), () => {
                 const clip = this.camera.prevClipFromView.mul(vec4(viewRay.mul(distance), 1)).toVar()
                 const prevUv = getScreenPositionFromClip(clip).toVar()

@@ -1,10 +1,10 @@
 import { expect, it } from 'vitest'
 import { float } from 'three/tsl'
 import {
-  CloudJitterClock, CLOUD_FAR_SKY_SOFT_CLAMP, CLOUD_INSIDE_REACH, CLOUD_NEAR_FROM, CLOUD_NEAR_KEEP, CLOUD_NEAR_TO, CLOUD_NO_HIT,
+  CloudJitterClock, CLOUD_INSIDE_REACH, CLOUD_NEAR_FROM, CLOUD_NEAR_KEEP, CLOUD_NEAR_TO, CLOUD_NO_HIT,
   clipCloudHistory, cloudJitterPhase, cloudJitterTemporalOffset, cloudReprojectDistanceCpu, compatibleCloudDepth, sameSkyHistory,
 } from '../../src/fx/post/cloudTemporal'
-import { presetFor } from '../../src/core/quality'
+import { postCloudFarSkyKeep, postCloudTemporalBlend } from '../../src/fx/post/params'
 import { cloudMarchFraction, cloudMarchStride } from '../../src/fx/post/cloudStrata'
 import { visitHighLayers } from '../../src/fx/post/cloudHighLayers'
 import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend } from '../../src/fx/post/cloudOrbit'
@@ -213,14 +213,12 @@ it('steps the march once per drawn frame, whatever the frame cap skips (#824)', 
   }
 })
 
-it('uses damped far-sky retention and keeps desktop far cloud unsmoothed (#824)', () => {
-  expect(CLOUD_FAR_SKY_SOFT_CLAMP).toBeGreaterThan(0)
-  expect(CLOUD_FAR_SKY_SOFT_CLAMP).toBeLessThan(0.8)
-  // At 0.88 blend, cleared sky decays below 2% within 8 frames (~0.13 s at 60 fps).
-  expect(Math.pow(0.88 * CLOUD_FAR_SKY_SOFT_CLAMP, 8)).toBeLessThan(0.02)
-  // The mean softens every far edge by about two cloud pixels; only the phone's coarse march pays that.
-  expect(presetFor(3, 'desktop')['post.cloudFarSmooth']).toBe(0)
-  expect(presetFor(4, 'desktop')['post.cloudFarSmooth']).toBe(0)
-  expect(presetFor(4, 'mobile')['post.cloudFarSmooth']).toBe(1)
-  expect(presetFor(5, 'mobile')['post.cloudFarSmooth']).toBe(1)
+it('always fades a cloud trail on far open sky, whatever the two settings are tuned to (#824)', () => {
+  // A trail that never faded would smear every cloud that ever crossed the sky. Each frame keeps
+  // history weight x far-sky share of it, so both ceilings must stay below 1.
+  expect(postCloudTemporalBlend.def.max!).toBeLessThan(1)
+  expect(postCloudFarSkyKeep.def.max!).toBeLessThan(1)
+  expect(postCloudFarSkyKeep.def.min).toBe(0)
+  // Three seconds at 60 fps at the slowest fade the sliders allow leaves under 1 percent.
+  expect(Math.pow(postCloudTemporalBlend.def.max! * postCloudFarSkyKeep.def.max!, 180)).toBeLessThan(0.01)
 })
