@@ -46,6 +46,8 @@ const LIFT = .12, HOVER = .5
 const FLANK = .75
 /** Ground this much higher or lower, metres, is a side to avoid; and the steepest, rise over run, a goat steps onto. */
 const STEEP = 1.3, SLOPE = .86
+/** How far from its middle a goat of unit scale feels for an edge, and the most one side may be above the other, metres. */
+const FEEL = .35, EDGE = .75
 /** The furthest it is taken from its place, metres, where there is a choice. */
 const STRAY = 4.5
 /** Slower than this a vehicle has stopped, metres a second. */
@@ -64,6 +66,12 @@ export function stepBubbleRide(ride: BubbleRide, goat: Rider, vehicles: readonly
   if (!(dt > 0) || !Number.isFinite(goat.x + goat.y + goat.z + goat.radius)) return off()
   // What it is walking already comes off what its legs can add.
   const full = PACE * Math.sqrt(goat.scale), pace = Math.max(.5 * full, full - goat.speed)
+  // Ground it cannot stand on: too steep a way from its place, or an edge under its belly.
+  const poorFooting = (x: number, z: number) => {
+    if (Math.abs(rise(x, z)) > .2 + SLOPE * Math.hypot(x, z)) return true
+    const f = FEEL * goat.scale, a = rise(x + f, z), b = rise(x - f, z), c = rise(x, z + f), d = rise(x, z - f)
+    return Math.max(a, b, c, d) - Math.min(a, b, c, d) > EDGE * goat.scale
+  }
   let soonest = Infinity, tx = 0, tz = 0, going = 0, moving = false, late = false, wait = false
   for (const v of vehicles) {
     if (!Number.isFinite(v.x + v.y + v.z + v.vx + v.vz + v.hull) || Math.abs(v.y - goat.y) > 2.5) continue
@@ -93,15 +101,16 @@ export function stepBubbleRide(ride: BubbleRide, goat: Rider, vehicles: readonly
     if (across && poor(side) && !poor(-side)) side = -side
     const at = to(side)
     tx = at.x; tz = at.z; moving = !stopped
-    late = moving && (at.push > .15 + 1.1 * pace * time || Math.abs(rise(tx, tz)) > .2 + SLOPE * Math.hypot(tx, tz))
+    late = moving && (at.push > .15 + 1.1 * pace * time || poorFooting(tx, tz))
     // On foot, in good time and no faster than that takes.
     going = Math.min(pace, Math.max(.4 * pace, 1.3 * at.push / Math.max(.05, time)))
     ride.id = v.id; ride.side = side; ride.hx = hx; ride.hz = hz
   }
   const pushed = soonest < Infinity
   if (!pushed && wait) { tx = ride.x; tz = ride.z }
-  // Once in the bubble it stays there until the vehicle is past, and over ground too steep to be set down on.
-  ride.carried = late || (ride.carried && (moving || wait || Math.abs(rise(ride.x, ride.z)) > .2 + SLOPE * Math.hypot(ride.x, ride.z)))
+  // Once in the bubble it stays there until the vehicle is past, and it has it over any ground it could not
+  // stand on, there and back. Its own place it chose for itself.
+  ride.carried = late || (ride.carried && (moving || wait)) || (Math.hypot(ride.x, ride.z) > .3 && poorFooting(ride.x, ride.z))
   const wasX = ride.x, wasZ = ride.z, gx = tx - wasX, gz = tz - wasZ, gap = Math.hypot(gx, gz)
   const reach = (!pushed ? BACK * Math.sqrt(goat.scale) : ride.carried ? Math.min(OUT, 1 + 9 * gap) : going) * dt
   if (gap <= reach) { ride.x = tx; ride.z = tz } else { ride.x += gx / gap * reach; ride.z += gz / gap * reach }
@@ -146,9 +155,14 @@ function walkHooves(ride: BubbleRide, vx: number, vz: number, scale: number, dt:
 /** Put a pose where the ride has the goat: its body, each hoof on the ground it stands on, and the bubble's lift. */
 export function applyBubbleRide(ride: BubbleRide, member: CreatureMember, land: CreatureGround, pose: CreaturePose): void {
   const { scale } = member.spec, least = pose.y - HOVER
-  // Carried out over a drop it does not sink to the bottom of it.
-  const ground: CreatureGround = ride.lift > .02 ? (x, z) => Math.max(least, land(x, z)) : land
   pose.x += ride.x; pose.z += ride.z
+  let ground = land
+  if (ride.lift > 0) {
+    // Carried, it floats level over the highest ground under it, and does not sink to the bottom of a drop.
+    const { x, z } = pose, f = FEEL * scale, k = Math.min(1, 3 * ride.lift / LIFT)
+    const top = Math.max(least, land(x, z), land(x + f, z), land(x - f, z), land(x, z + f), land(x, z - f))
+    ground = (x, z) => { const y = land(x, z); return Math.max(y, y + (top - y) * k) }
+  }
   for (let i = 0; i < pose.feet.length; i++) {
     const foot = pose.feet[i], hoof = ride.hooves[i]
     if (!hoof) continue

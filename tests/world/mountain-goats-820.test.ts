@@ -265,7 +265,7 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
         const { species, scale } = member.spec, offset = (m - 1.5) * .3
         const label = `band ${g} goat ${m}, a vehicle ${chasing ? 'steered at it' : 'going past'} at ${speed} m/s`
         const place = { x: seat.x, z: seat.z }, belly = bellyOf(member), hip = { x: 0, y: 0, z: 0 }
-        let through = Infinity, home = Infinity, lifted = false, side = 0, crossed = false, low = Infinity
+        let through = Infinity, home = Infinity, lifted = false, side = 0, crossed = false, low = Infinity, held = 0
         // One goat, and a vehicle that starts nine metres off and goes straight past within a pace of
         // where it stood, or turns after it as hard as it can for eight seconds.
         const drive = () => {
@@ -294,7 +294,8 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
             // Over a drop its bubble does not let it down more than half a metre.
             for (let i = 0; off && i < UNDER.length; i++) {
               creatureHip(out, belly, i, hip)
-              low = Math.min(low, hip.y - Math.max(ride.lift > .02 ? before - .5 : -Infinity, ground(hip.x, hip.z)))
+              const clear = hip.y - Math.max(ride.lift > .02 ? before - .5 : -Infinity, ground(hip.x, hip.z))
+              if (clear < low) { low = clear; held = ride.lift }
             }
             const along = (out.x - x) * hx + (out.z - z) * hz, beside = hx * (out.z - z) - hz * (out.x - x)
             if (Math.abs(along) < 1.8) {
@@ -309,7 +310,7 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
         for (let k = 0; k < 30 / FRAME; k++) step(began + k * FRAME, pose)
         expect.soft(crossed, `${label}, goes under it`).toBe(false)
         expect.soft(through, `${label}, off its line`).toBeGreaterThan(1.1)
-        expect.soft(low, `${label}, belly off the rock`).toBeGreaterThan(0)
+        expect.soft(low, `${label}, belly off the rock, ${held.toFixed(3)} m up in its bubble`).toBeGreaterThan(0)
         expect.soft(home, `${label}, back in its place`).toBeLessThan(.02)
         if (!chasing && speed <= 5) passes++
         if (lifted) continue
