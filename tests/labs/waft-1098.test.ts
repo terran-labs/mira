@@ -1,6 +1,6 @@
 /**
  * The Waft on the laboratory's stand (#1098). The bugs this catches: a new shape or movement leaves the picture or
- * reaches into Rey, a level of detail or a mantle shows nothing, or the lamps stay on when only its own light is
+ * reaches into Rey, a level of detail shows nothing, or the lamps stay on when only its own light is
  * asked for, and the owner judges the wrong Waft.
  */
 import { afterAll, expect, it } from 'vitest'
@@ -16,8 +16,7 @@ afterAll(() => model.dispose!())
 
 const waft = () => model.object.getObjectByName('Waft')!, rey = boundsOf(model.object.getObjectByName('rey-rig')!)
 
-it.each(['husk', 'petals'])('works inside its picture and clear of Rey at every detail, in its %s', mantle => {
-  choice('mantle').set(mantle)
+it('works inside its picture and clear of Rey at every detail', () => {
   for (const shapes of ['desktop', 'phone']) for (const detail of ['near', 'middle', 'far']) {
     choice('shapes').set(shapes); choice('detail').set(detail)
     for (let i = 0; i < 14; i++) {
@@ -28,7 +27,7 @@ it.each(['husk', 'petals'])('works inside its picture and clear of Rey at every 
       expect(box.max.y - box.min.y).toBeGreaterThan(1.5)
     }
   }
-  choice('mantle').set('husk'); choice('shapes').set('desktop'); choice('detail').set('near')
+  choice('shapes').set('desktop'); choice('detail').set('near')
 })
 
 it('stands Rey on the floor the mushroom grows from', () => {

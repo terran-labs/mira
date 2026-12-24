@@ -5,7 +5,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { createWaftStudy } from '../../world/creatures/waft'
-import type { Bell, Detail } from '../../world/creatures/waft/shape'
+import type { Detail } from '../../world/creatures/waft/shape'
 import { Patch } from './animalStand'
 import { boundsOf, stillRey } from './rey'
 import type { Exhibit, Model, View } from './types'
@@ -29,7 +29,7 @@ export function standWaft(camera: THREE.Object3D): Model {
   object.name = 'Waft beside Rey'
   rey.object.position.copy(REY)
   object.add(rey.object)
-  let study!: ReturnType<typeof createWaftStudy>, level: typeof LEVELS[number] = 'near', phone = false, bell: Bell = 'husk'
+  let study!: ReturnType<typeof createWaftStudy>, level: typeof LEVELS[number] = 'near', phone = false
   let light = 'day', view = '', chosen = '', t = 0
 
   const pose = () => {
@@ -40,7 +40,7 @@ export function standWaft(camera: THREE.Object3D): Model {
   }
   const make = () => {
     const detail: Detail = phone && level === 'near' ? 'phone' : level
-    study = createWaftStudy(SEED, detail, bell)
+    study = createWaftStudy(SEED, detail)
     study.root.traverse(node => { node.castShadow = true; node.receiveShadow = node.name === 'Mushroom' })
     object.add(study.root)
     object.updateMatrixWorld(true)
@@ -50,22 +50,12 @@ export function standWaft(camera: THREE.Object3D): Model {
   make()
 
   const stands = boundsOf(rey.object), waft = boundsOf(study.root.getObjectByName('Waft')!), tall = waft.max.y - waft.min.y
-  /** What the picture holds, whichever moment is shown. One mantle is wider than the other. */
-  const frames = new Map<Bell, THREE.Box3>()
-  const frame = () => {
-    const known = frames.get(bell)
-    if (known) return known
-    const box = stands.clone(), was = { chosen, t }
-    chosen = ''
-    for (let n = 0; n < LOOKS; n++) { t = n * WATCHED / LOOKS; pose(); box.union(boundsOf(study.root, 5)) }
-    ;({ chosen, t } = was)
-    pose()
-    box.expandByScalar(ROUND)
-    // The floor is where the picture ends.
-    box.min.y = 0
-    frames.set(bell, box)
-    return box
-  }
+  /** What the picture holds, whichever moment is shown. */
+  const frame = stands.clone()
+  for (let n = 0; n < LOOKS; n++) { t = n * WATCHED / LOOKS; pose(); frame.union(boundsOf(study.root, 5)) }
+  frame.expandByScalar(ROUND)
+  // The floor is where the picture ends.
+  frame.min.y = 0
   t = AT_WORK
   pose()
   object.updateMatrixWorld(true)
@@ -77,13 +67,12 @@ export function standWaft(camera: THREE.Object3D): Model {
   ]
   t = 0
   pose()
-  const middle = frame().getCenter(new THREE.Vector3()), patch = new Patch(.75 * frame().getSize(new THREE.Vector3()).length(), () => 0)
+  const middle = frame.getCenter(new THREE.Vector3()), patch = new Patch(.75 * frame.getSize(new THREE.Vector3()).length(), () => 0)
   patch.lay(middle.x, 0, middle.z)
   object.add(patch.mesh)
 
   return {
-    object, dry: true,
-    get frame() { return frame() },
+    object, dry: true, frame,
     caption: `Waft ${tall.toFixed(1)} m from its fingertips to its crown, Rey ${stands.max.y.toFixed(1)} m`,
     get view() { return views.find(({ id }) => id === view)?.view },
     get daylight() { return light === 'day' ? .9 : 0 },
@@ -101,8 +90,6 @@ export function standWaft(camera: THREE.Object3D): Model {
         set(value) { level = LEVELS.find(each => each === value) ?? 'near'; remake() } },
       { id: 'shapes', label: 'Shapes', value: phone ? 'phone' : 'desktop', options: [{ value: 'desktop', label: 'Desktop' }, { value: 'phone', label: 'Phone' }],
         set(value) { phone = value === 'phone'; remake() } },
-      { id: 'mantle', label: 'Mantle', value: bell, options: [{ value: 'husk', label: 'Husk' }, { value: 'petals', label: 'Petals' }],
-        set(value) { bell = value === 'petals' ? 'petals' : 'husk'; remake() } },
       { id: 'light', label: 'Light', value: light, options: [{ value: 'day', label: 'Day' }, { value: 'night', label: 'Night' }, { value: 'own', label: 'Only its own' }],
         set(value) { light = value } },
     ],
