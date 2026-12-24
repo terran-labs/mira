@@ -255,6 +255,9 @@ export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: Goa
     const { x, z, alp, drivable, minWidth } = benches[k]
     if (!alp && !carved(x, z)) add(x, z, (drivable ? 3 : 2) + .5 * luck(k, 6), undefined, minWidth < 14)
   }
+  // An alp is known by one spot and its size: about that far round the spot, and as high, is meadow.
+  const alps = benches.filter(bench => bench.alp)
+  const grassy = (x: number, z: number, h: number) => alps.some(alp => Math.abs(h - alp.y) < 3 && within(x, z, alp, .5 * Math.sqrt(alp.area)))
   // Benches the mountain has of its own, read off the height grid: the best of each patch of eight cells by
   // eight, asked only for room enough for a band, not for a hillside a goat could walk all over.
   const n = data.resolution, { heights, cell } = data, wide = 8
@@ -272,7 +275,9 @@ export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: Goa
       for (let v = -2; v <= 2; v++) for (let u = -2; u <= 2; u++) if (rise(k + v * n + u) <= GOAT_MAX_SLOPE) room++
       if (room > best) { best = room; at = k }
     }
-    if (best >= 9) add((at % n) * cell - half, Math.floor(at / n) * cell - half, best / 25 + .5 * luck(at, 4))
+    if (best < 9) continue
+    const x = (at % n) * cell - half, z = Math.floor(at / n) * cell - half
+    if (!grassy(x, z, heights[at])) add(x, z, best / 25 + .5 * luck(at, 4))
   }
   spots.sort((a, b) => b.score - a.score || a.order - b.order)
 

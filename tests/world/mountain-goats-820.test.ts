@@ -17,7 +17,7 @@ import {
   creatureTripFits, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
 } from '../../shared/creatureEvents'
 import { faunaShield, goatAhead, goatBands, goatHeed, goatLinger, goatPace, goatScurry, goatsDrawn } from '../../shared/faunaParams'
-import { wrapDistance } from '../../shared/wrap'
+import { wrapDelta, wrapDistance } from '../../shared/wrap'
 import { creatureTrip, planHold, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
 import { creatureStep, heedVehicle, NEAR, type Passing } from '../../src/world/creatures/makeWay'
 import { creatureHip, creaturePose, creatureStanding, legReach, newCreaturePose, REACH, type CreatureGround, type CreaturePose } from '../../src/world/creatures/pose'
@@ -922,6 +922,31 @@ it('choose a granite shelf over any bench as high, and leave one in the valley e
   const pad = data.layout.spawns[0], low = shelfAt(pad.x + 80, pad.z)
   expect(sampler.heightAt(low.x, low.z)).toBeLessThan(GOAT_LOWEST * summitHeight)
   expect(shelved(low).homes.some(home => home.x === low.x && home.z === low.z)).toBe(false)
+})
+
+it('live on both of two benches they can bound between, and on neither where the benches are grassy alps', () => {
+  const { data, clear } = worlds.get(SEEDS[0])!, { cell, size, resolution: n } = data, RISE = 8, STEEP = .6
+  // Two level treads high up, one above the other with a steep way between, where a ledge was cut.
+  const site = data.goatLedges!.reduce((best, l) => l.y > best.y ? l : best), heights = data.heights.slice(), base = data.layout.summitHeight * .8
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const across = wrapDelta(site.x, i * cell - size / 2, size), along = wrapDelta(site.z, j * cell - size / 2, size)
+    if (Math.max(Math.abs(across), Math.abs(along)) < 60) heights[j * n + i] = base + Math.min(RISE, Math.max(0, across * STEEP))
+  }
+  const benched = (alp: boolean) => {
+    const patch = (across: number, y: number) => ({ x: site.x + across, z: site.z, y, area: 5600, minWidth: 24, drivable: false, band: 5, alp })
+    const link = { a: 0, b: 1, ax: site.x - 4, az: site.z, bx: site.x + 18, bz: site.z, walk: true as const, bound: true, drive: false }
+    const built = { ...data, heights, graniteShelves: [], goatLedges: [], benchPatches: [patch(-16, base), patch(30, base + RISE)], benchLinks: [link] }
+    return { ...planGoats(built, new HeightSampler(built), TUNING, clear), benches: built.benchPatches, link }
+  }
+  const { homes, plan, benches, link } = benched(false), { stops } = plan.groups[0]
+  expect(benches.map(bench => bench.x), 'the highest home on the mountain').toContain(homes[0].x)
+  const by = (x: number, z: number) => stops.filter(stop => wrapDistance(stop.x, stop.z, x, z, size) < 13).length
+  const low = by(link.ax, link.az), high = by(link.bx, link.bz)
+  expect(low, 'stops at the foot of the way up').toBeGreaterThan(0)
+  expect(high, 'stops at the top of it').toBeGreaterThan(0)
+  expect(low + high, `of ${stops.length} stops`).toBeGreaterThan(stops.length / 2)
+  const alps = benched(true)
+  expect(alps.homes.some(home => alps.benches.some(bench => wrapDistance(bench.x, bench.z, home.x, home.z, size) < 36)), 'a herd at home in a meadow').toBe(false)
 })
 
 it('one set of bodies stands in for the nearest band, on its ground, across the edge of the map', () => {
