@@ -297,7 +297,7 @@ async function writeTable(): Promise<void> {
  * tests/vehicles2/omega-monster-stance.test.ts.
  */
 export interface OmegaStanceTable {
-  /** The largest tyre size setting the build's wheel wells hold driving straight through all its travel: up to it the truck is as shipped. */
+  /** The largest tyre size setting the build's wheel wells hold driving straight through all its travel, with the hubs where they shipped. */
   readonly fit: number
   /** The largest setting the build takes. The six-wheeler's is where its tandem tyres would come within ${TANDEM_AIR * 1000} mm of touching. */
   readonly max: number
