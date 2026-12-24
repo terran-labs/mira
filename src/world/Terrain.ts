@@ -15,6 +15,7 @@ import type { CavernKind, CavernPlacement } from './terrain/caves/cavernShape'
 import type { MapSurface } from './terrain/mapColours'
 import type { SurfaceKind } from './terrain/surface'
 import type { SurfBreak } from '../../shared/water/surfBreaks'
+import type { FloeView } from './terrain/floes/Floes'
 import type { LandmarkKind, LandmarkTier } from '../../shared/mapParams'
 import type { LiquidBody } from './water/liquidWaves'
 
@@ -170,6 +171,12 @@ export interface Terrain {
    * water or lava, and ice where the sea is frozen. O(1) per call after a one-off bake.
    */
   mapColourAt?(x: number, z: number, layers?: MapSurface): number
+  /**
+   * The ice floes adrift in a frozen sea's open water (#1019), as this client shows them now, for
+   * maps: pooled arrays in a stable order, nothing allocated on a read. Null with none. Outlines are
+   * `floeOutline(shape)` in terrain/floes/shape.ts, scaled by radius and turned by heading.
+   */
+  seaFloes?(): FloeView | null
   /**
    * What mapColourAt's picture depends on, as a string: it changes exactly when that picture
    * would (a new world or seed, the sea level, the sea's kind, a freeze). Cheap, never bakes.

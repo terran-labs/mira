@@ -57,6 +57,9 @@ import { showStartFailure, startupTiming } from './core/diagnostics'
 import { canCreateWebGL2, startFailure } from './core/graphicsSupport'
 import { botColors, closePreconnectedSocket, net, preconnectRoom, ROOM_FULL_STATUS, startNetworking } from './net'
 import { mountWhaleSharks } from './world/water/whaleSharks/mount'
+import { mountFloes } from './world/terrain/floes/mount'
+import type { FloeRider } from './world/terrain/floes/Floes'
+import type { LeadPlan } from './world/terrain/seaLeads'
 import { setVehicleDeflector, setWorldPeople, setWorldVehicles, type WorldPerson } from './world/people'
 import { setActiveShots } from './world/disturbance'
 import { setCreatureRoom } from './world/creatures/events'
@@ -995,6 +998,27 @@ async function main(): Promise<void> {
     towed: () => Boolean(net?.bungee.mine?.mover),
   })
   game.add(whaleSharks, 'Whale sharks')
+  // Ice floes adrift in a frozen sea's open water (issue 1019): every vehicle stands on them and tips them.
+  const floeRiders: FloeRider[] = []
+  game.add(mountFloes(game, {
+    leads: () => (terrain as unknown as { seaLeads?: () => LeadPlan }).seaLeads?.() ?? null,
+    seed: () => (terrain as unknown as { data?: TerrainData }).data?.seed ?? 0,
+    cell: () => (terrain as unknown as { data?: TerrainData }).data?.cell ?? 4,
+    riders: () => {
+      let n = 0
+      const push = (vehicle: FloeRider['vehicle'], simulated: boolean): void => {
+        const row = floeRiders[n]
+        if (row) { row.vehicle = vehicle; row.simulated = simulated } else floeRiders[n] = { vehicle, simulated }
+        n++
+      }
+      push(slot.current, true)
+      if (net) for (const [, r] of net.remotes) push(r.vehicle, false)
+      // Bots this client drives (the host's, or an offline game's) are simulated here.
+      for (const bot of bots.vehicles) push(bot, true)
+      floeRiders.length = n
+      return floeRiders
+    },
+  }), 'Ice floes')
   // The people in the room, for anything on land that must treat every player alike (#762).
   const landPeople: WorldPerson[] = []
   setWorldPeople(() => {

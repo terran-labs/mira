@@ -29,6 +29,8 @@ import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
 import { createTerrainColliders, recenterTerrainColliders } from './collider'
 import { adoptRealHoleState, applyRealHoleOpenings, realHoleState, realHoleTrial, supportBelowAt } from './caves/realHoles'
 import { createSeaIceCollider, seaFrozen, setSeaLeads, updateSeaLeadSlots } from './seaIce'
+import { activeFloeView } from './floes/mount'
+import type { FloeView } from './floes/Floes'
 import { LEAD_WATER_EPS, emptyLeadPlan, leadEdgeAt, shelfGeometry, iceTopAt, iceTopGrid, planLeads, type LeadPlan } from './seaLeads'
 import { seaLeadCount, seaLeadLength, seaLeadPools, seaLeadShelf, seaLeadWidth } from '../../../shared/seaLeadParams'
 import { alpineIceLine, alpineIceWaveScale, terrainSnowHeight } from './alpineIce'
@@ -1553,6 +1555,8 @@ export class ProceduralTerrain implements Terrain {
   get renderCellSize(): number { return this.data.cell }
   /** The frozen sea's open leads (#892), for animals planning against them: see `nearestLead` in seaLeads.ts. Empty when the sea is open. */
   seaLeads(): LeadPlan { return this.leadPlan }
+  /** The ice floes adrift in that open water (#1019), for maps; null with none (Terrain.seaFloes). */
+  seaFloes(): FloeView | null { return this.iceTop > -Infinity ? activeFloeView() : null }
   /** Frozen sea top height, or -Infinity when the sea is not frozen. */
   get iceSurfaceLevel(): number { return this.iceTop }
 
