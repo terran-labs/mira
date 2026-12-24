@@ -27,6 +27,8 @@ import '../shared/faunaParams'
 import '../shared/omegaParams'
 import '../shared/whaleSharkParams'
 import '../shared/seaLeadParams'
+import '../shared/seaFloeParams'
+import { BIN_FLOE_STATE, FLOE_BYTES, FLOE_CLAIM_MS, FLOE_STATES_PER_PLAYER, FLOE_STATES_PER_SECOND, decodeFloe, encodeFloe } from '../shared/protocol'
 import '../src/vehicles/cyber/params'
 import '../src/vehicles/effects/materializeHoldParam'
 import '../src/vehicles/rey/params'
@@ -718,7 +720,10 @@ export class Room {
     if (typeof data !== 'string') {
       const bytes = data instanceof Uint8Array ? data : new Uint8Array(data)
       const player = this.players.get(peer)
-      if (player && !this.onState(player, bytes)) this.malformed(peer, 'state', bytes.byteLength)
+      // By first byte: an ice floe's record (#1019), or a vehicle's or bot's state.
+      if (player && bytes.byteLength > 0 && bytes[0] === BIN_FLOE_STATE) {
+        if (!this.onFloeState(player, bytes)) this.malformed(peer, 'state', bytes.byteLength)
+      } else if (player && !this.onState(player, bytes)) this.malformed(peer, 'state', bytes.byteLength)
       else if (isPending) {
         this.pending.delete(peer)
         peer.close(4002, 'expected hello')
@@ -1084,6 +1089,7 @@ export class Room {
   }
 
   private leave(peer: Peer, player: Player): void {
+    this.dropFloeClaims(player.info.id)
     this.endSession(player)
     this.voice.leave(player)
     if (player.info.id === this.host) this.cancelRace('Host disconnected')
@@ -1691,6 +1697,7 @@ export class Room {
       creatures: this.liveCreatures(),
       portalSync: true,
       portals: this.livePortals(),
+      floes: true,
       roomKind: this.kind(),
       ...(this.botTraits.size ? { botTraits: Object.fromEntries(this.botTraits) } : {}),
       ...(this.botKindOverrides.size ? { botKinds: Object.fromEntries(this.botKindOverrides) } : {}),
@@ -1727,6 +1734,78 @@ export class Room {
     for (const bot of this.bots.values()) {
       if (bot.lastState) peer.send(encodeStored(bot))
     }
+    // And how every floe somebody is standing on rides and leans (#1019).
+    for (const bytes of this.liveFloes()) peer.send(bytes)
+  }
+
+  // -------------------------------------------------------------------------------------
+  // Ice floes (#1019)
+  // -------------------------------------------------------------------------------------
+  //
+  // A loaded floe is simulated by one client, its claimant: the first to send its record. The
+  // room relays the claimant's records to everyone else and drops anyone else's, so two clients
+  // can never both drive one floe. A claim ends when its claimant leaves, drops (a held place
+  // counts as gone), says nothing for FLOE_CLAIM_MS, or sends the floe level and still. The next
+  // client with a vehicle on that floe then claims it and carries on from the state everyone
+  // already holds, so nothing jumps. The room keeps no terrain and judges no physics: it clamps
+  // (decodeFloe), limits the rate, and remembers the latest record for late joiners.
+
+  /** Live claims by floe: who simulates it, when it last spoke, its latest record, and its rate window. */
+  private readonly floeClaims = new Map<number, { by: number; at: number; bytes: Uint8Array; windowStart: number; count: number }>()
+  /** Records taken from each player this second, across all floes. */
+  private readonly floeBudgets = new Map<number, { windowStart: number; count: number }>()
+
+  /** True while `id` is a present, connected player: a held place cannot hold a floe. */
+  private floeClaimantPresent(id: number): boolean {
+    for (const p of this.players.values()) if (p.info.id === id) return !p.heldUntil
+    return false
+  }
+
+  /** False only for a record the room cannot read. */
+  private onFloeState(player: Player, bytes: Uint8Array): boolean {
+    if (bytes.byteLength !== FLOE_BYTES) return false
+    const record = decodeFloe(bytes)
+    if (!record) return false
+    if (player.heldUntil) return true
+    const now = this.now(), id = player.info.id
+    // One player's share of the room's work, whatever floes it names.
+    let budget = this.floeBudgets.get(id)
+    if (!budget) this.floeBudgets.set(id, budget = { windowStart: now, count: 0 })
+    if (now - budget.windowStart >= 1000) { budget.windowStart = now; budget.count = 0 }
+    if (++budget.count > FLOE_STATES_PER_PLAYER) return true
+    let claim = this.floeClaims.get(record.floe)
+    if (claim && claim.by !== id && now - claim.at < FLOE_CLAIM_MS && this.floeClaimantPresent(claim.by)) return true
+    if (!claim || claim.by !== id) {
+      claim = { by: id, at: now, bytes: new Uint8Array(FLOE_BYTES), windowStart: now, count: 0 }
+      this.floeClaims.set(record.floe, claim)
+    }
+    if (now - claim.windowStart >= 1000) { claim.windowStart = now; claim.count = 0 }
+    if (++claim.count > FLOE_STATES_PER_SECOND) return true
+    claim.at = now
+    // Re-encoded from the cleaned record with the sender's id: what is relayed is what was clamped.
+    record.id = id
+    encodeFloe(record, claim.bytes)
+    const out = claim.bytes.slice()
+    for (const [peer, other] of this.players) if (other !== player) peer.send(out)
+    // Level and still: the floe is let go, and nobody new needs to be told about it.
+    if (record.s.every(v => Math.abs(v) < 1e-3)) this.floeClaims.delete(record.floe)
+    return true
+  }
+
+  /** Forget every floe `id` was simulating (it left, or its place is only held). */
+  private dropFloeClaims(id: number): void {
+    for (const [floe, claim] of this.floeClaims) if (claim.by === id) this.floeClaims.delete(floe)
+    this.floeBudgets.delete(id)
+  }
+
+  /** The latest record of every floe with a live claim, for a newcomer. Stale claims are dropped here. */
+  private liveFloes(): Uint8Array[] {
+    const now = this.now(), out: Uint8Array[] = []
+    for (const [floe, claim] of this.floeClaims) {
+      if (now - claim.at >= FLOE_CLAIM_MS || !this.floeClaimantPresent(claim.by)) this.floeClaims.delete(floe)
+      else out.push(claim.bytes.slice())
+    }
+    return out
   }
 
   /** False only for a state the room cannot read (wrong size, undecodable). */
@@ -3389,6 +3468,7 @@ export class Room {
     this.resetRound()
     // A new world has other animals on other routes: no trip from the old one carries over.
     this.creatures.clear()
+    this.floeClaims.clear()
     this.clearAllPortals(false)
     this.cooldowns.clear()
     this.koth.zone = null

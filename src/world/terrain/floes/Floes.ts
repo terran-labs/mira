@@ -1,0 +1,445 @@
+/**
+ * Ice floes in the game (issue #1019): the bodies vehicles stand on, the load every vehicle puts
+ * on them, and their drawing.
+ *
+ *  - Bodies. The floes nearest a vehicle this client simulates each have a kinematic body, a convex
+ *    hull of the floe's outline in the terrain's collision group with sea ice's friction. Every
+ *    vehicle's wheels and hull already collide with that group, so every vehicle drives on a floe
+ *    with no code of its own. A kinematic body takes no impulse: the floe goes where its plan and
+ *    its tilt say, and a vehicle on it rides, slides and falls off by ordinary contact. Nothing
+ *    here ever writes a vehicle's pose.
+ *  - Load. Each fixed step every vehicle is turned into points through its wheel contract
+ *    (`Vehicle.getWaterWheels`): each wheel or track pod presses an equal share of the vehicle's
+ *    weight where it stands. A vehicle that reports no wheels presses through the four corners of
+ *    its hull; one that rides on air (`liquidAir`) presses from a little above. Never by kind name
+ *    and never by a fixed wheel count.
+ *  - Drawing. Three discrete builds per outline (geometry.ts), instanced, chosen per floe by
+ *    distance and the graphics level's two distances. Opaque, so the real water surface covers the
+ *    low rim of a leaning floe by depth alone and the water's draw order is untouched.
+ *
+ * Which client integrates a loaded floe, and how the others follow, is `FloeAuthority`
+ * (the room's part is src/net). Offline, this client integrates them all.
+ */
+import * as THREE from 'three/webgpu'
+import { attribute, color, float, mix, positionGeometry, smoothstep, vec3 } from 'three/tsl'
+import { fastNoise3 } from '../../../core/shaderF16'
+import { seaFloeMid, seaFloeNear, seaFloeSlick, seaFloeSlickAt, seaFloeSlickFrom } from '../../../../shared/seaFloeParams'
+import { wrapCoord } from '../../../../shared/wrap'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../../core/physics'
+import type { Vehicle } from '../../../vehicles/Vehicle'
+import { applyCurve, overHorizon } from '../../curve'
+import { SEA_ICE } from '../palettes'
+import { SEA_ICE_FRICTION } from '../seaIce'
+import { FLOE_LODS, buildFloeGeometry, floeHullPoints } from './geometry'
+import { FLOE_FREEBOARD, MAX_FLOES, emptyFloePlan, floePoseAt, type FloePlan, type FloePose } from './plan'
+import { FLOE_SHAPES } from './shape'
+import {
+  FLOE_STATE, addFloeLoad, clearFloeLoad, floeAtRest, floeLoadMass, floeMiddleY, floeRotation, levelFloe, floeSprings, floeTopAt, newFloeLoad, overFloe, stepFloe,
+  type FloeLoad, type FloeSprings, type FloeTuning,
+} from './tilt'
+
+/** Floes with a body at once. A body is only needed where a vehicle this client simulates can touch it. */
+export const FLOE_BODIES = 12
+/** A floe gets a body when a simulated vehicle is within this of its rim, metres, and keeps it a little further. */
+const BODY_NEAR = 70, BODY_KEEP = 110
+/** A contact this near a floe's top, metres, is on the floe. */
+const ON_TOP = 1.2
+/** A wheel's bottom or a hull's underside within this of the top is standing on it, metres. */
+const CONTACT_REACH = 0.4
+/** A cushion presses from its skirt height; a downwash from further, fading with height. */
+const CUSHION_REACH = 1.6, DOWNWASH_REACH = 6
+
+/** One vehicle as the floes see it. `simulated`: this client runs its physics (the player's own, a hosted bot). */
+export interface FloeRider { vehicle: Vehicle; simulated: boolean }
+
+/** Who integrates a floe. Offline or with no room support every floe is `mine`. */
+export interface FloeAuthority {
+  /** May this client integrate floe `i` this step? False: another client does, and `follow` supplies its state. */
+  mine(i: number): boolean
+  /** Move floe `i`'s six numbers (at `state[at]`) to where its simulator has it. */
+  follow?(i: number, state: Float64Array, at: number): boolean
+  /**
+   * Floe `i` was integrated here this step. `own`: a vehicle this client simulates stands on it.
+   * `rest`: it has just come level and still (said once).
+   */
+  stepped?(i: number, own: boolean, rest: boolean, state: Float64Array, at: number): void
+}
+const ALL_MINE: FloeAuthority = { mine: () => true }
+
+export interface FloeHooks {
+  /** The current plan (rebuilt by the owner on a new world, sea level or setting). */
+  plan(): FloePlan
+  /** The tilt tuning as it stands (read when the plan or a setting changes). */
+  tuning(): FloeTuning
+  /** A number that changes whenever `plan()` or `tuning()` would give something new. */
+  revision(): number
+  /** Room clock, seconds. */
+  roomTime(): number
+  /** Every vehicle in the world: the player's, other players', bots. */
+  riders(): Iterable<FloeRider>
+  /** The camera, for levels of detail. */
+  view(out: THREE.Vector3): THREE.Vector3
+}
+
+/** What the minimap reads (Terrain.seaFloes): pooled arrays, stable order, no allocation on read. */
+export interface FloeView {
+  /** Changes when the set of floes does. */
+  revision: number
+  count: number
+  x: Float32Array
+  z: Float32Array
+  radius: Float32Array
+  heading: Float32Array
+  shape: Uint8Array
+}
+
+interface Slot { body: RAPIER.RigidBody; colliders: RAPIER.Collider[]; floe: number }
+
+/** Shortest wrapped offset on a tile of side `size`. */
+const wrapDelta = (d: number, size: number): number => wrapCoord(d, size)
+
+const _pose: FloePose = { x: 0, z: 0, yaw: 0 }
+const _q = { x: 0, y: 0, z: 0, w: 1 }
+const _v = new THREE.Vector3()
+const _m = new THREE.Matrix4(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _quat = new THREE.Quaternion()
+const _translation = { x: 0, y: 0, z: 0 }
+
+export class Floes {
+  readonly meshes: THREE.InstancedMesh[] = []
+  /** Six numbers per floe (tilt.ts): heave, two slopes and their rates. */
+  state = new Float64Array(0)
+  authority: FloeAuthority = ALL_MINE
+  private plan: FloePlan = emptyFloePlan()
+  private springs: FloeSprings = floeSprings(this.plan, { tipGiant: 0, tipSmall: 0, refMass: 1, period: 3, damping: 0.5, giantRadius: 1, gravity: 9.81 })
+  private seen = Number.NaN
+  private tuning: FloeTuning = { tipGiant: 0, tipSmall: 0, refMass: 1, period: 3, damping: 0.5, giantRadius: 1, gravity: 9.81 }
+  private loads: FloeLoad[] = []
+  /** Per floe: a vehicle this client simulates stands on it this step; and it was moving last step. */
+  private own = new Uint8Array(0)
+  private moving = new Uint8Array(0)
+  /** Vehicle and floe pairs in contact last step, so a landing is counted once. */
+  private touching = new Set<number>()
+  private touchingNow = new Set<number>()
+  private readonly slots: Slot[] = []
+  private readonly viewData: FloeView = { revision: 0, count: 0, x: new Float32Array(MAX_FLOES), z: new Float32Array(MAX_FLOES), radius: new Float32Array(MAX_FLOES), heading: new Float32Array(MAX_FLOES), shape: new Uint8Array(MAX_FLOES) }
+  private readonly material: THREE.MeshStandardNodeMaterial
+
+  constructor(private readonly scene: THREE.Object3D, private readonly hooks: FloeHooks, private readonly world: RAPIER.World | null) {
+    this.material = floeMaterial()
+    for (let lod = 0; lod < FLOE_LODS; lod++) for (let shape = 0; shape < FLOE_SHAPES; shape++) {
+      const d = buildFloeGeometry(shape, lod)
+      const g = new THREE.BufferGeometry()
+      g.setAttribute('position', new THREE.BufferAttribute(d.positions, 3))
+      g.setAttribute('normal', new THREE.BufferAttribute(d.normals, 3))
+      g.setAttribute('floeBand', new THREE.BufferAttribute(d.bands, 2))
+      g.setIndex(new THREE.BufferAttribute(d.indices, 1))
+      const mesh = new THREE.InstancedMesh(g, this.material, MAX_FLOES)
+      mesh.name = `ice-floes-lod${lod}-shape${shape}`
+      mesh.count = 0
+      mesh.frustumCulled = false
+      mesh.receiveShadow = true
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+      this.meshes.push(mesh)
+      scene.add(mesh)
+    }
+  }
+
+  /** Floes currently holding a body, for tests and diagnostics. */
+  get placed(): number { let n = 0; for (const s of this.slots) if (s.floe >= 0) n++; return n }
+  get count(): number { return this.plan.count }
+  currentPlan(): FloePlan { return this.plan }
+
+  /** Adopt the hooks' plan when it has changed: state starts level, bodies are released. */
+  private sync(): void {
+    const rev = this.hooks.revision()
+    if (rev === this.seen) return
+    this.seen = rev
+    this.plan = this.hooks.plan()
+    this.tuning = this.hooks.tuning()
+    this.springs = floeSprings(this.plan, this.tuning)
+    this.state = new Float64Array(this.plan.count * FLOE_STATE)
+    this.loads = Array.from({ length: this.plan.count }, newFloeLoad)
+    this.own = new Uint8Array(this.plan.count)
+    this.moving = new Uint8Array(this.plan.count)
+    this.touching.clear()
+    for (const s of this.slots) this.release(s)
+    const v = this.viewData
+    v.revision++
+    v.count = this.plan.count
+    for (let i = 0; i < v.count; i++) { v.radius[i] = this.plan.radius[i]; v.shape[i] = this.plan.shape[i] }
+  }
+
+  /** The minimap's view: positions and headings as this client shows them now. The same object every call. */
+  view(): FloeView {
+    this.sync()
+    const v = this.viewData, t = this.hooks.roomTime()
+    for (let i = 0; i < v.count; i++) {
+      floePoseAt(this.plan, i, t, _pose)
+      v.x[i] = _pose.x; v.z[i] = _pose.z; v.heading[i] = _pose.yaw
+    }
+    return v
+  }
+
+  /** One physics step: gather every vehicle's load, advance the floes, move the bodies. */
+  fixedUpdate(dt: number): void {
+    this.sync()
+    const plan = this.plan, n = plan.count
+    if (n === 0) return
+    const t = this.hooks.roomTime()
+    for (let i = 0; i < n; i++) clearFloeLoad(this.loads[i])
+    this.own.fill(0)
+    this.touchingNow.clear()
+    let riderIndex = 0
+    for (const rider of this.hooks.riders()) this.gather(rider.vehicle, rider.simulated, riderIndex++, t)
+    const swap = this.touching; this.touching = this.touchingNow; this.touchingNow = swap
+    for (let i = 0; i < n; i++) {
+      const at = i * FLOE_STATE
+      // Another client simulates it: show what it has, and integrate nothing here.
+      if (!this.authority.mine(i)) { this.authority.follow?.(i, this.state, at); this.moving[i] = 1; continue }
+      const loaded = this.loads[i].force > 0
+      if (!loaded && floeAtRest(this.state, i)) {
+        if (this.moving[i]) { this.moving[i] = 0; levelFloe(this.state, i); this.authority.stepped?.(i, false, true, this.state, at) }
+        continue
+      }
+      stepFloe(this.state, this.springs, i, dt, loaded ? this.loads[i] : null)
+      this.moving[i] = 1
+      this.authority.stepped?.(i, this.own[i] === 1, false, this.state, at)
+    }
+    if (this.world) this.moveBodies(t + dt)
+  }
+
+  /** Turn one vehicle into point loads on whichever floes it is over. */
+  private gather(vehicle: Vehicle, simulated: boolean, riderIndex: number, t: number): void {
+    const body = vehicle.body
+    const p = body.translation()
+    if (!Number.isFinite(p.x + p.y + p.z)) return
+    const plan = this.plan, size = plan.size
+    // Nothing far above or below the sea's surface can be standing on a floe.
+    if (p.y > plan.sea + DOWNWASH_REACH + 6 || p.y < plan.sea - 6) return
+    let wheels: ReturnType<Vehicle['getWaterWheels']> | null = null
+    for (let i = 0; i < plan.count; i++) {
+      // The home and the wander bound it; the exact place is only worked out for floes in reach.
+      const reach = plan.radius[i] + plan.amp[i] + 8
+      const hx = wrapDelta(p.x - plan.homeX[i], size), hz = wrapDelta(p.z - plan.homeZ[i], size)
+      if (hx * hx + hz * hz > reach * reach) continue
+      floePoseAt(plan, i, t, _pose)
+      // What it presses with: heavier leans a floe further, though not in proportion (tilt.ts floeLoadMass).
+      const mass = floeLoadMass(vehicle.mass, this.tuning)
+      if (!(mass > 0) || !Number.isFinite(mass)) return
+      const g = this.gravity
+      const r = body.rotation(), lin = body.linvel()
+      wheels ??= vehicle.getWaterWheels()
+      const key = riderIndex * MAX_FLOES + i
+      const arriving = !this.touching.has(key)
+      const sink = -lin.y
+      let on = false
+      if (wheels.length > 0) {
+        const share = mass * g / wheels.length, part = mass / wheels.length
+        for (let w = 0; w < wheels.length; w++) {
+          const wheel = wheels[w]
+          _v.set(wheel.x, wheel.y - wheel.radius, wheel.z).applyQuaternion(r as unknown as THREE.Quaternion)
+          if (addFloeLoad(this.loads[i], plan, this.state, i, _pose, p.x + _v.x, p.y + _v.y, p.z + _v.z, share, CONTACT_REACH, arriving, part, sink)) on = true
+        }
+      } else {
+        // No wheels: the four corners of the hull's underside. Air under it presses from above the ice.
+        const air = vehicle.liquidAir()
+        const reachUp = air === 'cushion' ? CUSHION_REACH : air === 'downwash' ? DOWNWASH_REACH : CONTACT_REACH
+        const rest = vehicle.restHeight(), half = Math.max(0.8, vehicle.hullPlanRadius() * 0.6)
+        for (let c = 0; c < 4; c++) {
+          _v.set(c & 1 ? half : -half, -rest, c & 2 ? half * 1.4 : -half * 1.4).applyQuaternion(r as unknown as THREE.Quaternion)
+          const x = p.x + _v.x, y = p.y + _v.y, z = p.z + _v.z
+          // A downwash presses less the higher the craft hangs; a cushion or a hull, its whole share.
+          const fade = air === 'downwash' ? Math.max(0, 1 - Math.max(0, y - floeTopAt(plan, this.state, i, _pose, x, z)) / DOWNWASH_REACH) : 1
+          if (addFloeLoad(this.loads[i], plan, this.state, i, _pose, x, y, z, mass * g * 0.25 * fade, reachUp, arriving && air === null, mass * 0.25, sink)) on = true
+        }
+      }
+      if (on) { this.touchingNow.add(key); if (simulated) this.own[i] = 1 }
+    }
+  }
+
+  private get gravity(): number { const g = this.world ? -this.world.gravity.y : 9.81; return g > 0 && Number.isFinite(g) ? g : 9.81 }
+
+  /** Give the nearest floes to each simulated vehicle a body, and move every body to its floe's next place. */
+  private moveBodies(next: number): void {
+    const plan = this.plan, size = plan.size, world = this.world!
+    // Release bodies whose floe no simulated vehicle is near any more; claim bodies for floes that one is.
+    for (const s of this.slots) if (s.floe >= 0 && this.nearestRider(s.floe, next) > BODY_KEEP) this.release(s)
+    for (let i = 0; i < plan.count; i++) {
+      if (this.slotOf(i)) continue
+      const near = this.nearestRider(i, next)
+      if (near > BODY_NEAR) continue
+      let slot = this.slots.find(s => s.floe < 0)
+      if (!slot && this.slots.length < FLOE_BODIES) {
+        slot = { body: world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased()), colliders: [], floe: -1 }
+        this.slots.push(slot)
+      }
+      if (!slot) {
+        // Every body is in use: the floe farthest from any vehicle gives its body up to a nearer one.
+        // (The first browser run had a basin's first twelve floes hold every body, and a buggy set
+        // on the thirteenth fell through it.)
+        let far = near, loser: Slot | undefined
+        for (const s of this.slots) { const d = this.nearestRider(s.floe, next); if (d > far) { far = d; loser = s } }
+        if (!loser) continue
+        this.release(loser)
+        slot = loser
+      }
+      const hulls = floeHullPoints(plan.shape[i], plan.radius[i])
+      const slab = RAPIER.ColliderDesc.convexHull(hulls.slab), keel = RAPIER.ColliderDesc.convexHull(hulls.keel)
+      if (!slab || !keel) continue
+      const ice = groups(GROUP_TERRAIN, GROUP_ALL)
+      slot.colliders.push(
+        world.createCollider(slab.setCollisionGroups(ice).setFriction(SEA_ICE_FRICTION).setRestitution(0), slot.body),
+        // The underside grips nothing, and takes the lesser friction of any pair: see floeHullPoints.
+        world.createCollider(keel.setCollisionGroups(ice).setFriction(0).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min).setRestitution(0), slot.body),
+      )
+      slot.floe = i
+      // A new body starts where its floe is: no sweep from wherever the slot last was.
+      this.poseOf(i, next, _translation, _q)
+      slot.body.setTranslation(_translation, false)
+      slot.body.setRotation(_q, false)
+    }
+    for (const s of this.slots) {
+      if (s.floe < 0) continue
+      this.poseOf(s.floe, next, _translation, _q)
+      // The image of the wrapping tile nearest where the body is, so it never sweeps across the world.
+      const at = s.body.translation()
+      _translation.x = at.x + wrapDelta(_translation.x - at.x, size)
+      _translation.z = at.z + wrapDelta(_translation.z - at.z, size)
+      s.body.setNextKinematicTranslation(_translation)
+      s.body.setNextKinematicRotation(_q)
+    }
+  }
+
+  /** Floe `i` at room time `t`: the middle of its top, and its rotation. */
+  private poseOf(i: number, t: number, at: { x: number; y: number; z: number }, q: { x: number; y: number; z: number; w: number }): void {
+    floePoseAt(this.plan, i, t, _pose)
+    at.x = _pose.x; at.z = _pose.z
+    at.y = floeMiddleY(this.plan, this.state, i)
+    floeRotation(this.state, i, _pose.yaw, q)
+  }
+
+  private slotOf(i: number): Slot | undefined { for (const s of this.slots) if (s.floe === i) return s; return undefined }
+
+  private release(s: Slot): void {
+    if (this.world) for (const c of s.colliders) this.world.removeCollider(c, false)
+    s.colliders.length = 0
+    s.floe = -1
+    // Park the empty body far below, so a stale kinematic target can never sweep through play.
+    s.body.setTranslation({ x: 0, y: -1e4, z: 0 }, false)
+  }
+
+  /**
+   * True when (x, y, z) is on a floe's top: a wheel standing there is on ice, whatever the bed far
+   * below it is made of (ProceduralTerrain.groundAt, which sets a tyre's grip, marks and sound).
+   */
+  under(x: number, y: number, z: number): boolean { return this.gripOn(x, y, z) > 0 }
+
+  /**
+   * Tyre grip at (x, y, z) as a share of the grip on level ice: 0 when the point is not on a
+   * floe's top, 1 on a level floe, falling to `sea.floes.slick` as the floe tips.
+   */
+  gripOn(x: number, y: number, z: number): number {
+    const plan = this.plan
+    if (plan.count === 0 || y < plan.sea - 12 || y > plan.sea + 24) return 0
+    let t = Number.NaN
+    for (let i = 0; i < plan.count; i++) {
+      const reach = plan.radius[i] + plan.amp[i]
+      const hx = wrapDelta(x - plan.homeX[i], plan.size), hz = wrapDelta(z - plan.homeZ[i], plan.size)
+      if (hx * hx + hz * hz > reach * reach) continue
+      if (t !== t) t = this.hooks.roomTime()
+      floePoseAt(plan, i, t, _pose)
+      if (!overFloe(plan, i, _pose, x, z) || Math.abs(y - floeTopAt(plan, this.state, i, _pose, x, z)) > ON_TOP) continue
+      const k = i * FLOE_STATE
+      const lean = Math.atan(Math.hypot(this.state[k + 1], this.state[k + 2])) * 180 / Math.PI
+      const from = seaFloeSlickFrom.value, full = Math.max(from + 0.1, seaFloeSlickAt.value)
+      const u = Math.min(1, Math.max(0, (lean - from) / (full - from))), ease = u * u * (3 - 2 * u)
+      return 1 + (Math.min(1, Math.max(0.02, seaFloeSlick.value)) - 1) * ease
+    }
+    return 0
+  }
+
+  /** Metres from floe `i`'s rim to the nearest vehicle this client simulates (Infinity with none). */
+  private nearestRider(i: number, t: number): number {
+    const plan = this.plan
+    floePoseAt(plan, i, t, _pose)
+    let best = Infinity
+    for (const rider of this.hooks.riders()) {
+      if (!rider.simulated) continue
+      const p = rider.vehicle.body.translation()
+      const d = Math.hypot(wrapDelta(p.x - _pose.x, plan.size), wrapDelta(p.z - _pose.z, plan.size)) - plan.radius[i]
+      if (d < best) best = d
+    }
+    return best
+  }
+
+  /** Draw: every floe, at the build its distance and the graphics level give it. */
+  update(): void {
+    this.sync()
+    const plan = this.plan, t = this.hooks.roomTime()
+    const cam = this.hooks.view(_v)
+    const near = seaFloeNear.value, mid = Math.max(near, seaFloeMid.value)
+    for (const mesh of this.meshes) mesh.count = 0
+    for (let i = 0; i < plan.count; i++) {
+      floePoseAt(plan, i, t, _pose)
+      const r = plan.radius[i]
+      // The image of the tile nearest the camera.
+      const x = cam.x + wrapDelta(_pose.x - cam.x, plan.size), z = cam.z + wrapDelta(_pose.z - cam.z, plan.size)
+      const y = floeMiddleY(plan, this.state, i)
+      if (overHorizon(x, z, r, y + 2)) continue
+      const d = Math.hypot(x - cam.x, y - cam.y, z - cam.z) - r
+      const lod = d < near ? 0 : d < mid ? 1 : 2
+      const mesh = this.meshes[lod * FLOE_SHAPES + plan.shape[i]]
+      floeRotation(this.state, i, _pose.yaw, _q)
+      _m.compose(_p.set(x, y, z), _quat.set(_q.x, _q.y, _q.z, _q.w), _s.set(r, 1, r))
+      mesh.setMatrixAt(mesh.count++, _m)
+    }
+    for (const mesh of this.meshes) {
+      mesh.visible = mesh.count > 0
+      if (mesh.count > 0) mesh.instanceMatrix.needsUpdate = true
+    }
+  }
+
+  /** Every build, so each pipeline is compiled under the loading cover and none in view. */
+  precompileMeshes(): Iterable<THREE.Mesh> { return this.meshes }
+
+  dispose(): void {
+    for (const s of this.slots) { this.release(s); this.world?.removeRigidBody(s.body) }
+    this.slots.length = 0
+    for (const mesh of this.meshes) { this.scene.remove(mesh); mesh.geometry.dispose(); mesh.dispose() }
+    this.meshes.length = 0
+    this.material.dispose()
+  }
+}
+
+/**
+ * The floe's look, from its own vertices alone (no texture, no world lookups): wind-packed snow on
+ * top, thinning to bare ice at the rim; a pale blue flank, wet and glossy toward the waterline;
+ * the keel going dark blue-green under the water.
+ */
+function floeMaterial(): THREE.MeshStandardNodeMaterial {
+  const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.5, metalness: 0 })
+  mat.name = 'ice-floes'
+  const band = attribute('floeBand', 'vec2').toVarying('vFloeBand')
+  const above = band.x, out = band.y
+  const snow = color(SEA_ICE.floe), old = color(SEA_ICE.old), blue = color(SEA_ICE.scour), deep = color(SEA_ICE.crack)
+  // The top's pattern rides the slab: it is drawn from the floe's own unit outline, before the
+  // instance moves it, so it never swims as the floe drifts and turns. (The ice sheet's pattern is
+  // in world space and would.) Three sizes, so a giant and a small floe both show detail.
+  const g = positionGeometry.xz
+  const broad = fastNoise3(vec3(g.x.mul(3), 7.3, g.y.mul(3)))
+  const mid = fastNoise3(vec3(g.x.mul(9), 21.1, g.y.mul(9)))
+  const fine = fastNoise3(vec3(g.x.mul(27), 40.7, g.y.mul(27)))
+  // Wind-packed snow in drifts, older grey ice between them and toward the rim, blue ice where the wind has scoured it bare.
+  const drift = smoothstep(-0.15, 0.45, broad.add(mid.mul(0.5)))
+  const bare = smoothstep(0.55, 0.98, out).mul(0.6).add(float(1).sub(drift).mul(0.5)).clamp(0, 1)
+  const scour = smoothstep(-0.2, -0.55, broad.sub(mid.mul(0.3)))
+  const top = mix(mix(snow, old, bare), blue, scour.mul(0.45)).add(fine.mul(0.025))
+  // Flank: from the top's white through blue ice to the wet line.
+  const flank = mix(blue, top, smoothstep(FLOE_FREEBOARD - 0.32, FLOE_FREEBOARD - 0.02, above))
+  const underwater = smoothstep(0.05, -0.6, above)
+  mat.colorNode = mix(flank, mix(blue, deep, smoothstep(-0.2, -1.6, above)), underwater)
+  // Snow is rough; the flank is wet ice and catches the low sun.
+  mat.roughnessNode = mix(float(0.22), mix(float(0.62), float(0.3), scour), smoothstep(FLOE_FREEBOARD - 0.25, FLOE_FREEBOARD, above))
+  applyCurve(mat)
+  return mat
+}

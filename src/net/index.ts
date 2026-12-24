@@ -74,6 +74,8 @@ import { Yoink } from '../gear/yoink/Yoink'
 import { BigRed } from '../gear/BigRed'
 import { RemoteCharges } from '../gear/remoteCharges'
 import { ChargeAimReporter } from '../../shared/chargeAim'
+import { BIN_FLOE_STATE } from '../../shared/protocol'
+import { FloeSync } from './floeSync'
 import { decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { decodeHornTune, encodeHornTune, TUNE_LEAD } from '../../shared/botTune'
 import { receiveCreatureEvent, resetCreatureEvents } from '../world/creatures/events'
@@ -397,6 +399,17 @@ export class NetClient implements System {
   private readonly botChargeAim = new Map<number, ChargeAimReporter>()
   /** The room relays charge aims (its welcome says so); an older room is told nothing. */
   private roomChargeAim = false
+  /** The room relays ice floe records (#1019); without it this client simulates every floe alone. */
+  private roomFloes = false
+  /** Which client simulates each loaded ice floe, and what the others follow (floeSync.ts). */
+  readonly floeSync = new FloeSync({
+    now: () => this.clock.now(),
+    me: () => this.id,
+    relayed: () => this.roomFloes && this.connected,
+    // A copy: the record's buffer is reused for the next floe.
+    send: bytes => this.conn.send(bytes.slice() as Uint8Array<ArrayBuffer>),
+    delayOf: id => this.remotes.get(id)?.delay ?? 0.1,
+  })
   /** The room relays horns (#847). An older room would log ours as a malformed message. */
   private roomHorn = false
   private roomTunes = false
@@ -888,7 +901,11 @@ export class NetClient implements System {
       const msg = parseJson<ServerMessage>(text, 'welcome', this.recordOversize)
       if (msg) this.onMessage(msg)
     }
-    this.conn.onBinary = (data) => this.onState(data)
+    // By first byte: an ice floe's record (#1019), or a vehicle's or bot's state.
+    this.conn.onBinary = (data) => {
+      if (data.byteLength > 0 && new Uint8Array(data, 0, 1)[0] === BIN_FLOE_STATE) this.floeSync.receive(data)
+      else this.onState(data)
+    }
     // 4003: the room gave this player's place to a newer connection with the same secret (a
     // duplicate tab, or this tab's own reconnect after it went quiet). Resuming would take the
     // place back, and two tabs that each go quiet at times would trade it forever: stop instead.
@@ -3003,6 +3020,8 @@ export class NetClient implements System {
         // Bot-on-bot rams are reported only to a room that says it understands them.
         this.botRams.enabled = msg.botRams === true
         this.roomChargeAim = msg.chargeAim === true
+        this.roomFloes = msg.floes === true
+        this.floeSync.reset()
         this.roomHorn = msg.horn === true
         this.roomTunes = msg.tunes === true
         this.roomCreatures = Array.isArray(msg.creatures)
