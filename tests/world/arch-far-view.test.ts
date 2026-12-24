@@ -20,9 +20,9 @@ import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEI
 import { FarView } from '../../src/world/arch/FarView'
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { trackedAcrossWater, unsortedTransparent } from '../../src/world/water/acrossSurface'
-import { FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, farOpeningTop, farSheetTop } from '../../src/world/arch/farMesh'
+import { FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, farGroundRings, farOpeningTop, farRingIndices, farSheetTop } from '../../src/world/arch/farMesh'
 import { farEyeOverSill } from '../../src/world/arch/farSight'
-import { FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, buildFarWorld, farHeightAt, farRecipe, farSky, farWorldSteps } from '../../src/world/arch/farWorld'
+import { FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, buildFarWorld, farHeightAt, farPlanetRadius, farRecipe, farSky, farWorldSteps } from '../../src/world/arch/farWorld'
 import { archFarView, farViewTier } from '../../src/world/arch/farViewParams'
 import { archGroundOf, archSite } from '../../src/world/arch/archLayout'
 import { FarStandingBuilder, addFarBase } from '../../src/world/arch/farStanding'
@@ -39,7 +39,7 @@ const allFinite = (a: ArrayLike<number>) => { for (let i = 0; i < a.length; i++)
 
 describe('world arch far world', () => {
   it('gives every destination a finite ground, sky and sun', () => {
-    const times: string[] = [], standing: string[] = []
+    const times: string[] = [], standing: string[] = [], grounds: string[] = []
     for (const recipe of DESTINATIONS) {
       const t = performance.now()
       const w = buildFarWorld({ recipe, seed: 7 })
@@ -64,8 +64,21 @@ describe('world arch far world', () => {
       expect(allFinite(positions) && allFinite(normals)).toBe(true)
       expect(indices.reduce((most, i) => Math.max(most, i), 0)).toBeLessThan(positions.length / 3)
       standing.push(`${recipe} ${baseTriangles} of bases and ${indices.length / 3 - baseTriangles} of trees`)
+      // Ground left out of the draw must lie under the horizon, or a hill is missing from the skyline.
+      const R = farPlanetRadius(farRecipe({ recipe, seed: 7 })), eye = w.site.pose.p[1] + ARCH_OPENING_HEIGHT / 2, { from, to } = farGroundRings(w, eye, 0, R)
+      const about = buildFarMesh(w, w.site.pose.p[0], w.site.pose.p[2]).positions, half = (FAR_MESH_SIDE - 1) / 2
+      const horizon = -Math.acos(Math.min(1, (R + (w.liquid.kind === 'none' ? w.lowest : Math.max(w.lowest, w.liquid.level))) / (R + eye)))
+      let highest = -Infinity
+      for (let j = 0; j < FAR_MESH_SIDE; j++) for (let i = 0; i < FAR_MESH_SIDE; i++) {
+        if (Math.max(Math.abs(i - half), Math.abs(j - half)) <= to) continue
+        const p = (j * FAR_MESH_SIDE + i) * 3, r = R + about[p + 1], t = Math.hypot(about[p], about[p + 2]) / R
+        highest = Math.max(highest, Math.atan2(r * Math.cos(t) - R - eye, r * Math.sin(t)))
+      }
+      expect(highest).toBeLessThanOrEqual(horizon + 1e-6)
+      grounds.push(`${recipe} ${(farRingIndices(to) - farRingIndices(from)) / 3}`)
     }
     console.log('far world standing triangles: ' + standing.join(', '))
+    console.log('far world coarse ground triangles drawn: ' + grounds.join(', '))
     // For the report, not asserted: one generation per destination on this machine.
     console.log('far world generation: ' + times.join(', '))
   })

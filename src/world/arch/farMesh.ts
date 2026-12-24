@@ -28,16 +28,45 @@ export function emptyFarMesh(side = FAR_MESH_SIDE): FarMesh {
   return { positions: new Float32Array(count * 3), normals: new Float32Array(count * 3), colors: new Uint8Array(count * 4) }
 }
 
-/** Triangle indices for a square grid `side` vertices a side (the far ground by default), the same for every world. */
+/**
+ * Triangle indices for a square grid `side` vertices a side (the far ground by default), the same for
+ * every world: ring after ring of cells out from the middle, so a draw range is a span of rings.
+ */
 export function farMeshIndices(side = FAR_MESH_SIDE): Uint32Array {
-  const s = side, out = new Uint32Array((s - 1) * (s - 1) * 6)
+  const s = side, half = (s - 1) / 2, out = new Uint32Array((s - 1) * (s - 1) * 6)
   let o = 0
-  for (let z = 0; z < s - 1; z++) for (let x = 0; x < s - 1; x++) {
+  const cell = (x: number, z: number): void => {
     const a = z * s + x, b = a + 1, c = a + s, d = c + 1
     out[o++] = a; out[o++] = c; out[o++] = b
     out[o++] = b; out[o++] = c; out[o++] = d
   }
+  for (let r = 0; r < half; r++) {
+    const lo = half - 1 - r, hi = half + r
+    for (let x = lo; x <= hi; x++) cell(x, lo)
+    for (let x = lo; x <= hi; x++) cell(x, hi)
+    for (let z = lo + 1; z < hi; z++) cell(lo, z)
+    for (let z = lo + 1; z < hi; z++) cell(hi, z)
+  }
   return out
+}
+
+/** Indices in the first `rings` rings of `farMeshIndices`. */
+export const farRingIndices = (rings: number): number => 4 * rings * rings * 6
+
+/**
+ * The span of rings of the coarse ground that can be seen, by an eye at height `eye` up to `off`
+ * metres from the far arch: from under the finer ring's edge out to where the world's highest ground
+ * would still show over its horizon. On a planet of `radius` a height h over the lowest thing in
+ * sight, floor F, is seen as far as R (acos(F / (R + eye)) + acos(F / (R + h))) along the ground.
+ */
+export function farGroundRings(w: Pick<FarWorld, 'cell' | 'lowest' | 'highest' | 'liquid'>, eye: number, off: number, radius: number): { from: number; to: number } {
+  const all = (FAR_MESH_SIDE - 1) / 2, slack = w.cell / 2 // the lattice may stand half a cell off the arch
+  const from = Math.max(0, Math.min(all, Math.floor((FAR_FINE_REACH - FAR_FINE_CUT - slack) / w.cell)))
+  if (!Number.isFinite(radius) || !(radius > 0)) return { from, to: all }
+  const floor = radius + (w.liquid.kind === 'none' ? w.lowest : Math.max(w.lowest, w.liquid.level))
+  const over = (h: number): number => Math.acos(Math.min(1, floor / Math.max(radius + h, floor)))
+  const reach = radius * (over(eye) + over(w.highest)) + off + slack
+  return { from, to: Math.max(from, Math.min(all, Math.ceil(reach / w.cell))) }
 }
 
 /**
@@ -77,8 +106,8 @@ export function buildFarMesh(w: FarWorld, cx: number, cz: number, out: FarMesh =
   return out
 }
 
-/** Half the side of the finer ring, metres: the coarse ground is not drawn inside it. */
-export const FAR_FINE_REACH = (FAR_FINE_SIDE - 1) / 2 * FAR_FINE_CELL
+/** Half the side of the finer ring, metres, and how far inside its edge the coarse ground stops being drawn. */
+export const FAR_FINE_REACH = (FAR_FINE_SIDE - 1) / 2 * FAR_FINE_CELL, FAR_FINE_CUT = 6
 
 /** The far arch's own axes on the ground: right and out of the front, as the stone is built (archShapes.ts). */
 function groundAxes(site: ArchSite): { rx: number; rz: number; nx: number; nz: number } {

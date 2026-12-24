@@ -51,7 +51,7 @@ import {
   ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, archExitPose, FAR_VIEW_LIVE, FAR_VIEW_LOW_RATE, FAR_VIEW_PAINTED,
   type ArchDestination, type ArchSite, type FarViewTier, type PortalPose,
 } from './contract'
-import { FAR_FINE_REACH, FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, emptyFarMesh, farMeshIndices, type FarDeck, type FarMesh } from './farMesh'
+import { FAR_FINE_CUT, FAR_FINE_REACH, FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, emptyFarMesh, farGroundRings, farMeshIndices, farRingIndices, type FarDeck, type FarMesh } from './farMesh'
 import { drawnAt, farEyeOverSill, farLines, horizonFall, type FarLines } from './farSight'
 import { emptyFarStanding, FAR_SURFACE, type FarStanding } from './farStanding'
 import { FAR_DEPTH_SPAN, FAR_FINE_SIDE, FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, farPlanetRadius, farRecipe, farSky, farWorldSteps, type FarWorld } from './farWorld'
@@ -223,7 +223,7 @@ export class FarView {
    */
   readonly lines: FarLines & { nearSill: number; eyeOverSill: number } = { nearSill: 0, eyeOverSill: 0, sill: 0, deck: 0, horizon: 0 }
   /** Counters for tests and tools. */
-  readonly stats = { generations: 0, renders: 0, paints: 0, generationMs: 0, sliced: false, standingTriangles: 0, baseTriangles: 0 }
+  readonly stats = { generations: 0, renders: 0, paints: 0, generationMs: 0, sliced: false, standingTriangles: 0, baseTriangles: 0, groundTriangles: 0 }
 
   private readonly renderer: THREE.WebGPURenderer
   private readonly tierOf: () => FarViewTier
@@ -254,6 +254,8 @@ export class FarView {
   private plane: THREE.RenderTarget | null = null
   private readonly windowCam = new WindowCamera(60, WW / HH, 1, FAR_PLANE)
   private built = false
+  /** What of the far world says how far off its ground can be seen. */
+  private extent: Pick<FarWorld, 'cell' | 'lowest' | 'highest' | 'liquid'> | null = null
 
   private dest: ArchDestination | null = null
   /** The far arch's pose as handed in, if it was; else the one found on the coarse copy is used. */
@@ -685,6 +687,8 @@ export class FarView {
     const speed = dt > 0 && Number.isFinite(this.lastEye.x) ? Math.min(60, Math.hypot(a - this.lastEye.x, b - this.lastEye.y, depth - this.lastEye.z) / dt) : 0
     this.lastEye.set(a, b, depth)
     const turned = this.shownFront !== this.front
+    // Every line of sight goes through the opening, under its crown, until the view is held over the screen.
+    this.trimGround(sill + (filling ? Math.max(H, over) : H), Math.max(FAR_PICTURE_BACK, filling ? Math.hypot(a, depth) : 0))
 
     if (this.tier === FAR_VIEW_PAINTED) {
       // What the opening's shader needs to slide the still's ground to this eye. A point y metres
@@ -809,6 +813,15 @@ export class FarView {
   }
 
   private showGround(shown: boolean): void { this.ground.visible = this.fine.visible = this.deck.visible = this.standing.visible = shown }
+
+  /** Draw no more of the coarse ground than can be seen from a height `eye`, `off` metres from the arch. The numbers change, never the buffers. */
+  private trimGround(eye: number, off: number): void {
+    const extent = this.extent
+    if (!extent) return
+    const { from, to } = farGroundRings(extent, eye, off, this.farRadius), first = farRingIndices(from), count = farRingIndices(to) - first
+    this.ground.geometry.setDrawRange(first, count)
+    this.stats.groundTriangles = count / 3 + (FAR_FINE_SIDE - 1) * (FAR_FINE_SIDE - 1) * 2
+  }
 
   /** The opening and the held view, for the game's covered precompile of the main scene. */
   precompileMeshes(): Iterable<THREE.Mesh> { return [this.apertureMesh, this.heldMesh, this.wipeMesh] }
@@ -977,6 +990,7 @@ export class FarView {
       set('position', from.positions); set('normal', from.normals); set('farColor', from.colors)
     }
     fill(this.ground.geometry, mesh)
+    this.extent = { cell: world.cell, lowest: world.lowest, highest: world.highest, liquid: world.liquid }
     fill(this.fine.geometry, arrived.fine)
     {
       const { deck } = arrived, geo = this.deck.geometry
@@ -1315,7 +1329,7 @@ export class FarView {
     m.colorNode = Fn(() => {
       const world = this.flatWorld().toVarying('farFlat')
       If(world.y.lessThan(this.uSeaCut), () => { Discard() })
-      if (coarse) If(max(abs(world.x), abs(world.z)).lessThan(FAR_FINE_REACH - 6), () => { Discard() })
+      if (coarse) If(max(abs(world.x), abs(world.z)).lessThan(FAR_FINE_REACH - FAR_FINE_CUT), () => { Discard() })
       const tint = attribute('farColor', 'vec4')
       const base = normalize(attribute('normal', 'vec3'))
       // Between the coarse samples: grain at two scales, strata on banded cliffs, and a bent normal for the light to catch.
