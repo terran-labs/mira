@@ -15,8 +15,7 @@
  * measured at most 1.8 percent near and 4.9 percent at the next level.
  *
  * The table also reports folds, the share of edges bent past 35 degrees. It blocks one rock: the
- * calm cliff wall of worlds made since terrain.alpineCrests (#830), whose older shell folded its
- * crest into teeth. Older worlds keep that shell, so its folds are only reported.
+ * cliff wall, whose crest once folded into a row of teeth (#830).
  */
 import { BufferAttribute, type BufferGeometry } from 'three/webgpu'
 import { expect, it } from 'vitest'
@@ -27,8 +26,8 @@ import { buildMarsRockGeometry } from '../../src/world/terrain/MarsRocks'
 import { buildPebbleGeometry } from '../../src/world/terrain/marsPebbleShapes'
 import { REEF_KIND, buildReefShape } from '../../src/world/terrain/reefShapes'
 
-/** A calm wall may fold no more than the most folded of the other near rocks, the Mars pebbles. */
-const CALM_FOLDS = 0.26
+/** The cliff wall may fold no more than the most folded of the other near rocks, the Mars pebbles. */
+const CLIFF_FOLDS = 0.26
 
 type Level = 'near' | 'mid' | 'far'
 /** The art guide's limits: the largest flat patch as a share of the rock a player can see. */
@@ -53,7 +52,6 @@ function* rocks(): Generator<{ rock: string; what: string; level: Level; flat: F
   // 40 m from each of those walls, the game never chose it, phone or desktop.
   for (const [lod, level] of (['near', 'mid', 'far'] as const).entries()) {
     yield { rock: 'cliff wall', what: `lod ${lod}`, level, flat: measured(buildButtress(lod), [33, 60, 22]) }
-    yield { rock: 'calm cliff wall', what: `lod ${lod}`, level, flat: measured(buildButtress(lod, { calm: true }), [33, 60, 22]) }
   }
   // The reef draws one level. Each stone of a formation is measured on its own, above half a metre
   // under the bed. The last three seeds held the flattest spires and boulders of 80 worlds.
@@ -94,7 +92,7 @@ it('never draws a natural rock as a faceted solid', () => {
   for (const { rock, what, level, flat } of rocks()) {
     table.push({ rock, what, triangles: flat.triangles, whole: percent(flat.whole), seen: percent(flat.seen), above: percent(flat.above), patch: +flat.patchArea.toFixed(2), folds: percent(flat.folds), limit: percent(LIMIT[level]) })
     if (flat.seen > LIMIT[level] && !(rock in EXCEPTIONS)) over.push(`${rock}, ${what}: ${percent(flat.seen)} percent`)
-    if (rock === 'calm cliff wall' && flat.folds > CALM_FOLDS) over.push(`${rock}, ${what}: ${percent(flat.folds)} percent folded`)
+    if (rock === 'cliff wall' && flat.folds > CLIFF_FOLDS) over.push(`${rock}, ${what}: ${percent(flat.folds)} percent folded`)
   }
   console.table(table)
   expect(over).toEqual([])

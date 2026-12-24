@@ -21,7 +21,7 @@ it('anchors the granite and snow blend to the same ground on rotated and wrapped
     x, y: 310, z: -345, yaw: i ? -1.2 : 0.63, pitch: 0, roll: 0, sx: 41, sy: 72, sz: 17,
     radius: 45, archetype: 0, solid: true, footMinY: 270, footMaxY: 350, topY: 382, skirtBottomY: 256,
   }))
-  const shells = [0, 1, 2, 3].map(lod => buildButtress(lod))
+  const shells = [0, 1, 2, 3].map(buildButtress)
   const table = new Float32Array(CONTACT_STRIDE * sites.length * 4).fill(NaN)
   bakeContacts(sampler, sites, shells[0], table)
   expect(terrainChecksum(data)).toBe(before)

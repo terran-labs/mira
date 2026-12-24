@@ -73,9 +73,7 @@ export interface OutcropRecipe {
   readonly meshPrefix: string
   matches(data: TerrainData): boolean
   plant(data: TerrainData, sampler: HeightSampler): TerrainOutcropping[]
-  /** Which of the recipe's shapes this world is made of (0 when it has one). It is part of the world, never of the device. */
-  shapeOf?(data: TerrainData): number
-  buildGeometry(archetype: OutcropArchetype, mobile: boolean, shape?: number): THREE.BufferGeometry
+  buildGeometry(archetype: OutcropArchetype, mobile: boolean): THREE.BufferGeometry
   createMaterial(mobile: boolean): OutcropMaterialBundle
 }
 
@@ -121,7 +119,6 @@ interface SolidOutcropSpec {
 }
 
 interface RecipeAssets {
-  shape: number
   geometries: [THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry]
   matBundle: OutcropMaterialBundle
 }
@@ -231,22 +228,18 @@ export class TerrainOutcroppings implements System {
   private ensureRecipeAssets(recipe: OutcropRecipe): RecipeAssets {
     const mobile = resolvedQualityProfile() === 'mobile'
     const key = usesButtresses(recipe) && mobile ? recipe.id + ':mobile' : recipe.id
-    const shape = recipe.shapeOf?.(this.sampler.data) ?? 0
-    const build = (): RecipeAssets['geometries'] => [
-      recipe.buildGeometry(0, mobile, shape),
-      recipe.buildGeometry(1, mobile, shape),
-      recipe.buildGeometry(2, mobile, shape),
-      recipe.buildGeometry(3, mobile, shape),
-    ]
     let assets = this.recipeAssets.get(key)
     if (!assets) {
-      assets = { shape, geometries: build(), matBundle: recipe.createMaterial(mobile) }
+      assets = {
+        geometries: [
+          recipe.buildGeometry(0, mobile),
+          recipe.buildGeometry(1, mobile),
+          recipe.buildGeometry(2, mobile),
+          recipe.buildGeometry(3, mobile),
+        ],
+        matBundle: recipe.createMaterial(mobile),
+      }
       this.recipeAssets.set(key, assets)
-    } else if (assets.shape !== shape) {
-      // Another world's walls: the same material, so no shader is built, on that world's shells.
-      for (const geometry of assets.geometries) geometry.dispose()
-      assets.geometries = build()
-      assets.shape = shape
     }
     return assets
   }

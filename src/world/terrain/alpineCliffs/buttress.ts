@@ -8,20 +8,20 @@ const COLUMNS = 64
 const ROWS = 40
 export const CONTACT_STRIDE = COLUMNS * ROWS + 2
 const SEED = 807
-/** How far each block of a calm wall's skyline sinks, from one end of the wall to the other. */
+/** How far each block of the skyline sinks, from one end of the wall to the other. */
 const BLOCKS = [0.434, 0.644, 0.323, 0.760, 0.556, 0.661, 0.419, 0.136]
 
 /** One closed, star-shaped shell. Local +Z is downhill. Y is in units of exposed height. */
-function sculpt(i: number, j: number, calm = false) {
+function sculpt(i: number, j: number) {
   const angle = i * Math.PI * 2 / COLUMNS
   const x = Math.sin(angle), z = Math.cos(angle)
   const t = (j - 8) / 32
   const h = Math.max(0, t)
   const skirt = Math.min(0, t) * 3
   const bend = perlin(x * 2.1 + h * 2, z * 2.1 - h, SEED)
-  // A calm wall (#830): the mesh has a vertex every 2 to 3 m, so the terms finer than that fade out
+  // Calm crests (#830): the mesh has a vertex every 2 to 3 m, so the terms finer than that fade out
   // above the foot instead of folding into teeth. Broad towers carry the skyline; the shader draws the joints.
-  const top = calm ? smoothstep(0.02, 0.3, h) : 0
+  const top = smoothstep(0.02, 0.3, h)
   const weather = perlin(x * 9 + h * 15, z * 9 - h * 19, SEED + 1) * (1 - top)
   // Inclined thrust sheets cut the taper. Compress the two rows
   // straddling each lip into a physical shelf, with a shallow undercut below it.
@@ -33,8 +33,8 @@ function sculpt(i: number, j: number, calm = false) {
   const strength = smoothstep(-0.47, 0.27, perlin(x * 1.7 + h * 3, z * 2.2 + h * 4, SEED + 5))
   const steps = smoothstep(0, 0.16, h) * (1 - smoothstep(0.86, 1, h)) * (0.23 + strength * 0.77) * (1 - top * 0.6)
 
-  // On a calm wall the clefts die out above the middle. Carried to the top they left thin upright fins.
-  const flute = calm ? 1 - 0.9 * smoothstep(0.3, 0.62, h) : 1
+  // The clefts die out above the middle. Carried to the top they left thin upright fins.
+  const flute = 1 - 0.9 * smoothstep(0.3, 0.62, h)
   // A deep joint persists across beds. Smaller branching fissures die out
   // against the stronger stone. Neither field needs a baked cavity texture.
   const joint = ridged(x * 1.7 + h * 0.71, z * 1.7 - h * 1.24, SEED + 2, 3)
@@ -49,13 +49,13 @@ function sculpt(i: number, j: number, calm = false) {
   // Strip one shoulder more heavily. Carry a wide face up to the crest
   // on the other, leaving a broken, sloping divide between the two.
   const spall = smoothstep(0.48, 1, h) * (0.19 - x * 0.19)
-  // Two ledges cross a calm wall on opposite slants, and each dies out along it.
+  // Two ledges cross the wall on opposite slants, and each dies out along it.
   const ledge = (at: number, slant: number, k: number) => {
     const line = at + slant * (x - 0.25 * z) + 0.13 * perlin(x * 1.5 + k * 3, z * 1.5 - k, SEED + 10 + k)
     return smoothstep(line - 0.07, line + 0.07, h) * smoothstep(-0.35, 0.15, perlin(x * 1.9 - k * 5, z * 1.9 + 2, SEED + 12 + k))
   }
-  const setback = calm ? 0.08 * (ledge(0.36, 0.2, 0) + ledge(0.66, -0.14, 1)) : 0
-  const crown = Math.sqrt(Math.max(0, 1 - h ** (calm ? 8 : 7)))
+  const setback = 0.08 * (ledge(0.36, 0.2, 0) + ledge(0.66, -0.14, 1))
+  const crown = Math.sqrt(Math.max(0, 1 - h ** 8))
   const radius = Math.min(1, toe + bend * 0.21 - crack + erosion - spall - setback
     + steps * (lip * 0.068 - heel * 0.12 + bench * 0.48)) * crown
   const px = x * radius
@@ -68,7 +68,7 @@ function sculpt(i: number, j: number, calm = false) {
   // The skyline stands in broad blocks of different heights, so it is neither a dome nor a row of teeth.
   const along = clamp01((px * 2.2 + 0.35 * perlin(px * 2, pz * 2, SEED + 14) + 3.4) / 7) * 7
   const cell = Math.min(6, Math.floor(along)), into = smoothstep(0.32, 0.68, along - cell)
-  const block = calm ? smoothstep(0.35, 0.95, h) * (0.36 * (BLOCKS[cell] + (BLOCKS[cell + 1] - BLOCKS[cell]) * into) - 0.16) : 0
+  const block = smoothstep(0.35, 0.95, h) * (0.36 * (BLOCKS[cell] + (BLOCKS[cell + 1] - BLOCKS[cell]) * into) - 0.16)
   const y = j === 0 ? -0.75 : Math.min(1, skirt + h - block + steps * bench + tilt + serration)
   return {
     x: px + h * 0.095, y, z: pz - h * 0.19, tilt,
@@ -76,9 +76,7 @@ function sculpt(i: number, j: number, calm = false) {
   }
 }
 
-/** `calm` is the wall of a world made since terrain.alpineCrests (#830). Without it the shell is the one
- * every earlier world was drawn and collided with, bit for bit. */
-export function buildButtress(lod: number, { calm = false }: { calm?: boolean } = {}): THREE.BufferGeometry {
+export function buildButtress(lod: number): THREE.BufferGeometry {
   const stride = 1 << lod
   const n = COLUMNS / stride, rows = ROWS / stride
   const vertices: number[] = []
@@ -88,7 +86,7 @@ export function buildButtress(lod: number, { calm = false }: { calm?: boolean } 
 
   // The morph target is the point on the corresponding coarse triangle,
   // including its diagonal. Transitioning the index density then moves no edge.
-  const at = (i: number, j: number) => sculpt((i % n) * stride, j * stride, calm)
+  const at = (i: number, j: number) => sculpt((i % n) * stride, j * stride)
   for (let j = 0; j <= rows; j++) {
     for (let i = 0; i < (j === rows ? 1 : n); i++) {
       const v = at(i, j)

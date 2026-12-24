@@ -197,23 +197,23 @@ describe('player-created public worlds', () => {
     expect(first.snapshot().params['sun.dayLength']).not.toBe(0)
   })
 
-  it.each(['terrain.alpineRiverBanks', 'terrain.alpineCrests'])('keeps the %s an Alpine room was saved with, through a restart and an idle reset (#816, #830)', id => {
+  it('keeps the river banks an Alpine room was saved with, through a restart and an idle reset (#816)', () => {
     let now = 100_000
-    const saved = new Room('public-alpine', { now: () => now }), first = peer()
+    const banks = 'terrain.alpineRiverBanks', saved = new Room('public-alpine', { now: () => now }), first = peer()
     saved.connect(first); saved.receive(first, hello('First'))
-    expect(saved.snapshot().params[id]).toBe(1)
+    expect(saved.snapshot().params[banks]).toBe(1)
     // A room saved before the setting existed has no value for it.
     const snapshot = saved.snapshot()
-    delete snapshot.params[id]
+    delete snapshot.params[banks]
     const room = new Room('public-alpine', { now: () => now })
     room.restore(snapshot)
     const guest = peer()
     room.connect(guest); room.receive(guest, hello('Guest'))
-    expect(room.snapshot().params[id] ?? 0).toBe(0)
+    expect(room.snapshot().params[banks] ?? 0).toBe(0)
     room.disconnect(guest); now += IDLE_RESET_MS + 1; room.tick()
     const next = peer()
     room.connect(next); room.receive(next, hello('Next'))
-    expect(room.snapshot().params[id] ?? 0).toBe(0)
+    expect(room.snapshot().params[banks] ?? 0).toBe(0)
   })
 
   it('starts the new basin when the first public visitor sends no world settings', () => {

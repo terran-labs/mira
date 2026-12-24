@@ -11,8 +11,6 @@ export const ALPINE_SIERRA_SETTINGS: Readonly<Record<string, number>> = Object.f
   'terrain.alpineGeomorph': 1,
   // #816: older worlds stay at 0 through its row in worldLinkVersion.ts.
   'terrain.alpineRiverBanks': 1,
-  // #830: older worlds keep the walls they were driven on, through its row in worldLinkVersion.ts.
-  'terrain.alpineCrests': 1,
   'terrain.treeCover': 0.7,
   'terrain.nightLife': 0,
   'world.grottos': 0,
