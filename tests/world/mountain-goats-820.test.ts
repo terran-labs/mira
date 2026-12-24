@@ -12,7 +12,7 @@ import {
   CREATURE_PLAN_SHAPES, CREATURE_PLANS, CREATURE_SCALE_MAX, GOATS_PER_BAND, GOAT_ASIDE_FAR, GOAT_BANDS_MAX,
   creatureTripFits, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
 } from '../../shared/creatureEvents'
-import { goatAhead, goatAside, goatBands, goatHeed, goatLinger, goatPace, goatScurry, goatsDrawn } from '../../shared/faunaParams'
+import { faunaShield, goatAhead, goatAside, goatBands, goatHeed, goatLinger, goatPace, goatScurry, goatsDrawn } from '../../shared/faunaParams'
 import { wrapDistance } from '../../shared/wrap'
 import { creatureTrip, planMakeWay, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
 import { creatureStep, heedVehicle, NEAR, type Passing } from '../../src/world/creatures/makeWay'
@@ -47,7 +47,7 @@ const worlds = new Map<number, ReturnType<typeof world>>()
 beforeAll(() => { for (const seed of SEEDS) worlds.set(seed, world(seed)) }, 120_000)
 afterEach(() => {
   setCreatureRoom(undefined); resetCreatureEvents(); setWorldVehicles(() => []); setVehicleDeflector(() => false); setDayClock(() => Date.now() / 1000)
-  goatBands.value = goatBands.def.default; goatsDrawn.value = goatsDrawn.def.default
+  goatBands.value = goatBands.def.default; goatsDrawn.value = goatsDrawn.def.default; faunaShield.value = faunaShield.def.default
 })
 
 // The underside of the barrel (mountainGoat.ts), as points carried by the trunk like a hip. The trunk
@@ -404,6 +404,8 @@ it('all make way for a Buggy creeping through the band, and never move it', () =
   const { fauna, buggy, seat, names, goat, drive, settle } = buggyAmongGoats()
   try {
     for (const [m, name] of names.entries()) {
+      // On its own feet: with its bubble on, one that never moved would be carried clear and pass.
+      faunaShield.value = 0
       settle(m)
       const far = 16, speed = 1.5, x = seat.x, z = seat.z
       let nearest = Infinity
@@ -413,6 +415,7 @@ it('all make way for a Buggy creeping through the band, and never move it', () =
       }
       expect(nearest, `${name} is out of the way`).toBeGreaterThan(1.5)
       // And when nobody has time to move, driven right into the goat: still not a nudge.
+      faunaShield.value = faunaShield.def.default
       settle(m)
       for (let i = 0; i < 20; i++) drive(goat(name).position.x - .5, goat(name).position.z, 9, 0)
       expect(pushes, `${name} never pushes`).toBe(0)
@@ -422,6 +425,8 @@ it('all make way for a Buggy creeping through the band, and never move it', () =
 
 it('still make way once the room has put its clock back', () => {
   const { fauna, buggy, seat, names, goat, drive, settle } = buggyAmongGoats()
+  // On their own feet, as above.
+  faunaShield.value = 0
   try {
     // They look out for a vehicle now, and then it is a good while earlier.
     settle(0, 2000)

@@ -73,6 +73,24 @@ const install = async ([band, seconds]) => {
     return new V(x, Math.max(land(x, z), target.y) + up, z)
   }
   const look = (eye, target, fov) => { window.__afterFrame = () => s.camera.setCinematicPose(eye, target, fov); s.camera.setCinematicPose(eye, target, fov) }
+  /** As `look`, turning with the goats, and with the buggy while it is among them. */
+  const follow = (eye, target, fov) => {
+    const aim = target.clone(), to = target.clone(), up = target.y - land(target.x, target.z)
+    let seen = window.__frames
+    look(eye, target, fov)
+    window.__afterFrame = () => {
+      if (window.__frames !== seen) {
+        seen = window.__frames
+        const { goats, buggy } = window.goatNow()
+        to.set(0, 0, 0)
+        for (const { at } of goats) { to.x += at[0] / 4; to.z += at[2] / 4 }
+        const dx = buggy.at[0] - to.x, dz = buggy.at[2] - to.z, share = .4 * Math.max(0, Math.min(1, (12 - Math.hypot(dx, dz)) / 6))
+        to.x += dx * share; to.z += dz * share; to.y = land(to.x, to.z) + up
+        aim.lerp(to, .03)
+      }
+      s.camera.setCinematicPose(eye, aim, fov)
+    }
+  }
   const t0 = 1_800_000_000
   /** Walking pace, and a careless driver's, m/s. */
   const CREEP = 1.6, CARELESS = 3
@@ -173,9 +191,9 @@ const install = async ([band, seconds]) => {
       const spots = at(t).map(nearest), d = spots.reduce((a, q) => a + q.d, 0) / 4, from = Math.max(1, d - 20)
       const all = middle(poses); all.y += .6
       const [ax, az] = onLine(d - 2), [bx, bz] = onLine(d + 2)
-      const eye = camera(all, 12 * wide, 3, Math.atan2(bz - az, bx - ax) + .75)
+      const eye = camera(all, 14 * wide, 3, Math.atan2(bz - az, bx - ax) + .75)
       // Two seconds under way before the first recorded frame, at which it is some seventeen metres off.
-      cue(t + 1, lead); look(eye, all, phone ? 55 : 42)
+      cue(t + 1, lead); follow(eye, all, phone ? 55 : 42)
       window.goatDrive = () => {
         const [x, z] = onLine(from), [nx, nz] = onLine(from + 2), dx = (nx - x) / 2, dz = (nz - z) / 2
         s.player.teleport({ x, y: land(x, z) + .8, z }, Math.atan2(-dx, -dz))
