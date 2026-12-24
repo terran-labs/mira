@@ -105,21 +105,23 @@ export function guardResidents(game: Game, residents: Resident[], size: number, 
   }
 }
 
-// A fixed walking envelope misses raised paws and antlers. Every batch
-// vertex has one bone, so the transformed corners of each bone's local
-// boxes enclose all its vertices for every rotation, at all three levels.
+// A fixed walking envelope misses raised paws and antlers. A batch vertex is
+// placed between the places its bones would carry it to, never outside them,
+// so a vertex goes in the box of every bone it follows. The transformed corners
+// of those boxes then enclose the skin for every rotation, at all three levels.
 export function movingShield(top: THREE.Group, root: THREE.Group) {
   const boxes = new Map<THREE.Object3D, Map<number, THREE.Box3>>()
   const point = new THREE.Vector3()
   for (const node of top.children) {
     const mesh = node as THREE.SkinnedMesh
     if (!mesh.isSkinnedMesh || !mesh.name.startsWith(root.name + ',')) continue
-    const { position, skinIndex } = mesh.geometry.attributes
-    for (let i = 0; i < position.count; i++) {
-      const bone = mesh.skeleton.bones[skinIndex.getX(i)]
+    const { position, skinIndex, skinWeight } = mesh.geometry.attributes, { bones, boneInverses } = mesh.skeleton
+    for (let i = 0; i < position.count; i++) for (let k = 0; k < 4; k++) {
+      if (!skinWeight.getComponent(i, k)) continue
+      const slot = skinIndex.getComponent(i, k), bone = bones[slot]
       let sections = boxes.get(bone)
       if (!sections) boxes.set(bone, sections = new Map())
-      point.fromBufferAttribute(position, i)
+      point.fromBufferAttribute(position, i).applyMatrix4(boneInverses[slot])
       // Split long or branched parts so empty corners between the antlers
       // don't inflate the field. These boxes never change after creation.
       const key = Math.floor(point.x * 3) + 64 * Math.floor(point.y * 3) + 4096 * Math.floor(point.z * 3)

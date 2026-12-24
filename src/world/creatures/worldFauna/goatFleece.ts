@@ -5,6 +5,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { smooth, type Coat } from './sculpt'
+import { growFrom } from './skin'
 
 type Patch = 'back' | 'ruff' | 'thigh' | 'cuff' | 'chin' | 'tail'
 const hairs: Record<Patch, number> = { back: 1540, ruff: 880, thigh: 105, cuff: 180, chin: 260, tail: 55 }
@@ -13,7 +14,7 @@ export function comb(ctx: Coat, patch: Patch, length: number, lean = 0) {
   const trunk = patch === 'back', mane = patch === 'ruff', side = trunk || mane
   const chin = patch === 'chin', random = ctx.random
   return (surface: THREE.BufferGeometry, level: number) => {
-    const { position, normal, uv, color } = surface.attributes
+    const { position, normal, uv, color, skinIndex, skinWeight } = surface.attributes
     const index = surface.index!
     const count = Math.round(hairs[patch] * (level === 2 ? 0 : level === 1 ? .04 : ctx.mobile ? .19 : 1))
     const p = new THREE.Vector3(), n = new THREE.Vector3()
@@ -66,6 +67,10 @@ export function comb(ctx: Coat, patch: Patch, length: number, lean = 0) {
       return buffer
     }
     const pos = extend(position), norms = extend(normal), tint = extend(color), coords = extend(uv)
+    // On a skin that bends, each hair moves with the triangle it grows from.
+    const slots = skinIndex && new THREE.BufferAttribute(new Uint16Array((base + 3 * count) * 4), 4)
+    if (slots) slots.array.set(skinIndex.array)
+    const weights = skinWeight && extend(skinWeight)
     const triangles = new Uint16Array(index.count + count * 3)
     triangles.set(index.array)
     const along = new THREE.Vector3(), width = new THREE.Vector3(), shade = new THREE.Vector3()
@@ -92,6 +97,7 @@ export function comb(ctx: Coat, patch: Patch, length: number, lean = 0) {
       width.crossVectors(along, n).addScaledVector(n, .78 * (random() - .5)).normalize().multiplyScalar(spread)
       // A narrow root tucked inside the wool and a pale tip that turns away from the skin.
       const start = base + i * 3
+      if (slots) growFrom(slots, weights, [ia, ib, ic], [1 - r, r - s, s], start, 3)
       p.addScaledVector(n, -.046 * len)
       pos.setXYZ(start, p.x - width.x, p.y - width.y, p.z - width.z)
       pos.setXYZ(start + 1, p.x + width.x, p.y + width.y, p.z + width.z)
@@ -111,6 +117,7 @@ export function comb(ctx: Coat, patch: Patch, length: number, lean = 0) {
       }
     }
     surface.setAttribute('position', pos).setAttribute('normal', norms).setAttribute('uv', coords).setAttribute('color', tint)
+    if (slots) surface.setAttribute('skinIndex', slots).setAttribute('skinWeight', weights)
     surface.setIndex(new THREE.BufferAttribute(triangles, 1))
   }
 }
