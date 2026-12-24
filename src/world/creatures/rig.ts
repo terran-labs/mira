@@ -17,7 +17,7 @@
 import * as THREE from 'three/webgpu'
 import type { CreatureMember, LegSpec } from './plan'
 import { creatureHip, type CreatureGround, type CreaturePose } from './pose'
-import { limitTurn, placeOf } from './chain'
+import { limitTurn, placeOf, standsOn } from './chain'
 
 export interface LegJoints {
   upper: THREE.Object3D
@@ -277,6 +277,7 @@ export function applyCreaturePose(rig: CreatureRig, member: CreatureMember, pose
   rig.root.position.set(pose.x, pose.y, pose.z)
   rig.root.rotation.y = pose.yaw
   rig.trunk.rotation.set(pose.roll, 0, pose.pitch)
+  standsOn(rig.root, pose)
   if (!inChain(rig)) solveLegs(rig, member, pose)
 }
 
