@@ -323,7 +323,12 @@ function buildSplitRockGeometries(
     const nl = Math.hypot(nx, ny, nz) || 1
     eNor.push(nx / nl, ny / nl, nz / nl)
     eVol.push(bVol[u] * it + bVol[w] * t)
-    eSkin.push(bSkin[u] * it + bSkin[w] * t)
+    // The contour is cut on skin times the overhang term, and that product does not interpolate
+    // linearly along an edge. Give the new vertex the skin that puts it exactly on the contour,
+    // so the cave rock's rim never carries a score from the far side of it (#819: a trench bank
+    // steps from 0 to 0.98 across one edge).
+    const facing = smoothstep(-0.28, 0.08, ny / nl)
+    eSkin.push(facing > 1e-3 ? Math.min(1, OUTER_ROCK_ISO / facing) : bSkin[u] * it + bSkin[w] * t)
     eOcc.push(bOcc[u] * it + bOcc[w] * t)
     eAo.push(bAo[u] * it + bAo[w] * t)
     eFill.push(bFill[u] * it + bFill[w] * t)
