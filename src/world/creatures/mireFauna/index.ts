@@ -20,6 +20,7 @@ import { CreatureShieldVisual } from '../shieldVisual'
 import type { WorldFaunaContext } from '../worldFauna'
 import { FaunaBatch } from '../worldFauna/batch'
 import { materials, randomStream } from '../worldFauna/sculpt'
+import { frogSkin } from './skin'
 import { planMire, type MirePlan } from './bank'
 import { capybara, chorus, frog, heron, ROUND, type Moment } from './motion'
 
@@ -46,11 +47,16 @@ function create(ctx: WorldFaunaContext): MireFamily {
   scene.add(top)
   const family = [0,1,2].map(i => capybara(coat,plan,i))
   const birds = [0,1].map(i => heron(coat,plan,i,family[1]))
-  const frogs = plan.frogs.flatMap(plant => [0,1,2].map(i => frog(coat,plant,i)))
+  const skin = frogSkin(mobile)
+  const frogBatch = new FaunaBatch()
+  const frogCoat = { ...coat, batch:frogBatch, palette:skin }
+  const frogs = plan.frogs.flatMap(plant => [0,1,2].map(i => frog(frogCoat,plant,i)))
   const animals = [...family,...birds,...frogs]
   const roots = animals.map(a => a.root)
   top.add(...roots)
   batch.build(top,palette.fur,palette.polished,!mobile)
+  frogBatch.build(top,skin.fur,palette.polished,!mobile)
+  const triangles = batch.triangles.map((n,i) => n+frogBatch.triangles[i])
   markStaticCurveTree(top)
 
   const frame: Moment = {
@@ -65,7 +71,7 @@ function create(ctx: WorldFaunaContext): MireFamily {
       frame.t = t
       animal.pose(frame)
     })
-    const bounds = batch.fitEllipsoid(root,poses,small ? .01 : .075)!
+    const bounds = (small ? frogBatch : batch).fitEllipsoid(root,poses,small ? .01 : .075)!
     root.userData.shieldBounds = bounds
     const actor = { x:0,y:0,z:0,radius:bounds.radius,naturalEscape:false }
     return {
@@ -81,6 +87,7 @@ function create(ctx: WorldFaunaContext): MireFamily {
   function* warm(): Iterable<Mesh> {
     if (disposed) return
     yield* batch.warmMeshes(camera)
+    yield* frogBatch.warmMeshes(camera)
     const field = pool[0]
     if (field) {
       field.prepareForWarm(camera)
@@ -176,6 +183,7 @@ function create(ctx: WorldFaunaContext): MireFamily {
     }
     if (!frozen && dt>0) contact()
     batch.sync()
+    frogBatch.sync()
   }
   const unregister = registerWildlifeSource(visit => {
     if (top.visible) for (const {actor,kind,label} of residents)
@@ -200,13 +208,15 @@ function create(ctx: WorldFaunaContext): MireFamily {
     for (const a of residents) a.visual?.dispose()
     for (const field of pool) field.dispose()
     cooldowns.clear()
+    frogBatch.dispose()
     batch.dispose()
     top.removeFromParent()
     retire(top)
+    skin.dispose()
     palette.dispose()
   }
   update(0)
-  const handle = {plan,roots,triangles:batch.triangles,update,dispose}
+  const handle = {plan,roots,triangles,update,dispose}
   top.userData.fauna = handle
   return handle
 }
