@@ -19,7 +19,9 @@ export const CHROME_ARGS = ['--enable-unsafe-webgpu', '--use-angle=metal', '--ig
 
 /** Open a world, wait until it is playable, hide the interface and hold everything that wanders. */
 export async function openWorld(browser, { base, planet, seed, gfx = 3, width = 1280, height = 720, query = '' }) {
-  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 })
+  // A narrow window is not a phone: the game picks its phone shaders and levels by touch, so a phone page has it.
+  const phone = width < 600
+  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1, ...(phone ? { isMobile: true, hasTouch: true } : {}) })
   page.faults = []
   // A missing room server or release feed is the bench, not the game.
   const fault = text => { if (page.faults.length < 12 && !/failed to load resource|websocket/i.test(text)) page.faults.push(text) }
@@ -35,6 +37,8 @@ export async function openWorld(browser, { base, planet, seed, gfx = 3, width = 
       && m.terrain?.ready && m.game?.performance.drawCalls > 0
   }, null, { timeout: 150000, polling: 250 })
   if (await page.evaluate(() => /graphics device was lost/i.test(document.body?.innerText ?? ''))) throw new Error('the graphics device was lost; it never comes back, so nothing was filmed')
+  const profile = await page.evaluate(async () => (await import('/src/core/quality.ts')).resolvedQualityProfile())
+  if (profile !== (phone ? 'mobile' : 'desktop')) fault(`the game runs its ${profile} profile on a ${phone ? 'phone' : 'desktop'} page`)
   await page.waitForFunction(() => {
     const m = window.mira
     return m.player?.object.visible && m.materialize?.isMaterializing(m.player) === false

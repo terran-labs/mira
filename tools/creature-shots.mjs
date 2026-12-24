@@ -148,6 +148,10 @@ const LISTS = {
     // Metres across the lead from its middle, positive to the far side, and metres above the sea.
     const p = (across, up) => [lead.x + lead.nx * across, lead.sea + up, lead.z + lead.nz * across]
     const R = lead.r, S = lead.shelf, fov = size === PHONE ? 62 : 50
+    // Metres along the crack from its first end toward its other one.
+    const [e0, e1] = lead.ends, gap = Math.hypot(e1[0] - e0[0], e1[1] - e0[1]) || 1
+    const along = (d, up) => [e0[0] + (e1[0] - e0[0]) / gap * d, lead.sea + up, e0[1] + (e1[1] - e0[1]) / gap * d]
+    console.log(`LEAD ${tag}${lead.kind}, ${lead.length.toFixed(0)} m long, ${(lead.r * 2).toFixed(0)} m wide; the world has ${JSON.stringify(lead.world)}`)
     // The far view needs solid ice under it, clear of every other lead.
     const clear = await page.evaluate(async ({ from, nx, nz }) => {
       const { seaLeadEdgeAt } = await import('/src/world/terrain/seaIce.ts')
@@ -159,8 +163,10 @@ const LISTS = {
       { file: 'lead-from-the-water.jpg', shows: 'afloat in the lead, the far ice ahead', eye: p(-(R - S - 4), .5), look: p(R, .3), side: 'air', fov, park: 0 },
       { file: 'lead-from-under.jpg', shows: 'under water on the shelf, up through the surface to the near edge', eye: p(-(R - S * 1.2), -1.7), look: p(-(R - 1), .6), side: 'water', fov: 65, park: 0 },
       { file: 'lead-shelf-from-above.jpg', shows: 'the ramp a vehicle drives out on', eye: p(-(R + 3), 6), look: p(-(R - S * .6), 0), side: 'air', fov },
-      { file: 'lead-from-high.jpg', shows: 'the whole crack in the ice', eye: p(-(R * 2.2), 60), look: p(0, 0), side: 'air', fov: 60 },
-      { file: 'open-ice.jpg', need: clear === null ? null : {}, shows: 'unbroken ice away from any lead', eye: p(-(R + 120 + (clear ?? 0)), 1.5), look: p(-(R + 300 + (clear ?? 0)), .2), side: 'air', fov },
+      { file: 'lead-from-high.jpg', shows: 'the crack across the ice', eye: p(-(R * 2.2), 60), look: p(0, 0), side: 'air', fov: 60 },
+      { file: 'crack-end-to-end.jpg', shows: 'the whole crack from beyond one end, as a flying player meets it', eye: along(-90, 70), look: along(Math.min(260, lead.length * .5), 0), side: 'air', fov: 60 },
+      { file: 'crack-driving-at-it.jpg', shows: 'the crack ahead from a fast vehicle, 150 m out', eye: p(-(R + 150), 4), look: p(0, 0), side: 'air', fov: 60 },
+      { file: 'open-ice.jpg', need: clear === null ? null : {}, shows: 'unbroken ice away from any lead', eye: p(-(R + 120 + (clear ?? 0)), 1.5), look: p(-(R + 160 + (clear ?? 0)), .6), side: 'air', fov },
     ])
     return film
   },
@@ -237,16 +243,31 @@ const LISTS = {
   },
 }
 
-/** The widest part of any lead: its middle, the unit way across it, its outer radius and its shelf. */
+/**
+ * One open lead to film: the widest part of a great lead where the world has one, else of a plain crack, else of a
+ * pool. Its middle, the unit way across it, its outer radius and shelf, and the whole crack's two ends and length.
+ */
 function widestLead(page) {
   return page.evaluate(() => {
     const t = window.mira.terrain, plan = t.seaLeads?.()
     if (!plan?.count) throw new Error('this world has no open leads')
-    let k = 0
-    for (let c = 1; c < plan.count; c++) if (plan.caps[c * 5 + 4] > plan.caps[k + 4]) k = c * 5
-    const [ax, az, bx, bz, r] = plan.caps.slice(k, k + 5), l = Math.hypot(bx - ax, bz - az)
+    const { caps, shapes } = plan, shapeCount = shapes.length - 1
+    // LEAD_KIND in seaLeads.ts: 0 lead, 1 pool, 2 great, 3 basin. Before kinds, a shape of one round part is a pool.
+    const kindOf = s => plan.kinds?.[s] ?? (shapes[s + 1] - shapes[s] > 2 ? 0 : 1)
+    const wanted = [2, 0, 1, 3].find(k => { for (let s = 0; s < shapeCount; s++) if (kindOf(s) === k) return true; return false })
+    let best = -1, shape = 0
+    for (let s = 0; s < shapeCount; s++) if (kindOf(s) === wanted)
+      for (let c = shapes[s]; c < shapes[s + 1]; c++) if (best < 0 || caps[c * 5 + 4] > caps[best * 5 + 4]) { best = c; shape = s }
+    const k = best * 5, ax = caps[k], az = caps[k + 1], bx = caps[k + 2], bz = caps[k + 3], r = caps[k + 4], l = Math.hypot(bx - ax, bz - az)
     const ux = l > .001 ? (bx - ax) / l : 1, uz = l > .001 ? (bz - az) / l : 0
-    return { x: (ax + bx) / 2, z: (az + bz) / 2, nx: -uz, nz: ux, r, shelf: plan.shelf, sea: plan.sea, count: plan.count }
+    const first = shapes[shape] * 5, last = (shapes[shape + 1] - 1) * 5
+    let length = 0
+    for (let c = shapes[shape]; c < shapes[shape + 1]; c++) length += Math.hypot(caps[c * 5 + 2] - caps[c * 5], caps[c * 5 + 3] - caps[c * 5 + 1])
+    const count = [0, 0, 0, 0]
+    for (let s = 0; s < shapeCount; s++) count[kindOf(s)]++
+    return { x: (ax + bx) / 2, z: (az + bz) / 2, nx: -uz, nz: ux, r, shelf: plan.shelf, sea: plan.sea, count: plan.count,
+      kind: ['lead', 'pool', 'great lead', 'basin'][wanted], length, ends: [[caps[first], caps[first + 1]], [caps[last + 2], caps[last + 3]]],
+      world: { leads: count[0], pools: count[1], great: count[2], basins: count[3] } }
   })
 }
 
