@@ -482,6 +482,7 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
     flock.wings.length = 0
     for (const pooled of shieldPool) pooled.dispose()
     shieldPool.length = 0
+    top.userData.fauna = undefined
     retire(top)
     palette.dispose()
     animals.length = 0
@@ -528,7 +529,10 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
     }
   }
   update(0)
-  return { update, dispose, emberlings: pack, glasswings: flock, triangles }
+  const handle: ObsidianFaunaHandle = { update, dispose, emberlings: pack, glasswings: flock, triangles }
+  // Capture tools and the lab find the family's plans here; the cast keeps only update and dispose.
+  top.userData.fauna = handle
+  return handle
 }
 
 /** The Obsidian cast for the lead's mount (creatures/cast.ts): id, matches, create. */
