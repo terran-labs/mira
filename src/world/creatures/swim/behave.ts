@@ -143,6 +143,11 @@ export class BowRide {
   }
 }
 
+/** A circle round a guest has room when the water is deeper than this, metres, at every sounding. */
+const ROOM_DEPTH = 1.3
+/** Soundings round the circle, and how far a guest moves, metres, before it is sounded again. */
+const SOUNDINGS = 12, RESOUND = 0.5
+
 export interface VisitOptions {
   /** How near the animal's planned place a person must be, metres. */
   reach: number
@@ -173,8 +178,33 @@ export class Visit {
   private resting = 0
   private gx = 0; private gy = 0; private gz = 0; private gr = 2
   private turn = 0
+  /** For each person in reach: where the water round them was last sounded, and whether there was room. */
+  private room = new Map<number, { x: number; z: number; open: boolean }>()
 
-  constructor(private readonly seed: number, private readonly o: VisitOptions = VISIT) {}
+  /** `bodyRadius` is the animal's own half length: with the guest's hull and the stand-off it sets the circle. */
+  constructor(private readonly seed: number, private readonly bodyRadius: number, private readonly o: VisitOptions = VISIT) {}
+
+  /** The circle's radius round a guest whose hull has radius `hull`. */
+  private ring(hull: number): number { return hull + this.o.standOff + this.bodyRadius }
+
+  /**
+   * Is the whole circle round this person deep enough to swim? Decided before a visit, not during
+   * one: a circle that crossed a shoal used to drop the animal back onto its planned path in one
+   * frame and return it in another, twenty metres each way. Sounded when the person first comes
+   * into reach and again when they have moved, never every frame.
+   */
+  private roomRound(p: WorldPerson, sea: SwimSea): boolean {
+    const had = this.room.get(p.id)
+    if (had && (p.x - had.x) ** 2 + (p.z - had.z) ** 2 < RESOUND * RESOUND) return had.open
+    const r = this.ring(p.radius ?? 2)
+    let open = true
+    for (let i = 0; i < SOUNDINGS && open; i++) {
+      const a = i / SOUNDINGS * Math.PI * 2
+      open = sea.oceanDepthAt(p.x + Math.cos(a) * r, p.z + Math.sin(a) * r) > ROOM_DEPTH
+    }
+    if (had) { had.x = p.x; had.z = p.z; had.open = open } else this.room.set(p.id, { x: p.x, z: p.z, open })
+    return open
+  }
 
   /** Once a frame. (px, pz) is where the animal is planned to be. `busy` holds a visit off (a leap, a den). */
   update(dt: number, sea: SwimSea, px: number, pz: number, people: readonly WorldPerson[], busy = false): void {
@@ -184,7 +214,9 @@ export class Visit {
     for (const p of people) {
       const dx = wrapCoord(p.x - px, sea.size), dz = wrapCoord(p.z - pz, sea.size)
       const speed = Math.hypot(p.vx ?? 0, p.vy ?? 0, p.vz ?? 0)
-      const patient = dx * dx + dz * dz < this.o.reach * this.o.reach && speed < this.o.still && p.y < sea.sea + 2 && sea.oceanDepthAt(p.x, p.z) > 1.5
+      const inReach = dx * dx + dz * dz < this.o.reach * this.o.reach
+      if (!inReach) this.room.delete(p.id)
+      const patient = inReach && speed < this.o.still && p.y < sea.sea + 2 && sea.oceanDepthAt(p.x, p.z) > 1.5 && this.roomRound(p, sea)
       const had = this.waited.get(p.id) ?? 0
       const now = patient ? had + dt : 0
       if (now > 0) this.waited.set(p.id, now)
@@ -209,19 +241,53 @@ export class Visit {
   }
 
   /** Lean the pose onto a slow circle round the guest at room time `t`, by the visit's weight. */
-  apply(pose: SwimPose, sea: SwimSea, t: number, bodyRadius: number): void {
+  apply(pose: SwimPose, sea: SwimSea, t: number): void {
     const w = smooth(this.weight)
     if (!(w > 0)) return
-    const r = this.gr + this.o.standOff + bodyRadius
+    const r = this.ring(this.gr)
     const angle = this.turn * (t / this.o.lap) * Math.PI * 2 + unit(this.seed) * 6.283
     const cs = Math.cos(angle), sn = Math.sin(angle)
     const gx = pose.x + wrapCoord(this.gx - pose.x, sea.size), gz = pose.z + wrapCoord(this.gz - pose.z, sea.size)
     const x = gx + cs * r, z = gz + sn * r
+    // No test of the depth here: `update` takes a guest only where the whole circle has room, and
+    // ends the visit by easing out if that stops being so. Leaving the circle in one frame is a jump.
     const depth = sea.oceanDepthAt(x, z)
-    if (!(depth > 1)) return
     // Level with the guest where the water allows, a little below a guest at the surface.
     const y = Math.min(sea.sea - 0.5, Math.max(sea.sea - depth + 0.7, this.gy - 0.2))
     leanToward(pose, x, y, z, -sn * this.turn, cs * this.turn, w)
+  }
+}
+
+/**
+ * Which way an animal at (x, z) looks: the bearing, in the sense of `rotation.y`, to the nearest
+ * hull within `notice` metres, or with none about to the point (fallX, fallZ) away from it.
+ */
+export function lookBearing(x: number, z: number, size: number, hulls: readonly WorldPerson[], notice: number, fallX: number, fallZ: number): number {
+  let tx = fallX, tz = fallZ, best = notice * notice
+  for (const v of hulls) {
+    const vx = wrapCoord(v.x - x, size), vz = wrapCoord(v.z - z, size)
+    const r2 = vx * vx + vz * vz
+    if (r2 < best) { best = r2; tx = vx; tz = vz }
+  }
+  return Math.atan2(-tz, tx)
+}
+
+/**
+ * A bearing an animal turns to and keeps. What it looks at may change in one frame (a nearer hull
+ * arrives, the last one leaves); the animal may not, so the bearing is kept as state and turned the
+ * short way at no more than `rate` radians a second. `reset` when it is not looking or not drawn:
+ * the next look then starts on its target, unseen.
+ */
+export class Facing {
+  angle = NaN
+  reset(): void { this.angle = NaN }
+  toward(bearing: number, rate: number, dt: number): number {
+    if (Number.isNaN(this.angle)) this.angle = bearing
+    else if (dt > 0) {
+      const turn = Math.atan2(Math.sin(bearing - this.angle), Math.cos(bearing - this.angle)), most = rate * dt
+      this.angle += Math.max(-most, Math.min(most, turn))
+    }
+    return this.angle
   }
 }
 
