@@ -25,7 +25,7 @@ import {
   fryGeometry, mireWalkerJoints, mireWalkerSkin, mudHopperJoints, mudHopperSkin,
   type MireWalkerJoints, type MudHopperJoints,
 } from './models'
-import { swimWhereabouts } from '../meet'
+import { MEET_SMALL, swimWhereabouts } from '../meet'
 import { fromEye2, levelAt, mountSeaFamily, nearX, nearZ, type SeaCast, type SeaFamilyContext, type SeaFamilyHandle, type SeaFrame, type SeaStage } from './family'
 import { placeRoot } from './rigs'
 import { ReefSchools, createReefFishMaterial, type ReefFishModel } from './schools'
@@ -120,6 +120,13 @@ function build(stage: SeaStage, plan: MireSeaPlan): SeaCast<MireSeaPlan> {
 
   return {
     whereabouts(animal, t, p) {
+      if (animal === 'mud-hopper') {
+        // At the water's edge with its eyes out: met from the shore beside it, near to, and not from a boat.
+        const hopper = p.hoppers.groups[0]?.hoppers[0]
+        if (!hopper || hopper.perches.length < 4) return undefined
+        const pose = hopperPose(hopper, p.sea.sea, t, newSwimPose())
+        return Number.isFinite(pose.x + pose.y + pose.z) ? { x: pose.x, y: pose.y, z: pose.z, hx: pose.hx, hz: pose.hz, keep: MEET_SMALL } : undefined
+      }
       const first = p.walkers.dwellers[0]
       return animal === 'mire-walker' && first ? swimWhereabouts(dwellerPose(first, p.bed, WALKER_HOVER, t, newSwimPose())) : undefined
     },

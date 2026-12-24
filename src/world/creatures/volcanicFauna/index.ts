@@ -20,7 +20,7 @@ import { guardResidents, type Resident } from './guards'
 import { basaltTortoise, cinderMoth, volcanicMaterials } from './models'
 import { planVolcanic } from './plan'
 import { newFamilyPose, volcanicPose, type FamilyPose, type Visitor } from './pose'
-import { poseWhereabouts, type Whereabouts } from '../meet'
+import { MEET_SMALL, poseWhereabouts, type Whereabouts } from '../meet'
 
 const cosmetic = { scope: 'client' as const, group: 'World: Animals', default: 1, step: .05 }
 const glow = defineParam({ ...cosmetic, id: 'fauna.volcanicGlow', label: 'Volcanic animal glow', min: 0, max: 2 })
@@ -30,7 +30,7 @@ const interest = defineParam({ ...cosmetic, id: 'fauna.tortoiseLook', label: 'To
 interface FamilyHandle {
   plan?: CreaturePlan
   /** Where the first tortoise is, as last posed: every family is posed each frame, near or far (`meet.ts`). */
-  whereabouts?(animal: string): Whereabouts | undefined
+  whereabouts?(animal: string, t: number): Whereabouts | undefined
   frames?: FamilyPose[]
   update(seconds: number): void
   dispose(): void
@@ -181,7 +181,16 @@ export function createVolcanicFauna(ctx: WorldFaunaContext): FamilyHandle {
     families.length = residents.length = 0
   }
   update(0)
-  const whereabouts = (animal: string) => animal === 'basalt-tortoise' ? poseWhereabouts(families[0]?.frame.body) : undefined
+  // The first tortoise and the first of its moths, posed for the asked time as a frame poses
+  // them: far from the camera, and before the first frame, the frame holds an older moment.
+  const whereabouts = (animal: string, t: number) => {
+    const first = families[0]
+    if (!first || (animal !== 'basalt-tortoise' && animal !== 'cinder-moth')) return undefined
+    volcanicPose(plan!, 0, t, hourWhere(home.x, data.size, t), land, first.frame, first.visitor, glow.value, beat.value)
+    if (animal === 'basalt-tortoise') return poseWhereabouts(first.frame.body)
+    const moth = poseWhereabouts(first.frame.moths[0])
+    return moth && { ...moth, keep: MEET_SMALL }
+  }
   const handle = { update, dispose, plan, frames: families.map(f => f.frame), whereabouts }
   top.userData.fauna = handle
   return handle

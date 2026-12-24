@@ -47,7 +47,8 @@ import { FaunaBatch } from '../worldFauna/batch'
 import type { WorldFaunaContext } from '../worldFauna'
 import { joint, materials, randomStream } from '../worldFauna/sculpt'
 import { emberling } from './models/emberling'
-import { buildGlasswings, flyerAmong, newGlasswingPose, GLASSWING_CLEARANCE, type Flyer, type GlasswingFlock } from './glasswings'
+import { buildGlasswings, flyerAmong, newGlasswingPose, roostAt, GLASSWING_CLEARANCE, type Flyer, type GlasswingFlock, type Roost } from './glasswings'
+import { birdWhereabouts } from '../flight/seat'
 import type { EmberlingLook, EmberlingModel } from './models/types'
 import { emberlingPose, newEmberlingFrame, planEmberlings, type EmberlingFrame, type EmberlingPackPlan } from './pack'
 import { EMBERLING_LATE, emberWorld, emberlingHome, emberlingPack } from './species'
@@ -545,7 +546,10 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
     }
   }
   update(0)
+  const roost: Roost = { x: 0, y: 0, z: 0, outX: 1, outZ: 0, steep: 0, hang: 0 }
   const whereabouts = (animal: string, t: number) => {
+    // The first Glasswing, at the glass it hangs from when it is there or nearly (`flight/seat.ts`).
+    if (animal === 'glasswing') return birdWhereabouts(flock.plan.paths[0], t, seat => roostAt(land, seat.x, seat.z, roost))
     if (animal !== 'emberling' || !pack.plan.groups[0]?.members.length) return undefined
     emberlingPose(pack, 0, t, land, scratch, scratchFrame)
     return poseWhereabouts(scratch)

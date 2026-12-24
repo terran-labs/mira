@@ -7,7 +7,7 @@ import { planCreatures } from '../../src/world/creatures/plan'
 import { creatureStanding } from '../../src/world/creatures/pose'
 import { VISIT_KEEPS, visitTarget } from '../../src/world/creatures/visit'
 import { creatureTrip, proposeCreatureTrip, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
-import { MEET_BACK, MEET_CAMERA_BACK, MEET_CAMERA_UP } from '../../src/world/creatures/meet'
+import { MEET_BACK } from '../../src/world/creatures/meet'
 import { CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_VISIT, creatureTripFits, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { SIERRA_DEER_FAMILY, SIERRA_PAD_KEEP_OUT } from '../../src/world/creatures/worldFauna/species'
 
@@ -20,14 +20,16 @@ import { SIERRA_DEER_FAMILY, SIERRA_PAD_KEEP_OUT } from '../../src/world/creatur
 const BUGGY = { halfWidth: 1.4, halfLength: 2.2, top: 1.7 }
 const WIDEST = { halfWidth: 1.5, halfLength: 3.5, top: 2.05 }
 const hullOf = (box: typeof BUGGY) => Math.hypot(box.halfWidth, box.halfLength)
+/** The camera this file was written against. A link's start plans for the camera at rest, level and lower (meet.ts, MEET_CAMERA_UP). */
+const CAMERA_BACK = 9, CAMERA_UP = 3
 
 /**
- * Whether the chase camera, where the links take it to be (meet.ts: 9 m behind, 3 m up), sees a
+ * Whether a chase camera 9 m behind a parked hull and 3 m up, as it rides while a vehicle is driven, sees a
  * point `back` metres above the ground at (across, ahead) of a parked hull, past a box that size.
  * Across is to the vehicle's right.
  */
 function seesPast(across: number, ahead: number, back: number, box: typeof BUGGY): boolean {
-  const from = [0, MEET_CAMERA_UP, -MEET_CAMERA_BACK], to = [across, back, ahead]
+  const from = [0, CAMERA_UP, -CAMERA_BACK], to = [across, back, ahead]
   const low = [-box.halfWidth, 0, -box.halfLength], high = [box.halfWidth, box.top, box.halfLength]
   let enter = 0, leave = 1
   for (let axis = 0; axis < 3; axis++) {

@@ -43,7 +43,7 @@ import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../distu
 import { muleDeer, type DeerLook } from './deer'
 import { mountainGoat } from './mountainGoat'
 import { GOAT_MEMBERS, planGoats, type GoatBands, type GoatTuning } from './goatHabitat'
-import { SIERRA_DEER_FAMILY, homeIn, identityFaunaFrame, multiLakeFaunaFrame, padKeepOut, type FaunaFrame } from './species'
+import { SIERRA_DEER_FAMILY, identityFaunaFrame, multiLakeFaunaFrame, padKeepOut, planDeerFamily, type FaunaFrame } from './species'
 import { worldFaunaCover } from './cover'
 export { worldFaunaCover } from './cover'
 import { bankBeaver, beaver, chipmunk, cottontail, type SmallAnimal, type SmallLook } from './small'
@@ -56,7 +56,7 @@ import {
 } from './lakeHabitat'
 import { divingLoon, pondTurtle, riverOtter, type FreshwaterLook } from './freshwater'
 import { GLACIAL_RESIDENTS_RECIPE } from '../glacialFauna'
-import { planWhereabouts, type Whereabouts } from '../meet'
+import { MEET_SMALL, planWhereabouts, swimWhereabouts, type Whereabouts } from '../meet'
 
 export {
   resolveFreshwaterHabitat,
@@ -208,6 +208,9 @@ const SMALL = [
   [['Beaver on the bank','beaver',0x19f27,.59]],
 ] as const
 
+/** The small animals a link can ask for (`?meet=`), by their group in `SMALL`. */
+const SMALL_MEET: Readonly<Record<string, number>> = { cottontail: 0, chipmunk: 1, beaver: 2 }
+
 /** Current look weight without mutating watcher state (used while paused / capturing, #796). */
 function attentionAt(actor: Watcher, seconds: number): number {
   const age = seconds - (actor.visit ?? -Infinity)
@@ -329,10 +332,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     : (frameWaterY !== undefined && Number.isFinite(frameWaterY) ? frameWaterY : 0)
   // The deer family: one plan for the world, the same in every client, sampled on the room clock.
   const pad = padKeepOut(frame)
-  const plan = planCreatures({
-    seed, ground: land, water: lakeWaterY,
-    clear: (x,z,r) => distW(x,z,pad.x,pad.z) > pad.radius+r && (clear?.(x,z,r) ?? true),
-  }, [homeIn(frame,SIERRA_DEER_FAMILY)])
+  const plan = planDeerFamily(seed, frame, land, lakeWaterY, clear, wrapSize)
   const shade = shadeGeometry()
   const shadeMaterial = scenery(new THREE.MeshBasicNodeMaterial({
     vertexColors:true, transparent:true, depthWrite:false, polygonOffset:true, polygonOffsetFactor:-2,
@@ -1566,8 +1566,27 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   // as any) and the doe that leads the valley's herd.
   // A goat stands where it is while a parked vehicle is near; only one that is moving has it step
   // aside. So it is met as near as a deer is.
-  const whereabouts = (animal: string, t: number): Whereabouts | undefined =>
-    animal === 'deer' ? planWhereabouts(plan, 0, 0, t, land) : animal === 'goat' ? planWhereabouts(bands?.plan, 0, 0, t, land) : undefined
+  const whereabouts = (animal: string, t: number, nth = 0): Whereabouts | undefined => {
+    // The leader of each herd and of each band in turn: where the first stands behind a bank or among trunks, the next may not.
+    if (animal === 'deer') return planWhereabouts(plan, nth, 0, t, land)
+    if (animal === 'goat') return planWhereabouts(bands?.plan, nth, 0, t, land)
+    if (nth > 0) return undefined
+    // The first of each small group, on the same plan and near to: a cottontail, the chipmunk, the beaver on the bank.
+    const group = SMALL_MEET[animal]
+    if (group !== undefined) {
+      const at = planWhereabouts(smallPlan, group, 0, t, land)
+      return at && { ...at, keep: MEET_SMALL }
+    }
+    // The lake's own, each from the function that draws it, at the asked time and with nobody near:
+    // the grown otter, the painted turtle and the loon, met from the water beside them.
+    const lake = newAquaticPose()
+    if (animal === 'otter' && freshwater.otterHome) evaluateRiverOtterPose(freshwater.otterHome, freshwater.sunkenLogs[0], land, surface, t, 0, 1, undefined, lake)
+    else if (animal === 'pond-turtle' && freshwater.turtleGlide) evaluatePondTurtlePose(freshwater.turtleBask, freshwater.turtleGlide, land, surface, t, 4, 0, lake)
+    else if (animal === 'loon' && freshwater.loonHome) evaluateDivingLoonPose(freshwater.loonHome, land, surface, t, 7.5, 0, lake)
+    else return undefined
+    // rotation.y turns local +X onto the heading, as for every animal here.
+    return swimWhereabouts({ x: lake.x, y: lake.y, z: lake.z, hx: Math.cos(lake.yaw), hz: -Math.sin(lake.yaw) }, MEET_SMALL)
+  }
   return { update, dispose, creatures: plan, smallCreatures: smallPlan, goats: () => bands, whereabouts, freshwater }
 }
 

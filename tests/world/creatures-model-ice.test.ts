@@ -79,6 +79,7 @@ function animal<P extends IceHeadPose>(name: string, build: IceBuilder<P>, neutr
       const bound = new Set<THREE.Object3D>()
       for (const mesh of visible) {
         for (let i = 0; i < mesh.geometry.attributes.position.count; i++) {
+          // The two whales are swimming bodies (seaFauna/swimBody.ts): their skin is shared along the spine by design.
           for (const slot of slotsOf(mesh, i, whale)) bound.add(mesh.skeleton.bones[slot])
         }
       }
