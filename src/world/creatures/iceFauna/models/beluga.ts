@@ -192,3 +192,27 @@ export function whale(ctx: Coat, scale: number, tusk?: (skull: Sculpt) => void):
     },
   } }
 }
+
+// A visitor waits off the right cheek. The melon push is a facial
+// expression. Nothing in front of the lips needs to touch the animal.
+export function belugaMoment(kind: 'swim' | 'curious' | 'push', seconds: number, out: WhalePose) {
+  const t = ((seconds % 8) + 8) % 8
+  const pulse = (start: number, inAt: number, outAt: number, end: number) =>
+    smooth(t,start,inAt)*(1-smooth(t,outAt,end))
+  const look = kind === 'curious' ? pulse(.45,3,5,7.85) : 0
+  const push = kind === 'push' ? pulse(1.95,3.95,4.32,6.77) : 0
+  const glide = kind === 'swim' ? pulse(0,1.1,3.22,5.45) : 0
+  out.strokePhase = t*Math.PI*.75
+  out.stroke = .14+.78*glide
+  out.bend = -.16*glide
+  out.arch = .17*look+.08*push
+  out.flipperL = .64-.37*glide+.12*look
+  out.flipperR = .64-.26*glide-.18*look
+  out.headYaw = .69*look+.14*push
+  out.headPitch = -.19*look-.078*push
+  out.headRoll = -.195*look
+  out.blink = pulse(5.36,5.49,5.55,5.88)
+  out.melon = push+.24*look-(kind === 'push' ? .69*pulse(.47,1.51,1.66,2.71) : 0)
+  out.purse = kind === 'push' ? pulse(2.48,4.32,4.78,6.05) : 0
+  out.blowhole = 0
+}
