@@ -531,6 +531,16 @@ export const alpineRock = defineParam<number>({
   group: 'Terrain', scope: 'world', deferred: true, default: 0.5, min: 0, max: 1, step: 0.05,
 })
 
+/**
+ * Alpine river banks (#816). 1 cuts a revision 2 Alpine world's steep river reaches deeper and gives
+ * them shoulders, so cascades sit in the rock instead of on it. It moves the ground beside rivers by
+ * metres, so fresh Alpine worlds stamp it on and every world made before it stays at 0.
+ */
+export const alpineRiverBanks = defineParam<number>({
+  id: 'terrain.alpineRiverBanks', label: 'Alpine river banks (#816)',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
+})
+
 /** Saved vehicles rely on the original ground. 0 keeps the stock terrain,
  * 1 and 2 retain the Ascent valleys, 3 the original Sierra and 4 its glacial basin. */
 export const alpineRelief = defineParam<number>({
@@ -652,6 +662,29 @@ export const mushroomWheelGive = defineParam<number>({
 export const mushroomSpringPop = defineParam<number>({
   id: 'world.mushroomSpringPop', label: 'Small mushroom lift multiplier',
   group: 'World', scope: 'world', default: 1.2, min: 0, max: 2, step: 0.05,
+})
+
+/**
+ * How long a mushroom trip lasts (issue 999): each trip draws its own length, uniform between
+ * these two, when it starts. Client scoped: a trip is drawn and played on each player's own
+ * screen and is never sent to the room. If the minimum is set above the maximum the two swap.
+ */
+export const mushroomTripMin = defineParam<number>({
+  id: 'world.mushroomTripMin', label: 'Mushroom trip shortest (s)',
+  group: 'World', scope: 'client', default: 20, min: 1, max: 600, step: 1,
+})
+export const mushroomTripMax = defineParam<number>({
+  id: 'world.mushroomTripMax', label: 'Mushroom trip longest (s)',
+  group: 'World', scope: 'client', default: 90, min: 1, max: 600, step: 1,
+})
+/**
+ * How round or sharp a mushroom trip's rise and fall is (issue 999). Strength follows one curve
+ * over the whole trip, zero at both ends and full at the middle: sin squared at 1, a broader
+ * crest below 1, a narrower one above. The peak stays at the middle at any value.
+ */
+export const mushroomTripShape = defineParam<number>({
+  id: 'world.mushroomTripShape', label: 'Mushroom trip curve (below 1 broad, above 1 sharp)',
+  group: 'World', scope: 'client', default: 1, min: 0.6, max: 3, step: 0.05,
 })
 
 export const floraBend = defineParam<number>({

@@ -4,7 +4,7 @@
  */
 import { defineParam, type Param, worldSeed } from '../../../shared/params'
 import {
-  alpineAscent, alpineGeomorph, alpineGranite, alpineHorn, alpineRock, alpineIceLine, alpineRelief, alpineRevisionParam, alpineSummit, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle, roadArrivals,
+  alpineAscent, alpineGeomorph, alpineGranite, alpineHorn, alpineRock, alpineIceLine, alpineRelief, alpineRevisionParam, alpineSummit, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle, roadArrivals, alpineRiverBanks,
   riverSeating, terrainCaves, terrainWaterwaysV2, worldArrivalCourt, worldSpaceBases,
 } from '../../../shared/previewParams'
 import { BIOME_NAMES, RECIPE_IDS } from '../../../shared/recipes'
@@ -211,6 +211,8 @@ export interface TerrainSettings {
   alpineSummit?: number
   alpineHorn?: number
   alpineRock?: number
+  /** 1: steep river reaches cut into the rock, with shoulders (#816, carveRiverChannelV2 in lava.ts). */
+  alpineRiverBanks?: number
   macroShapes: number
   /** 1: rivers are seated in the ground and blended into still liquid (previewParams.ts riverSeating). */
   riverSeating: number
@@ -281,6 +283,7 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   alpineSummit,
   alpineHorn,
   alpineRock,
+  alpineRiverBanks,
   macroShapes,
   riverSeating,
   archipelagoCascades: terrainArchipelagoCascades,
@@ -364,6 +367,7 @@ export function defaultTerrainSettings(): TerrainSettings {
     alpineSummit: alpineSummit.def.default,
     alpineHorn: alpineHorn.def.default,
     alpineRock: alpineRock.def.default,
+    alpineRiverBanks: alpineRiverBanks.def.default,
     macroShapes: macroShapes.def.default,
     riverSeating: riverSeating.def.default,
     archipelagoCascades: terrainArchipelagoCascades.def.default,
@@ -414,6 +418,7 @@ export function currentTerrainSettings(): TerrainSettings {
     alpineSummit: alpineSummit.value,
     alpineHorn: alpineHorn.value,
     alpineRock: alpineRock.value,
+    alpineRiverBanks: alpineRiverBanks.value,
     macroShapes: macroShapes.value,
     riverSeating: riverSeating.value,
     archipelagoCascades: terrainArchipelagoCascades.value,

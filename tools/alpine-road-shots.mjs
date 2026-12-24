@@ -4,9 +4,14 @@
  * at dusk. A capture for review, not a check.
  *
  *   tools/heavy.sh node tools/alpine-road-shots.mjs /tmp/out [shots] [--desktop|--phone] [--webgl|--webgpu] [--looks=0,1,2,3] [--seed=4]
+ *     [--from=x,z,dx,dz]
  *
- * `shots` is a comma list of names from SHOTS below (default all). Serves this checkout itself
- * and stops it when done. Writes a report beside the PNGs: per frame, shader modules and
+ * `shots` is a comma list of names from SHOTS below (default all). --from pins the junction and
+ * plinth shots to a point and a direction of travel (world x and z, and a heading that need not
+ * be a unit vector) in place of the causeway's own first point, so the same ground can be framed
+ * on two builds whose monument road leaves the network at different places (#1060). Serves this
+ * checkout itself and stops it when done; where NEXUS_URL is set (a capture job on Nexus, which
+ * serves the checkout already) it uses that server and starts none. Writes a report beside the PNGs: per frame, shader modules and
  * pipelines built while the pose was held, per page those built by switching between the looks
  * in play (0 is right for both), and console errors.
  */
@@ -19,6 +24,8 @@ const backends = flags.includes('--webgl') ? ['webgl'] : flags.includes('--webgp
 const looks = (flags.find(f => f.startsWith('--looks='))?.slice(8) ?? '1').split(',').map(Number)
 const seed = flags.find(f => f.startsWith('--seed='))?.slice(7) ?? '4'
 const tag = flags.find(f => f.startsWith('--tag='))?.slice(6) ?? ''
+const from = flags.find(f => f.startsWith('--from='))?.slice(7).split(',').map(Number)
+if (from && (from.length !== 4 || from.some(v => !Number.isFinite(v)) || !(Math.hypot(from[2], from[3]) > 0))) { console.log('--from wants x,z,dx,dz'); process.exit(1) }
 const VIEW = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } }
 // The whole job is bounded: a hung page must not hold a heavy slot.
 setTimeout(() => { console.log('alpine-road-shots: deadline reached, giving up'); process.exit(2) }, 40 * 60 * 1000).unref()
@@ -31,6 +38,8 @@ setTimeout(() => { console.log('alpine-road-shots: deadline reached, giving up')
 const SHOTS = {
   plinth: { at: 'plinth', hour: 13, up: 5, back: 26 },
   junction: { at: 'junction', hour: 13, up: 18, back: 26 },
+  // A driver on the far side of the valley road, about to turn onto the monument road (#1060).
+  'junction-drive': { at: 'junction', hour: 13, up: 2.4, back: 26 },
   'drive-meadow': { at: 'low', hour: 13, up: 2.4, back: 16, toSun: false },
   'drive-snow': { at: 'high', hour: 13, up: 2.6, back: 16, toSun: false },
   'aerial-pass': { at: 'mid', hour: 14, up: 138, back: 150, toSun: false },
@@ -42,10 +51,14 @@ const names = list === 'all' ? Object.keys(SHOTS) : list.split(',')
 for (const n of names) if (!SHOTS[n]) { console.log(`unknown shot ${n}; known: ${Object.keys(SHOTS).join(', ')}`); process.exit(1) }
 await mkdir(out, { recursive: true })
 
-const { createServer } = await import('vite')
-const server = await createServer({ server: { port: 0, host: '127.0.0.1', strictPort: false }, logLevel: 'warn' })
-await server.listen()
-const base = `http://127.0.0.1:${server.httpServer.address().port}/`
+let server = null
+let base = process.env.NEXUS_URL
+if (!base) {
+  const { createServer } = await import('vite')
+  server = await createServer({ server: { port: 0, host: '127.0.0.1', strictPort: false }, logLevel: 'warn' })
+  await server.listen()
+  base = `http://127.0.0.1:${server.httpServer.address().port}/`
+}
 
 const ticks = async (page, n) => {
   const from = await page.evaluate(() => window.mira.game.tick)
@@ -94,7 +107,7 @@ const helpers = () => {
     spots.sort((p, q) => p.y - q.y)
     return spots
   }
-  window.pose = ({ at, up, back, toSun }) => {
+  window.pose = ({ at, up, back, toSun, from }) => {
     const spots = window.roadSpots()
     const n = spots.length
     // The lowest and highest tenths, or the middle fifth; within it, the stretch with a gentle bend.
@@ -105,6 +118,10 @@ const helpers = () => {
       const origin = pts[0], end = pts.at(-1), dist = Math.hypot(end.x - origin.x, end.z - origin.z)
       const plinth = pts[Math.max(0, pts.length - 1 - Math.ceil(s.terrain.data.monument.radius / 4))]
       spot = { ...(at === 'junction' ? origin : plinth), dx: (end.x - origin.x) / dist, dz: (end.z - origin.z) / dist }
+      if (from) {
+        const l = Math.hypot(from[2], from[3])
+        spot = { x: from[0], y: s.terrain.heightAt(from[0], from[1]), z: from[1], dx: from[2] / l, dz: from[3] / l }
+      }
     }
     let { dx, dz } = spot
     if (toSun) { const [bx, bz] = window.sunBearing(); if (dx * bx + dz * bz < 0) { dx = -dx; dz = -dz } }
@@ -155,7 +172,7 @@ try {
       const shot = SHOTS[name]
       await page.evaluate(shot => window.mira.params.set('sun.timeOfDay', shot.hour), shot)
       await ticks(page, 5)
-      const spot = await page.evaluate(shot => window.pose(shot), shot)
+      const spot = await page.evaluate(shot => window.pose(shot), { ...shot, from })
       // The camera eases to its pose, the ground refines round it and the exposure settles.
       await ticks(page, 240)
       for (const look of looks) {
@@ -178,7 +195,7 @@ try {
   }
 } finally {
   await browser.close()
-  await server.close()
+  await server?.close()
 }
 await writeFile(`${out}/report-${sizes.join('+')}-${backends.join('+')}${tag ? '-' + tag : ''}.json`, JSON.stringify(report, null, 1))
 const bad = report.filter(r => !r.counted || r.errors.length || r.newModules || r.newPipelines)
