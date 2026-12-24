@@ -67,8 +67,11 @@ it.each([373048,1,4242,90210])('keeps the Mire family in step on safe ground thr
     expect(plan!.frogs.map(p => p.kind)).toEqual(expect.arrayContaining(['lantern','crown']))
     expect(desktop.family.plan).toEqual(plan)
     expect(roots.length).toBeGreaterThan(0)
-    expect([...phone.warm].flatMap(w => [...w.precompileMeshes!()]).length).toBeGreaterThan(0)
+    const warmed = [...phone.warm].flatMap(w => [...w.precompileMeshes!()])
     const draws = scene.getObjectsByProperty('isSkinnedMesh',true) as T.SkinnedMesh[]
+    // A separate frog batch must still compile under the loading cover.
+    const ready = new Set(warmed.flatMap(mesh => mesh instanceof T.Mesh ? [mesh.material] : []))
+    for (const draw of draws) expect(ready.has(draw.material)).toBe(true)
     const last = roots.map(() => new T.Vector3())
     const turn = roots.map(() => new T.Quaternion())
     const back = roots[1].getObjectByName('perch')!

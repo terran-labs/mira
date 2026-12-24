@@ -65,11 +65,11 @@ export function greatBlueHeron(ctx: Coat,root: Group): HeronModel {
     const options = {...plumage,axis:[-s,0,0] as [number,number,number]}
     const mantle: Paint = (p,top) => mix(mix(ink,slate,smooth(p.x,-.185,-.029)),silver,.26*top+.16)
     const inner = new Sculpt(ctx,arm,'Shoulder coverts')
-    inner.loft([[-.046,0,-.042*s,.038,.152],[-.05,0,.31*s,.027,.159]],mantle,options)
-    inner.finish()
+    inner.loft([[-.024,0,-.042*s,.038,.114],[-.05,0,.31*s,.027,.149]],mantle,options)
+    const coverts = inner.finish(true)
     const middle = new Sculpt(ctx,wrist,'Secondaries')
-    middle.loft([[-.05,0,-.044*s,.027,.159],[-.04,0,.284*s,.017,.14]],mantle,options)
-    middle.finish()
+    middle.loft([[-.05,0,-.044*s,.027,.15],[-.034,0,.284*s,.017,.112]],mantle,options)
+    const secondaries = middle.finish(true)
     const outer = new Sculpt(ctx,hand,'Slotted primaries')
     outer.loft([[-.04,0,-.032*s,.018,.14],[-.036,0,.18*s,.014,.125],
       [-.049,.013,.286*s,.005,.074]],mantle,options)
@@ -79,7 +79,7 @@ export function greatBlueHeron(ctx: Coat,root: Group): HeronModel {
       outer.loft([[x,0,.103*s,.005,.01],[x-.017,.012,.235*s,.006,.0107],
         [x-.023-.014*i,.037,reach*s,.002,.006]],ink,{...options,rings:7,steps:2})
     }
-    outer.finish()
+    const primaries = outer.finish(true)
     const thigh = joint(body,'leg'+id,-.044,-.072,.048*s)
     const shin = joint(thigh,'hock'+id,0,-.235)
     const leg = new Sculpt(ctx,thigh,'Chestnut leggings')
@@ -94,7 +94,7 @@ export function greatBlueHeron(ctx: Coat,root: Group): HeronModel {
     }
     foot.tube([[0,-.25,0,.003],[-.047,-.26,0,.001]],reed,5,1)
     foot.finish()
-    return { s, arm, wrist, hand, thigh, shin }
+    return { s, arm, wrist, hand, coverts, secondaries, primaries, thigh, shin }
   })
   return {
     span:1.906,length:1.12,perch:new Vector3(-.044,-.568,0),beakTip,
@@ -114,13 +114,22 @@ export function greatBlueHeron(ctx: Coat,root: Group): HeronModel {
       jaw.rotation.z = -.16*unit(p.beak)
       tail.rotation.set(p.tailTwist,0,p.tailPitch)
       tail.scale.z = .64+.36*unit(p.tail)
-      for (const { s,arm,wrist,hand,thigh,shin } of limbs) {
+      for (const { s,arm,wrist,hand,coverts,secondaries,primaries,thigh,shin } of limbs) {
         const flex = unit(p.flex)*spread
         const beat = MathUtils.clamp(p.flap,-1,1)*spread
         const rise = spread*p.dihedral
-        arm.rotation.set(-s*(rise+.81*beat),-s*(1.45*fold+.38*flex),1.19*fold+.14*fluff,'YXZ')
-        wrist.rotation.set(-s*.22*beat,s*(2.92*fold+.76*flex),0,'YXZ')
-        hand.rotation.set(s*.37*beat,-s*(2.97*fold+.61*flex),0,'YXZ')
+        // Fold the bones in the horizontal plane. Roll only the feathers
+        // onto the flank so the wrist cannot swing up behind the neck.
+        arm.position.set(.074-.036*fold,.042-.021*fold,s*(.096+.019*fold))
+        arm.rotation.set(-s*(rise+.81*beat),-s*(1.47*fold+.38*flex),.14*fluff*spread,'YXZ')
+        wrist.rotation.set(-s*.22*beat,s*(3.01*fold+.76*flex),0,'YXZ')
+        hand.rotation.set(s*.37*beat,-s*(3.20*fold+.61*flex),0,'YXZ')
+        coverts.rotation.z = 1.49*fold
+        secondaries.rotation.z = 1.57*fold
+        primaries.rotation.z = 1.53*fold
+        coverts.scale.x = 1-.47*fold
+        secondaries.scale.x = 1-.53*fold
+        primaries.scale.x = 1-.49*fold
         const lift = Math.max(0,s*rest)
         const step = unit(p.step)*legs*(1-Math.abs(rest))
         const phase = s*Math.sin(p.stride)
