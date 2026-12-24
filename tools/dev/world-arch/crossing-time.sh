@@ -2,15 +2,15 @@
 # World arch (#993): three timed crossings on desktop, on the built game in the real Workers
 # runtime: Alpine to Fire, Desert to Tropic, Mire to Moon.
 #
-#   /Users/vtn/dev/Syn3h/tools/heavy.sh sh tools/dev/world-arch/mac-crossing-time.sh [out dir]
+#   nexus-queue.py add capture <commit> 993-crossing-time --server none --limit 2700 -- 'sh tools/dev/world-arch/crossing-time.sh'
 #
-# Run from this checkout after `npm ci`. One job: it builds, starts the server, drives the three
+# Runs from a checkout with its packages installed, in the queue's folder and port when it gives them. One job: it builds, starts the server, drives the three
 # crossings one after another and stops the server it started, by its recorded process id.
 # Prints each crossing's HOLD lines with the machine load at that moment. A hold measured at a
 # load above the core count is marked and is not a number to report.
 cd "$(dirname "$0")/../../.." || exit 2
-. tools/dev/world-arch/mac-lib.sh
-out=${1:-/tmp/world-arch-crossing-time-$$}
+. tools/dev/world-arch/room-lib.sh
+out=${1:-${NEXUS_OUT:-/tmp/world-arch-crossing-time-$$}}
 mkdir -p "$out" || exit 2
 trap arch_stop EXIT
 trap 'exit 130' INT TERM

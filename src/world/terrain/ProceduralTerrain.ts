@@ -2069,7 +2069,7 @@ export class ProceduralTerrain implements Terrain {
    * then the arch seated on the result. Two orders once put one world's arch on two different
    * grounds (#993), so two players could have disagreed where it stands.
    */
-  private settleGround(holes?: SerializedRealHoleState): void {
+  private settleGround(holes?: SerializedRealHoleState | null): void {
     if (holes) adoptRealHoleState(this.data, holes)
     else applyRealHoleOpenings(this.data)
     // Fire replaces the old snags and crystal props, including their tree colliders.
