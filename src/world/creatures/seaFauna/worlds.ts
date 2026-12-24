@@ -35,7 +35,7 @@ export const isBadlandsSea = (data: Pick<TerrainData, 'settings'>): boolean => l
  */
 export const SAND_GRAZERS: PodOptions = {
   stream: 30, members: 2, minDepth: 5, cruise: 1.1, mill: 0.35, stops: 3,
-  breathEvery: 240, breathFor: 7, cruiseDepth: 3.2, leaps: 0, spyHops: 0, restFor: 55,
+  breathEvery: 240, breathFor: 7, cruiseDepth: 3.2, leaps: 0, spyHops: 0, restFor: 80, stopDepth: 16,
 }
 /** How large the calf is beside its mother. */
 export const CALF_SCALE = 0.55
@@ -80,7 +80,7 @@ export interface BadlandsSeaPlan { sea: SwimSea; bed: SwimSea; drifters: SchoolP
 
 export function planDesertSea(data: TerrainData, s: WhaleSharkSea): DesertSeaPlan {
   const sea = whaleSharkWorldOf(data, s), floor = seaBedOf(data, sea)
-  return { sea, bed: floor.bed, grazers: planPod(sea, SAND_GRAZERS, floor.open), rays: planDwellers(floor.bed, SAND_RAYS, clearSand(floor, 0.2)), silver: planSchools(sea, SILVER_SCHOOLS) }
+  return { sea, bed: floor.bed, grazers: planPod(sea, SAND_GRAZERS, (x, z) => floor.open(x, z) && floor.bed.oceanDepthAt(x, z) <= 16), rays: planDwellers(floor.bed, SAND_RAYS, clearSand(floor, 0.2)), silver: planSchools(sea, SILVER_SCHOOLS) }
 }
 
 export function planMireSea(data: TerrainData, s: WhaleSharkSea): MireSeaPlan {

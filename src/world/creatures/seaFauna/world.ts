@@ -41,9 +41,12 @@ export const TURTLES = 4
  * At each stop it settles on the bed beside the reef for a while, as a resting turtle does,
  * and takes no breath until it lifts off again.
  */
+/** Deepest bed a turtle settles on, metres under the surface: it rests on a shelf, not in the deep. */
+export const REST_BED = 18
+
 export const TURTLE_ROUND: PodOptions = {
   stream: 10, members: 1, minDepth: 5, cruise: 0.9, mill: 0.32, stops: 3,
-  breathEvery: 150, breathFor: 10, cruiseDepth: 4.5, leaps: 0, spyHops: 0, restFor: 75,
+  breathEvery: 150, breathFor: 10, cruiseDepth: 4.5, leaps: 0, spyHops: 0, restFor: 110, stopDepth: REST_BED,
 }
 
 /** The three reef schools, in the modeller's species order (models/reefFish.ts). */
@@ -96,7 +99,7 @@ export function planTropicSea(data: TerrainData, s: WhaleSharkSea): TropicSeaPla
   const floor = seaBedOf(data, sea)
   const turtles: PodPlan[] = []
   for (let i = 0; i < TURTLES; i++) {
-    const plan = planPod(sea, { ...TURTLE_ROUND, stream: TURTLE_ROUND.stream + i }, floor.open)
+    const plan = planPod(sea, { ...TURTLE_ROUND, stream: TURTLE_ROUND.stream + i }, (x, z) => floor.open(x, z) && floor.bed.oceanDepthAt(x, z) <= REST_BED)
     if (plan.members.length) turtles.push(plan)
   }
   return {

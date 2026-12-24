@@ -194,7 +194,7 @@ describe('each family in a game', () => {
   const cases = [
     { planet: 'desert', make: createDesertSeaFauna, at: (p: ReturnType<typeof planDesertSea>) => p.rays.dwellers[0] },
     { planet: 'swamp', make: createMireSeaFauna, at: (p: ReturnType<typeof planMireSea>) => p.hoppers.groups[0] },
-    { planet: 'badlands', make: createBadlandsSeaFauna, at: (p: ReturnType<typeof planBadlandsSea>) => p.rays.dwellers[0] },
+    { planet: 'badlands', make: createBadlandsSeaFauna, at: (p: ReturnType<typeof planBadlandsSea>) => { const k = p.drifters.schools[0]; return k && { x: k.path.xz[0], z: k.path.xz[1] } } },
   ] as const
 
   it.each(cases)('$planet: draws its residents by the camera, holds every pose while paused, and leaves nothing behind', c => {

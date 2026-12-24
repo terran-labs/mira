@@ -98,6 +98,8 @@ interface Spot { x: number; y: number; z: number; hx: number; hz: number; breath
 
 /** Seconds an animal takes to sink onto the bed for a rest, and to lift off it. */
 export const REST_EASE = 14
+/** Fastest a settling animal sinks, metres a second, where the rest is long enough to allow it. */
+export const REST_SINK = 0.4
 /** How far above the bed a resting body's centre lies. */
 export const REST_CLEAR = 0.3
 const centre = { x: 0, z: 0 }, ahead = { x: 0, z: 0 }, held = { x: 0, z: 0 }
@@ -121,7 +123,12 @@ function podSpot(plan: PodPlan, sea: SwimSea, m: number, t: number, out: Spot): 
   let rest = 0
   if (plan.resting[vertex] === 1) {
     const from = plan.path.at[vertex], to = plan.path.at[vertex + 1]
-    rest = smooth((tc - from) / REST_EASE) * smooth((to - tc) / REST_EASE)
+    // The further down the bed is, the longer the settle takes, so it sinks at a glide's pace
+    // and never dives. The settle takes at most three tenths of the rest, so it always lies still
+    // for a good share of it.
+    const drop = Math.max(0, sea.oceanDepthAt(centre.x, centre.z) - o.cruiseDepth)
+    const ease = Math.min((to - from) * 0.3, Math.max(REST_EASE, drop * 1.5 / REST_SINK))
+    rest = smooth((tc - from) / ease) * smooth((to - tc) / ease)
     // The path stands still here, so the heading comes from the plan: the way it arrived,
     // turning over the rest to the way it will leave. Both meet the moving heading at the ends.
     const xz = plan.path.xz, i = vertex * 2

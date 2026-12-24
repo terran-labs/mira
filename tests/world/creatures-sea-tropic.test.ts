@@ -89,9 +89,10 @@ describe('everything stays in the water it was given', () => {
 
   it.each(SEEDS)('seed %i: a turtle settles on the bed for its rest and lifts off again without a jump or a snap of the head', seed => {
     const plan = lagoon(seed), sea = plan.sea
-    const pod = plan.turtles[0]
+    // The first turtle whose round has a shelf to rest on; a lagoon must give at least one of them one.
+    const pod = plan.turtles.find(t => t.resting.indexOf(1) > 0)!
+    expect(pod).toBeTruthy()
     const v = pod.resting.indexOf(1)
-    expect(v).toBeGreaterThan(0)
     const from = pod.path.at[v], to = pod.path.at[v + 1]
     const pose = newSwimPose()
     let settled = 0, px = NaN, py = NaN, pz = NaN, hx = NaN, hz = NaN
