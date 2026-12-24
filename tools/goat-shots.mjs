@@ -10,7 +10,8 @@
  * `billy` (side on), `detail` (the nanny at each of her three levels, from one camera), `bound` (a
  * clip of the band crossing its hill), `aside` (a clip of a buggy driving past), `creep` (a clip of
  * a buggy at walking pace along a granite shelf, through the band that lives on it) and `weave` (the
- * same shelf at twice the pace, weaving, then steered at whichever goat is nearest, to see one touched). Every take is
+ * same shelf at twice the pace, weaving, then steered at whichever goat is nearest, to see one touched), `park` (stills of
+ * a buggy that drives up to a goat, stops beside it and stays) and `belly` (a kid from low down, on the steepest ground it stops on). Every take is
  * found in the band's own plan, and the room's clock starts just before it, so nothing is staged but
  * the buggy. The page's clock advances 1/60 s per drawn frame, so a clip moves as in 60 fps play
  * whatever the headless rate; clips are written as every second frame, for 30 fps.
@@ -26,6 +27,8 @@ const TAKES = flag('takes', 'road,portrait,billy,detail,bound,aside,creep,weave,
 const SEED = Number(flag('seed', 894493)), BAND = Number(flag('band', 0))
 const LEVEL = Number(flag('level', 4)), HOUR = Number(flag('hour', 10))
 const VIEW = { desktop: { width: 1280, height: 720 }, phone: { width: 390, height: 844 } }
+/** The game calls a page a phone by its user agent, not by its size (src/core/device.ts). */
+const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
 setTimeout(() => { console.log('goat-shots: deadline reached, giving up'); process.exit(2) }, 25 * 60 * 1000).unref()
 await mkdir(out, { recursive: true })
 
@@ -187,6 +190,19 @@ const install = async ([band, seconds]) => {
       cue(t + 1, lead); look(eye, body, 40)
       return { t, dist: round(eye.distanceTo(body)), eye: spot(eye), at: spot(body), slope: round(p.pitch) }
     }
+    if (name === 'belly') {
+      let t = t0, best = -1
+      for (let k = 0; k < group.cycle; k += 1) {
+        if (standing(t0 + k)[1] < 7) continue
+        const p = at(t0 + k)[1], lean = Math.abs(p.pitch) + Math.abs(p.roll)
+        if (lean > best) { best = lean; t = t0 + k }
+      }
+      const p = at(t)[1], low = new V(p.x, p.y + .3, p.z), side = Math.atan2(p.hz, p.hx) + Math.PI / 2
+      // From whichever side the ground does not hide it.
+      const eye = [0, Math.PI].map(turn => camera(low, 1.7 * wide, .3, side + turn)).sort((a, b) => sight(b, low) - sight(a, low))[0]
+      cue(t + 1, lead); look(eye, low, 34)
+      return { t, lean: round(best), pitch: round(p.pitch), roll: round(p.roll), dist: round(eye.distanceTo(low)), eye: spot(eye), at: spot(low) }
+    }
     if (name === 'bound') {
       // The five seconds in which the band covers the most ground at a bound.
       let t = t0, best = -1
@@ -204,9 +220,9 @@ const install = async ([band, seconds]) => {
       cue(t, lead); look(eye, all, phone ? 50 : 36)
       return { t, bounding: best, reach: round(reach), dist: round(eye.distanceTo(all)), eye: spot(eye), at: spot(all) }
     }
-    if (name === 'creep' || name === 'weave' || name === 'touch') {
+    if (name === 'creep' || name === 'weave' || name === 'touch' || name === 'park') {
       const touch = name === 'touch', weaving = name === 'weave' || touch, pace = weaving ? CARELESS : CREEP
-      const shelf = (s.terrain.data.graniteShelves ?? []).find(l => l.x === home.x && l.z === home.z)
+      const park = name === 'park', shelf = [...s.terrain.data.graniteShelves ?? [], ...s.terrain.data.goatLedges ?? []].find(l => l.x === home.x && l.z === home.z)
       if (!shelf) throw Error(`band ${band} does not live on a shelf`)
       // The shelf's own line, from the way up to it onto the floor.
       const line = []
@@ -233,11 +249,13 @@ const install = async ([band, seconds]) => {
         if (score > best) { best = score; t = t0 + k }
       }
       const spots = at(t).map(nearest), d = spots.reduce((a, q) => a + q.d, 0) / 4, from = Math.max(1, d - 20)
+      // Beside the goat that stands most in the way, its bonnet level with it.
+      const stop = spots.toSorted((a, b) => a.gap - b.gap)[0].d - .6
       const all = middle(poses); all.y += .6
       const [ax, az] = onLine(d - 2), [bx, bz] = onLine(d + 2)
-      const eye = camera(all, 14 * wide, 3, Math.atan2(bz - az, bx - ax) + .75)
+      const eye = camera(all, 14 * wide, park ? 6 : 3, Math.atan2(bz - az, bx - ax) + .75)
       // Two seconds under way before the first recorded frame, at which it is some seventeen metres off.
-      cue(t + 1, lead); follow(eye, all, touch ? (phone ? 34 : 20) : phone ? 55 : 42, touch)
+      cue(t + 1, lead); follow(eye, all, touch || park ? (phone ? 40 : 24) : phone ? 55 : 42, touch || park)
       window.goatDrive = () => {
         const [x, z] = onLine(from), [nx, nz] = onLine(from + 2), dx = (nx - x) / 2, dz = (nz - z) / 2
         s.player.teleport({ x, y: land(x, z) + .8, z }, Math.atan2(-dx, -dz))
@@ -254,7 +272,8 @@ const install = async ([band, seconds]) => {
           }
           const gx = tx - p.x, gz = tz - p.z
           s.game.input.external.x = Math.max(-1, Math.min(1, Math.atan2(fx * gz - fz * gx, fx * gx + fz * gz) / .5))
-          s.game.input.external.y = Math.max(-.3, Math.min(.6, .12 + (pace - Math.hypot(v.x, v.z)) * .5))
+          const left = park ? Math.max(0, stop - at) : Infinity, want = Math.min(pace, 1.2 * left), forward = v.x * fx + v.z * fz
+          s.game.input.external.y = Math.max(-.6, Math.min(.6, (left ? .12 : 0) + (want - (park ? forward : Math.hypot(v.x, v.z))) * (left ? .5 : .8)))
         }, 16)
       }
       return { t, inTheWay: spots.filter(q => q.gap < 2).length, gaps: spots.map(q => round(q.gap)), length: round(shelf.length), dist: round(eye.distanceTo(all)), eye: spot(eye), at: spot(all) }
@@ -331,29 +350,30 @@ let failed = 0
 try {
   for (const size of SIZES) {
     const phone = size === 'phone'
-    const page = await browser.newPage({ viewport: VIEW[size], deviceScaleFactor: phone ? 2 : 1, isMobile: phone, hasTouch: phone })
+    const page = await browser.newPage({ viewport: VIEW[size], deviceScaleFactor: phone ? 2 : 1, isMobile: phone, hasTouch: phone, ...(phone ? { userAgent: PHONE_AGENT } : {}) })
     const errors = []
     page.on('pageerror', e => errors.push(e.message))
     page.on('console', m => { if (m.type() === 'error' && !/WebSocket connection to .* failed/.test(m.text())) errors.push(m.text()) })
     await page.addInitScript(initHook)
     await page.goto(`${base}?planet=alpine&seed=${SEED}&autoplay=1&vehicle=buggy&daydream=0&room=goat-${Date.now().toString(36)}`)
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
-    await page.evaluate(({ level, phone, hour }) => {
+    const profile = await page.evaluate(async () => (await import('/src/core/quality.ts')).resolvedQualityProfile())
+    if (profile !== (phone ? 'mobile' : 'desktop')) throw Error(`the game runs its ${profile} profile on a ${size} page`)
+    await page.evaluate(({ level, hour }) => {
       const { game, params } = window.mira
-      if (phone) params.set('gfx.profile', 1)
       game.quality.setAuto(false); game.quality.setLevel(level === 0 ? 1 : 0); game.quality.setLevel(level)
       params.set('sun.dayLength', 0); params.set('sun.spatialScale', 0); params.set('sun.timeOfDay', hour)
       params.set('bots.keepCount', true); params.set('bots.count', 0)
-    }, { level: LEVEL, phone, hour: HOUR })
+    }, { level: LEVEL, hour: HOUR })
     await page.waitForFunction(l => window.mira.game.quality.governor.level === l, LEVEL, { timeout: 120000 })
     await veil(page)
     const world = await page.evaluate(install, [BAND, SECONDS])
-    console.log(JSON.stringify({ size, world }))
+    console.log(JSON.stringify({ size, profile, world }))
     for (const name of TAKES) {
-      const entry = { size, name, level: LEVEL, hour: HOUR, world }
+      const entry = { size, profile, name, level: LEVEL, hour: HOUR, world }
       report.push(entry)
       try {
-        const driven = name === 'aside' || name === 'creep' || name === 'weave' || name === 'touch', clip = driven || name === 'bound'
+        const driven = name === 'aside' || name === 'creep' || name === 'weave' || name === 'touch' || name === 'park', clip = driven || name === 'bound'
         entry.take = await page.evaluate(([n, lead, phone]) => window.goatTake(n, lead, phone), [name, 3, phone])
         // The camera settles and the goats are about their business before anything is recorded.
         await ticks(page, 30); await run(page); await veil(page)
@@ -367,6 +387,12 @@ try {
             entry.frames.push(await shot(page, `${out}/${size}-detail-${level}.png`))
           }
           await page.evaluate(() => window.goatLevel(null))
+        } else if (name === 'park') {
+          await page.evaluate(() => window.goatDrive())
+          entry.frames = []
+          // It drives up in some thirteen seconds. The goat may stay in its bubble for ten more.
+          for (let f = 0; f < 9; f++) { await ticks(page, 210); entry.frames.push(await shot(page, `${out}/${size}-park-${f}.png`)) }
+          await page.evaluate(() => window.goatStop())
         } else if (!clip) entry.frames = [await shot(page, `${out}/${size}-${name}.png`)]
         else {
           const dir = `${out}/${size}-${name}`
