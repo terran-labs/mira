@@ -25,9 +25,9 @@ export const buildPenguin: IceBuilder<PenguinPose> = (ctx, scale = 1) => {
   suit.loft([
     [-.051,-.285,0,.019,.031],[-.027,-.251,0,.078,.086],[-.012,-.181,0,.13,.117],
     [0,-.071,0,.158,.135],[0,.029,0,.154,.136],[.015,.126,0,.136,.122],
-    // The throat is the body's own surface up to the head's pivot, where it is a hair wider than
-    // the hood and then closes inside it. Two rows through the throat carry the bib's edge.
-    [.017,.172,0,.122,.112],[.018,.215,0,.107,.103],[.018,.262,0,.05,.05],
+    // Match the hood at the pivot and round the hidden cap so the
+    // last visible row doesn't tip sharply into the head.
+    [.017,.172,0,.115,.11],[.018,.219,0,.102,.102],[.018,.264,0,.09,.09],
   ], p => {
     // Black runs down the back and round the throat. The bib ends in one curve, highest at the
     // middle of the throat and falling toward the flippers; both edges are blended over a row
@@ -35,19 +35,15 @@ export const buildPenguin: IceBuilder<PenguinPose> = (ctx, scale = 1) => {
     const front = smooth(p.x - (-.014 + Math.max(0,p.y-.085)*.51), -.02, .02)
     const under = smooth(BIB_TOP - BIB_FALL*(p.z/.11)**2 - p.y, -.014, .014)
     return mix(night, snow, front*under)
-  }, skin)
+  }, { ...skin, rings: 15 })
   suit.finish()
   const cap = new Sculpt(ctx,head,'Velvet hood')
-  // The hood was a shell wider than the chest it hung over: it read as a helmet with a lip, and
-  // its lower ring came through the white bib in black tassels. It is now a ball and socket. Below
-  // the head's pivot the hood is a sphere about that pivot, a hair smaller than the body there, so
-  // at rest it is inside the body and the two meet as one surface at the pivot's height; when the
-  // head turns or lifts (it lifts most of a right angle on a belly slide) the same sphere turns in
-  // place and nothing opens or pokes through. More rings and steps round the crown at the near level.
+  // A matching ring count keeps the black hood flush with the throat.
+  // Below the pivot the hood turns inside the bib on a spherical collar.
   cap.loft([
-    [0,-.1,0,.025],[0,-.075,0,.07],[0,-.035,0,.098,.096],[.002,0,0,.104,.1],[.006,.05,0,.097,.095],
+    [0,-.1,0,.025],[0,-.075,0,.069],[0,-.035,0,.096],[0,0,0,.102],[.006,.05,0,.097,.095],
     [.011,.095,0,.087,.085],[.015,.128,0,.07,.069],[.016,.15,0,.042,.042],[.016,.163,0,.01],
-  ], black, { ...skin, rings: 16, steps: 3 })
+  ], black, { ...skin, rings: 15, steps: 3 })
   cap.loft([[.071,.072,0,.024,.031],[.106,.073,0,.019,.025],[.15,.071,0,.011,.015],[.168,.068,0,.004]],
     p => p.x > .146 ? horn : night, { ...skin, rings: 8 })
   cap.finish()
@@ -92,6 +88,8 @@ export const buildPenguin: IceBuilder<PenguinPose> = (ctx, scale = 1) => {
       const prone = unit(p.prone), display = unit(p.display)*(1-prone)
       const gait = unit(p.gait)*(1-MathUtils.smoothstep(prone,0,.5))
       body.rotation.set(.19*gait*Math.sin(p.stride),0,-Math.PI/2*prone)
+      // Tipped over about its middle a penguin's belly would hang a hand's breadth off the ice: let it down.
+      body.position.y = -.161*MathUtils.smoothstep(prone,.3,1)
       look(head, eyes, p, .62, 1.47*prone + 1.1*display)
       jaw.rotation.z = -.32*unit(p.bill)
       for (const {s,wing,foot} of limbs) {

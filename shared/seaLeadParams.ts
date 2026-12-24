@@ -40,3 +40,7 @@ export const seaFloeBasinSize = defineParam({ ...P, id: 'sea.floes.basinSize', l
  * drawn edge all follow it.
  */
 export const seaLeadRagged = defineParam({ ...P, id: 'sea.leads.ragged', label: 'Lead edge raggedness', default: 1, min: 0, max: 1.5, step: 0.1 })
+
+/** Whether these settings open any water in a frozen sea: what must be ready before the first lead is reached. */
+export const seaLeadsWanted = (): boolean =>
+  seaLeadCount.value > 0 || seaLeadPools.value > 0 || seaLeadGreatCount.value > 0 || seaFloeBasins.value > 0

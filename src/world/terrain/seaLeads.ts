@@ -32,8 +32,14 @@ export const LEAD_LAND_CLEAR = 40
 export const LEAD_SITE_CLEAR = 90
 /** The ice top under open water sits this far below the bed, so the bed is the contact. */
 const UNDER_BED = 3
+/** Starts tried for each great lead, the most tried for all of them, and the shortest kept, metres. */
+const GREAT_TRIES = 60
+const GREAT_TRY_BUDGET = 300
+export const GREAT_MIN_LENGTH = 400
 /** Below this much under the sea level the ice top counts as water. */
 export const LEAD_WATER_EPS = 0.02
+/** The level leads are cut at on a world with no frozen sea: far under any ground, and finite, because shaders read it. */
+export const NO_SEA_LEVEL = -1e6
 
 /**
  * The ragged edge (#892): real lead edges are irregular at every scale, so the signed edge distance
@@ -223,9 +229,10 @@ export function planLeads(data: TerrainData, sea: number, o: LeadOptions): LeadP
   const outer = (open: number): number => open + o.shelf
 
   /** A wandering chain from (x, z): `segments` capsules over `length` metres, widest open water `widest`, thin at both ends to `endOpen`. */
-  const chainFrom = (salt: number, segments: number, length: number, widest: number, endOpen: number): number[] => {
+  const chainFrom = (salt: number, segments: number, length: number, widest: number, endOpen: number, flip = false): number[] => {
     let x = pick(salt, 1), z = pick(salt, 2)
     let [dx, dz] = hashedDirection(seed, salt, 3)
+    if (flip) { dx = -dx; dz = -dz }
     const seg = length / segments
     const chain: number[] = []
     const thin = Math.max(0, Math.min(1, 1 - endOpen / widest))
@@ -264,15 +271,36 @@ export function planLeads(data: TerrainData, sea: number, o: LeadOptions): LeadP
     }
   }
   // Great leads (#1019): long wandering cracks, landmarks from the air, tapering to a narrow end.
+  // Each one gets up to GREAT_TRIES starts, each grown both ways along its hashed heading. The first
+  // that runs its whole planned length is taken; failing that, the longest of them, if it reaches
+  // GREAT_MIN_LENGTH (the owner asked for "giant cracks in this ice", so a world should have one).
+  // Length comes only from more tries: every clearance holds as for any other lead.
   const greatCount = scaled(o.great, 5)
-  for (let i = 0, tries = 0, made = 0; made < greatCount && tries < 200; tries++, i++) {
-    const salt = 2000 + i
-    const segments = 12 + (hash2(salt, 7, seed) % 5)
-    const length = (o.greatLength ?? 1100) * (0.82 + 0.36 * unit(hash2(salt, 8, seed)))
-    const widest = (o.greatWidth ?? 58) * (0.78 + 0.42 * unit(hash2(salt, 9, seed)))
-    const chain = chainFrom(salt, segments, length, widest, 6)
-    // Most of its length, or it is not a great lead.
-    if (chain.length >= 5 * Math.ceil(segments * 0.75)) { shapes.push(chain); kinds.push(LEAD_KIND.great); made++ }
+  for (let slot = 0, i = 0; slot < greatCount && i < GREAT_TRY_BUDGET; slot++) {
+    let best: number[] | null = null, bestLen = 0, bestWidest = 0, full = false
+    for (let t = 0; t < GREAT_TRIES && i < GREAT_TRY_BUDGET && !full; t++, i++) {
+      const salt = 2000 + i
+      const segments = 12 + (hash2(salt, 7, seed) % 5)
+      const length = (o.greatLength ?? 1100) * (0.82 + 0.36 * unit(hash2(salt, 8, seed)))
+      const widest = (o.greatWidth ?? 58) * (0.78 + 0.42 * unit(hash2(salt, 9, seed)))
+      for (const flip of [false, true]) {
+        const chain = chainFrom(salt, segments, length, widest, 6, flip)
+        const n = chain.length / 5, len = n * length / segments
+        if (len > bestLen) { best = chain; bestLen = len; bestWidest = widest }
+        if (n === segments) { full = true; break }
+      }
+    }
+    // A complete chain is kept whatever its length: `sea.leads.greatLength` goes down to 300 m.
+    if (!best || !(full || bestLen >= GREAT_MIN_LENGTH)) continue
+    // A chain stopped short has a full-width end where it stopped: taper that end as a lead's end.
+    const n = best.length / 5
+    for (let k = 0; k < n; k++) {
+      const m = (k + 0.5) / n, taper = 1 - (2 * m - 1) * (2 * m - 1) * Math.max(0, Math.min(1, 1 - 6 / bestWidest))
+      const r = Math.min(best[k * 5 + 4], outer(bestWidest * 0.5 * taper))
+      const ax = best[k * 5], az = best[k * 5 + 1], bx = best[k * 5 + 2], bz = best[k * 5 + 3]
+      if (r < best[k * 5 + 4] && fits(ax, az, r) && fits(bx, bz, r) && fits((ax + bx) / 2, (az + bz) / 2, r)) best[k * 5 + 4] = r
+    }
+    shapes.push(best); kinds.push(LEAD_KIND.great)
   }
   const before = shapes.length
   // Polynyas: one capsule each, short and round.
@@ -449,6 +477,36 @@ export function nearestLead(plan: LeadPlan, x: number, z: number, reach: number,
 }
 
 /**
+ * Hand `found` the open water of the plan that `hidden` does not rule out, as circles on the ground that hold
+ * all of it, ragged edge included. Each lead is taken whole at its image nearest (x, z), the one the ice is cut
+ * at (seaIce.ts updateSeaLeadSlots). The water is drawn only where these lie (#1019): drawn unseen, it still has
+ * the picture behind it copied every frame. A capsule is asked about whole first and then a width at a time, so
+ * a crack with its near half behind the camera and its far half past the horizon is out of sight.
+ */
+export function openWaterInSight(plan: LeadPlan, x: number, z: number, hidden: (cx: number, cz: number, radius: number) => boolean,
+  found: (cx: number, cz: number, radius: number) => void): void {
+  const { caps, shapes, size } = plan, pad = RAGGED_AMP * plan.ragged + 1
+  for (let s = 0; s + 1 < shapes.length; s++) {
+    const a = shapes[s], b = shapes[s + 1]
+    let sx = 0, sz = 0
+    for (let k = a * 5; k < b * 5; k += 5) { sx += caps[k] + caps[k + 2]; sz += caps[k + 1] + caps[k + 3] }
+    const n = 2 * (b - a)
+    const ox = size > 0 ? size * Math.round((x - sx / n) / size) : 0, oz = size > 0 ? size * Math.round((z - sz / n) / size) : 0
+    for (let k = a * 5; k < b * 5; k += 5) {
+      const ax = caps[k] + ox, az = caps[k + 1] + oz, vx = caps[k + 2] - caps[k], vz = caps[k + 3] - caps[k + 1]
+      const length = Math.hypot(vx, vz), r = caps[k + 4] + pad
+      if (hidden(ax + vx / 2, az + vz / 2, length / 2 + r)) continue
+      // Circles no more than a radius apart along the centre line, wide enough to meet at the capsule's side.
+      const steps = Math.ceil(length / r), radius = steps ? Math.hypot(length / steps / 2, r) : r
+      for (let i = 0; i <= steps; i++) {
+        const t = steps ? i / steps : 0, cx = ax + vx * t, cz = az + vz * t
+        if (!hidden(cx, cz, radius)) found(cx, cz, radius)
+      }
+    }
+  }
+}
+
+/**
  * Metres inside open water at least `depth` deep at (x, z): positive inside, negative outside, never
  * changing faster than a metre per metre. The shelving ice (2.6 m down per `shelf` metres, starting
  * one grid cell inside the edge) is what makes the edge shallow; planning keeps the bed at least
@@ -520,40 +578,73 @@ export function iceTopAt(data: TerrainData, grid: Float32Array, x: number, z: nu
 export const SHELF_BED_CLEAR = 0.3
 /** How far under the bed a shelf vertex at the floor is sunk, so the ground wins there cleanly. */
 export const SHELF_UNDER_BED = 0.8
+/**
+ * The shelf lies at least this far under the sea, metres. The hole is cut a grid cell further out than the ice
+ * starts to drop (iceTopGrid), so just inside the drawn edge the ice underfoot is still level with the sea. It has
+ * to be drawn there, clear of the water's own plane.
+ */
+export const SHELF_SKIN = 0.15
+
+/** A shelf tile's side, metres (rounded to whole grid cells). */
+export const SHELF_TILE = 256
+
+export interface ShelfTile {
+  /** Tile centre in tile metres, and the ground circle that contains it. */
+  cx: number; cz: number; radius: number
+  /** Its lowest point, metres. Its highest is under the sea's surface. */
+  bottom: number
+  /** Its run of the shelf's `indices`. */
+  start: number; count: number
+}
+
+export interface LeadShelf { positions: Float32Array; indices: Uint32Array; tiles: ShelfTile[] }
 
 /**
- * The submerged shelf as a mesh: every grid cell where the ice top lies below the sea level and
- * clear of the bed, on the same triangles as the ice collider (HeightSampler's split), so the ramp a
+ * The submerged shelf as a mesh: every grid cell the hole reaches where the ice top is clear of the bed,
+ * level ice beside the edge included, on the same triangles as the ice collider (HeightSampler's split), so the ramp a
  * player sees under the lead's water is exactly the ramp they drive up. Where the ramp reaches the
  * floor, the ground draws it (the floor the collider has there is the bed) and the shelf dips under
  * the ground. Positions are in world metres on the tile; `null` when there is no shelf.
+ *
+ * Cut into square tiles, each a run of `indices` over the shared positions. Each is drawn at its own image
+ * nearest the camera: as one mesh, the shelf of a lead just across the world's seam was a whole world away, and
+ * its edge showed deep water over solid ice. Tiles over the horizon or behind the camera are not drawn.
  */
-export function shelfGeometry(data: TerrainData, plan: LeadPlan, tops: Float32Array): { positions: Float32Array; indices: Uint32Array } | null {
+export function shelfGeometry(data: TerrainData, plan: LeadPlan, tops: Float32Array, tile = SHELF_TILE): LeadShelf | null {
   const n = data.resolution, cell = data.cell, half = data.size / 2, sea = plan.sea, h = data.heights
-  const wet = (i: number) => tops[i] < sea - LEAD_WATER_EPS && tops[i] > h[i] + SHELF_BED_CLEAR
+  // Drawn ice stops at the lead's edge. A cell whose corners are all further than a cell from the edge has none in it.
+  const wet = (i: number, x: number, z: number) => tops[i] > h[i] + SHELF_BED_CLEAR && (tops[i] < sea - LEAD_WATER_EPS || leadEdgeAt(plan, x, z) < cell)
+  const open = new Uint8Array(n * n)
+  for (let iz = 0; iz < n; iz++) for (let ix = 0; ix < n; ix++) if (wet(iz * n + ix, -half + ix * cell, -half + iz * cell)) open[iz * n + ix] = 1
   const index = new Int32Array(n * n).fill(-1)
   const pos: number[] = [], idx: number[] = []
   const vertex = (i: number): number => {
     if (index[i] < 0) {
       index[i] = pos.length / 3
       const ix = i % n, iz = (i - ix) / n
-      // A centimetre under the sea at the rim, so the shelf never shares the water surface's plane;
-      // under the ground at the floor, so it never shares the bed's.
-      const top = Math.min(sea - 0.01, tops[i])
+      // Never on the water surface's plane at the rim; under the ground at the floor, so never on the bed's.
+      const top = Math.min(sea - SHELF_SKIN, tops[i])
       const y = top <= h[i] + SHELF_BED_CLEAR ? h[i] - SHELF_UNDER_BED : top
       pos.push(-half + ix * cell, y, -half + iz * cell)
     }
     return index[i]
   }
-  for (let iz = 0; iz < n - 1; iz++) for (let ix = 0; ix < n - 1; ix++) {
-    const i = iz * n + ix
-    if (!wet(i) && !wet(i + 1) && !wet(i + n) && !wet(i + n + 1)) continue
-    const a = vertex(i), b = vertex(i + 1), c = vertex(i + n), d = vertex(i + n + 1)
-    // Wound to face up (+Y), split as the collider is: (00, 10, 01) and (11, 01, 10).
-    idx.push(a, c, b, d, b, c)
+  const tiles: ShelfTile[] = [], across = Math.max(1, Math.round(tile / cell)), wide = across * cell
+  for (let tz = 0; tz < n - 1; tz += across) for (let tx = 0; tx < n - 1; tx += across) {
+    const start = idx.length
+    let bottom = sea
+    for (let iz = tz; iz < Math.min(n - 1, tz + across); iz++) for (let ix = tx; ix < Math.min(n - 1, tx + across); ix++) {
+      const i = iz * n + ix
+      if (!open[i] && !open[i + 1] && !open[i + n] && !open[i + n + 1]) continue
+      const a = vertex(i), b = vertex(i + 1), c = vertex(i + n), d = vertex(i + n + 1)
+      bottom = Math.min(bottom, pos[a * 3 + 1], pos[b * 3 + 1], pos[c * 3 + 1], pos[d * 3 + 1])
+      // Wound to face up (+Y), split as the collider is: (00, 10, 01) and (11, 01, 10).
+      idx.push(a, c, b, d, b, c)
+    }
+    if (idx.length > start) tiles.push({ cx: -half + tx * cell + wide / 2, cz: -half + tz * cell + wide / 2, radius: wide * Math.SQRT1_2, bottom, start, count: idx.length - start })
   }
   if (!idx.length) return null
-  return { positions: Float32Array.from(pos), indices: Uint32Array.from(idx) }
+  return { positions: Float32Array.from(pos), indices: Uint32Array.from(idx), tiles }
 }
 
 /**
@@ -629,8 +720,12 @@ export function leadWallTiles(plan: LeadPlan): WallTile[] {
     const key = tj * tilesAcross + ti
     let p = pos.get(key), n = nor.get(key)
     if (!p || !n) { p = []; n = []; pos.set(key, p); nor.set(key, n) }
-    end(x0, z0, p, n)
-    end(x1, z1, p, n)
+    // Always with the ice on the same hand, so every face is wound to look up and out: one wound the other way is
+    // lit as if from below and shows as a beige patch in the lip.
+    const [gx, gz] = grad(mx, mz)
+    const turned = (x1 - x0) * gz - (z1 - z0) * gx < 0
+    end(turned ? x1 : x0, turned ? z1 : z0, p, n)
+    end(turned ? x0 : x1, turned ? z0 : z1, p, n)
   }
   for (let bj = 0; bj < nb; bj++) for (let bi = 0; bi < nb; bi++) {
     const k = bj * nb + bi

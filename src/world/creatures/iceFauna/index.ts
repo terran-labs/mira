@@ -26,6 +26,7 @@ import { faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/f
 import { resolvedQualityProfile } from '../../../core/quality'
 import type { Game } from '../../../core/Game'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
+import { markStaticCurveTree, overHorizon } from '../../curve'
 import { dayNow } from '../../sky/dayCycle'
 import { LOOK_GLACIAL } from '../../terrain/glacialFields'
 import type { TerrainData } from '../../terrain/generate'
@@ -42,8 +43,9 @@ import { LEAD_FILES, crossingPenguinAt, planLeadCrossings, type LeadCrossing } f
 import { leadDepthAt, narwhalAt, planNarwhals, type NarwhalPod } from './narwhals'
 import { currentSeaLeads, seaLeadRevision } from '../../terrain/seaIce'
 import { leadEdgeAt, type LeadPlan } from '../../terrain/seaLeads'
+import { seaLevel } from '../../seaLevel'
 import { buildFox, buildNarwhal, buildPenguin, buildSeal, type FoxPose, type IceModel, type PenguinPose, type SealPose, type WhalePose } from './models'
-import { planIce, type IcePlan, type IceWorld } from './plan'
+import { FOXES, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, planIce, type IcePlan, type IceWorld } from './plan'
 import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, newWhalePose, penguinAt, sealAt, type IceBody } from './pose'
 
 export interface IceFaunaContext {
@@ -69,6 +71,8 @@ export const PENGUIN_LEVELS = [9, 30, 150] as const
 export const SEAL_LEVELS = [14, 46, 220] as const
 export const FOX_LEVELS = [9, 30, 140] as const
 export const NARWHAL_LEVELS = [16, 50, 240] as const
+/** Room round an animal's middle, sideways and up, before the planet's curve is taken to hide it, metres: more than any of them measures. */
+const HORIZON_ROOM = 3
 /** How close and how slow a person must be before an animal takes an interest. */
 const CURIOUS_RANGE = 14
 const CURIOUS_SPEED = 1.6
@@ -125,7 +129,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
   let pod: NarwhalPod | null = null
   let leadsNow: LeadPlan | null = null
   const current = (): IcePlan => {
-    const ice = worldLavaAltitude.value
+    const ice = currentSeaLeads()?.sea ?? worldLavaAltitude.value
     const rev = seaLeadRevision()
     if (ice !== key || rev !== leadKey) {
       key = ice; leadKey = rev
@@ -166,12 +170,18 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     Array.from({ length: 8 }, (_, k) => make(buildPenguin, crossings[i]?.members[k]?.scale ?? 1, `Lead penguin ${i}.${k}`, newPenguinPose())))
   // The narwhal pod: three adults and a calf, on the ice skin.
   const narwhals: Animal<WhalePose>[] = [0, 1, 2, 3].map(m => make(buildNarwhal, pod?.members[m]?.scale ?? (m === 3 ? 0.55 : 1), `Narwhal ${m}`, newWhalePose()))
-  const penguins: Animal<PenguinPose>[][] = plan.files.map((f, i) =>
-    f.members.map((m, k) => make(buildPenguin, m.scale, `Penguin ${i}.${k}`, newPenguinPose())))
-  const seals = plan.seals.map((s, i) => make(buildSeal, s.scale, `Weddell seal ${i}`, newSealPose()))
-  const foxes = plan.foxes.flatMap((r, i) => [0, 1].map(w => make(buildFox, r.scales[w], `Arctic fox ${i}.${w}`, newFoxPose(), furred)))
+  // The slope files, seals and foxes likewise: a lead that opens or closes, or a settled sea, can
+  // replan more of them than the first plan held (#1019). Sizes come from the first plan where it
+  // has the animal; a later plan's own sizes do not rebuild anything. The budget test counts the maximum.
+  const penguins: Animal<PenguinPose>[][] = Array.from({ length: PENGUIN_FILES }, (_, i) =>
+    Array.from({ length: PENGUIN_FILE_MOST }, (_, k) => make(buildPenguin, plan.files[i]?.members[k]?.scale ?? 1, `Penguin ${i}.${k}`, newPenguinPose())))
+  const seals = Array.from({ length: SEALS }, (_, i) => make(buildSeal, plan.seals[i]?.scale ?? 1, `Weddell seal ${i}`, newSealPose()))
+  const foxes = Array.from({ length: FOXES }, (_, i) => [0, 1].map(w => make(buildFox, plan.foxes[i]?.scales[w] ?? 1, `Arctic fox ${i}.${w}`, newFoxPose(), furred))).flat()
   smoothBatch.build(group, skin.fur, skin.polished, !mobile)
   furBatch.build(group, fur.fur, skin.polished, !mobile)
+  // The pod swims under the ice, where the sun's shadows never fall: none of it is drawn into them (#1019).
+  for (const part of group.children) if (part.name.startsWith('Narwhal')) part.castShadow = false
+  markStaticCurveTree(group)
 
   // Force fields, as the other families keep them.
   const fieldPool: CreatureShieldVisual[] = [new CreatureShieldVisual(scene)]
@@ -212,7 +222,9 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     const field = fieldPool[0]
     if (field) { field.prepareForWarm(camera); fieldWarming = true; yield field.mesh }
   }
-  if (typeof game.add === 'function') game.add({ precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes, dispose() {} }, 'Glacial fauna warm-up')
+  // Removed with the family (#1019): one left behind per world build would pile up in the game.
+  const warmUp = { precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes, dispose() {} }
+  if (typeof game.add === 'function') game.add(warmUp, 'Glacial fauna warm-up')
 
   const eye = new THREE.Vector3()
   let shown = Number.NaN
@@ -249,14 +261,23 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     return Math.max(-reach, Math.min(reach, -d)) // + is to the animal's right
   }
 
+  /** Metres the ice stands above the level the plan was made for: 0 except while the sea glides (leadKeeper.ts). */
+  let lift = 0
   /** Place, level and show one animal; false when it is out of range. */
   const place = (a: Animal<unknown>, levels: readonly number[], reach: number, size: number): boolean => {
     const b = a.body
+    // While the sea glides the animals on the ice and in the leads go with it; those on land stay on the land.
+    if (lift !== 0) {
+      const land = ctx.sampler.heightAt(b.x, b.z)
+      b.y += Math.max(land, world.ice + lift) - Math.max(land, world.ice)
+    }
     a.x = b.x + Math.round((eye.x - b.x) / size) * size
     a.z = b.z + Math.round((eye.z - b.z) / size) * size
     const dx = a.x - eye.x, dy = b.y - eye.y, dz = a.z - eye.z
     const d2 = dx * dx + dy * dy + dz * dz
-    a.root.visible = d2 < (levels[2] * reach) ** 2
+    // Out of range, or down behind the planet's curve: from a driver's seat that hides the seals and narwhals past
+    // about 170 m. Penguins and foxes are out of range before that.
+    a.root.visible = d2 < (levels[2] * reach) ** 2 && !overHorizon(a.x, a.z, HORIZON_ROOM, b.y + HORIZON_ROOM)
     if (!a.root.visible) { releaseField(a); forget(a.notice); return false }
     a.root.userData.level = d2 > (levels[1] * reach) ** 2 ? 2 : d2 > (levels[0] * reach) ** 2 ? 1 : 0
     const stand = a.model.stand * a.root.children[0].scale.x
@@ -270,6 +291,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
 
   const update = (seconds: number): void => {
     const p = current()
+    lift = seaLevel() - world.ice
     camera.getWorldPosition(eye)
     if (!Number.isFinite(eye.x + eye.y + eye.z)) return
     if (fieldWarming) { fieldWarming = false; for (const field of fieldPool) field.resetForPool() }
@@ -430,6 +452,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
       disposed = true
       unregisterWildlife()
       unregisterMarks()
+      if (typeof game.remove === 'function') game.remove(warmUp, false)
       for (const file of [...penguins, ...crossers]) for (const a of file) { a.field?.dispose(); a.field = undefined }
       for (const a of [...seals, ...foxes, ...narwhals]) { a.field?.dispose(); a.field = undefined }
       for (const field of fieldPool) field.dispose()

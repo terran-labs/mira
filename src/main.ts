@@ -60,7 +60,7 @@ import { mountWhaleSharks } from './world/water/whaleSharks/mount'
 import { mountFloes } from './world/terrain/floes/mount'
 import type { FloeRider } from './world/terrain/floes/Floes'
 import type { LeadPlan } from './world/terrain/seaLeads'
-import { setVehicleDeflector, setWorldPeople, setWorldVehicles, type WorldPerson } from './world/people'
+import { setVehicleDeflector, setWorldPeople, setWorldVehicles, worldPeople, type WorldPerson } from './world/people'
 import { setActiveShots } from './world/disturbance'
 import { setCreatureRoom } from './world/creatures/events'
 import type { TerrainData } from './world/terrain/generate'
@@ -68,6 +68,7 @@ import { BOT_ID_BASE, DEFAULT_TRIM, isBotId } from '../shared/protocol'
 import { ChatCard } from './ui/chat/ChatCard'
 import { voiceSwitches } from './voice/switches'
 import { HostBanter } from './bots/banter/HostBanter'
+import { HornBand } from './bots/HornBand'
 import { ParamPanel } from './ui/ParamPanel'
 import { LobbyAddress } from './ui/LobbyAddress'
 import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from './core/roomAddress'
@@ -359,6 +360,7 @@ async function main(): Promise<void> {
     slot = new PlayerSlot(player)
     // The murk focus keeps the watched vehicle's glass and effects sharp (PostChain.focusSubject).
     post.focusSubject = () => slot.current.object
+    shell.hornVehicle = () => slot.current
     // The sea is not drawn inside the cockpit of whichever vehicle is being driven (vehicleCutout.ts).
     // Skip per-pixel SDF evaluation across the ocean whenever the vehicle is more than 5 m from any water surface.
     setCutoutSubject(() => slot.current, (x, y, z) => {
@@ -1039,6 +1041,14 @@ async function main(): Promise<void> {
     }
     return landPeople
   })
+  // The bots this client drives now and then play a tune on their horns (#1023).
+  game.add(new HornBand({
+    brains: () => bots.remote ? [] : bots.brainList,
+    people: worldPeople,
+    ready: () => shell.playing && !shell.transitioning && net?.race?.phase !== 'countdown' && net?.race?.phase !== 'running',
+    wrap: () => terrain.wrapSize ?? 0,
+    play: (tune, band) => { if (!net?.playBotTune(tune, band)) audio.hornTune(tune, band.map(v => () => v.object.position)) },
+  }), 'Horn band')
   // Every vehicle, bots included: an animal makes room for anything that passes close and fast,
   // and planetary wildlife shields deflect fast oncoming vehicles in a comically bouncy way.
   const landVehicles: WorldPerson[] = []

@@ -114,7 +114,8 @@ export function crossingPenguinAt(cr: LeadCrossing, m: number, world: IceWorld, 
   const u = full < cr.half ? full : full - cr.half
   const nx = cr.nx * side, nz = cr.nz * side // pointing across the lead, from start to finish
   const along = member.across
-  const swimY = cr.sea - 0.15
+  // On its belly in the water it rides low, back and head showing.
+  const swimY = cr.sea - 0.2 * member.scale
   pose.prone = 0; pose.gait = 0; pose.stride = 0; pose.flap = 0; pose.kick = 0; pose.kickPhase = 0
   pose.flipperSpread = 0.15; pose.display = 0; pose.bill = 0; pose.headYaw = 0; pose.headPitch = 0; pose.headRoll = 0
   pose.blink = wrap(t + member.phase, 4.3) < 0.14 ? Math.sin(wrap(t + member.phase, 4.3) / 0.14 * Math.PI) : 0
