@@ -93,6 +93,11 @@ export interface ArchTransitHooks {
   seatAtPad(vehicle: TransitVehicle): void
   /** The far view fills the screen (true, at the crossing) or hands back to the real world (false). */
   fillView?(on: boolean, destination: ArchDestination): void
+  /**
+   * The far pose the far view's picture is drawn from, read at the crossing (null when unknown).
+   * It is only compared with the true arrival for the report: the true site always wins.
+   */
+  pictureSite?(): PortalPose | null
   /** The vehicle is out of the far arch: snap the camera behind it. */
   onArrive?(rotation: THREE.Quaternion, position: THREE.Vector3): void
   /** A vehicle drove at an arch that could not take it. The arch shows it is shut. */
@@ -115,6 +120,12 @@ export interface ArchHoldReport {
   how: 'arch' | 'pad' | 'limit'
   /** True when the destination had been prepared before the crossing. */
   prepared: boolean
+  /**
+   * How far the true far arch stood from the place the far view's picture was drawn from, metres
+   * (in the ground plane, and in height), and the angle between their facings, degrees. Unset
+   * when the picture's place was not known or the far world had no arch.
+   */
+  pictureOffset?: { flat: number; height: number; turn: number }
 }
 
 interface Crossing {
@@ -129,6 +140,9 @@ interface Crossing {
   roomAt: number
   /** Set when the net client has asked whether this entry came by the arch. */
   claimed: boolean
+  /** Where the far view's picture was drawn from at the crossing. */
+  readonly picture: PortalPose | null
+  pictureOffset?: { flat: number; height: number; turn: number }
 }
 
 const _pos = new THREE.Vector3()
@@ -268,7 +282,9 @@ export class ArchTransit {
     if (!begun) { this.shut(destination, 'refused'); return }
     const bodyType = body.bodyType()
     if (bodyType !== this.hooks.heldBodyType) body.setBodyType(this.hooks.heldBodyType, true)
-    this.crossing = { destination, carry, vehicle, bodyType, startedAt: now, prepared, swappedAt: 0, groundAt: 0, roomAt: 0, claimed: false }
+    let picture: PortalPose | null = null
+    try { picture = this.hooks.pictureSite?.() ?? null } catch { /* report only */ }
+    this.crossing = { destination, carry, vehicle, bodyType, startedAt: now, prepared, swappedAt: 0, groundAt: 0, roomAt: 0, claimed: false, picture }
     this.preparedFor = null
     this.hasPrev = false
     this.stepper?.reset()
@@ -328,6 +344,15 @@ export class ArchTransit {
       return true
     }
     this.unhold(c)
+    const truth = site?.pose
+    if (c.picture && truth) {
+      const dot = Math.max(-1, Math.min(1, c.picture.n[0] * truth.n[0] + c.picture.n[1] * truth.n[1] + c.picture.n[2] * truth.n[2]))
+      c.pictureOffset = {
+        flat: Math.hypot(truth.p[0] - c.picture.p[0], truth.p[2] - c.picture.p[2]),
+        height: truth.p[1] - c.picture.p[1],
+        turn: Math.acos(dot) * 180 / Math.PI,
+      }
+    }
     _lin.set(out.linvel.x, out.linvel.y, out.linvel.z)
     _ang.set(out.angvel.x, out.angvel.y, out.angvel.z)
     c.vehicle.teleportPose(_pos, _rot, _lin, _ang)
@@ -355,6 +380,7 @@ export class ArchTransit {
       released: now - c.startedAt,
       how,
       prepared: c.prepared,
+      ...(c.pictureOffset ? { pictureOffset: c.pictureOffset } : {}),
     }
     try { this.hooks.fillView?.(false, c.destination) } catch { /* cosmetic */ }
     console.info(`world arch: held ${Math.round(this.lastHold.released)} ms (${how})`, this.lastHold)
