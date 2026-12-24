@@ -43,12 +43,14 @@ function fairedBody(): CageData {
     }
     for (const id of [10, 11, 20, 21, 22]) v[3 * id + 1] += 650 * study.shoulder
     for (const id of [105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 197, 198, 199,
-      327, 328, 329, 330, 331, 332, 333, 334, 335, 336, 337, 338, 339, 340, 341, 342]) {
+      327, 328, 329, 330, 331, 332, 333, 334, 335, 336, 337, 338, 339, 340, 341, 342, 345, 346]) {
       const i = id * 3
       const [x, y, z] = foil(v[i] / 1000, v[i + 1] / 1000, v[i + 2] / 1000)
-      v[i] = x * 1000
-      v[i + 1] = y * 1000
-      v[i + 2] = z * 1000
+      // The upper fork follows the foil. Blend its knee back to the fixed haunch.
+      const weight = id === 345 ? .72 : 1
+      v[i] += weight * (x * 1000 - v[i])
+      v[i + 1] += weight * (y * 1000 - v[i + 1])
+      v[i + 2] += weight * (z * 1000 - v[i + 2])
     }
     // Carry the stripe round the nose and back across the deck, without moving the cockpit rim.
     for (const id of [46, 48, 49, 120, 123, 125, 126, 128, 129, 131]) {
