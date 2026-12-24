@@ -211,7 +211,8 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
         if (j >= q(3, 2, 1)) continue
         s.tube(
           q(6, 4, 3),
-          q(9, 5, 2),
+          // Four rings is the fewest that hold a root's two flares and its thin shaft (#1013).
+          q(9, 5, 3),
           (t) =>
             o
               .clone()
