@@ -23,8 +23,11 @@ export const GROUND_SHADE_ORDER = -40
 /** Metres above the ground it lies on, with a depth offset on top. */
 const LIFT = .012
 
-/** A unit disc, dark in the middle and clear at its edge. */
-export function shadeGeometry() {
+/** How dark the ground gets right under a body that lies on it. */
+const DARKEST = .42
+
+/** A unit disc, dark in the middle and clear at its edge: by default the falloff a deer's hoof wants. */
+export function shadeGeometry(fall = (r: number) => .3*(1-r*r)**2) {
   const points: number[] = [], colors: number[] = [], indices: number[] = []
   const rings = 4, segments = 16
   for (let i = 0; i <= rings; i++) {
@@ -32,7 +35,7 @@ export function shadeGeometry() {
     for (let j = 0; j < segments; j++) {
       const a = j*Math.PI*2/segments
       points.push(r*Math.cos(a),0,r*Math.sin(a))
-      colors.push(.037,.023,.013,.3*(1-r*r)**2)
+      colors.push(.037,.023,.013,fall(r))
       if (i) {
         const n = segments*i+j, next = segments*i+(j+1)%segments
         indices.push(n-segments,next,n,next,n-segments,next-segments)
@@ -56,6 +59,8 @@ export interface Footprint {
   wide: number
   /** Its lowest point above the root. */
   low: number
+  /** How much of the sky the body hides from the ground under it: 1 lying on it, less up on long legs. */
+  close: number
 }
 
 /**
@@ -65,19 +70,23 @@ export interface Footprint {
  */
 export function footprintOf(index: ArrayLike<number>, at: (vertex: number, out: THREE.Vector3) => void): Footprint {
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), u = new THREE.Vector3(), v = new THREE.Vector3()
-  let area = 0, sx = 0, sz = 0, sxx = 0, szz = 0, low = Infinity
+  let area = 0, sx = 0, sy = 0, sz = 0, sxx = 0, syy = 0, szz = 0, low = Infinity
   for (let i = 0; i < index.length; i += 3) {
     at(index[i], a); at(index[i + 1], b); at(index[i + 2], c)
     low = Math.min(low, a.y, b.y, c.y)
     const w = u.subVectors(b, a).cross(v.subVectors(c, a)).length()
-    const x = (a.x + b.x + c.x) / 3, z = (a.z + b.z + c.z) / 3
-    area += w; sx += w * x; sz += w * z; sxx += w * x * x; szz += w * z * z
+    const x = (a.x + b.x + c.x) / 3, y = (a.y + b.y + c.y) / 3, z = (a.z + b.z + c.z) / 3
+    area += w; sx += w * x; sy += w * y; sz += w * z; sxx += w * x * x; syy += w * y * y; szz += w * z * z
   }
-  if (!(area > 0)) return { x: 0, z: 0, long: 0, wide: 0, low: 0 }
-  const x = sx / area, z = sz / area
+  if (!(area > 0)) return { x: 0, z: 0, long: 0, wide: 0, low: 0, close: 0 }
+  const x = sx / area, y = sy / area, z = sz / area
   // An ellipse's edge lies at twice its spread; the rest is the soft rim that shows round the body.
   const reach = 2.6
-  return { x, z, long: reach * Math.sqrt(Math.max(0, sxx / area - x * x)), wide: reach * Math.sqrt(Math.max(0, szz / area - z * z)), low }
+  const spread = (sum: number, middle: number) => Math.sqrt(Math.max(0, sum / area - middle * middle))
+  const wide = reach * spread(szz, z)
+  // The height of its underside, legs apart: most of the skin lies within one and a half spreads of the middle.
+  const belly = Math.max(0, y - 1.5 * spread(syy, y) - low)
+  return { x, z, long: reach * spread(sxx, x), wide, low, close: wide > 0 ? wide / Math.hypot(wide, belly) : 0 }
 }
 
 const hidden = new THREE.Matrix4().makeScale(0, 0, 0)
@@ -91,7 +100,9 @@ export class GroundShade {
   private shown = 0
 
   constructor(private readonly plans: readonly (Footprint | undefined)[], private readonly ground: Ground, mobile: boolean) {
-    const geometry = shadeGeometry(), n = plans.length
+    // The middle of the disc is hidden by the body itself. What is seen is the ground about its edge, three
+    // quarters of the way out, so the shade is still a third as dark there.
+    const geometry = shadeGeometry(r => DARKEST * (1 - r * r) ** 1.25), n = plans.length
     this.dark = new THREE.InstancedBufferAttribute(new Float32Array(n), 1).setUsage(THREE.StreamDrawUsage)
     geometry.setAttribute('aShade', this.dark)
     const material = scenery(new THREE.MeshBasicNodeMaterial({
@@ -131,7 +142,7 @@ export class GroundShade {
     const cx = x + (plan.x * cos + plan.z * sin) * s, cz = z + (plan.z * cos - plan.x * sin) * s
     const under = this.ground(cx, cz), gap = p.y + plan.low * s - under, room = Math.max(long, wide)
     // Gone by the time the body is its own length up, and none for a swimmer under a sheet of ice.
-    const dark = gap < -.5 * room ? 0 : 1 - THREE.MathUtils.smoothstep(gap, .04, room)
+    const dark = gap < -.5 * room ? 0 : plan.close * (1 - THREE.MathUtils.smoothstep(gap, .04, room))
     this.set(i, dark)
     if (!(dark > 0)) return
     this.shown++
