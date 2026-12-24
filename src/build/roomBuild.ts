@@ -16,7 +16,7 @@
  */
 import {
   BUILD_EDIT_ADDS, BUILD_EDIT_CHARS, BUILD_EDIT_DROPS, BUILD_GUESTS_PART, BUILD_HALVES, BUILD_LIMITS, BuildAssembler, buildEveryone, buildGuestShare,
-  buildParts, buildText, buildTypes, cleanBuildItem, cleanBuildKey, cleanBuildRows, guestLimit, isBuildHalf, liftedPiece,
+  buildParts, buildText, buildTypes, buildWeight, cleanBuildItem, cleanBuildKey, cleanBuildRows, guestLimit, isBuildHalf, liftedPiece,
   type BuildHalf, type BuildRefusal, type BuildType, type WireLift, type WirePath, type WirePiece, type WireScatter, type WireStamp,
 } from '../../shared/buildState'
 import type { ClientMessage, ServerMessage } from '../../shared/protocol'
@@ -408,16 +408,17 @@ export class RoomBuild {
     return row.by !== undefined ? { name: row.by, builder: false } : { name: this.authors.get(row.a)?.name || 'Someone', builder: row.a === 0 }
   }
 
-  /** How many of a type this player has standing, and how many they may. */
+  /** How many of a type this player has standing, and how many they may. A whole base counts as many (buildWeight). */
   allowance(type: BuildType): { used: number; most: number } {
     let used = 0, all = 0, guests = 0
     const half: BuildHalf = type === 'piece' ? 'p' : type === 'plant' ? 'c' : type === 'road' || type === 'river' ? 'r' : 's'
     for (const r of this.halves[half].rows) {
       if (!buildTypes(half, r.wire).includes(type)) continue
-      all++
+      const weight = buildWeight(half, r.wire)
+      all += weight
       const own = r.n ? r.a === this.mineA : r.by === undefined
-      if (own) used++
-      if (r.a !== 0 && !this.authors.get(r.a)?.past || (!r.n && !this.isBuilder)) guests++
+      if (own) used += weight
+      if (r.a !== 0 && !this.authors.get(r.a)?.past || (!r.n && !this.isBuilder)) guests += weight
     }
     const world = BUILD_LIMITS[type]
     if (this.isBuilder) return { used: all, most: world }

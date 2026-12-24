@@ -46,6 +46,12 @@ export const BUILD_KINDS: Readonly<Record<string, 'piece' | 'span' | 'base'>> = 
   'base-overpass': 'base', 'base-skydeck': 'base', 'base-hangar': 'base', 'base-atrium': 'base',
   'base-citadel': 'base', 'base-colonnade': 'base', 'base-star': 'base',
 }
+/**
+ * A whole base is made of 15 to 24 of the parts a piece has one to three of, and is 18,000 to 45,000
+ * triangles near by where a piece is 130 to 5,000. So it counts as this many pieces, or a world of
+ * whole bases would be too much for the devices of everybody in it.
+ */
+export const BUILD_BASE_WEIGHT = 20
 export const BUILD_FINISHES: readonly string[] = ['mire', 'utopian', 'alpine', 'desert', 'volcanic']
 
 export type BuildHalf = 'p' | 's' | 'c' | 'r'
@@ -79,8 +85,9 @@ export function cleanBuildPieces(raw: unknown): WirePiece[] {
   if (!Array.isArray(raw)) return []
   const out: WirePiece[] = []
   const seen = new Set<number>()
+  let weight = 0
   for (const item of raw) {
-    if (out.length >= MAX_BUILD_PIECES) break
+    if (weight >= MAX_BUILD_PIECES) break
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue
     const p = item as Record<string, unknown>
     const form = typeof p.k === 'string' && Object.prototype.hasOwnProperty.call(BUILD_KINDS, p.k) ? BUILD_KINDS[p.k] : undefined
@@ -93,6 +100,9 @@ export function cleanBuildPieces(raw: unknown): WirePiece[] {
       const run = Math.hypot(p.x2 - p.x, p.z2 - p.z)
       if (run < BUILD_SPAN_LEAST - 0.02 || run > BUILD_SPAN_MOST + 0.02 || Math.abs(p.y2 - p.y) > run * SPAN_STEEPEST) continue
     }
+    const adds = form === 'base' ? BUILD_BASE_WEIGHT : 1
+    if (weight + adds > MAX_BUILD_PIECES) continue
+    weight += adds
     seen.add(p.id)
     out.push({
       id: p.id, k: p.k as string, x: round(p.x, 2), y: round(p.y, 2), z: round(p.z, 2),
@@ -244,6 +254,11 @@ export function buildTypes(half: BuildHalf, item: unknown): readonly BuildType[]
   return (item as WireStamp)[0] === 4 ? ['stroke', 'pond'] : ['stroke']
 }
 
+/** How much an item takes of each limit it counts against: one, but for a whole base. */
+export function buildWeight(half: BuildHalf, item: unknown): number {
+  return half === 'p' && BUILD_KINDS[(item as { k: string }).k] === 'base' ? BUILD_BASE_WEIGHT : 1
+}
+
 /** One checked item from untrusted JSON, or undefined. A piece's own id means nothing here: the room's number names it. */
 export function cleanBuildItem(half: BuildHalf, raw: unknown): unknown {
   const item = half === 'p' && raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...raw, id: 1 } : raw
@@ -277,9 +292,9 @@ export function cleanBuildRows(half: BuildHalf, raw: { d: readonly unknown[]; ns
   raw.d.forEach((item, i) => {
     const d = cleanBuildItem(half, item)
     if (d === undefined) return
-    const types = buildTypes(half, d)
-    if (types.some(t => (count[t] ?? 0) >= BUILD_LIMITS[t])) return
-    for (const t of types) count[t] = (count[t] ?? 0) + 1
+    const types = buildTypes(half, d), weight = buildWeight(half, d)
+    if (types.some(t => (count[t] ?? 0) + weight > BUILD_LIMITS[t])) return
+    for (const t of types) count[t] = (count[t] ?? 0) + weight
     out.push({ n: whole(raw.ns[i]), a: whole(raw.as[i]), d })
   })
   return out

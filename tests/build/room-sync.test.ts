@@ -13,8 +13,8 @@ import { BUILD_META_KEY, BUILD_STORE_KEYS, IDLE_RESET_MS, buildHalfKey, Room } f
 import { MAX_NAME_LENGTH, encodeState } from '../../shared/protocol'
 import { REJOIN_GRACE } from '../../src/modes/params'
 import {
-  BUILD_FINISHES, BUILD_KINDS, BUILD_SENDS_PER_10S, MAX_BUILD_AUTHORS, MAX_BUILD_PARKED, MAX_BUILD_PIECES, MAX_BUILD_PONDS, MAX_BUILD_RIVERS, MAX_BUILD_ROAD_POINTS, MAX_BUILD_ROADS,
-  MAX_BUILD_SCATTER, MAX_BUILD_STAMPS, buildParts, cleanBuildPaths, cleanBuildPieces, cleanBuildScatter, cleanBuildStamps, type BuildHalf,
+  BUILD_BASE_WEIGHT, BUILD_FINISHES, BUILD_KINDS, BUILD_SENDS_PER_10S, MAX_BUILD_AUTHORS, MAX_BUILD_PARKED, MAX_BUILD_PIECES, MAX_BUILD_PONDS, MAX_BUILD_RIVERS, MAX_BUILD_ROAD_POINTS, MAX_BUILD_ROADS,
+  MAX_BUILD_SCATTER, MAX_BUILD_STAMPS, buildParts, cleanBuildPaths, cleanBuildPieces, cleanBuildRows, cleanBuildScatter, cleanBuildStamps, type BuildHalf,
 } from '../../shared/buildState'
 import { MAX_PIECES, PIECE_KINDS, PlacementCache, parseSave, pieceTops, serializeSave } from '../../src/build/playerBase'
 import { RoomBuild } from '../../src/build/roomBuild'
@@ -328,6 +328,18 @@ describe('a room carries its host\'s build', () => {
     }
     const ponds = Array.from({ length: MAX_PONDS + 9 }, (_, i) => [SCULPT.pond, i, 0, 30, 0])
     expect(cleanBuildStamps([...ponds, [SCULPT.raise, 0, 0, 30, 2]]).length).toBe(MAX_PONDS + 1)
+  })
+
+  it('holds no more whole bases than devices can carry, by the same count in a save and in the room', () => {
+    const base = (id: number) => ({ id, k: 'base-star', x: id * 170, y: 0, z: 0, r: 0, s: 1, g: 1 as const, seed: id })
+    const most = Math.floor(MAX_BUILD_PIECES / BUILD_BASE_WEIGHT)
+    // Bases that do not fit are left out, and the pieces after them still stand where there is room.
+    const many = [pieces(1)[0], ...Array.from({ length: most + 20 }, (_, i) => base(i + 2)), { ...pieces(1)[0], id: 999 }]
+    const kept = cleanBuildPieces(many).map(p => p.id)
+    expect(kept.length).toBe(most + 1)
+    expect(kept.at(-1)).toBe(999)
+    expect(parseSave({ v: 1, n: 1000, pieces: many }, 0).pieces.map(p => p.id)).toEqual(kept)
+    expect(cleanBuildRows('p', { d: many, ns: many.map(p => p.id), as: many.map(() => 0) }).map(r => r.n)).toEqual(kept)
   })
 
   it('fits every part of a full world under the room\'s message limit', () => {

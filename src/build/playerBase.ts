@@ -19,7 +19,7 @@ import {
 } from '../world/architecture/grammar'
 import type { SpaceBasePlacement } from '../world/architecture/spaceBaseLayout'
 import { defineParam } from '../../shared/params'
-import { BUILD_SPAN_LEAST, BUILD_SPAN_MOST } from '../../shared/buildState'
+import { BUILD_SPAN_LEAST, BUILD_SPAN_MOST, buildWeight } from '../../shared/buildState'
 import { MAX_SAVED_COORD, buildTileSize, intoTile, tileDelta } from './tile'
 
 /**
@@ -37,6 +37,8 @@ export const STOREY = 9
 /** The steepest ramp a player may lay, a little inside what every vehicle climbs. */
 export const BUILD_RAMP_TAN = Math.min(MAX_DRIVABLE_RAMP_TAN, Math.tan((20 * Math.PI) / 180))
 export const MAX_PIECES = 240
+/** What pieces count against MAX_PIECES: one each, and a whole base as many as it is made of (buildWeight). */
+export const piecesCount = (pieces: readonly { readonly k: string }[]): number => pieces.reduce((n, p) => n + buildWeight('p', p), 0)
 export const MIN_SCALE = 0.6
 export const MAX_SCALE = 1.8
 
@@ -443,8 +445,9 @@ export function parseSave(raw: unknown, size = buildTileSize()): BuildSave {
   if ((raw as { v?: unknown }).v !== 1 || !Array.isArray(list)) return EMPTY_SAVE
   const pieces: BuildPiece[] = []
   const seen = new Set<number>()
+  let count = 0
   for (const item of list) {
-    if (pieces.length >= MAX_PIECES) break
+    if (count >= MAX_PIECES) break
     if (!item || typeof item !== 'object') continue
     const p = item as Record<string, unknown>
     const kind = typeof p.k === 'string' ? pieceKind(p.k) : undefined
@@ -452,6 +455,8 @@ export function parseSave(raw: unknown, size = buildTileSize()): BuildSave {
     if (!kind || !num(p.id) || seen.has(p.id) || !sane(p.x) || !sane(p.y) || !sane(p.z)) continue
     const span = kind.form === 'span'
     if (span && !(sane(p.x2) && sane(p.y2) && sane(p.z2) && spanAllowed(p.x, p.y, p.z, p.x2, p.y2, p.z2))) continue
+    if (count + buildWeight('p', { k: kind.id }) > MAX_PIECES) continue
+    count += buildWeight('p', { k: kind.id })
     seen.add(p.id)
     const x = intoTile(p.x, size), z = intoTile(p.z, size)
     pieces.push({

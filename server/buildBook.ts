@@ -8,7 +8,7 @@
  */
 import {
   BUILD_EDIT_ADDS, BUILD_EDIT_DROPS, BUILD_GUESTS_PART, BUILD_HALVES, BUILD_LIMITS, MAX_BUILD_AUTHORS,
-  buildTypes, cleanBuildItem, cleanBuildKey, cleanBuildRows, guestLimit, guestRefusal, liftedPiece,
+  buildTypes, buildWeight, cleanBuildItem, cleanBuildKey, cleanBuildRows, guestLimit, guestRefusal, liftedPiece,
   type BuildHalf, type BuildRefusal, type BuildRow, type BuildType, type GuestRules, type WireLift, type WirePiece,
 } from '../shared/buildState'
 
@@ -152,7 +152,7 @@ export class BuildBook {
   /** 'budget' when the world, the guests between them or this guest alone would hold too much of anything. */
   private overfull(half: BuildHalf, a: number, builder: boolean, add: readonly unknown[], drop: ReadonlySet<number>, sharePercent: number): 'budget' | null {
     const all: Partial<Record<BuildType, number>> = {}, guests: Partial<Record<BuildType, number>> = {}, own: Partial<Record<BuildType, number>> = {}
-    const count = (into: Partial<Record<BuildType, number>>, d: unknown) => { for (const t of buildTypes(half, d)) into[t] = (into[t] ?? 0) + 1 }
+    const count = (into: Partial<Record<BuildType, number>>, d: unknown) => { for (const t of buildTypes(half, d)) into[t] = (into[t] ?? 0) + buildWeight(half, d) }
     for (const r of this.rows[half]) {
       if (drop.has(r.n)) continue
       count(all, r.d)

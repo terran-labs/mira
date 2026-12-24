@@ -10,7 +10,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Room } from '../../server/room'
-import { BUILD_HALVES, BUILD_LIMITS, BUILD_REACH, BUILD_SENDS_PER_10S, buildEveryone, buildGuestShare, guestLimit, type WirePiece } from '../../shared/buildState'
+import { BUILD_BASE_WEIGHT, BUILD_HALVES, BUILD_LIMITS, BUILD_REACH, BUILD_SENDS_PER_10S, buildEveryone, buildGuestShare, guestLimit, type WirePiece } from '../../shared/buildState'
 import { encodeState, tileSize } from '../../shared/protocol'
 import { params } from '../../shared/params'
 import { gatesOf } from '../../src/build/course'
@@ -53,6 +53,19 @@ it('only whoever started the world moves what stands in it, and a refused move c
   for (const who of [host, sam, join('Late')]) expect(ys(who)).toEqual([40, 40])
   lift(host, [[1, 44], [2, 45.5], [99, 60]])
   for (const who of [host, sam, join('Later')]) expect(ys(who)).toEqual([44, 45.5])
+})
+
+it('a whole base takes the room of the many pieces it is made of, from the world and from a guest\'s share', () => {
+  const host = join('Host'), sam = join('Sam')
+  open(host); settle(host, sam)
+  const base = (x: number, z = 0) => pad(x, z, 'base-star'), bases = (who: Client) => who.copy.pieces(KEY)!.length
+  const share = Math.floor(guestLimit('piece', buildGuestShare.value) / BUILD_BASE_WEIGHT)
+  for (let i = 0; i < share + 2; i++) { add(sam, base(i * 200, 900)); settle(sam, host) }
+  expect(bases(host)).toBe(share)
+  expect(sam.copy.allowance('piece').used).toBe(share * BUILD_BASE_WEIGHT)
+  const most = Math.floor(BUILD_LIMITS.piece / BUILD_BASE_WEIGHT)
+  for (let i = 0; i < most + 2; i++) { add(host, base(i * 200)); settle(host, sam) }
+  for (const who of [host, sam, join('Late')]) expect(bases(who)).toBe(most)
 })
 
 describe('two people building at once', () => {

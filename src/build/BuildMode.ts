@@ -46,7 +46,7 @@ import { NO_PATHS, pathsKey, type PlayerPaths } from '../world/terrain/playerPat
 import { CourseRun, courseTime, gatesOf, type Gate } from './course'
 import { pathsFor, savePaths } from './pathStore'
 import { itemText, pathItems, wireOf, type BuildItem, type Refused, type RoomBuild } from './roomBuild'
-import { BUILD_HALVES, buildClearance, buildEveryone, buildGuestBrush, buildTypes, guestRefusal, type BuildHalf, type BuildRefusal, type BuildType } from '../../shared/buildState'
+import { BUILD_BASE_WEIGHT, BUILD_HALVES, buildClearance, buildEveryone, buildGuestBrush, buildTypes, buildWeight, guestRefusal, type BuildHalf, type BuildRefusal, type BuildType } from '../../shared/buildState'
 import { nearestImage, wrapCoord, wrapDelta } from '../../shared/wrap'
 import { groundUnder, levelUnder, type Spot } from './cursorRay'
 import { copyCurveState } from '../world/curve'
@@ -57,7 +57,7 @@ import { brushwork, keepSeats, readSeats, reseated, seatHeight, takeSeats, witho
 import './build-mode.css'
 import {
   MAX_PIECES, PIECE_GROUPS, PIECE_KINDS, PlacementCache, buildFuse, clampScale, parseSave, pieceCenter, pieceFootprint, pieceKind, pieceRadius, pieceTops,
-  previewPlan, serializeSave, spanAllowed,
+  piecesCount, previewPlan, serializeSave, spanAllowed,
   type BuildPiece, type BuildWorld, type FinishId, type PieceGroup, type PieceKind,
 } from './playerBase'
 
@@ -974,6 +974,9 @@ export class BuildMode {
     return this.rule ? null : piece
   }
 
+  /** True while the world has room for the piece in hand. */
+  private get fits(): boolean { return piecesCount(this.now.p) + buildWeight('p', { k: this.kind.id }) <= MAX_PIECES }
+
   /** True for a player building in a world somebody else started. */
   private get guest(): boolean { return this.live && !this.host.room!.isBuilder }
 
@@ -987,7 +990,8 @@ export class BuildMode {
     const room = this.host.room!, wire = wireOf(half, item)
     if (wire === undefined) return null
     for (const type of more ? buildTypes(half, wire) : []) {
-      const { used, most } = room.allowance(type)
+      const { used, most } = room.allowance(type), weight = buildWeight(half, wire)
+      if (used < most && used + weight > most) return `A whole base counts as ${weight} pieces, and you may build ${most - used} more here.`
       if (used >= most) return used ? `You have built all the ${TYPE_NAMES[type]} a guest may have here. Undo or remove some.` : `This world has all the ${TYPE_NAMES[type]} guests may build.`
     }
     const why = guestRefusal(half, wire, {
@@ -1169,7 +1173,7 @@ export class BuildMode {
       this.showPreview(null)
     } else {
       this.target = null
-      this.candidate = this.now.p.length < MAX_PIECES ? this.propose(hit) : null
+      this.candidate = this.fits ? this.propose(hit) : null
       this.showPreview(this.candidate)
     }
     this.renderHint(hit)
@@ -1261,7 +1265,7 @@ export class BuildMode {
       if (hit) this.spanStart = this.spanEnd(hit)
       return
     }
-    const piece = this.now.p.length < MAX_PIECES ? this.propose(hit) : null
+    const piece = this.fits ? this.propose(hit) : null
     if (!piece) return
     this.spanStart = null
     this.shownShape = ''
@@ -1536,11 +1540,12 @@ export class BuildMode {
     b.type = 'button'
     b.innerHTML = icon(item.icon)
     b.append(el('span', '', item.name))
-    b.setAttribute('aria-description', item.blurb)
+    const about = { name: item.name, blurb: 'form' in item && item.form === 'base' ? `${item.blurb} Counts as ${BUILD_BASE_WEIGHT} pieces.` : item.blurb }
+    b.setAttribute('aria-description', about.blurb)
     b.setAttribute('aria-pressed', 'false')
     b.dataset.search = `${item.name} ${item.blurb} build`
     b.addEventListener('click', e => { run(); if (e.detail) b.blur() })
-    const describe = (on: boolean) => { if (on) this.described = item; else if (this.described === item) this.described = null }
+    const describe = (on: boolean) => { if (on) this.described = about; else if (this.described === about) this.described = null }
     b.addEventListener('pointerenter', e => describe(e.pointerType === 'mouse'))
     b.addEventListener('focus', () => describe(true))
     for (const end of ['pointerleave', 'click', 'blur'] as const) b.addEventListener(end, () => describe(false))
@@ -1738,7 +1743,7 @@ export class BuildMode {
     for (const [item, b] of this.picks) on(b, item === (placing ? this.kind : shaping ? this.brush : null))
     this.renderClearing()
     // A guest's count is their own: how much of the world is still theirs to fill.
-    const { used, most } = this.guest && this.canEdit ? this.host.room!.allowance('piece') : { used: this.now.p.length, most: MAX_PIECES }
+    const { used, most } = this.guest && this.canEdit ? this.host.room!.allowance('piece') : { used: piecesCount(this.now.p), most: MAX_PIECES }
     this.summary = `${used} of ${most}`
   }
 
@@ -1776,8 +1781,9 @@ export class BuildMode {
       can = !!this.target
       const maker = this.target && this.makers.get(this.target)
       text = this.target ? `${touch ? 'Press Remove' : 'Click'} to remove the ${pieceKind(this.target.k)?.name.toLowerCase()}${maker ? ` ${maker} built` : ''}.` : `${touch ? 'Tap' : 'Point at'} a piece to remove it.`
-    } else if (this.now.p.length >= MAX_PIECES) {
-      text = 'This world is full. Remove a piece to build another.'
+    } else if (!this.fits) {
+      const left = MAX_PIECES - piecesCount(this.now.p)
+      text = left > 0 ? `A whole base counts as ${BUILD_BASE_WEIGHT} pieces, and this world has room for ${left} more.` : 'This world is full. Remove a piece to build another.'
     } else if (this.kind.form === 'span' && !this.spanStart) {
       action = 'Set start'
       can = !!hit
