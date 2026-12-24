@@ -1,3 +1,4 @@
+import { left } from '../../core/rp'
 import { Color, DataTexture, DataUtils, HalfFloatType, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping, SRGBColorSpace, Vector3, Vector4, type Scene } from 'three/webgpu'
 import { Fn, If, cos, float, floor, fract, max, mix, renderGroup, select, sin, smoothstep, step, texture, uniform, uniformArray, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
@@ -333,7 +334,7 @@ function shadeLeanBed(p: Node, out: Node, view: BedView, origin: Node, bed: Node
     if (view.dapple) {
       colour.mulAssign(mix(vec3(1), vec3(0.58, 0.73, 0.75), smoothstep(0.02, 1.3, depth).mul(view.dapple)))
       const wet = smoothstep(0.05, 0.4, depth).mul(smoothstep(2, 4, depth).oneMinus())
-      colour.mulAssign(causticWeb(p.xz.mul(dappleScale), seaNoiseTime).mul(wet).mul(sunny).mul(dapple).mul(view.dapple).mul(1.32).add(1))
+      if (!left('nocaustic')) colour.mulAssign(causticWeb(p.xz.mul(dappleScale), seaNoiseTime).mul(wet).mul(sunny).mul(dapple).mul(view.dapple).mul(1.32).add(1))
     }
     out.assign(mix(out, colour, weight))
   })
