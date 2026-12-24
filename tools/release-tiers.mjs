@@ -406,11 +406,13 @@ export function formatSummary(report) {
     return `  ${status.padEnd(5)} ${c.name.padEnd(22)} ${c.counted}${dur}${detail}`
   })
   // Reports ride along with the tier and never decide it (ops/RELEASE.md).
-  const reports = (report.reports ?? []).map((r) => {
-    const dur = r.durationS !== undefined ? ` (${r.durationS.toFixed(1)} s)` : ''
-    return `  ${(r.ok ? 'NOTE' : 'LOOK').padEnd(5)} ${r.name.padEnd(22)} ${r.counted}${dur}${r.reason ? `  [${r.reason}]` : ''}  (report only)`
-  })
-  return [head, ...rows, ...reports].join('\n')
+  return [head, ...rows, ...(report.reports ?? []).map(formatReportRow)].join('\n')
+}
+
+/** One report's line under a tier summary: NOTE when it is clean, LOOK when somebody should read it. */
+export function formatReportRow(r) {
+  const dur = r.durationS !== undefined ? ` (${r.durationS.toFixed(1)} s)` : ''
+  return `  ${(r.ok ? 'NOTE' : 'LOOK').padEnd(5)} ${r.name.padEnd(22)} ${r.counted}${dur}${r.reason ? `  [${r.reason}]` : ''}  (report only)`
 }
 
 // --- Process execution & frozen-copy helpers ------------------------------------------------
@@ -431,7 +433,7 @@ function registerCleanup() {
   }
 }
 
-function runCommand(cmd, args, { cwd = REPO_ROOT, env = {}, stream = false } = {}) {
+function runCommand(cmd, args, { cwd = REPO_ROOT, env = {}, stream = false, timeoutMs = 0 } = {}) {
   registerCleanup()
   return new Promise((done) => {
     const t0 = Date.now()
@@ -445,9 +447,17 @@ function runCommand(cmd, args, { cwd = REPO_ROOT, env = {}, stream = false } = {
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     activeChildren.add(child)
+    // With a limit, stop only this child's process group (it was started detached, so it leads one).
+    let timedOut = false, hardStop
+    const softStop = timeoutMs > 0 ? setTimeout(() => {
+      timedOut = true
+      try { process.kill(-child.pid, 'SIGTERM') } catch { /* exited */ }
+      hardStop = setTimeout(() => { try { process.kill(-child.pid, 'SIGKILL') } catch { /* exited */ } }, 5000)
+    }, timeoutMs) : null
     child.stdout.on('data', (d) => { stdout.push(d); if (stream) process.stdout.write(d) })
     child.stderr.on('data', (d) => { stderr.push(d); if (stream) process.stderr.write(d) })
     child.on('exit', (code, sig) => {
+      clearTimeout(softStop); clearTimeout(hardStop)
       activeChildren.delete(child)
       const out = Buffer.concat(stdout).toString('utf8')
       const err = Buffer.concat(stderr).toString('utf8')
@@ -457,6 +467,7 @@ function runCommand(cmd, args, { cwd = REPO_ROOT, env = {}, stream = false } = {
         stderr: err,
         output: `${out}\n${err}`,
         durationS: (Date.now() - t0) / 1000,
+        timedOut,
       })
     })
   })
@@ -579,20 +590,85 @@ async function runWithLatencyProxy(target, fn, { rtt = 150, jitter = 30 } = {}) 
  * Run the cave drive sweep (tools/cave-drive-report.ts) from the frozen release's own commit.
  * It drives the source, not the built copy, so it needs that commit checked out.
  */
-async function runCaveDriveReportForCommit(commit, frozenId) {
+async function runCaveDriveReportForCommit(commit, frozenId, timeoutMs) {
   const args = ['tsx', 'tools/cave-drive-report.ts']
-  if (!commit || gitHeadCommit(REPO_ROOT) === commit) return runCommand('npx', args)
+  if (!commit || gitHeadCommit(REPO_ROOT) === commit) return runCommand('npx', args, { timeoutMs })
   const wtRoot = mkdtempSync(`/tmp/mira-tier-cave-${frozenId}-`)
   const wtDir = join(wtRoot, 'checkout')
   try {
     const add = spawnSync('git', ['-C', REPO_ROOT, 'worktree', 'add', '--detach', wtDir, commit], { encoding: 'utf8' })
     if (add.status !== 0) throw new Error(`git worktree add failed for ${commit}: ${add.stderr}`)
     symlinkSync(join(REPO_ROOT, 'node_modules'), join(wtDir, 'node_modules'))
-    return await runCommand('npx', args, { cwd: wtDir })
+    return await runCommand('npx', args, { cwd: wtDir, timeoutMs })
   } finally {
     spawnSync('git', ['-C', REPO_ROOT, 'worktree', 'remove', '--force', wtDir], { stdio: 'ignore' })
     rmSync(wtRoot, { recursive: true, force: true })
   }
+}
+
+/**
+ * Seconds the cave drive report may take before it is stopped and reported as unfinished. The
+ * 14 world sweep took about 190 s on Nexus when it was a blocking test (#933).
+ */
+export const CAVE_REPORT_TIMEOUT_S = 900
+
+/**
+ * Run the cave drive report and turn whatever happens into one report entry. It never throws and
+ * never waits past `timeoutS`: a report that throws is "did not run", one that is stopped at its
+ * limit or never returns is "did not finish", and both read as LOOK.
+ */
+export async function runCaveDriveReport(run, timeoutS = CAVE_REPORT_TIMEOUT_S, graceMs = 10_000) {
+  const name = 'cave-drive-report', t0 = Date.now()
+  let timer
+  // The command has its own limit and stops its process; this second limit covers a run that
+  // never returns at all, such as a checkout step that hangs, `graceMs` after the first.
+  const limit = new Promise((done) => { timer = setTimeout(() => done({ timedOut: true }), timeoutS * 1000 + graceMs) })
+  try {
+    const res = await Promise.race([Promise.resolve().then(() => run(timeoutS * 1000)), limit])
+    if (res?.timedOut) {
+      return { name, ok: false, counted: 'did not finish', reason: `stopped at its ${timeoutS} s limit`, durationS: (Date.now() - t0) / 1000 }
+    }
+    return { name, ...parseCaveDriveReport(res.output, res.exitCode), durationS: res.durationS, output: res.output }
+  } catch (error) {
+    return { name, ok: false, counted: 'did not run', reason: String(error?.message ?? error) }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function writeReceipt(receiptPath, report) {
+  mkdirSync(dirname(receiptPath), { recursive: true })
+  const tmpReceipt = `${receiptPath}.tmp.${process.pid}.${randomBytes(4).toString('hex')}`
+  writeFileSync(tmpReceipt, JSON.stringify(report, null, 2) + '\n')
+  renameSync(tmpReceipt, receiptPath)
+}
+
+/**
+ * The end of the production tier: write the receipt, and only then run the report.
+ *
+ * The order is the point. The receipt is what lets a promotion reuse a passed tier; a report that
+ * is slow, stopped or broken must not cost it, or every required check reruns from zero. So the
+ * receipt is on disk before the report starts, and is rewritten with `reports` when the report
+ * returns. Nothing the report does changes the exit code.
+ */
+export async function finishProductionTier({ report, receiptPath = null, frameCostMarkdown = '', runReport = null, reportTimeoutS = CAVE_REPORT_TIMEOUT_S, log = console.log }) {
+  log('\n' + formatSummary(report))
+  if (receiptPath) {
+    writeReceipt(receiptPath, report)
+    if (frameCostMarkdown) writeFileSync(`${receiptPath}.frame-cost.md`, frameCostMarkdown + '\n')
+    log(`Receipt written: ${receiptPath}`)
+  }
+  if (runReport) {
+    log(`-- cave-drive-report (report only, limit ${reportTimeoutS} s)`)
+    const { output, ...entry } = await runCaveDriveReport(runReport, reportTimeoutS)
+    report.reports = [entry]
+    log(formatReportRow(entry))
+    if (!entry.ok && output) printFailureTail(entry.name, output)
+    if (receiptPath) {
+      try { writeReceipt(receiptPath, report) } catch (error) { log(`The report could not be added to the receipt, which stands as written: ${error?.message ?? error}`) }
+    }
+  }
+  return report.passed ? 0 : 1
 }
 
 // --- Tier runners ---------------------------------------------------------------------------
@@ -822,21 +898,6 @@ async function runProductionTier(opts) {
     rmSync(tmpRunDir, { recursive: true, force: true })
   }
 
-  // The cave drive sweep (#720, #933): every vehicle into every cave mouth on 14 worlds. Reported
-  // with the tier and never part of its verdict; a fault in the report itself is reported too.
-  const reports = []
-  if (!opts.only.length && checks.length === selected.length && checks.every((c) => c.ok)) {
-    console.log(`-- cave-drive-report (frozen ${id}, report only)`)
-    try {
-      const res = await runCaveDriveReportForCommit(commit, id || 'frozen')
-      const parsed = parseCaveDriveReport(res.output, res.exitCode)
-      reports.push({ name: 'cave-drive-report', ...parsed, durationS: res.durationS })
-      if (!parsed.ok) printFailureTail('cave-drive-report', res.output)
-    } catch (error) {
-      reports.push({ name: 'cave-drive-report', ok: false, counted: 'did not run', reason: String(error?.message ?? error) })
-    }
-  }
-
   const allRequired = !opts.only.length && checks.length === REQUIRED_PRODUCTION_CHECKS.length && checks.every((c) => c.ok)
   const report = {
     tier: 'production',
@@ -848,22 +909,19 @@ async function runProductionTier(opts) {
     passed: checks.length === selected.length && checks.every((c) => c.ok),
     passedAt: new Date().toISOString(),
     checks,
-    reports,
+    reports: [],
   }
-  console.log('\n' + formatSummary(report))
-
-  if (allRequired && opts.receipt) {
-    const receiptPath = resolve(opts.receipt)
-    mkdirSync(dirname(receiptPath), { recursive: true })
-    const tmpReceipt = `${receiptPath}.tmp.${process.pid}.${randomBytes(4).toString('hex')}`
-    writeFileSync(tmpReceipt, JSON.stringify(report, null, 2) + '\n')
-    renameSync(tmpReceipt, receiptPath)
-    if (frameCostMarkdown) {
-      writeFileSync(`${receiptPath}.frame-cost.md`, frameCostMarkdown + '\n')
-    }
-    console.log(`Receipt written: ${receiptPath}`)
-  }
-  return report.passed ? 0 : 1
+  // The cave drive sweep (#720, #933): every vehicle into every cave mouth on 14 worlds. It runs
+  // only after a full passing tier (never with --only), after the receipt is written, and it is
+  // reported and never part of the verdict.
+  const reportTimeoutS = Number(process.env.MIRA_CAVE_REPORT_TIMEOUT_S) > 0 ? Number(process.env.MIRA_CAVE_REPORT_TIMEOUT_S) : CAVE_REPORT_TIMEOUT_S
+  return finishProductionTier({
+    report,
+    receiptPath: allRequired && opts.receipt ? resolve(opts.receipt) : null,
+    frameCostMarkdown,
+    runReport: !opts.only.length && report.passed ? (timeoutMs) => runCaveDriveReportForCommit(commit, id || 'frozen', timeoutMs) : null,
+    reportTimeoutS,
+  })
 }
 
 function summarizeBetaLive(stagingSmokeLog, betaDomainLog) {

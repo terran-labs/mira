@@ -23,8 +23,11 @@ shared heavy slots, not the unit suite, were what made releases slow.
   on the exact beta build. When those pass it also runs the cave drive sweep
   (`npx tsx tools/cave-drive-report.ts`: every wheeled vehicle into every cave mouth on 14
   worlds, #720) from the frozen release's commit and prints the result under the tier summary.
-  That line is a report: `LOOK` means some vehicle stopped short of a mouth and somebody should
-  read it before promoting, and it never fails the tier.
+  That line is a report: `NOTE` means every drive got in. `LOOK` means somebody should read it
+  before promoting: a vehicle stopped short of a mouth, or the report could not run, or it did
+  not finish inside its time limit (900 s, `MIRA_CAVE_REPORT_TIMEOUT_S`). It never fails the
+  tier, the tier's receipt is written before it starts, and it is skipped when the tier is run
+  with `--only`.
 
 A long production-tier job sets its own heavy time limit, and its report counts result lines.
 `tools/release-tiers.mjs` runs these tiers directly, refuses short heavy timeouts on

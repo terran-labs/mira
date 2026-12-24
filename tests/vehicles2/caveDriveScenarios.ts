@@ -31,7 +31,12 @@ export const GRAVITIES = [1.62, 3.71, 9.81]
 export const VEHICLES: readonly [VehicleKind, number, string][] = [
   ['buggy', 0, 'Buggy'], ['cyber', 0, 'Cyber'], ['cyber', 3, 'Leviathan'], ['omega', 0, 'Omega'], ['rey', 0, 'Rey'],
 ]
-/** The widest vehicle and the smallest: between them they bound what fits a mouth and what a lip stops. */
+/**
+ * The widest vehicle and the Buggy, the pair the trimmed terrains are driven with. The Leviathan is
+ * the widest thing a mouth must admit. The Buggy is simply a second, small and light vehicle: it is
+ * not shown to be the one a lip or a steep apron stops first. All five vehicles on every mouth is
+ * the report (tools/cave-drive-report.ts).
+ */
 export const BOUNDING_VEHICLES: readonly [VehicleKind, number, string][] = [['cyber', 3, 'Leviathan'], ['buggy', 0, 'Buggy']]
 /** Past the portal by this much counts as through the mouth (m). */
 export const PAST_PORTAL = 8
