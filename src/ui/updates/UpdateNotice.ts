@@ -8,7 +8,7 @@
  * bundle with a "mira:new-build" event; that shows the same banner without a version, and
  * the stylesheet hides the detector's own pill in the lobby so only this banner shows there.
  */
-import { NEWER_LINK_EVENT, newerLinkSeen } from '../../core/newerLink'
+import { NEWER_WORLD_EVENT, newerLinkHref, newerWorldSeen } from '../../core/newerLink'
 import { liveVersion, loadFeedInfo, pinnedVersion, runningVersion, watchForUpdates } from './feed'
 import { reloadForUpdate } from './updateReload'
 
@@ -34,9 +34,16 @@ export class UpdateNotice {
     this.labelEl = this.banner.querySelector<HTMLElement>('.update-banner-label')!
     this.versionEl = this.banner.querySelector<HTMLElement>('.update-banner-version')!
     this.summaryEl = this.banner.querySelector<HTMLElement>('.update-banner-summary')!
+    // A refused link is reloaded at the address it arrived on: the lobby has since cleared the
+    // bar's query, and a reload of the bare address would lose the world the player asked for (#1036).
+    const again = () => {
+      const href = this.newerWorld ? newerLinkHref() : null
+      if (href && href !== location.href) location.assign(href)
+      else reload()
+    }
     const update = () => {
-      if (!this.version) reload()
-      else reloadForUpdate(reload)
+      if (!this.version) again()
+      else reloadForUpdate(again)
     }
     this.banner.querySelector('.update-reload')!.addEventListener('click', update, { signal })
     this.banner.querySelector('.update-dismiss')!.addEventListener('click', () => this.dismiss(), { signal })
@@ -56,22 +63,22 @@ export class UpdateNotice {
       try { sessionStorage.removeItem(DISMISSED) } catch { /* Nothing was stored. */ }
       void this.show(current)
     }, { signal })
-    // A world link from a newer Mira was turned away at start or just now (#1036, core/newerLink.ts).
+    // A link or saved world from a newer Mira was turned away at start or just now (#1036, core/newerLink.ts).
     // Say so at once, with the live version when there is one to reload into. A dismissed notice
     // comes back for this: the player asked for a world and did not get it.
-    const newerLink = () => {
-      this.newerLink = true
+    const newerWorld = () => {
+      this.newerWorld = true
       try { sessionStorage.removeItem(DISMISSED) } catch { /* Nothing was stored. */ }
       void liveVersion().then(live => { if (!signal.aborted) void this.show(live && live !== runningVersion() ? live : '') })
     }
-    window.addEventListener(NEWER_LINK_EVENT, newerLink, { signal })
-    if (newerLinkSeen()) newerLink()
+    window.addEventListener(NEWER_WORLD_EVENT, newerWorld, { signal })
+    if (newerWorldSeen()) newerWorld()
   }
 
-  /** True once a world link from a newer version was turned away on this page. */
-  private newerLink = false
+  /** True once a link or saved world from a newer version was turned away on this page. */
+  private newerWorld = false
   /** Why the world the player asked for did not open, in the place of the release's summary. */
-  static readonly NEWER_LINK = 'That world link is from a newer version of Mira, so it was not opened.'
+  static readonly NEWER_WORLD = 'That world is from a newer version of Mira, so it was not opened.'
 
   /** True once the server has said this build plays apart from the current release. */
   private apart = false
@@ -86,10 +93,10 @@ export class UpdateNotice {
     if (dismissed === version) return
     // On a phone the label is read but not shown: the line is the version and its controls.
     const versionText = version ? `v${version}` : ''
-    this.labelEl.textContent = version ? 'Update available · ' : this.newerLink ? 'Newer world link' : 'New build available'
+    this.labelEl.textContent = version ? 'Update available · ' : this.newerWorld ? 'Newer world' : 'New build available'
     this.versionEl.textContent = versionText
     this.chipVersionEl.textContent = versionText
-    this.summaryEl.textContent = this.newerLink ? UpdateNotice.NEWER_LINK : this.apart ? UpdateNotice.APART : ''
+    this.summaryEl.textContent = this.newerWorld ? UpdateNotice.NEWER_WORLD : this.apart ? UpdateNotice.APART : ''
     this.banner.setAttribute('data-apart', String(this.apart))
     this.chip.hidden = false
     this.banner.hidden = false; this.place()
@@ -97,7 +104,7 @@ export class UpdateNotice {
     // The summary is a bonus: the notes for the newest release may not be in the feed yet.
     const release = await loadFeedInfo(true).then(feed => feed.releases.find(r => r.version === version), () => undefined)
     if (!this.signal.aborted && release && this.version === version && !this.banner.hidden) {
-      if (!this.apart && !this.newerLink) this.summaryEl.textContent = release.summary
+      if (!this.apart && !this.newerWorld) this.summaryEl.textContent = release.summary
       this.place()
     }
   }

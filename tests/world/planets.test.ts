@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { previewFixture } from '../core/previewFixture'
 import { defineParam, params, worldSeed } from '../../shared/params'
 import { PLANETS, applyPlanet, currentPlanet, decodeWorld, encodeWorld, planetName, worldLinkIsNewer } from '../../src/world/planets'
-import { forgetNewerLink, newerLinkSeen } from '../../src/core/newerLink'
+import { forgetNewerWorld, newerWorldSeen } from '../../src/core/newerLink'
 import { currentLinkVersion } from '../../shared/worldLinkVersion'
 import { sharedTerrain } from './sharedTerrain'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -337,20 +337,20 @@ describe('world link versions (#827)', () => {
   // opened on different ground from the sender's, without a word.
   it('does not open a link from a newer version, changes nothing and says so', () => {
     applyPlanet('volcanic', 1, { source: 'preset' })
-    forgetNewerLink()
+    forgetNewerWorld()
     const before = params.snapshot('world')
     const newer = `alpine.373048~terrain.alpineRevision=2,v=${currentLinkVersion() + 1}`
     expect(worldLinkIsNewer(newer)).toBe(true)
     expect(decodeWorld(newer)).toBe(false)
     expect(currentPlanet().id).toBe('volcanic')
     expect(params.snapshot('world')).toEqual(before)
-    expect(newerLinkSeen()).toBe(true)
+    expect(newerWorldSeen()).toBe(true)
     // The marker alone decides: the same link at this build's version opens.
-    forgetNewerLink()
+    forgetNewerWorld()
     expect(worldLinkIsNewer(`alpine.373048~terrain.alpineRevision=2,v=${currentLinkVersion()}`)).toBe(false)
     expect(worldLinkIsNewer('alpine.373048')).toBe(false)
     expect(decodeWorld(`alpine.373048~terrain.alpineRevision=2,v=${currentLinkVersion()}`)).toBe(true)
-    expect(newerLinkSeen()).toBe(false)
+    expect(newerWorldSeen()).toBe(false)
     applyPlanet('volcanic', 1, { source: 'preset' })
   })
 

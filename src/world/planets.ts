@@ -13,7 +13,7 @@ import { recipeIdForLook } from '../../shared/recipes'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { LINK_VERSION_KEY, currentLinkVersion, linkRowsFor, linkVersionValues, matchingLinkVersion, parseLinkVersion } from '../../shared/worldLinkVersion'
 import { params, type ParamSource, type ParamValue, worldNameSeed, worldSeed } from '../../shared/params'
-import { noteNewerLink } from '../core/newerLink'
+import { noteNewerWorld } from '../core/newerLink'
 import { randomNameSeed, seedName, worldName } from './worldName'
 import { wrapHour } from './sky/skyMath'
 import { ISLAND_SIZES, PLANETS, planetById, recipeKeys, type IslandSize, type PlanetRecipe } from './planetRecipes'
@@ -222,7 +222,7 @@ export function applyWorldLink(text: string, source: ParamSource = 'preset'): Re
   if (!recipe) return null
   // A link from a newer Mira is not opened on lowered ground (#1036): nothing is applied, and the
   // update notice offers the reload.
-  if (worldLinkIsNewer(text)) { noteNewerLink(); return null }
+  if (worldLinkIsNewer(text)) { noteNewerWorld(); return null }
   applyPlanet(recipe.id, Number(m[2]), { source })
   const pairs: [string, ParamValue][] = []
   let alpineSierra = false
