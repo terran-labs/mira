@@ -76,6 +76,7 @@ import { type VehicleKind, createVehicle } from './vehicles'
 import { PlayerSlot } from './vehicles/PlayerSlot'
 import { capturePlayerSwap, createVehicleSwapper } from './vehicles/swap'
 import { Materialize, worldEntryMaterializeOptions } from './vehicles/effects/Materialize'
+import { welcomeLamps } from './vehicles/effects/lampWelcome'
 import { onZorbPulse, warmZorbShields } from './vehicles/zorb'
 import type { Vehicle } from './vehicles/Vehicle'
 import { createEnvironment } from './world/Environment'
@@ -633,7 +634,8 @@ async function main(): Promise<void> {
         isHeld: vehicle => materialize.isHeld(vehicle),
         permitted: () => normalizeCameraMode(camMode.value) !== CAMERA_MODE.ride && !matchMedia('(prefers-reduced-motion: reduce)').matches,
       })
-      if (next !== previous) void materialize.begin(next, { swap: pose.atRest ? 'resting' : 'moving' })
+      // A truck's lamps sweep on as its arrival lets go (#923), unless the player has moved on by then.
+      if (next !== previous) welcomeLamps(next, materialize.begin(next, { swap: pose.atRest ? 'resting' : 'moving' }), () => slot.current === next)
       // A wave asked for in the last vehicle is not carried into this one (#889).
       game.input.takeWave()
       return next
@@ -748,8 +750,15 @@ async function main(): Promise<void> {
       },
       // The sender owns the hold; snapshots carry its motion. This is cosmetic only.
       // Immediate replicas already have their arrival sound from the network.
-      onRemoteArrival: vehicle => { void materialize.begin(vehicle, { hold: false, silent: true }) },
-      onRemoteVehicleChanged: vehicle => { void materialize.begin(vehicle, { hold: false }) },
+      // A person's truck plays its lamp welcome for those nearby (#923); a bot's never does.
+      onRemoteArrival: vehicle => {
+        const arrival = materialize.begin(vehicle, { hold: false, silent: true })
+        if (!vehicle.botDriven) welcomeLamps(vehicle, arrival)
+      },
+      onRemoteVehicleChanged: vehicle => {
+        const arrival = materialize.begin(vehicle, { hold: false })
+        if (!vehicle.botDriven) welcomeLamps(vehicle, arrival)
+      },
       // A player or bot who leaves goes in the arrival cloud played in reverse.
       onRemoteVehicleLeaving: vehicle => materialize.depart(vehicle),
       cancelRemoteDeparture: vehicle => materialize.cancel(vehicle),
@@ -913,7 +922,9 @@ async function main(): Promise<void> {
       return
     }
     sessionResume?.retire()
-    void materialize.begin(slot.current, worldEntryMaterializeOptions())
+    // Entering a world in a truck is taking it (#923). A resumed pose, above, is not.
+    const entering = slot.current
+    welcomeLamps(entering, materialize.begin(entering, worldEntryMaterializeOptions()), () => slot.current === entering)
   }
   shell.onWorldArrival = (lead?: number) => materialize.revealArrival(slot.current, lead)
   shell.onCancelWorldArrival = () => { materialize.cancel(slot.current); ufoSession?.cancel() }

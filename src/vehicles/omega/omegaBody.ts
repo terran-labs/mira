@@ -18,6 +18,7 @@ import * as T from 'three/webgpu'
 import { retire } from '../../core/retire'
 import { GeckoDriver, addGeckoSilhouette } from '../drivers/GeckoDriver'
 import { headlightDrl } from '../effects/headlights'
+import type { LampGains } from '../effects/lampWelcome'
 import { markRideInterior } from '../effects/rideVisibility'
 import { Batch, craftMaterial, disposeCraft, triangleCount } from './craftKit'
 import { distantRoofMotion, OmegaRoof, type RoofOpening } from './omegaRoof'
@@ -795,8 +796,11 @@ export class OmegaBody {
    * depths (`Math.max(night, headLevel)`) and flare strongly under braking; headlamps and the lit
    * letters stay lit as always-on HDR DRLs in daylight, brighten further with `headLevel`, and
    * turn dark when `headlights` is false (Zorb).
+   *
+   * `gains` is the welcome sweep (#923, effects/lampWelcome.ts): a multiplier on each lamp group's
+   * colour while it plays. Without it nothing here differs from the normal state.
    */
-  setLights(braking: boolean, headlights = true, night = 1, headLevel = night): void {
+  setLights(braking: boolean, headlights = true, night = 1, headLevel = night, gains?: LampGains): void {
     const safeNight = Number.isFinite(night) ? Math.max(0, Math.min(1, night)) : 1
     const safeHead = Number.isFinite(headLevel) ? Math.max(0, Math.min(1, headLevel)) : safeNight
     const drl = HEAD_DRL * Math.max(0, headlightDrl.value)
@@ -811,6 +815,12 @@ export class OmegaBody {
     if (this.palette) {
       this.palette.amber.emissive.setHex(0xff7808).multiplyScalar(headlights ? AMBER_MARKER * (0.3 + 0.7 * dark) : 0)
       this.palette.tailguide.emissive.setHex(TAIL_GUIDE_GLOW).multiplyScalar(this.tailGuideLevel)
+    }
+    if (gains) {
+      this.head.emissive.multiplyScalar(gains.front)
+      this.tail.emissive.multiplyScalar(gains.rear)
+      this.palette?.amber.emissive.multiplyScalar(gains.marker)
+      this.palette?.tailguide.emissive.multiplyScalar(gains.rear)
     }
   }
 
