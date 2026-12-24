@@ -10,7 +10,7 @@ import { outdoorMinimum } from './alpineCliffs/surface'
 import { nearCavern } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
 import { MARS_SITE_LIMIT, MARS_SKIRT, marsBeds } from './marsBeds'
-import { LOOK_MARS, MARS_COLORS, MARS_WIND } from './marsRegolith'
+import { LOOK_MARS, MARS_COLORS, MARS_RIPPLE_SLOPE_HI, MARS_RIPPLE_SLOPE_LO, MARS_WIND } from './marsRegolith'
 import { marsBasalt, marsTalusSignal, marsWallColour } from './marsStrata'
 import { paletteFor } from './palettes'
 import { hash2, subSeed } from './noise'
@@ -166,14 +166,25 @@ function createMaterial(mobile: boolean) {
     return out
   })().toVar()
   const steepness = float(1).sub(normalWorldGeometry.y)
-  const cliff = smoothstep(0.12, 0.42, steepness).mul(bed.y).toVar()
+  // Dust softens the colour at the foot, but a buried cliff is still
+  // rock. Only shallow surfaces carry the ground's wind ripple pattern.
+  const shallow = float(1).sub(smoothstep(MARS_RIPPLE_SLOPE_LO, MARS_RIPPLE_SLOPE_HI, steepness))
+  const cliff = smoothstep(0.12, 0.42, steepness).mul(bed.y.mul(0.7).add(0.3)).toVar()
   const basalt = marsBasalt(p, big, mid, cliff, cliff)
   const ms = vec4(0, 0, 0, basalt).toVar()
   const worldFoot = max(p.dFdx().length(), p.dFdy().length()).toVar()
   const resolved = (frequency: number) => float(1).sub(smoothstep(0.25, 0.75, worldFoot.mul(frequency)))
   const inputs = { p, pN, big, mid, fine, ms, worldFoot, resolved, jointedMesh: true }
-  const sand = float(1).sub(bed.y).mul(float(1).sub(smoothstep(0.18, 0.84, bed.z))).toVar()
+  const sand = shallow.mul(float(1).sub(bed.y)).mul(float(1).sub(smoothstep(0.18, 0.84, bed.z))).toVar()
   const drift = Fn(() => marsTalusSignal(sand, dist, inputs))().toVar()
+  const grain = Fn(() => {
+    const grit = float(0).toVar()
+    If(dist.lessThan(18), () => {
+      const fade = float(1).sub(smoothstep(7, 18, dist)).mul(resolved(8))
+      grit.assign(mx_noise_float(pN.mul(vec3(4, 8, 4))).mul(fade))
+    })
+    return grit
+  })().toVar()
   const stone = Fn(() => {
     const soil = mix(color(pal.groundDark), color(pal.groundLight),
       smoothstep(-1.1, 1.1, huge.mul(0.9).add(big.mul(0.45)).add(mid.mul(0.25))))
@@ -189,7 +200,7 @@ function createMaterial(mobile: boolean) {
     const dust = smoothstep(0.06, 0.64, mid.negate().add(fine.mul(0.39))).mul(normalWorldGeometry.y.max(0))
     const ironstone = mix(rock.mul(0.56), lag, float(0.37).add(mid.mul(0.28)))
     out.assign(mix(out, mix(ironstone, soil, dust.mul(0.74)), bed.w.mul(0.78)))
-    return out.mul(bed.x)
+    return out.mul(bed.x).mul(grain.mul(0.09).add(1))
   })()
   material.colorNode = skipInNormalsPrePass(stone, vec3(0.5))
   material.emissiveNode = skipInNormalsPrePass(outdoorMinimum(normalView).floor, vec3(0))
@@ -203,7 +214,7 @@ function createMaterial(mobile: boolean) {
     const trough = float(1).sub(wave.mul(wave))
     const line = trough.mul(trough).mul(resolved(0.65)).mul(cliff)
       .mul(float(1).sub(smoothstep(50, 160, dist)))
-    return fine.mul(0.035).add(drift.x.mul(2.35)).sub(line.mul(0.045))
+    return fine.mul(0.035).add(grain.mul(0.009)).add(drift.x.mul(2.35)).sub(line.mul(0.045))
   })()
   const dx = positionView.dFdx(), dy = positionView.dFdy()
   const a = dy.cross(normalView), b = normalView.cross(dx)
