@@ -33,7 +33,7 @@ import {luminousEnergyNode, pickEnergyTint} from './energyTint'
 import {fxLuminousEnergy} from '../../../shared/previewParams'
 import {vehicleNightAmount} from '../skins/nightReadability'
 import { retire } from '../../core/retire'
-import { columnAspectScale, materializeBeamDown, materializeScanIn, materializeXray, materializeXrayGlow, materializeXrayGrid, solidifyProgress, xrayScanInProgress } from './materializeParams'
+import { COLUMN_DAY_GAIN, columnAspectScale, materializeBeamDown, materializeColumnDay, materializeScanIn, materializeXray, materializeXrayGlow, materializeXrayGrid, solidifyProgress, xrayScanInProgress } from './materializeParams'
 import { registerAcrossWater, unregisterAcrossWater } from '../../world/water/acrossSurface'
 
 // TSL nodes are dynamically typed; sprites.ts uses the same alias.
@@ -93,6 +93,8 @@ const sharedDaylight: N = uniform(1).setGroup(renderGroup).onRenderUpdate(frame 
  * does not read against a bright sky; at night it glows.
  */
 const daylight = (): N => sharedDaylight
+/** `materialize.columnDay`: how far the near column is lifted over a bright sky by day (#1029). */
+const sharedColumnDay: N = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Number(materializeColumnDay.value) || 0))
 const sharedXrayGlow: N = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Number(materializeXrayGlow.value))
 const sharedXrayGrid: N = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Number(materializeXrayGrid.value))
 
@@ -371,6 +373,12 @@ function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
     clamp(u.strength, 0, 1),
   ).toVarying('vArrBeam')
   const level = vBeam.x, day = vBeam.y
+  // By day the near column's own colour is dimmer than the sky behind it, and drawn over the sky
+  // it left a dull band (#1029): whiten it and raise it above the daylight. x the lift, y the whitening.
+  const vBeamDay: N = vec2(
+    float(1).add(daylight().mul(sharedColumnDay).mul(COLUMN_DAY_GAIN - 1)),
+    daylight().mul(sharedColumnDay).mul(.4).min(.6),
+  ).toVarying('vArrBeamDay')
   // Guard pow(1.2), view facing dot, and daytime/nighttime branches behind active strength/level and v < 0.999.
   const beamOut: N = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
@@ -405,7 +413,7 @@ function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
         op.assign(lit.mul(.8))
       })
       If(day.lessThan(0.999), () => {
-        const night = mix(u.accent, vec3(1, 1, 1), f2.mul(f2).mul(f2).mul(.5)).mul(lit.mul(2.5))
+        const night = mix(u.accent, vec3(1, 1, 1), f2.mul(f2).mul(f2).mul(.5).add(vBeamDay.y).min(1)).mul(lit.mul(2.5)).mul(vBeamDay.x)
         col.addAssign(night.mul(float(1).sub(day)))
       })
       out.xyz.assign(col.mul(vBeam.z))

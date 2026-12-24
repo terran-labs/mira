@@ -192,6 +192,19 @@ export const materializeColumnAspect=defineParam({
   default:1,min:0,max:1,step:.05,
 })
 
+/**
+ * The light column's lift by day, seen from near (#1029). Its light was tuned against a night sky;
+ * by day the same colour is dimmer than the sky behind it, and drawn over that sky it darkened it
+ * to a dull band. At 1 the column is whitened and raised COLUMN_DAY_GAIN times in daylight, so it
+ * is brighter than what stands behind it. 0 is the column as shipped. Night is untouched at any value.
+ */
+export const materializeColumnDay=defineParam({
+  id:'materialize.columnDay',label:'Arrival light column: brightness by day',group:'Vehicle looks',scope:'client',
+  default:1,min:0,max:3,step:.05,
+})
+/** How many times brighter the near column is in full daylight, at `materialize.columnDay` 1. */
+export const COLUMN_DAY_GAIN=5
+
 /** At this width over height and wider, the light column is drawn at its full width. */
 export const COLUMN_REFERENCE_ASPECT=4/3
 /** The narrowest the column goes, as a share of its full width, however tall the screen. */
