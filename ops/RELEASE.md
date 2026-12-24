@@ -20,7 +20,16 @@ shared heavy slots, not the unit suite, were what made releases slow.
 - **Production:** all of that plus the core browser checks (`ops/browser-core.json`, run by
   `node tools/browser-checks.mjs`), the nothing-built-in-play probe (and a report of the same probe at Ultra, about two minutes), the GL error probe on WebGL 2, the per-frame
   cost probe, the latency smoke, the runtime assets check and the reconnect check. Run once,
-  on the exact beta build.
+  on the exact beta build. When those pass it also runs the cave drive sweep
+  (`npx tsx tools/cave-drive-report.ts`: every wheeled vehicle into every cave mouth on 14
+  worlds, #720) from the frozen release's commit and prints the result under the tier summary.
+  That line is a report: `NOTE` means every drive got in. `LOOK` means somebody should read it
+  before promoting: a vehicle stopped short of a mouth, or the report could not run, or it did
+  not finish inside its time limit (900 s, `MIRA_CAVE_REPORT_TIMEOUT_S`). It never fails the
+  tier, the tier's receipt is written before it starts, and it is skipped when the tier is run
+  with `--only`. If a tier is stopped while the report runs, its temporary checkout under `/tmp`
+  can stay listed by `git worktree list`; the next report run prunes it, and `git worktree prune`
+  does the same by hand.
 
 **The beta's typecheck, unit suite and tool tests run on Nexus, not on the release Mac** (`#1050`,
 the owner, 24 December 2026: "This box needs to be responsive at all times."). Before `--beta`, the
