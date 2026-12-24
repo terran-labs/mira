@@ -39,9 +39,10 @@ import type { RoomBuild } from './roomBuild'
 import { cleanBuildPieces } from '../../shared/buildState'
 import { nearestImage, wrapCoord, wrapDelta } from '../../shared/wrap'
 import { blockedByVehicle, clearArrival, returningBlocked } from './vehicleGuard'
+import { MADE_WITH_NOTHING, reshapeAsk, type MadeWith } from './reshapeAsk'
 import './build-mode.css'
 import {
-  EMPTY_SAVE, MAX_PIECES, PIECE_GROUPS, PIECE_KINDS, PlacementCache, buildFuse, clampScale, parseSave, pieceCenter, pieceKind, pieceRadius, pieceTops,
+  EMPTY_SAVE, MAX_PIECES, PIECE_GROUPS, PIECE_KINDS, PlacementCache, buildFuse, clampScale, parseSave, pieceCenter, pieceFootprint, pieceKind, pieceRadius, pieceTops,
   previewPlan, serializeSave, spanAllowed,
   type BuildPiece, type BuildSave, type BuildWorld, type FinishId, type PieceGroup, type PieceKind,
 } from './playerBase'
@@ -89,6 +90,14 @@ export interface BuildHost {
   arriving?(): boolean
   /** Put the player's vehicle at rest on the floor at (x, y, z): only for arriving in a room (arriveClear). */
   arriveAt?(x: number, y: number, z: number): void
+  /**
+   * Whether one of the world's trees stands in this ground (a piece's footprint) or within the
+   * margin trees keep from a piece (scatter.ts treeInsideKeepOut): true means a regeneration
+   * would take a tree away. Absent: build mode never regenerates for the world's trees.
+   */
+  treeIn?(footprint: { x: number; z: number; x2: number; z2: number; r: number }): boolean
+  /** Whether a pond poured here with this brush width would cover an arrival pad (sculpt.ts pondCoversPad), which the world refuses. */
+  pondFloodsPad?(x: number, z: number, r: number): boolean
   /** The player's vehicle: how far its body centre rides above what its wheels stand on, m. */
   vehicleRest?(): number
   /**
@@ -120,6 +129,8 @@ const BRUSHES: readonly Brush[] = [
   ...PATH_BRUSHES.map(b => ({ ...b, kind: SCULPT.smooth })),
 ]
 const LAND = 'Land'
+/** The keys build mode's tools answer to (onKey), beside N and Escape. */
+const BUILD_KEYS: ReadonlySet<string> = new Set(['KeyR', 'BracketRight', 'BracketLeft', 'Period', 'Comma', 'KeyX', 'KeyG', 'Enter'])
 type DockGroup = PieceGroup | typeof LAND
 
 interface State { readonly save: BuildSave; readonly land: readonly SculptStamp[]; readonly paths: PlayerPaths; readonly scatter?: readonly ScatterStamp[] }
@@ -308,7 +319,10 @@ export class BuildMode {
     const stamp = () => `${key}|${live ? `${room!.epoch}.${room!.version}` : ''}|${mayEdit}|${solo}`
     if (stamp() === this.settled) return
     let arrived = false
-    if (key !== this.key || live !== this.live) {
+    const switched = key !== this.key || live !== this.live
+    // Our own send coming round: the edit that made it has already asked for what it needs.
+    const own = live && !switched && room!.heldWorld === key && room!.version === this.sentVersion
+    if (switched) {
       this.key = key
       this.live = live
       this.history = []
@@ -365,8 +379,23 @@ export class BuildMode {
     this.apply(false)
     // After the pieces are in the world: where the guest may stand is asked of their colliders.
     if (arrived) this.arriveClear()
-    // Asks only: the ground regenerates when the shaped ground in play is not what it was made with.
-    this.host.reshape?.()
+    this.askReshape(!live || switched, own)
+  }
+
+  /** What the world was last asked to be made with (reshapeAsk.ts). */
+  private madeWith: MadeWith = MADE_WITH_NOTHING
+
+  /**
+   * Ask the world to regenerate, when the build now in play calls for it: see reshapeAsk.ts for
+   * the rule. In a room that carries builds a piece set down in an open meadow asks for nothing.
+   */
+  private askReshape(force: boolean, own = false): void {
+    const ground = `${this.shown}|${sculptKey(this.land)}|${pathsKey(this.paths.paths)}|${scatterKey(this.scatter)}`
+    const treeIn = this.host.treeIn
+    const { ask, made } = reshapeAsk(this.madeWith, ground, this.shown ? this.shownSave().pieces : [], treeIn && (f => treeIn(f)), force, own)
+    this.madeWith = made
+    if (ask === 'now') this.host.reshape?.()
+    else if (ask === 'soon') this.reshapeSoon()
   }
 
   private apply(store = true, arrive?: BaseArrivalCue): void {
@@ -395,15 +424,34 @@ export class BuildMode {
 
   private commit(next: BuildSave, arrive?: BaseArrivalCue): void {
     this.remember()
+    const before = this.save.pieces
     this.save = next
     this.apply(true, arrive)
-    // Painted trees keep off built pieces (scatter.ts KeepOut): regenerate so they step aside.
-    this.keepPaintedTreesOff()
+    this.keepTreesOff(before)
   }
 
-  /** Painted trees keep off built pieces (scatter.ts KeepOut): once pieces change, regenerate so they step aside. */
-  private keepPaintedTreesOff(): void {
-    if (this.scatter.some(stamp => stamp.k === SCATTER.trees)) this.setScatter(this.scatter)
+  /**
+   * Trees keep off built pieces when the world generates (scatter.ts KeepOut, keepOffPieces), so
+   * once pieces change the world regenerates for them to step aside:
+   *  - painted trees: always, as before;
+   *  - the world's own trees: only when one stands where a piece that was not there before
+   *    (placed, moved or scaled: `before` is the pieces as they were) now is. A piece set down
+   *    in an open meadow regenerates nothing. A piece taken away asks for nothing either: the
+   *    trees it kept off come back at the next generation.
+   * In company outside a room that carries builds, nothing is asked for: there no build is in
+   * play. In a room that carries builds this is decided in one place for host and guests alike,
+   * as the change comes round (askReshape).
+   */
+  private keepTreesOff(before: readonly BuildPiece[]): void {
+    if (this.live) return
+    if (this.scatter.some(stamp => stamp.k === SCATTER.trees)) { this.setScatter(this.scatter); return }
+    const treeIn = this.host.treeIn
+    if (!treeIn || !this.host.solo()) return
+    for (const piece of this.save.pieces) {
+      if (before.includes(piece)) continue
+      const footprint = pieceFootprint(piece)
+      if (footprint && treeIn(footprint)) { this.reshapeSoon(); return }
+    }
   }
 
   private remember(): void {
@@ -440,14 +488,14 @@ export class BuildMode {
   }
 
   private restore(state: State): void {
-    const pieces = state.save !== this.save
+    const before = this.save.pieces
     this.save = state.save
     if (state.land !== this.land) this.setLand(state.land, 0)
     this.paths.close()
     if (this.paths.set(state.paths)) this.reshapeSoon(0)
     if (state.scatter && state.scatter !== this.scatter) this.setScatter(state.scatter, 0)
     this.apply()
-    if (pieces) this.keepPaintedTreesOff()
+    if (before !== this.save.pieces) this.keepTreesOff(before)
   }
 
   undo(): void {
@@ -764,6 +812,7 @@ export class BuildMode {
       if (this.held.size && this.active) this.refuse('Some pieces are waiting for your vehicle to drive clear of where they stand.')
     }
     this.runCourse(playing)
+    this.setViewOnly(!this.canEdit)
     if (!this.active) return
     if (!playing) { this.close(); return }
     if (!this.canEdit) {
@@ -1011,6 +1060,9 @@ export class BuildMode {
     else if (command) used = false
     else if (e.code === 'Escape') { if (this.spanStart) this.spanStart = null; else this.close() }
     else if (e.code === 'KeyN') { if (!e.repeat) this.close() }
+    // A player who may only look has no tools: their keys do nothing, and stay out of the game's.
+    // Enter still presses Done when Done has the focus.
+    else if (!this.canEdit) used = BUILD_KEYS.has(e.code) && !(e.code === 'Enter' && e.target instanceof HTMLElement && this.dock.contains(e.target))
     else if (e.code === 'KeyR') this.turnBy(e.shiftKey ? -1 : 1)
     else if (e.code === 'BracketRight') this.sizeBy(1)
     else if (e.code === 'BracketLeft') this.sizeBy(-1)
@@ -1164,6 +1216,20 @@ export class BuildMode {
     this.renderState()
   }
 
+  /**
+   * The dock for a player who may only look (a guest in a host's world, or anyone while the build
+   * is not theirs to change): its tabs, cards, tools and finishes are dimmed (build-mode.css
+   * .is-view-only) and inert, so nothing there takes a click or the keyboard's focus and nothing
+   * looks live. The line that says why (renderHint) and Done are what is left.
+   */
+  private viewOnly = false
+  private setViewOnly(on: boolean): void {
+    if (on === this.viewOnly) return
+    this.viewOnly = on
+    this.dock.classList.toggle('is-view-only', on)
+    for (const part of [this.tabs, this.shelf, this.tools, this.finishRow, this.primary]) part.inert = on
+  }
+
   private renderShelf(): void {
     for (const tab of this.tabs.children) tab.classList.toggle('is-on', (tab as HTMLElement).dataset.group === this.group)
     if (this.group === LAND) {
@@ -1236,8 +1302,11 @@ export class BuildMode {
     } else if (this.tool === 'land') {
       action = 'Shape'
       can = !!hit && this.land.length < MAX_STAMPS
+      // A pond that would cover an arrival pad is refused by the world (sculpt.ts applyPonds): say so while aiming.
+      const floods = this.sculptKind === SCULPT.pond && !!hit && this.host.pondFloodsPad?.(hit.x, hit.z, this.brushRadius) === true
       text = this.land.length >= MAX_STAMPS ? 'This world has all the shaping it can hold. Undo or clear some.'
-        : this.sculptKind === SCULPT.pond ? `${touch ? 'Tap a hollow, then press Shape.' : 'Click a hollow.'} Carve one first on high ground. Ponds keep clear of roads.`
+        : floods ? 'This would flood the arrival pad. Pour it a little further off.'
+        : this.sculptKind === SCULPT.pond ? `${touch ? 'Tap a hollow, then press Shape.' : 'Click a hollow.'} Carve one first on high ground. Ponds keep clear of roads and the arrival pad.`
         : touch ? 'Tap the ground, then press Shape.' : 'Click or drag on the ground. The wheel changes the brush width.'
     } else if (this.tool === 'erase') {
       action = 'Remove'
