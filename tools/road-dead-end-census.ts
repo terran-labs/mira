@@ -34,9 +34,12 @@
  *   npx tsx tools/road-dead-end-census.ts --json                one JSON object per world
  *   npx tsx tools/road-dead-end-census.ts --arrive              with the roads that arrive
  *                                                               (terrain.roadArrivals 1)
+ *   npx tsx tools/road-dead-end-census.ts --set=terrain.alpineGeomorph:2,terrain.x:1
+ *                                                               set world settings after the recipe
  *
  * With --arrive it also prints, per kind, how many of the seven outer roads were laid and what
- * each arrives at, and the saddles recorded where a join was too steep.
+ * each arrives at, the saddles recorded where a join was too steep, and for the directions left
+ * without a road how far the search got and why.
  */
 import { params } from '../shared/params'
 import { applyPlanet, PLANETS } from '../src/world/planets'
@@ -49,6 +52,8 @@ const flag = (name: string) => process.argv.includes(name)
 const DEFAULT_SEEDS = [349433, 894493, 4, 7, 42, 1337, 2024, 31415, 65537, 123456, 271828, 777777]
 const seeds = (arg('--seeds')?.split(',').map(Number).filter(Number.isFinite)) ?? DEFAULT_SEEDS
 const only = arg('--only')?.split(',')
+const sets = (process.argv.find(a => a.startsWith('--set='))?.slice(6) ?? '').split(',').filter(Boolean)
+  .map(kv => { const [id, v] = kv.split(':'); return [id, Number(v)] as const })
 const kinds = PLANETS.map(p => p.id).filter(id => !only || only.includes(id))
 
 const round = (v: number) => Math.round(v)
@@ -71,7 +76,8 @@ interface KindRow { kind: string; worlds: number; roads: number; openEnds: numbe
 const table: KindRow[] = []
 const worst: string[] = []
 const origins: Record<string, string | number>[] = []
-const arrivals = new Map<string, { kind: string; worlds: number; laid: number; coast: number; join: number; viewpoint: number; fewest: number; saddles: number; buildMs: number }>()
+const arrivals = new Map<string, { kind: string; worlds: number; laid: number; coast: number; join: number; viewpoint: number; meadow: number; loop: number; served: number; fewest: number; underFour: number; saddles: number; buildMs: number }>()
+const refusals = new Map<string, { n: number; reachable: number; furthest: number }>()
 
 for (const kind of kinds) {
   const row: KindRow = { kind, worlds: 0, roads: 0, openEnds: 0, joined: 0, atPlace: 0, openGround: 0, deadEnds: 0, walled: 0, worldsWithDeadEnd: 0, worldsWithWalled: 0, drowned: 0 }
@@ -79,15 +85,26 @@ for (const kind of kinds) {
   const byOrigin = new Map<string, { ends: number; place: number; dead: number; walled: number }>()
   for (const seed of seeds) {
     applyPlanet(kind, seed, { nameSeed: 0, fresh: true })
+    for (const [id, value] of sets) params.set(id, value)
     const settings = { ...currentTerrainSettings(), ...(flag('--arrive') && { roadArrivals: 1 }) }
     const data = generateTerrain(seed, settings)
     if (flag('--arrive')) {
       const laid = data.roads.filter(r => r.arrives)
-      const a = arrivals.get(kind) ?? { kind, worlds: 0, laid: 0, coast: 0, join: 0, viewpoint: 0, fewest: 99, saddles: 0, buildMs: 0 }
+      const a = arrivals.get(kind) ?? { kind, worlds: 0, laid: 0, coast: 0, join: 0, viewpoint: 0, meadow: 0, loop: 0, served: 0, fewest: 99, underFour: 0, saddles: 0, buildMs: 0 }
       a.worlds++
       a.laid += laid.length
       for (const r of laid) a[r.arrives!]++
-      a.fewest = Math.min(a.fewest, laid.length)
+      // A loop serves two directions with one road.
+      const served = laid.length + laid.filter(r => r.arrives === 'loop').length
+      a.served += served
+      a.fewest = Math.min(a.fewest, served)
+      if (served < 4) a.underFour++
+      for (const r of data.roadRefusals ?? []) {
+        const key = `${kind}: ${r.why}`
+        const t = refusals.get(key) ?? { n: 0, reachable: 0, furthest: 0 }
+        t.n++; t.reachable += r.reachable; t.furthest += r.furthest
+        refusals.set(key, t)
+      }
       a.saddles += data.roadSaddles?.length ?? 0
       a.buildMs += data.timings.roads ?? 0
       arrivals.set(kind, a)
@@ -143,8 +160,10 @@ if (!flag('--json')) {
   console.table(table)
   console.table(origins)
   if (arrivals.size) {
-    console.log('Outer roads laid, of seven directions a world (buildMs is the roads pass, summed over the worlds):')
-    console.table([...arrivals.values()].map(a => ({ ...a, perWorld: +(a.laid / a.worlds).toFixed(1), buildMs: Math.round(a.buildMs) })))
+    console.log('Outer roads laid. served: directions with a road, of seven a world (a loop serves two). fewest: on the worst world. underFour: worlds with under four served. buildMs: the roads pass, summed over the worlds.')
+    console.table([...arrivals.values()].map(a => ({ ...a, servedPerWorld: +(a.served / a.worlds).toFixed(1), buildMs: Math.round(a.buildMs) })))
+    console.log('Directions left without a road, by reason, with the mean ground the search reached (ha) and how far out it got (m):')
+    console.table([...refusals].sort().map(([reason, t]) => ({ reason, directions: t.n, reachableHa: +(t.reachable / t.n).toFixed(1), furthestM: Math.round(t.furthest / t.n) })))
   }
   for (const line of worst) console.log(line)
 }

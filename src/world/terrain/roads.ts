@@ -60,7 +60,7 @@ export interface Road {
   /** Fords along this road, filled by the lava pass when `terrain.fords` is on. Usually empty. */
   fords: RoadFord[]
   /** What an outer road's far end arrives at (roadArrivals.ts, #1009). Absent on every other road. */
-  arrives?: 'coast' | 'join' | 'viewpoint'
+  arrives?: 'coast' | 'join' | 'viewpoint' | 'meadow' | 'loop'
 }
 
 /** Grade the volcano road is planned at, leaving room under the cap to smooth bumps. */
@@ -1396,6 +1396,13 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
     ? arrivingApproaches(data, s, foot, main, (x, z) => rayDist2D(x - v.x, z - v.z, sx, sz) < clearance)
     : undefined
   const approaches = laid ? laid.filter((road): road is Road => !!road) : approachRoads(data, s, foot).filter(outsideOutlet)
+  if (laid && arc) {
+    // The foot ring stops either side of the outflow canyon. Each end is an overlook of it, with
+    // room to turn round, not a road that gives out (#1009).
+    for (const end of [foot.points[0], foot.points[foot.points.length - 1]]) {
+      ;(data.roadTurnouts ??= []).push({ x: end.x, y: end.y, z: end.z, radius: 16 })
+    }
+  }
   const hills = hillRoads(data, s, foot, approaches, main, laid).filter(outsideOutlet)
   return [main, rim, foot, ...approaches, ...hills]
 }

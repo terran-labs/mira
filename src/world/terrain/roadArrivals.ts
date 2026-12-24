@@ -13,10 +13,15 @@
  *
  *   coast      the sea's edge, on a world with a sea
  *   join       the neighbouring approach, well out from the foot ring, so the two make a loop
- *   viewpoint  open ground that stands above its surroundings, finished with a level turnout
- *              (recorded in data.roadTurnouts)
+ *   viewpoint  open ground that stands above its surroundings
+ *   meadow     a broad level floor: most of the ground for 100 m around is gentle and can be
+ *              driven onto from the road. A canyon floor is too narrow to count.
+ *   loop       with the next direction, where neither has a road yet: out from the foot ring,
+ *              across to the neighbour's side and back in, so the two share one road over
+ *              whatever pass lies between them
  *
- * A direction with none of these gets no road. Where a join with the neighbouring direction exists
+ * A viewpoint or meadow road ends in a level turnout (data.roadTurnouts). A direction with none
+ * of these gets no road, and data.roadRefusals says how far the search got and why. Where a join with the neighbouring direction exists
  * only on ground too steep to grade, the crossing's high point is recorded in data.roadSaddles for
  * a later pass that eases passes.
  *
@@ -55,8 +60,22 @@ export interface RoadTurnout {
   radius: number
 }
 
+/** A direction that got no road, and why: for the census, and for whoever tunes the ground. */
+export interface RoadRefusal {
+  /** Route anchor index, 1 to 7. */
+  index: number
+  /** Ground a road could reach from the foot ring in this direction, hectares. */
+  reachable: number
+  /** The furthest of it beyond the foot ring, metres. */
+  furthest: number
+  /** 'no start', 'no target', or what was wrong with the last line tried. */
+  why: string
+}
+
 declare module './generate' {
   interface TerrainData {
+    /** Directions left without an outer road (roadArrivals.ts). */
+    roadRefusals?: RoadRefusal[]
     /** Viewpoint turnouts at road ends (roadArrivals.ts). */
     roadTurnouts?: RoadTurnout[]
     /** Crossings too steep for a road, for a pass that eases them (roadArrivals.ts). */
@@ -78,6 +97,10 @@ const ROAD_CLEAR = 44
 /** The furthest a road's surface may sit from the natural ground: no trench, no causeway. */
 const MAX_EARTHWORK = 9
 const TURNOUT_RADIUS = 16
+/** A meadow: this share of the lattice within MEADOW_REACH steps is gentle ground the road reaches. */
+const MEADOW_REACH = 12
+const MEADOW_SHARE = 0.6
+const GENTLE = 0.12
 const DI = [1, -1, 0, 0, 1, 1, -1, -1]
 const DJ = [0, 0, 1, -1, 1, -1, 1, -1]
 const DLEN = [LS, LS, LS, LS, LS * Math.SQRT2, LS * Math.SQRT2, LS * Math.SQRT2, LS * Math.SQRT2]
@@ -163,6 +186,27 @@ export function arrivingApproaches(
 
   // One search at a time: its cost and way back for every node it settled.
   const dist = new Float64Array(N), prev = new Int32Array(N)
+  // A second search kept beside the first, for a loop between two directions.
+  const distB = new Float64Array(N), prevB = new Int32Array(N)
+  /** Gentle ground the last search settled, summed from the corner, so any window is four reads. */
+  const gentleSum = new Int32Array((n + 1) * (n + 1))
+  const sumGentle = () => {
+    for (let j = 0; j < n; j++) {
+      let row = 0
+      for (let i = 0; i < n; i++) {
+        const k = j * n + i
+        if (dist[k] !== Infinity && GX[k] * GX[k] + GZ[k] * GZ[k] <= GENTLE * GENTLE) row++
+        gentleSum[(j + 1) * (n + 1) + i + 1] = gentleSum[j * (n + 1) + i + 1] + row
+      }
+    }
+  }
+  /** Share of the square of lattice round a node that is gentle, settled ground. */
+  const openShare = (i: number, j: number): number => {
+    const a = i - MEADOW_REACH, b = j - MEADOW_REACH, c = i + MEADOW_REACH + 1, d = j + MEADOW_REACH + 1
+    const side = 2 * MEADOW_REACH + 1
+    return (gentleSum[d * (n + 1) + c] - gentleSum[b * (n + 1) + c] - gentleSum[d * (n + 1) + a] + gentleSum[b * (n + 1) + a]) / (side * side)
+  }
+  let why = ''
   const heapKey = new Float64Array(N * 4), heapNode = new Int32Array(N * 4)
   let heapSize = 0
   const less = (a: number, b: number) => heapKey[a] < heapKey[b] || (heapKey[a] === heapKey[b] && heapNode[a] < heapNode[b])
@@ -252,12 +296,8 @@ export function arrivingApproaches(
     }
   }
 
-  /** The road from the node `end` back to the foot ring, outer end first, or null if it is not sound. */
-  const lay = (index: number, end: number, arrives: NonNullable<Road['arrives']>, endPoint?: RoadPoint): Road | null => {
-    const start = starts[index]!
-    const line: { x: number; z: number }[] = endPoint ? [endPoint] : []
-    for (let k = end; k >= 0; k = prev[k]) line.push({ x: X(k % n), z: X((k - (k % n)) / n) })
-    line.push(start.vertex)
+  /** A road along `line`, pinned to `y0` at its first point (if given) and `y1` at its last, or null if it is not sound. */
+  const build = (line: { x: number; z: number }[], y0: number | undefined, y1: number, arrives: NonNullable<Road['arrives']>): Road | null => {
     // Resample at the planner's spacing.
     const points: RoadPoint[] = [{ x: line[0].x, y: 0, z: line[0].z }]
     let carry = 0
@@ -269,27 +309,38 @@ export function arrivingApproaches(
       for (; at <= len; at += 4) points.push({ x: p.x + (q.x - p.x) * at / len, y: 0, z: p.z + (q.z - p.z) * at / len })
       carry = len - (at - 4)
     }
-    const last = points[points.length - 1]
-    if (sq(last.x - start.vertex.x) + sq(last.z - start.vertex.z) > 1) points.push({ x: start.vertex.x, y: 0, z: start.vertex.z })
-    else { last.x = start.vertex.x; last.z = start.vertex.z }
-    if (points.length < 30) return null
+    const tail = line[line.length - 1], last = points[points.length - 1]
+    if (sq(last.x - tail.x) + sq(last.z - tail.z) > 1) points.push({ x: tail.x, y: 0, z: tail.z })
+    else { last.x = tail.x; last.z = tail.z }
+    if (points.length < 30) { why = 'too short'; return null }
     // The lattice turns in 45 degree steps: round them off, then take the ground's height.
     smoothPlan(points, s, false, 10)
-    profile(points, false, endPoint ? endPoint.y : undefined, start.vertex.y)
+    profile(points, false, y0, y1)
     for (let t = 0; t < points.length; t++) {
       const p = points[t]
-      if (wet && p.y < 2.2) return null
-      if (Math.abs(p.y - s.heightAt(p.x, p.z)) > MAX_EARTHWORK) return null
+      if (wet && p.y < 2.2) { why = 'below the waterline'; return null }
+      if (Math.abs(p.y - s.heightAt(p.x, p.z)) > MAX_EARTHWORK) { why = 'needs a cut or fill over 9 m'; return null }
       if (t > 0) {
         const q = points[t - 1]
         const run = Math.sqrt(sq(p.x - q.x) + sq(p.z - q.z))
-        if (run < 1e-4 || Math.abs(p.y - q.y) > (MAX_GRADE + 1e-4) * run) return null
+        if (run < 1e-4 || Math.abs(p.y - q.y) > (MAX_GRADE + 1e-4) * run) { why = 'over the grade cap once smoothed'; return null }
       }
     }
     return { kind: 'plain', closed: false, width: ROAD_WIDTH, points, fords: [], arrives }
   }
+  const nodeXZ = (k: number) => ({ x: X(k % n), z: X((k - (k % n)) / n) })
+  /** The road from the node `end` back to the foot ring, outer end first. */
+  const lay = (index: number, end: number, arrives: NonNullable<Road['arrives']>, endPoint?: RoadPoint): Road | null => {
+    const start = starts[index]!
+    const line: { x: number; z: number }[] = endPoint ? [endPoint] : []
+    for (let k = end; k >= 0; k = prev[k]) line.push(nodeXZ(k))
+    line.push(start.vertex)
+    return build(line, endPoint ? endPoint.y : undefined, start.vertex.y, arrives)
+  }
 
   const roads: (Road | null)[] = anchors.map(() => null)
+  /** Directions served by a loop laid from their neighbour. */
+  const served = new Uint8Array(anchors.length)
   const accept = (index: number, road: Road) => {
     roads[index] = road
     mark(road.points, ROAD_CLEAR, nearRoad, index + 1)
@@ -337,9 +388,11 @@ export function arrivingApproaches(
     search(index, SEARCH_GRADE, SEARCH_CROSS, DOT_SADDLE)
     for (const other of sides) {
       const points = roads[other]!.points
-      // Join the outer half of the neighbour: a loop, not a second way onto the foot ring.
+      // Join the outer half of the neighbour (the middle of one that is itself a loop), so the
+      // two make a circuit and not a second way onto the foot ring.
+      const loop = roads[other]!.arrives === 'loop'
       let pick = -1, pickAt = -1, cost = Infinity
-      for (let t = 2; t < points.length * 0.55; t++) {
+      for (let t = loop ? Math.ceil(points.length * 0.25) : 2; t < points.length * (loop ? 0.75 : 0.55); t++) {
         const k = Math.round((points[t].z + half) / LS) * n + Math.round((points[t].x + half) / LS)
         if (dist[k] < cost && dist[k] > 160) { cost = dist[k]; pick = k; pickAt = t }
       }
@@ -350,13 +403,13 @@ export function arrivingApproaches(
     return null
   }
 
-  const toViewpoint = (index: number): Road | null => {
+  /** A viewpoint or a meadow: open ground worth stopping on, finished with a turnout. */
+  const toOpenGround = (index: number): Road | null => {
     search(index, SEARCH_GRADE, SEARCH_CROSS, DOT_SEARCH)
-    const picks = best(k => {
-      if (!outward(index, k) || !beyondFoot(k, 140) || nearRoad[k]) return -Infinity
+    sumGentle()
+    const reach = MEADOW_REACH + 4
+    const prominenceAt = (k: number): number => {
       const i = k % n, j = (k - i) / n
-      if (i < 16 || j < 16 || i >= n - 16 || j >= n - 16) return -Infinity
-      if (Math.sqrt(GX[k] * GX[k] + GZ[k] * GZ[k]) > 0.12) return -Infinity
       // It stands over the ground 120 m off, and nothing 40 m off stands over it.
       let around = 0, hemmed = 0
       for (let d = 0; d < 8; d++) {
@@ -364,15 +417,53 @@ export function arrivingApproaches(
         around += H[(j + far * DJ[d]) * n + i + far * DI[d]]
         if (H[(j + close * DJ[d]) * n + i + close * DI[d]] > H[k] + 4) hemmed++
       }
-      const prominence = H[k] - around / 8
-      if (prominence < 5 || hemmed > 2) return -Infinity
-      return prominence * 4 - dist[k] * 0.02
+      return hemmed > 2 ? 0 : H[k] - around / 8
+    }
+    const picks = best(k => {
+      if (!outward(index, k) || !beyondFoot(k, 140) || nearRoad[k]) return -Infinity
+      const i = k % n, j = (k - i) / n
+      if (i < reach || j < reach || i >= n - reach || j >= n - reach) return -Infinity
+      if (GX[k] * GX[k] + GZ[k] * GZ[k] > GENTLE * GENTLE) return -Infinity
+      const prominence = prominenceAt(k), share = openShare(i, j)
+      if (prominence < 5 && share < MEADOW_SHARE) return -Infinity
+      // Further out is a better drive; a longer road costs a little.
+      return (prominence >= 5 ? prominence * 4 : 0) + share * 20 + 0.04 * (RR[k] - footRadius(data, UX[k], UZ[k])) - dist[k] * 0.02
     })
     for (const k of picks) {
-      const road = lay(index, k, 'viewpoint')
+      const road = lay(index, k, prominenceAt(k) >= 5 ? 'viewpoint' : 'meadow')
       if (!road) continue
       const end = road.points[0]
       ;(data.roadTurnouts ??= []).push({ x: end.x, y: end.y, z: end.z, radius: TURNOUT_RADIUS })
+      return road
+    }
+    return null
+  }
+
+  /** One road for two neighbouring directions that have none: out from one, across, and in by the other. */
+  const toLoop = (index: number, other: number): Road | null => {
+    search(other, SEARCH_GRADE, SEARCH_CROSS, DOT_SEARCH)
+    distB.set(dist)
+    prevB.set(prev)
+    search(index, SEARCH_GRADE, SEARCH_CROSS, DOT_SADDLE)
+    const picks = best(k => (distB[k] === Infinity || !outward(other, k) || !beyondFoot(k, 160) ? -Infinity : -(dist[k] + distB[k])))
+    for (const k of picks) {
+      const line: { x: number; z: number }[] = []
+      const inward: { x: number; z: number }[] = []
+      for (let q = prevB[k]; q >= 0; q = prevB[q]) inward.push(nodeXZ(q))
+      line.push(starts[other]!.vertex, ...inward.reverse())
+      for (let q = k; q >= 0; q = prev[q]) line.push(nodeXZ(q))
+      line.push(starts[index]!.vertex)
+      const road = build(line, starts[other]!.vertex.y, starts[index]!.vertex.y, 'loop')
+      if (!road) continue
+      // The two legs must stay apart: one road, not a road doubled back along itself.
+      const points = road.points
+      let doubled = false
+      for (let t = 0; t < points.length && !doubled; t++) {
+        for (let u = t + 30; u < points.length; u++) {
+          if (sq(points[t].x - points[u].x) + sq(points[t].z - points[u].z) < sq(34)) { doubled = true; break }
+        }
+      }
+      if (doubled) { why = 'the two legs of the loop run together'; continue }
       return road
     }
     return null
@@ -407,12 +498,36 @@ export function arrivingApproaches(
     }
   }
 
-  const open = () => anchors.map((_, index) => index).filter(index => index > 0 && starts[index] && !roads[index])
+  const count = anchors.length
+  const open = () => anchors.map((_, index) => index).filter(index => index > 0 && starts[index] && !roads[index] && !served[index])
   if (sea) for (const index of open()) { const road = toCoast(index); if (road) accept(index, road) }
   for (const index of open()) { const road = toNeighbour(index); if (road) accept(index, road) }
-  for (const index of open()) { const road = toViewpoint(index); if (road) accept(index, road) }
-  // A viewpoint road laid just now may be the neighbour another direction was waiting for.
+  for (const index of open()) { const road = toOpenGround(index); if (road) accept(index, road) }
+  // Two neighbours still without a road share a loop.
+  for (const index of open()) {
+    const other = index === count - 1 ? 1 : index + 1
+    if (other === index || roads[other] || served[other] || !starts[other] || served[index]) continue
+    const road = toLoop(index, other)
+    if (road) { accept(index, road); served[other] = 1 }
+  }
+  // A road laid in the last two rounds may be the neighbour another direction was waiting for.
   for (const index of open()) { const road = toNeighbour(index); if (road) accept(index, road) }
   for (const index of open()) noteSaddle(index)
+  for (let index = 1; index < count; index++) {
+    if (roads[index] || served[index]) continue
+    if (!starts[index]) { (data.roadRefusals ??= []).push({ index, reachable: 0, furthest: 0, why: 'no start' }); continue }
+    why = 'no target'
+    // Try once more only to say why: what the search reached, and what stopped the last line.
+    const road = toOpenGround(index)
+    if (road) { accept(index, road); continue }
+    let settled = 0, furthest = 0
+    for (let k = 0; k < N; k++) {
+      if (dist[k] === Infinity) continue
+      settled++
+      const out = RR[k] - footRadius(data, UX[k], UZ[k])
+      if (out > furthest) furthest = out
+    }
+    ;(data.roadRefusals ??= []).push({ index, reachable: settled * LS * LS / 10000, furthest, why })
+  }
   return roads
 }
