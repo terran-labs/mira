@@ -141,6 +141,10 @@ export const GEOMORPH = {
    * as cliff bands, so a tread lies on top of a cliff and follows the bed's dip. */
   bench: 0,
   benchTread: 0.38,
+  /** The valley floors' height over the arrival meadow, as a share of the crag world's (1 leaves
+   * them), and the distance (m) the step between two basins is spread over. */
+  basinRise: 1,
+  basinSpread: 0,
   /** Valleys narrower than about this (m) are closed into the range, where the blurred crag
    * cover passes massLevel. */
   massClose: 32,
@@ -191,6 +195,8 @@ export const GLACIATED = {
   crestLow: 0.74,
   cirque: 0.6,
   bench: 1,
+  basinRise: 0.3,
+  basinSpread: 120,
   footShare: 0.18,
   footRise: 0.05,
   wallShare: 0.18,
@@ -1101,6 +1107,8 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
   // The ranges keep the crag field's footprint, dilated a little for their aprons: the meadows,
   // the lake basins and the pads' approaches stay open.
   const inside = new Float64Array(fineCount)
+  /** The valley floor as the crag world had it, before the glaciated range moves it. */
+  const floorWas = new Float64Array(T.glaciate ? fineCount : 0)
   for (let k = 0; k < fineCount; k++) inside[k] = excess[k] > 8 ? 1 : 0
   const footprint = blur(inside, fineN, Math.max(1, Math.round(T.footprintReach / fineCell)), 2, fineScratch)
   if (T.glaciate) {
@@ -1116,6 +1124,33 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     // from edge to crest cannot stand 150 m tall without being a wall. So valleys narrower than
     // massClose are closed: the range is fewer, wider bodies, and the valleys that remain are the
     // broad ones.
+    // One valley system. The crag world's basins stand at very different heights (the arrival
+    // meadow at 14 m, its neighbours 60 to 80 m higher), and the step between two of them is a wall
+    // all the way round: measured, it and not the mountains is what shut the Buggy into the meadow
+    // it arrived in. Here every valley floor is brought toward the arrival meadow's level and the
+    // step that remains is spread out, so one valley leads up into the next. The whole world's
+    // ground is rebuilt on that floor, valleys included.
+    if (T.basinRise < 1) {
+      const pad = options.pads[0]
+      let anchor = Infinity
+      if (pad) {
+        const pi = wrapIndex(Math.round((pad.x + size / 2) / fineCell), fineN), pj = wrapIndex(Math.round((pad.z + size / 2) / fineCell), fineN)
+        anchor = floor[pj * fineN + pi]
+      } else {
+        for (let k = 0; k < fineCount; k++) if (floor[k] < anchor) anchor = floor[k]
+      }
+      for (let k = 0; k < fineCount; k++) {
+        floorWas[k] = floor[k]
+        if (floor[k] > anchor) floor[k] = anchor + (floor[k] - anchor) * T.basinRise
+      }
+      if (T.basinSpread > 0) {
+        const spread = blur(floor, fineN, Math.max(1, Math.round(T.basinSpread / fineCell / 1.7)), 2)
+        for (let k = 0; k < fineCount; k++) floor[k] = spread[k]
+      }
+      for (let k = 0; k < fineCount; k++) footprint[k] = 1
+    } else {
+      for (let k = 0; k < fineCount; k++) floorWas[k] = floor[k]
+    }
     const mass = blur(inside, fineN, Math.max(1, Math.round(T.massClose / fineCell)), 2)
     for (let k = 0; k < fineCount; k++) if (mass[k] > T.massLevel && footprint[k] < 1) footprint[k] = 1
     const dist = new Float64Array(fineCount)
@@ -1385,7 +1420,10 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
       if (isFixed) {
         uplift[k] = 0
         // The glaciated range keeps a valley floor's own gentle ground but not a stray crag standing on it.
-        h[k] = factor !== 1 ? lFloor[k] : T.glaciate && source[k] > lFloor[k] + 8 ? lFloor[k] + 8 : source[k]
+        if (T.glaciate && factor === 1) {
+          const over = source[k] - floorWas[k]
+          h[k] = lFloor[k] + (over > 8 ? 8 : over > 0 ? over : 0)
+        } else h[k] = factor !== 1 ? lFloor[k] : source[k]
       } else {
         uplift[k] = lTarget[k] * perStep
         if (start) {
@@ -1575,6 +1613,8 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
   lap('erosionFilter')
 
   const floorUp = upsample(floor, fineN, upsampleRows)
+  /** The glaciated range with its valley floors moved: every cell is rebuilt, not only the mountains. */
+  const wholeWorld = T.glaciate > 0 && T.basinRise < 1
   const sourceUp = upsample(source, fineN, upsampleRows)
   const excessUp = upsample(excess, fineN, upsampleRows)
 
@@ -1597,7 +1637,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
       if (!composeNeed[u]) continue
       const exU = excessUp[u], relU = reliefUp[u]
       const peak = exU > relU ? exU : relU
-      if (peak <= 1) continue
+      if (peak <= 1 && !wholeWorld) continue
       const foot = smoothstep(0.02, 0.2, footprintUp[u])
       const apr = apronUp[u]
       const maskW = foot > apr ? foot : apr
@@ -1634,8 +1674,10 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
       const original = heights[k]
       const fineRelief = original - sourceUp[u]
       const posRel = relU > 0 ? relU : 0
-      const carved = floorUp[u] + posRel + T.detail * fineRelief * smoothstep(4, 40, relU)
-      const weight = pad * smoothstep(1, 10, peak) * maskW
+      const high = smoothstep(4, 40, relU)
+      // The glaciated range rebuilds the valleys too, on their new floor, and keeps a meadow's own fine ground.
+      const carved = floorUp[u] + posRel + (wholeWorld ? T.detail * high + (1 - high) : T.detail * high) * fineRelief
+      const weight = wholeWorld ? pad : pad * smoothstep(1, 10, peak) * maskW
       if (weight <= 0) continue
       heights[k] = Math.fround(original + (carved - original) * weight)
     }
