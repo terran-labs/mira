@@ -15,7 +15,7 @@ import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { captureFarObjects, effectiveFarObjectCap } from '../../core/captureLimits'
 import { longFrames } from '../../core/longFrames'
 import { buildWaterLevelMapSteps, clearWaterLevelMap, type InlandBounds } from '../weather/waterLevelMap'
-import { recordInitialTerrainGeneration } from '../../core/diagnostics'
+import { recordInitialTerrainGeneration, recordStartupPhase } from '../../core/diagnostics'
 import type { Game, System } from '../../core/Game'
 import type { RAPIER } from '../../core/physics'
 import { scenerySpringPhysics, terrainClipmap } from '../../../shared/previewParams'
@@ -299,6 +299,7 @@ export class ProceduralTerrain implements Terrain {
       this.fauna = undefined
       return
     }
+    const started = performance.now()
     const clear = openGround(this.data, [this.marsRocks, this.outcroppings, this.lakeFloor])
     this.fauna = createCast({
       data: this.data,
@@ -311,6 +312,8 @@ export class ProceduralTerrain implements Terrain {
       lakeHabitat: this.lakeFloor?.habitat(),
       grove: { waterAt: this.plantWaterAt, grottos: this.grottos.layout() },
     })
+    // The animals' own share of opening a world (#1113), in `miraStartup.phases` and as `mira:world animals`.
+    recordStartupPhase('world animals', started, `look ${Math.round(this.data.settings.look)}`)
     // Before the cover replants, so the grass leaves the new trails bare in one pass.
     this.goatTrails?.update(this.fauna?.goats(), this.game.camera)
   }
