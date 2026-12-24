@@ -7,6 +7,7 @@ import { raven } from '../../src/world/creatures/skyFauna/birds/raven'
 import { redTailedHawk } from '../../src/world/creatures/skyFauna/birds/redTailedHawk'
 import { peregrine } from '../../src/world/creatures/skyFauna/birds/peregrine'
 import { goldenEagle } from '../../src/world/creatures/skyFauna/birds/goldenEagle'
+import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { slotsOf } from './skinSlots'
 
 const soar: BirdPose = {
@@ -22,6 +23,70 @@ const poses = [
   { ...perch, grip: 0, stride: Math.PI / 2, beak: .6 },
   { ...soar, spread: .72, flex: .55, tuck: .11, legs: .53, level: .62, dihedral: .1 },
 ]
+
+/** Match the two copies of each texture seam and shoulder rim in the
+ * bind pose. A rim must stay welded when the wrist comes all the way in. */
+function checkFold(mesh: T.SkinnedMesh, span: number) {
+  const { position, normal, skinIndex, skinWeight } = mesh.geometry.attributes
+  const { bones, boneInverses } = mesh.skeleton
+  const wing = bones.map(b => ['Scapulars', 'Folded wings', 'Primaries'].includes(b.name))
+  const onWing = (i: number) => wing[skinIndex.getX(i)]
+  const points = Array.from({ length: position.count }, (_, i) => new T.Vector3().fromBufferAttribute(position, i))
+  const normals = points.map(() => new T.Vector3())
+  const ids = new Map<string, number>(), seams: number[][] = []
+  const id = points.map((p, i) => {
+    const key = p.toArray().map(x => Math.round(x * 1e6)).join(',')
+    const prior = ids.get(key)
+    if (prior === undefined) { ids.set(key, i); return i }
+    seams.push([prior, i])
+    return prior
+  })
+  const faces: number[][] = [], edges = new Map<string, number>()
+  const shoulders = new Set<number>(), bends = new Set<number>()
+  const index = mesh.geometry.index!.array
+  for (let i = 0; i < index.length; i += 3) {
+    const tri = [index[i], index[i+1], index[i+2]]
+    if (!tri.some(onWing)) continue
+    faces.push(tri)
+    for (let k = 0; k < 3; k++) {
+      const a = tri[k], b = tri[(k+1)%3]
+      if (onWing(a) && skinWeight.getY(a) > 0) bends.add(Math.sign(points[a].z))
+      if (onWing(a) && !onWing(b)) shoulders.add(Math.sign(points[a].z))
+      if (!onWing(a) && !onWing(b)) continue
+      const l = id[a], r = id[b], key = l < r ? l+','+r : r+','+l
+      edges.set(key, (edges.get(key) ?? 0) + (l < r ? 1 : 1000))
+    }
+  }
+  expect(bends.size, mesh.name + ' bends both wings').toBe(2)
+  expect(shoulders.size, mesh.name + ' joins both wings to the trunk').toBe(2)
+  expect([...edges.values()].every(n => n === 1001), mesh.name + ' open wing edge').toBe(true)
+
+  const v = new T.Vector3(), face = new T.Vector3()
+  const transforms = bones.map(() => new T.Matrix3())
+  return (fold: number) => {
+    const placed = skinPlacer(mesh, new T.Matrix4())
+    bones.forEach((b,i) => transforms[i].setFromMatrix4(new T.Matrix4().multiplyMatrices(b.matrixWorld, boneInverses[i])))
+    for (let i = 0; i < points.length; i++) {
+      placed(i, points[i])
+      normals[i].set(0,0,0)
+      for (let j = 0; j < 4; j++) {
+        const w = skinWeight.getComponent(i,j)
+        if (w) normals[i].addScaledVector(v.fromBufferAttribute(normal,i).applyMatrix3(transforms[skinIndex.getComponent(i,j)]), w)
+      }
+    }
+    for (const [i,j] of seams) {
+      if (points[i].distanceTo(points[j]) > 1e-5) throw Error(mesh.name + ' split seam at fold ' + fold)
+    }
+    // A face large enough to cover a pixel at a 300 px wingspan must
+    // never face away from the entire patch it grows on.
+    for (const [a,b,c] of faces) {
+      face.subVectors(points[b],points[a]).cross(v.subVectors(points[c],points[a]))
+      if (face.length() > 2*(span/300)**2 && face.dot(normals[a]) < 0 && face.dot(normals[b]) < 0 && face.dot(normals[c]) < 0) {
+        throw Error(mesh.name + ' reversed wing at fold ' + fold + ', vertices ' + [a,b,c])
+      }
+    }
+  }
+}
 
 for (const [name, make] of Object.entries({ raven, goldenEagle, peregrine, redTailedHawk })) {
   describe(name, () => {
@@ -41,7 +106,7 @@ for (const [name, make] of Object.entries({ raven, goldenEagle, peregrine, redTa
         expect(bird.perch.y).toBeLessThan(0)
         expect(meshes).toHaveLength(4)
         const bones = meshes[0].skeleton.bones
-        // Sixteen parts and the folded wings, one part for both sides.
+        // The same bones carry a spread or a closed wing.
         expect(bones.length).toBeLessThanOrEqual(17)
         const bound = new Set<number>()
         for (const mesh of meshes) {
@@ -51,10 +116,17 @@ for (const [name, make] of Object.entries({ raven, goldenEagle, peregrine, redTa
           const n = new T.Vector3()
           for (let i = 0; i < position.count; i++) {
             if (n.fromBufferAttribute(normal, i).lengthSq() < .98) throw Error('Missing smooth normal')
-            for (const k of slotsOf(mesh, i)) bound.add(k)
+            for (const k of slotsOf(mesh, i, true)) bound.add(k)
           }
         }
         expect(bound.size).toBe(bones.length)
+        const folds = [meshes[0], meshes[2], meshes[3]].map(mesh => checkFold(mesh, bird.span))
+        for (let step = 0; step <= 16; step++) {
+          const f = step/16
+          bird.pose({ ...soar, spread: 1-f, level: 1-f, legs: f, grip: f, tail: 1-f }, 2)
+          top.updateMatrixWorld(true)
+          for (const check of folds) check(f)
+        }
         const v = new T.Vector3()
         for (const pose of poses) {
           bird.pose(pose, 2)
@@ -62,13 +134,13 @@ for (const [name, make] of Object.entries({ raven, goldenEagle, peregrine, redTa
           for (const tier of [0, 1, 2]) {
             const box = new T.Box3()
             const crown = new T.Box3(), hands = new T.Box3(), trunk = new T.Box3(), shins = new T.Box3()
-            // A shut wing is its folded form: the open sheets have shrunk into it by then.
+            // When shut, the flight feathers lie along the sides of the trunk.
             const shut = pose.spread === 0 || pose.tuck === 1
             for (const mesh of meshes.slice(tier ? tier + 1 : 0, tier + 2)) {
               const pos = mesh.geometry.attributes.position
+              const place = skinPlacer(mesh, new T.Matrix4())
               for (let i = 0; i < pos.count; i++) {
-                v.fromBufferAttribute(pos, i)
-                mesh.applyBoneTransform(i, v)
+                place(i, v)
                 if (!Number.isFinite(v.x + v.y + v.z)) throw Error('Invalid posed vertex')
                 box.expandByPoint(v)
                 // A skin that bends counts for the bone it follows most.
