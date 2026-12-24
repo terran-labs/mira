@@ -34,7 +34,7 @@ import {
 import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburst'
 import { FLAT_CLOUD_MOON, SIERRA_CLOUD_FILL } from '../../fx/post/cloudLook'
 import { CLOUD_SUN_TRIGGER_LO, cloudCompositeHdr, cloudSolarExcessTrans, sierraCloudEdgeRadiance } from '../../fx/post/sunGlare'
-import { createPaintedDeck } from './paintedDeck'
+import { createPaintedDeck, domePaintedDeck, setDomePaintedDeck } from './paintedDeck'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../weather/haze'
 import { skyAuroraActivity, skyAuroraConfluence, skyBodyNightLift, skyBodyTerminatorSoftness, skyIonosphereAurora, skyLimbShafts, skyOrbitalStars, skyPlanetaryAtmo, skySunLook } from '../../../shared/previewParams'
 import { cloudSpeed, skyIonoLayers, skyUnderwaterSun, skyViewLut } from './skyParams'
@@ -376,6 +376,8 @@ const callCelestialBodyDisc = (
 /** The sky's cloud layer settings, as nodes. AlienSkyMesh passes its uniforms. */
 export interface SkyCloudInputs {
   coverage: N; density: N; scale: N; elevation: N; speed: N; offset: N
+  /** The eye, for the painted deck (sky.paintedDeck). Absent, the deck's own record of the player's camera. */
+  origin?: N
   /** Fair Sierra daylight. The dome, reflection cube and solar masks read the same field. */
   glacialSheets?: N
   /** Optional CPU-precomputed per-frame uniforms: 1 / (0.03 + 0.06 * elevation) and scale / (1 - 0.9 * elevation). */
@@ -408,9 +410,21 @@ export function skyCloudField(direction: N, c: SkyCloudInputs, shell: { dir: N; 
   const threshold = float(1.0).toVar() as N
   const mask = float(0.0).toVar() as N
   const opacity = float(0.0).toVar() as N
+  // With the painted deck on (sky.paintedDeck, issue 954) the deck is this field: one definition for the
+  // clouds the dome paints and for the sun shaft mask and glare that read them, so the sun is covered or
+  // clear alike. The dome's own noise below is then not evaluated at all.
+  const painted = domePaintedDeck()
+  const ownField = painted ? (painted.mode as N).lessThan(0.5) : null
+  if (painted) {
+    If((painted.mode as N).greaterThan(0.5).and(c.coverage.greaterThan(0.0)), () => {
+      const cover = painted.opacity(direction, c.origin ?? painted.eye).toVar()
+      opacity.assign(cover)
+      mask.assign(cover)
+    })
+  }
   // Evaluate coarse 1-octave region first; skip FBM and Beer-Lambert exp on clear patches
   // where threshold == 1.0 (depth = max(0, cloudNoise - 1) == 0) or below the horizon.
-  If(c.coverage.greaterThan(0.0).and(fade.greaterThan(0.001)), () => {
+  If(ownField ? ownField.and(c.coverage.greaterThan(0.0)).and(fade.greaterThan(0.001)) : c.coverage.greaterThan(0.0).and(fade.greaterThan(0.001)), () => {
     const toward = select(atmoOn, shell.dir, direction).toVar() as N
     const cloudUV = (c.scaleOverElev
       ? toward.xz.mul(c.scaleOverElev.div(max(toward.y, 1e-4)))
@@ -1075,7 +1089,7 @@ export class AlienSkyMesh extends Mesh {
   // The reflection capture forces cloudLayerVisible and always sees the whole dome.
   private readonly cloudVisibility = uniform(1).setGroup(renderGroup).onRenderUpdate(() => this.cloudLayerVisible ? 1 : this.cloudDomeBlend)
   /** The march's deck painted on the dome where no level marches it (sky.paintedDeck, paintedDeck.ts, issue 954). */
-  readonly paintedDeck = createPaintedDeck()
+  readonly paintedDeck = (() => { const deck = createPaintedDeck(); setDomePaintedDeck(deck); return deck })()
 
 
   /**

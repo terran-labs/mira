@@ -291,20 +291,33 @@ export interface PaintedDeck {
    * composited as the march's volume is (sunGlare.ts cloudCompositeHdr). Call inside a shader function.
    */
   node(direction: N, origin: N, haze?: HazeNodes): N
+  /**
+   * The deck's opacity alone toward `direction`: the same taps with no light worked out. What the sun
+   * shaft mask and the sun's glare read (AlienSkyMesh.skyCloudField), so the sun is covered or clear
+   * alike wherever the deck is painted.
+   */
+  opacity(direction: N, origin: N): N
+  /** The main camera's place, kept from the dome's own draw, for a pass whose camera is not the player's. */
+  readonly eye: N
 }
+
+let domeDeck: PaintedDeck | null = null
+/** The sky's painted deck, for skyCloudField. One sky at a time, as the cloud shadows have one set of uniforms. */
+export function domePaintedDeck(): PaintedDeck | null { return domeDeck }
+export function setDomePaintedDeck(deck: PaintedDeck | null): void { domeDeck = deck }
 
 const hermite = (x: N, from: number | N, inv: number | N): N => smoothstep(0, 1, x.sub(from).mul(inv))
 const invHermite = (x: N, from: number | N, inv: number | N): N => float(1).sub(hermite(x, from, inv))
 
 export function createPaintedDeck(): PaintedDeck {
-  type Frame = { renderId?: number; camera?: { position?: { y?: number } } }
+  type Frame = { renderId?: number; camera?: { isPerspectiveCamera?: boolean; parent?: { type?: string } | null; matrixWorld?: { elements: ArrayLike<number> }; position?: { y?: number } } }
   const p = {} as DeckPlacement
   const light = createDeckLight()
   const s = { id: -1 as number | undefined, on: 0, invR: 0, radius: 1e6, invThickness: 1, cirrus: 0, speed: 0 }
   const altitude = { mid: 0, cirrus: 0 }
   const weatherNode: N = texture(neutralWeatherTexture())
   const shapeNode: N = texture3D(blankCloudVolume())
-  const deck: PaintedDeck = { source: null, mode: null, node: null as never }
+  const deck: PaintedDeck = { source: null, mode: null, node: null as never, opacity: null as never, eye: null }
 
   const refresh = (frame?: Frame): typeof s => {
     const id = frame?.renderId
@@ -334,6 +347,11 @@ export function createPaintedDeck(): PaintedDeck {
 
   const mode = num(() => s.on)
   ;(deck as { mode: N }).mode = mode
+  // The player's camera, not a reflection capture's and not a post pass's quad.
+  ;(deck as { eye: N }).eye = uniform(new Vector3()).setGroup(renderGroup).onRenderUpdate((frame: Frame, self: { value: Vector3 }) => {
+    const cam = frame?.camera, m = cam?.matrixWorld?.elements
+    if (cam?.isPerspectiveCamera && m && cam.parent?.type !== 'CubeCamera') self.value.set(m[12], m[13], m[14])
+  })
   const planetCover = num(() => p.planetCover), cover = num(() => p.cover), deckDensity = num(() => p.density)
   const base = num(() => p.base), thickness = num(() => p.thickness), invThickness = num(() => s.invThickness)
   const invTileSize = num(() => p.invTileSize), tileScale = num(() => p.tileScale)
@@ -368,7 +386,7 @@ export function createPaintedDeck(): PaintedDeck {
     return float(1 - g * g).mul(invSqrtD).mul(invSqrtD).mul(invSqrtD)
   }
 
-  deck.node = (direction: N, origin: N, haze?: HazeNodes): N => Fn(() => {
+  const build = (direction: N, origin: N, haze: HazeNodes | undefined, lit: boolean): N => Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     const centre: N = vec3(origin.x, radius.negate(), origin.z)
 
@@ -520,8 +538,13 @@ export function createPaintedDeck(): PaintedDeck {
             .sub(refWeather.a.mul(weatherAmount).mul(refWeather.b.mul(0.65).add(0.35)).mul(OROGRAPHIC_DIP)),
         ), spread.mul(-BASE_DIP), spread.mul(BASE_LIFT)).toVar()
         const rSpan = rTop0.add(spread.mul(rTower).mul(TOWER_RISE)).toVar()
+        // Clear air here and a steep sight line: every tap stands within a map cell of this read, so none is taken.
+        const steep = select(curved, abs(b.add(tRef)).div(radius.add(base)), abs(direction.y)).greaterThan(0.5)
+        const clearHere = coverBase.add(refWeather.r.mul(coverScale)).add(refWeather.a.mul(liftScale)).add(rKind.mul(anvilScale)).lessThanEqual(0.004)
+        If(steep.and(clearHere).not(), () => {
 
-        // The light, as the march sets it up once a pixel.
+        // The light, as the march sets it up once a pixel. None of it is built for the opacity alone.
+        const L = !lit ? null : (() => {
         const sunDeck = float(0).toVar()
         If(terminatorOn, () => { sunDeck.assign(drawnSunHeight(refRadial.normalize()).add(SUN_LIFT.low)) })
         const placed = placeLight(sunDeck, lowSun, lowDir, fullNightMoon)
@@ -547,6 +570,8 @@ export function createPaintedDeck(): PaintedDeck {
         const sunSingle = glowSun.mul(octavePhase(1).add(min(SILVER_CAP, hgNode(cos, PHASE_SILVER)).mul(silver).mul(0.004))).toVar()
         const bleed = deckSun.mul(BASE_BLEED * SUN_GAIN).toVar()
         const hasSun = max(deckSun.r, max(deckSun.g, deckSun.b)).greaterThan(0.001).toVar()
+        return { deckNight, deckSun, backlit, powderShare, lightK, sunTapVec, starTerm, zenithTerm, horizonTerm, underTerm, sunOctave1, sunOctave2, sunFloor, sunSingle, bleed, hasSun }
+        })()
 
         const three = mode.greaterThan(2.5).toVar()
         const shadowed = mode.greaterThan(1.5).toVar()
@@ -569,6 +594,11 @@ export function createPaintedDeck(): PaintedDeck {
               // How far the sight line runs through this tap's share of the column: longer at a slant.
               const upright = select(curved, abs(b.add(t)).div(radius.add(base)), abs(direction.y)).max(0.06)
               const stretch = rSpan.mul(share).mul(thickness).div(upright)
+              const alpha = float(1).sub(exp(rho.mul(stretch).mul(-EXTINCTION))).toVar()
+              if (L) {
+              const { backlit, powderShare, lightK, sunTapVec, starTerm, zenithTerm, horizonTerm, underTerm, sunOctave1, sunOctave2, sunFloor, sunSingle, bleed, hasSun } = L
+              // SLOT(954, slice D): how solid this tap is comes from the density above. When cloudRelief.ts exports the
+              // march's body function, `rho` and the base shade below take it from there; nothing else here changes.
               const lower = float(1).sub(within).toVar()
               const ambient = zenithTerm.mul(within.mul(0.75).add(0.25)).add(horizonTerm.mul(within.mul(0.3).add(0.7)))
                 .add(underTerm.mul(lower.mul(lower)).mul(float(1).sub(rho.min(1).mul(0.3)))).toVar()
@@ -604,15 +634,16 @@ export function createPaintedDeck(): PaintedDeck {
                 direct.assign(sunSingle.mul(e0Fwd).add(many).add(bleed.mul(lower).mul(float(1).sub(e2))))
               })
               const starAdd = starTerm.mul(within.mul(0.55).add(0.45)).mul(albedo.mul(0.45).add(0.55))
-              const lit = ambient.add(direct).mul(albedo).add(starAdd)
-              const alpha = float(1).sub(exp(rho.mul(stretch).mul(-EXTINCTION))).toVar()
-              radiance.addAssign(lit.mul(alpha).mul(transmission))
+              radiance.addAssign(ambient.add(direct).mul(albedo).add(starAdd).mul(alpha).mul(transmission))
+              }
               transmission.mulAssign(float(1).sub(alpha))
             })
           })
         })
         const left = transmission.clamp(0, 1).toVar()
         If(left.lessThan(0.045), () => { transmission.assign(left.mul(smoothstep(0.018, 0.045, left))) })
+        if (L) {
+        const { backlit, deckNight, deckSun } = L
         If(backlit.greaterThan(0.001), () => {
           const bellyShade = smoothstep(0.26, 0.62, float(1).sub(transmission.clamp(0, 1))).mul(backlit)
           radiance.mulAssign(float(1).sub(bellyShade.mul(0.55)))
@@ -636,6 +667,7 @@ export function createPaintedDeck(): PaintedDeck {
           const cream = vec3(...look.cream).mul(skyLight).add(deckSun.mul(look.sunlight))
           radiance.assign(mix(radiance, max(radiance, mix(around, cream, body).mul(deckAlpha)), blend))
         })
+        }
         If(visibility.lessThan(1), () => {
           radiance.mulAssign(visibility)
           transmission.assign(mix(float(1), transmission, visibility))
@@ -646,9 +678,12 @@ export function createPaintedDeck(): PaintedDeck {
           transmission.assign(throughK)
         })
         out.assign(vec4(radiance, float(1).sub(transmission)))
+        })
       })
     })
     return out
   })()
+  deck.node = (direction, origin, haze) => build(direction, origin, haze, true)
+  deck.opacity = (direction, origin) => build(direction, origin, undefined, false).a
   return deck
 }
