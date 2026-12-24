@@ -7,6 +7,8 @@ const links = ['a','b','c','d','e'] as const
 const stations = [0,.118,.214,.290,.351,.400]
 const radii = [.044,.033,.024,.0165,.0095,.0026]
 const turns = [-.35,.15,.40,.55]
+/** Each link's length, base to tip, and an arm's thickness at each link's outer end: what lays an arm on the sand. */
+export const OCTOPUS_ARM = { drop: .03, length: stations.slice(1).map((s, i) => s - stations[i]), radius: radii.slice(1) } as const
 type Link = typeof links[number]
 type Arm = `arm${0|1|2|3|4|5|6|7}${Link}`
 const arm = (k: number, part: Link) => `arm${k}${part}` as Arm

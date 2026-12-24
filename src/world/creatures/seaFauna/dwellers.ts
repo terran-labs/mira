@@ -28,7 +28,7 @@ import { draw, type Dweller, type DwellerPlan, type SwimSea } from '../swim/plan
 import { dwellerPose, newSwimPose, type SwimBody, type SwimPose } from '../swim/pose'
 import { FaunaBatch } from '../worldFauna/batch'
 import { Sculpt, color, mix, scenery, type Coat } from '../worldFauna/sculpt'
-import { gardenEelGeometry, octopusJoints, octopusSkin, pufferJoints, pufferSkin, type OctopusJoints, type PufferJoints } from './models'
+import { OCTOPUS_ARM, gardenEelGeometry, octopusJoints, octopusSkin, pufferJoints, pufferSkin, type OctopusJoints, type PufferJoints } from './models'
 import { placeRoot } from './rigs'
 
 const TAU = Math.PI * 2
@@ -384,8 +384,10 @@ export class ReefDwellers {
       // Crowded, it goes home: back along the line to the den, and down among the cobbles.
       const home = smooth(o.shy)
       pose.x += (d.x - pose.x) * home; pose.z += (d.z - pose.z) * home
-      const depth = sea.oceanDepthAt(pose.x, pose.z)
-      const floor = depth > 0 ? sea.sea - depth : d.y
+      const h = (x: number, z: number): number => { const depth = sea.oceanDepthAt(x, z); return depth > 0 ? sea.sea - depth : d.y }
+      const floor = bed.y = h(pose.x, pose.z)
+      bed.sx = (h(pose.x + ARM_SPAN, pose.z) - h(pose.x - ARM_SPAN, pose.z)) / (2 * ARM_SPAN)
+      bed.sz = (h(pose.x, pose.z + ARM_SPAN) - h(pose.x, pose.z - ARM_SPAN)) / (2 * ARM_SPAN)
       const away = pose.away * (1 - home)
       pose.y = floor + 0.085 + OCTOPUS_HOVER * away
       // At home it looks out of the den's open side; it turns to its own heading as it leaves.
@@ -393,7 +395,7 @@ export class ReefDwellers {
       const hx = Math.cos(denYaw) + (pose.hx - Math.cos(denYaw)) * own, hz = -Math.sin(denYaw) + (pose.hz + Math.sin(denYaw)) * own
       if (hx * hx + hz * hz > 1e-6) pose.yaw = Math.atan2(-hz, hx)
       o.x = wrapX(pose.x); o.z = wrapZ(pose.z)
-      poseOctopus(o.root, o.joints, pose, d, t, o.x, o.z, 1 - away)
+      poseOctopus(o.root, o.joints, pose, d, t, o.x, o.z, 1 - away, bed)
       this.tint(o, level, away)
     }
 
@@ -503,13 +505,20 @@ export class ReefDwellers {
 /**
  * An octopus's body for one frame. `tuck` is 0 out on the bed and 1 folded into the den.
  * A wave runs down every arm from its base to its tip, each arm a little after the one beside
- * it; folded away, the arms coil under the body and one of them lifts now and then.
+ * it; folded away, the arms coil under the body and one of them lifts now and then. `bed` is the
+ * sand under it: the body leans with the slope, and an arm that would dip into the sand lies on it.
  */
-export function poseOctopus(root: THREE.Object3D, joints: OctopusJoints, pose: SwimPose, d: Dweller, t: number, x: number, z: number, tuck: number): void {
+export function poseOctopus(root: THREE.Object3D, joints: OctopusJoints, pose: SwimPose, d: Dweller, t: number, x: number, z: number, tuck: number, bed: BedPlane): void {
   placeRoot(root, pose, x, z, 0, 0)
   // Smaller in the den: it draws itself in between the cobbles.
-  root.scale.setScalar(d.scale * (1 - 0.28 * tuck))
-  root.position.y -= 0.03 * tuck
+  const scale = d.scale * (1 - 0.28 * tuck)
+  root.scale.setScalar(scale)
+  const over = pose.y - bed.y - 0.03 * tuck
+  const steep = Math.min(1, 1 / Math.max(1e-6, Math.hypot(bed.sx, bed.sz)))
+  leanUp.set(-bed.sx * steep, 1, -bed.sz * steep).normalize()
+  root.quaternion.premultiply(lean.setFromUnitVectors(UP, leanUp))
+  root.position.set(x, bed.y, z).addScaledVector(leanUp, over)
+  const base = over / scale - OCTOPUS_ARM.drop
   const breath = Math.sin(t * 1.5 + d.seed)
   joints.mantle.scale.set(1 + 0.05 * breath, 1 + 0.07 * breath, 1 + 0.07 * breath)
   joints.mantle.rotation.set(0, 0, 0.2 * tuck)
@@ -532,6 +541,8 @@ export function poseOctopus(root: THREE.Object3D, joints: OctopusJoints, pose: S
     // on round toward the tip, each arm a little more or less than its neighbour. Folded into
     // the den every joint turns the same way, a flat coil beside the body.
     const loose = 0.9 + 0.2 * draw(d.seed, k, 78)
+    // How far the joint stands over the sand, and how much of each of its axes points up.
+    let height = base, xUp = 0, yUp = 1, zUp = 0
     for (let i = 0; i < n; i++) {
       const part = arms[`arm${k}${ARM_PARTS[i]}`]!
       const along = n > 1 ? i / (n - 1) : 0
@@ -539,16 +550,34 @@ export function poseOctopus(root: THREE.Object3D, joints: OctopusJoints, pose: S
       const lag = 1.8 * along
       const sway = (0.08 + 0.18 * along) * open * Math.sin(phase * 0.7 - lag)
       const ripple = (0.06 + 0.2 * along) * open * Math.sin(phase - lag)
-      if (i === 0) part.rotation.set(0, -theta + sway, -0.1 + ripple * 0.6 - 0.08 * tuck + 1.0 * up)
+      if (i === 0) part.rotation.set(0, -theta + sway, -0.1 - 0.3 * open + ripple * 0.6 - 0.08 * tuck + 1.0 * up)
       else {
         // The tip turns up a little off the sand; a lifted arm unrolls upward and waves.
         const tip = i === n - 1 ? 0.1 * open : 0.05
         const bend = ARM_S[Math.min(ARM_S.length - 1, Math.round(along * (ARM_S.length - 1)))]
         part.rotation.set(0, side * (bend * loose * open + ARM_COIL * tuck) + sway, tip + ripple + up * (1.7 / (n - 1) + 0.4 * Math.sin(t * 3 - lag)))
       }
+      // Its far end rests on the sand rather than in it: the least lift that keeps it out.
+      const turn = part.rotation.y, c = Math.cos(turn), s = Math.sin(turn)
+      const x1 = xUp * c - zUp * s
+      zUp = xUp * s + zUp * c
+      const span = Math.hypot(x1, yUp), rise = (0.9 * OCTOPUS_ARM.radius[i] - height) / OCTOPUS_ARM.length[i]
+      const least = Math.asin(Math.max(-1, Math.min(1, rise / span))) - Math.atan2(x1, yUp)
+      if (part.rotation.z < least) part.rotation.z = least
+      const cz = Math.cos(part.rotation.z), sz = Math.sin(part.rotation.z)
+      xUp = x1 * cz + yUp * sz
+      yUp = yUp * cz - x1 * sz
+      height += OCTOPUS_ARM.length[i] * xUp
     }
   }
 }
+
+/** The sand under an octopus: its height, and its rise per metre along x and z. */
+export interface BedPlane { y: number; sx: number; sz: number }
+const bed: BedPlane = { y: 0, sx: 0, sz: 0 }
+/** Half the width the bed's slope is read over: an octopus's reach, metres. */
+const ARM_SPAN = 0.4
+const UP = new THREE.Vector3(0, 1, 0), leanUp = new THREE.Vector3(), lean = new THREE.Quaternion()
 
 /** Den cobbles against their first size. */
 const COBBLE_SIZE = 0.6

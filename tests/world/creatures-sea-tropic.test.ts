@@ -18,7 +18,8 @@ import { wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { forEachWildlifeMark, wildlifeMarkSourceCount } from '../../src/world/wildlifeMarks'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { dwellerPose, newSwimPose, podCentreAt, podPose, schoolFishPose, SURFACE_CLEAR } from '../../src/world/creatures/swim/pose'
-import { colonyEels, eelExposure, pufferSpot } from '../../src/world/creatures/seaFauna/dwellers'
+import { colonyEels, eelExposure, poseOctopus, pufferSpot } from '../../src/world/creatures/seaFauna/dwellers'
+import { OCTOPUS_ARM, octopusJoints } from '../../src/world/creatures/seaFauna/models'
 import { TROPIC_SEA_FAMILY, createTropicSeaFauna } from '../../src/world/creatures/seaFauna'
 import { DOLPHIN_POD, isTropicSea, planTropicSea, type TropicSeaPlan } from '../../src/world/creatures/seaFauna/world'
 import { sharedTerrain } from './sharedTerrain'
@@ -140,6 +141,29 @@ describe('everything stays in the water it was given', () => {
         }
       }
     }
+  })
+
+  // Arms dipped under a sloping bed and their tips showed as loose pieces beside the animal.
+  it('an octopus keeps every arm out of the sand, at home, walking and in between, on a slope', () => {
+    const root = new THREE.Group(), joints = octopusJoints(root), pose = newSwimPose(), at = new THREE.Vector3()
+    const d = { x: 0, z: 0, y: -4, scale: 0.9, seed: 3.1 } as Parameters<typeof poseOctopus>[4]
+    let deepest = Infinity, reach = 0
+    for (const [sx, sz] of [[0, 0], [0.35, 0], [-0.2, 0.3], [0.5, 0.5]]) for (const tuck of [0, 0.4, 0.9, 1]) for (let t = 0; t < 26; t += 0.37) {
+      const bed = { y: -4, sx, sz }
+      pose.y = bed.y + 0.085 + 0.06 * (1 - tuck); pose.yaw = t; pose.speed = 0.3 * (1 - tuck)
+      poseOctopus(root, joints, pose, d, t, 10, 20, tuck, bed)
+      root.updateMatrixWorld(true)
+      for (let k = 0; k < 8; k++) for (const [i, part] of ['a', 'b', 'c', 'd', 'e'].entries()) {
+        at.set(OCTOPUS_ARM.length[i], 0, 0).applyMatrix4((joints as unknown as Record<string, THREE.Object3D>)[`arm${k}${part}`].matrixWorld)
+        const over = (at.y - (bed.y + sx * (at.x - 10) + sz * (at.z - 20))) / Math.hypot(sx, 1, sz)
+        // The end of each link, less its own thickness: nothing but the skin may touch.
+        deepest = Math.min(deepest, over - 0.6 * OCTOPUS_ARM.radius[i] * root.scale.x)
+        if (tuck === 0 && part === 'c') reach = Math.max(reach, over)
+      }
+    }
+    expect(deepest).toBeGreaterThan(-0.001)
+    // Out walking it lies along the sand: no arm stands off it.
+    expect(reach).toBeLessThan(0.12)
   })
 
   it.each(SEEDS)('seed %i: the octopus, the eels and the pufferfish live on the bed of the open sea', seed => {

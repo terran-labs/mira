@@ -136,10 +136,11 @@ export function createAlpineSky(ctx: WorldFaunaContext): CastMember & { plan: Fl
     root.rotation.order = 'YZX'
     root.scale.setScalar(kind.scale)
     const model = kind.build({ mobile, palette, batch, random: randomStream(seed ^ (0x5c1 + i * 977)) }, root)
+    model.pose(newBirdPose(), 0) // sitting: the shade under it is cut to this shape
     return { root, model, kind, flight: newFlightPose(), seed: ((seed ^ (i * 2654435761)) >>> 0) % 997 / 997 }
   })
-  // Birds are in the open sky: no shadow pass for them on any profile.
-  batch.build(group, palette.fur, palette.polished, false)
+  // Birds are in the open sky: no shadow pass for them on any profile. One that sits has its shade on the rock.
+  batch.build(group, palette.fur, palette.polished, false, (x, z) => ctx.sampler.heightAt(x, z))
   markStaticCurveTree(group)
 
   const warmMeshes = function* (): Iterable<THREE.Mesh> { yield* batch.warmMeshes(camera) }

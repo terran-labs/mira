@@ -1,11 +1,12 @@
 import { color, mix, smooth, type Paint } from '../../worldFauna/sculpt'
 import { bird } from './bird'
 
-const coal = color(0x191c2b), ink = color(0x344254)
-const indigo = color(0x353465), blue = color(0x305069)
+// Black first. The violet and blue are a sheen on it: any stronger, and under a blue sky the whole bird turns navy.
+const coal = color(0x121318), ink = color(0x282b32)
+const indigo = color(0x2b2a40), blue = color(0x25343f)
 const mantle: Paint = (p, top, flank) => {
   const band = .5 + .5 * Math.cos(35 * p.x + 5 * flank * flank)
-  return mix(mix(coal, ink, .86 - .34 * band), mix(indigo, blue, band), smooth(top, -.28, .98) * .69)
+  return mix(mix(coal, ink, .86 - .34 * band), mix(indigo, blue, band), smooth(top, -.28, .98) * .5)
 }
 
 export const raven = bird({
@@ -21,7 +22,7 @@ export const raven = bird({
   wing: (z, chord, top) => {
     const glint = .5 + .5 * Math.cos(z * 13 + chord * 6)
     const rows = .59 + .36 * Math.cos(20 * chord - z * 5)
-    return mix(mix(coal, ink, rows), mix(blue, indigo, glint), .64 * smooth(top, -.3, .88))
+    return mix(mix(coal, ink, rows), mix(blue, indigo, glint), .5 * smooth(top, -.3, .88))
   },
   vane: (z, top, u) => mix(coal, mix(indigo, blue, Math.sin(z * 15) * .5 + .5),
     .3 + .21 * Math.cos(u * 13) + .31 * smooth(top, -.2, .85) * (1 - .77 * u)),
