@@ -145,7 +145,7 @@ export class BuildMode {
   private candidate: BuildPiece | null = null
   private target: BuildPiece | null = null
   private shownShape = ''
-  private shownAt: { x: number; y: number; z: number } | null = null
+  private courseAt: { x: number; y: number; z: number } | null = null
   private shownAt = ''
   private settle = 0
   private frame = 0
@@ -665,10 +665,10 @@ export class BuildMode {
         ...plan, footprintRadius: r,
         plan: { ...plan.plan, footprintRadius: r, primitives: [ring, ...(course ? coursePreview(hit.x, hit.z, (x, z) => this.host.heightAt(x, z), (x, z) => this.host.liquidHeightAt(x, z)) : [])] },
       })
-      this.shownAt = { x: hit.x, y: hit.y, z: hit.z }
+      this.courseAt = { x: hit.x, y: hit.y, z: hit.z }
     }
     // A course is drawn where it was traced; a plain ring follows the cursor.
-    const at = course && this.shownAt ? this.shownAt : hit
+    const at = course && this.courseAt ? this.courseAt : hit
     this.host.movePreview(at.x, at.y + 0.6, at.z, 0)
   }
 

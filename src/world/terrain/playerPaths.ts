@@ -317,15 +317,24 @@ function layRiver(data: TerrainData, sx: number, sz: number, tuning: PathTuning)
   // waterline at the edge of the channel, up to meet the ground. No point is steeper than `bank`,
   // so there is no wall or step to be trapped behind. Under a road the floor is a ford, no deeper
   // than FORD_DEPTH. The ground is only ever lowered.
+  // Each sample is cut once, to the cross section of the segment it is closest to (as lava.ts
+  // carves the world's rivers). Taking the lowest cut of every segment in reach would give a
+  // sample the floor of the segment below it, a step deeper than the water standing over it:
+  // a 0.35 m ford became 0.67 m on a 0.04 slope.
   const reach = half + 40
+  const best = new Map<number, { d: number; s: number }>()
   visitNearWrapped(g, points, reach, (i, d, seg, t) => {
+    const known = best.get(i)
+    if (known && known.d <= d) return
     const a = points[seg], b = points[seg + 1]
-    const s = a.y + (b.y - a.y) * t
+    best.set(i, { d, s: a.y + (b.y - a.y) * t })
+  })
+  for (const [i, { d, s }] of best) {
     const onRoad = smooth(ROAD_FLAT_HALF + 6, ROAD_FLAT_HALF, data.roadDist[i])
     const bed = depth + (FORD_DEPTH - depth) * onRoad
     const want = Math.max(s - bed, s + (d - half) * bank)
     if (want < g.h[i]) g.h[i] = want
-  })
+  }
   sealEdges(g)
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
   for (const p of points) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z) }
