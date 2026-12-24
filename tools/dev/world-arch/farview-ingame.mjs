@@ -47,7 +47,7 @@ const LIVE = TIERS[2]
 const DRIVE = has('--tiers') ? [25, 40, 12, 6].flatMap(d => TIERS.map(t => [d, t])) : [...TIERS.map(t => [25, t]), [40, LIVE], [12, LIVE], [6, LIVE]]
 const EYE = has('--eye') ? TIERS.flatMap(t => [60, 25, 8].map(d => [d, t])) : []
 const EYE_ABOVE_SILL = 1.6
-const OPENING_HEIGHT = 13 // src/world/arch/contract.ts ARCH_OPENING_HEIGHT
+const OPENING_HEIGHT = 25 // src/world/arch/contract.ts ARCH_OPENING_HEIGHT
 const ENTER_LIMIT_MS = 240000, SITE_LIMIT_MS = 30000, PICTURE_LIMIT_MS = 40000, SETTLE_LIMIT_MS = 10000
 const SIZE = { width: 1280, height: 800 }
 const seed = process.env.ARCH_SEED ?? '1'
@@ -128,7 +128,7 @@ const measure = page => page.evaluate(() => {
   const s = window.mira, cam = s.game.camera, f = cam.getWorldDirection(cam.position.clone()), view = s.worldArch.view
   const h = window.innerHeight, focal = h / 2 / Math.tan(cam.fov * Math.PI / 360), pitch = Math.asin(f.y)
   const row = fall => h / 2 - focal * Math.tan(Math.atan(-fall) - pitch)
-  const site = s.terrain.worldArchSite(), p = site.pose.p, n = site.pose.n, c = cam.position, sill = p[1] - 13 / 2
+  const site = s.terrain.worldArchSite(), p = site.pose.p, n = site.pose.n, c = cam.position, sill = p[1] - 25 / 2
   const lines = view?.lines ? { ...view.lines } : null
   const t = s.player?.body?.translation?.()
   return {

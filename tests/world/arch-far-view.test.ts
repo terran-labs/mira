@@ -17,11 +17,11 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import '../../src/world/water/params'
 import { presetCell } from '../../src/core/quality'
 import { archWorldSettings, asPlayed } from '../../src/world/arch/archGround'
-import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, FAR_VIEW_LIVE, FAR_VIEW_PAINTED, type PortalPose } from '../../src/world/arch/contract'
+import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_RING_CENTRE_Y, ARCH_RING_RADIUS, FAR_VIEW_LIVE, FAR_VIEW_PAINTED, archOpeningOutlineBottom, archOpeningOutlineTop, type PortalPose } from '../../src/world/arch/contract'
 import { FarView } from '../../src/world/arch/FarView'
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { trackedAcrossWater, unsortedTransparent } from '../../src/world/water/acrossSurface'
-import { FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, farGroundRings, farOpeningTop, farRingIndices, farSheetTop } from '../../src/world/arch/farMesh'
+import { FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, farGroundRings, farRingIndices } from '../../src/world/arch/farMesh'
 import { farEyeOverSill } from '../../src/world/arch/farSight'
 import { luminance } from '../../src/world/sky/skyMath'
 import { STARLIGHT_EXPOSED_TARGET } from '../../src/world/sky/starlightNight'
@@ -228,25 +228,29 @@ describe('world arch threshold', () => {
 
 describe('world arch opening and tiers', () => {
   it('covers the whole opening and stays inside the stone round it', () => {
-    const o = buildFarOpening()
-    for (let i = 0; i < o.positions.length; i += 3) {
-      expect(Math.abs(o.positions[i])).toBeLessThanOrEqual(ARCH_OPENING_WIDTH / 2 + FAR_OPENING_MARGIN + 1e-6)
-      expect(Math.abs(o.positions[i + 1])).toBeLessThanOrEqual(ARCH_OPENING_HEIGHT / 2 + FAR_OPENING_MARGIN + 1e-6)
-      expect(o.positions[i + 2]).toBe(0)
+    const o = buildFarOpening(), at = (v: number) => [o.positions[v * 3], o.positions[v * 3 + 1]] as const, count = o.positions.length / 3
+    expect(allFinite(o.positions)).toBe(true)
+    for (let v = 0; v < count; v++) {
+      const [x, y] = at(v)
+      expect(Math.hypot(x, y - ARCH_RING_CENTRE_Y)).toBeLessThanOrEqual(ARCH_RING_RADIUS + FAR_OPENING_MARGIN + 1e-5)
+      expect(y).toBeGreaterThanOrEqual(-ARCH_OPENING_HEIGHT / 2 - FAR_OPENING_MARGIN - 1e-5)
+      expect(o.positions[v * 3 + 2]).toBe(0)
     }
-    expect(farOpeningTop(0)).toBeCloseTo(ARCH_OPENING_HEIGHT / 2, 6)
-    // The sheet's straight edge between two columns never falls inside the opening's true curve: no sliver of the near sky.
-    const cols = 24, half = ARCH_OPENING_WIDTH / 2 + FAR_OPENING_MARGIN
-    for (let i = 0; i < cols; i++) {
-      const x0 = (i / cols * 2 - 1) * half, x1 = ((i + 1) / cols * 2 - 1) * half
-      for (let k = 0; k <= 8; k++) {
-        const x = x0 + (x1 - x0) * k / 8
-        if (Math.abs(x) > ARCH_OPENING_WIDTH / 2) continue
-        const chord = farSheetTop(x0) + (farSheetTop(x1) - farSheetTop(x0)) * k / 8
-        expect(chord).toBeGreaterThan(farOpeningTop(x))
-      }
+    // Between two columns the sheet's edges are straight: above, below and to the sides they must clear the opening, or a sliver of this world shows.
+    const cols = o.positions.findIndex((_, i) => i % 3 === 0 && i > 0 && o.square[i / 3 * 2] === -1) / 3, top = count - cols
+    for (let i = 0; i < cols - 1; i++) for (let k = 0; k <= 16; k++) {
+      const f = k / 16, x = at(i)[0] + (at(i + 1)[0] - at(i)[0]) * f
+      if (Math.abs(x) > ARCH_RING_RADIUS) continue
+      expect(at(top + i)[1] + (at(top + i + 1)[1] - at(top + i)[1]) * f).toBeGreaterThan(archOpeningOutlineTop(x))
+      expect(at(i)[1] + (at(i + 1)[1] - at(i)[1]) * f).toBeLessThan(archOpeningOutlineBottom(x))
     }
-    expect(Math.max(...o.indices)).toBeLessThan(o.positions.length / 3)
+    expect(at(0)[0]).toBeLessThan(-ARCH_RING_RADIUS); expect(at(cols - 1)[0]).toBeGreaterThan(ARCH_RING_RADIUS)
+    // In its frame and at every step to the whole screen no triangle turns its back, which would leave a hole in the view.
+    for (const open of [0, 0.5, 1]) for (let i = 0; i < o.indices.length; i += 3) {
+      const [a, b, c] = [0, 1, 2].map(k => { const v = o.indices[i + k], [x, y] = at(v); return [x + (o.square[v * 2] * 40 - x) * open, y + (o.square[v * 2 + 1] * 25 - y) * open] })
+      expect((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).toBeGreaterThanOrEqual(open ? 1e-6 : -1e-6)
+    }
+    expect(Math.max(...o.indices)).toBeLessThan(count)
   })
 
   it('paints once on every phone level: a phone never redraws another world each frame', () => {

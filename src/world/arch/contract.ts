@@ -35,6 +35,13 @@ export const ARCH_OPENING_WIDTH = ARCH_RING_RADIUS * 2
 export const ARCH_OPENING_HEIGHT = ARCH_RING_CENTRE + ARCH_RING_RADIUS
 /** The ring's centre above the pose's `p`, metres: 1.5 below it. */
 export const ARCH_RING_CENTRE_Y = ARCH_RING_CENTRE - ARCH_OPENING_HEIGHT / 2
+/**
+ * The band round the opening, metres: how far its outer edge stands from the ring's centre and how
+ * deep it is front to back. For what has to know its bulk without building it, such as its shadow in
+ * the far view; the stone (archShapes.ts) stays within them.
+ */
+export const ARCH_RING_OUTER_RADIUS = 18.2
+export const ARCH_RING_DEPTH = 4
 /** Half the opening's width where the deck cuts the circle, metres (8.66): what traffic has to drive through. */
 export const ARCH_SILL_HALF_WIDTH = Math.sqrt(ARCH_RING_RADIUS * ARCH_RING_RADIUS - ARCH_RING_CENTRE * ARCH_RING_CENTRE)
 
