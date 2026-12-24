@@ -29,7 +29,7 @@ const poses = [
 function checkFold(mesh: T.SkinnedMesh, span: number) {
   const { position, normal, skinIndex, skinWeight } = mesh.geometry.attributes
   const { bones, boneInverses } = mesh.skeleton
-  const wing = bones.map(b => ['Scapulars', 'Folded wings', 'Primaries'].includes(b.name))
+  const wing = bones.map(b => ['Scapulars', 'Secondaries', 'Primaries'].includes(b.name))
   const onWing = (i: number) => wing[skinIndex.getX(i)]
   const points = Array.from({ length: position.count }, (_, i) => new T.Vector3().fromBufferAttribute(position, i))
   const normals = points.map(() => new T.Vector3())
@@ -146,7 +146,7 @@ for (const [name, make] of Object.entries({ raven, goldenEagle, peregrine, redTa
                 // A skin that bends counts for the bone it follows most.
                 const part = bones[mesh.geometry.attributes.skinIndex.getX(i)].name
                 if (part === 'Crown and cheeks') crown.expandByPoint(v)
-                if (part === (shut ? 'Folded wings' : 'Primaries')) hands.expandByPoint(v)
+                if (part === 'Primaries' || (shut && (part === 'Secondaries' || part === 'Scapulars'))) hands.expandByPoint(v)
                 if (part === 'Mantle and breast') trunk.expandByPoint(v)
                 if (part === 'Feathered hock') shins.expandByPoint(v)
               }
