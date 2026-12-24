@@ -8,6 +8,7 @@ import { placeOf } from '../chain'
 import { Sculpt, sides, color, mix, smooth, type Coat, type Paint, type Socket } from '../worldFauna/sculpt'
 import { strand, fixed, type Hold } from '../worldFauna/skin'
 import { yetiSkeleton, type YetiSkeleton } from './yetiSkeleton'
+import { combYeti } from './yetiFur'
 import { yetiMotion } from './yetiPose'
 import type { YetiAge } from './yetiSpecies'
 
@@ -108,7 +109,7 @@ const at = (bone: THREE.Object3D, root: THREE.Object3D) => {
 const up = new V(0, 1, 0), down = new V(0, -1, 0), ahead = new V(1, 0, 0)
 const link = (bone: THREE.Object3D, at: THREE.Vector3, way: THREE.Vector3, soft: number) => ({ bone, at, way, soft })
 
-type YetiCoat = Coat & { detail?: number; lockWidth?: number; longHair?: boolean }
+type YetiCoat = Coat & { detail?: number; lockWidth?: number; shorn?: boolean }
 
 /** Near gets more sections around the silhouette. Never remove a hinge ring to pay for hair. */
 function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: Palette, build: Build, g: number) {
@@ -176,7 +177,7 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: Palette, build: Build,
       const extra = (size - 1) * (1 - smooth(h, -.05, .215))
       return [hx + x*size + .13*extra, hy + h*size, 0, d*size - .10*extra, w*ruff - .042*extra]
     })
-  skin.loft([...trunk, ...crown], body, { ...outline(30, 36), fixedUp: [-1, 0, 0], sockets: [...hips, ...shoulders] })
+  skin.loft([...trunk, ...crown], body, { ...outline(27, 36), fixedUp: [-1, 0, 0], sockets: [...hips, ...shoulders] })
 
   for (const [i, leg] of b.limbs.entries()) {
     const { upper, lower, cannon, foot, toes } = leg
@@ -199,7 +200,7 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: Palette, build: Build,
       [.077, .106, sole.z, .099, .132], [.142, .084, sole.z, .083, .145],
       [.229, .065, sole.z, .064, .154], [.302, .047, sole.z, .046, .139], [.36, .035, sole.z, .027, .096],
     ], (p, h) => mix(look.skin, mix(look.under, look.fur, .42 + .36 * smooth(p.y, .14, .84)), smooth(p.y, .018, .075)),
-    { ...outline(17, 20), direction: 1 })
+    { ...outline(15, 20), direction: 1 })
   }
 
   for (const [i, limb] of b.arms.entries()) {
@@ -225,7 +226,7 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: Palette, build: Build,
       const shade = mix(frost, look.under, .17 + .3 * smooth(-s*f, -.24, .97) + .18 * smooth(shoulder.y-p.y, 0, arm))
       const pads = smooth(p.x, .022*arm, .091*arm) * (1-smooth(p.y, wrist.y-.135*arm, wrist.y))
       return mix(mix(look.skin, look.skinLight, pads), shade, smooth(p.y, wrist.y-.055*arm, wrist.y+.096*arm))
-    }, { ...outline(17, 22), direction: 1 })
+    }, { ...outline(15, 22), direction: 1 })
     for (let k = 0; k < 4; k++) {
       const f = (k-1.5)*.062, end = -.368 + .014 * (k-1)**2
       skin.loft([palm(.021, -.16, f, .032), palm(.029, -.236, f*1.06, .035),
@@ -236,11 +237,16 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: Palette, build: Build,
     skin.loft([palm(.02, -.063, -.09, .041), palm(.065, -.13, -.143, .042),
       palm(.116, -.196, -.138, .03), palm(.119, -.211, -.13, .016)], look.skinLight, { ...outline(6, 10), near: true })
   }
-  skin.finish(true)
-  face(ctx, b, back, look, build, frost)
+  const fit = {
+    detail, width: ctx.lockWidth ?? 1, length: build.shag * 1.94, shoulder: y(2.08),
+    wrist: origin(b.arms[0].foot).y, head: origin(b.skull), size, girth: g,
+  }
+  skin.finish(true, ctx.shorn ? undefined : combYeti(ctx, fit))
+  face(ctx, b, back, look, build, frost, ctx.shorn ? undefined : combYeti(ctx, fit, true))
 }
 
-function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: Palette, build: Build, frost: THREE.Color) {
+function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: Palette, build: Build, frost: THREE.Color,
+  fringe?: ReturnType<typeof combYeti>) {
   const { root, skull, jaw, gaze, lids } = b
   const jawSkin = strand(root, skull, [link(jaw, at(jaw, root).add(new V(0, -.033*build.head, 0)), down, .082*build.head)])
   const skin = new Sculpt(ctx, skull, 'Face', false, jawSkin)
@@ -268,11 +274,12 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: Palette, build: Buil
   skin.tube([[.297, -.126, -.135, .003], [.31, -.149, -.096, .008], [.317, -.163, -.05, .009],
     [.319, -.167, 0, .009], [.317, -.163, .05, .009], [.31, -.149, .096, .008], [.297, -.126, .135, .003]], 0x341e1c, 8, 2)
   wet.oval([.313, -.093, 0], [.029, .028, .058], 0x322322, 0, 10)
+  const ruff = new Sculpt(ctx, skull, 'Hood', false, back)
   const hood = mix(frost, look.fur, .22)
   const lid = new Sculpt(ctx, lids,'Eyelids', false, strand(root, skull, [link(lids, at(lids, root).add(new V(-.155*build.head, 0, 0)), ahead, .06*build.head)]))
   for (const s of sides) {
     const z = s*.143, lift = e-.079
-    skin.over(back).loft([[.222, .112+lift, 0, .075, .045], [.24, .13+lift, s*.093, .083, .053],
+    ruff.loft([[.222, .112+lift, 0, .075, .045], [.24, .13+lift, s*.093, .083, .053],
       [.214, .115+lift, s*.196, .092, .062], [.153, .057, s*.283, .085, .066], [.079, -.06, s*.327, .04, .04]],
     (p, h) => mix(hood, look.under, .57*(1-smooth(p.y, .031, .13))), { rings: 9, nearRings: ctx.mobile ? 12 : 16, steps: 2, axis:[1, 0, 0] })
     skin.over(smile).oval([.205, -.028, z], [.068, e*1.23, e*1.29], mix(look.faceLight, look.pale, .32), 0, 12)
@@ -286,6 +293,7 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: Palette, build: Buil
       p => mix(look.face, look.faceLight, smooth(p.y, .05, .09)), { rings: 7, nearRings: 12, steps: 2, fixedUp:[1, 0, 0], near:'only' })
     wet.oval([.337, -.101, s*.027], [.006, .008, .011], 0x100d0d, 0, 6, true)
   }
+  ruff.finish(true, fringe)
   lid.finish(true)
   skin.finish(true)
   wet.finish(true)

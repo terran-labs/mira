@@ -165,7 +165,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   }
   const yetiVariant = yetiLook.value, bearVariant = bearLook.value
   // The Yeti wears long hair at the budget the setting names. The bears keep their short coat, built lean.
-  const shaggy = { ...coat, detail: yetiDetail.value, longHair: true, lockWidth: yetiLockWidth.value }
+  const shaggy = { ...coat, detail: yetiDetail.value, lockWidth: yetiLockWidth.value }
   for (const one of residents.yeti) {
     const info = YETI_FAMILY[one.index], made = body(info.name, one.member, 0, .62, .5)
     made.one = one
