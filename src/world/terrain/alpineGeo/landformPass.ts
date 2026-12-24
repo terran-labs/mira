@@ -41,6 +41,11 @@ export interface AlpineLandforms {
    * a square lattice of n cells a side across the world (wrapping), row by row from -size / 2.
    */
   wall: { n: number; high: Float32Array }
+  /**
+   * Room beside the mountains: metres from each cell of open ground to the nearest mountain's foot
+   * (0 inside a mountain, 255 at most), on the same lattice as `wall`. A lake keeps a shore by it.
+   */
+  shore: { n: number; room: Uint8Array }
 }
 
 /**
@@ -118,6 +123,7 @@ export const alpineGlaciatedPass: TerrainPass = {
       ground: Float32Array.from(data.heights),
       sideValleys: made.sideValleys,
       wall: { n: made.fineN, high: made.wallHigh },
+      shore: { n: made.fineN, room: made.shoreRoom },
       cirques: made.cirques.map(c => {
         const i = Math.min(last, Math.max(0, Math.round((c.x + half) / data.cell))), j = Math.min(last, Math.max(0, Math.round((c.z + half) / data.cell)))
         return { x: c.x, z: c.z, radius: c.radius, floorY: data.heights[j * data.resolution + i] }

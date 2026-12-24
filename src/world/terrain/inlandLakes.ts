@@ -31,6 +31,8 @@ const SCAN_STEP = 24
 const PRIMARY_NEAR = 160, PRIMARY_FAR = 460
 /** Clearances, metres: from a road's centre line past its half width, from the pad, between lakes. */
 const ROAD_CLEAR = 14, PAD_CLEAR = 70, LAKE_GAP = 140
+/** On the glaciated Alpine range, the dry ground kept between a lake's rim and the nearest mountain's foot, metres. */
+const LAKE_SHORE = 24
 /** Rim samples. */
 const RIM_SAMPLES = 32
 const RIM_COS = new Float64Array(RIM_SAMPLES)
@@ -142,6 +144,8 @@ export function planInlandLakes(data: TerrainData, seed = subSeed(data.seed, 0x1
   const water: { x: number; z: number; r: number }[] = []
   if (data.lava.lake) water.push({ x: data.lava.lake.x, z: data.lava.lake.z, r: data.lava.lake.radius })
   for (const p of data.lava.pools) water.push({ x: p.x, z: p.z, r: p.radius })
+  const shore = data.alpineLandforms?.shore
+  const shoreIndex = (v: number) => shore ? ((Math.round((v + half) / (size / shore.n)) % shore.n) + shore.n) % shore.n : 0
   const gridAligned = Math.abs(SCAN_STEP * invCell - Math.round(SCAN_STEP * invCell)) < 1e-6
   const candidates: Candidate[] = []
   for (let z = -half; z < half; z += SCAN_STEP) {
@@ -153,7 +157,12 @@ export function planInlandLakes(data: TerrainData, seed = subSeed(data.seed, 0x1
       const minRimExact = ground + 2.3 // rimMin - 0.8 - ground >= 1.5
       // Conservative slack for nearest-grid 8-sample pre-screen so exact candidates are never dropped.
       const minRimCoarse = minRimExact - 3.5
+      // The glaciated Alpine range (#1009): a lake on a valley floor leaves a shore to drive between
+      // its water and the mountain's foot. Without it a lake filled the valley out of the arrival
+      // meadow from wall to wall and nothing beyond was reached (seeds 7, 349433 and 271828).
+      const room = shore ? shore.room[shoreIndex(z) * shore.n + shoreIndex(x)] : 0
       for (const radius of LAKE_RADII) {
+        if (room > 0 && room < radius + LAKE_SHORE) continue
         // Clear of the pad and the world's own water (cheap), then a basin (the rim), then of roads.
         if (pad) {
           const padR = radius + PAD_CLEAR

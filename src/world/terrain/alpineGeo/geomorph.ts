@@ -1307,6 +1307,8 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
   /** The glaciated range's drawn valley floors: height over valeLevel at each 8 m cell, under the mountains too. */
   let valeBase: Float64Array | null = null
   let valeLevel = 0
+  /** The glaciated range: metres from each cell of open ground to the nearest mountain's foot (0 inside one, 255 at most); 8 m lattice. */
+  const shoreRoom = new Uint8Array(T.glaciate ? fineCount : 0)
   /** The trough wall's height (m) at each cell that stands on its face or its lip, 0 elsewhere; 8 m lattice. */
   const wallHigh = new Float32Array(T.glaciate && T.trough > 0 ? fineCount : 0)
   // The ranges keep the crag field's footprint, dilated a little for their aprons: the meadows,
@@ -1490,6 +1492,31 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         console.error(`vale: rim low end ${valeLevel.toFixed(1)}, lowest pad ${padLevel.toFixed(1)}; at the probe: open ${dist[pk] === 0}, along the valleys ${geo[pk].toFixed(0)} m, floor over the level ${valeBase[pk].toFixed(1)}, old ground ${source[pk].toFixed(1)}, floor field ${floor[pk].toFixed(1)}`)
       }
       if (padLevel < valeLevel) valeLevel = padLevel
+    }
+    // How far each cell of open ground lies from the nearest mountain's foot, capped at 255 m: the
+    // lakes read it (inlandLakes.ts) so that none fills a valley from wall to wall.
+    {
+      const room = new Float32Array(fineCount)
+      for (let k = 0; k < fineCount; k++) room[k] = dist[k] === 0 ? 1e9 : 0
+      for (let round = 0; round < 2; round++) {
+        for (let j = 0; j < fineN; j++) {
+          const row = j * fineN, up = (j === 0 ? nM1 : j - 1) * fineN
+          for (let i = 0; i < fineN; i++) {
+            const l = i === 0 ? nM1 : i - 1, r = i === nM1 ? 0 : i + 1
+            const m = Math.min(room[row + l] + fineCell, room[up + i] + fineCell, room[up + l] + dD, room[up + r] + dD)
+            if (m < room[row + i]) room[row + i] = m
+          }
+        }
+        for (let j = nM1; j >= 0; j--) {
+          const row = j * fineN, dn = (j === nM1 ? 0 : j + 1) * fineN
+          for (let i = nM1; i >= 0; i--) {
+            const l = i === 0 ? nM1 : i - 1, r = i === nM1 ? 0 : i + 1
+            const m = Math.min(room[row + r] + fineCell, room[dn + i] + fineCell, room[dn + l] + dD, room[dn + r] + dD)
+            if (m < room[row + i]) room[row + i] = m
+          }
+        }
+      }
+      for (let k = 0; k < fineCount; k++) shoreRoom[k] = room[k] > 255 ? 255 : Math.round(room[k])
     }
     const carry = valeBase
     const relax = (k: number, q: number, step: number) => {
@@ -2202,6 +2229,6 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     fineN, floor, relief: newRelief,
     /** Cirques cut into the glaciated range: centre (world metres) and radius. Empty in the eroded ranges. */
     cirques: cirques.map(c => ({ x: c.i * fineCell - size / 2, z: c.j * fineCell - size / 2, radius: c.radius })),
-    sideValleys, wallHigh,
+    sideValleys, wallHigh, shoreRoom,
   }
 }
