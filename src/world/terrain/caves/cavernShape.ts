@@ -896,6 +896,15 @@ export function samplePatch(g: GroundPatch, layer: Float32Array, cell: number, h
     : h11 + (h01 - h11) * (1 - fx) + (h10 - h11) * (1 - fz)
 }
 
+/**
+ * The drive lane cut out of whatever the relief left standing in it (#705): a low roof or a rib by a
+ * mouth used to come down into it on some worlds. Metres of rock at `over` the floor, `across` from the
+ * bore's centre line. Some to spare, for the mesh's metre cells and a long body on a sloping floor.
+ */
+function keepLane(cavity: number, across: number, over: number): number {
+  return over < FLOOR_LIFT ? cavity : smoothMin(cavity, Math.max(across - CLEAR_LANE_HALF - 0.45, over - CLEAR_LANE_TOP - 0.65), 0.5)
+}
+
 /** Solved rock this far from the hollow is plain hill. */
 const SOLVED_SOLID = 2.9
 /** The hill with a solved hollow taken out of it. Its edges are the rock's own, so the join is short. */
@@ -1230,6 +1239,8 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
       }
     }
   }
+
+  cavity = keepLane(cavity, across, y - floor)
 
   // The collar: a band of rock round the tunnel where it leaves the hill, the portal's brow (at both mouths for through-tunnels).
   // Real-hole caverns (#705) keep the uncarved HoleSkin cliff right up to the 12-step bisected
@@ -1574,6 +1585,7 @@ export function rockFieldColumn(
       const pillar = colChPilR[ci] + 1.8 * flare * flare + 0.45 * noise3(s20, y * 0.16, t20, colChPilSeed[ci]) - colChPilPr[ci]
       cavity = smoothMax(cavity, pillar, 2)
     }
+    cavity = keepLane(cavity, across, y - floor)
     let body = hill
     if (!c.realHole) {
       const shell = 2.1 - Math.abs(tube)
