@@ -43,8 +43,6 @@ export interface Telemetry {
   world: string
   /** The hour on this world, 0 to 24. */
   hour: number
-  /** Launch mode (#922): 0 off, 1 armed, 2 the motor spinning up, 3 ready. Left out: off. */
-  launch?: number
 }
 export const thrustPercent = (value: number) => `${formatInt(Math.round(Math.max(-1, Math.min(1, Number.isFinite(value) ? value : 0)) * 100))}%`
 /** A held pedal and an automatic hold both drive at full throttle. Only the latch identifies the latter. */
@@ -139,9 +137,6 @@ export class FocusHud {
   private lastDriveStep = -1
   private lastDriveFadeStep = -1
   private lastDrawAt = -Infinity
-  private readonly launchEl: HTMLElement | null
-  private readonly launchWordEl: HTMLElement | null
-  private lastLaunch = 0
   constructor(parent: HTMLElement) {
     this.element.className = 'focus-hud'; this.element.setAttribute('aria-hidden', 'true')
     this.element.innerHTML = `<svg viewBox="-800 -450 1600 900" preserveAspectRatio="xMidYMid slice">
@@ -151,8 +146,7 @@ export class FocusHud {
     </svg>
     <div class="fh-read fh-left" data-style="0"><b><span data-t="speed"></span><span class="fh-caption"><i data-t="speedUnit"></i><small>SPEED</small></span></b><div class="fh-drive" data-drive hidden><span class="fh-drive-label">DRIVE</span><span class="fh-drive-track"><span class="fh-drive-fill" data-drive-fill></span></span></div></div>
     <div class="fh-read fh-right" data-style="0"><b><span data-t="altitude"></span><span class="fh-caption"><i data-t="heightUnit"></i><small title="Altitude above sea level">ALT</small></span></b><small data-thrust hidden>THRUST <span data-t="thrust"></span><span data-thrust-hold hidden> · HOLD</span></small></div>
-    <div class="fh-read fh-top" data-style="0"><small data-t="world"></small></div>
-    <div class="fh-launch" data-phase="0"><b>LAUNCH</b><i>ARMED</i></div>`
+    <div class="fh-read fh-top" data-style="0"><small data-t="world"></small></div>`
     this.speedEl = this.element.querySelector<HTMLElement>('[data-t="speed"]')
     this.altitudeEl = this.element.querySelector<HTMLElement>('[data-t="altitude"]')
     this.speedUnitEl = this.element.querySelector<HTMLElement>('[data-t="speedUnit"]')
@@ -163,8 +157,6 @@ export class FocusHud {
     this.driveFillEl = this.element.querySelector<HTMLElement>('[data-drive-fill]')
     this.thrustRows = [...this.element.querySelectorAll<HTMLElement>('[data-thrust]')]
     this.thrustHoldEl = this.element.querySelector<HTMLElement>('[data-thrust-hold]')
-    this.launchEl = this.element.querySelector<HTMLElement>('.fh-launch')
-    this.launchWordEl = this.launchEl?.querySelector<HTMLElement>('i') ?? null
     // Drawn every frame: held once, as the markup above is built once.
     this.speedArc = this.element.querySelector<SVGPathElement>('[data-arc=speed]')!
     this.altitudeArc = this.element.querySelector<SVGPathElement>('[data-arc=altitude]')!
@@ -175,14 +167,6 @@ export class FocusHud {
     const styleNum = Math.round(focusStyle.value), reticleNum = Math.round(reticleStyle.value)
     if (styleNum !== this.lastStyle) { this.lastStyle = styleNum; this.element.dataset.showStyle = String(styleNum) }
     if (reticleNum !== this.lastReticle) { this.lastReticle = reticleNum; this.element.dataset.showReticle = String(reticleNum) }
-    // Launch mode's badge (#922): over the reticle, whatever the instrument style. Always laid out and
-    // shown by opacity alone, so arming moves nothing; the word stays through the fade out.
-    const launch = visible ? t.launch ?? 0 : 0
-    if (launch !== this.lastLaunch) {
-      this.lastLaunch = launch
-      if (this.launchEl) this.launchEl.dataset.phase = String(launch)
-      if (this.launchWordEl && launch > 0) this.launchWordEl.textContent = launch === 3 ? 'READY' : launch === 2 ? 'SPIN UP' : 'ARMED'
-    }
     if (!visible || styleNum !== 0) return
     // Only the Jet reports thrust; every other vehicle leaves it undefined and the line hides.
     const thrust = t.thrust !== undefined

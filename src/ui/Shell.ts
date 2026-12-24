@@ -439,6 +439,8 @@ export class Shell implements System {
   private readonly inspector: Inspector
   private readonly focusHud: FocusHud
   private readonly forwardHold: HTMLElement
+  private readonly launchPlate: HTMLElement
+  private readonly launchWord: HTMLElement
   /** The frame rate meter (Settings > Diagnostics), over everything in the lower right. */
   private readonly fpsMeter: FpsMeter
   private readonly raceHud: RaceHud
@@ -599,6 +601,7 @@ export class Shell implements System {
     <dialog class="in-play-about" tabindex="-1" aria-label="Welcome to Mira"><header><button type="button" class="about-back card-close" aria-label="Close" data-tip="Close">${CARD_CLOSE}</button></header><div class="in-play-about-body">${aboutHtml()}</div></dialog>
     <aside class="shell-hud" hidden><div class="shell-speed"><strong>0</strong><span>MPH</span></div><div class="hud-scoreboard"></div></aside>
     <small class="buggy-forward-hold" role="status" hidden>Forward throttle held</small>
+    <div class="launch-plate" role="status" data-phase="0"><b>LAUNCH</b><span>ARMED</span></div>
     <nav class="hud-navigation" aria-label="Game menu" hidden><button class="shell-menu-button inspector-toggle" type="button" aria-label="Open the controls" aria-pressed="false"><span class="nav-glyph" aria-hidden="true">≡</span>${PANELS_CHEVRONS_UP}<span class="nav-label"> Controls</span></button></nav>
     <div class="exit-confirm" role="alertdialog" aria-modal="true" aria-labelledby="exit-confirm-title" aria-describedby="exit-confirm-text" hidden><div class="exit-confirm-card"><strong id="exit-confirm-title">Leave this world?</strong><p id="exit-confirm-text">You will return to the galaxy.</p><div class="exit-confirm-actions"><button type="button" class="panel-action exit-stay">Stay</button><button type="button" class="panel-action exit-leave">Leave world</button></div></div></div>
     <div class="pause-actions" role="group" aria-label="Paused" hidden>
@@ -655,6 +658,8 @@ export class Shell implements System {
     this.nameSource = identity.source
     this.speed = this.element.querySelector('.shell-speed strong')!
     this.forwardHold = this.element.querySelector('.buggy-forward-hold')!
+    this.launchPlate = this.element.querySelector('.launch-plate')!
+    this.launchWord = this.launchPlate.querySelector('span')!
     this.panels = new SlidingPanels(this.element.querySelector('.lobby-panels')!)
     const shellMsgEl = this.element.querySelector<HTMLElement>('.shell-message')!
     const totals = document.createElement('footer')
@@ -5855,11 +5860,14 @@ export class Shell implements System {
    */
   private compassHeading(): number { return mapNorthUp.value || !this.minimap ? this.self?.heading ?? 0 : this.minimap.turn }
   private launchPhase = 0
-  /** Launch mode (#922): 0 off, 1 armed, 2 spinning up, 3 ready. The focus HUD draws the badge; touch relabels BRAKE. */
-  setLaunchPhase(phase: number): void {
+  /** Launch mode (#922): 0 off, 1 armed, 2 spinning up, 3 ready. The plate over the reticle says so, whatever the
+   *  instruments and the cursor are doing, and touch relabels BRAKE. The plate's word stays through its fade out. */
+  private setLaunchPhase(phase: number): void {
     if (phase === this.launchPhase) return
     this.launchPhase = phase
     this.touch.setLaunchArmed(phase > 0)
+    if (phase > 0) this.launchWord.textContent = phase === 3 ? 'READY' : phase === 2 ? 'SPIN UP' : 'ARMED'
+    this.launchPlate.dataset.phase = String(phase)
   }
   private lastSpeedInt = NaN
   private lastSpeedUnit = ''
@@ -5962,7 +5970,7 @@ export class Shell implements System {
       && 'thrusterAirborne' in this.drivenVehicle
       && Boolean((this.drivenVehicle as { thrusterAirborne?: boolean }).thrusterAirborne)
     this.touch.setAirLiftReady(airLift)
-    this.setLaunchPhase(this.drivenVehicle?.launch?.phase ?? 0)
+    this.setLaunchPhase(activePlay ? this.drivenVehicle?.launch?.phase ?? 0 : 0)
     if (this.inspector.open) this.updateGI()
     if (this.started && !this.menuVisible) {
       if (!focus && this.inspector.open) this.inspector.update()
@@ -5985,7 +5993,6 @@ export class Shell implements System {
       st.drive = rideDrive?.drive
       st.driveOpacity = rideDrive?.opacity
       st.world = this.lastWorldTitle
-      st.launch = this.launchPhase
       this.focusHud.update(true, st)
       if (!this.glassMarked) { this.glassMarked = true; if (this.element.dataset.glass !== '1') this.element.dataset.glass = '1' }
     }

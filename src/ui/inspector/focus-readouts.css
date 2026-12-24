@@ -29,6 +29,27 @@
   pointer-events: none; white-space: nowrap; color: #fff; text-shadow: var(--hud-under);
   font: 600 12px/1.2 var(--font-condensed); letter-spacing: .12em; text-transform: uppercase;
 }
+/* Launch mode's plate (#922, Shell.setLaunchPhase): amber, over the reticle and above the vehicle. Its place is
+   always reserved and only its opacity changes, so arming moves nothing. It pulses while armed, faster while the
+   motor spins up, and turns solid when the launch is ready. */
+.mira-shell .launch-plate {
+  position: fixed; left: 50%; top: calc(50% - 112px); translate: -50% 0; z-index: 12;
+  display: grid; justify-items: center; gap: 3px; padding: 7px 18px 6px;
+  border: 1.5px solid #edac73; border-radius: 3px; background: rgb(22 23 28 / .72); color: #edac73;
+  font: 700 14px/1.1 var(--font-condensed); letter-spacing: .16em; text-indent: .16em; white-space: nowrap;
+  pointer-events: none; opacity: 0; visibility: hidden; transition: opacity 120ms ease-out, visibility 0s 120ms;
+}
+.mira-shell .launch-plate b { font: inherit; font-size: 24px; }
+.mira-shell .launch-plate:not([data-phase="0"]) { opacity: 1; visibility: visible; transition-delay: 0s; }
+.mira-shell .launch-plate[data-phase="1"] { animation: launch-plate-pulse 1s ease-in-out infinite; }
+.mira-shell .launch-plate[data-phase="2"] { animation: launch-plate-pulse .5s ease-in-out infinite; }
+.mira-shell .launch-plate[data-phase="3"] { background: #edac73; color: #16171c; }
+@keyframes launch-plate-pulse { 50% { opacity: .6; } }
+@media (prefers-reduced-motion: reduce) { .mira-shell .launch-plate { transition: none; animation: none !important; } }
+/* Landscape phones: below the toast, which ends at about 99 px (touch-stick.css). */
+@media (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
+  .mira-shell .launch-plate { top: max(50% - 84px, 106px); }
+}
 .focus-hud .fh-left, .focus-hud .fh-right {
   --fh-u: max(100cqw / 1600, 100cqh / 900);
   --fh-out: calc(210 * var(--fh-u) + 12px);
@@ -41,21 +62,6 @@
 .focus-hud .fh-caption { display: grid; gap: 1px; text-align: left; letter-spacing: .12em; }
 .focus-hud :is(.fh-left, .fh-right) b i { font-style: normal; font-size: 12px; font-weight: 600; letter-spacing: .12em; color: #fff; }
 .focus-hud :is(.fh-left, .fh-right) small { white-space: nowrap; }
-/* Launch mode's badge (#922, FocusHud.update): centred above the reticle, amber, always laid out and
-   shown by opacity alone. It pulses while armed, faster while the motor spins up, and is solid when ready. */
-.focus-hud .fh-launch {
-  position: absolute; left: 50%; top: calc(50% - 96px); translate: -50% 0; display: grid; justify-items: center; gap: 2px;
-  padding: 5px 14px; border: 1px solid #edac73; border-radius: 3px; background: rgb(22 23 28 / .55); color: #edac73;
-  font: 700 13px/1.1 var(--font-condensed); letter-spacing: .16em; white-space: nowrap; pointer-events: none;
-  opacity: 0; transition: opacity 120ms ease-out;
-}
-.focus-hud .fh-launch b { font: inherit; font-size: 18px; }
-.focus-hud .fh-launch i { font: inherit; font-style: normal; }
-.focus-hud .fh-launch[data-phase="1"] { opacity: 1; animation: fh-launch-armed 1s ease-in-out infinite; }
-.focus-hud .fh-launch[data-phase="2"] { opacity: 1; animation: fh-launch-armed .5s ease-in-out infinite; }
-.focus-hud .fh-launch[data-phase="3"] { opacity: 1; background: #edac73; color: #16171c; }
-@keyframes fh-launch-armed { 50% { opacity: .5; } }
-@media (prefers-reduced-motion: reduce) { .focus-hud .fh-launch { transition: none; animation: none !important; } }
 /* Passive Omega Ride propulsion meter (#788): shown only on portrait touch layouts below. */
 .focus-hud .fh-drive { display: none; }
 
