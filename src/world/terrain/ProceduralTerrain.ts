@@ -32,6 +32,7 @@ import { createSeaIceCollider, seaFrozen } from './seaIce'
 import { alpineIceLine, alpineIceWaveScale, terrainSnowHeight } from './alpineIce'
 import { lavaSurfaceAt, liquidFlowAt } from './lava'
 import { magmaGeyserForce } from './geysers'
+import type { SolidRocks } from './cliffClearance'
 import { monumentForceAt } from './monumentLayout'
 import { Monument } from './MonumentSystem'
 import { SpaceBaseSystem } from '../architecture/SpaceBaseSystem'
@@ -1455,7 +1456,10 @@ export class ProceduralTerrain implements Terrain {
   }
 
   /** See Terrain.rocks. */
-  get rocks(): TerrainOutcroppings { return this.outcroppings }
+  readonly rocks: SolidRocks = {
+    inside: (x, y, z) => this.outcroppings.inside(x, y, z) || this.monument.inside(x, y, z),
+    topAt: (x, z) => Math.max(this.outcroppings.topAt(x, z), this.monument.topAt(x, z)),
+  }
 
   /** See Terrain.viewHeightAt: over a cavern, a lens above the hill's surface stays above it. */
   viewHeightAt(x: number, z: number, y: number): number {

@@ -1,5 +1,5 @@
 /**
- * A spot that lies inside a cliff wall or a granite boulder (#830). Better cliffs reach worlds
+ * A spot that lies inside a cliff wall, a granite boulder or a landmark's stone (#830). Better cliffs reach worlds
  * already saved (the owner, 24 December 2026, #1054), so rock can stand where a player parked.
  * The walls are hollow shells whose colliders load only around a placed vehicle: left alone, the
  * vehicle drops through the inside onto the ground under the wall and cannot drive out.
@@ -13,7 +13,7 @@ import type { Vehicle } from '../../vehicles/Vehicle'
 import type { Terrain } from '../Terrain'
 import { hullOf } from './seaShaft'
 
-/** Solid rock standing on the terrain, asked by place. */
+/** Solid rock or built stone standing on the terrain, asked by place. */
 export interface SolidRocks {
   /** Whether a point is inside a rock. */
   inside(x: number, y: number, z: number): boolean

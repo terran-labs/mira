@@ -18,6 +18,7 @@ import { params } from '../../../shared/params'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { paletteFor } from "./palettes"
+import type { SolidRocks } from './cliffClearance'
 import type { HeightSampler } from './sampler'
 import { worldMonumentEffect, worldMonumentVariant, type MonumentPlacement } from './monumentLayout'
 import { MONUMENT_ACCENT_HEX, type MonumentCollider, type ShapeMesh, buildMonumentShape, clampMonumentVariant } from './monumentShapes'
@@ -606,7 +607,21 @@ function readVariantQuery(): void {
   if (raw !== null && raw !== '') params.set(worldMonumentVariant.def.id, clampMonumentVariant(Number(raw)))
 }
 
-export class Monument implements System {
+/** One piece of a site's stone, about the site's centre, as its collider will stand. */
+interface StandingStone {
+  shape: RAPIER.Shape
+  at: { x: number; y: number; z: number }
+  turn: RAPIER.Rotation
+  /** Farthest the piece reaches from its own origin, metres. */
+  reach: number
+  kind: MonumentCollider['kind']
+}
+/** Above any landmark, metres over its foot: where a look down at its top starts. */
+const OVER_STONE = 500
+/** A structure's stone may reach this far past its placement radius, metres. */
+const STONE_MARGIN = 40
+
+export class Monument implements System, SolidRocks {
   private readonly group = new THREE.Group()
   private readonly mainGroup = new THREE.Group()
   /**
@@ -1419,6 +1434,80 @@ export class Monument implements System {
       }
     }
     return enabled
+  }
+
+  private readonly stones = new WeakMap<readonly MonumentCollider[], StandingStone[]>()
+
+  /**
+   * Every piece of stone that may stand over a column, with the column taken about its site. It reads
+   * the shapes, not the colliders, so it answers before they load; a site still to be built is built
+   * here, as its colliders would build it on the vehicle's first step.
+   */
+  private stoneOver(x: number, z: number, visit: (stone: StandingStone, px: number, pz: number, foot: number) => void): void {
+    const size = this.sampler.data.size
+    const near = (site: { x: number; z: number; radius: number; scale: number }): { px: number; pz: number } | null => {
+      const px = x - site.x - size * Math.round((x - site.x) / size), pz = z - site.z - size * Math.round((z - site.z) / size)
+      return Math.hypot(px, pz) <= site.radius * Math.max(1, site.scale) + STONE_MARGIN ? { px, pz } : null
+    }
+    const walk = (site: { y: number; scale: number }, specs: readonly MonumentCollider[], yaw: number, { px, pz }: { px: number; pz: number }): void => {
+      let stones = this.stones.get(specs)
+      if (!stones) {
+        stones = specs.map(spec => {
+          const { desc, ox, oy, oz } = monumentColliderDesc(spec, { x: 0, y: 0, z: 0, scale: site.scale }, yaw)
+          let reach = Math.hypot(...spec.h)
+          if (spec.points) for (let i = 0; i < spec.points.length; i += 3) reach = Math.max(reach, Math.hypot(spec.points[i], spec.points[i + 1], spec.points[i + 2]))
+          return { shape: desc.shape, at: { x: ox, y: oy, z: oz }, turn: desc.rotation, reach: reach * site.scale, kind: spec.kind }
+        })
+        this.stones.set(specs, stones)
+      }
+      for (const stone of stones) {
+        if (Math.hypot(px - stone.at.x, pz - stone.at.z) <= stone.reach) visit(stone, px, pz, site.y)
+      }
+    }
+    const m = this.placement, atMain = m && near(m)
+    if (m && atMain) {
+      this.ensureMainBuilt()
+      walk(m, this.mainColliderSpecs, this.mainYaw, atMain)
+    }
+    if (!worldArchitecture.value) return
+    for (const entry of this.archEntries) {
+      const at = near(entry.placement)
+      if (!at) continue
+      this.ensureArchBuilt(entry, x - at.px, z - at.pz)
+      walk(entry.placement, entry.specs, entry.yaw, at)
+    }
+  }
+
+  /** See SolidRocks. Paving is a sheet on the ground: nothing is inside it. */
+  inside(x: number, y: number, z: number): boolean {
+    let within = false
+    this.stoneOver(x, z, (stone, px, pz, foot) => {
+      if (within || stone.kind === 'mesh') return
+      if (stone.kind !== 'trimesh') {
+        within = stone.shape.containsPoint(stone.at, stone.turn, { x: px, y: y - foot, z: pz })
+        return
+      }
+      // A closed shell: an odd number of its surfaces overhead.
+      const ray = new RAPIER.Ray({ x: px, y: y - foot, z: pz }, { x: 0, y: 1, z: 0 })
+      let over = 0
+      for (; over < 64; over++) {
+        const hit = stone.shape.castRay(ray, stone.at, stone.turn, OVER_STONE, false)
+        if (hit < 0) break
+        ray.origin.y += hit + 1e-3
+      }
+      within = over % 2 === 1
+    })
+    return within
+  }
+
+  /** See SolidRocks. */
+  topAt(x: number, z: number): number {
+    let top = -Infinity
+    this.stoneOver(x, z, (stone, px, pz, foot) => {
+      const hit = stone.shape.castRay(new RAPIER.Ray({ x: px, y: OVER_STONE, z: pz }, { x: 0, y: -1, z: 0 }), stone.at, stone.turn, 2 * OVER_STONE, false)
+      if (hit >= 0) top = Math.max(top, foot + OVER_STONE - hit)
+    })
+    return top
   }
 
   private readonly colPos = { x: 0, y: 0, z: 0 }
