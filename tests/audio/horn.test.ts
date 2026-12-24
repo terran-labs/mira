@@ -31,6 +31,14 @@ describe('horn', () => {
     quiet.audio.horn()
     expect(quiet.audio.cue.mock.calls[0][2].hz).toBe(HORN_HZ)
   })
+  // Bug caught: a major third honked over a minor chord.
+  it('takes its upper note from the chord', () => {
+    const { audio } = fixture(330)
+    audio.score.hornMinor = true; audio.horn()
+    expect(audio.cue.mock.calls[0][2].ratio).toBe(1.2)
+    const major = fixture(330); major.audio.horn()
+    expect(major.audio.cue.mock.calls[0][2].ratio).toBe(1.25)
+  })
   it('keeps the chord root in one octave whatever octave the bass plays it in', () => {
     const get = Object.getOwnPropertyDescriptor(Score.prototype, 'hornHz')!.get!
     for (const root of [27.5, 55, 61.74, 110, 880]) {
@@ -51,7 +59,9 @@ describe('horn', () => {
     Object.assign(audio, { enabled: true, remoteHornOptions: { hz: HORN_HZ } })
     const at = { x: 5, y: 1, z: -3 }
     audio.remoteHorn(at, 440)
-    expect(audio.cue.mock.calls[1]).toEqual(['horn', at, { hz: 330 }, true])
+    expect(audio.cue.mock.calls[1].slice(0, 2)).toEqual(['horn', at])
+    expect(audio.cue.mock.calls[1][2].hz).toBe(330)
+    expect(audio.cue.mock.calls[1][3]).toBe(true)
     audio.score = { hornHz: null }
     audio.remoteHorn(at, 99999)
     expect(audio.cue.mock.calls[2][2].hz).toBe(1100)

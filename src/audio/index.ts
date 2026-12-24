@@ -19,7 +19,7 @@ import { params, worldGravity, worldSeed } from '../../shared/params'
 import { recipeIdForLook, type RecipeId } from '../../shared/recipes'
 import { Engine, SLIP_ALLOW, unit, whiteBuffer, type MotionAudio } from './Engine'
 import { BiomeAmbience } from './BiomeAmbience'
-import { HORN_HZ, synthCue, type Cue, type CueOptions } from './Cues'
+import { HORN_HZ, HORN_MAJOR, HORN_MINOR, synthCue, type Cue, type CueOptions } from './Cues'
 /** The least time between two horns from one vehicle, in seconds: a held key cannot machine-gun it. */
 export const HORN_GAP = 0.6
 /** Metres above the surface at which a vehicle's bottom counts as going in (issue 498). */
@@ -1174,6 +1174,7 @@ export class GameAudio implements System {
     if (now - this.hornAt < HORN_GAP) return
     this.hornAt = now
     const hz = this.hornOptions.hz = this.score?.hornHz ?? HORN_HZ
+    this.hornOptions.ratio = this.score?.hornMinor ? HORN_MINOR : HORN_MAJOR
     this.cue('horn', undefined, this.hornOptions)
     this.onHornSounded?.(hz)
   }
@@ -1189,6 +1190,7 @@ export class GameAudio implements System {
     if (this.context?.state !== 'running' || this.paused || !this.enabled) return
     const sent = Number.isFinite(hz) ? Math.min(1100, Math.max(200, hz)) : HORN_HZ
     this.remoteHornOptions.hz = this.score?.hornHz ?? sent
+    this.remoteHornOptions.ratio = this.score?.hornMinor ? HORN_MINOR : HORN_MAJOR
     this.cue('horn', position, this.remoteHornOptions, true)
   }
   private readonly remoteHornOptions: CueOptions = { hz: HORN_HZ }
