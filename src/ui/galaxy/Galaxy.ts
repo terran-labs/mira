@@ -5788,7 +5788,8 @@ export class Galaxy {
       below = Math.max(below, centre + disc.radius + SCENE_LABEL_ROOM)
       above = Math.max(above, disc.radius - centre)
     }
-    return this.lapReachHeld = { key, above, below }
+    this.lapReachHeld = { key, above, below }
+    return this.lapReachHeld
   }
   private reportSceneBottom(pose: OverviewPose, framing: Readonly<Vec> = this.framing, compression = this.orbitCompression): void {
     const width = this.hostWidth, height = this.hostHeight
