@@ -43,6 +43,8 @@ export const LINK_VERSION_KEY = 'v'
 
 /** Every versioned world setting, oldest first. */
 export const LINK_VERSIONS: readonly LinkVersionRow[] = [
+  // #820: drivable granite shelves on the ordinary Alpine hillside, fresh Sierra worlds only.
+  { version: 1, id: 'terrain.alpineShelves', value: 1, legacy: 0, recipes: ['alpine'], sierra: true },
 ]
 
 /** The newest link version (0 while no row exists). */
