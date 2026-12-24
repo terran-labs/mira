@@ -248,7 +248,9 @@ export class Sculpt {
         }
       }
       if (coat && i && i < rows.length - 1) {
-        const amount = comb ? Math.ceil(comb.locks * (this.mobile ? .74 : 1)) : (this.mobile ? .12 : 1) * count * 2.6
+        // Each separate lock costs three skinned vertices. Thin the close phone coat
+        // enough to keep the vertex count, as well as the triangles, below the old one.
+        const amount = comb ? Math.ceil(comb.locks * (this.mobile ? .43 : 1)) : (this.mobile ? .12 : 1) * count * 2.6
         const spanHalf = next.distanceTo(prev) * .55
         for (let k = 0; k < amount; k++) {
           const t = comb ? (k + this.random()) * tau / amount : this.random() * tau
