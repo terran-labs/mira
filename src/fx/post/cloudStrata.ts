@@ -45,7 +45,7 @@ import type { SunSource } from './PostChain'
 import { cloudAtlas } from './cloudAtlas'
 import { enableF16, fastPeriodicNoise3, useShaderF16 } from '../../core/shaderF16'
 import {
-  BASE_DIP, BASE_LIFT, OROGRAPHIC_DIP, SHEET_FLATTEN, SHELF_FROM, SHELF_SPAN, TOWER_RISE, TOWER_STRETCH, WEATHER_WARP, WIND_LEAN, columnExtremes, deckSlab, warpTiles,
+  BASE_DIP, BASE_LIFT, OROGRAPHIC_DIP, SHEET_FLATTEN, SHELF_FROM, SHELF_SPAN, TOWER_RISE, TOWER_STRETCH, WEATHER_WARP, WIND_LEAN, columnExtremes, deckSlab, warpTiles, widenSlab,
 } from './cloudColumns'
 import {
   ATLAS_CELLS_PER_TILE, COVER_FILL, COVER_MOST, DEEP_REACH, DEEP_SHARE, KIND_TOP, LIFT_COVER, MOIST_TOP, MS_ATTENUATION, MS_ECCENTRICITY, PHASE_BACK, PHASE_BACK_SHARE, PHASE_CAP, PHASE_FORWARD, PHASE_SILVER, SIERRA_CLOUD_FILL, SILVER_CAP, SUN_LIFT, nightAmbientShare, deckThickness, layerLightShares, layerSunlight, octaveShare, strataAltitudes, strataFor, cloudNightScattering, cloudPalette, cloudStarlightFill, cloudStarlightViewShare, cloudZenith, fullNightMoonShare, sunriseGlowGain, type CloudPalette,
@@ -428,7 +428,7 @@ export function cloudVolumeStrata(
     // Issue 438, stage 2. The slab the march covers, in shares of the deck from its base (0 and 1 with no spread).
     slabLow: 0, slabHigh: 1, spread: 0, breakup: 0, warp: 0,
   }
-  const extremes = { version: -1, revision: -1, spread: NaN, kind: NaN, weather: NaN, slab: [0, 1] as [number, number] }
+  const extremes = { version: -1, revision: -1, spread: NaN, kind: NaN, weather: NaN, going: null as object | null, leg: NaN, slab: [0, 1] as [number, number] }
   const shares = { sun: 0, moon: 0 }
   const rgb: [number, number, number] = [0, 0, 0], sunVec: [number, number, number] = [0, 1, 0]
   const palette: CloudPalette = { lit: [1, 1, 1], shade: [1, 1, 1], shadeRatio: [1, 1, 1] }
@@ -467,9 +467,18 @@ export function cloudVolumeStrata(
       const held = clouds.weatherMap
       if (postCloudFogBridge.value > 0 && held) {
         const wAmt = Math.max(0, Math.min(1, postCloudWeather.value))
-        if (extremes.version !== held.version || extremes.revision !== held.revision || extremes.spread !== s.spread || extremes.kind !== s.usualKind || extremes.weather !== wAmt) {
+        // Travelling weather changes the map twice a second. Its slab only widens until the next build, a layout at a time.
+        const going = held.moving
+        const other = extremes.going !== going || extremes.version !== held.version || extremes.spread !== s.spread || extremes.kind !== s.usualKind || extremes.weather !== wAmt
+        if (going ? other || extremes.leg !== going.leg : other || extremes.revision !== held.revision) {
+          if (going) {
+            if (other) { extremes.slab[0] = Infinity; extremes.slab[1] = -Infinity }
+            // One leg on, the layout behind is the one that was ahead.
+            if (other || going.leg !== extremes.leg + 1) widenSlab(extremes.slab, going.columns[0], s.spread, s.usualKind, wAmt)
+            widenSlab(extremes.slab, going.columns[1], s.spread, s.usualKind, wAmt)
+          } else columnExtremes(held.map.data, s.spread, s.usualKind, wAmt, MOIST_TOP * wAmt, extremes.slab)
+          extremes.going = going; extremes.leg = going ? going.leg : NaN
           extremes.version = held.version; extremes.revision = held.revision; extremes.spread = s.spread; extremes.kind = s.usualKind; extremes.weather = wAmt
-          columnExtremes(held.map.data, s.spread, s.usualKind, wAmt, MOIST_TOP * wAmt, extremes.slab)
         }
         s.slabLow = extremes.slab[0]; s.slabHigh = extremes.slab[1]
       }
