@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { inviteAddress } from '../../src/ui/LobbyAddress'
 import { createNewWorldForMe, proposeNewWorld } from '../../src/ui/galaxy/newWorldForMe'
 import { generatedWorldName } from '../../src/world/worldName'
+import { stampLinkVersion } from '../../src/world/planets'
 
 const preview = { seed: 4242, nameSeed: 172 }
 
@@ -40,7 +41,8 @@ describe('New World for Me', () => {
     expect(await open('alpine', proposal, () => true)).toBe(false)
     expect(claim).toHaveBeenCalledExactlyOnceWith('alpine', proposal, 'claim-token')
     const [first] = navigate.mock.calls[0]
-    const world = 'alpine.390~world.nameSeed=621'
+    // A new world's code carries the link version (#827).
+    const world = stampLinkVersion('alpine.390~world.nameSeed=621')
     expect(first.searchParams.get('room')).toBe(worldRoom)
     expect(first.searchParams.get('world')).toBe(world)
     expect(first.searchParams.get('autoplay')).toBe('1')
