@@ -4,9 +4,10 @@
  * worlds), C: Joint gullies (new worlds)"); the joint slots are drawn only (goatTrails/JointSlots.ts),
  * these two change the ground.
  *
- * A cleft opens from a shelf's floor straight back into the hill behind it: a level floor 12 m wide
- * that climbs gently into the rock, steep granite walls either side, and a round bowl at its end wide
- * enough to turn in. A vehicle that drives in drives out the way it came.
+ * A cleft runs on from the end of a shelf's floor, turned into the hill: a floor 12 m wide that climbs
+ * gently into the rock while the hill rises on both sides, steep granite walls about 5 to 24 m high (no deeper than a shelf's own cut),
+ * and a round bowl at its end wide enough to turn in. A vehicle that drives in drives out the way it
+ * came.
  *
  * A gully is a shallow trough worn down the fall line of an ordinary granite hillside where a joint
  * weathered out: 24 m across, under 2 m deep, sides no steeper than 13 degrees, so it can be crossed
@@ -51,13 +52,13 @@ export const FISSURES = {
   cleftGrade: 0.08,
   /** Wall gradient (about 60 degrees). */
   cleftWall: 1.7,
-  /** Length into the hill beyond the shelf floor's inner edge (m). */
-  cleftMinLength: 22,
-  cleftMaxLength: 44,
-  /** Least depth a third of the way in (m): shallower is a trench, not a cleft. */
-  cleftMinDepth: 5,
-  /** Deepest cut at the floor's centre (m). */
-  cleftMaxCut: 40,
+  /** Length from the mouth (m). */
+  cleftMinLength: 24,
+  cleftMaxLength: 56,
+  /** Least depth at the centre 60 percent of the way in (m): shallower is a trench, not a cleft. */
+  cleftMinDepth: 4,
+  /** The cleft ends where its floor's centre lies this deep (m); its walls beside may stand higher. */
+  cleftMaxCut: 10,
   /** Gully: candidate spacing, share of candidates tried, half width, depth. */
   gullySpacing: 84,
   gullyShare: 0.55,
@@ -198,41 +199,65 @@ export function carveGraniteFissures(grid: FissureGrid, options: FissureOptions)
     return true
   }
 
-  // 1. Clefts, one at most per shelf, opening from the middle of its floor back into the hill.
+  // 1. Clefts, one at most per shelf. Each runs on from one end of its shelf's floor at the floor's
+  // level, turned 20 to 45 degrees into the hill, so the hill rises on both sides as it goes; it
+  // ends in its turning bowl where it reaches cleftMaxCut deep. A shelf whose ends give no cleft
+  // tries one straight back into the hill from the middle of its floor.
   const cs = subSeed(options.seed, 8205)
+  /** Headings into the hill as (along, into) pairs: 30, 45 and 20 degrees, with no trig. */
+  const TURNS: readonly [number, number][] = [[0.866, 0.5], [0.7071, 0.7071], [0.9397, 0.342]]
   options.shelves.forEach((shelf, si) => {
     if (unit(hash2(si, 1, cs)) > F.cleftShare) { tally('cleft.share'); return }
     const p = shelf.path, floorEnd = shelf.approachStart
     if (floorEnd < 5) { tally('cleft.short'); return }
-    // Try the middle of the floor, then a third and two thirds along it.
-    for (const at of [0.5, 0.35, 0.65]) {
-      const m = Math.max(1, Math.min(floorEnd - 2, Math.round(at * (floorEnd - 1))))
-      const cx = p[4 * m], cz = p[4 * m + 1], floor = p[4 * m + 2], hs = p[4 * m + 3]
-      let tx = wrap(p[4 * m + 4] - p[4 * m - 4], size), tz = wrap(p[4 * m + 5] - p[4 * m - 3], size)
+    /** Within this shelf's own floor band (its keep-out runs 3 m up its back wall)? */
+    const ownShelf = (x: number, z: number) => {
+      for (let k = 0; k < floorEnd; k++) {
+        const dx = wrap(x - p[4 * k], size), dz = wrap(z - p[4 * k + 1], size), r = p[4 * k + 3] + 4
+        if (dx * dx + dz * dz < r * r) return true
+      }
+      return false
+    }
+    const higherSide = (x: number, z: number, nx: number, nz: number, d: number) =>
+      ground(x + nx * d, z + nz * d) >= ground(x - nx * d, z - nz * d) ? 1 : -1
+    const tries: { ox: number; oz: number; ux: number; uz: number; floor: number }[] = []
+    // The far end of the floor (index 0), then the end where the approach leaves.
+    for (const [e, i] of [[0, 1], [floorEnd - 1, floorEnd - 2]]) {
+      let tx = wrap(p[4 * e] - p[4 * i], size), tz = wrap(p[4 * e + 1] - p[4 * i + 1], size)
       const tl = Math.sqrt(tx * tx + tz * tz) || 1
       tx /= tl; tz /= tl
-      // Into the hill: the side of the floor where the ground stands higher.
-      let ux = -tz, uz = tx
-      if (ground(cx + ux * (hs + 10), cz + uz * (hs + 10)) < ground(cx - ux * (hs + 10), cz - uz * (hs + 10))) { ux = -ux; uz = -uz }
-      // Floor height along the axis: level across the shelf, then climbing gently.
-      const floorAt = (a: number) => floor + Math.max(0, a - hs) * F.cleftGrade
-      // Length: as long as the seed asks, cut short where the cut would grow too deep.
-      let length = hs + F.cleftMinLength + unit(hash2(si, 2, cs)) * (F.cleftMaxLength - F.cleftMinLength)
-      for (let a = hs; a <= length; a += F.step) {
-        if (ground(cx + ux * a, cz + uz * a) - floorAt(a) > F.cleftMaxCut) { length = a - F.step; break }
+      const side = higherSide(p[4 * e], p[4 * e + 1], -tz, tx, p[4 * e + 3] + 8)
+      const nx = -tz * side, nz = tx * side
+      const start = (unit(hash2(si, 3 + e, cs)) * TURNS.length) | 0
+      for (let q = 0; q < TURNS.length; q++) {
+        const [al, into] = TURNS[(start + q) % TURNS.length]
+        tries.push({ ox: p[4 * e], oz: p[4 * e + 1], ux: tx * al + nx * into, uz: tz * al + nz * into, floor: p[4 * e + 2] })
       }
-      if (length - hs < F.cleftMinLength) { tally('cleft.tooDeep'); continue }
-      const third = hs + (length - hs) / 3
-      if (ground(cx + ux * third, cz + uz * third) - floorAt(third) < F.cleftMinDepth) { tally('cleft.shallow'); continue }
+    }
+    {
+      const m = Math.max(1, Math.min(floorEnd - 2, Math.round((floorEnd - 1) / 2)))
+      const tx = wrap(p[4 * m + 4] - p[4 * m - 4], size), tz = wrap(p[4 * m + 5] - p[4 * m - 3], size), tl = Math.sqrt(tx * tx + tz * tz) || 1
+      const side = higherSide(p[4 * m], p[4 * m + 1], -tz / tl, tx / tl, p[4 * m + 3] + 10)
+      const ux = -tz / tl * side, uz = tx / tl * side, hs = p[4 * m + 3]
+      tries.push({ ox: p[4 * m] + ux * hs, oz: p[4 * m + 1] + uz * hs, ux, uz, floor: p[4 * m + 2] })
+    }
+    for (const { ox: cx, oz: cz, ux, uz, floor } of tries) {
+      const floorAt = (a: number) => floor + Math.max(0, a) * F.cleftGrade
+      const cutAt = (a: number) => ground(cx + ux * a, cz + uz * a) - floorAt(a)
+      // Length: as far as the seed asks, ending where the cut reaches cleftMaxCut.
+      let length = F.cleftMinLength + unit(hash2(si, 2, cs)) * (F.cleftMaxLength - F.cleftMinLength)
+      for (let a = 0; a <= length; a += F.step) if (cutAt(a) > F.cleftMaxCut) { length = a; break }
+      if (length < F.cleftMinLength) { tally('cleft.tooDeep'); continue }
+      if (cutAt(length * 0.6) < F.cleftMinDepth) { tally('cleft.shallow'); continue }
       const bowl = F.cleftBowl, bowlAt = length - bowl
       const ex = cx + ux * bowlAt, ez = cz + uz * bowlAt
       /** Floor half width along the axis: the cleft's width, flaring into the bowl. */
       const halfAt = (a: number) => F.cleftHalf + (bowl - F.cleftHalf) * smooth((a - (bowlAt - 2 * bowl)) / bowl)
-      /** Along the axis, and how far outside the floor (m); NaN behind the shelf's inner edge. */
+      /** Along the axis, and how far outside the floor (m); NaN behind the mouth. */
       const shape = (x: number, z: number): [number, number] => {
         const dx = wrap(x - cx, size), dz = wrap(z - cz, size)
         const a = dx * ux + dz * uz
-        if (a < hs) return [NaN, NaN]
+        if (a < 0) return [NaN, NaN]
         if (a <= bowlAt) return [a, Math.max(0, Math.abs(-dx * uz + dz * ux) - halfAt(a))]
         const bx = wrap(x - ex, size), bz = wrap(z - ez, size)
         return [a, Math.max(0, Math.sqrt(bx * bx + bz * bz) - bowl)]
@@ -241,25 +266,23 @@ export function carveGraniteFissures(grid: FissureGrid, options: FissureOptions)
         const [a, over] = shape(x, z)
         return floorAt(Math.min(a, bowlAt)) + over * F.cleftWall
       }
-      // The mouth meets its own shelf's floor at the floor's level, so the shelf's keep-out (which
-      // runs 3 m up its back wall) does not stop it there; nowhere else may a cleft touch a shelf.
-      const mouth = (x: number, z: number) => {
-        const a = wrap(x - cx, size) * ux + wrap(z - cz, size) * uz
-        return a < hs + 4 && target(x, z) >= floor - 0.01
-      }
+      // The mouth meets its own shelf at the floor's level, so the shelf's keep-out does not stop
+      // it there; it may never lower any shelf below this floor, nor touch another shelf.
+      const mouth = (x: number, z: number) => target(x, z) >= floor - 0.01 && ownShelf(x, z)
       // Reach wide enough that a wall always meets the hill inside the box: a cell the wall would
-      // still need lowering beyond it is a cut deeper than the cap, and the cleft is refused.
-      const reach = bowl + (F.cleftMaxCut * 1.25) / F.cleftWall + 2 * cell
-      const c = carve(cx + ux * hs, cz + uz * hs, cx + ux * length, cz + uz * length, reach, F.roadClear, F.cleftMaxCut * 1.25, target, mouth)
+      // still need cut deeper than the lateral cap means the hill beside is too high, and it is refused.
+      const lateralCap = SHELVES.maxCut
+      const reach = bowl + lateralCap / F.cleftWall + 2 * cell
+      const c = carve(cx, cz, cx + ux * length, cz + uz * length, reach, F.roadClear, lateralCap, target, mouth)
       if (!c) { tally(`cleft.blocked.${blockedBy}`); continue }
       if (!accept(c)) { tally('cleft.step'); continue }
       // The line, every 2 m, and its floor kept clear of trees and rocks.
-      const count = Math.floor((length - hs) / F.step) + 1
+      const count = Math.floor(length / F.step) + 1
       const path = new Float32Array(count * 4)
-      for (let s = 0; s < count; s++) {
-        const a = hs + s * F.step
-        path[4 * s] = cx + ux * a; path[4 * s + 1] = cz + uz * a; path[4 * s + 2] = floorAt(Math.min(a, bowlAt))
-        path[4 * s + 3] = a <= bowlAt ? halfAt(a) : bowl
+      for (let q = 0; q < count; q++) {
+        const a = q * F.step
+        path[4 * q] = cx + ux * a; path[4 * q + 1] = cz + uz * a; path[4 * q + 2] = floorAt(Math.min(a, bowlAt))
+        path[4 * q + 3] = a <= bowlAt ? halfAt(a) : bowl
       }
       for (const k of c.cells) {
         const i = k % n, j = (k - i) / n
