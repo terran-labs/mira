@@ -122,9 +122,12 @@ export function sunTaps(count: 2 | 3, lightStep: number): [number, number][] {
   const near = Math.max(NEAR_LEAST, Math.min(NEAR_MOST, NEAR_TAP / Math.max(1, lightStep)))
   return SUN_TAPS[count].map(([at, slope, share], i) => [i ? at : near, slope * near + share])
 }
-/** Most that self-shadow takes: the sky's and the sun's light in a fold, the light in a base, the lit body's
- * bleed into it, the ground's glow, the zenith's, and the even daylight fill. And what a sunlit head gains. */
-export const FOLD_SKY = 0.6, FOLD_SUN = 0.55, BASE_DARK = 0.5, BLEED_LESS = 0.8, UNDER_LESS = 0.35, OVER_LESS = 0.8, FILL_LESS = 0.9, HEAD_GAIN = 0.5
+/**
+ * Most that self-shadow takes: the sky's and the sun's light in a fold, the sun's in a base, the lit body's bleed
+ * into it, the zenith's, and the even daylight fill. And what a sunlit head gains. A base keeps the horizon's glow
+ * and the ground's.
+ */
+export const FOLD_SKY = 0.6, FOLD_SUN = 0.55, BASE_DARK = 0.5, BLEED_LESS = 0.8, OVER_LESS = 0.8, FILL_LESS = 0.9, HEAD_GAIN = 0.5
 
 /**
  * Dark bases belong to a high sun. Between these sines of its height they fade: a low sun shines in under the

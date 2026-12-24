@@ -57,7 +57,7 @@ import {
 } from './params'
 import {
   BASE_DARK, BLEED_LESS, CELL_FADE, CELL_MIDDLE, CLOUD_EXTINCTION, DOME_CUT, DOME_TOP, FILL_LESS, FOLD_FROM, FOLD_SKY, FOLD_SUN, FOLD_TO, FOLD_WEIGHTS, HEAD_GAIN,
-  LOW_KEEPS, LOW_SUN_FROM, LOW_SUN_TO, LUMP_CUT, LUMP_TOP, LUMP_WEIGHTS, NEAR_LEAST, NEAR_MOST, NEAR_TAP, OVER_LESS, RIM_CAP, RIM_GAIN, RIM_PHASE, SHADE_SOFT, SOLID_FROM, SOLID_TO, SUN_TAPS, UNDER_LESS,
+  LOW_KEEPS, LOW_SUN_FROM, LOW_SUN_TO, LUMP_CUT, LUMP_TOP, LUMP_WEIGHTS, NEAR_LEAST, NEAR_MOST, NEAR_TAP, OVER_LESS, RIM_CAP, RIM_GAIN, RIM_PHASE, SHADE_SOFT, SOLID_FROM, SOLID_TO, SUN_TAPS,
   cloudBodyDensity, cloudShapeStep, solidShare,
 } from './cloudRelief'
 
@@ -1238,7 +1238,7 @@ export function cloudVolumeStrata(
               const ambient = relief
                 ? zenithTerm.mul(h.mul(0.75).add(0.25)).mul(float(1).sub(deepHere.mul(lower).mul(OVER_LESS)))
                   .add(horizonTerm.mul(h.mul(0.3).add(0.7)))
-                  .add(underTerm2.mul(lower.mul(lower)).mul(float(1).sub(rho.min(1).mul(0.3))).mul(float(1).sub(deepHere.mul(UNDER_LESS))))
+                  .add(underTerm2.mul(lower.mul(lower)).mul(float(1).sub(rho.min(1).mul(0.3))))
                   .mul(float(1).sub(crease.mul(FOLD_SKY))).toVar()
                 : atlasLook
                 ? zenithTerm.mul(h.mul(0.75).add(0.25)).add(horizonTerm.mul(h.mul(0.3).add(0.7))).add(underTerm2.mul(lower.mul(lower)).mul(float(1).sub(rho.min(1).mul(0.3)))).toVar()
