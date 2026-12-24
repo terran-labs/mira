@@ -14,6 +14,7 @@ import { LIFE_HIDDEN, LifeBudget, setWorldLifeBudget, type LifeBudgetLimits } fr
 import { createTropicSeaFauna } from '../../src/world/creatures/seaFauna'
 import { podCentreAt, podPassAt } from '../../src/world/creatures/swim/pose'
 import { ALPINE_FAUNA_RECIPE } from '../../src/world/creatures/worldFauna'
+import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { setVehicleDeflector, setWorldVehicles } from '../../src/world/people'
 import { SUN_SHADOW_LEVELS } from '../../src/world/Environment'
 import { applyPlanet } from '../../src/world/planets'
@@ -404,4 +405,32 @@ describe('what a family hangs on an animal follows what the budget draws', () =>
     expect(on.turned, 'nothing turns a hull aside round an animal that is not drawn').toBe(false)
     expect(on.fields).toBe(0)
   })
+})
+
+it('lays a shade under the animals the budget draws, and none where it hid one', () => {
+  const top = new THREE.Group(), budget = new LifeBudget(), roots: THREE.Group[] = []
+  setWorldLifeBudget(budget)
+  const batch = new FaunaBatch()
+  for (let i = 0; i < 6; i++) {
+    const root = new THREE.Group(), body = new THREE.Object3D()
+    root.position.set(4 + 5 * i, 0, 0)
+    root.add(body); top.add(root); roots.push(root)
+    const box = new THREE.BoxGeometry(1, 1, 1).translate(0, .5, 0)
+    box.setAttribute('color', box.attributes.position.clone())
+    batch.add(body, false, [box, box, box])
+  }
+  const coat = new THREE.MeshBasicMaterial()
+  batch.build(top, coat, coat, false, () => 0)
+  params.set(lifeBudgetOn.def.id, true)
+  budget.eye = new THREE.Vector3()
+  batch.sync()
+  budget.resolve(undefined, limits(20, 2, { keepNear: 0, keepNearMetres: 0 }))
+  const shade = top.children.find((o): o is THREE.InstancedMesh => o instanceof THREE.InstancedMesh)!
+  const laid = (i: number) => { const m = new THREE.Matrix4(); shade.getMatrixAt(i, m); return m.determinant() !== 0 }
+  const drawn = roots.map(root => batch.drawn(root) !== LIFE_HIDDEN)
+  expect(drawn).toContain(true)
+  expect(drawn).toContain(false)
+  expect(roots.map((_, i) => laid(i))).toEqual(drawn)
+  batch.dispose()
+  coat.dispose()
 })

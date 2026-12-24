@@ -1,0 +1,167 @@
+/**
+ * The soft shade under an animal standing on the ground (#863).
+ *
+ * The sun's shadow map cannot hold a paw: its texels are wider than the foot and the bias that keeps
+ * it clean starts the shadow a hand's breadth away, so a small animal seemed to hover. A phone draws
+ * no animal shadows at all. This is the darkness a body makes on the ground it stands on, whatever
+ * the light: one soft disc per animal, stretched to the body's own plan, laid on the slope and gone
+ * as the animal leaves the ground.
+ *
+ * One instanced draw holds a whole batch of animals. It hugs opaque ground, so it is drawn before
+ * every other transparent thing and before the water on either side of it.
+ */
+import * as THREE from 'three/webgpu'
+import { attribute, float, uniform, vec3, vertexColor } from 'three/tsl'
+import { faunaShade } from '../../../shared/faunaParams'
+import { retire } from '../../core/retire'
+import { scenery, type Ground } from './worldFauna/sculpt'
+
+type N = any // TSL's arithmetic nodes are dynamically typed.
+
+/** Below the lowest order anything beyond the water is given (acrossSurface.ts). */
+export const GROUND_SHADE_ORDER = -40
+/** Metres above the ground it lies on, with a depth offset on top. */
+const LIFT = .012
+
+/** A unit disc, dark in the middle and clear at its edge. */
+export function shadeGeometry() {
+  const points: number[] = [], colors: number[] = [], indices: number[] = []
+  const rings = 4, segments = 16
+  for (let i = 0; i <= rings; i++) {
+    const r = i/rings
+    for (let j = 0; j < segments; j++) {
+      const a = j*Math.PI*2/segments
+      points.push(r*Math.cos(a),0,r*Math.sin(a))
+      colors.push(.037,.023,.013,.3*(1-r*r)**2)
+      if (i) {
+        const n = segments*i+j, next = segments*i+(j+1)%segments
+        indices.push(n-segments,next,n,next,n-segments,next-segments)
+      }
+    }
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position',new THREE.Float32BufferAttribute(points,3))
+  geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,4))
+  geometry.setIndex(indices)
+  return geometry
+}
+
+/** A body's plan in its own heading frame (+X forward, +Z right), before the root's scale, metres. */
+export interface Footprint {
+  /** Its middle. */
+  x: number
+  z: number
+  /** The disc's half length and half width. */
+  long: number
+  wide: number
+  /** Its lowest point above the root. */
+  low: number
+}
+
+/**
+ * The plan of a triangle soup, from how its skin is spread about its middle. The spread is weighted by
+ * area, so a rack of antlers or a tail does not stretch the shade the way a bounding box would.
+ * `at(vertex, out)` gives a vertex in the root's frame.
+ */
+export function footprintOf(index: ArrayLike<number>, at: (vertex: number, out: THREE.Vector3) => void): Footprint {
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), u = new THREE.Vector3(), v = new THREE.Vector3()
+  let area = 0, sx = 0, sz = 0, sxx = 0, szz = 0, low = Infinity
+  for (let i = 0; i < index.length; i += 3) {
+    at(index[i], a); at(index[i + 1], b); at(index[i + 2], c)
+    low = Math.min(low, a.y, b.y, c.y)
+    const w = u.subVectors(b, a).cross(v.subVectors(c, a)).length()
+    const x = (a.x + b.x + c.x) / 3, z = (a.z + b.z + c.z) / 3
+    area += w; sx += w * x; sz += w * z; sxx += w * x * x; szz += w * z * z
+  }
+  if (!(area > 0)) return { x: 0, z: 0, long: 0, wide: 0, low: 0 }
+  const x = sx / area, z = sz / area
+  // An ellipse's edge lies at twice its spread; the rest is the soft rim that shows round the body.
+  const reach = 2.6
+  return { x, z, long: reach * Math.sqrt(Math.max(0, sxx / area - x * x)), wide: reach * Math.sqrt(Math.max(0, szz / area - z * z)), low }
+}
+
+const hidden = new THREE.Matrix4().makeScale(0, 0, 0)
+
+export class GroundShade {
+  readonly mesh: THREE.InstancedMesh
+  private readonly dark: THREE.InstancedBufferAttribute
+  private readonly matrix = new THREE.Matrix4()
+  /** What each slot was last laid from: x, y, z, heading, scale. A standing animal costs no ground samples. */
+  private readonly laid: Float64Array
+  private shown = 0
+
+  constructor(private readonly plans: readonly (Footprint | undefined)[], private readonly ground: Ground, mobile: boolean) {
+    const geometry = shadeGeometry(), n = plans.length
+    this.dark = new THREE.InstancedBufferAttribute(new Float32Array(n), 1).setUsage(THREE.StreamDrawUsage)
+    geometry.setAttribute('aShade', this.dark)
+    const material = scenery(new THREE.MeshBasicNodeMaterial({
+      name: 'Animal ground shade', transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
+    }), mobile)
+    const strength: N = uniform(faunaShade.value).onFrameUpdate(() => faunaShade.value)
+    const skin: N = vertexColor()
+    material.colorNode = vec3(skin.rgb)
+    material.opacityNode = float(skin.a).mul(attribute('aShade', 'float') as N).mul(strength).min(1)
+    this.mesh = new THREE.InstancedMesh(geometry, material, n)
+    this.mesh.name = 'Animal ground shade'
+    this.mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
+    for (let i = 0; i < n; i++) this.mesh.setMatrixAt(i, hidden)
+    this.mesh.renderOrder = GROUND_SHADE_ORDER
+    this.mesh.frustumCulled = false
+    // The matrices are the world's already, as the animals' bones are (batch.ts).
+    this.mesh.matrixAutoUpdate = this.mesh.matrixWorldAutoUpdate = false
+    this.mesh.visible = false
+    this.laid = new Float64Array(n * 5).fill(NaN)
+  }
+
+  begin(): void { this.shown = 0 }
+
+  /** Lay slot `i` under `root`, whose parent has moved by (`ox`, `oz`), or take it up when the animal is not `shown`. */
+  lay(i: number, root: THREE.Object3D, ox: number, oz: number, shown = root.visible): void {
+    const plan = this.plans[i]
+    if (!plan) return // scenery
+    const p = root.position, s = root.scale.x, yaw = root.rotation.y
+    const x = p.x + ox, z = p.z + oz, k = i * 5, laid = this.laid
+    if (!shown || !(faunaShade.value > 0)) { this.set(i, 0); laid[k] = NaN; return }
+    if (laid[k] === x && laid[k + 1] === p.y && laid[k + 2] === z && laid[k + 3] === yaw && laid[k + 4] === s) {
+      if (this.dark.array[i] > 0) this.shown++
+      return
+    }
+    laid[k] = x; laid[k + 1] = p.y; laid[k + 2] = z; laid[k + 3] = yaw; laid[k + 4] = s
+    const cos = Math.cos(yaw), sin = Math.sin(yaw), long = plan.long * s, wide = plan.wide * s
+    const cx = x + (plan.x * cos + plan.z * sin) * s, cz = z + (plan.z * cos - plan.x * sin) * s
+    const under = this.ground(cx, cz), gap = p.y + plan.low * s - under, room = Math.max(long, wide)
+    // Gone by the time the body is its own length up, and none for a swimmer under a sheet of ice.
+    const dark = gap < -.5 * room ? 0 : 1 - THREE.MathUtils.smoothstep(gap, .04, room)
+    this.set(i, dark)
+    if (!(dark > 0)) return
+    this.shown++
+    const ax = cos * long, az = -sin * long, bx = sin * wide, bz = cos * wide
+    const fore = this.ground(cx + ax, cz + az), aft = this.ground(cx - ax, cz - az)
+    const right = this.ground(cx + bx, cz + bz), left = this.ground(cx - bx, cz - bz)
+    // On a crest the middle is the high point, in a dip the rims are: never let either cut the disc.
+    const y = Math.max(under, (fore + aft) / 2, (right + left) / 2) + LIFT
+    this.mesh.setMatrixAt(i, this.matrix.set(
+      ax, 0, bx, cx,
+      (fore - aft) / 2, 1, (right - left) / 2, y,
+      az, 0, bz, cz,
+      0, 0, 0, 1,
+    ))
+    this.mesh.instanceMatrix.needsUpdate = true
+  }
+
+  end(): void { this.mesh.visible = this.shown > 0 }
+
+  private set(i: number, dark: number): void {
+    if (this.dark.array[i] === dark) return
+    if (!(dark > 0)) { this.mesh.setMatrixAt(i, hidden); this.mesh.instanceMatrix.needsUpdate = true }
+    this.dark.array[i] = dark
+    this.dark.needsUpdate = true
+  }
+
+  dispose(): void {
+    this.mesh.removeFromParent()
+    this.mesh.geometry.dispose()
+    ;(this.mesh.material as THREE.Material).dispose()
+    retire(this.mesh)
+  }
+}

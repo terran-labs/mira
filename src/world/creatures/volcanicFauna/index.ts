@@ -81,7 +81,7 @@ export function createVolcanicFauna(ctx: WorldFaunaContext): FamilyHandle {
     const visitor: Visitor = { attention: 0, side: 0 }
     return { root, model, member, frame, moths, visitor }
   })
-  batch.build(top, palette.fur, palette.polished, !mobile)
+  batch.build(top, palette.fur, palette.polished, !mobile, land)
   const residents: Resident[] = []
   for (const [i, { root, model, member, frame, moths }] of families.entries()) {
     volcanicPose(plan, i, 0, 12, () => 0, frame)

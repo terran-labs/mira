@@ -21,6 +21,7 @@ import { resolvedQualityProfile } from '../../../core/quality'
 import { faunaRange } from '../../../../shared/faunaParams'
 import { worldSeed } from '../../../../shared/params'
 import { nearestImage } from '../../../../shared/wrap'
+import { markStaticCurveTree } from '../../curve'
 import { dayNow } from '../../sky/dayCycle'
 import { freezeMatrix } from '../../staticMatrix'
 import { sierraBasinFrame } from '../../terrain/glacialBasinFrame'
@@ -139,6 +140,7 @@ export function createAlpineSky(ctx: WorldFaunaContext): CastMember & { plan: Fl
   })
   // Birds are in the open sky: no shadow pass for them on any profile.
   batch.build(group, palette.fur, palette.polished, false)
+  markStaticCurveTree(group)
 
   const warmMeshes = function* (): Iterable<THREE.Mesh> { yield* batch.warmMeshes(camera) }
   const warmUp = { precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes, dispose() {} }

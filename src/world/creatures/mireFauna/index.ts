@@ -50,11 +50,11 @@ function create(ctx: WorldFaunaContext): MireFamily {
   const skin = frogSkin(mobile)
   const frogBatch = new FaunaBatch()
   const frogCoat = { ...coat, batch:frogBatch, palette:skin }
-  const frogs = plan.frogs.flatMap(plant => [0,1,2].map(i => frog(frogCoat,plant,i)))
+  const frogs = plan.frogs.flatMap(plant => [0,1,2].map(i => frogBatch.alike(frog,() => frog(frogCoat,plant,i))))
   const animals = [...family,...birds,...frogs]
   const roots = animals.map(a => a.root)
   top.add(...roots)
-  batch.build(top,palette.fur,palette.polished,!mobile)
+  batch.build(top,palette.fur,palette.polished,!mobile,(x,z) => sampler.heightAt(x,z))
   frogBatch.build(top,skin.fur,palette.polished,!mobile)
   const triangles = batch.triangles.map((n,i) => n+frogBatch.triangles[i])
   markStaticCurveTree(top)

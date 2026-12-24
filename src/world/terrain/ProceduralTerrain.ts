@@ -312,7 +312,15 @@ export class ProceduralTerrain implements Terrain {
       liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
       clear: (x, z, r) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r),
       lakeHabitat: this.lakeFloor?.habitat(),
+      grove: { waterAt: this.plantWaterAt, grottos: this.grottos.layout() },
     })
+  }
+
+  /** The still water level the marsh plants are planted by: each lake's own, NaN in lava and ice.
+   * Whatever sits on those plants plans with this too, or it plans for plants that never grew. */
+  private readonly plantWaterAt = (x: number, z: number): number => {
+    const body = this.liquidBodyAt(x, z)
+    return body?.liquid === 'lava' || body?.frozen ? NaN : this.restSurface
   }
   /** The sea, lava lake, rivers and vents drawn from the generated data. */
   private readonly volcanics: Volcanics
@@ -417,10 +425,7 @@ export class ProceduralTerrain implements Terrain {
     const isFloraActive = () => !game.isPreEntry?.() && (!isCoveredIdle() || isEntryWarming())
     const ensureStarBlooms = () => {
       if (this.starBlooms !== undefined || !isFloraActive()) return
-      this.starBlooms = createStarBlooms(game.scene, this.sampler, (x, z) => {
-        const body = this.liquidBodyAt(x, z)
-        return body?.liquid === 'lava' || body?.frozen ? NaN : this.restSurface
-      }, this.grottos.layout())
+      this.starBlooms = createStarBlooms(game.scene, this.sampler, this.plantWaterAt, this.grottos.layout())
     }
     const prefetchFireFlora = (): Promise<typeof import('./fireFlora/FireFlora') | undefined> | undefined => {
       if (this.data.settings.look !== 0 || !isFloraActive()) return undefined
@@ -629,11 +634,7 @@ export class ProceduralTerrain implements Terrain {
     this.tropicFlora = game.add(new TropicFlora(game.scene, this.sampler, game.camera, () => game.renderer, game.world), 'Tropic flora')
     this.grottos = game.add(new Grottos(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, true), 'Grottos')
     this.mireFlora = game.add(new MireFlora(game.scene, this.sampler, game.camera,
-      isFloraActive, () => this.grottos.layout(),
-      (x, z) => {
-        const body = this.liquidBodyAt(x, z)
-        return body?.liquid === 'lava' || body?.frozen ? NaN : this.restSurface
-      }, (x, z) => this.liquidHeightAt(x, z), () => this.sunDirScratch.y, game.world), 'Mire flora')
+      isFloraActive, () => this.grottos.layout(), this.plantWaterAt, (x, z) => this.liquidHeightAt(x, z), () => this.sunDirScratch.y, game.world), 'Mire flora')
     this.biomeFlora = game.add(new BiomeFloraSystem(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null), 'Biome flora')
     this.biomeFlora.setRenderer(() => game.renderer)
     this.marsRocks = game.add(new MarsRocks(game.scene, game.world, this.sampler, game.camera, true), 'Mars basalt rocks')

@@ -181,7 +181,7 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
     shieldState: createCreatureShieldState(), shieldRadius: 1.6, shieldRx: 1.2, shieldRy: .7, shieldRz: 2.2, shieldOffsetX: 0, shieldOffsetY: 0,
   }))
   const wingMeshes: THREE.Object3D[][] = flock.wings.map(() => [])
-  batch.build(top, palette.fur, palette.polished, !mobile)
+  batch.build(top, palette.fur, palette.polished, !mobile, land)
   // Each animal's meshes carry its own pulse of light; the warm-up copies carry none.
   const levelTriangles = (meshes: readonly THREE.Object3D[]) => ['near', 'middle', 'far'].map(level => meshes
     .filter(mesh => mesh.name.includes(`, ${level} `))

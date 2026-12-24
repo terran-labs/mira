@@ -202,6 +202,7 @@ export function updateCurve(cameraPosition: Vector3, size: number): void {
   const floor = viewFloor(cameraPosition.y)
   const eyeLow = floor + 1
   const eye = cameraPosition.y > eyeLow ? cameraPosition.y : eyeLow
+  cameraHeight = cameraPosition.y
   if (size !== lastUpdSize || cv !== lastUpdCurve) {
     lastUpdSize = size
     lastUpdCurve = cv
@@ -249,6 +250,7 @@ let eyeAngle = 0
 let eyeAngleMargin = 0.02
 let eyeHorizonDist = 0
 let seaHorizonAngle = 0
+let cameraHeight = 0
 const dropScratch = { x: 0, y: 0, z: 0 }
 
 /**
@@ -279,6 +281,22 @@ export function overHorizon(x: number, z: number, radius: number, top: number): 
   if (!(top > 0)) return d * invR > seaHorizonAngle
   const R = curveR || 1 / invR
   return d * invR > eyeAngleMargin + Math.acos(R / (R + top + 2))
+}
+
+/**
+ * How far off, in metres over the ground, the camera can still see what lies in the sea's own flat surface at
+ * height `level` and stands no more than `above` over it: Infinity on a flat world. For a frozen sea's cracks
+ * (#1019). overHorizon gives everything two metres more for waves and tops, which from a driver's seat keeps
+ * open water that lies flat in the ice for 55 metres after the ice has hidden it. The sheet hides it here, so
+ * the sheet's own sphere is the horizon. From under the surface it is overHorizon's reach: a crack is seen
+ * along its length from below.
+ */
+export function surfaceReach(level: number, above: number): number {
+  if (!(state.z > 0)) return Infinity
+  const R = curveR || 1 / state.z, top = level + above
+  if (!(cameraHeight > level)) return (top > 0 ? eyeAngleMargin + Math.acos(R / (R + top + 2)) : seaHorizonAngle) * R
+  const sheet = R + level, eye = Math.max(cameraHeight, level + 1)
+  return (Math.acos(sheet / (R + eye)) + Math.acos(sheet / (sheet + above)) + 0.02) * R
 }
 
 /** 1 / R in use, 0 when flat. For tests and tools. */

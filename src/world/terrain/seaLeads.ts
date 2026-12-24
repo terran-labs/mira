@@ -477,6 +477,36 @@ export function nearestLead(plan: LeadPlan, x: number, z: number, reach: number,
 }
 
 /**
+ * Hand `found` the open water of the plan that `hidden` does not rule out, as circles on the ground that hold
+ * all of it, ragged edge included. Each lead is taken whole at its image nearest (x, z), the one the ice is cut
+ * at (seaIce.ts updateSeaLeadSlots). The water is drawn only where these lie (#1019): drawn unseen, it still has
+ * the picture behind it copied every frame. A capsule is asked about whole first and then a width at a time, so
+ * a crack with its near half behind the camera and its far half past the horizon is out of sight.
+ */
+export function openWaterInSight(plan: LeadPlan, x: number, z: number, hidden: (cx: number, cz: number, radius: number) => boolean,
+  found: (cx: number, cz: number, radius: number) => void): void {
+  const { caps, shapes, size } = plan, pad = RAGGED_AMP * plan.ragged + 1
+  for (let s = 0; s + 1 < shapes.length; s++) {
+    const a = shapes[s], b = shapes[s + 1]
+    let sx = 0, sz = 0
+    for (let k = a * 5; k < b * 5; k += 5) { sx += caps[k] + caps[k + 2]; sz += caps[k + 1] + caps[k + 3] }
+    const n = 2 * (b - a)
+    const ox = size > 0 ? size * Math.round((x - sx / n) / size) : 0, oz = size > 0 ? size * Math.round((z - sz / n) / size) : 0
+    for (let k = a * 5; k < b * 5; k += 5) {
+      const ax = caps[k] + ox, az = caps[k + 1] + oz, vx = caps[k + 2] - caps[k], vz = caps[k + 3] - caps[k + 1]
+      const length = Math.hypot(vx, vz), r = caps[k + 4] + pad
+      if (hidden(ax + vx / 2, az + vz / 2, length / 2 + r)) continue
+      // Circles no more than a radius apart along the centre line, wide enough to meet at the capsule's side.
+      const steps = Math.ceil(length / r), radius = steps ? Math.hypot(length / steps / 2, r) : r
+      for (let i = 0; i <= steps; i++) {
+        const t = steps ? i / steps : 0, cx = ax + vx * t, cz = az + vz * t
+        if (!hidden(cx, cz, radius)) found(cx, cz, radius)
+      }
+    }
+  }
+}
+
+/**
  * Metres inside open water at least `depth` deep at (x, z): positive inside, negative outside, never
  * changing faster than a metre per metre. The shelving ice (2.6 m down per `shelf` metres, starting
  * one grid cell inside the edge) is what makes the edge shallow; planning keeps the bed at least

@@ -4,17 +4,20 @@ import { params } from '../../shared/params'
 import type { Game, System } from '../../src/core/Game'
 import { qualityLevel, qualityProfile } from '../../src/core/quality'
 import { MIRE_CAST, type MireFamily } from '../../src/world/creatures/mireFauna'
+import { planMire } from '../../src/world/creatures/mireFauna/bank'
 import { ROUND } from '../../src/world/creatures/mireFauna/motion'
 import { disturbanceListeners } from '../../src/world/disturbance'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planetRecipes'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
+import { mireSites } from '../../src/world/terrain/mireFlora/grove'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 import { worldSeaKind } from '../../src/world/terrain/settings'
 import { wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { wildlifeMarkSourceCount } from '../../src/world/wildlifeMarks'
+import { wrapCoord } from '../../shared/wrap'
 import { sharedTerrain } from './sharedTerrain'
 
 const mire = PLANETS.find(p => p.id === 'swamp')!
@@ -127,5 +130,21 @@ it.each([373048,1,4242,90210])('keeps the Mire family in step on safe ground thr
       expect(run.scene.children).toHaveLength(0)
     }
     expect(registrations()).toEqual(before)
+  }
+})
+
+// Frogs once planned their plants by the sea alone while the grove used each lake's own level.
+// One plant judged differently moves every plant after it, so on half of all worlds the frogs
+// sat in the air 40 to 215 m from any leaf. Seeds 13 and 16 are two of those.
+it.each([13,16])('seats every frog on a plant that grows, on its own side of the seam, seed %i',seed => {
+  const sampler = new HeightSampler(sharedTerrain(seed,settings)), {data} = sampler
+  const waterAt = (x: number, z: number) => lavaSurfaceAt(data.lava,x,z,0)
+  const grottos = [{x:40,z:-60}]
+  const grown = new Set(mireSites(sampler,waterAt,grottos).map(p => p.kind+wrapCoord(p.x,data.size).toFixed(3)+','+wrapCoord(p.z,data.size).toFixed(3)))
+  const {frogs,bank} = planMire({sampler,data,game:{} as Game,liquidHeightAt:waterAt,grove:{waterAt,grottos}})!
+  expect(frogs.length).toBeGreaterThan(0)
+  for (const p of frogs) {
+    expect(grown.has(p.kind+wrapCoord(p.x,data.size).toFixed(3)+','+wrapCoord(p.z,data.size).toFixed(3)),p.kind).toBe(true)
+    expect(Math.max(Math.abs(p.x-bank.x),Math.abs(p.z-bank.z))).toBeLessThanOrEqual(data.size/2)
   }
 })

@@ -67,7 +67,7 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
     const mark: WildlifeMark = { x: 0, z: 0, kind: bear ? 'bear' : 'elk', groupId: group.id }
     return { i, root, bear, model, frame, member, gaze, mark, distance: 0 }
   }))
-  batch.build(top, palette.fur, palette.polished, !mobile)
+  batch.build(top, palette.fur, palette.polished, !mobile, ground)
   const residents = actors.map(a => ({ ...a, ...movingShield(top, a.root) }))
   const guards = guardResidents(game, residents, data.size, mobile)
   const unmark = registerWildlifeMarkSource(emit => {
