@@ -520,26 +520,34 @@ export function iceTopAt(data: TerrainData, grid: Float32Array, x: number, z: nu
 export const SHELF_BED_CLEAR = 0.3
 /** How far under the bed a shelf vertex at the floor is sunk, so the ground wins there cleanly. */
 export const SHELF_UNDER_BED = 0.8
+/**
+ * The shelf lies at least this far under the sea, metres. The hole is cut a grid cell further out than the ice
+ * starts to drop (iceTopGrid), so just inside the drawn edge the ice underfoot is still level with the sea. It has
+ * to be drawn there, clear of the water's own plane and below the 5 cm where the ice material stops cutting the hole.
+ */
+export const SHELF_SKIN = 0.15
 
 /**
- * The submerged shelf as a mesh: every grid cell where the ice top lies below the sea level and
- * clear of the bed, on the same triangles as the ice collider (HeightSampler's split), so the ramp a
+ * The submerged shelf as a mesh: every grid cell the hole reaches where the ice top is clear of the bed,
+ * level ice beside the edge included, on the same triangles as the ice collider (HeightSampler's split), so the ramp a
  * player sees under the lead's water is exactly the ramp they drive up. Where the ramp reaches the
  * floor, the ground draws it (the floor the collider has there is the bed) and the shelf dips under
  * the ground. Positions are in world metres on the tile; `null` when there is no shelf.
  */
 export function shelfGeometry(data: TerrainData, plan: LeadPlan, tops: Float32Array): { positions: Float32Array; indices: Uint32Array } | null {
   const n = data.resolution, cell = data.cell, half = data.size / 2, sea = plan.sea, h = data.heights
-  const wet = (i: number) => tops[i] < sea - LEAD_WATER_EPS && tops[i] > h[i] + SHELF_BED_CLEAR
+  // Drawn ice stops at the lead's edge. A cell whose corners are all further than a cell from the edge has none in it.
+  const wet = (i: number, x: number, z: number) => tops[i] > h[i] + SHELF_BED_CLEAR && (tops[i] < sea - LEAD_WATER_EPS || leadEdgeAt(plan, x, z) < cell)
+  const open = new Uint8Array(n * n)
+  for (let iz = 0; iz < n; iz++) for (let ix = 0; ix < n; ix++) if (wet(iz * n + ix, -half + ix * cell, -half + iz * cell)) open[iz * n + ix] = 1
   const index = new Int32Array(n * n).fill(-1)
   const pos: number[] = [], idx: number[] = []
   const vertex = (i: number): number => {
     if (index[i] < 0) {
       index[i] = pos.length / 3
       const ix = i % n, iz = (i - ix) / n
-      // A centimetre under the sea at the rim, so the shelf never shares the water surface's plane;
-      // under the ground at the floor, so it never shares the bed's.
-      const top = Math.min(sea - 0.01, tops[i])
+      // Never on the water surface's plane at the rim; under the ground at the floor, so never on the bed's.
+      const top = Math.min(sea - SHELF_SKIN, tops[i])
       const y = top <= h[i] + SHELF_BED_CLEAR ? h[i] - SHELF_UNDER_BED : top
       pos.push(-half + ix * cell, y, -half + iz * cell)
     }
@@ -547,7 +555,7 @@ export function shelfGeometry(data: TerrainData, plan: LeadPlan, tops: Float32Ar
   }
   for (let iz = 0; iz < n - 1; iz++) for (let ix = 0; ix < n - 1; ix++) {
     const i = iz * n + ix
-    if (!wet(i) && !wet(i + 1) && !wet(i + n) && !wet(i + n + 1)) continue
+    if (!open[i] && !open[i + 1] && !open[i + n] && !open[i + n + 1]) continue
     const a = vertex(i), b = vertex(i + 1), c = vertex(i + n), d = vertex(i + n + 1)
     // Wound to face up (+Y), split as the collider is: (00, 10, 01) and (11, 01, 10).
     idx.push(a, c, b, d, b, c)
@@ -629,8 +637,12 @@ export function leadWallTiles(plan: LeadPlan): WallTile[] {
     const key = tj * tilesAcross + ti
     let p = pos.get(key), n = nor.get(key)
     if (!p || !n) { p = []; n = []; pos.set(key, p); nor.set(key, n) }
-    end(x0, z0, p, n)
-    end(x1, z1, p, n)
+    // Always with the ice on the same hand, so every face is wound to look up and out: one wound the other way is
+    // lit as if from below and shows as a beige patch in the lip.
+    const [gx, gz] = grad(mx, mz)
+    const turned = (x1 - x0) * gz - (z1 - z0) * gx < 0
+    end(turned ? x1 : x0, turned ? z1 : z0, p, n)
+    end(turned ? x0 : x1, turned ? z0 : z1, p, n)
   }
   for (let bj = 0; bj < nb; bj++) for (let bi = 0; bi < nb; bi++) {
     const k = bj * nb + bi
