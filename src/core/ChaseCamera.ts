@@ -1637,6 +1637,8 @@ export class ChaseCamera implements System {
   }
 
   update(dt: number, alpha = 1): void {
+    // Whose seat the lens is in, null for none: `follow` says so again each frame it is in one.
+    this.game.camera.userData.seat = null
     // A scripted path (issue 535 / 619) owns the camera outright while it plays.
     if (this.path && this.applyPath(alpha)) return
     const safeDt = Number.isFinite(dt) ? clamp(dt, 0, 0.25) : 0
@@ -1750,6 +1752,7 @@ export class ChaseCamera implements System {
     this.previousTarget = target; this.previousPosition.copy(target.position)
     const speed = this.velocity.length(), mode = normalizeCameraMode(camMode.value), first = mode === CAMERA_MODE.ride || this.scopeHeld
     camera.userData.firstPerson = first
+    camera.userData.seat = first ? target : null
     const subLava = Boolean(vehicle?.subLavaCamera)
     const allowUnderwater = mode === CAMERA_MODE.roam
       ? Boolean(waterUnderwater.value)
