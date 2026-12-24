@@ -50,7 +50,7 @@ export const graniteShelvesPass: TerrainPass = {
     const t0 = performance.now()
     const pad = data.layout.spawns[0]
     if (pad) {
-      const found = findBenchPatches(data, { pad, blocked: patchBlocked(data) })
+      const found = findBenchPatches(data, { pad, ...patchMasks(data) })
       data.benchPatches = found.patches
       data.benchLinks = found.links
     }
@@ -78,11 +78,15 @@ function carveSetup(data: TerrainData) {
   return { keep, prepare, pads: data.layout.spawns }
 }
 
-/** Water and road envelopes, per grid vertex: where no bench patch lies and no goat lives. */
-function patchBlocked(data: TerrainData): Uint8Array {
+/**
+ * Per grid vertex: `blocked`, water and road envelopes, where no bench patch lies and no goat lives;
+ * `water` alone, where nothing drives or walks (roads stay passable: the pads sit on them).
+ */
+function patchMasks(data: TerrainData): { blocked: Uint8Array; water: Uint8Array } {
   const { water } = shelfKeepOuts(data)
-  for (let k = 0; k < water.length; k++) if (data.roadDist[k] < ROAD_ENVELOPE) water[k] = 1
-  return water
+  const blocked = water.slice()
+  for (let k = 0; k < blocked.length; k++) if (data.roadDist[k] < ROAD_ENVELOPE) blocked[k] = 1
+  return { blocked, water }
 }
 
 /**
@@ -93,7 +97,7 @@ function patchBlocked(data: TerrainData): Uint8Array {
 function linkTreads(data: TerrainData): void {
   const pad = data.layout.spawns[0]
   if (!pad) return
-  const { patches } = findBenchPatches(data, { pad, blocked: patchBlocked(data) })
+  const { patches } = findBenchPatches(data, { pad, ...patchMasks(data) })
   const sites = treadEdges(data, patches.filter(p => !p.drivable))
   const { keep, prepare, pads } = carveSetup(data)
   const links = carveGraniteShelves(data, { seed: data.seed, keep, prepare, pads, sites, label: 'benchLinks', timings: data.timings }, BENCH_LINKS)

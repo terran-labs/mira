@@ -91,6 +91,11 @@ export interface BenchPatchOptions {
    * roads. Never a patch, never on a link, impassable to the pad flood. Goats do not live on roads.
    */
   blocked?: Uint8Array
+  /**
+   * Per grid vertex, 1 on open water: impassable to the pad flood and to links. Roads are not in it: a
+   * vehicle drives them (the arrival pad itself sits on one), they are only never a patch.
+   */
+  water?: Uint8Array
 }
 
 /**
@@ -105,6 +110,8 @@ export function findBenchPatches(grid: ShelfGrid, options: BenchPatchOptions, tu
   const N = m * m
   const blocked = options.blocked
   const open = (k: number) => !blocked || !blocked[Math.floor(k / m) * n + (k % m)]
+  const wet = options.water
+  const dry = (k: number) => !wet || !wet[Math.floor(k / m) * n + (k % m)]
 
   // Gradient across 8 m, the same measure the shelf tests hold a vehicle to.
   const slope = new Float32Array(N)
@@ -125,7 +132,7 @@ export function findBenchPatches(grid: ShelfGrid, options: BenchPatchOptions, tu
       for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
         if (!di && !dj) continue
         const ii = wrap(i + di), jj = wrap(j + dj), r = jj * m + ii
-        if (driven[r] || slope[r] > T.climb || !open(r)) continue
+        if (driven[r] || slope[r] > T.climb || !dry(r)) continue
         if (Math.abs(at(ii, jj) - y) / (c * Math.hypot(di, dj)) > T.climb) continue
         driven[r] = 1; q[b++] = r
       }
@@ -208,7 +215,7 @@ export function findBenchPatches(grid: ShelfGrid, options: BenchPatchOptions, tu
       if (!di && !dj) continue
       const ii = wrap(i + di), jj = wrap(j + dj), r = jj * m + ii, step = c * Math.hypot(di, dj)
       const grade = Math.max(slope[r], Math.abs(at(ii, jj) - y) / step)
-      if (grade > T.goatWalk || !open(r)) continue
+      if (grade > T.goatWalk || !dry(r)) continue
       if (from[r] >= 0 && from[r] !== from[k]) {
         // Two fronts meet: a corridor from from[k] to from[r].
         const p = from[k], s = from[r]
