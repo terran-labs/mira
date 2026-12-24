@@ -8,7 +8,8 @@
  * `--grove` is the grove's centre from the forest map (tools/forest-kinds-map.ts). Every pose is
  * found from the pad, the roads and the heights, which a build without redwoods shares, so the
  * same command on an older commit gives the matching frame:
- *  - pad: on the pad nearest the grove, eye 2.6 m up, facing the grove.
+ *  - pad: behind and beside the vehicle on the pad nearest the grove, eye 2.4 m up, looking
+ *    down the road into the grove.
  *  - road: on the road where it comes nearest the pad on the grove's side, eye 2.2 m up, looking
  *    along the road into the grove.
  *  - wide: 60 m up and 190 m back toward the pad, the whole grove in frame.
@@ -78,8 +79,11 @@ const helpers = ([gx, gz]) => {
   window.groveInfo = { pad: [pad.x, pad.z].map(Math.round), padToGrove: Math.round(toGrove), roadSpot: spot && [spot.x, spot.z].map(Math.round), roadFromPad: spot && Math.round(spot.from) }
   window.poses = {
     pad: () => {
-      const ex = pad.x - ux * 6, ez = pad.z - uz * 6
-      return { eye: new V(ex, h(ex, ez) + 2.6, ez), look: new V(gx, h(gx, gz) + 16, gz), fov: 62 }
+      // Behind and beside the vehicle on the pad, so it gives the scale without filling the frame.
+      const ex = pad.x - ux * 11 - uz * 4.5, ez = pad.z - uz * 11 + ux * 4.5
+      const to = spot ?? { x: gx, z: gz, dx: ux, dz: uz }
+      const lx = to.x + to.dx * 40, lz = to.z + to.dz * 40
+      return { eye: new V(ex, h(ex, ez) + 2.4, ez), look: new V(lx, h(lx, lz) + 14, lz), fov: 62 }
     },
     road: () => {
       if (!spot) return window.poses.pad()
