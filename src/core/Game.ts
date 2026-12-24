@@ -257,8 +257,12 @@ export interface System {
   precompileVehicleMeshes?(vehicleRoot?: THREE.Object3D): Iterable<THREE.Mesh>
   /** Already-planted scenery a live quality change can reveal at this camera. */
   precompileQualityMeshes?(): Iterable<THREE.Mesh>
-  /** The governor has just climbed a level outside play: adopt the new level's looks now, before its preparation draw. */
-  prepareClimb?(): void
+  /**
+   * The level has just changed outside play: adopt its looks now, before its preparation draw.
+   * `behindVeil` when the player waits behind the Applying cover, so work otherwise spread over
+   * frames is finished there.
+   */
+  prepareClimb?(behindVeil?: boolean): void
   /** Select or expose the draws the direct Minimal renderer will need, restoring them synchronously. */
   drawCoveredMinimal?(draw: () => void): void
   /** Submit registered equipment geometry on an alternate covered render target. */
@@ -1845,7 +1849,7 @@ export class Game {
         apply()
         this.quality.takePixelRatio() // under the veil: the new scale at once
         this.quality.settleCoveredPostBudget()
-        if (this.systems) for (const system of this.systems) system.prepareClimb?.()
+        if (this.systems) for (const system of this.systems) system.prepareClimb?.(true)
         await frame()
         await frame() // Let normal system updates adopt the new geometry and effects.
         stop.signal.throwIfAborted()
