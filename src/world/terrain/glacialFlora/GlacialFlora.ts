@@ -15,15 +15,20 @@ import {
   type SpringPlantSite,
 } from '../astraFloraPhysics'
 import { stationaryHistory } from '../chainSlots'
+import { glacialFieldPhases, sampleGlacialField } from '../glacialFields'
+import { glacialGroundColour, type RGB } from '../glacialGround'
 import type { HeightSampler } from '../sampler'
 import { usePlantIrradiance } from '../vegBlend'
 import { createGlacialFloraAtlas, type GlacialAtlasResult } from './glacialAtlas'
-import { applyGlacialLight, createGlacialFloraMaterial } from './glacialMaterial'
+import { applyGlacialLight, createGlacialFloraMaterial, glacialLight } from './glacialMaterial'
 import { isGlacialWorld, planGlacialFlora, type PlacedGlacialPlant } from './glacialPlacement'
 import { species, buildGlacialVariants, type BuiltGlacialVariant } from './glacialSpecies'
 
 const CELL = 32
-const STRIDE = 8
+/** x, y, z, yaw, girth, height, tint, variant, then the ground's colour at the plant's foot (#1056). */
+const STRIDE = 11
+/** No channel of a ground colour goes below this: the material divides by it. */
+const GROUND_FLOOR = 0.05
 
 function makeGlacialWarmGeometry(): THREE.BufferGeometry {
   const geo = new THREE.BufferGeometry()
@@ -74,6 +79,8 @@ export class GlacialFlora implements System {
   private placed: PlacedGlacialPlant[] = []
   /** `flora.glacialGroves` as the standing plants were planned (#1056). A change plans them again. */
   private plannedGroves = glacialGroves.value
+  /** Whether the instance colours now carry each plant's ground colour, as the small lights' look reads them (#1056). */
+  private groundCarried = false
   private tilts: THREE.Quaternion[] = []
   private data = new Float32Array(0)
   private dist = new Float32Array(0)
@@ -293,13 +300,21 @@ export class GlacialFlora implements System {
     const chimesShape = cachedAstraChainShape('glacial:chimes', variants[2].mid)
     this.tilts = new Array(count)
 
+    // What each plant stands in, worked out once: the glacier's cover and the ground's lean at its foot.
+    const phases = glacialFieldPhases(data.seed)
+    const normal = { x: 0, y: 1, z: 0 }
+    const ground: RGB = [0, 0, 0]
     for (let i = 0; i < count; i++) {
       const p = this.placed[i],
         variant = species.indexOf(p.kind)
       const tilt = new THREE.Quaternion()
       this.tilts[i] = tilt
       counts[variant]++
-      this.data.set([p.x, p.y, p.z, p.yaw, p.girth, p.height, p.tint, variant], i * STRIDE)
+      glacialGroundColour(sampleGlacialField(p.x, p.z, data.size, phases), 1 - this.sampler.normalAt(p.x, p.z, normal).y, ground)
+      this.data.set(
+        [p.x, p.y, p.z, p.yaw, p.girth, p.height, p.tint, variant, Math.max(GROUND_FLOOR, ground[0]), Math.max(GROUND_FLOOR, ground[1]), Math.max(GROUND_FLOOR, ground[2])],
+        i * STRIDE,
+      )
       const key = this.cellKey(
         Math.floor((p.x + data.size / 2) / CELL),
         Math.floor((p.z + data.size / 2) / CELL),
@@ -467,6 +482,13 @@ export class GlacialFlora implements System {
     if (!this.skin || !this.variants) return
     if (dt > 0) this.skin.seconds.value += dt
     applyGlacialLight(this.skin)
+    // The shipped look reads the instance colour as a plain tint, the small lights' look as the
+    // ground's colour: write them again when the look changes.
+    const carry = glacialLight.value >= 0.5
+    if (carry !== this.groundCarried) {
+      this.groundCarried = carry
+      this.dirty = true
+    }
     const cam = this.camera.position
     const mobile = resolvedQualityProfile() === 'mobile',
       shadowLevel = shadowQuality.value
@@ -568,7 +590,8 @@ export class GlacialFlora implements System {
       else stats.far++
       const slot = mesh.count++,
         t = d[o + 6]
-      mesh.setColorAt(slot, this.c.setRGB(t, t * 0.99, t))
+      if (carry) mesh.setColorAt(slot, this.c.setRGB(d[o + 8] * t, d[o + 9] * t, d[o + 10] * t))
+      else mesh.setColorAt(slot, this.c.setRGB(t, t * 0.99, t))
       let x = d[o]
       let z = d[o + 2]
       if (size > 0) {

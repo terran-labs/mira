@@ -8,6 +8,7 @@ import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
 import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
 import { generateTerrain, SEA_LEVEL } from '../../src/world/terrain/generate'
+import { glacialGroundColour } from '../../src/world/terrain/glacialGround'
 import {
   GLACIAL_MAX_PLANTS,
   GLACIAL_PAD_CLEAR,
@@ -223,6 +224,20 @@ describe('Groves: plants gather with open ground between (#1056)', () => {
           expect(lit / pigment.count, `${label} ${name}`).toBeLessThan(0.4)
         }
         geo.dispose()
+      }
+  })
+
+  it('tells a plant a usable colour for whatever ground it stands in', () => {
+    // The plant's material divides by this colour: a zero or a non-finite channel would turn
+    // the plant black or white.
+    for (const ice of [-1, 0, 0.5, 1, 2])
+      for (const slope of [0, 0.1, 0.27, 0.6, 1]) {
+        const c = glacialGroundColour(ice, slope, [0, 0, 0])
+        for (const v of c) {
+          expect(Number.isFinite(v), `ice ${ice} slope ${slope}`).toBe(true)
+          expect(v, `ice ${ice} slope ${slope}`).toBeGreaterThan(0.05)
+          expect(v, `ice ${ice} slope ${slope}`).toBeLessThanOrEqual(1)
+        }
       }
   })
 

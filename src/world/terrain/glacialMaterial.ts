@@ -1,5 +1,6 @@
 import { Fn, If, color, float, max, mix, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
 import { GLACIAL_FIELD } from './glacialFields'
+import { GLACIAL_GROUND } from './glacialGround'
 import type { GroundNode } from './material'
 
 const footprint = (value: GroundNode) => value.dFdx().abs().add(value.dFdy().abs())
@@ -93,7 +94,7 @@ export function glacialSurface(
     return response.mul(bare)
   })().toVar()
 
-  const pearl = color(0xeae8de)
+  const pearl = color(GLACIAL_GROUND.pearl)
   const inhomogeneity = signals.z.mul(4).add(signals.w.mul(3)).cos().toVar()
   const view = toEye.normalize().toVar()
   const n = normal.normalize().toVar()
@@ -129,8 +130,8 @@ export function glacialSurface(
   })().toVar()
 
   const iceColour = Fn(() => {
-    const depth = color(0x63a6ae)
-    const milky = mix(depth, pearl, inhomogeneity.mul(0.24).add(0.73))
+    const depth = color(GLACIAL_GROUND.depth)
+    const milky = mix(depth, pearl, inhomogeneity.mul(0.24).add(GLACIAL_GROUND.milk))
     const out = vec3(milky).toVar()
     If(signals.x.greaterThan(0), () => {
       const cool = color(0x72e5cd), violet = color(0xbc99fb)
@@ -162,10 +163,10 @@ export function glacialSurface(
   const ash = smoothstep(-0.54, 0.53, regolith.x.mul(0.85).add(regolith.y.mul(0.85))).toVar()
   // About the former mean tone (ash near 0.5, fine noise near 0), with a quarter of its broad blotches
   // and a quarter of its grain relief: the Moon palette's own variation and the craters carry the rest.
-  const dryTone = ash.sub(0.5).mul(0.30).add(regolith.y.mul(0.12)).mul(0.25).add(0.60)
+  const dryTone = ash.sub(0.5).mul(0.30).add(regolith.y.mul(0.12)).mul(0.25).add(GLACIAL_GROUND.dryTone)
   const grainHeight = regolith.x.mul(0.18).add(regolith.y.mul(0.13)).mul(bare).mul(0.25)
   const near = float(1).sub(smoothstep(20, 100, distance))
-  const mineralBalance = mix(vec3(1.04, 0.96, 0.80), vec3(1.17, 1.00, 0.65), near)
+  const mineralBalance = mix(vec3(...GLACIAL_GROUND.balanceFar), vec3(...GLACIAL_GROUND.balanceNear), near)
   return {
     ice: signals.x,
     iceColour,

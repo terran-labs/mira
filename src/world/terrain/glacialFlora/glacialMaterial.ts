@@ -39,6 +39,16 @@ export const glacialLightGain = defineParam<number>({
   default: 1, min: 0, max: 3, step: 0.05,
 })
 /** How far the body's colour is drawn to the ice's own pale frost at night, while the small lights are on. */
+/**
+ * How far a plant takes the colour of the ground it stands in while the small lights are on. The
+ * owner, 24 December 2026: "I don't love it when the bark of glowing trees fails to match the
+ * terrain they are planted in." Bark takes it from the base up, strongest at the ground and
+ * never gone at the top; flowers and bells take a share of it close to the ground only.
+ */
+export const glacialGroundBlend = defineParam<number>({
+  id: 'flora.glacialGroundBlend', label: 'Glacial bark takes the colour of its ground', group: 'Graphics', scope: 'client',
+  default: 0.85, min: 0, max: 1, step: 0.05,
+})
 export const glacialBodyTone = defineParam<number>({
   id: 'flora.glacialBodyTone', label: 'Glacial plant body drawn to the ice tone at night', group: 'Graphics', scope: 'client',
   default: 0.8, min: 0, max: 1, step: 0.05,
@@ -69,6 +79,12 @@ const LINE_FAR = 120
 const TWIST = 3 / (2 * Math.PI)
 /** The pale frost a body is drawn to at night: the ice's own ground colour (palettes.ts, ice). */
 const FROST: [number, number, number] = [0.62, 0.74, 0.86]
+/** Bark keeps this share of its ground's colour at the top, and all of it at the foot; the fade takes this many metres. */
+const BARK_TOP = 0.45
+const BARK_FADE = 4
+/** A flower's or a bell's share of its ground's colour at the foot, gone this many metres up. */
+const LEAF_FOOT = 0.7
+const LEAF_FADE = 1
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -214,7 +230,8 @@ const TAKES: Record<1 | 2 | 3, { gain: number; mask: (s: Surface, far: N, own: N
 
 /**
  * The plant with small lights (#1056): a body lit only by the scene, and `spark`, the take's mask.
- * `tune` is x the lights' brightness, y how far the body is drawn to the ice's tone at night.
+ * `tune` is x the lights' brightness, y how far the body is drawn to the ice's tone at night, z
+ * how far it takes its ground's colour.
  */
 function smallLook(s: Surface, spark: N, own: N, seconds: N, dusk: N, tune: N) {
   // By day the body is its pigment, as it shipped. That pigment is close to black, because the
@@ -223,7 +240,20 @@ function smallLook(s: Surface, spark: N, own: N, seconds: N, dusk: N, tune: N) {
   // where that is bright and dark where it is dark. Pale parts stay paler than dark ones and
   // keep a little of their own colour, so the plant still shows its form.
   const form = s.shade.dot(vec3(0.2126, 0.7152, 0.0722)).max(0).sqrt().mul(0.5).add(0.62)
-  const color = mix(s.shade, vec3(...FROST).mul(form).add(s.shade.mul(0.5)), tune.y.mul(dusk))
+  const body = mix(s.shade, vec3(...FROST).mul(form).add(s.shade.mul(0.5)), tune.y.mul(dusk))
+  // The ground's own colour where this plant stands, worked out when it was planted and carried
+  // as its instance colour (GlacialFlora.ts), day and night. Bark is that colour at the foot and
+  // keeps a share of it to the top, shaded by its own ribs so it still has form; a flower's or
+  // a bell's base takes some of it close to the ground. The material multiplies the diffuse by
+  // the instance colour, so 1 here is the ground's colour and `body.div(ground)` the plant's own.
+  const ground = instanceColor
+  const up = positionGeometry.y
+  const share = mix(
+    smoothstep(0, LEAF_FADE, up).oneMinus().mul(LEAF_FOOT),
+    mix(float(1), float(BARK_TOP), smoothstep(0, BARK_FADE, up)),
+    s.bark,
+  ).mul(tune.z)
+  const color = mix(body.div(ground), vec3(form.mul(0.5).add(0.5)), share)
   // One light colour for each kind: ice cyan Bristlecone, amber Sunrose, rose Chimes.
   const kind = s.light4.w.floor()
   const hue = mix(
@@ -262,8 +292,8 @@ export function createGlacialFloraMaterial(atlas: T.Texture, only?: Take) {
     dusk = uniform(0)
   /** x: 1 while the small lights are on. y, z, w: the share of tips, veins and core. */
   const lights = uniform(new T.Vector4(0, 0, 0, 0))
-  /** x: the small lights' brightness. y: how far the body is drawn to the ice's tone at night. */
-  const tune = uniform(new T.Vector2(1, 0.8))
+  /** x: the small lights' brightness. y: how far the body is drawn to the ice's tone at night. z: how far it takes its ground's colour. */
+  const tune = uniform(new T.Vector3(1, 0.8, 0.85))
   const material = new T.MeshStandardNodeMaterial({ side: T.DoubleSide })
   const s = surface(atlas)
   material.normalNode = s.normal.mul(s.facing.sign())
@@ -294,5 +324,5 @@ export function createGlacialFloraMaterial(atlas: T.Texture, only?: Take) {
 export function applyGlacialLight(skin: Pick<ReturnType<typeof createGlacialFloraMaterial>, 'lights' | 'tune'>): void {
   const look = Math.round(glacialLight.value)
   skin.lights.value.set(look > 0 ? 1 : 0, look === 1 ? 1 : 0, look === 2 ? 1 : 0, look === 3 ? 1 : 0)
-  skin.tune.value.set(glacialLightGain.value, glacialBodyTone.value)
+  skin.tune.value.set(glacialLightGain.value, glacialBodyTone.value, glacialGroundBlend.value)
 }
