@@ -2365,10 +2365,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })
       return out
     })().toVar()
+    const parted = curParting, block = curBlock
     // `state` and `joint` are read inside branches below. Each reader copies them to its own variable before it
     // branches, as it does `bed`, so neither is first worked out in a branch that another reader never enters.
     /** Bed breakup: (package index, 1 in the massive bed, thickness in nominal beds, how open the nearest parting is). */
-    const parted = curParting
     const state: GroundNode | null = core ? Fn(() => {
       const out = vec4(0, 0, 1, 0).toVar()
       const bedIn = vec4(bed).toVar(), coreIn = vec4(core).toVar(), openIn = parted ? float(parted).toVar() : null
@@ -2380,7 +2380,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       return out
     })().toVar() : null
     /** Bed breakup, full geology only: joint darkness, strongest in the massive beds. */
-    const block = curBlock
     const joint: GroundNode | null = state && block && withTier2 ? Fn(() => {
       const out = float(0).toVar()
       const bedIn = vec4(bed).toVar(), stateIn = vec4(state).toVar(), blockIn = vec4(block).toVar()
