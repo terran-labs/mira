@@ -185,7 +185,9 @@ try {
             let best = null
             for (const m of meshes) {
               const g = m.geometry, P = g.getAttribute('position').array, F = g.getAttribute('insetFrame').array, I = g.getIndex().array
-              const ox = o.x - m.position.x, oy = o.y - m.position.y, oz = o.z - m.position.z
+              // The outer rock hangs from the rock mesh at a zero offset of its own: the cave's place is its parent's.
+              const place = m.parent?.isMesh ? m.parent.position : m.position
+              const ox = o.x - place.x, oy = o.y - place.y, oz = o.z - place.z
               for (let t = 0; t < I.length; t += 3) {
                 const a = I[t] * 3, b = I[t + 1] * 3, c = I[t + 2] * 3
                 const e1x = P[b] - P[a], e1y = P[b + 1] - P[a + 1], e1z = P[b + 2] - P[a + 2], e2x = P[c] - P[a], e2y = P[c + 1] - P[a + 1], e2z = P[c + 2] - P[a + 2]
@@ -210,7 +212,7 @@ try {
           const eye = new V().setFromMatrixPosition(cam.matrixWorld), fwd = new V(); cam.getWorldDirection(fwd)
           const out = [`eye ${eye.toArray().map(v => v.toFixed(1))} (position ${cam.position.toArray().map(v => v.toFixed(1))}) forward ${fwd.toArray().map(v => v.toFixed(2))}`, `meshes ${meshes.map(m => `${m.name} ${m.geometry.getIndex().count / 3} tris`).join(', ')}; atlas ${atlas?.width}; cell ${cell}`]
           const pixels = []
-          for (let x = 40; x <= 600; x += 40) pixels.push([x, row])
+          for (let x = 40; x <= 720; x += 40) pixels.push([x, row])
           for (let y = col === 0 ? 1e9 : 300; y <= 520; y += 20) pixels.push([col, y])
           for (const [px, py] of pixels) {
             const h = hit(px, py)
