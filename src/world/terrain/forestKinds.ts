@@ -56,6 +56,8 @@ export const FOREST_RADIUS = 150
 export const PAD_GROVE_LEAST_TREES = 40
 /** An old stump at a ring's heart, and the clear ground between it and any trunk: a buggy passes. */
 export const STUMP_RADIUS = 2.5
+/** The most the fir and hemlock wood thickens, on a high north face. */
+export const FIR_PULL_MOST = 1.5
 export const STUMP_GAP = 4
 /** Pines stand this many times the sum of their crown radii apart, in parks of 15 to 40. */
 export const PINE_CROWN_RADIUS = 3.6
@@ -124,6 +126,8 @@ export interface ForestKinds {
   parks: KindPatch[]
   /** Old stumps at the hearts of the rings that stood, for the drawing. */
   stumps: { x: number; z: number; radius: number }[]
+  /** What the forest pass found, for the map tool's report. */
+  tally: { clonesAtEdge: number; aspenStems: number }
 }
 
 export interface KindWeights {
@@ -264,9 +268,10 @@ function surveyForestKinds(data: TerrainData): ForestKinds {
     wetOut[c] = wet
     lowFlat[c] = low * gentle
     even[c] = (1 - smoothstep(0.08, 0.26, slope)) * (1 - rough)
-    // Fir and hemlock are the cool wood: full on north faces and up the mountain, thin on low sunny ground.
+    // Fir and hemlock are the cool wood: full on north faces and up the mountain, thin on low sunny
+    // ground. About 1 on level ground, so the pull moves the wood and does not thin all of it.
     const high = smoothstep(0.08, 0.2, e)
-    fir[c] = Math.min(1.2, Math.max(0.3, 0.62 + 0.55 * shady + 0.3 * high - 0.4 * sunny * (1 - 0.6 * high)))
+    fir[c] = Math.min(FIR_PULL_MOST, Math.max(0.4, 0.95 + 0.5 * shady + 0.25 * high - 0.5 * sunny * (1 - 0.6 * high)))
     redwood[c] = clamp01(low * gentle * Math.max(wet, 0.7 * valley, 0.45 * hollow) * (0.82 + 0.3 * driftA))
     // Pine wants it dry and bright: a south face, or a rib the wind keeps open.
     const dry = 1 - smoothstep(0.12, 0.5, moist)
@@ -280,7 +285,7 @@ function surveyForestKinds(data: TerrainData): ForestKinds {
   }
 
   const kinds: ForestKinds = { size, n, top, seed, redwood, pine, aspen, wet: wetOut, lowFlat, even, fir,
-    prospects: { groves: [], clones: [], parks: [] }, groves: [], clones: [], parks: [], stumps: [] }
+    prospects: { groves: [], clones: [], parks: [] }, groves: [], clones: [], parks: [], stumps: [], tally: { clonesAtEdge: 0, aspenStems: 0 } }
   chooseSites(data, kinds)
   return kinds
 }
@@ -463,7 +468,7 @@ const RING5 = [[1, 0], [0.30901699437494745, 0.9510565162951535], [-0.8090169943
 
 /**
  * Candidate redwoods for the world's groves. `giants`: rings first, then giants on a loose triangular
- * lattice about 20 m apart; about one heart cell in ten grows a ring of young trees round an old
+ * lattice about 20 m apart; about one heart cell in twenty five grows a ring of young trees round an old
  * stump instead. `young`: young trees in knots between the giants and out along the edge. `fill`:
  * more young trees for one grove that holds too few. The forest pass checks each against the
  * ground, its clearances and the trunk gap, in the order given.
@@ -495,7 +500,7 @@ export function redwoodCandidates(kinds: ForestKinds, part: 'giants' | 'young' |
   const youngScale = (h2: number) => REDWOOD_YOUNG_SCALE_MIN + (REDWOOD_YOUNG_SCALE_MAX - REDWOOD_YOUNG_SCALE_MIN) * unit10(h2 >>> 10)
   // Giants: loose enough that no row or column shows from above; the trunk gap is checked tree by tree.
   if (part === 'giants') lattice(REDWOOD_SPACING, 0.5, 0, (x, z, weight, h, h2) => {
-    if (weight > 0.8 && (h2 & 0xff) < 24) {
+    if (weight > 0.8 && (h2 & 0xff) < 10) {
       // A ring of young trees round an old stump: four 8 to 8.6 m out, or five 9.5 to 10 m out, so the
       // gap between any two of their slim feet still passes a vehicle, and a buggy passes the stump.
       const five = ((h2 >>> 8) & 3) === 0

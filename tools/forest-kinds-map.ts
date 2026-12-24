@@ -219,7 +219,7 @@ function stats(data: TerrainData) {
   })
   const clones = (kinds?.clones ?? []).map(c => c.trees ?? 0)
   const prospects = String(kinds?.prospects.groves.length ?? 0)
-  return { total: t.length / TREE_STRIDE, trees, ha: masks.map(ha), planted: ha(all), gap, nearestTree, groves, clones, prospects, parks: (kinds?.parks ?? []).map(p => p.trees ?? 0), pineGap, avenue, verge, stumps: kinds?.stumps.length ?? 0, woodPines }
+  return { total: t.length / TREE_STRIDE, trees, ha: masks.map(ha), planted: ha(all), gap, nearestTree, groves, clones, prospects, parks: (kinds?.parks ?? []).map(p => p.trees ?? 0), pineGap, avenue, verge, stumps: kinds?.stumps.length ?? 0, woodPines, tally: kinds.tally, cloneSites: kinds.prospects.clones.length }
 }
 
 const report: string[] = []
@@ -238,7 +238,7 @@ for (const seed of seeds) {
   for (let k = 1; k < 7; k++) lines.push(`| ${KIND_NAMES[k]} | ${b.trees[k]} | ${b.ha[k].toFixed(2)} |`)
   lines.push(`| all | ${b.total} | ${b.planted.toFixed(2)}${before ? ` (${((b.planted / before - 1) * 100).toFixed(1)}% on ${before.toFixed(2)} before)` : ''} |`, '')
   lines.push(`Redwood groves ${b.groves.length}: ${b.groves.map(g => `${g.trees} trees at (${g.x}, ${g.z}) r ${g.radius} m, score ${g.score}, ${g.fromPad} m from the pad${g.pad ? ' [pad grove]' : ''}${g.forest ? ' [forest]' : ''}${g.forced ? ' [forced]' : ''}`).join('; ')}.`)
-  lines.push(`Nearest redwood trunk to the pad ${b.nearestTree.toFixed(0)} m. Least gap between redwood trunks ${b.gap.toFixed(1)} m. Aspen clones ${b.clones.length} (stems ${b.clones.join(', ')}). Pine parks ${b.parks.length} (pines ${b.parks.join(', ')}), and ${b.woodPines} pines among the firs and hemlocks, counted with that wood; tightest pair of park pines ${b.pineGap.toFixed(2)} times the sum of their crown radii. Avenue: ${b.avenue} giants with a foot within 12 m of a road's verge, the nearest ${b.verge.toFixed(1)} m off it. Ring stumps ${b.stumps}. Grove sites surveyed: ${b.prospects}.`)
+  lines.push(`Nearest redwood trunk to the pad ${b.nearestTree.toFixed(0)} m. Least gap between redwood trunks ${b.gap.toFixed(1)} m. Aspen clones ${b.clones.length} (stems ${b.clones.join(', ')}; of ${b.cloneSites} sites surveyed ${b.tally.clonesAtEdge} lie at a wood's edge, and ${b.tally.aspenStems} stems stood in them). Pine parks ${b.parks.length} (pines ${b.parks.join(', ')}), and ${b.woodPines} pines among the firs and hemlocks, counted with that wood; tightest pair of park pines ${b.pineGap.toFixed(2)} times the sum of their crown radii. Avenue: ${b.avenue} giants with a foot within 12 m of a road's verge, the nearest ${b.verge.toFixed(1)} m off it. Ring stumps ${b.stumps}. Grove sites surveyed: ${b.prospects}.`)
   lines.push(`Whole world build, processor time ${made.totalMs.toFixed(0)} ms; forest pass on the clock ${made.forestMs.toFixed(0)} ms (not a quiet measurement).`, '')
   report.push(lines.join('\n'))
   console.log(lines.join('\n'))
