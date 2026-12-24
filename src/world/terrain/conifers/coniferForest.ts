@@ -13,6 +13,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { defineParam } from '../../../../shared/params'
+import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { PlantShadows } from '../plantShadows'
 import { CONIFER_FADE, CONIFER_SHADOWS } from './coniferMaterial'
@@ -70,7 +71,57 @@ export interface PlantedConifer { x: number; y: number; z: number; yaw: number; 
  * included; `detail`, where there is one, is drawn on top of it for near trees and fades in
  * by distance, so a tree gains sprays as you approach and never rearranges them.
  */
-interface Built { base: THREE.BufferGeometry; detail: THREE.BufferGeometry | null; radius: number; centerY: number }
+interface Built { base: THREE.BufferGeometry; detail: THREE.BufferGeometry | null; radius: number; centerY: number; flat?: THREE.BufferGeometry }
+
+/**
+ * The same crown with each bent foliage card laid flat between its four corners: about two fifths fewer
+ * triangles for much the same shadow. It shares the crown's vertices and has only its own index.
+ */
+export function flatCards(crown: THREE.BufferGeometry): THREE.BufferGeometry {
+  const from = crown.index!.array, leaf = crown.getAttribute('leaf'), uv = crown.getAttribute('uv'), at = crown.getAttribute('position')
+  const to: number[] = [], a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3()
+  const facing = (i: number, j: number, k: number, out: THREE.Vector3) => {
+    a.fromBufferAttribute(at, i)
+    b.fromBufferAttribute(at, j).sub(a)
+    return out.fromBufferAttribute(at, k).sub(a).cross(b).negate()
+  }
+  const was = new THREE.Vector3()
+  for (let i = 0; i < from.length;) {
+    // A card is a run of triangles that keep to vertices already met.
+    const start = i, first = Math.min(from[i], from[i + 1], from[i + 2])
+    let last = first
+    do {
+      last = Math.max(last, from[i], from[i + 1], from[i + 2])
+      i += 3
+    } while (i < from.length && Math.min(from[i], from[i + 1], from[i + 2]) <= last)
+    let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity
+    for (let k = first; k <= last; k++) {
+      u0 = Math.min(u0, uv.getX(k)); u1 = Math.max(u1, uv.getX(k))
+      v0 = Math.min(v0, uv.getY(k)); v1 = Math.max(v1, uv.getY(k))
+    }
+    /** The vertex nearest one corner of the card's picture. */
+    const corner = (right: number, up: number) => {
+      let best = first, most = -Infinity
+      for (let k = first; k <= last; k++) {
+        const score = right * (uv.getX(k) - u0) / (u1 - u0 || 1) + up * (uv.getY(k) - v0) / (v1 - v0 || 1)
+        if (score > most) { most = score; best = k }
+      }
+      return best
+    }
+    const p = corner(-1, -1), q = corner(1, -1), r = corner(1, 1), t = corner(-1, 1)
+    if (i - start <= 6 || leaf.getX(first) < 0.5 || new Set([p, q, r, t]).size < 4) {
+      for (let k = start; k < i; k++) to.push(from[k])
+      continue
+    }
+    facing(from[start], from[start + 1], from[start + 2], was)
+    if (facing(p, q, r, c).dot(was) >= 0) to.push(p, q, r, p, r, t)
+    else to.push(p, r, q, p, t, r)
+  }
+  const flat = new THREE.BufferGeometry()
+  for (const [name, attribute] of Object.entries(crown.attributes)) flat.setAttribute(name, attribute)
+  flat.setIndex(to)
+  return flat
+}
 const built = new Map<boolean, Built[]>()
 /** Grow every variant once per session (about 0.1 s). */
 export function coniferVariants(deep = true): Built[] {
@@ -190,6 +241,8 @@ export class ConiferForest {
     // Mid meshes dissolve out over the band where impostors dissolve in (coniferImpostor.ts).
     const counts = new Array(this.variants.length).fill(0)
     for (const t of trees) counts[t.variant]++
+    // Phones cast a lighter crown (docs/PERFORMANCE-STANDARDS.md, plant shadows).
+    const phone = resolvedQualityProfile() === 'mobile'
     this.variants.forEach((v, i) => {
       const make = (geometry: THREE.BufferGeometry, mat: THREE.Material, capacity: number, name: string) => {
         const mesh = new THREE.InstancedMesh(geometry, mat, Math.max(1, capacity))
@@ -209,7 +262,7 @@ export class ConiferForest {
       detail.userData.coniferDetail = true
       this.hero.push(detail)
       this.mid.push(make(v.base, material, n, `Conifer ${i} base`))
-      this.shadows.kind(`Conifer ${i}`, v.base, material)
+      this.shadows.kind(`Conifer ${i}`, phone ? v.flat ??= flatCards(v.base) : v.base, material)
     })
     for (const t of trees) this.shadows.plant(t.variant, t.x, t.y, t.z, t.yaw, t.girth, t.height)
     this.shadows.ready(worldSize)
