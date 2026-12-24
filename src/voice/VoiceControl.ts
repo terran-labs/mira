@@ -75,7 +75,7 @@ const SPEAKING_HOLD_MS = 350
  * gaps between phrases ("Okay ... take the next left"), which a listening pass heard as pumping.
  * 600 ms covers those gaps and still lets the game breathe after a sentence ends.
  */
-const DIP_HOLD_MS = 600
+export const DIP_HOLD_MS = 600
 
 // Coming back by itself (#853). Once the player has turned voice on, a dropped socket, a failed
 // connection or a spell outside the world no longer ends that choice: voice starts again through
@@ -374,7 +374,8 @@ export class VoiceControl {
   get anySpeaking(): boolean { return this.talking.size > 0 }
 
   private readLevels(now: number): void {
-    if (this.speakers.size === 0 && this.talking.size === 0) return
+    // A dip still held must be released even after the last speaker has gone.
+    if (this.speakers.size === 0 && this.talking.size === 0 && this.dipUntil.size === 0) return
     if (now < this.nextLevels) return
     this.nextLevels = now + SPEAKING_POLL_MS
     for (const [id, speaker] of this.speakers) {

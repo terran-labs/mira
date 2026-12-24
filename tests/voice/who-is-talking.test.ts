@@ -4,7 +4,7 @@
  * The level threshold and hold time are tuning and are not pinned here.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { VoiceControl } from '../../src/voice/VoiceControl'
+import { VoiceControl, DIP_HOLD_MS } from '../../src/voice/VoiceControl'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -106,10 +106,26 @@ describe('who is talking', () => {
     levels.set(2, 1)
     read(1_000)
     levels.set(2, 0)
-    read(1_450) // a pause longer than the mark holds
-    expect(vc.isSpeaking(2)).toBe(false)
+    read(1_000 + DIP_HOLD_MS - 100) // a pause inside the dip's own hold, whatever it is tuned to
     expect(asked.at(-1)).toBeGreaterThan(0)
-    read(5_000)
+    read(1_000 + DIP_HOLD_MS * 3)
+    expect(asked.at(-1)).toBe(0)
+    vc.dispose()
+  })
+
+  // The bug: a friend says "gotta go" and leaves voice; the game stayed quiet for as long as the
+  // player was alone in voice, because nothing read levels with nobody left to read.
+  it('releases the dip after the only speaker leaves mid-hold', () => {
+    const asked: number[] = []
+    const { vc, levels, join, read, leave } = control(new Set(), presence => asked.push(presence))
+    join(2)
+    levels.set(2, 1)
+    read(1_000)
+    expect(asked.at(-1)).toBeGreaterThan(0)
+    levels.set(2, 0)
+    read(1_000 + DIP_HOLD_MS - 100) // the mark has gone, the dip is still held
+    leave(2)
+    read(1_000 + DIP_HOLD_MS * 3)
     expect(asked.at(-1)).toBe(0)
     vc.dispose()
   })
