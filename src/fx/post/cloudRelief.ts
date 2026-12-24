@@ -81,8 +81,8 @@ export const stepsForShape = (steps: number, shape: number): number => shape ===
 export const CELL_FADE = [5, 15, 30] as const, STEP_FADE = 0.5
 
 /** The arithmetic a formula shared with the shader is written in: `T` is a number, or a shader node in cloudStrata.ts. */
-export interface Arithmetic<T> { of(v: number): T; add(a: T, b: T): T; sub(a: T, b: T): T; mul(a: T, b: T): T }
-export const NUMBERS: Arithmetic<number> = { of: v => v, add: (a, b) => a + b, sub: (a, b) => a - b, mul: (a, b) => a * b }
+export interface Arithmetic<T> { of(v: number): T; add(a: T, b: T): T; sub(a: T, b: T): T; mul(a: T, b: T): T; clamp01(v: T): T }
+export const NUMBERS: Arithmetic<number> = { of: v => v, add: (a, b) => a + b, sub: (a, b) => a - b, mul: (a, b) => a * b, clamp01: v => Math.max(0, Math.min(1, v)) }
 
 // Light ---------------------------------------------------------------------------------------
 

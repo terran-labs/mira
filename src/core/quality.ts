@@ -262,6 +262,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Cloud shape and self-shadow (#954, src/fx/post/cloudRelief.ts): the default at every level. The row is here
   // so that a change by hand, which rebuilds the cloud pass, is made behind the settings veil.
   'post.cloudShape': [D, D, D, D, D, D],
+  'post.cloudKnobHold': [D, D, D, D, D, D],
   // Full-resolution high cloud layers inline +47 KB / +92 branches into the native fullscreen
   // composite shader; keep them in the sub-resolution cloud pass below Cinematic on desktop
   // and below Ultra on mobile (MOBILE_PRESET_OVERRIDES).

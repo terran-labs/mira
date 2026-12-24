@@ -54,20 +54,20 @@ import {
 import {
   postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudBreakup, postCloudCirrusHeight, postCloudDepth, postCloudDetail, postCloudDetailFootprint, postCloudFill, postCloudUpsample,
   postCloudFogBridge, postCloudFromGround, postCloudFromSpace, postCloudLimbRing, postCloudMidHeight, postCloudMultiScatter, postCloudPowder, postCloudSilver, postCloudStarlight, postCloudSunriseGlow, postCloudSunset, postCloudWeather, postClouds,
-  postCloudBillowDomes, postCloudBillowLumps, postCloudBillowOutline, postCloudBody, postCloudBodySun, postCloudSelfShadow, postCloudSilverEdge,
+  postCloudBillowDomes, postCloudBillowLumps, postCloudBillowOutline, postCloudKnobHold, postCloudBody, postCloudBodySun, postCloudSelfShadow, postCloudSilverEdge,
 } from './params'
 import {
   BASE_DARK, BLEED_LESS, CELL_FADE, CREASE_CUT, CREASE_FADE, CREASE_FROM, CREASE_TO, FILL_LESS, FOLD_FLAT, FOLD_FROM, FOLD_SKY, FOLD_SUN, FOLD_TO, FOLD_WEIGHTS, HEAD_GAIN,
   LOW_KEEPS, LOW_SUN_FROM, LOW_SUN_TO, NEAR_LEAST, NEAR_MOST, NEAR_TAP, KNOB_STEPS, OUTLINE_STEPS, OVER_LESS, RIM_CAP, RIM_GAIN, RIM_PHASE, SHADE_SOFT, SOLID_FROM, SOLID_TO, STEP_FADE, SUN_TAPS,
   type Arithmetic, cloudShapeStep, solidShare,
 } from './cloudRelief'
-import { BILLOWS, BODY_LOW, BODY_SPAN, KNOBS, billowBlend, cloudBillows, knobMean, knobbed } from './cloudBillows'
+import { BILLOWS, BODY_LOW, BODY_SPAN, KNOBS, billowBlend, cloudBillows, knobMean, knobbed, knobsKept } from './cloudBillows'
 import { DENSITY_FOOT, DENSITY_RISE, cloudBodyDensity } from './cloudMedium'
 
 type N = any
 
 /** cloudRelief.ts formulas over shader nodes. */
-const NODES: Arithmetic<N> = { of: v => float(v), add: (a, b) => a.add(b), sub: (a, b) => a.sub(b), mul: (a, b) => a.mul(b) }
+const NODES: Arithmetic<N> = { of: v => float(v), add: (a, b) => a.add(b), sub: (a, b) => a.sub(b), mul: (a, b) => a.mul(b), clamp01: v => clamp(v, 0, 1) }
 
 /** A thin layer's sheet is gone within this many metres of the lens and whole beyond the fade past it. */
 export const HIGH_LAYER_NEAR = 18, HIGH_LAYER_FADE = 75
@@ -393,7 +393,7 @@ export function cloudVolumeStrata(
   depth: N,
   camera: { projInv: N; camWorld: N; camPos: N },
   source: SunSource & { clouds: CloudInputs },
-  options: { scale: number; steps: number; lightTaps: number; look?: number; skipHighLayers?: boolean; temporalJitter?: boolean; reduced?: boolean; adaptive?: boolean; shape?: number },
+  options: { scale: number; steps: number; lightTaps: number; look?: number; skipHighLayers?: boolean; temporalJitter?: boolean; reduced?: boolean; adaptive?: boolean; shape?: number; knobHold?: boolean },
   inlineDeck?: N,
   _sharedView?: CloudSharedView,
   surfaceView?: N,
@@ -418,6 +418,8 @@ export function cloudVolumeStrata(
   const outlined = billowy !== null && marchSteps >= OUTLINE_STEPS
   /** Whether the outline takes shape 3's knobs too (KNOB_STEPS). */
   const knobby = billowy === 3 && marchSteps >= KNOB_STEPS
+  /** Whether they may hold back from it (post.cloudKnobHold): a choice of what to build too. */
+  const holding = knobby && !!options.knobHold
   const live = (read: () => number): N => uniform(0).setGroup(renderGroup).onRenderUpdate(read)
 
   // Everything a frame's light and layout need, worked out once a render and read by the
@@ -801,6 +803,7 @@ export function cloudVolumeStrata(
   /** How much of the heads and of the lumps there is: in the light, and in the outline. */
   const billowLight: N = billowy ? vec2(tuned(() => postCloudBillowDomes.value), tuned(() => postCloudBillowLumps.value)) : null
   const billowOutline: N = outlined ? billowLight.mul(tuned(() => postCloudBillowOutline.value)) : null
+  const knobHold: N = holding ? tuned(() => postCloudKnobHold.value) : null
   const evShape = evolve.mul(0.004)
   const evDetail = evolve.mul(0.02)
   const OCTAVE_WEIGHTS = vec3(0.625, 0.25, 0.125)
@@ -889,7 +892,8 @@ export function cloudVolumeStrata(
             If(billowBody.greaterThan(need.sub(KNOBS.move * (1 - knobAverage))), () => {
               nearWisps.assign(detailNode.sample(place.mul(DETAIL_TILES).add(vec3(0, evDetail, 0))).level(float(0)).rgb)
               const whole = float(1).sub(clamp(cellBlur.mul(KNOBS.fade), 0, 1)).toVar(), cell = nearWisps.y.sub(knobAverage).toVar()
-              billowBody.assign(knobbed<N>(NODES, billowBody, cell, whole.mul(share.y)))
+              const moving = holding ? whole.mul(share.y).mul(knobsKept<N>(NODES, need, length(point.sub(camera.camPos)), knobHold)) : whole.mul(share.y)
+              billowBody.assign(knobbed<N>(NODES, billowBody, cell, moving))
               fold.assign(clamp(fold.sub(clamp(cell.mul(1 / 0.3), -1, 1).mul(whole).mul(KNOBS.fold)), 0, 1))
             })
           }

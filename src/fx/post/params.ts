@@ -244,6 +244,11 @@ export const postCloudBillowDomes = defineParam({ id: 'post.cloudBillowDomes', l
 export const postCloudBillowLumps = defineParam({ id: 'post.cloudBillowLumps', label: 'Cloud shape 2 up: lumps on the heads', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
 /** How much of the billows a cloud's outline takes: 0 draws them in light alone, as a level with few march steps does (cloudRelief.ts OUTLINE_STEPS). */
 export const postCloudBillowOutline = defineParam({ id: 'post.cloudBillowOutline', label: 'Cloud shape 2 up: billows in the outline (0 in light only)', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
+/**
+ * How far shape 3's knobs hold back from the outline where cloud is thin or far off (cloudBillows.ts KNOB_HOLD), where they
+ * leave loose bits; they stay in the shade. 0 is every knob, in a shader without this. Leaving 0 rebuilds, as the shape does.
+ */
+export const postCloudKnobHold = defineParam({ id: 'post.cloudKnobHold', label: 'Cloud shape 3: keep small knobs off the outline of thin and far cloud', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05, deferred: true })
 export const postCloudMultiScatter = defineParam({ id: 'post.cloudMultiScatter', label: 'Cloud light scattered many times', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
 export const postCloudWeather = defineParam({ id: 'post.cloudWeather', label: 'Cloud weather map (0 even cover)', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
 /**

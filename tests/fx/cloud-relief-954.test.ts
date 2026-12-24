@@ -8,7 +8,7 @@ import { bakeCloudDetail, bakeCloudShape } from '../../src/fx/post/cloudAtlas'
 import { kindTop } from '../../src/fx/post/cloudLook'
 import { BODY_DENSITY, CLOUD_EXTINCTION, DENSITY_FOOT, DENSITY_RISE, cloudBody, cloudBodyDensity, cloudSolidity } from '../../src/fx/post/cloudMedium'
 import { postCloudBillow, postCloudBody, postCloudDepth, postCloudShape, postClouds } from '../../src/fx/post/params'
-import { BILLOWS, BODY_LOW, BODY_SPAN, REACH, bakeCloudBillows, billowBlend, knobMean, knobbed, plainCloud } from '../../src/fx/post/cloudBillows'
+import { BILLOWS, BODY_LOW, BODY_SPAN, REACH, bakeCloudBillows, billowBlend, knobMean, knobbed, knobsKept, plainCloud } from '../../src/fx/post/cloudBillows'
 import { KNOB_STEPS, NUMBERS, OUTLINE_STEPS, cloudShapeStep, stepsForShape, sunTaps } from '../../src/fx/post/cloudRelief'
 import { EXTINCTION } from '../../src/fx/post/cloudStrata'
 
@@ -84,13 +84,18 @@ describe('cloud relief (#954)', () => {
     const detail = bakeCloudDetail(), d = Math.round(Math.cbrt(detail.length / 4)), mean = knobMean(detail)
     const knob = (x: number, y: number, z: number) => detail[(((z * 2 + (x + y & 1)) % d * d + (y * 2 + (z & 1)) % d) * d + (x * 2 + (y >> 1 & 1)) % d) * 4 + 1] / 255 - mean
     for (const need of [0.4, 0.55, 0.7, 0.85, 0.95]) {
-      let was = 0, astray = 0, whole = 0, half = 0, knobs = 0, halfKnobs = 0
+      let was = 0, astray = 0, whole = 0, half = 0, knobs = 0, halfKnobs = 0, held = 0
+      const near0 = knobsKept(NUMBERS, need, 0, 1), far1 = knobsKept(NUMBERS, need, 5000, 1)
+      expect(knobsKept(NUMBERS, need, 5000, 0)).toBe(1)
+      expect(near0).toBeGreaterThanOrEqual(far1)
+      expect(far1).toBeGreaterThanOrEqual(0)
       for (let i = 0; i < plain.length; i++) {
         const x = i % n, y = Math.floor(i / n) % n, z = Math.floor(i / n / n), cell = knob(x, y, z), faded = billowBlend(NUMBERS, at(i, 0), at(i, 1), at(i, 2), 0.5, 0.5, BILLOWS.back)
         if (plain[i] > need) was++
         if (faded > need) half++
         if (knobbed(NUMBERS, faded, cell, 0.5) > need) halfKnobs++
         if (knobbed(NUMBERS, at(i, 2), cell, 1) > need) knobs++
+        if (knobbed(NUMBERS, at(i, 2), cell, near0) > need) held++
         if (at(i, 2) <= need) continue
         whole++
         // Half a byte's width is given, for what the texture rounds.
@@ -99,7 +104,7 @@ describe('cloud relief (#954)', () => {
       }
       expect(astray, `needing ${need}`).toBe(0)
       // Whole or half faded with distance, within the 5 percent billows may change a weather cell's cover by.
-      for (const [name, now] of Object.entries({ whole, half, knobs, halfKnobs })) expect(Math.abs(now / was - 1), `${name}, needing ${need}`).toBeLessThanOrEqual(0.05)
+      for (const [name, now] of Object.entries({ whole, half, knobs, halfKnobs, held })) expect(Math.abs(now / was - 1), `${name}, needing ${need}`).toBeLessThanOrEqual(0.05)
     }
   })
 

@@ -191,6 +191,18 @@ export function knobMean(detail: Uint8Array): number {
 export function knobbed<T>(m: Arithmetic<T>, body: T, cell: T, share: T): T {
   return m.add(body, m.mul(m.sub(m.mul(cell, m.of(KNOBS.move)), m.of(KNOBS.less)), share))
 }
+/**
+ * Where post.cloudKnobHold keeps the knobs out of the outline. thin: what a place needs to be cloud, from where knobs hold
+ * back to where none is left; the loose bits knobs leave are nearly all in the thinnest cloud. far: metres from the eye,
+ * where a loose bit is a speck. The planet is drawn small, so cloud on the horizon is 700 to 1,350 m off and none is further.
+ */
+export const KNOB_HOLD = { thin: [0.7, 0.95], far: [600, 1200] } as const
+/** The share of the knobs the outline keeps, 1 with `hold` at 0. The hollows between them are shaded whole either way. */
+export function knobsKept<T>(m: Arithmetic<T>, need: T, metres: T, hold: T): T {
+  const ramp = (v: T, [from, to]: readonly [number, number]): T => m.clamp01(m.mul(m.sub(v, m.of(from)), m.of(1 / (to - from))))
+  const kept = (part: T): T => m.sub(m.of(1), m.mul(hold, part))
+  return m.mul(kept(ramp(need, KNOB_HOLD.thin)), kept(ramp(metres, KNOB_HOLD.far)))
+}
 
 let baked: Data3DTexture | null = null
 /** The billows for post.cloudShape 2 and 3, made on first call and shared by every cloud graph after it. */
