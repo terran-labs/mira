@@ -2940,14 +2940,21 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             const riser = bench.z.toVar()
             const granite = mix(color(0x6f6c66), color(0xa39f96), smoothstep(-0.55, 0.55, float(mid).add(n2.mul(0.3))))
               .mul(float(fine).mul(0.08).add(0.96)).toVar()
-            const soil = mix(color(0x5b4d3e), color(0x6e604f), smoothstep(-0.6, 0.6, n2)).toVar()
+            const soil = mix(color(0x4e4236), color(0x655748), smoothstep(-0.6, 0.6, n2)).toVar()
             const scree = mix(color(0x6a655d), color(0x948e83), smoothstep(-0.4, 0.4, n2.add(float(fine).mul(0.5)))).toVar()
-            // The tread: soil and grit, grass in tufts that thin toward the edges, granite slab showing through.
-            const ground = vec3(soil).toVar()
-            ground.assign(mix(ground, scree, smoothstep(0.15, 0.7, n2.mul(0.5).add(0.5).add(float(1).sub(depth).mul(0.45)))))
-            const tufts = smoothstep(0.05, 0.3, mx_noise_float(pN.mul(0.9).add(3.7)).add(depth.mul(0.7)).sub(0.25))
-            ground.assign(mix(ground, out, tufts.mul(0.92)))
-            const slab = smoothstep(0.28, 0.42, mx_noise_float(pN.mul(0.18).add(11.1)).add(n1.mul(0.12)))
+            // The tread: grit and soil at two scales with soft edges, grass in tufts that thin toward the
+            // edges and sit in darker soil, granite slab breaking through in broken patches.
+            // The large scale is the ground's own mid noise (about 11 m), so the stage adds no lookup for it.
+            const nL = float(mid).toVar()
+            const grit = smoothstep(-0.55, 0.65, nL.mul(0.6).add(n1.mul(0.3)).add(n2.mul(0.15)).add(float(1).sub(depth).mul(0.35)))
+            const ground = mix(soil, scree, grit.mul(0.85)).toVar()
+            const tuftField = mx_noise_float(pN.mul(0.9).add(3.7)).add(depth.mul(0.7)).sub(0.25).add(nL.mul(0.15)).toVar()
+            // Grass roots in soil: damp, darker ground under and around each tuft before the blades.
+            ground.assign(mix(ground, soil.mul(0.78), smoothstep(-0.25, 0.1, tuftField)))
+            ground.assign(mix(ground, out, smoothstep(0.02, 0.32, tuftField).mul(0.92)))
+            const slabField = mx_noise_float(pN.mul(0.18).add(11.1)).add(n1.mul(0.12))
+            const slabBreak = smoothstep(-0.35, 0.15, float(fine).add(n2.mul(0.3)))
+            const slab = smoothstep(0.26, 0.42, slabField).mul(slabBreak)
             ground.assign(mix(ground, granite, slab))
             out.assign(mix(out, ground, tread.mul(amount)))
             // Beyond the edge: talus heaped at the foot of the riser, broken rock and grit over the lip,
