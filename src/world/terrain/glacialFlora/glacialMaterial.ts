@@ -117,8 +117,8 @@ const most = (v: N): N => v.x.max(v.y).max(v.z).max(v.w)
  * first ones that they looked "a little like light strips"). A length swells out of the bark,
  * widest and brightest at its middle, and sinks back to a point. Where the lengths fall comes from
  * the place on the plant, so no two limbs match, and they creep a little over a few minutes. Of
- * the trees on the owner's world one in six shows none, one in five shows a few, and the rest show
- * about half their run. A fork is lit only where the vein it leaves is.
+ * the trees on the owner's world one in five shows none, one in five a few, and the rest show
+ * about half their run. A fork has lengths of its own, so it does not start level with its vein.
  */
 function veinLines(s: Surface, far: N, own: N, seconds: N): N {
   const t = s.coord.y
@@ -127,29 +127,31 @@ function veinLines(s: Surface, far: N, own: N, seconds: N): N {
   const p = positionGeometry
   const run = p.xz.length().add(p.y).add(p.x.mul(0.4))
   const scarce = fract(own.mul(53.1)).mul(1.8).oneMinus().max(0).mul(1.25)
-  // The two that climb: where each is lit, and where it runs round the limb.
-  const phase = vec2(0, 2.6)
-  const lit = smoothstep(
-    -0.15,
-    0.6,
-    sin(phase.add(run.mul(2.3).add(own.mul(44))))
-      .mul(0.62)
-      .add(sin(phase.mul(2.3).add(run.mul(4.7).sub(seconds.mul(0.05)).add(own.mul(91)))).mul(0.38))
-      .sub(scarce),
-  )
+  // Where a line is lit. Each has its own phase, so neighbours start and end at different heights.
+  const shown = (phase: N): N =>
+    smoothstep(
+      -0.15,
+      0.95,
+      sin(phase.add(run.mul(2.3).add(own.mul(44))))
+        .mul(0.62)
+        .add(sin(phase.mul(2.3).add(run.mul(4.7).sub(seconds.mul(0.05)).add(own.mul(91)))).mul(0.38))
+        .sub(scarce),
+    )
+  // The two that climb, and where each runs round the limb.
+  const lit = shown(vec2(0, 2.6))
   const home = sin(vec2(5.3, 3.9).mul(t).add(vec2(0.4, 2.1)))
     .add(sin(vec2(16.4, 12.1).mul(t).add(own.mul(30))).mul(0.3))
     .mul(vec2(0.035, 0.045))
     .add(vec2(0.13, 0.58))
   // Soft all the way across: a bright thread and the bark tinted beside it, with no edge.
   const line = (centre: N, wide: N, lit: N): N => {
-    const width = lit.mul(0.75).add(0.35).mul(t.mul(-1.8).add(3).mul(far.add(1))).mul(wide)
+    const width = lit.mul(0.95).add(0.12).mul(t.mul(-1.8).add(3).mul(far.add(1))).mul(wide)
     return round(centre.sub(at)).div(width).oneMinus().saturate().pow(6).mul(lit)
   }
   // The three that fork: one leaves the first and two the second. Each leaves its vein along it,
   // bends away, and is spent half a limb later.
   const from = vec3(0.22, 0.4, 0.1)
-  const forks = line(home.xyy.add(vec3(0.8, -0.8, 0.8).mul(from.negate().add(t).max(0).pow(1.3))), float(0.02), lit.xyy)
+  const forks = line(home.xyy.add(vec3(0.8, -0.8, 0.8).mul(from.negate().add(t).max(0).pow(1.3))), float(0.02), shown(vec3(-1.1, 1.5, 3.8)))
     .mul(smoothstep(from, from.add(0.06), t))
     .mul(smoothstep(from.add(0.2), from.add(0.5), t).oneMinus())
   const climbs = line(home, vec2(0.026, 0.03), lit)
