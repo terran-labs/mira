@@ -279,6 +279,7 @@ export class BiomeBanner {
       const [land, sea] = card.swatch
       this.element.style.setProperty('--pc-land', `#${land.toString(16).padStart(6, '0')}`)
       this.element.style.setProperty('--pc-sea', `#${sea.toString(16).padStart(6, '0')}`)
+      this.element.style.setProperty('--pc-hue', `#${card.accent.toString(16).padStart(6, '0')}`)
     }
     // The world's atmosphere, as its limb shows from space (lobbyLook): it tints the divider, nothing
     // else (#747). An airless world has none and it stays neutral. The heading takes the biome's

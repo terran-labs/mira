@@ -15,9 +15,10 @@
   --pc-land: #8fb4c8;
   --pc-sea: #58ecd8;
   --pc-tail-border: rgb(255 255 255 / .22);
-  /* The biome's colour on the glass: its sea colour carried toward white. The row icons and the
-     heading (--pc-heading) both take it, so a card has one accent (#1031). */
-  --pc-accent: color-mix(in oklab, var(--pc-sea) 60%, #fff);
+  /* The biome's accent on the glass (--pc-hue, set per planet from PlanetRecipe.accent; the sea
+     colour without one), carried toward white. The heading (--pc-heading), the row icons and the
+     border all take it, so a card has one accent and it is always a real hue (#1031). */
+  --pc-accent: color-mix(in oklab, var(--pc-hue, var(--pc-sea)) 60%, #fff);
   --pc-heading: var(--pc-accent);
   position: absolute; left: 0; top: 0; z-index: 7;
   width: min(336px, calc(100vw - 24px));
@@ -94,9 +95,9 @@
   background: linear-gradient(135deg,
     color-mix(in srgb, var(--pc-land) 78%, white) 0%,
     rgb(255 255 255 / .26) 26%,
-    color-mix(in srgb, var(--pc-sea) 70%, white) 52%,
+    color-mix(in srgb, var(--pc-hue, var(--pc-sea)) 70%, white) 52%,
     rgb(255 255 255 / .16) 76%,
-    color-mix(in srgb, var(--pc-land) 60%, var(--pc-sea)) 100%);
+    color-mix(in srgb, var(--pc-land) 60%, var(--pc-hue, var(--pc-sea))) 100%);
   -webkit-mask: linear-gradient(#000 0 0) border-box, linear-gradient(#000 0 0) content-box;
   -webkit-mask-composite: source-out;
   mask: linear-gradient(#000 0 0) border-box subtract, linear-gradient(#000 0 0) content-box;
@@ -162,7 +163,7 @@
 .planet-card .pc-name { font-size: 19px; font-weight: 600; letter-spacing: .01em; line-height: 1.15; color: #fff; }
 .planet-card .pc-type {
   font-size: 9.5px; font-weight: 600; letter-spacing: .22em; text-transform: uppercase;
-  color: color-mix(in oklab, var(--pc-sea) 55%, rgb(236 240 244));
+  color: color-mix(in oklab, var(--pc-hue, var(--pc-sea)) 55%, rgb(236 240 244));
   opacity: .84;
 }
 .planet-card .pc-type:empty { display: none; }

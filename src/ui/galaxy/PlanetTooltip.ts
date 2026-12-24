@@ -67,7 +67,7 @@ export function planetCardTail(place: { x: number; y: number }, at: { x: number;
  * in premultiplied sRGB so the 1 px tail stroke matches the card rim seamlessly on every planet
  * and every edge.
  */
-export function tailBorderColor(edge: TailEdge, offset: number, box: { width: number; height: number }, land: number, sea: number): string {
+export function tailBorderColor(edge: TailEdge, offset: number, box: { width: number; height: number }, land: number, accent: number): string {
   const w = Math.max(1, Number.isFinite(box.width) ? box.width : 1)
   const h = Math.max(1, Number.isFinite(box.height) ? box.height : 1)
   const pos = Number.isFinite(offset) ? offset : (edge === 'left' || edge === 'right' ? h : w) / 2
@@ -75,7 +75,7 @@ export function tailBorderColor(edge: TailEdge, offset: number, box: { width: nu
   const y = edge === 'top' ? 0 : edge === 'bottom' ? h : Math.min(h, Math.max(0, pos))
   const t = Math.min(1, Math.max(0, (x + y) / (w + h)))
   const lr = (land >> 16) & 255, lg = (land >> 8) & 255, lb = land & 255
-  const sr = (sea >> 16) & 255, sg = (sea >> 8) & 255, sb = sea & 255
+  const sr = (accent >> 16) & 255, sg = (accent >> 8) & 255, sb = accent & 255
   const stops: readonly [number, number, number, number, number][] = [
     [0.00, lr * 0.78 + 255 * 0.22, lg * 0.78 + 255 * 0.22, lb * 0.78 + 255 * 0.22, 1],
     [0.26, 255, 255, 255, 0.26],
@@ -568,7 +568,7 @@ export class PlanetTooltip {
     const tailEdge: TailEdge | 'none' = coarse || !anchored ? 'none' : tail.edge
     this.element.dataset.tail = tailEdge
     this.element.style.setProperty('--pc-tail', `${Math.round(tail.offset)}px`)
-    const tailBorder = tailEdge === 'none' ? '' : tailBorderColor(tail.edge, tail.offset, box, this.pendingCard.swatch[0], this.pendingCard.swatch[1])
+    const tailBorder = tailEdge === 'none' ? '' : tailBorderColor(tail.edge, tail.offset, box, this.pendingCard.swatch[0], this.pendingCard.accent)
     if (tailBorder) this.element.style.setProperty('--pc-tail-border', tailBorder)
 
     this.renderedWorld = this.pointed
@@ -610,6 +610,7 @@ export class PlanetTooltip {
     }))
     slot.el.style.setProperty('--pc-land', hex(card.swatch[0]))
     slot.el.style.setProperty('--pc-sea', hex(card.swatch[1]))
+    slot.el.style.setProperty('--pc-hue', hex(card.accent))
     slot.el.dataset.planet = card.id
   }
 
