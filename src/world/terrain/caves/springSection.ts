@@ -70,8 +70,9 @@ export function measureSpring(
   const jointing = Math.min(1, Math.max(0, character + (granite ? 0.08 : -0.04) + 0.14 * smoothstep(0.5, 1.8, gradient)))
   const bankLeft = bankReach(hill, c.y, -1, 2.6), bankRight = bankReach(hill, c.y, 1, 2.6)
   // A jointed mouth keeps to its cleft; a bedded one undercuts as far as the stream's valley is wide.
-  const slotLeft = Math.min(9.5, Math.max(3.9, bankLeft * (1.15 - 0.62 * jointing) + 2.2 * (joint(6) - 0.5)))
-  const slotRight = Math.min(9.5, Math.max(3.9, bankRight * (1.15 - 0.62 * jointing) + 2.2 * (joint(7) - 0.5)))
+  // The bed gives out at a different joint on each bank, so the two reaches are drawn apart.
+  const slotLeft = Math.min(9.5, Math.max(3.9, bankLeft * (1.15 - 0.62 * jointing) * (0.62 + 0.5 * joint(6))))
+  const slotRight = Math.min(9.5, Math.max(3.9, bankRight * (1.15 - 0.62 * jointing) * (0.62 + 0.5 * joint(7))))
   const slotHeight = 4.6 + 1.7 * (1 - jointing) * joint(8)
   const slotDip = Math.max(-0.26, Math.min(0.26, across * 0.9 + 0.3 * (joint(9) - 0.5) + 0.14 * crossfall))
   const jointAt = (joint(1) - 0.5) * 1.5 * Math.min(slotLeft, slotRight) - 1.4 * crossfall

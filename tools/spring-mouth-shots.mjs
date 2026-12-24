@@ -1,0 +1,138 @@
+#!/usr/bin/env node
+// Frames of every spring mouth and open channel in a list of worlds, and one contact sheet of them
+// (#819). A look is judged from these frames; nothing here is a release check.
+//
+//   node tools/spring-mouth-shots.mjs <page url> <out dir> [alpine:894493,4 ice:1 archipelago:8526 ...]
+//
+// The page must already be served (on Nexus the capture job does that and passes $NEXUS_URL).
+// SIZES=desktop,phone picks the sizes; HOURS=10,22 adds times of day.
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { resolve } from 'node:path'
+
+const require = createRequire(resolve(process.cwd(), 'package.json'))
+const { chromium } = require('playwright-core')
+
+const [url, outArg, ...worldArgs] = process.argv.slice(2)
+if (!url || !outArg) {
+  console.error('usage: node tools/spring-mouth-shots.mjs <page url> <out dir> [type:seed,seed ...]')
+  process.exit(2)
+}
+const out = resolve(outArg)
+mkdirSync(out, { recursive: true })
+const base = url.replace(/[?#].*$/, '')
+const worlds = (worldArgs.length ? worldArgs : ['alpine:894493,4,7', 'ice:1,7,3', 'archipelago:8526,7,3'])
+  .flatMap(arg => { const [type, seeds] = arg.split(':'); return seeds.split(',').map(seed => ({ type, seed: Number(seed) })) })
+const sizes = (process.env.SIZES ?? 'desktop,phone').split(',')
+const hours = (process.env.HOURS ?? '10').split(',').map(Number)
+const PHONE_UA = 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Mobile Safari/537.36'
+// The pose the owner photographed on 23 December (Alpine 894493).
+const OWNER = { eye: [-241.6, 25.6, -721.2], angles: [-2.88, -0.65], player: [-235.4, 21.7, -713.2] }
+
+const messages = [], frames = []
+const ticks = async (page, n) => {
+  const tick = await page.evaluate(() => mira.game.tick)
+  await page.waitForFunction(t => mira.game.tick >= t, tick + n, { timeout: 120_000 })
+}
+
+const browser = await chromium.launch({
+  channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'],
+})
+try {
+  for (const { type, seed } of worlds) for (const size of sizes) {
+    const phone = size === 'phone', gfx = phone ? 2 : 3
+    const page = await browser.newPage({
+      viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 932 }, deviceScaleFactor: 1,
+      isMobile: phone, hasTouch: phone, ...(phone ? { userAgent: PHONE_UA } : {}),
+    })
+    const tag = `${type}-${seed}-${size}`
+    page.on('pageerror', e => messages.push({ tag, kind: 'pageerror', text: String(e.stack || e.message).slice(0, 600) }))
+    page.on('console', m => {
+      if (m.type() === 'error' || /GPUValidationError|Destroyed texture/i.test(m.text())) messages.push({ tag, kind: m.type(), text: m.text().slice(0, 600) })
+    })
+    console.log('opening', tag)
+    await page.goto(`${base}?world=${type}.${seed}~terrain.springRevision=1&autoplay=1&vehicle=buggy&bots=0&daydream=0&gfx=${gfx}&room=springs${Date.now()}`,
+      { waitUntil: 'domcontentloaded', timeout: 120_000 })
+    await page.waitForFunction(() => window.mira?.shell?.playing && !window.mira.shell.transitioning, null, { timeout: 180_000 })
+    await page.addStyleTag({ content: 'body *:not(canvas):not(:has(canvas)), .shell-minimap, .shell-minimap * {visibility:hidden !important;}' })
+    const shots = await page.evaluate(({ gfx, owner }) => {
+      const { game, params, terrain } = mira
+      game.quality.setAuto(false); game.quality.setLevel(gfx); game.input.external.brakes = true
+      params.set('gfx.quality', gfx)
+      params.set('sun.dayLength', 0)
+      params.set('bots.keepCount', true); params.set('bots.count', 0)
+      const d = terrain.data, shots = []
+      if (d.settings.springRevision !== 1) throw Error('wrong spring revision')
+      const outlets = d.caverns.filter(c => c.kind === 'spring-outlet')
+      for (const [i, c] of outlets.entries()) {
+        const at = (s, h, t = 0) => [c.x + c.dirX * s - c.dirZ * t, c.y + h, c.z + c.dirZ * s + c.dirX * t]
+        const r = c.springSurvey
+        const label = r ? `jointing ${r.jointing.toFixed(2)}, slot ${r.slotLeft.toFixed(1)}/${r.slotRight.toFixed(1)} m, cleft ${r.jointTop.toFixed(1)} m` : ''
+        // Stand off down the stream, a little to one side, looking into the mouth.
+        shots.push({ name: `mouth${i}`, label, eye: at(c.portal - 44, 9, 4), aim: at(c.portal + 2, 4), player: at(-60, 90, 30) })
+        if (i === 0) shots.push({ name: `inside${i}`, label: 'looking out', eye: at(c.length - 2, 2.4), aim: at(c.portal - 4, 2.2), player: at(-60, 90, 30) })
+      }
+      // A spring whose hill could not carry a roof leaves by an open channel.
+      let n = 0
+      for (const r of d.lava.rivers) {
+        if (!r.source || r.points.length < 9) continue
+        if (outlets.some(c => Math.hypot(c.centreX - r.source.x, c.centreZ - r.source.z) < c.clearRadius)) continue
+        const head = r.points[0], toe = r.points[8]
+        const dx = toe.x - head.x, dz = toe.z - head.z, span = Math.hypot(dx, dz)
+        if (span < 1) continue
+        const at = (s, h, t) => [head.x + (dx * s - dz * t) / span, head.y + h, head.z + (dz * s + dx * t) / span]
+        shots.push({ name: `channel${n++}`, label: 'open channel', eye: at(30, 14, 10), aim: at(3, 1, 0), player: at(60, 90, 30) })
+        if (n >= 2) break
+      }
+      if (owner) shots.push({ name: 'owner', label: 'owner pose, 23 Dec', ...owner })
+      return shots
+    }, { gfx, owner: type === 'alpine' && seed === 894493 ? OWNER : null })
+    await ticks(page, 120)
+    for (const shot of shots) for (const hour of hours) {
+      await page.evaluate(({ shot, hour }) => {
+        const { game, camera, player, params } = mira, V = game.camera.position.constructor
+        const eye = new V(...shot.eye), aim = new V(...(shot.aim ?? shot.player)), pos = new V(...shot.player)
+        // Park the vehicle out of frame and hold it there; only the camera is placed.
+        player.teleport(pos, 1.28)
+        player.body.setBodyType(1, true); player.body.setTranslation(pos, true)
+        game.camera.lookAt = function () {
+          this.position.copy(eye)
+          if (shot.angles) { this.rotation.set(...shot.angles, 0); this.getWorldDirection(aim); aim.add(eye) }
+          Object.getPrototypeOf(this).lookAt.call(this, aim)
+        }
+        camera.setCinematicPose(eye, aim, 80)
+        game.camera.position.copy(eye); game.camera.lookAt(aim); game.camera.fov = 80
+        camera.cinematic.look.copy(camera.cinematic.target)
+        params.set('sun.timeOfDay', hour)
+      }, { shot, hour })
+      await ticks(page, 25)
+      await page.evaluate(h => { const { shell, params } = mira; params.set('sun.timeOfDay', (h * 2 - shell.skyEnvironment().hour + 24) % 24) }, hour)
+      await ticks(page, 60)
+      const file = `${tag}-${shot.name}${hours.length > 1 ? `-h${hour}` : ''}.png`
+      await page.screenshot({ path: resolve(out, file), timeout: 30_000 })
+      frames.push({ file, type, seed, size, name: shot.name, hour, label: shot.label })
+      console.log('captured', file, shot.label)
+    }
+    await page.close()
+  }
+  // One sheet per size: a row for each world, so siblings sit side by side.
+  for (const size of sizes) {
+    const mine = frames.filter(f => f.size === size && !f.name.startsWith('inside'))
+    if (!mine.length) continue
+    const cell = size === 'phone' ? { w: 195, h: 422 } : { w: 480, h: 311 }
+    const rows = worlds.map(w => mine.filter(f => f.type === w.type && f.seed === w.seed))
+    const html = `<body style="margin:0;background:#111;color:#ddd;font:12px sans-serif">${rows.map(row => `<div style="display:flex">${row.map(f =>
+      `<figure style="margin:2px;width:${cell.w}px"><img src="file://${resolve(out, f.file)}" style="width:${cell.w}px;height:${cell.h}px;display:block"><figcaption>${f.type} ${f.seed} ${f.name}${hours.length > 1 ? ` ${f.hour}h` : ''}<br>${f.label}</figcaption></figure>`).join('')}</div>`).join('')}</body>`
+    const sheetPage = resolve(out, `sheet-${size}.html`)
+    writeFileSync(sheetPage, html)
+    const page = await browser.newPage({ viewport: { width: 1600, height: 900 } })
+    await page.goto('file://' + sheetPage)
+    await page.screenshot({ path: resolve(out, `sheet-${size}.png`), fullPage: true })
+    await page.close()
+  }
+} finally {
+  await browser.close()
+  writeFileSync(resolve(out, 'spring-mouth-shots.json'), JSON.stringify({ frames, messages }, null, 2))
+  console.log('frames', frames.length, 'messages', messages.length)
+  for (const m of messages.slice(0, 20)) console.log(m.tag, m.kind, m.text.slice(0, 200))
+}
