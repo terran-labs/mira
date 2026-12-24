@@ -40,6 +40,8 @@ export interface SceneViewSource {
   sceneView(main: THREE.PerspectiveCamera): SceneViewRequest | null
   /** The picture just drawn for the last request. It stays good until the next one is drawn. */
   sceneViewDrawn(picture: THREE.Texture): void
+  /** After the frame's own scene has been drawn, on a frame this source had a picture drawn for: to undo what it set for that draw. */
+  sceneViewEnd?(): void
 }
 
 /** Draws second views of the scene through the scene pass's own pipelines. One picture a frame. */

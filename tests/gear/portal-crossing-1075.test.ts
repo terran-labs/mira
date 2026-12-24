@@ -19,6 +19,9 @@ const drives: { name: string; setup: CrossingSetup }[] = [
   // The view that eases into the driver's seat on the way in and back out on the far side.
   { name: 'at speed, easing into the seat and out again', setup: { speed: 18, onApproach: (chase, seconds) => chase.approach(seconds) } },
   { name: 'walking pace, easing into the seat and out again', setup: { speed: 1.5, onApproach: (chase, seconds) => chase.approach(seconds) } },
+  // The view that stays on the near side until the lens itself has followed the vehicle through.
+  { name: 'at speed, the view following through the opening', setup: { speed: 18, through: true, seconds: 2.5 } },
+  { name: 'walking pace, the view following through the opening', setup: { speed: 1.5, through: true, seconds: 8 } },
   { name: 'a crawl, straight in', setup: { speed: 0.4 } },
   { name: 'at speed, glancing: 65 degrees off', setup: { speed: 18, angle: 65 } },
   { name: 'through water a metre and a half deep', setup: { speed: 5, water: 1.5 } },
@@ -30,7 +33,7 @@ const drives: { name: string; setup: CrossingSetup }[] = [
 describe('a portal crossing has no jump in the vehicle or the camera (#1075)', () => {
   for (const drive of drives) {
     it(drive.name, async () => {
-      const trace = await traceCrossing({ ...drive.setup, onTransit: (chase, turn, exit) => chase.carry(turn, exit) })
+      const trace = await traceCrossing({ onTransit: (chase, turn, exit) => chase.carry(turn, exit), ...drive.setup })
       console.log(printCrossing(drive.name, trace))
       expect(trace.at, 'the vehicle crossed').toBeGreaterThan(2)
       const jolt = trace.jolt!, ordinary = trace.ordinary
@@ -45,6 +48,15 @@ describe('a portal crossing has no jump in the vehicle or the camera (#1075)', (
       expect(jolt.boom, 'camera in the vehicle frame').toBeLessThanOrEqual(ordinary.boom * 2 + 1e-3)
       // And the camera has nothing to catch up on afterwards.
       expect(trace.after.boom, 'camera settling after').toBeLessThanOrEqual(ordinary.boom * 2 + 1e-3)
+      if (drive.setup.through) {
+        // Frames were drawn from before the crossing for a while, and the one the lens came out on
+        // is no step in where the picture is drawn from.
+        expect(trace.out, 'the lens followed the vehicle through').toBeGreaterThan(trace.at)
+        const emerge = trace.emerge!, there = trace.ordinaryOut
+        expect(emerge.camera, 'camera position as the lens comes out').toBeLessThanOrEqual(there.camera * 2 + 1e-3)
+        expect(emerge.view, 'camera view as the lens comes out').toBeLessThanOrEqual(there.view * 2 + 0.01)
+        expect(emerge.boom, 'camera in the vehicle frame as the lens comes out').toBeLessThanOrEqual(there.boom * 2 + 1e-3)
+      }
     }, 60_000)
   }
 })

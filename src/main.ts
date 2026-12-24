@@ -43,7 +43,8 @@ import { resolveVehicleConfig } from './vehicles/configs'
 import { resolveInitialVehicleKind } from './vehicles/available'
 import { botCount, botsKeepCount } from './bots/params'
 import { CAMERA_MODE, camMode, ChaseCamera, normalizeCameraMode } from './core/ChaseCamera'
-import { PORTAL_LOOK, PORTAL_WARP_LEAD, portalCrossingLook, portalWarpBlur } from './gear/portal/looks'
+import { PORTAL_LOOK, PORTAL_WARP_LEAD, portalCrossingLook, portalViewSize, portalWarpBlur } from './gear/portal/looks'
+import { PORTAL_RADIUS } from './gear/portal/portalMath'
 import { flashSwitches, sunShadowsLine } from './core/flashSwitches'
 import { recordBlankFrames } from './core/blankFrames'
 import { startFlashCounter } from './ui/flashCounter'
@@ -396,6 +397,8 @@ async function main(): Promise<void> {
 
     camera = game.add(new ChaseCamera(game, terrain), 'Chase camera')
     camera.setVehicle(player)
+    // The lens has followed its vehicle through a portal: the picture was whole across it, or it was a cut.
+    camera.passed = (turn, whole) => { if (whole) game.carryPostHistory(turn); else game.invalidatePostHistory() }
     slot.onChange((next) => camera.setVehicle(next))
     // A wrapping world carries the player, the camera and the bots across its seam.
     ;(terrain as { followSeam?: (f: unknown) => void }).followSeam?.({ get player() { return slot.current }, camera, others: () => bots.vehicles })
@@ -738,8 +741,12 @@ async function main(): Promise<void> {
     let notifyVoice: (() => void) | undefined
     const connection = startNetworking({
       game, terrain, player, audio, bots,
-      onPortalTransit: (turn, exit) => {
-        camera.carry(turn, exit)
+      onPortalTransit: (turn, exit, whole) => {
+        const through = whole && portalCrossingLook.value === PORTAL_LOOK.through
+        camera.carry(turn, { p: exit.p, n: exit.n, r: PORTAL_RADIUS }, through)
+        // Still drawn from this side, looking through the opening: nothing in the picture changes
+        // until the lens itself is through (camera.passed, below).
+        if (through) return
         if (portalCrossingLook.value === PORTAL_LOOK.warp) {
           // The cut is taken inside the blur: the camera's travel carries on through it.
           game.carryPostHistory(turn, false)
@@ -749,9 +756,14 @@ async function main(): Promise<void> {
           game.invalidatePostHistory()
         }
       },
+      portalViewBefore: () => camera.drawnBefore,
+      portalViewLost: () => camera.cutPass(),
       onPortalApproach: seconds => {
         const look = portalCrossingLook.value
         camera.approach(look === PORTAL_LOOK.seat ? seconds : null)
+        // Round behind the vehicle, so the lens goes through the opening it went through. Only
+        // where the far side is drawn: without it the crossing is a cut wherever the lens is.
+        camera.trail(look === PORTAL_LOOK.through && portalViewSize.value > 0 ? seconds : null)
         if (look === PORTAL_LOOK.warp && seconds !== null) game.surgePost(portalWarpBlur.value * (1 - seconds / PORTAL_WARP_LEAD))
       },
       nameplates: {

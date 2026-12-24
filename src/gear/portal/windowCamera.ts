@@ -76,22 +76,29 @@ export function openingWindow(radius: number, reach: PlaneBox | null, out: Plane
 }
 
 const half = new THREE.Matrix4()
+const back = new THREE.Matrix4()
+
+/** Where the pair's own turn puts the near opening's frame: the far opening's, half way round its up axis. */
+export function carriedFrame(farFrame: THREE.Matrix4, out: THREE.Matrix4): THREE.Matrix4 {
+  return out.multiplyMatrices(farFrame, back.makeRotationY(Math.PI))
+}
 
 /**
  * Stand `camera` behind the far opening, where an eye at `eye` before the near one is carried
  * to, looking straight out of the far opening with `box` (on the near opening's plane) as its
- * window. `farFrame` takes the far opening's frame to the world as it is drawn. Returns the eye's
- * distance from the plane as used, metres.
+ * window. `carried` takes the near opening's own frame to where the crossing puts it on the far
+ * side, as drawn: `carriedFrame` of the far opening for the pair's own turn, or the turn a
+ * crossing really used. Returns the eye's distance from the plane as used, metres.
  *
  * A point (x, y) on the near opening is seen at ((x - box.x0) / (box.x1 - box.x0),
  * (y - box.y0) / (box.y1 - box.y0)) of the picture, from its left and from its bottom: the picture
  * is the near opening's own face, whatever the eye does.
  */
-export function aimThroughOpening(camera: WindowCamera, farFrame: THREE.Matrix4, eye: { x: number; y: number; z: number }, box: PlaneBox): number {
+export function aimThroughOpening(camera: WindowCamera, carried: THREE.Matrix4, eye: { x: number; y: number; z: number }, box: PlaneBox): number {
   const depth = Math.max(eye.z, WINDOW_NEAR_MIN)
-  // Half way round the up axis, and back from the plane by the eye's distance.
-  half.makeRotationY(Math.PI).setPosition(-eye.x, eye.y, -depth)
-  camera.matrixWorld.multiplyMatrices(farFrame, half)
+  // The eye's own place before the near opening, carried.
+  half.makeTranslation(eye.x, eye.y, depth)
+  camera.matrixWorld.multiplyMatrices(carried, half)
   camera.matrixWorld.decompose(camera.position, camera.quaternion, camera.scale)
   camera.scale.set(1, 1, 1)
   camera.updateMatrixWorld(true)

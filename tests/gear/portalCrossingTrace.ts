@@ -14,7 +14,7 @@ import { ChaseCamera } from '../../src/core/ChaseCamera'
 import { emptyInput } from '../../src/core/Input'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, createWorld, groups, initPhysics } from '../../src/core/physics'
 import { PortalGun, type PortalVehicle } from '../../src/gear/portal/PortalGun'
-import { type PortalPose, portalTurn } from '../../src/gear/portal/portalMath'
+import { PORTAL_RADIUS, type PortalPose, portalTurn } from '../../src/gear/portal/portalMath'
 import { createVehicle, type VehicleKind } from '../../src/vehicles'
 import type { Terrain } from '../../src/world/Terrain'
 
@@ -37,6 +37,8 @@ export interface TraceFrame {
   depth: number
   /** Crossings completed by the end of this frame. */
   crossings: number
+  /** True when this frame is drawn from before the crossing (the "through" view, lens not yet out). */
+  before: boolean
 }
 
 export interface CrossingJolt {
@@ -64,6 +66,11 @@ export interface CrossingTrace {
   ordinary: CrossingJolt
   /** The largest step in the second after the crossing, the camera settling again. */
   after: CrossingJolt
+  /** Index of the first frame drawn from the far side after frames drawn from before, or -1. */
+  out: number
+  /** The step onto that frame, and the largest ordinary step in the half second either side of it. */
+  emerge: CrossingJolt | null
+  ordinaryOut: CrossingJolt
 }
 
 export interface CrossingSetup {
@@ -81,6 +88,12 @@ export interface CrossingSetup {
   height?: number
   /** Metres of water over the ground, with the pair standing in it. */
   water?: number
+  /**
+   * The "through" view: the lens swings round behind the vehicle on the way in, and frames are
+   * drawn from before the crossing until the lens has followed it through (ChaseCamera.carry).
+   * Replaces onTransit and onApproach.
+   */
+  through?: boolean
   /** Wire the camera the way the game does (main.ts). Given the gun's own arguments. */
   onTransit?: (chase: ChaseCamera, turn: THREE.Matrix4, exit: PortalPose) => void
   /** The gun's prediction each step: seconds to the crossing ahead, or null. */
@@ -167,8 +180,12 @@ export async function traceCrossing(setup: CrossingSetup): Promise<CrossingTrace
     terrain: () => terrain,
     wrapSize: () => 0,
     inHand: () => false,
-    onTransit: (turn, out) => { crossings++; setup.onTransit?.(chase, turn, out) },
-    onApproach: seconds => setup.onApproach?.(chase, seconds),
+    onTransit: (turn, out) => {
+      crossings++
+      if (setup.through) chase.carry(turn, { p: out.p, n: out.n, r: PORTAL_RADIUS }, true)
+      else setup.onTransit?.(chase, turn, out)
+    },
+    onApproach: seconds => { if (setup.through) chase.trail(seconds); else setup.onApproach?.(chase, seconds) },
   })
 
   const frames: TraceFrame[] = []
@@ -200,18 +217,26 @@ export async function traceCrossing(setup: CrossingSetup): Promise<CrossingTrace
       const p = new THREE.Vector3(bp.x, bp.y, bp.z), v = new THREE.Vector3(bv.x, bv.y, bv.z)
       const nose = new THREE.Vector3(0, 0, -1).applyQuaternion(q)
       const cam = camera.position.clone(), dir = camera.getWorldDirection(new THREE.Vector3())
-      const rel = cam.clone().sub(p).applyQuaternion(q.clone().invert())
       if (through) {
-        p.applyMatrix4(back); cam.applyMatrix4(back)
-        v.applyQuaternion(backTurn); nose.applyQuaternion(backTurn); dir.applyQuaternion(backTurn)
+        p.applyMatrix4(back)
+        v.applyQuaternion(backTurn); nose.applyQuaternion(backTurn); q.premultiply(backTurn)
+        // A frame still drawn from before the crossing is unfolded already.
+        if (!chase.drawnBefore) { cam.applyMatrix4(back); dir.applyQuaternion(backTurn) }
       }
-      frames.push({ t: time - t0, p, v, nose, cam, dir, rel, fov: camera.fov, depth: p.clone().sub(pA).dot(nA), crossings })
+      // In the vehicle's own frame, from the unfolded places: the same either side of a rigid turn.
+      const rel = cam.clone().sub(p).applyQuaternion(q.clone().invert())
+      frames.push({ t: time - t0, p, v, nose, cam, dir, rel, fov: camera.fov, depth: p.clone().sub(pA).dot(nA), crossings, before: chase.drawnBefore !== null })
     }
+    let out = -1
+    for (let i = Math.max(1, at); i < frames.length && out < 0; i++) if (frames[i - 1].before && !frames[i].before) out = i
     return {
       frames, at,
       jolt: at >= 2 ? step(frames, at) : null,
       ordinary: largest(frames, at - 30, at + 30, at),
       after: largest(frames, at + 2, at + 60, -1),
+      out,
+      emerge: out >= 2 ? step(frames, out) : null,
+      ordinaryOut: largest(frames, out - 30, out + 30, out),
     }
   } finally {
     gun.dispose(); chase.dispose(); buggy.dispose(); world.free()
@@ -231,5 +256,6 @@ export function printCrossing(name: string, trace: CrossingTrace, before = 4, af
     ? `  ${label.padEnd(18)} position ${f(j.position)} m   velocity ${f(j.velocity)} m/s   heading ${f(j.heading)} deg   camera ${f(j.camera)} m   view ${f(j.view)} deg   boom ${f(j.boom)} m`
     : `  ${label.padEnd(18)} none: the vehicle never crossed`
   lines.push(row('crossing step', trace.jolt), row('ordinary step', trace.ordinary), row('second after', trace.after))
+  if (trace.out >= 0) lines.push(`  the lens came out ${trace.out - trace.at} frames after the vehicle`, row('as it came out', trace.emerge), row('ordinary there', trace.ordinaryOut))
   return lines.join('\n')
 }

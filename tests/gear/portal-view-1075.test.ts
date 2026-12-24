@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { discInPicture } from '../../src/gear/portal/PortalView'
 import { PORTAL_RADIUS } from '../../src/gear/portal/portalMath'
-import { WindowCamera, aimThroughOpening, openingWindow, screenOnPlane, type PlaneBox } from '../../src/gear/portal/windowCamera'
+import { WindowCamera, aimThroughOpening, carriedFrame, openingWindow, screenOnPlane, type PlaneBox } from '../../src/gear/portal/windowCamera'
 
 const ONE = new THREE.Vector3(1, 1, 1)
 /** A far end somewhere else, tilted every way. */
@@ -42,7 +42,7 @@ describe('seeing through a portal (#1075)', () => {
       expect(box).not.toBeNull()
       const camera = new WindowCamera()
       camera.far = 4000
-      aimThroughOpening(camera, farFrame, eye, box)
+      aimThroughOpening(camera, carriedFrame(farFrame, new THREE.Matrix4()), eye, box)
       const win = discInPicture(PORTAL_RADIUS, box, new THREE.Vector4())
       for (const [x, y] of [[0, 0], [box[0], box[2]], [box[1], box[3]], [box[0] * 0.5, box[3] * 0.7]]) {
         // What the disc reads at that point of itself.

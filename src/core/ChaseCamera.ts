@@ -986,8 +986,26 @@ export class ChaseCamera implements System {
   private seatDue: number | null = null
   private seatWeight = 0
   private readonly seatAt = new THREE.Vector3()
-  /** The chase view's own pose under the seat ease, given back to it before it next updates. */
+  /** The chase view's own pose under whatever shaped the drawn one (the seat ease, the trail, a frame drawn from before a carry), given back to it before it next updates. */
   private readonly seatOwn = { position: new THREE.Vector3(), turn: new THREE.Quaternion(), fov: 0, near: 0, live: false }
+  /** Seconds to the crossing ahead, or null (see `trail`); how far round behind the vehicle the view is, 0 to 1. */
+  private trailDue: number | null = null
+  private trailWeight = 0
+  private readonly trailTurn = new THREE.Quaternion()
+  private readonly trailAxis = new THREE.Vector3(0, 1, 0)
+  /** After a carry with `through`: the frame is drawn from before it until the lens has come out (see `carry`). */
+  private passThrough = false
+  private passRadius = Infinity
+  private readonly passTurn = new THREE.Matrix4()
+  private readonly passBack = new THREE.Matrix4()
+  private readonly passBackTurn = new THREE.Quaternion()
+  private drawnFromBefore = false
+  /**
+   * Called on the frame the lens comes out after a carry with `through`, before that frame is
+   * drawn. `whole` says the lens came out through the opening, so the picture is whole across
+   * it and histories may be carried by `turn`; false is a cut.
+   */
+  passed: ((turn: THREE.Matrix4, whole: boolean) => void) | undefined
   private hiddenTarget: THREE.Object3D | null = null
   private hiddenVersion = 0
   /**
@@ -1112,8 +1130,16 @@ export class ChaseCamera implements System {
    * behind that plane, possibly inside the rock the opening stands on. Until it has come out past
    * the plane, the ground and rock on the far side do not lift, clip or clamp it (for at most
    * PASSING_SECONDS, in case the vehicle stops in the doorway).
+   *
+   * With `through` (and `exit`, whose `r` is the opening's radius): the vehicle has gone
+   * through an opening the far side is seen through, and the lens has not. Until the lens comes
+   * out past the plane, each frame is drawn from where the lens would be had nothing been carried:
+   * still on the near side, looking through the opening at the vehicle beyond it (`drawnBefore`).
+   * The camera's own state lives on the far side meanwhile, as without it. The frame the lens
+   * comes out on, `passed` is called. If the lens's line to the vehicle misses the opening the
+   * far side is not what it sees, and the frame goes to the far side at once: a cut.
    */
-  carry(turn: THREE.Matrix4, exit?: { p: readonly number[]; n: readonly number[] }): void {
+  carry(turn: THREE.Matrix4, exit?: { p: readonly number[]; n: readonly number[]; r?: number }, through = false): void {
     const e = turn.elements
     for (let i = 0; i < 16; i++) if (!Number.isFinite(e[i])) return
     const rot = this.carryTurn.setFromRotationMatrix(turn), camera = this.game.camera
@@ -1149,11 +1175,123 @@ export class ChaseCamera implements System {
     this.lastTeleportVehicle = vehicle
     this.lastTeleportSeq = vehicle?.teleportSeq ?? 0
     this.passing = Boolean(exit)
+    // A frame drawn from before an earlier carry cannot also be drawn from before this one.
+    if (this.passThrough) this.endPass(false)
     if (exit) {
       this.passPoint.set(exit.p[0], exit.p[1], exit.p[2])
       this.passNormal.set(exit.n[0], exit.n[1], exit.n[2])
       this.passingSince = this.elapsed
+      if (through) {
+        this.passThrough = true
+        this.passRadius = exit.r ?? Infinity
+        this.passTurn.copy(turn)
+        this.passBack.copy(turn).invert()
+        this.passBackTurn.setFromRotationMatrix(this.passBack)
+      }
     }
+  }
+
+  /**
+   * While the frame is drawn from before the last carry (`carry` with `through`): the move
+   * from the world as it now is to the world that frame shows. Null on every other frame.
+   */
+  get drawnBefore(): THREE.Matrix4 | null { return this.drawnFromBefore ? this.passBack : null }
+
+  /**
+   * The opening a frame is being drawn through has closed, or its far side cannot be drawn:
+   * the frame goes to the far side at once. Nothing happens on any other frame.
+   */
+  cutPass(): void { if (this.passThrough) this.endPass(false) }
+
+  private endPass(whole: boolean): void {
+    this.passThrough = false
+    this.drawnFromBefore = false
+    this.passed?.(this.passTurn, whole)
+  }
+
+  /** Keep the chase view's own pose before the drawn one is shaped, once a frame. */
+  private keepOwn(): void {
+    const own = this.seatOwn, camera = this.game.camera
+    if (own.live) return
+    own.position.copy(camera.position); own.turn.copy(camera.quaternion); own.fov = camera.fov; own.near = camera.near; own.live = true
+  }
+
+  /** Everything laid over the chase view's own pose for the frame about to be drawn. */
+  private shapeDrawn(dt: number): void {
+    this.seatOwn.live = false
+    this.easeToSeat(dt)
+    this.easeToTrail(dt)
+    this.drawBefore()
+  }
+
+  /**
+   * Swing round to straight behind the vehicle ahead of a crossing, and back out after it (#1075).
+   * `seconds` is the time until the vehicle passes through an opening on its present path, given
+   * afresh each frame, or null when none is ahead. A lens straight behind the vehicle follows it
+   * through the opening it went through; one off its shoulder would pass beside it. The view is
+   * turned about the vehicle, so the vehicle stays where it was on screen. It keeps its height and
+   * distance, begins `camera.seatEase` seconds ahead, stays behind while a frame is still drawn
+   * from before a carry, and eases back to where the player had it. Orbit view only.
+   */
+  trail(seconds: number | null): void {
+    this.trailDue = seconds !== null && Number.isFinite(seconds) ? Math.max(0, seconds) : null
+  }
+
+  private easeToTrail(dt: number): void {
+    if (this.held) return
+    const camera = this.game.camera, target = this.target
+    const vehicle = target && this.vehicle?.object === target ? this.vehicle : null
+    const lead = camSeatEase.value
+    const able = vehicle !== null && lead > 0 && !this.cinematic && !this.scopeHeld && normalizeCameraMode(camMode.value) === CAMERA_MODE.orbit
+    const wanted = !able ? 0 : this.passThrough ? 1 : this.trailDue !== null ? clamp(1 - this.trailDue / lead, 0, 1) : 0
+    if (!able) this.trailWeight = 0
+    else if (wanted > this.trailWeight) this.trailWeight = Math.min(wanted, this.trailWeight + 2 * dt / lead)
+    else this.trailWeight = Math.max(wanted, this.trailWeight - dt / lead)
+    if (!(this.trailWeight > 0) || !target) return
+    // The way it is going over the ground; at a crawl its nose says so better than its velocity.
+    let fx = this.steady.x, fz = this.steady.z
+    if (fx * fx + fz * fz < 1) {
+      const q = target.quaternion
+      const nx = -2 * (q.x * q.z + q.w * q.y), nz = -(1 - 2 * (q.x * q.x + q.y * q.y))
+      const back = fx * nx + fz * nz < -0.04 ? -1 : 1
+      fx = nx * back; fz = nz * back
+    }
+    const ox = camera.position.x - target.position.x, oz = camera.position.z - target.position.z
+    if (fx * fx + fz * fz < 1e-6 || ox * ox + oz * oz < 0.25) return
+    const off = Math.atan2(-fx, -fz) - Math.atan2(ox, oz)
+    const w = this.trailWeight * this.trailWeight * (3 - 2 * this.trailWeight)
+    const angle = Math.atan2(Math.sin(off), Math.cos(off)) * w
+    if (Math.abs(angle) < 1e-5) return
+    this.keepOwn()
+    this.trailTurn.setFromAxisAngle(this.trailAxis, angle)
+    camera.position.sub(target.position).applyQuaternion(this.trailTurn).add(target.position)
+    camera.quaternion.premultiply(this.trailTurn)
+  }
+
+  /** After a carry with `through`: draw this frame from before the carry while the lens has yet to come out. */
+  private drawBefore(): void {
+    this.drawnFromBefore = false
+    if (!this.passThrough) return
+    const camera = this.game.camera, p = this.passPoint, n = this.passNormal, c = camera.position
+    const depth = (c.x - p.x) * n.x + (c.y - p.y) * n.y + (c.z - p.z) * n.z
+    if (!this.passing || this.held || this.cinematic) { this.endPass(false); return }
+    // Out past the plane: this frame is drawn from where the lens is, and the picture is whole across it.
+    if (depth >= 0) { this.endPass(true); return }
+    const target = this.target
+    if (target) {
+      const t = target.position
+      const ahead = (t.x - p.x) * n.x + (t.y - p.y) * n.y + (t.z - p.z) * n.z
+      if (ahead > 0) {
+        // Where the lens's line to the vehicle meets the plane: inside the opening, or it is not seeing the far side.
+        const k = -depth / (ahead - depth)
+        const x = c.x + (t.x - c.x) * k - p.x, y = c.y + (t.y - c.y) * k - p.y, z = c.z + (t.z - c.z) * k - p.z
+        if (x * x + y * y + z * z > this.passRadius * this.passRadius) { this.endPass(false); return }
+      }
+    }
+    this.keepOwn()
+    camera.position.applyMatrix4(this.passBack)
+    camera.quaternion.premultiply(this.passBackTurn)
+    this.drawnFromBefore = true
   }
 
   /** The planet's radius as the camera arm is laid over it, or Infinity where the arm is straight. */
@@ -1203,7 +1341,6 @@ export class ChaseCamera implements System {
 
   private easeToSeat(dt: number): void {
     const own = this.seatOwn
-    own.live = false
     if (this.held) return
     const camera = this.game.camera, target = this.target
     const vehicle = target && this.vehicle?.object === target ? this.vehicle : null
@@ -1214,7 +1351,7 @@ export class ChaseCamera implements System {
     else if (wanted > this.seatWeight) this.seatWeight = Math.min(wanted, this.seatWeight + 2 * dt / lead)
     else this.seatWeight = Math.max(wanted, this.seatWeight - dt / lead)
     if (!(this.seatWeight > 0) || !target || !vehicle) return
-    own.position.copy(camera.position); own.turn.copy(camera.quaternion); own.fov = camera.fov; own.near = camera.near; own.live = true
+    this.keepOwn()
     const w = this.seatWeight * this.seatWeight * (3 - 2 * this.seatWeight)
     const ride = vehicle.ridePosition ?? vehicle.ridePos
     if (ride) ride.getWorldPosition(this.seatAt)
@@ -1228,6 +1365,8 @@ export class ChaseCamera implements System {
   /** True while the lens has not yet come out past the plane its vehicle was carried out of. */
   private lensPassing(): boolean {
     if (!this.passing) return false
+    // While the frame is drawn from before the carry, until the drawn lens itself is out (drawBefore).
+    if (this.passThrough) return true
     const d = this.desired, p = this.passPoint, n = this.passNormal
     const behind = (d.x - p.x) * n.x + (d.y - p.y) * n.y + (d.z - p.z) * n.z < 0
     if (!behind || this.elapsed - this.passingSince > PASSING_SECONDS) this.passing = false
@@ -1264,6 +1403,7 @@ export class ChaseCamera implements System {
     this.lastManual = -Infinity
     this.blend = null
     this.passing = false
+    if (this.passThrough) this.endPass(false)
     if (this.directed) { this.directed = false; this.cinematic = null }
     this.snapped = true
     this.lastTeleportVehicle = vehicle
@@ -1844,7 +1984,7 @@ export class ChaseCamera implements System {
     // handing back), and a blend begun this frame must shape this frame too, or the view
     // would show the bare chase pose for one frame before easing toward it.
     const blend = this.blend
-    if (!blend) { this.easeToSeat(safeDt); return }
+    if (!blend) { this.shapeDrawn(safeDt); return }
     if (this.cinematic) { this.blend = null; return }
     if (blend.own) {
       blend.own.position.copy(camera.position)
@@ -1861,7 +2001,7 @@ export class ChaseCamera implements System {
     camera.quaternion.slerpQuaternions(blend.turn, blend.own.turn, w)
     camera.fov = THREE.MathUtils.lerp(blend.fov, blend.own.fov, w); camera.updateProjectionMatrix()
     if (t >= 1) this.blend = null
-    this.easeToSeat(safeDt)
+    this.shapeDrawn(safeDt)
   }
   private follow(dt: number): void {
     this.pausedFramingActive = false
@@ -1923,6 +2063,7 @@ export class ChaseCamera implements System {
     if (!Number.isFinite(this.velocity.x + this.velocity.y + this.velocity.z)) this.velocity.set(0, 0, 0)
     if (reset) {
       this.passing = false
+      if (this.passThrough) this.endPass(false)
       const tq = target.quaternion
       this.direction.set(-2 * (tq.x * tq.z + tq.w * tq.y), -2 * (tq.y * tq.z - tq.w * tq.x), -(1 - 2 * (tq.x * tq.x + tq.y * tq.y)))
       this.yaw = Math.atan2(-this.direction.x, -this.direction.z); this.pitch = 0

@@ -14,6 +14,13 @@
  * screen and larger than MIN_SHARE of its height, and nothing otherwise. The size is the quality
  * level's (PRESET_TABLE); 0 draws none.
  *
+ * A vehicle half way through an opening is drawn on both sides of it. Before its middle has
+ * crossed, the picture also draws it where the pair's turn puts it, so its nose is seen coming
+ * out of the far end. After a crossing taken with the "through" view (ChaseCamera.carry), the
+ * frame is still drawn from the near side while the vehicle is really at the far end: the
+ * picture is then laid by the very turn the crossing used, and the frame's own draw shows the
+ * vehicle where it would have been on the near side, its tail still going in.
+ *
  * What the picture is not:
  *  - It is where the pair's turn alone takes the eye. A crossing also adds a lead where rock is
  *    close behind an opening, and a lift to clear the ground (PortalGun.cross), so by a wall the
@@ -30,13 +37,28 @@ import { cameraInLava, cameraInWater } from '../../world/water/daylight'
 import { portalViewSize } from './looks'
 import { PORTAL_RADIUS } from './portalMath'
 import { portalViewGate, type PortalMaterialRig } from './portalMesh'
-import { WINDOW_NEAR_MIN, WindowCamera, aimThroughOpening, openingWindow, screenOnPlane, type PlaneBox } from './windowCamera'
+import { WINDOW_NEAR_MIN, WindowCamera, aimThroughOpening, carriedFrame, openingWindow, screenOnPlane, type PlaneBox } from './windowCamera'
 
 /** One end of a pair as it is drawn. */
 export interface PortalViewEnd {
   readonly mesh: THREE.Mesh
   readonly rig: PortalMaterialRig
 }
+
+/** What the view asks of whoever owns the portals. */
+export interface PortalViewHooks {
+  /** Each linked opening with its other end, both ways round. */
+  ends(): Iterable<readonly [near: PortalViewEnd, far: PortalViewEnd]>
+  /** The player's own vehicle as it is drawn, and how far its hull reaches from its middle, metres. */
+  hull?(): { object: THREE.Object3D; reach: number } | null
+  /** While the frame is drawn from before the last crossing: the move from the world as it is to the world drawn (ChaseCamera.drawnBefore). */
+  viewBefore?(): THREE.Matrix4 | null
+  /** Such a frame has lost its far side (the opening closed, or cannot be drawn): the view must cut to it. */
+  viewLost?(): void
+}
+
+/** A picture this good is one a frame can be drawn through (canPass). */
+const WHOLE = 0.9
 
 /** An opening smaller than this share of the screen's height is gas: too small to be worth a scene. */
 const MIN_SHARE = 0.05
@@ -60,6 +82,8 @@ const frustum = new THREE.Frustum()
 const ball = new THREE.Sphere()
 const reachBox: PlaneBox = [0, 0, 0, 0]
 const windowBox: PlaneBox = [0, 0, 0, 0]
+const carried = new THREE.Matrix4()
+const spin = new THREE.Quaternion()
 
 /** An end's own frame (x right, y up, z out of its front, metres) to the world as it is drawn over the curve. */
 function drawnFrame(end: PortalViewEnd, out: THREE.Matrix4): THREE.Matrix4 {
@@ -93,9 +117,19 @@ export class PortalView implements SceneViewSource {
   private drawn = false
   private hidden: THREE.Mesh | null = null
   private readonly request: SceneViewRequest
+  /** A crossing the frame is still drawn from before: the two ends, the turn it used and the vehicle. */
+  private passage: { entry: PortalViewEnd; exit: PortalViewEnd; turn: THREE.Matrix4; hull: THREE.Object3D } | null = null
+  /** The vehicle and the move that puts it on the far side for the picture, or on the near side for the frame. */
+  private beyond: THREE.Object3D | null = null
+  private readonly beyondBy = new THREE.Matrix4()
+  private ghost: THREE.Object3D | null = null
+  private readonly ghostBy = new THREE.Matrix4()
+  /** The vehicle's true place while it is drawn at another. */
+  private moved: THREE.Object3D | null = null
+  private readonly trueAt = new THREE.Vector3()
+  private readonly trueTurn = new THREE.Quaternion()
 
-  /** `ends` gives each linked opening with its other end, both ways round. */
-  constructor(private readonly ends: () => Iterable<readonly [near: PortalViewEnd, far: PortalViewEnd]>) {
+  constructor(private readonly hooks: PortalViewHooks) {
     this.camera.name = 'portal-view'
     const camera = this.camera
     const self = this
@@ -106,22 +140,79 @@ export class PortalView implements SceneViewSource {
         // A portal inside the picture is gas, and the far end's own ring is the frame of the picture already.
         portalViewGate.value = 0
         if (self.hidden) self.hidden.visible = false
+        if (self.beyond) self.move(self.beyond, self.beyondBy)
       },
       after() {
         portalViewGate.value = 1
         if (self.hidden) self.hidden.visible = true
         self.hidden = null
+        self.unmove()
+        // For the frame's own draw, until sceneViewEnd.
+        if (self.ghost) self.move(self.ghost, self.ghostBy)
       },
     }
   }
 
+  /** Draw `hull` somewhere else for one draw of the scene. */
+  private move(hull: THREE.Object3D, by: THREE.Matrix4): void {
+    this.unmove()
+    this.moved = hull
+    this.trueAt.copy(hull.position); this.trueTurn.copy(hull.quaternion)
+    hull.position.applyMatrix4(by)
+    hull.quaternion.premultiply(spin.setFromRotationMatrix(by))
+    hull.updateMatrixWorld(true)
+  }
+
+  private unmove(): void {
+    const hull = this.moved
+    if (!hull) return
+    this.moved = null
+    hull.position.copy(this.trueAt); hull.quaternion.copy(this.trueTurn)
+    hull.updateMatrixWorld(true)
+  }
+
+  sceneViewEnd(): void { this.unmove() }
+
+  /** True when `entry` shows its far side well enough for a frame to be drawn through it. */
+  canPass(entry: PortalViewEnd): boolean {
+    return this.live === entry && this.drawn && entry.rig.uView.value >= WHOLE
+  }
+
+  /**
+   * The vehicle `hull` has just been carried from `entry` to `exit` by `turn`, and frames
+   * will go on being drawn from before that (hooks.viewBefore) until the lens is through.
+   */
+  pass(entry: PortalViewEnd, exit: PortalViewEnd, turn: THREE.Matrix4, hull: THREE.Object3D): void {
+    this.passage = { entry, exit, turn: turn.clone(), hull }
+  }
+
   sceneView(main: THREE.PerspectiveCamera): SceneViewRequest | null {
+    const request = this.choose(main)
+    // A frame drawn from before a crossing, and no far side to show through the opening: it is a cut after all.
+    if (!request && this.passage) this.lose()
+    return request
+  }
+
+  private lose(): void {
+    this.passage = null
+    this.hooks.viewLost?.()
+  }
+
+  private choose(main: THREE.PerspectiveCamera): SceneViewRequest | null {
     this.asked = null
+    this.beyond = null
+    this.ghost = null
+    let passage = this.passage
+    const before = passage ? this.hooks.viewBefore?.() ?? null : null
+    // The lens is through, or the crossing was a cut after all.
+    if (passage && !before) this.passage = passage = null
     if (!(portalViewSize.value > 0) || cameraInWater.value || cameraInLava.value) return null
     copyCurveState(bend)
     main.updateMatrixWorld()
     let best: PortalViewEnd | null = null, bestFar: PortalViewEnd | null = null, bestShare = 0, bestScore = 0
-    for (const [near, far] of this.ends()) {
+    // The opening the frame is being drawn through has the picture, whatever else is in view.
+    if (passage) { best = passage.entry; bestFar = passage.exit; bestShare = 1 }
+    else for (const [near, far] of this.hooks.ends()) {
       if (!near.mesh.visible || !far.mesh.visible) continue
       drawnFrame(near, nearFrame)
       centre.setFromMatrixPosition(nearFrame)
@@ -151,7 +242,25 @@ export class PortalView implements SceneViewSource {
     if (!box) return null
 
     this.camera.far = main.far
-    aimThroughOpening(this.camera, drawnFrame(bestFar, farFrame), eye, box)
+    if (passage && before) {
+      // By the turn the crossing used, lead and lift and all, so the far side is drawn from exactly
+      // where the lens will be when it comes out; and the vehicle on the near side for the frame itself.
+      carried.compose(best.mesh.position, best.mesh.quaternion, ONE).premultiply(passage.turn).premultiply(rigidCurveMatrix(bend, bestFar.mesh.position, rigid))
+      this.ghost = passage.hull
+      this.ghostBy.copy(before)
+    } else {
+      carriedFrame(drawnFrame(bestFar, farFrame), carried)
+      // A vehicle whose nose is already through this opening is drawn coming out of the far end too.
+      const hull = this.hooks.hull?.()
+      if (hull) {
+        centre.copy(hull.object.position).applyMatrix4(toNear)
+        if (centre.z > 0 && centre.z < hull.reach && centre.x * centre.x + centre.y * centre.y < radius * radius) {
+          this.beyond = hull.object
+          this.beyondBy.multiplyMatrices(carried, toNear)
+        }
+      }
+    }
+    aimThroughOpening(this.camera, carried, eye, box)
     discInPicture(radius, box, best.rig.uWindow.value)
     this.asked = best
     this.liveShare = bestShare
@@ -192,9 +301,12 @@ export class PortalView implements SceneViewSource {
     end.rig.uView.value = 0
     if (this.live === end) this.live = null
     if (this.asked === end) this.asked = null
+    if (this.passage && (this.passage.entry === end || this.passage.exit === end)) this.lose()
   }
 
   dispose(): void {
+    this.unmove()
+    if (this.passage) this.lose()
     if (this.live) this.live.rig.uView.value = 0
     this.live = null
     this.asked = null

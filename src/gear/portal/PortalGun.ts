@@ -75,8 +75,14 @@ export interface PortalGunHooks {
   /**
    * The local vehicle has just been carried through a pair by `turn`, out of `exit` (imaged to
    * where it landed). Whatever follows the vehicle, the camera first, goes through the same turn.
+   * `whole` says the far side was already seen through the opening it went into, so a frame can
+   * go on being drawn from before the crossing until the lens is through too (`viewBefore`).
    */
-  onTransit?(turn: THREE.Matrix4, exit: PortalPose): void
+  onTransit?(turn: THREE.Matrix4, exit: PortalPose, whole: boolean): void
+  /** While the frame is drawn from before the last crossing: the move from the world as it is to the world drawn. */
+  viewBefore?(): THREE.Matrix4 | null
+  /** The far side can no longer be drawn for a frame still drawn from before a crossing: the view must cut. */
+  viewLost?(): void
   /**
    * Each step: seconds until the local vehicle passes through an opening on its present path, or
    * null when none is ahead (portalMath.predictCrossing). For a view that prepares for a crossing.
@@ -162,7 +168,15 @@ export class PortalGun implements System {
   private readonly unwarm: () => void
   private readonly unparam: () => void
   /** The far side seen through a linked opening (PortalView.ts). */
-  private readonly view = new PortalView(() => this.linkedEnds())
+  private readonly view = new PortalView({
+    ends: () => this.linkedEnds(),
+    hull: () => {
+      const vehicle = this.hooks.localVehicle()
+      return vehicle ? { object: vehicle.object, reach: this.reachOf(vehicle, vehicle.bottomOffset ?? 0.9) } : null
+    },
+    viewBefore: () => this.hooks.viewBefore?.() ?? null,
+    viewLost: () => this.hooks.viewLost?.(),
+  })
 
   private fireWas = false
   private nextTouchSlot: 0 | 1 = 0
@@ -605,7 +619,12 @@ export class PortalGun implements System {
     }
     // Land on the canonical copy of a wrapping world, inside its live colliders.
     land = turnPoint(turn, curr)
-    if (size > 0) turn = shiftTurn(turn, wrapCoord(land.x, size) - land.x, 0, wrapCoord(land.z, size) - land.z)
+    const wrapX = size > 0 ? wrapCoord(land.x, size) - land.x : 0, wrapZ = size > 0 ? wrapCoord(land.z, size) - land.z : 0
+    if (size > 0) turn = shiftTurn(turn, wrapX, 0, wrapZ)
+    // A frame can be drawn from before this crossing only where both ends are drawn as one place
+    // either side of it: not when the landing wrapped the world, nor across half of it.
+    const whole = this.view.canPass(from) && wrapX === 0 && wrapZ === 0 &&
+      (size <= 0 || (Math.abs(land.x - curr.x) < size * 0.45 && Math.abs(land.z - curr.z) < size * 0.45))
     for (let i = 0; i < 16; i++) if (!Number.isFinite(turn[i])) return false
 
     _tmpMat.fromArray(turn)
@@ -622,7 +641,13 @@ export class PortalGun implements System {
     this.burstSparks(exitLocal, to.slot, 24)
     emitDisturbance(exitLocal.p[0], exitLocal.p[1], exitLocal.p[2], 3.5, this.hooks.self(), DISTURBANCE_LASER)
     try { this.hooks.cue?.('portalTransit', _tmpSparkPos.set(out.x, out.y, out.z)) } catch { /* audio cue optional */ }
-    this.hooks.onTransit?.(_tmpMat, exitLocal)
+    if (whole) this.view.pass(from, to, _tmpMat, vehicle.object)
+    // Where the turn put the entry's own plane: the exit's, moved out by any lead. The lens is
+    // through once it is past that, which is also when it is clear of the rock a lead was for.
+    const passed: PortalPose = lead > 0
+      ? { p: [exitLocal.p[0] + exitLocal.n[0] * lead, exitLocal.p[1] + exitLocal.n[1] * lead, exitLocal.p[2] + exitLocal.n[2] * lead], n: exitLocal.n, up: exitLocal.up }
+      : exitLocal
+    this.hooks.onTransit?.(_tmpMat, passed, whole)
     return true
   }
 

@@ -246,7 +246,11 @@ export interface NetContext {
    * The local vehicle was carried through a portal pair by `turn`, out of `exit` (#1075): carry
    * the camera through the same turn.
    */
-  onPortalTransit?(turn: THREE.Matrix4, exit: PortalPose): void
+  onPortalTransit?(turn: THREE.Matrix4, exit: PortalPose, whole: boolean): void
+  /** While the frame is drawn from before the last crossing (ChaseCamera.drawnBefore). */
+  portalViewBefore?(): THREE.Matrix4 | null
+  /** The far side can no longer be drawn for such a frame: cut to it (ChaseCamera.cutPass). */
+  portalViewLost?(): void
   /** Seconds until the local vehicle goes through a portal on its present path, or null (#1075). */
   onPortalApproach?(seconds: number | null): void
   /** Reset transient vehicle modes (Zorb, wings, flight, heat) before a fresh spawn arrival. */
@@ -797,8 +801,10 @@ export class NetClient implements System {
       inHand: () => this.gear.current === 'portal',
       cue: (name, at) => this.gearCue(name, at),
       onApproach: seconds => this.ctx.onPortalApproach?.(seconds),
-      onTransit: (turn, exit) => {
-        this.ctx.onPortalTransit?.(turn, exit)
+      viewBefore: () => this.ctx.portalViewBefore?.() ?? null,
+      viewLost: () => this.ctx.portalViewLost?.(),
+      onTransit: (turn, exit, whole) => {
+        this.ctx.onPortalTransit?.(turn, exit, whole)
         if (this.connected && !this.heartbeat.paused && !document.hidden && !this.arrivalSpawnNeeded && !this.pendingPadStack) {
           this.sendTimer = 0
           this.sendState()

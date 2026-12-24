@@ -1313,8 +1313,13 @@ export class PostChain {
       this.drewGraph = false
       this.setGraphEffectsActive(false)
       throw error
+    } finally {
+      const drawn = this.sceneViewOpen
+      this.sceneViewOpen = null
+      drawn?.sceneViewEnd?.()
     }
   }
+  private sceneViewOpen: SceneViewSource | null = null
 
   private bindScope(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera): void {
     const backend = renderer.backend
@@ -1829,6 +1834,7 @@ export class PostChain {
         this.sharedAoTexNode.value = SHED_AO_WHITE_TEX
         this.sharedContactTexNode.value = SHED_CONTACT_WHITE_TEX
         this.sharedVelocity.sideView = true
+        this.sceneViewOpen = source
         source.sceneViewDrawn(this.sceneViewPass.draw(renderer, scene, request, built.scenePass as never))
       } finally {
         this.sharedVelocity.sideView = false
