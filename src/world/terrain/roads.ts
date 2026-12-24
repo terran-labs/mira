@@ -29,8 +29,9 @@ import {
 import { hash2, perlin, rng, smoothstep, subSeed } from './noise'
 import { TURN_GENTLE, TURN_HAIRPIN, normalize2, sq, steer, withinPolyline } from './raster'
 import { HeightSampler } from './sampler'
+import { ALPINE_VALLEY_START } from './alpineValley'
 import { ROAD_WIDTH, ROAD_FLAT_HALF, ROAD_SHOULDER, MAX_GRADE } from './roadConstants'
-import { arrivingApproaches, gradeTurnouts, planLap, roadArrivalsOn, summitTurnout } from './roadArrivals'
+import { arrivingApproaches, gradeTurnouts, planLap, readDisc, roadArrivalsOn, summitTurnout, TURNOUT_RADIUS } from './roadArrivals'
 // Preserve existing callers while keeping eager dimension reads outside the pass cycle.
 export { FORD_DEPTH, ROAD_WIDTH, ROAD_FLAT_HALF, ROAD_SHOULDER, MAX_GRADE } from './roadConstants'
 
@@ -343,11 +344,19 @@ function footRoad(data: TerrainData, s: HeightSampler): Road {
   return { kind: 'plain', closed: true, width: ROAD_WIDTH, points, fords: [] }
 }
 
-/** A road from each outer overlook to the foot ring. */
-function approachRoads(data: TerrainData, s: HeightSampler, foot: Road): Road[] {
+/**
+ * A road from each outer overlook to the foot ring, in a straight meander whatever the ground:
+ * the classic outer roads. With roads that arrive (#1009) the outer roads are planned from the
+ * ground instead (roadArrivals.ts), and this is called for one direction of one world only
+ * (`only`): the surveyed Alpine valley's approach, which the valley's route and ascent are
+ * surveyed along and which is therefore laid exactly as it always was (surveyApproach below).
+ * It is not dead code and must outlive the classic roads' removal for that reason.
+ */
+function approachRoads(data: TerrainData, s: HeightSampler, foot: Road, only?: number): Road[] {
   const L = data.layout
   const roads: Road[] = []
   for (let i = 1; i < L.routeAnchors.length; i++) {
+    if (only !== undefined && i !== only) continue
     const p = L.routeAnchors[i]
     const pz = p.z - L.volcano.z
     const padR = Math.sqrt(p.x * p.x + pz * pz)
@@ -376,6 +385,28 @@ function approachRoads(data: TerrainData, s: HeightSampler, foot: Road): Road[] 
     roads.push({ kind: 'plain', closed: false, width: ROAD_WIDTH, points, fords: [] })
   }
   return roads
+}
+
+/**
+ * The surveyed Alpine valley's approach (#1009): the one classic approach road the valley's route,
+ * ascent and lakeside start are surveyed along (alpineValley.ts), laid as it always was from the
+ * foot ring out to the arrival point and no further. The classic road ran on past that point to
+ * its route anchor; nothing read that tail, and it ended at a wall. The end at the arrival point
+ * is a turnout, like any other outer road's arrival. Null where the direction's classic road does
+ * not pass the arrival point, and the direction is then planned like the rest.
+ */
+function surveyApproach(data: TerrainData, s: HeightSampler, foot: Road, anchor: number): Road | null {
+  const road = approachRoads(data, s, foot, anchor)[0]
+  if (!road) return null
+  let first = -1, best = sq(road.width / 2)
+  for (let i = 0; i < road.points.length; i++) {
+    const d = sq(road.points[i].x - ALPINE_VALLEY_START.x) + sq(road.points[i].z - ALPINE_VALLEY_START.z)
+    if (d <= best) { best = d; first = i }
+  }
+  if (first < 0 || road.points.length - first < 8) return null
+  road.points = road.points.slice(first)
+  road.arrives = 'viewpoint'
+  return road
 }
 
 const ROAD_BOX_CHUNK = 16
@@ -1381,10 +1412,21 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
   curve(u, side * 0.11 * R, u + 0.035 * R, side * 0.2 * R, u + 0.06 * R, side * 0.29 * R)
   // The spur as it has always been drawn. With roads that arrive the summit road ends at a place
   // the ground can hold (#1009): on this spur, short of its end, or at the landing with no spur.
-  const place = roadArrivalsOn(data) ? summitTurnout(data, s, points.map(p => ({ ...p })), main) : null
+  // (Not on the surveyed valley: its route and its ascent run on the climb's top and this spur.)
+  const surveyed = roadArrivalsOn(data) ? data.layout.surveyAnchor ?? 0 : 0
+  const place = roadArrivalsOn(data) && !surveyed ? summitTurnout(data, s, points.map(p => ({ ...p })), main) : null
   profile(points, false, last.y)
   let rim: Road | null = { kind: 'rim', points, width: ROAD_WIDTH, closed: false, fords: [] }
   data.summitRim = rim
+  if (surveyed) {
+    // A classic top, said so: the climb and the spur as surveyed.
+    const end = points[points.length - 1]
+    const disc = readDisc((x, z) => s.heightAt(x, z), end.x, end.z, ROAD_FLAT_HALF, 1, end.y)
+    data.roadSummit = {
+      x: end.x, y: end.y, z: end.z, radius: ROAD_FLAT_HALF, relief: disc.relief, view: disc.view, where: 'classic', cut: 0,
+      refused: 'kept as surveyed (the Alpine valley route runs on it)',
+    }
+  }
   if (place && data.roadSummit && !data.roadSummit.refused) {
     profile(place.points, false, last.y, place.endY)
     rim = place.points.length >= 2 ? { ...rim, points: place.points } : null
@@ -1407,8 +1449,11 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
   alignCrossing(main, foot)
   const outsideOutlet = (road: Road) => road.points.every(p => rayDist2D(p.x - v.x, p.z - v.z, sx, sz) >= clearance)
   planLap(data, 'trunk roads')
+  const survey = surveyed ? surveyApproach(data, s, foot, surveyed) : null
+  const kept = survey && outsideOutlet(survey) ? survey : null
+  if (kept) (data.roadTurnouts ??= []).push({ x: kept.points[0].x, y: kept.points[0].y, z: kept.points[0].z, radius: TURNOUT_RADIUS })
   const laid = roadArrivalsOn(data)
-    ? arrivingApproaches(data, s, foot, main, (x, z) => rayDist2D(x - v.x, z - v.z, sx, sz) < clearance)
+    ? arrivingApproaches(data, s, foot, main, (x, z) => rayDist2D(x - v.x, z - v.z, sx, sz) < clearance, kept ? { index: surveyed, road: kept } : undefined)
     : undefined
   const approaches = laid ? laid.filter((road): road is Road => !!road) : approachRoads(data, s, foot).filter(outsideOutlet)
   if (!laid) planLap(data, 'classic approaches')

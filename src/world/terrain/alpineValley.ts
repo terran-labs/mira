@@ -31,6 +31,26 @@ export function alpineValleyCover(x: number, y: number, z: number, flowers: bool
   return flowers ? (0.52 + meadow * 0.48) * (1 - 0.72 * scree) : 1 - 0.55 * scree
 }
 
+/**
+ * The outer road direction the survey follows: the route anchor (1 and up) whose ray out from the
+ * mountain passes nearest the fixed arrival point, or 0 where none passes within the 80 m an
+ * approach may wander off its ray. With roads that arrive (#1009) every other outer road on the
+ * world is planned from the ground; this one direction keeps its classic approach, from the foot
+ * ring out to the arrival point, because the route, the ascent and the lakeside start are surveyed
+ * along it (roads.ts, surveyApproach).
+ */
+export function alpineValleyAnchor(anchors: readonly { dirX: number; dirZ: number }[], mountain: { x: number; z: number }): number {
+  const dx = ALPINE_VALLEY_START.x - mountain.x, dz = ALPINE_VALLEY_START.z - mountain.z
+  let best = 0, off = 80
+  for (let i = 1; i < anchors.length; i++) {
+    const a = anchors[i]
+    if (dx * a.dirX + dz * a.dirZ <= 0) continue
+    const across = Math.abs(dz * a.dirX - dx * a.dirZ)
+    if (across < off) { off = across; best = i }
+  }
+  return best
+}
+
 function nearest(points: readonly RoadPoint[], x: number, z: number): number {
   let result = 0, best = Infinity
   for (let i = 0; i < points.length; i++) {
@@ -56,7 +76,8 @@ export function alpineValleyApproach(data: TerrainData): RoadPoint[] {
   if (!alpineValleyActive(data)) return []
   const { x, z } = ALPINE_VALLEY_START
   const plains = data.roads.filter(road => road.kind === 'plain')
-  const foot = plains.reduce<Road | undefined>((best, road) => !best || road.points.length > best.points.length ? road : best, undefined)
+  // (Not an outer road: one planned from the ground, #1009, can be longer than the foot ring.)
+  const foot = plains.filter(road => !road.arrives).reduce<Road | undefined>((best, road) => !best || road.points.length > best.points.length ? road : best, undefined)
   const climb = data.roads.find(road => road.kind === 'volcano')
   const rim = data.summitRim ?? data.roads.find(road => road.kind === 'rim')
   if (!foot || !climb || !rim) return []

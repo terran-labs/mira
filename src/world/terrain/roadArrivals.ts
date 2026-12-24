@@ -213,7 +213,7 @@ const SADDLE_CROSS = 1.2
 export const ROAD_CLEAR = 44
 /** The furthest a road's surface may sit from the natural ground: no trench, no causeway. */
 export const MAX_EARTHWORK = 9
-const TURNOUT_RADIUS = 16
+export const TURNOUT_RADIUS = 16
 /**
  * The summit turnout may shrink to this where 16 m finds no ground. The longest wheeled builds are
  * the six wheelers (4.4 m from the first axle to the last, Cyber.ts and omegaChassis.ts). At the
@@ -750,10 +750,12 @@ export function summitTurnout(data: TerrainData, s: HeightSampler, spur: RoadPoi
 /**
  * Plan the outer roads. Returns one entry per route anchor (entry 0, the arrival pad's own road,
  * is always null): the road laid in that direction, or null where none arrives.
- * `keepOut` marks ground no road may enter (the outflow).
+ * `keepOut` marks ground no road may enter (the outflow). `reserved` is a direction whose road is
+ * laid already and handed back in its place (the surveyed Alpine valley's approach, roads.ts).
  */
 export function arrivingApproaches(
   data: TerrainData, s: HeightSampler, foot: Road, main: Road, keepOut: (x: number, z: number) => boolean,
+  reserved?: { index: number; road: Road },
 ): (Road | null)[] {
   const L = data.layout, v = L.volcano, half = data.size / 2
   const wet = data.settings.dry === 0
@@ -854,6 +856,9 @@ export function arrivingApproaches(
     }
   }
   mark(main.points, ROAD_CLEAR, blocked, 1)
+  // A direction whose road is already laid (the surveyed valley's approach): no road is planned
+  // there, and none of the others crosses it or runs beside it.
+  if (reserved) mark(reserved.road.points, ROAD_CLEAR, blocked, 1)
   /** 1 + anchor index of the approach road a node lies on, and of the one it lies beside. */
   const onRoad = new Uint8Array(N), nearRoad = new Uint8Array(N)
 
@@ -925,7 +930,7 @@ export function arrivingApproaches(
 
   interface Start { vertex: RoadPoint; node: number }
   const starts: (Start | null)[] = anchors.map((a, index) => {
-    if (index === 0 || (a.dirX === 0 && a.dirZ === 0)) return null
+    if (index === 0 || index === reserved?.index || (a.dirX === 0 && a.dirZ === 0)) return null
     const fr = footRadius(data, a.dirX, a.dirZ)
     const ix = v.x + a.dirX * fr, iz = v.z + a.dirZ * fr
     let vertex: RoadPoint | null = null, best = sq(40)
@@ -1432,5 +1437,6 @@ export function arrivingApproaches(
     ;(data.roadRefusals ??= []).push({ index, reachable: settled * LS * LS / 10000, furthest, why })
   }
   lap('notes')
+  if (reserved) roads[reserved.index] = reserved.road
   return roads.slice(0, count)
 }

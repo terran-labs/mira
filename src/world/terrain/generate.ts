@@ -40,7 +40,7 @@ import { type InlandLake, inlandLakesPass } from './inlandLakes'
 import { cavernPass } from './caves/cavernLayout'
 import { seaCavesPass } from './caves/seaCaveLayout'
 import { alpineTurnoutPass } from './alpineTurnout'
-import { alpineValleyActive } from './alpineValley'
+import { alpineValleyActive, alpineValleyAnchor } from './alpineValley'
 import { alpineAscentPass, type AlpineAscentRegion } from './alpineAscent'
 import { alpineLandformPass } from './alpineLandform'
 import { alpineGeomorphPass } from './alpineGeo/pass'
@@ -297,6 +297,13 @@ export interface TerrainLayout {
   summitHeight: number
   /** Arrival and scenic endpoints used to route the outer road network. */
   routeAnchors: SpawnPad[]
+  /**
+   * On the surveyed Alpine valley with roads that arrive (#1009): the route anchor whose classic
+   * approach the survey follows (alpineValley.ts, alpineValleyAnchor). That direction gets no
+   * corridor and no planned road; its approach is laid as surveyed. 0 or absent on every other
+   * world.
+   */
+  surveyAnchor?: number
   /** Only the arrival endpoint has a graded pad. */
   spawns: SpawnPad[]
   /** Unit wind direction: dune crests run across it. */
@@ -471,6 +478,7 @@ export function computeLayout(seed: number, s: TerrainSettings, size: number): T
   const isles = placeIsles(seed, Math.round(s.isles), size, islandRadius * (1 + s.coastWobble), north)
   const L: TerrainLayout = {
     half, massif, volcano, cones: [], mesas: [], islandRadius, isles, peaks: [], spawnRadius: ringR, summitHeight, spawns, routeAnchors,
+    surveyAnchor: s.roadArrivals === 1 && alpineValleyActive({ seed, settings: s }) ? alpineValleyAnchor(routeAnchors, volcano) : 0,
     continentLevel: continentLevel(fields, islandRadius, s, isles, size, north),
     spillway: null,
     windX, windZ, fields, seeds,
@@ -1274,6 +1282,7 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
     // get a corridor too, 90 m clear where the arrival pad's is 160: what a road needs to leave
     // the foot ring, and no more. Since the world came down to one pad (3 December 2026) their roads
     // ran into the cliffs that grew there. With the setting off this loop is the pad alone, as before.
+    // The surveyed valley's own direction gets none: its ground stays as surveyed (L.surveyAnchor).
     const lanes = s.roadArrivals === 1 ? L.routeAnchors : L.spawns
     // Seven washes the same would read from the air as the spokes of a wheel. One of them stays
     // shut, chosen by the world's seed, and the open ones swing wider and change width as they go.
@@ -1282,7 +1291,7 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
       const p = lanes[i]
       const ap = x * p.dirX + localZ * p.dirZ
       if (ap <= 0) continue
-      if (i > 0 && i === shut) continue
+      if (i > 0 && (i === shut || i === L.surveyAnchor)) continue
       const pr = L.spawnRadius
       // The pad's corridor stops just past the pad. An outer road's runs on through the band to
       // the coast, a wash through the mesas, so it never ends as a notch closed by cliff.
@@ -1583,11 +1592,6 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
   const timings: Record<string, number> = {}
   let t = now()
   const terrainSettings = { ...terrainGenerationSettings(settings) }
-  // The surveyed Alpine valley (one authored seed) hangs its approach, ascent and lookouts on the
-  // classic outer roads at fixed coordinates (alpineValley.ts). Roads that arrive (#1009) lay
-  // different outer roads, so on that one world the setting does not apply: without this the
-  // ascent finds no approach and silently drops out.
-  if (terrainSettings.roadArrivals === 1 && alpineValleyActive({ seed: seed | 0, settings: terrainSettings })) terrainSettings.roadArrivals = 0
   const layout = computeLayout(seed | 0, terrainSettings, size)
   timings.layout = now() - t
   const data: TerrainData = {

@@ -1,0 +1,130 @@
+/**
+ * The surveyed Alpine valley (seed 373048) with roads that arrive (#1009): do its surveyed places
+ * stand where they stood, and does its approach still end at a wall?
+ *
+ * The valley's route, ascent, lake, lookout and lakeside start are surveyed along the classic
+ * roads (alpineValley.ts, alpineAscent.ts). With roads that arrive the trunk roads and the one
+ * approach the survey follows are laid as they always were, that approach stops at the arrival
+ * point (its outer 128 m, which nothing read and which ended at a wall, is not laid), and the
+ * other six outer directions are planned from the ground (roads.ts, surveyApproach). The survey
+ * is active only on worlds at relief 0, 1 or 2: rooms saved before Sierra and old links. A world
+ * made today on this seed is a Sierra world and is not surveyed.
+ *
+ * For each state (relief 0, 1, 2, each with the ascent on and with the pilot alone) the world is
+ * built whole twice, classic and with roads that arrive, and this prints:
+ *
+ *  - PLACES: each surveyed place, classic against arrive, and how far it moved (it should not):
+ *    the route's start, length and point count, the ascent's lake, reveal spur ends, crest and
+ *    lookout, the shoulder and spine turnarounds, the frozen shore, the #572 turnout's cavern,
+ *    and the ground's height at the #572 turnout and at the arrival point.
+ *  - GROUND: the largest change in ground height along the route, and where.
+ *  - ROADS: with arrive, the survey's approach (its outer end, its length), every road end the
+ *    classifier calls walled, and what the approach's outer end reads: open (over 3 ha reachable
+ *    at 14 degrees), a pocket that opens at 30 degrees, or shut in at 30 degrees too.
+ *  - VERDICT: one line a state. "the survey stands" needs the ascent (or the pilot's route) found
+ *    in both builds and no place moved by more than a centimetre in plan. A place that stands
+ *    where it stood on ground that changed height is said so and does not fail the verdict: the
+ *    arrival point is expected to, since it now has a turnout.
+ *
+ * A report, not a check.
+ *
+ *   npx tsx tools/surveyed-valley-places.ts                 all six states
+ *   npx tsx tools/surveyed-valley-places.ts --relief 1      one relief
+ */
+import { params } from '../shared/params'
+import { alpineAscentActive, ALPINE_VALLEY_START, alpineValleyActive, alpineValleyRoute } from '../src/world/terrain/alpineValley'
+import { alpineTurnout } from '../src/world/terrain/alpineTurnout'
+import { generateTerrain, type TerrainData } from '../src/world/terrain/generate'
+import { POCKET_AREA, roadEnds } from '../src/world/terrain/roadEnds'
+import { HeightSampler } from '../src/world/terrain/sampler'
+import { defaultTerrainSettings, KIND_ALPINE, LOOK_ALPINE } from '../src/world/terrain/settings'
+
+const SEED = 373048
+// The liquid level the classifier wades to, as the census reads it.
+const level = params.get('world.lavaAltitude')?.value
+const sea = typeof level === 'number' ? level : null
+const arg = (name: string) => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1] }
+const reliefs = arg('--relief') !== undefined ? [Number(arg('--relief'))] : [0, 1, 2]
+const at = (p: { x: number; z: number; y?: number } | null | undefined) => p ? `x ${p.x.toFixed(2)} z ${p.z.toFixed(2)}${p.y !== undefined ? ` y ${p.y.toFixed(2)}` : ''}` : 'none'
+
+interface Place { name: string; x: number; z: number; y?: number }
+
+function build(relief: number, ascent: number, roadArrivals: number): TerrainData {
+  // The settings the saved ground is pinned on (tests/world/alpine-saved-versions.test.ts).
+  return generateTerrain(SEED, { ...defaultTerrainSettings(), kind: KIND_ALPINE, look: LOOK_ALPINE, alpineAscent: ascent, alpineRelief: relief, roadArrivals })
+}
+
+function places(data: TerrainData): { places: Place[]; route: { x: number; y: number; z: number }[]; found: boolean } {
+  const sampler = new HeightSampler(data)
+  const ascent = alpineAscentActive(data) ? data.alpineAscent : undefined
+  const route = ascent ? ascent.route : alpineValleyRoute(data)
+  const out: Place[] = []
+  const add = (name: string, p: { x: number; z: number; y?: number } | null | undefined) => { if (p) out.push({ name, x: p.x, z: p.z, y: p.y ?? sampler.heightAt(p.x, p.z) }) }
+  add('route start', route[0])
+  add('route end', route[route.length - 1])
+  if (ascent) {
+    add('lake', ascent.lake)
+    add('reveal spur start', ascent.road.points[0])
+    add('reveal spur end', ascent.road.points[ascent.road.points.length - 1])
+    add('crest', ascent.crest)
+    add('lookout', ascent.lookout)
+    add('frozen shore', ascent.frozenShore)
+    for (const branch of ascent.branches) add(`${branch.id} turnaround`, branch.turnaround)
+  }
+  const cavern = data.caverns?.find(candidate => candidate.outletPilot)
+  if (cavern) add('#572 turnout cavern', { x: cavern.centreX, z: cavern.centreZ })
+  add('ground at the #572 turnout', { x: alpineTurnout.x, z: alpineTurnout.z })
+  add('ground at the arrival point', ALPINE_VALLEY_START)
+  return { places: out, route, found: route.length >= 2 }
+}
+
+for (const relief of reliefs) for (const ascent of [1, 0]) {
+  const state = `relief ${relief}, ${ascent ? 'ascent on' : 'pilot alone'}`
+  const classic = build(relief, ascent, 0), arrive = build(relief, ascent, 1)
+  if (!alpineValleyActive(classic)) { console.log(`${state}: the surveyed valley is not active with these settings`); continue }
+  const a = places(classic), b = places(arrive)
+  console.log(`\n=== ${state} ===`)
+  console.log(`survey direction: route anchor ${arrive.layout.surveyAnchor ?? 0} (0 means none was found, and the world is planned like any other)`)
+  let moved = 0, missing = 0, lifted = 0
+  for (const p of a.places) {
+    const q = b.places.find(candidate => candidate.name === p.name)
+    if (!q) { missing++; console.log(`PLACES ${p.name}: classic ${at(p)}; arrive MISSING`); continue }
+    const d = Math.hypot(p.x - q.x, p.z - q.z), dy = Math.abs((p.y ?? 0) - (q.y ?? 0))
+    if (d > 0.01) moved++
+    else if (dy > 0.01) lifted++
+    console.log(`PLACES ${p.name}: classic ${at(p)}; arrive ${at(q)}; moved ${d.toFixed(3)} m, height ${dy.toFixed(3)} m${d > 0.01 ? ' MOVED' : dy > 0.01 ? ' GROUND CHANGED' : ''}`)
+  }
+  for (const q of b.places) if (!a.places.some(p => p.name === q.name)) console.log(`PLACES ${q.name}: classic none; arrive ${at(q)} NEW`)
+  console.log(`PLACES route: classic ${a.route.length} points, ${a.found ? 'found' : 'NOT FOUND'}; arrive ${b.route.length} points, ${b.found ? 'found' : 'NOT FOUND'}`)
+
+  // The ground along the classic route, in both builds.
+  const sa = new HeightSampler(classic), sb = new HeightSampler(arrive)
+  let worst = 0, worstAt = a.route[0], over = 0
+  for (const p of a.route) {
+    const d = Math.abs(sa.heightAt(p.x, p.z) - sb.heightAt(p.x, p.z))
+    if (d > 0.01) over++
+    if (d > worst) { worst = d; worstAt = p }
+  }
+  console.log(`GROUND along the classic route: largest change ${worst.toFixed(3)} m${worstAt ? ` at ${at({ x: worstAt.x, z: worstAt.z })}` : ''}; ${over} of ${a.route.length} points changed by over a centimetre`)
+
+  // The roads with arrive: the survey's approach and what its outer end reads.
+  const ends = roadEnds(arrive, sea)
+  const index = arrive.roads.findIndex(road => road.kind === 'plain' && road.arrives === 'viewpoint'
+    && Math.hypot(road.points[0].x - ALPINE_VALLEY_START.x, road.points[0].z - ALPINE_VALLEY_START.z) < 6)
+  if (index < 0) console.log('ROADS the survey\'s approach: NOT LAID (no outer road ends at the arrival point)')
+  else {
+    const road = arrive.roads[index], end = ends.find(e => e.road === index && e.which === 'start')
+    console.log(`ROADS the survey's approach: road ${index}, ${(road.points.length - 1) * 4} m, outer end ${at(road.points[0])}` + (end
+      ? `; that end: ${end.destination ? 'at ' + end.destination : 'at no named place'}, reach ${(end.area / 10000).toFixed(2)} ha at 14 degrees and ${(end.areaSteep / 10000).toFixed(2)} ha at 30, ground 40 to 80 m off stands ${end.wall.toFixed(1)} m over it: ${end.area >= POCKET_AREA ? 'OPEN' : end.areaSteep >= POCKET_AREA ? 'A POCKET THAT OPENS AT 30 DEGREES' : 'SHUT IN AT 30 DEGREES'}`
+      : '; the classifier has no reading for that end'))
+  }
+  for (const [name, world] of [['classic', classic], ['arrive', arrive]] as const) {
+    const all = name === 'arrive' ? ends : roadEnds(world, sea)
+    const walled = all.filter(e => e.walled)
+    console.log(`ROADS ${name}: ${world.roads.length} roads, walled ends ${walled.length}${walled.length ? ': ' + walled.map(e => `road ${e.road} ${e.which} at x ${Math.round(e.x)} z ${Math.round(e.z)} (${e.wall.toFixed(1)} m)`).join('; ') : ''}; shut in though named ${all.filter(e => e.shut && !e.walled).map(e => `road ${e.road} ${e.which} ${e.destination ?? ''}`.trim()).join('; ') || 'none'}`)
+  }
+  const refusals = (arrive.roadRefusals ?? []).map(r => `direction ${r.index}: ${r.why}`)
+  console.log(`ROADS arrive, directions without a road: ${refusals.join('; ') || 'none'}`)
+  const stands = a.found && b.found && moved === 0 && missing === 0
+  console.log(`VERDICT ${state}: ${stands ? `the survey stands: its route is found and no place moved${lifted ? `; the ground's height changed by over a centimetre at ${lifted} of them (the lines above say which)` : ''}` : `THE SURVEY MOVED: route ${b.found ? 'found' : 'not found'}, ${moved} places moved, ${missing} missing`}`)
+}
