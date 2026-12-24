@@ -1,0 +1,140 @@
+/** The Glacial family owns the walk and the seat plan. Only its camp is drawn here. */
+import * as THREE from 'three/webgpu'
+import { faunaRange, residentMid, residentNear, residentsOn } from '../../../shared/faunaParams'
+import { defineParam, sunSpatialScale } from '../../../shared/params'
+import { nearestImage } from '../../../shared/wrap'
+import { resolvedQualityProfile } from '../../core/quality'
+import { retire } from '../../core/retire'
+import type { CastFamily, CastMember } from '../creatures/cast'
+import { atFire, gatheringWeight } from '../creatures/glacialFauna/yetiLife'
+import { markStaticCurveTree } from '../curve'
+import { currentDeclination, dayNow } from '../sky/dayCycle'
+import { hourWhere } from '../sky/hourWhere'
+import { nightAmount, solarCoordinates, sunDirection, type Vec3 } from '../sky/skyMath'
+import { sunAzimuth, sunTilt } from '../sky/skyParams'
+import { isGlacialWorld } from '../terrain/glacialFlora/glacialPlacement'
+import { createCampFire } from './fire'
+import { createYetiSpeechCue, createYetiSpeechEmitter, yetiGlyph, yetiSpeechAt } from './language'
+import { createCampObjects } from './objects'
+
+const fireLook = defineParam({
+  id: 'fauna.yetiFireLook', label: 'Hearth (1 coals, 2 wind, 3 tall)', group: 'World: Animals',
+  scope: 'client', default: 1, min: 1, max: 3, step: 1,
+})
+const empty: CastMember = { update() {}, dispose() {} }
+
+export const YETI_CAMP_FAMILY: CastFamily = {
+  id: 'yeti-camp',
+  matches: isGlacialWorld,
+  create({ data, sampler, game }, mounted) {
+    const family = mounted?.glacial
+    const home = family?.plans.yeti
+    const plan = family?.plans.gathering
+    if (!family || !home || !plan) return empty
+
+    const { hearth, approach, seed } = plan
+    const { size } = data
+    const mobile = resolvedQualityProfile() === 'mobile'
+    // Local +Z points out through the opening. Sample in the same basis used by
+    // the planner so the stones and the soles agree, including across a tile seam.
+    const ground = (x: number, z: number) => sampler.heightAt(
+      hearth.x + x * approach.z + z * approach.x,
+      hearth.z - x * approach.x + z * approach.z,
+    ) - hearth.y
+    const camp = new THREE.Group()
+    camp.name = 'Yeti camp'
+    camp.rotation.y = Math.atan2(approach.x, approach.z)
+    const objects = createCampObjects({ seed, mobile, ground, glyph: yetiGlyph })
+    const fire = createCampFire({ seed, mobile, ground, worldSize: size })
+    camp.add(objects.root, fire.root)
+    fire.warm(objects.root)
+    fire.warm(family.group)
+    markStaticCurveTree(camp)
+    game.scene.add(camp)
+
+    // Include hidden distance shapes in both covered draws. Swapping looks at
+    // the hearth only changes uniforms on materials prepared at entry.
+    const meshes: THREE.Mesh[] = []
+    camp.traverse(node => { if (node instanceof THREE.Mesh) meshes.push(node) })
+    const warm = { precompileMeshes: () => meshes, precompileQualityMeshes: () => meshes, dispose() {} }
+    game.add?.(warm, 'Yeti camp warm-up')
+
+    const cue = createYetiSpeechCue()
+    const emit = createYetiSpeechEmitter()
+    const mouth = new THREE.Vector3()
+    const sun: Vec3 = [0, 0, 0]
+    const place = { longitude: 0, latitude: 0 }
+    let previous = -Infinity, room = NaN, placed = false, disposed = false
+
+    const update = (seconds: number) => {
+      if (disposed || !Number.isFinite(seconds)) return
+      const eye = game.camera.position
+      if (!Number.isFinite(eye.x + eye.y + eye.z)) return
+      const x = nearestImage(hearth.x, eye.x, size), z = nearestImage(hearth.z, eye.z, size)
+      // The light reads the hearth's world matrix before the renderer does.
+      // A fixed camp only needs this traversal on entry and across a map seam.
+      if (!placed || camp.position.x !== x || camp.position.z !== z) {
+        camp.position.set(x, hearth.y, z)
+        camp.updateMatrixWorld(true)
+        placed = true
+      }
+      const distance = Math.hypot(x - eye.x, hearth.y - eye.y, z - eye.z)
+      const reach = faunaRange.value
+      const visible = residentsOn.value > 0 && reach > 0 && distance < (mobile ? 450 : 800) * reach
+      if (!visible) {
+        if (camp.visible) {
+          camp.visible = false
+          fire.update(0, 0, 0, 1) // Also extinguish spill on materials outside this subtree.
+          emit(cue, null, 0)
+        }
+        return
+      }
+      camp.visible = true
+
+      // The distant ember remains visible beyond the family's animation range.
+      // Its clock must keep running even when the resident poses are culled.
+      if (!Number.isFinite(room) || (!game.isPaused && seconds !== previous)) {
+        room = dayNow()
+        previous = seconds
+      }
+      const hour = hourWhere(hearth.x, size, room)
+      solarCoordinates(hearth.x, hearth.z, size, sunSpatialScale.value, sunTilt.value, place)
+      sunDirection(hour, place.latitude * 180 / Math.PI, sunAzimuth.value, sun, currentDeclination(room))
+      const night = nightAmount(sun[1])
+      const detail = distance < residentNear.value ? 2 : distance < residentMid.value ? 1 : 0
+      const look = fireLook.value === 3 ? 3 : fireLook.value === 2 ? 2 : 1
+      objects.update(room, night, detail, look)
+      fire.update(room, night, detail, look)
+
+      const shown = family.shownSeconds
+      if (game.isPaused || !Number.isFinite(shown) || !family.group.visible) {
+        emit(cue, null, 0)
+        return
+      }
+      const weight = gatheringWeight(hourWhere(home.x, size, shown))
+      if (weight <= 0) { emit(cue, null, 0); return }
+      yetiSpeechAt(seed, shown + plan.phase, cue)
+      const one = family.residents.yeti[cue.speaker]
+      const talking = one && !one.trip && !one.pose.moving &&
+        atFire(plan, cue.speaker, one.pose.x, one.pose.z) && family.mouth(cue.speaker, mouth)
+      emit(cue, talking ? mouth : null, weight)
+    }
+
+    update(0)
+    return {
+      update,
+      dispose() {
+        if (disposed) return
+        disposed = true
+        emit(cue, null, 0)
+        game.remove?.(warm, false)
+        camp.removeFromParent()
+        retire(camp)
+        fire.dispose()
+        objects.dispose()
+        camp.clear()
+        meshes.length = 0
+      },
+    }
+  },
+}
