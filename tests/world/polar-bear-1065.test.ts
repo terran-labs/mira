@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
-import { BEAR_FAMILIES, type BearMember } from '../../src/world/creatures/glacialFauna/bearFamily'
+import { BEAR_FAMILIES, bearSlide, type BearMember } from '../../src/world/creatures/glacialFauna/bearFamily'
 import { bearLookAtRest, polarBear, type BearLook } from '../../src/world/creatures/glacialFauna/polarBear'
 import { newCreaturePose, settlePose, standPose, type CreatureGround } from '../../src/world/creatures/pose'
 import { applyCreatureLegs, applyCreaturePose, trunkHeight } from '../../src/world/creatures/rig'
@@ -77,6 +77,32 @@ describe('Glacial polar bears', () => {
       }
       dispose()
     }
+  })
+
+  it('slides only on a solid runout below a descent, with the same pose on a paused clock', () => {
+    const info = BEAR_FAMILIES[0][0], n = 81, x = Float64Array.from({ length: n }, (_, i) => i * .2)
+    const path = { n, x, ds: .2, length: 16, hx: new Float64Array(n).fill(1),
+      z: new Float64Array(n), hz: new Float64Array(n), u: x }
+    const leg = { path, gait: info.spec.species.walk, start: 2, pre: 1, speed: 1, move: 17, post: 1, ramp: 1, to: 0 }
+    const member = { spec: info.spec, seed: info.salt, legs: [leg], x: 0, z: 0, hx: 1, hz: 0 }
+    const group = { members: [member], phase: .6, cycle: 60, stops: [], id: 70 }
+    const descent = (x: number) => Math.max(0, 5 - x) * .13
+    const ice = (x: number) => x >= 5
+    const slide = bearSlide(group, 0, descent, ice)
+    const dry = bearSlide(group, 0, descent, () => false)
+    const flat = bearSlide(group, 0, () => 0, ice)
+    const lead = bearSlide(group, 0, descent, (x, z) => ice(x) && !(x > 7 && x < 9 && z > .2))
+    let down = false
+    for (let t = 0; t < group.cycle; t += .25) {
+      const amount = slide(t)
+      expect(slide(t)).toBe(amount)
+      expect(dry(t) + flat(t) + lead(t)).toBe(0)
+      if (amount > 0) {
+        down = true
+        expect(ice(t + group.phase - leg.start - leg.pre - leg.ramp / 2)).toBe(true)
+      }
+    }
+    expect(down).toBe(true)
   })
 
   it('keeps skin finite through deep folds and puts a fishing paw in the same place after seeking', () => {

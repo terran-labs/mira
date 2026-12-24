@@ -354,12 +354,22 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
   const point = V(), turn = new THREE.Quaternion(), desired = new THREE.Quaternion(), angles = new THREE.Euler()
   const at = V(), normal = V(), ahead = V(), pole = V(), target = V(), toe = V()
   const groundTurn = new THREE.Quaternion(), lean = new THREE.Quaternion()
+  const bladeTravel = legs.map(() => 0)
   let dip = 0, reachX = 0, reachZ = 0, inspect = 0
   const belly = (cub ? .674 - .402 * b.girth : .822 - .428 * b.girth)
 
   function posture(pose: CreaturePose, member: CreatureMember, look: BearLook, t = 0, ground: CreatureGround = flat, hole?: Hole) {
     rig.tread = ground
     weigh(look, w)
+    // Measure the reach of each paw in this heading. A shoulder must follow its own
+    // contact through a change of pace or a turn, even if it takes only half a step.
+    const gait = pose.gait ?? member.spec.species.walk
+    for (let i = 0; i < legs.length; i++) {
+      if (!legs[i].fore) continue
+      const foot = pose.feet[i]
+      const x = ((foot.x - pose.x) * pose.hx + (foot.z - pose.z) * pose.hz) / member.spec.scale
+      bladeTravel[i] = THREE.MathUtils.clamp((x - legs[i].footX) / (.5 * gait.stride * gait.duty), -1, 1)
+    }
     dip = 0
     if (w.fish) {
       // The hole is a painted surface. Aim the toes just inside its edge, never below the ice.
@@ -384,7 +394,7 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
     const alert = ease(look.alert), play = ease(look.play) * (1 - pace) * w.stand
     const sniff = ease(look.feed) * (1 - alert) * w.stand
     const lying = w.rest + w.fish + w.slide
-    const bounce = (cub ? .082 : .031) * play * Math.max(0, Math.sin(t * 3.4 + quirk)) ** 4
+    const bounce = (cub ? .1 : .031) * play * Math.max(0, Math.sin(t * 3.4 + quirk)) ** 4
     const breath = near ? Math.sin(t * (cub ? 2.22 : 1.36) + .42 * Math.sin(t * .54) + quirk) : 0
     const roll = Math.PI * w.roll
     const settle = smooth(w.roll, 0, .36)
@@ -408,15 +418,15 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
     chest.position.copy(breast)
     chest.position.y += .006 * breath - .038 * sniff - .024 * lying
     chest.rotation.set(-.037 * step + .13 * Math.sin(roll), .053 * step + .096 * follow('chest', .46),
-      -.16 * sniff + .08 * bounce - .05 * w.sit)
+      -.16 * sniff + .8 * bounce - .05 * w.sit)
     for (const [i, limb] of limbs.entries()) {
       if (!limb.blade) continue
       const blade = limb.blade, rest = restBlade[i]!
-      const forward = (i === 0 ? 1 : -1) * Math.cos(cycle - 2 * Math.PI * .68) * pace
+      const forward = bladeTravel[i] * w.stand
       const reach = i === 0 ? w.fish * dip + inspect : 0
       blade.position.copy(rest)
       blade.position.x += .021 * forward + .041 * reach
-      blade.position.y += .012 * forward - .033 * sniff + .028 * reach
+      blade.position.y += .012 * forward - .033 * sniff + .028 * reach + .33 * bounce
       blade.rotation.z = .116 * forward + .19 * reach + .16 * lying + bounce
     }
 

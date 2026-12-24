@@ -7,7 +7,8 @@
  * round takes them down the beach and out onto the ice, where the one furthest out is where they
  * fish. Neither species has a gait faster than a walk.
  */
-import type { GroupSpec, MemberSpec } from '../plan'
+import { legDistance, type CreatureGroup, type GroupSpec, type MemberSpec } from '../plan'
+import type { CreatureGround } from '../pose'
 import { BEAR_GROUPS } from '../../../../shared/creatureEvents'
 import type { BearKind } from './polarBear'
 import { POLAR_BEAR, POLAR_CUB } from './polarBearSpecies'
@@ -48,4 +49,43 @@ export function bearGroup(g: number, home: { x: number; z: number }, linger: num
     reach: 42,
     maxSlope: BEAR_MAX_SLOPE,
   }
+}
+
+/**
+ * The sea ice is level. A slide gets its start on a downhill approach, then runs out
+ * over solid ice. Work out that stretch once from the actual route. Never turn a
+ * visit, a turn in place, or a walk across a water-filled lead into a slide.
+ */
+export function bearSlide(group: CreatureGroup, index: number, ground: CreatureGround,
+  ice: (x: number, z: number) => boolean): (time: number) => number {
+  const member = group.members[index], scale = member.spec.scale
+  const room = member.spec.species.radius * scale
+  for (const leg of member.legs) {
+    const { path: p } = leg
+    if (leg.still || p.length < 4 * room) continue
+    const approach = Math.ceil(3 / p.ds)
+    let start = -1
+    for (let i = 0; i <= p.n; i++) {
+      const x = p.x[i], z = p.z[i]
+      const dx = p.hz[i] * .47 * scale, dz = -p.hx[i] * .47 * scale
+      const clear = i < p.n && ice(x, z) && ice(x + dx, z + dz) && ice(x - dx, z - dz)
+      if (start < 0) {
+        if (clear && i >= approach && ground(p.x[i - approach], p.z[i - approach]) > ground(x, z) + .095) start = i
+        continue
+      }
+      if (clear && p.hx[i] * p.hx[start] + p.hz[i] * p.hz[start] > .94) continue
+      const first = start * p.ds + room, last = Math.min((i - 1) * p.ds - room, first + 6 * scale)
+      start = -1
+      if (last - first < 2.6 * scale) continue
+      return time => {
+        const clock = time + group.phase - leg.start
+        const into = (clock % group.cycle + group.cycle) % group.cycle - leg.pre
+        if (into <= 0 || into >= leg.move) return 0
+        const s = legDistance(leg, into)
+        const t = Math.max(0, Math.min(1, Math.min(s - first, last - s) / scale))
+        return t * t * (3 - 2 * t)
+      }
+    }
+  }
+  return () => 0
 }
