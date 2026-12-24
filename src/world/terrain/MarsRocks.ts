@@ -14,7 +14,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, cameraPosition, color, float, mix, normalView, normalWorld, positionView, positionWorld, smoothstep as nodeSmoothstep, vec2, vec3, wgslFn,
+  Fn, If, attribute, cameraPosition, color, float, mix, normalView, normalWorld, positionView, positionWorld, smoothstep as nodeSmoothstep, vec2, vec3, wgslFn,
 } from 'three/tsl'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import RAPIER from '@dimforge/rapier3d-compat'
@@ -187,6 +187,9 @@ function buildOriginalRock(variant: 0 | 1, detail: 1 | 3): THREE.BufferGeometry 
     pos.setXYZ(i, x, y, z)
   }
 
+  // One material serves both kinds even when only one preview is selected.
+  // Zero wear preserves the original dust, including its unmodified base.
+  g.setAttribute('marsWear', new THREE.BufferAttribute(new Float32Array(pos.count * 2), 2))
   g.computeVertexNormals()
   g.computeBoundingSphere()
   return g
@@ -565,13 +568,15 @@ export class MarsRocks implements System {
     // Subtle sedimentary mineral lamination across dark basaltic boulders.
     const strata = (fastNoise3(vec3(p.x.mul(0.55), p.y.mul(2.8), p.z.mul(0.55)).add(13.7)) as N).mul(0.5).add(0.5).toVar()
 
-    // Fractured dark charcoal-brown basalt on wind-scoured steep & lower facets (sun-polished sheen).
-    // Iron-oxide ochre dust mantle accumulated on upward-facing facets (`normalWorld.y > 0.28`).
-    // Dust-mantled tops stay chalky matte (~0.93); fractured basalt sides glint crisply (~0.52..0.58).
+    // Reduce dust on exposed flutes and crests. Shelter in pits and on the
+    // lee slope survives even when the placement stretches a rock very wide.
+    const wear = attribute('marsWear', 'vec2') as N
+    const exposure = wear.x.mul(micro.sub(0.5).mul(0.48).add(1))
+    const dustSlope = nW.y.sub(exposure)
     const surf = Fn((_: unknown[], builder: N) => {
       if (useShaderF16(builder)) {
         enableF16(builder)
-        return marsRockSurfaceF16({ broad, micro, ny: nW.y, strata })
+        return marsRockSurfaceF16({ broad, micro, ny: dustSlope, strata })
       }
       const darkBasalt = mix(
         color(0x231c1b),
@@ -579,7 +584,7 @@ export class MarsRocks implements System {
         broad.mul(0.58).add(micro.mul(0.27)).add(strata.mul(0.15)),
       )
       const ironBand = mix(darkBasalt, color(MARS_COLORS.hematiteBed), nodeSmoothstep(float(0.52), float(0.88), strata).mul(0.34))
-      const dustMask = nodeSmoothstep(float(0.28), float(0.76), nW.y.add(broad.sub(0.5).mul(0.26)).add(micro.sub(0.5).mul(0.14))).toVar()
+      const dustMask = nodeSmoothstep(float(0.28), float(0.76), dustSlope.add(broad.sub(0.5).mul(0.26)).add(micro.sub(0.5).mul(0.14))).toVar()
       const ochreDust = mix(color(0x9a522e), color(MARS_COLORS.ochreCrest), broad.mul(0.55).add(0.28))
       const c = mix(ironBand, ochreDust, dustMask.mul(0.86))
       const r = mix(
@@ -589,8 +594,14 @@ export class MarsRocks implements System {
       ).clamp(0.50, 0.96)
       return (c as N).xyz.toVec4(r)
     })().toVar()
-    const col = surf.xyz
-    const rough = surf.w
+    // A little windblown sand at the seated foot, including on ice. Break
+    // the drift along the windward face so it cannot outline the whole rock.
+    const foot = wear.y.add(micro.sub(0.5).mul(0.08)).add(broad.sub(0.5).mul(0.10))
+    const drift = nodeSmoothstep(float(0.14), float(0.22), foot)
+      .mul(float(1).sub(nodeSmoothstep(float(0.24), float(0.34), foot)))
+      .mul(float(1).sub(nodeSmoothstep(float(0.18), float(0.65), wear.x))).mul(0.58).toVar()
+    const col = mix(surf.xyz, color(0xb9895c), drift)
+    const rough = mix(surf.w, float(MARS_DUST_ROUGHNESS), drift)
 
     // Close-up basalt fracture & vesicular pitting bump normal (fades cleanly by 60 m).
     const bumpH = Fn(() => {
