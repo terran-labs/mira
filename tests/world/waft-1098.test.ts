@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { SkinnedMesh, Vector3 } from 'three/webgpu'
+import { PerspectiveCamera, Raycaster, Scene, SkinnedMesh, Vector3 } from 'three/webgpu'
 import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
 import { createWaftStudy } from '../../src/world/creatures/waft'
 import { planGarden } from '../../src/world/creatures/waft/route'
 import { createGardener } from '../../src/world/creatures/waft/garden'
-import { PerspectiveCamera, Scene } from 'three/webgpu'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { LOOK_MIRE } from '../../src/world/terrain/SucculentGroves'
 
@@ -63,6 +62,26 @@ it('holds the pose and light through a pause, then removes the gardener with the
 })
 
 describe('the Waft on the stand', () => {
+  it('keeps the steadying fingertip on the drawn cap while the other hand brushes', () => {
+    const study = createWaftStudy(51, 'near')
+    const cap = study.root.getObjectByName('Mushroom')!
+    const pad = study.root.getObjectByName('Left hand')!.children[0]
+    const ray = new Raycaster()
+    ray.ray.direction.set(0, -1, 0)
+    try {
+      for (let t = 9; t <= 17; t += .5) {
+        study.update(t)
+        study.root.updateMatrixWorld(true)
+        pad.getWorldPosition(ray.ray.origin)
+        ray.ray.origin.y += .5
+        const [hit] = ray.intersectObject(cap)
+        expect(hit).toBeDefined()
+        // A gap or penetration wider than the fingertip reads as a missed touch.
+        expect(Math.abs(hit.distance - .5)).toBeLessThan(.035)
+      }
+    } finally { study.dispose() }
+  })
+
   it('keeps the same body and working hands as detail changes and releases the mantle', () => {
     let expected: number[] | undefined
     for (const detail of ['near', 'phone', 'middle', 'far'] as const) {

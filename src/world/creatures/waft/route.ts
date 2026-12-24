@@ -8,6 +8,7 @@ import { creatureStep } from '../makeWay'
 import { legDistance, legOn, type CreatureGroup, type GaitSpec } from '../plan'
 import { seatOnPath } from '../pose'
 import { asideTarget } from '../visit'
+import { workingCap } from './cap'
 
 const { sin, cos, hypot, atan2 } = Math
 const { smoothstep, euclideanModulo, lerp } = MathUtils
@@ -45,20 +46,19 @@ function choose(sites: readonly GrottoSite[], look: number) {
 /** Read the summit of the generated dome, including its lean and the
  * species' proportions. The same target is used at every draw distance. */
 function capAt(seed: number, look: number, site: GrottoSite, p: GrottoPlant) {
-  const { position } = buildGrottoShroom(site.style, p.variant, seed, 2)
-  let high = 1
-  for (let y = 4; y < position.length; y += 3) if (position[y] > position[high]) high = y
+  const shape = buildGrottoShroom(site.style, p.variant, seed, 2)
   const kind = grottoSpeciesFor(site.species, look)
-  const x = position[high - 1] * p.scale * kind.girth, z = position[high + 1] * p.scale * kind.girth
-  return new Vector3(p.x + x * cos(p.yaw) + z * sin(p.yaw), p.y + position[high] * p.scale * kind.tall,
-    p.z + z * cos(p.yaw) - x * sin(p.yaw))
+  const cap = workingCap(shape, p.scale * kind.girth, p.scale * kind.tall, p.yaw)
+  cap.summit.add(p)
+  return cap
 }
 
 export function planGarden(seed: number, look: number, sites: readonly GrottoSite[], ground: Height, water: Height) {
   const pair = choose(sites, look)
   if (!pair) return
   const { site, plants } = pair
-  const caps = plants.map(p => capAt(seed, look, site, p))
+  const domes = plants.map(p => capAt(seed, look, site, p))
+  const caps = domes.map(d => d.summit)
   const [a, b] = caps
   const length = hypot(b.x - a.x, b.z - a.z)
   const hx = (a.z - b.z) / length, hz = (b.x - a.x) / length
@@ -80,7 +80,7 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
   const far = asideTarget(group, 0, seat, a.x - hz, a.z + hx)!
   const arc = Math.min(1.72, .56 * hypot(far[0] - a.x, far[1] - a.z))
   const position = new Vector3(), cap = new Vector3()
-  const result = { position, cap, yaw: 0, tending: 0, look: 0, turn: 0 }
+  const result = { position, cap, dome: domes[0].grid, yaw: 0, tending: 0, look: 0, turn: 0 }
   const kind = grottoSpeciesFor(site.species, look)
   const neighbours = site.plants.filter(p => !plants.includes(p)).map(p => ({
     p, top: p.y + p.scale * kind.tall * GROTTO_HEIGHT,
@@ -128,9 +128,10 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
       const clear = hypot(p.x - px, p.z - pz) - radius
       if (clear < 3) floor = Math.max(floor, top + 1.74 - 12 * smoothstep(clear, 1, 3))
     }
-    const drop = (.62 + .1 * withdraw) * tending
+    const drop = (.70 + .1 * withdraw) * tending
     position.set(px, Math.max(floor, summit + 1.68 - drop + .038 * sin(t * .84 + group.phase)), pz)
     cap.set(0, summit - position.y, back)
+    result.dome = domes[stop].grid
     result.yaw = yaw
     result.tending = tending
     result.turn = Math.min(1.4, Math.max(0, elapsed - linger + 4))

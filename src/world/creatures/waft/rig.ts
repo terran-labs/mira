@@ -1,6 +1,7 @@
 import { Bone, Group, MathUtils, Object3D, Skeleton, Vector3 } from 'three/webgpu'
 import { Chain } from '../chain'
 import { followGaze } from '../gaze'
+import { domeHeight } from './cap'
 
 const { sin, cos, PI } = Math
 const V = Vector3
@@ -18,6 +19,8 @@ export function sleeve(side: number) {
 export interface Task {
   /** Centre of the crown of the cap, relative to the hem in the gardener's frame. */
   cap: Vector3
+  dome?: Float32Array
+  yaw?: number
   tending: number
   look: number
   turn: number
@@ -93,9 +96,11 @@ export function createRig(seed: number) {
       if (tending > 0) {
         const brush = side > 0 ? .105 * sin(time * 1.64) : .024 * cos(time)
         reach.copy(cap)
-        reach.x += side * .195 + brush
-        reach.z += side * .075
-        reach.y += .008 + (side > 0 ? .21 * (.5 + .5 * cos(time * 1.64)) : 0)
+        const x = side * .195 + brush, z = side * .075
+        reach.x += x
+        reach.z += z
+        if (task.dome) reach.y += domeHeight(task.dome, x, z, task.yaw ?? 0)
+        reach.y += .004 + (side > 0 ? .21 * (.5 + .5 * cos(time * 1.64)) : 0)
         reach.lerp(rest.set(restX, restY, restZ), 1 - tending)
       } else reach.set(restX, restY, restZ)
       chain.reach(reach)
