@@ -39,6 +39,17 @@ export const ARCH_DECK_BACK = 7
  * ground at most slope times length, 9 m, below or above the deck. */
 export const ARCH_RAMP_SLOPE = 0.2
 export const ARCH_RAMP_MAX_LENGTH = 45
+/**
+ * The footing's terraces, metres: no wall of it stands taller than this clear of what is below, and
+ * each lower terrace is this much wider all round. The stone builds them and the site search keeps
+ * their ground clear.
+ */
+export const ARCH_TERRACE_WALL = 4
+export const ARCH_TERRACE_TREAD = 4
+/** How many equal lifts a footing stands in where the ground falls `fall` metres below its deck. A wet one never steps. */
+export function archTerraceLifts(fall: number, wet: boolean): number {
+  return wet || !(fall > 0) ? 1 : Math.max(1, Math.ceil(fall / ARCH_TERRACE_WALL))
+}
 
 /**
  * Height of the opening's top edge above its centre at `x` metres from the centre line. The one
