@@ -7,7 +7,7 @@ import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { centreline, CLEAR_LANE_TOP, floorAt, toLocal } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
-import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
+import { applyRealHoleOpenings, terrainSurfaceAt } from '../../src/world/terrain/caves/realHoles'
 import { dressSpring } from '../../src/world/terrain/caves/springDressing'
 
 const defaults = params.snapshot('world')
@@ -29,12 +29,13 @@ for (const [planet, seed] of [['ice', 7], ['alpine', 894493], ['archipelago', 85
       const near = new Mesh(), far = new Mesh()
       dressSpring(c, sampler, volume, near, far)
       const pose = new Matrix4(), point = new Vector3()
-      let clearance = Infinity, headroom = Infinity
+      let clearance = Infinity, headroom = Infinity, exposed = -Infinity
       function check(p: Vector3) {
         const { s, t } = toLocal(c, p.x + c.centreX, p.z + c.centreZ, { s: 0, t: 0 })
         if (!Number.isFinite(p.x + p.y + p.z)) throw new Error('Non-finite spring stone')
         const distance = Math.abs(t - centreline(c, s))
         const height = p.y - floorAt(c, s)
+        exposed = Math.max(exposed, p.y - terrainSurfaceAt(data, p.x + c.centreX, p.z + c.centreZ))
         if (distance < 3.4) headroom = Math.min(headroom, height)
         if (height < CLEAR_LANE_TOP + 0.6) clearance = Math.min(clearance, distance)
       }
@@ -68,7 +69,8 @@ for (const [planet, seed] of [['ice', 7], ['alpine', 894493], ['archipelago', 85
       }
       const close = measure(near), distant = measure(far)
       const solid = (collider.indices.length - initial) / 3
-      console.info(planet, seed, c.seed, { close, distant, solid, clearance, headroom })
+      console.info(planet, seed, c.seed, { close, distant, solid, clearance, headroom, exposed })
+      expect(exposed).toBeLessThanOrEqual(0.3)
       expect(clearance).toBeGreaterThanOrEqual(3.4)
       expect(headroom).toBeGreaterThanOrEqual(CLEAR_LANE_TOP + 0.6)
       expect(close.tris).toBeLessThanOrEqual(6000)

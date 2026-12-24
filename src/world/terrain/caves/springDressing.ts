@@ -102,7 +102,8 @@ export function dressSpring(c: CavernPlacement, sampler: HeightSampler, volume: 
     const pose = new Matrix4().makeRotationFromQuaternion(q).scale(scale)
     // Bound the whole footprint at BOTH levels. The centreline bends even under the lip.
     let inner = 0, reach = 0, low = Infinity, high = -Infinity
-    for (const geometry of block ? [large, distant] : [cobble ? round : chips]) {
+    const levels = block ? [large, distant] : [cobble ? round : chips]
+    for (const geometry of levels) {
       const attr = geometry.getAttribute('position')
       for (let i = 0; i < attr.count; i++) {
         vertex.fromBufferAttribute(attr, i).applyMatrix4(pose)
@@ -127,8 +128,19 @@ export function dressSpring(c: CavernPlacement, sampler: HeightSampler, volume: 
       if (ground > ceiling) continue
       const water = lavaSurfaceAt(data.lava, x, z, -1e6)
       const depth = (high - low) * (block ? 0.37 : 0.48)
-      if (cobble && ground - low - depth + high < water) return
-      pose.setPosition(lx, ground - low - depth, lz)
+      let base = ground - low - depth
+      // The uphill corner can be several metres higher than the downhill
+      // corner. Sink the whole rigid block until both meshes fit the old hill.
+      for (const geometry of levels) {
+        const attr = geometry.getAttribute('position')
+        for (let i = 0; i < attr.count; i++) {
+          vertex.fromBufferAttribute(attr, i).applyMatrix4(pose)
+          base = Math.min(base, terrainSurfaceAt(data, x + vertex.x, z + vertex.z) + 0.26 - vertex.y)
+        }
+      }
+      if (base + high < ground + 0.06) continue
+      if (cobble && base + high < water) return
+      pose.setPosition(lx, base, lz)
       // Match the cut's shade below the old hillside (cavernVolume). Instance colour
       // is applied once by Three, leaving the granite's ledge snow and wet feet intact.
       const light = 1 - 0.5 * smoothstep(0.4, 4.5, hill - ground) * smoothstep(-6, c.portal - 2, s)
@@ -182,7 +194,7 @@ export function dressSpring(c: CavernPlacement, sampler: HeightSampler, volume: 
   const line = ice ? -1e6 : terrainSnowHeight(data)
   const material = graniteMaterial(true, () => line)
   material.vertexColors = true
-  const rim = springBrow(data, c, volume.rock, near, far, material)
+  const rim = springBrow(data, c, near, far, material)
   addBlocks(volume.collider, distant, blocks, rim?.collision)
   near.geometry.addEventListener('dispose', () => material.dispose())
   function batch(parent: Mesh, name: string, geo: BufferGeometry, list: Stone[]) {
