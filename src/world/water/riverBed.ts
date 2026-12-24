@@ -24,18 +24,31 @@ export function setRiverBed(scene: Scene, reaches: readonly Reach[], size: numbe
   else fields.delete(scene)
 }
 
+/** The average stone, for ground too far away to draw them one by one. */
+const FAR_STONE = [0.195, 0.182, 0.158] as const
+const ALPINE_LOOK = 2
+
 export class RiverBed {
   readonly rows = Array.from({ length: N * N + 1 }, () => new Vector4())
   private readonly nearest = new Float32Array(N * N)
   private cx = NaN
   private cz = NaN
-  /** The local rock's hue, by which river stones lean away from plain granite. */
+  /** The local rock, by which river stones lean away from plain granite. */
   readonly tint = new Vector3(1, 1, 1)
+  /** Metres over which the gravel gives way to the ground. Alpine turf ends at a line; softer worlds do not. */
+  private readonly soft: number = 0
   constructor(private readonly reaches: readonly Reach[], private readonly size: number, private readonly speed: number, look = 2) {
-    const { rockDark, rockLight } = paletteFor(look)
+    const { rockDark, rockLight, groundDark, groundLight } = paletteFor(look)
     const rock = new Color(rockDark).lerp(new Color(rockLight), 0.5)
     const luma = Math.max(0.01, rock.r * 0.2126 + rock.g * 0.7152 + rock.b * 0.0722)
-    this.tint.lerp(new Vector3(rock.r, rock.g, rock.b).divideScalar(luma), 0.45)
+    if (look === ALPINE_LOOK) this.tint.lerp(new Vector3(rock.r, rock.g, rock.b).divideScalar(luma), 0.45)
+    else {
+      // Elsewhere the stones are the world's own, as light or dark as it is: granite made a black line
+      // along a pale Archipelago bank and a white apron in the Swamp.
+      rock.lerp(new Color(groundDark).lerp(new Color(groundLight), 0.5), 0.3)
+      this.tint.set(rock.r / FAR_STONE[0], rock.g / FAR_STONE[1], rock.b / FAR_STONE[2]).multiplyScalar(0.9).clampScalar(0.15, 2.4)
+      this.soft = 0.4
+    }
   }
 
   update(x: number, z: number): void {
@@ -44,7 +57,7 @@ export class RiverBed {
     this.cx = cx
     this.cz = cz
     const ox = (cx - MID) * CELL, oz = (cz - MID) * CELL
-    this.rows[0].set(ox, oz, 0, 0)
+    this.rows[0].set(ox, oz, 0, this.soft)
     this.nearest.fill(Infinity)
     for (let k = 1; k < this.rows.length; k++) this.rows[k].set(-12, 0, 0, 0)
     for (const { width, points, halves } of this.reaches) {
@@ -168,8 +181,6 @@ function stoneColour(seed: Node): Node {
   rock.assign(mix(rock, vec3(0.35, 0.335, 0.3), step(0.975, kind)))
   return rock
 }
-/** The average stone, for ground too far away to draw them one by one. */
-const FAR_STONE = [0.195, 0.182, 0.158] as const
 
 /** What the ground material lends the bed. */
 export interface BedView {
@@ -219,10 +230,12 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
       const patches = fastNoise3(vec3(p.xz.mul(2.6), 5)).toVar()
       const ragged = drift.mul(0.4).add(patches.mul(0.4)).add(speck.mul(0.1)).toVar()
       // The gravel ends at a line, not a smear: narrow, uneven, and never thinner than a pixel.
-      const soft = view.pixel.mul(1.5).max(0.05).toVar()
+      const soft = view.pixel.mul(1.5).max(0.05).max(origin.w).toVar()
+      // Off Alpine, none lies on the hillside beside a fall.
+      const slide = smoothstep(0, 1.5, bed.x).oneMinus().mul(origin.w.mul(0.5)).toVar()
       const weight = smoothstep(soft.negate(), soft, bed.x.add(ragged).add(0.5))
         .mul(smoothstep(soft.mul(-0.4), soft.mul(0.4), depth.add(ragged.mul(0.24)).add(0.17)))
-        .mul(smoothstep(0.5, 0.78, view.normal.y)).mul(float(1).sub(smoothstep(reach * 0.86, reach, view.distance))).toVar()
+        .mul(smoothstep(slide.add(0.5), slide.add(0.78), view.normal.y)).mul(float(1).sub(smoothstep(reach * 0.86, reach, view.distance))).toVar()
       If(weight.greaterThan(0.001), () => {
         // Finer sediment settles where the water slows and thins.
         const current = bed.z.mul(smoothstep(-0.3, 0.6, depth).mul(0.5).add(0.5)).add(drift.mul(0.3)).clamp(0, 1).toVar()

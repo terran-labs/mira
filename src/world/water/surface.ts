@@ -1651,7 +1651,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       outFoam.assign(mix(sFoam, sFoam.mul(settle), isRiverF))
     })
     If(uIsRiver, () => {
-      const flow = riverFlow(waterNoise3DFn, riverUv, depth, edge, steep, flowSpeed, churn, riverSlope.w, settle, whole).toVar()
+      const flow = riverFlow(waterNoise3DFn, riverUv, depth, edge, steep, flowSpeed, churn, riverSlope.w, settle, whole, calm ? 0.4 : 1.4).toVar()
       outFoam.assign(max(outFoam, flow.x))
       outRiverFade.assign(flow.y.mul(thin))
       outMargin.assign(flow.z.mul(thin))
@@ -1928,7 +1928,9 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
         inner(b)
         if (!refractInGraph) return
         const { indirectSpecular } = (b.context as { reflectedLight: { indirectSpecular: N } }).reflectedLight
-        If(faceDirection.greaterThan(0).and(waterSceneCopy.greaterThan(0.5)).and(ssrOn.greaterThan(0.5)), () => {
+        // Off Alpine a stream mirrors only the sky: broken water shows no single object, and each ripple
+        // that found the hillside instead cut a hard dark hole in the shine.
+        If(faceDirection.greaterThan(0).and(waterSceneCopy.greaterThan(0.5)).and(ssrOn.greaterThan(0.5)).and(calm ? running.greaterThan(-1) : running.lessThan(0.5)), () => {
           const cosine = reflectNormal.dot(toEye).clamp(0, 1).toVar()
           const rayWorld = reflectNormal.mul(cosine.mul(2)).sub(toEye).normalize().toVar()
           If(rayWorld.y.greaterThan(0.002), () => {
@@ -1994,6 +1996,8 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
         const slick = wLo.mul(farBreak.min(1)).mul(seaWindStrength).mul(patchiness).mul(SLICK_ROUGHNESS)
         out.assign(filteredRoughness(float(0.05).add(foam.mul(0.6)).add(abs(rx).mul(0.03)).add(slick).max(0.02), lost.add(kernel)))
       }
+      // The chop too fine to draw blurs what a stream mirrors.
+      if (!calm) out.assign(out.max(running.mul(0.4)))
       if (glacialGravel) If(glacialGravel.greaterThan(0.5), () => { out.assign(mix(out.min(calmLakeOptics.roughnessCeiling(lakeGust)), out.max(0.22), current)) })
     })
     return out
@@ -2023,9 +2027,11 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   const causticGain = uniform(waterCaustics.value).setGroup(renderGroup).onRenderUpdate(() => Number(waterCaustics.value))
   const streamGain = uniform(riverCaustics.value).setGroup(renderGroup).onRenderUpdate(() => riverCaustics.value)
   const streamFrequency = uniform(riverCausticScale.value).setGroup(renderGroup).onRenderUpdate(() => riverCausticScale.value)
+  // A fall is a thin sheet, however long the sight line down it: its lip is not deep water.
+  const sheet = (distance: N): N => calm ? distance : distance.min(mix(float(1e4), float(0.5), current))
   refractThrough(material, { x: sx.add(undersideRipple.x), z: sz.add(undersideRipple.y) }, depth, {
-    opacity: distance => callWaterOpacity(float(0), foamOpacity, distance, extinction, opticalGrazing),
-    absorb: distance => absorbExtra(distance),
+    opacity: distance => callWaterOpacity(float(0), foamOpacity, sheet(distance), extinction, opticalGrazing),
+    absorb: distance => absorbExtra(sheet(distance)),
     coverage: max(shoreClear, foamOpacity).mul(riverFade).mul(inAirSurface),
     // Keep the bed's shore coverage over a hull just under the surface.
     // Receiver distance still drives the light transmitted through it.
@@ -2034,14 +2040,15 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       // A stream is all there within a few centimetres of its edge: clear water shows its stones
       // because it is clear, not because it is missing. Its foam still thins out over the shallows.
       // The depth receiver is the rendered rock, including coarse terrain and outcrops.
-      .mul(mix(riverFade, mix(shoreFoamState.w, riverFade, foam.clamp(0, 1).max(current)).mul(smoothstep(0.004, 0.07, distance)), running)),
+      .mul(mix(riverFade, mix(shoreFoamState.w, riverFade, foam.clamp(0, 1).max(current)).mul(smoothstep(0.004, calm ? 0.07 : 0.4, distance)), running)),
     // A shallow stream bends its stones by the water it has, not by the sea's three metres.
     bendOver: mix(float(REFRACT_DEPTH), float(2), running),
     // Where it meets the stones its edge curls up and catches the sky: a thin line, broken by the ripples.
     sheen: (opacity, under) => {
       const lip = fpGone.mul(0.25).max(0.012)
       const curl = float(1).sub(smoothstep(0, lip, under.sub(lip).abs())).mul(smoothstep(-0.3, 0.4, riverSlope.w))
-      return mirrored.add(glint).min(1.5).mul(opacity.oneMinus()).add(vec3(0.06, 0.07, 0.075).mul(curl).mul(liquidDaylightNode)).mul(running)
+      // Off Alpine the mirror is rough, which would spread the sun's glint into pale petals: keep it under the sky's.
+      return mirrored.add(glint).min(calm ? 1.5 : 0.16).mul(opacity.oneMinus()).add(vec3(0.06, 0.07, 0.075).mul(curl).mul(liquidDaylightNode)).mul(running)
     },
     // Caustics on the shallow bed and the bank's contact shade (caustics.ts, #762).
     bedLight: (point, bedDepth, receiver) => {
@@ -2052,9 +2059,11 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       const submerged = p.y.sub(point.y).min(bedDepth).max(0).toVar()
       // Past the stones the ground is drawn as meadow (riverBed.ts). Under a stream it is still
       // gravel, so take the green out of whatever turf shows through, and leave rock and snow alone.
+      // Grey granite silt is Alpine's; elsewhere it is olive mud, which sits in a green world.
+      const silt = calm ? vec3(1.16, 0.98, 0.74) : vec3(0.93, 0.89, 0.5)
       const luma = receiver.dot(vec3(0.2126, 0.7152, 0.0722)).toVar()
       const turf = receiver.g.sub(receiver.r.max(receiver.b)).div(receiver.g.max(0.001)).mul(3.5).clamp(0, 1)
-      receiver.assign(mix(receiver, vec3(1.16, 0.98, 0.74).mul(luma), turf.mul(stream).mul(smoothstep(0.02, 0.3, submerged))))
+      receiver.assign(mix(receiver, silt.mul(luma), turf.mul(stream).mul(smoothstep(0.02, 0.3, submerged))))
       const fade = smoothstep(0.01, 0.42, submerged).mul(smoothstep(0.12, 0.78, foam.max(churn)).oneMinus())
       // The opaque receiver already carries local shadows from trees and
       // overhangs. Reuse that light alongside the cave, terrain and cloud terms.
