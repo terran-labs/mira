@@ -62,8 +62,11 @@ export function graniteSurfaceNodes(p: GroundNode, up: GroundNode, n: GroundNode
         .add(bed.floor().mul(2.37).sin().mul(0.036)).add(0.59).clamp()
       // Streaks of mica run down the wall. Keep the fine flecks out of
       // the height derivatives so they do not form raised outlines.
-      const vein = runoff.add(fault.mul(0.26)).add(grain.mul(0.21))
-      const mica = float(1).sub(smoothstep(0.015, 0.092, vein.abs())).mul(smoothstep(-0.23, 0.37, fault))
+      // A narrow streak broken by strong grain came apart into hard stencilled
+      // islands (#844), so steepGranite widens it, fades it and calms the grain.
+      const vein = runoff.add(fault.mul(0.26)).add(grain.mul(mix(float(0.21), float(0.06), steepGraniteU)))
+      const mica = float(1).sub(smoothstep(steepGraniteU.oneMinus().mul(0.015), mix(float(0.092), float(0.222), steepGraniteU), vein.abs()))
+        .mul(smoothstep(-0.23, 0.37, fault)).mul(steepGraniteU.mul(0.18).oneMinus())
       const rock = mix(color(0x685c51), color(0xdacabc), mineral)
         .mul(mix(vec3(1), vec3(0.81, 0.74, 0.68), stain)).mul(float(1).sub(seam.mul(0.52)))
         .mul(float(1).sub(mica.mul(0.51)))
