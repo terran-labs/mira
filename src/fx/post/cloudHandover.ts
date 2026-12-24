@@ -17,6 +17,9 @@ import { postCloudDetailFootprint, postCloudFarSmooth, postClouds, postCloudUpsa
  * values on the step frame: `post.clouds` 0 would empty the volume in that frame, half a swap. For the
  * length of a fade out the march is drawn as the level it is leaving drew it, so each is held at the last
  * value it had while the level still asked for the march.
+ *
+ * One hold for the page, not one a post chain: the march's shader reads the settings with no chain in hand, and
+ * the game makes one chain (main.ts). A second one stepping beside it would release this hold, or start it, for both.
  */
 const HELD_MARCH_SETTINGS = [postClouds, postCloudUpsample, postCloudDetailFootprint, postCloudFarSmooth] as const
 const heldValues = new Map<object, number>()
