@@ -1725,7 +1725,7 @@ export class Volcanics implements System {
 
   dispose(): void {
     this.clear()
-    this.mist.clear()
+    this.mist.dispose()
     this.geyser.dispose()
     this.fallMaterial.dispose()
     setWaterSplitBed(null)
