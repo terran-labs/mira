@@ -22,18 +22,17 @@ function ventifact(row: number, a: number, look: number, phase: number) {
     + hollow((u + 0.40) / 0.17, (v + 0.91) / 0.24)
   const r = 1 + scallop + lip * pocket - 0.11 * chip * WIDTH[row]
     + 0.048 * Math.sin(6 * a + phase + 6 * height) * Math.max(0, 0.4 - height)
-  const x = LENGTH[row] * u * r + (look === 3 ? 0.14 * height : 0) + 0.045 * height * Math.cos(phase)
-  // One swept crest, a pair of ribs, or a raked blade with a blunt nose.
-  const sweep = look === 1 ? 0.10 * Math.sin(3 * x) : look === 2 ? -0.11 * x : 0.48 * x - 0.12
-  const width = WIDTH[row] ** (look === 2 ? 0.65 : look === 3 ? 1.19 : 1)
+  const x = LENGTH[row] * u * r + (look === 2 ? 0.14 * height : 0) + 0.045 * height * Math.cos(phase)
+  // One swept crest, or a raked blade with a blunt nose.
+  const sweep = look === 1 ? 0.10 * Math.sin(3 * x) : 0.48 * x - 0.12
+  const width = WIDTH[row] ** (look === 2 ? 1.19 : 1)
   const z = width * v * r * (1 - 0.16 * u) + sweep * (1 - 0.65 * width)
   const t = z - sweep
   const groove = Math.sin(14 * t + phase + 1.5 * x)
   const pit = hollow((x + 0.27) / 0.26, (t - 0.32) / 0.17)
     + hollow((x - 0.36) / 0.21, (t + 0.41) / 0.14)
   const ridge = look === 1 ? -0.25 * x + 0.25 * hollow((x + 0.30) / 0.27, t / 0.38) - 0.08 * t
-    : look === 2 ? -0.355 * hollow(t / 0.27, x / 0.69) + 0.09 * x
-      : 0.40 * x - 0.10 * t
+    : 0.40 * x - 0.10 * t
   const lift = Math.max(0, (height - 0.27) / 0.56)
   const crown = ridge + 0.068 * groove - 0.19 * pit + 0.05 * Math.sin(6 * x + phase)
   const y = height + (row >= 2 && row <= 4 ? 0.112 * pocket : 0) + lift * crown
@@ -72,10 +71,11 @@ const VENT_FAR = [0, 2, 3, 6]
 const NEAR = [0, 1, 2, 3, 4, 5, 6, 7, 8]
 const FAR = [0, 2, 4, 5, 7]
 
+/** Looks of a slab: 1 Tilted Plate, 2 Stepped Stack, 3 Shattered Slab. Of a ventifact: 1 Swept Keel, 2 Raked Fin. */
 export function buildWindRock(kind: 0 | 1, detail: 1 | 3, look: 1 | 2 | 3): THREE.BufferGeometry {
   const vent = kind === 1
   // Fixed seeds keep the wind direction and broken edges aligned across levels.
-  const seed = (vent ? [26, 41, 23] : [8, 19, 21])[look - 1]
+  const seed = (vent ? [26, 23] : [8, 19, 21])[look - 1]
   const phase = seed * Math.PI * (3 - Math.sqrt(5))
   const drift = 0.06
   const rows = vent ? (detail === 3 ? VENT_NEAR : VENT_FAR) : (detail === 3 ? NEAR : FAR)
@@ -130,8 +130,8 @@ export function buildWindRock(kind: 0 | 1, detail: 1 | 3, look: 1 | 2 | 3): THRE
   }
   const top = vertices.length / 3
   if (vent) {
-    vertices.push(look === 3 ? 0.12 : 0, look === 2 ? 0.45 : look === 3 ? 0.94 : 0.88, look === 3 ? -0.06 : 0)
-    scourMask.push(look === 2 ? 0.15 : 0.78)
+    vertices.push(look === 2 ? 0.12 : 0, look === 2 ? 0.94 : 0.88, look === 2 ? -0.06 : 0)
+    scourMask.push(0.78)
   } else {
     vertices.push(drift, (look === 2 ? 0.85 : 0.77) + (look === 3 ? 0.45 : 0.38) * Math.tanh(slabCrown(look, drift, 0, phase) / 0.37), 0)
     scourMask.push(look === 3 ? 0.20 : 0.52)

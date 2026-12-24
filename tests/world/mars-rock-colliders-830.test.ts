@@ -9,7 +9,7 @@
 import { createHash } from 'node:crypto'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { marsSlabVariant, marsVentifactVariant } from '../../shared/params'
+import { marsSlabVariant } from '../../shared/params'
 import { RAPIER, createWorld, initPhysics } from '../../src/core/physics'
 import { applyPlanet } from '../../src/world/planets'
 import { MarsRocks, buildMarsRockGeometry } from '../../src/world/terrain/MarsRocks'
@@ -21,13 +21,12 @@ import { sharedTerrain } from './sharedTerrain'
 beforeAll(initPhysics)
 afterEach(() => {
   marsSlabVariant.value = marsSlabVariant.def.default
-  marsVentifactVariant.value = marsVentifactVariant.def.default
   applyPlanet('volcanic', 1)
 })
 
 describe('solid Mars rocks', () => {
-  it.each([0, 1, 2, 3, 4])('stop a ray exactly where look %i is drawn', look => {
-    marsSlabVariant.value = marsVentifactVariant.value = look
+  it.each([0, 1, 2, 3, 4])('stop a ray exactly where they are drawn, slab look %i', look => {
+    marsSlabVariant.value = look
     applyPlanet('ares', 4)
     const sampler = new HeightSampler(sharedTerrain(4, currentTerrainSettings()))
     const rocks = plantMarsRocks(sampler.data, sampler).filter(r => r.solid)
@@ -53,7 +52,7 @@ describe('solid Mars rocks', () => {
         system.syncColliders(r.x, r.z)
         const collider = world.colliders.getAll().find(c => Math.hypot(c.translation().x - r.x, c.translation().z - r.z) < 1e-3)!
         expect(collider.shapeType()).toBe(RAPIER.ShapeType.TriMesh)
-        const mesh = drawn[v][look ? form.get(key(r.x, r.z))! : 0]
+        const mesh = drawn[v][form.get(key(r.x, r.z))!]
         mesh.position.set(r.x, r.y, r.z); mesh.rotation.set(r.pitch, r.yaw, r.roll, 'YXZ'); mesh.scale.set(r.sx, r.sy, r.sz); mesh.updateMatrixWorld(true)
         for (let a = 0; a < 16; a++) for (const lift of [0.13, 0.41, 0.77]) {
           const from = new THREE.Vector3(r.x + Math.cos(a * 0.39 + 0.03) * 9, r.y + lift, r.z + Math.sin(a * 0.39 + 0.03) * 9)
@@ -72,7 +71,7 @@ describe('solid Mars rocks', () => {
   })
 
   it('carry the ground they stand on', () => {
-    marsSlabVariant.value = marsVentifactVariant.value = 1
+    marsSlabVariant.value = 1
     applyPlanet('ares', 4)
     const sampler = new HeightSampler(sharedTerrain(4, currentTerrainSettings()))
     const scene = new THREE.Scene(), world = createWorld(9.81)

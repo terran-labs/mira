@@ -1,13 +1,7 @@
 import { Ray, Vector3, type BufferGeometry } from 'three/webgpu'
-import { afterEach, expect, it } from 'vitest'
-import { marsSlabVariant, marsVentifactVariant, params } from '../../shared/params'
-import { buildMarsRockGeometry } from '../../src/world/terrain/MarsRocks'
+import { expect, it } from 'vitest'
 import { MARS_ROCK_SKIRT_DEPTH } from '../../src/world/terrain/marsRockLayout'
-
-const controls = [marsSlabVariant, marsVentifactVariant]
-afterEach(() => {
-  for (const p of controls) params.set(p.def.id, p.def.default)
-})
+import { buildWindRock } from '../../src/world/terrain/marsRockShapes'
 
 // A scooped wall can fold through its own lip even when every edge is
 // welded. Cast each edge against non-incident faces of the same rock.
@@ -62,32 +56,16 @@ function checkShell(g: BufferGeometry, vent: boolean) {
   }
 }
 
+// Triangles in one rock, near and far.
+const BUDGET = { 3: 320, 1: 80 } as const
 for (const kind of [0, 1] as const) for (const detail of [3, 1] as const) {
-  const name = kind === 0 ? 'slab' : 'ventifact'
-  it(`keeps each ${name} closed without crossings or extra triangles at detail ${detail}`, () => {
-    const control = controls[kind].def.id
-    const original = buildMarsRockGeometry(kind, detail)
-    const budget = original.index!.count
-    // One of the two kinds can still use the original while the other
-    // needs the wind attribute on the same shared material.
-    expect(original.getAttribute('marsWear').array.every(value => value === 0)).toBe(true)
-    original.dispose()
-    const shapes = new Set<string>()
-    for (const look of [1, 2, 3]) {
-      params.set(control, look)
-      const g = buildMarsRockGeometry(kind, detail)
-      params.set(controls[1 - kind].def.id, look)
-      const repeat = buildMarsRockGeometry(kind, detail)
+  it(`keeps each ${kind ? 'ventifact' : 'slab'} closed without crossings or extra triangles at detail ${detail}`, () => {
+    for (const look of kind ? [1, 2] as const : [1, 2, 3] as const) {
+      const g = buildWindRock(kind, detail, look)
       try {
-        expect(g.index!.count).toBe(budget)
-        expect(g.getAttribute('position').array).toEqual(repeat.getAttribute('position').array)
-        shapes.add(g.getAttribute('position').array.join(','))
+        expect(g.index!.count / 3).toBe(BUDGET[detail])
         checkShell(g, kind === 1)
-      } finally {
-        g.dispose()
-        repeat.dispose()
-      }
+      } finally { g.dispose() }
     }
-    expect(shapes.size).toBe(3)
   })
 }

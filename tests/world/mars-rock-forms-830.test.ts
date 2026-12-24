@@ -9,7 +9,7 @@
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { mrt, nodeObject, output } from 'three/tsl'
-import { marsSlabVariant, marsVentifactVariant } from '../../shared/params'
+import { marsSlabVariant } from '../../shared/params'
 import { createWorld, initPhysics, type RAPIER } from '../../src/core/physics'
 import { CurvedVelocity } from '../../src/fx/post/CurvedVelocity'
 import { applyPlanet } from '../../src/world/planets'
@@ -25,7 +25,7 @@ import { sharedTerrain } from './sharedTerrain'
 let world: RAPIER.World, sampler: HeightSampler, system: MarsRocks
 beforeAll(async () => {
   await initPhysics()
-  marsSlabVariant.value = marsVentifactVariant.value = 4
+  marsSlabVariant.value = 4
   applyPlanet('ares', 4)
   world = createWorld(9.81)
   sampler = new HeightSampler(sharedTerrain(4, currentTerrainSettings()))
@@ -34,7 +34,6 @@ beforeAll(async () => {
 afterAll(() => {
   system.dispose(); world.free()
   marsSlabVariant.value = marsSlabVariant.def.default
-  marsVentifactVariant.value = marsVentifactVariant.def.default
   applyPlanet('volcanic', 1)
 })
 

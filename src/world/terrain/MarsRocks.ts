@@ -2,39 +2,29 @@
  * Sharp fractured dark basaltic float rocks and crater boulder fields on Mars (issue 486).
  *
  * 100% procedural instanced geometry and TSL material:
- *  - Two instanced rock kinds, a fractured basalt slab and a wind-cut ventifact.
- *    Shape comparisons use the same slots, material and draw distances.
+ *  - Two instanced rock kinds, a fractured basalt slab and a wind-cut ventifact, in two shapes
+ *    each (`marsRockForms.ts`), dressed as one stone (`marsRockSurface.ts`).
  *  - Discrete fine/coarse spatial LOD blocks (`64 m` cells, `60 m` fine / `260 m` far cutoff),
  *    `freezeMatrix`, `markStaticCurveTree`, `applyCurve`, `skipInNormalsPrePass`, zero bitmaps,
  *    zero `DynamicDrawUsage`, and covered `precompileMeshes()` for zero late shader builds.
- *  - Dust-mantled warm iron-oxide ochre upper faces contrasting with fractured charcoal basalt
- *    lower/steep wind-scoured facets (`~0.92` matte dust vs `~0.58` basalt glint).
  *  - Solid Rapier static colliders and bot obstacle entries for large boulders (`solid === true`),
  *    strictly cleared when `terrain.marsRealism === 0` or on non-Mars worlds.
  */
 import * as THREE from 'three/webgpu'
-import {
-  Fn, If, cameraPosition, color, float, mix, normalView, normalWorld, positionView, positionWorld, smoothstep as nodeSmoothstep, vec2, vec3, wgslFn,
-} from 'three/tsl'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { effectiveSubsystemCeiling } from '../../core/captureLimits'
 import type { System } from '../../core/Game'
 import { nearestImage, wrapDelta } from '../../../shared/wrap'
-import { enableF16, fastNoise3, useShaderF16 } from '../../core/shaderF16'
-import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
-import { marsSlabVariant, marsVentifactVariant, params } from '../../../shared/params'
+import { marsSlabVariant, params } from '../../../shared/params'
 import { terrainMarsRealism } from '../../../shared/previewParams'
 import { applyCurve, markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
-import {
-  MARS_BASALT_ROUGHNESS, MARS_COLORS, MARS_DUST_ROUGHNESS,
-} from './marsRegolith'
 import { MARS_ROCK_SKIRT_DEPTH, type MarsRock, plantMarsRocks } from './marsRockLayout'
-import { MIXED, formsOf, marsRockPicks, pairForms } from './marsRockForms'
+import { formsOf, marsRockPicks, pairForms } from './marsRockForms'
 import { buildWindRock } from './marsRockShapes'
 import { dressWindRock, marsRockGround } from './marsRockSurface'
 import { terrainBlendWidth } from './material'
@@ -68,29 +58,6 @@ const ROCK_FAR = 260
 const ROCK_NEAR_SQ = ROCK_NEAR * ROCK_NEAR
 const ROCK_FAR_SQ = ROCK_FAR * ROCK_FAR
 
-const marsLinH = (hex: number): string => {
-  const c = new THREE.Color(hex)
-  return `vec3<f16>(${c.r.toFixed(5)}h, ${c.g.toFixed(5)}h, ${c.b.toFixed(5)}h)`
-}
-
-const marsRockSurfaceF16 = wgslFn(`
-fn marsRockSurfaceF16(broad : f32, micro : f32, ny : f32, strata : f32) -> vec4<f32> {
-  let b = f16(broad);
-  let m = f16(micro);
-  let st = f16(strata);
-  let darkBasalt = mix(${marsLinH(0x231c1b)}, ${marsLinH(0x4d3c34)}, b * 0.58h + m * 0.27h + st * 0.15h);
-  let ironBand = mix(darkBasalt, ${marsLinH(MARS_COLORS.hematiteBed)}, smoothstep(0.52h, 0.88h, st) * 0.34h);
-  let dustMask = smoothstep(0.28h, 0.76h, f16(ny) + (b - 0.5h) * 0.26h + (m - 0.5h) * 0.14h);
-  let ochreDust = mix(${marsLinH(0x9a522e)}, ${marsLinH(MARS_COLORS.ochreCrest)}, b * 0.55h + 0.28h);
-  let col = mix(ironBand, ochreDust, dustMask * 0.86h);
-  let rough = clamp(mix(${MARS_BASALT_ROUGHNESS.toFixed(4)}h - 0.04h + (m - 0.5h) * 0.14h, ${MARS_DUST_ROUGHNESS.toFixed(4)}h, dustMask * 0.88h), 0.50h, 0.96h);
-  return vec4<f32>(vec3<f32>(col), f32(rough));
-}
-`)
-
-/** Whether either kind shows one of the new looks: both then share their surface. */
-const windCut = (): boolean => marsSlabVariant.value > 0 || marsVentifactVariant.value > 0
-
 /** `g` with one block's ground beside it: the vertices and the index stay shared. */
 function grounded(g: THREE.BufferGeometry, ground: THREE.InstancedBufferAttribute, bend: THREE.InstancedBufferAttribute): THREE.BufferGeometry {
   const own = new THREE.BufferGeometry().setIndex(g.index)
@@ -99,11 +66,11 @@ function grounded(g: THREE.BufferGeometry, ground: THREE.InstancedBufferAttribut
   return own.setAttribute('marsGround', ground).setAttribute('marsBend', bend)
 }
 
-/** One of the two shapes the look setting gives a kind of rock. They differ only when it mixes two. */
+/** One of the two shapes a kind of rock shows. A slab's differ only when its look setting mixes two. */
 export function buildMarsRockGeometry(variant: 0 | 1, detail: 1 | 3, form: 0 | 1 = 0): THREE.BufferGeometry {
-  const look = formsOf(variant, variant === 0 ? marsSlabVariant.value : marsVentifactVariant.value)[form]
+  const look = formsOf(variant, marsSlabVariant.value)[form]
   if (look === 1 || look === 2 || look === 3) return buildWindRock(variant, detail, look)
-  return buildOriginalRock(variant, detail)
+  return buildOriginalSlab(detail)
 }
 
 interface FracturePlane {
@@ -120,11 +87,7 @@ function makePlanes(raw: readonly [number, number, number, number][]): FractureP
   })
 }
 
-/**
- * Deterministic planar fracture cuts for the two Martian basalt archetypes:
- *  - 0: blocky angular fractured basalt slab (flat top cleavage + steep angular sides)
- *  - 1: wind-faceted ventifact ridge (sharp keel crest + bevelled wind-scoured facets)
- */
+/** Planar fracture cuts of the original slab: a flat top and steep angular sides. */
 const SLAB_PLANES = makePlanes([
   [0.12, 0.97, -0.16, 0.74],
   [-0.24, 0.82, 0.34, 0.79],
@@ -137,31 +100,19 @@ const SLAB_PLANES = makePlanes([
   [0.44, 0.68, 0.58, 0.84],
 ])
 
-const VENTIFACT_PLANES = makePlanes([
-  [0.54, 0.78, 0.12, 0.69],
-  [-0.56, 0.74, -0.16, 0.68],
-  [0.16, 0.68, 0.70, 0.74],
-  [-0.14, 0.66, -0.72, 0.73],
-  [0.94, 0.14, -0.26, 0.80],
-  [-0.92, 0.16, 0.30, 0.78],
-  [0.30, 0.18, 0.90, 0.79],
-  [-0.34, 0.20, -0.88, 0.77],
-])
-
 /**
- * Build an angular wind-faceted Martian basalt polyhedron with welded smooth vertex normals
+ * Build an angular Martian basalt polyhedron with welded smooth vertex normals
  * (`mergeVertices`, obeying `docs/ART-STYLE.md` zero-flat-facet rule). Deterministic planar
- * fracture cuts with tight bevel transitions carve flat cleavage faces and sharp wind-scoured
- * ventifact ridges without low-poly triangle facets, and a buried base skirt (`-0.55`) prevents
- * any underside gap on talus slopes.
+ * fracture cuts with tight bevel transitions carve flat cleavage faces without low-poly triangle
+ * facets, and a buried base skirt (`-0.55`) prevents any underside gap on talus slopes.
  */
-function buildOriginalRock(variant: 0 | 1, detail: 1 | 3): THREE.BufferGeometry {
+function buildOriginalSlab(detail: 1 | 3): THREE.BufferGeometry {
   const raw = new THREE.IcosahedronGeometry(1, detail)
   raw.deleteAttribute('uv')
   const g = mergeVertices(raw, 1e-4)
   raw.dispose()
 
-  const planes = variant === 0 ? SLAB_PLANES : VENTIFACT_PLANES
+  const planes = SLAB_PLANES
   const pos = g.getAttribute('position') as THREE.BufferAttribute
   for (let i = 0; i < pos.count; i++) {
     let x = pos.getX(i)
@@ -169,8 +120,8 @@ function buildOriginalRock(variant: 0 | 1, detail: 1 | 3): THREE.BufferGeometry 
     let z = pos.getZ(i)
     // Multi-frequency weathered rock asymmetry before fracture plane cuts.
     const asym = 1
-      + 0.13 * Math.sin(x * 2.7 + z * 1.9 + variant * 1.3)
-      + 0.09 * Math.cos(y * 3.2 - x * 2.1 + variant * 2.4)
+      + 0.13 * Math.sin(x * 2.7 + z * 1.9)
+      + 0.09 * Math.cos(y * 3.2 - x * 2.1)
       + 0.04 * Math.sin(x * 5.3 - y * 4.7 + z * 3.9)
     x *= asym
     y *= asym
@@ -201,8 +152,7 @@ function buildOriginalRock(variant: 0 | 1, detail: 1 | 3): THREE.BufferGeometry 
     pos.setXYZ(i, x, y, z)
   }
 
-  // One material serves both kinds even when only one preview is selected.
-  // Zero wear preserves the original dust, including its unmodified base.
+  // Unscoured: the shared surface reads this on every rock.
   g.setAttribute('marsWear', new THREE.BufferAttribute(new Float32Array(pos.count * 2), 2))
   g.computeVertexNormals()
   g.computeBoundingSphere()
@@ -550,10 +500,9 @@ export class MarsRocks implements System {
     this.scene.add(this.group)
 
     const forms = (v: 0 | 1, detail: 1 | 3): [THREE.BufferGeometry, THREE.BufferGeometry] => [buildMarsRockGeometry(v, detail), buildMarsRockGeometry(v, detail, 1)]
-    const drawn = (pair: [THREE.BufferGeometry, THREE.BufferGeometry]) => windCut() ? pairForms(...pair) : pair[0]
     this.solidGeos = [forms(0, 3), forms(1, 3)]
-    this.fineGeos = [drawn(this.solidGeos[0]), drawn(this.solidGeos[1])]
-    this.coarseGeos = [drawn(forms(0, 1)), drawn(forms(1, 1))]
+    this.fineGeos = [pairForms(...this.solidGeos[0]), pairForms(...this.solidGeos[1])]
+    this.coarseGeos = [pairForms(...forms(0, 1)), pairForms(...forms(1, 1))]
     this.material = this.createMaterial()
 
     this.rebuild()
@@ -563,89 +512,11 @@ export class MarsRocks implements System {
   }
 
   private createMaterial(): THREE.MeshStandardNodeMaterial {
-    const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.78, metalness: 0.04 })
+    const mat = new THREE.MeshStandardNodeMaterial()
     mat.name = 'Mars basalt float rocks'
     if (resolvedQualityProfile() === 'mobile') mat.userData.leanFog = 'fx'
     useAdaptiveRoughEnvironment(mat, 0.84)
-    if (windCut()) {
-      dressWindRock(mat)
-      applyCurve(mat)
-      return mat
-    }
-    const p = positionWorld as N
-    const nW = normalWorld as N
-    const camDist = p.sub(cameraPosition).length().toVarying('vMarsRockDist')
-
-    // Broad dark-basalt mineral variation + close vesicular pitting (skipped past 75 m).
-    const broad = (fastNoise3(p.mul(0.85)) as N).mul(0.5).add(0.5).toVar()
-    const micro = Fn(() => {
-      const m = float(0.5).toVar()
-      If(camDist.lessThan(75), () => {
-        const raw = (fastNoise3(p.mul(5.2).add(7.3)) as N).mul(0.5).add(0.5)
-        const fade = float(1).sub(nodeSmoothstep(float(35), float(75), camDist))
-        m.assign(mix(float(0.5), raw, fade))
-      })
-      return m
-    })().toVar()
-
-    // Subtle sedimentary mineral lamination across dark basaltic boulders.
-    const strata = (fastNoise3(vec3(p.x.mul(0.55), p.y.mul(2.8), p.z.mul(0.55)).add(13.7)) as N).mul(0.5).add(0.5).toVar()
-
-    // Fractured dark charcoal-brown basalt on wind-scoured steep & lower facets (sun-polished sheen).
-    // Iron-oxide ochre dust mantle accumulated on upward-facing facets (`normalWorld.y > 0.28`).
-    // Dust-mantled tops stay chalky matte (~0.93); fractured basalt sides glint crisply (~0.52..0.58).
-    const surf = Fn((_: unknown[], builder: N) => {
-      if (useShaderF16(builder)) {
-        enableF16(builder)
-        return marsRockSurfaceF16({ broad, micro, ny: nW.y, strata })
-      }
-      const darkBasalt = mix(
-        color(0x231c1b),
-        color(0x4d3c34),
-        broad.mul(0.58).add(micro.mul(0.27)).add(strata.mul(0.15)),
-      )
-      const ironBand = mix(darkBasalt, color(MARS_COLORS.hematiteBed), nodeSmoothstep(float(0.52), float(0.88), strata).mul(0.34))
-      const dustMask = nodeSmoothstep(float(0.28), float(0.76), nW.y.add(broad.sub(0.5).mul(0.26)).add(micro.sub(0.5).mul(0.14))).toVar()
-      const ochreDust = mix(color(0x9a522e), color(MARS_COLORS.ochreCrest), broad.mul(0.55).add(0.28))
-      const c = mix(ironBand, ochreDust, dustMask.mul(0.86))
-      const r = mix(
-        float(MARS_BASALT_ROUGHNESS - 0.04).add(micro.sub(0.5).mul(0.14)),
-        float(MARS_DUST_ROUGHNESS),
-        dustMask.mul(0.88),
-      ).clamp(0.50, 0.96)
-      return (c as N).xyz.toVec4(r)
-    })().toVar()
-    const col = surf.xyz
-    const rough = surf.w
-
-    // Close-up basalt fracture & vesicular pitting bump normal (fades cleanly by 60 m).
-    const bumpH = Fn(() => {
-      const h = float(0).toVar()
-      If(camDist.lessThan(60), () => {
-        const fade = float(1).sub(nodeSmoothstep(float(20), float(60), camDist))
-        h.assign(micro.sub(0.5).mul(0.08).add(strata.sub(0.5).mul(0.055)).add(broad.sub(0.5).mul(0.04)).mul(fade))
-      })
-      return h
-    })().toVar()
-    const dH = vec2(bumpH.dFdx(), bumpH.dFdy()).toVar()
-    const sx = (positionView as N).dFdx().toVar()
-    const sy = (positionView as N).dFdy().toVar()
-    const nView = (normalView as N).toVar()
-    const perturbedNormal = Fn(() => {
-      const out = vec3(nView).toVar()
-      If(dH.x.abs().add(dH.y.abs()).greaterThan(1e-6), () => {
-        const r1 = sy.cross(nView).toVar()
-        const r2 = nView.cross(sx)
-        const det = sx.dot(r1).toVar()
-        const grad = det.sign().mul(r1.mul(dH.x).add(r2.mul(dH.y)))
-        out.assign(det.abs().mul(nView).sub(grad).normalize())
-      })
-      return out
-    })()
-
-    mat.colorNode = skipInNormalsPrePass(col, vec3(0.5))
-    mat.roughnessNode = skipInNormalsPrePass(rough, float(1))
-    mat.normalNode = perturbedNormal
+    dressWindRock(mat)
     applyCurve(mat)
     return mat
   }
@@ -706,10 +577,8 @@ export class MarsRocks implements System {
     }
     if (!recipe || !rocks.length || granite) return
     const { solidGeos, fineGeos, coarseGeos, material } = this
-    const mixes = marsSlabVariant.value === MIXED || marsVentifactVariant.value === MIXED
-    const groundOf = windCut() ? marsRockGround(data, this.sampler, terrainBlendWidth.value, this.snowF16()) : null
-    const grounds = groundOf ? rocks.map(groundOf) : null
-    const picks = mixes && grounds ? marsRockPicks(rocks, data.size, grounds, solidGeos) : new Uint8Array(rocks.length)
+    const grounds = rocks.map(marsRockGround(data, this.sampler, terrainBlendWidth.value, this.snowF16()))
+    const picks = marsRockPicks(rocks, data.size, grounds, solidGeos)
 
     const byBlock = new Map<number, { bx: number; bz: number; v0: number[]; v1: number[] }>()
     for (let i = 0; i < rocks.length; i++) {
@@ -747,10 +616,9 @@ export class MarsRocks implements System {
       for (const [vi, list] of variants) {
         if (!list.length) continue
         // The block's own view of the shared mesh, so each rock can carry the ground it stands on.
-        const ground = grounds ? new THREE.InstancedBufferAttribute(new Float32Array(list.length * 4), 4) : null
-        const bend = new THREE.InstancedBufferAttribute(new Float32Array(ground ? list.length * 3 : 0), 3)
-        const shape = (g: THREE.BufferGeometry) => ground ? grounded(g, ground, bend) : g
-        const fine = new THREE.InstancedMesh(shape(fineGeos[vi]), material, list.length)
+        const ground = new THREE.InstancedBufferAttribute(new Float32Array(list.length * 4), 4)
+        const bend = new THREE.InstancedBufferAttribute(new Float32Array(list.length * 3), 3)
+        const fine = new THREE.InstancedMesh(grounded(fineGeos[vi], ground, bend), material, list.length)
         let low = Infinity
         let high = -Infinity
         for (let i = 0; i < list.length; i++) {
@@ -759,18 +627,16 @@ export class MarsRocks implements System {
           q.setFromEuler(e)
           m.compose(v.set(r.x - cx, r.y, r.z - cz), q, sc.set(r.sx, r.sy, r.sz))
           fine.setMatrixAt(i, m)
-          if (ground && grounds) {
-            // Block coordinates: the block moves whole when the world wraps.
-            const g = grounds[list[i]], x = r.x - cx, z = r.z - cz
-            ground.setXYZW(i, g.y - g.gx * x - g.gz * z + g.bx * (x * x - z * z) + g.bz * 2 * x * z,
-              g.gx - 2 * (g.bx * x + g.bz * z), g.gz + 2 * (g.bx * z - g.bz * x), g.ice)
-            bend.setXYZ(i, g.bx, g.bz, picks[list[i]])
-          }
+          // Block coordinates: the block moves whole when the world wraps.
+          const g = grounds[list[i]], x = r.x - cx, z = r.z - cz
+          ground.setXYZW(i, g.y - g.gx * x - g.gz * z + g.bx * (x * x - z * z) + g.bz * 2 * x * z,
+            g.gx - 2 * (g.bx * x + g.bz * z), g.gz + 2 * (g.bx * z - g.bz * x), g.ice)
+          bend.setXYZ(i, g.bx, g.bz, picks[list[i]])
           if (r.y < low) low = r.y
           if (r.y + r.sy > high) high = r.y + r.sy
         }
         fine.instanceMatrix.needsUpdate = true
-        const coarse = new THREE.InstancedMesh(shape(coarseGeos[vi]), material, list.length)
+        const coarse = new THREE.InstancedMesh(grounded(coarseGeos[vi], ground, bend), material, list.length)
         coarse.instanceMatrix = fine.instanceMatrix
 
         const halfR = ROCK_BLOCK * 0.78
@@ -1055,7 +921,7 @@ export class MarsRocks implements System {
       this.group.remove(b.group)
       for (const m of [...b.fine, ...b.coarse]) {
         m.dispose()
-        if (m.geometry.hasAttribute('marsGround')) m.geometry.dispose()
+        m.geometry.dispose()
         retire(m)
       }
     }

@@ -137,15 +137,11 @@ export function defineParam<T extends ParamValue>(def: ParamDef<T>): Param<T> {
   return param
 }
 
-// Mars rock comparisons during covered entry (#830). Zero keeps the shipped
-// shape until selection. The three alternatives are client previews only, and 4 mixes the
-// two of them the owner is choosing between (src/world/terrain/marsRockForms.ts).
+// Mars slab comparison during covered entry (#830). Zero keeps the shipped slab until the
+// owner chooses. The three alternatives are client previews only, and 4 mixes the two of
+// them on offer (src/world/terrain/marsRockForms.ts).
 export const marsSlabVariant = defineParam({
   id: 'terrain.marsSlabVariant', label: 'Mars basalt slab', group: 'Terrain', scope: 'client',
-  default: 0, min: 0, max: 4, step: 1, choices: [0, 1, 2, 3, 4], hidden: true,
-})
-export const marsVentifactVariant = defineParam({
-  id: 'terrain.marsVentifactVariant', label: 'Mars ventifact', group: 'Terrain', scope: 'client',
   default: 0, min: 0, max: 4, step: 1, choices: [0, 1, 2, 3, 4], hidden: true,
 })
 

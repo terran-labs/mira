@@ -19,12 +19,11 @@ import type { MarsRockGround } from './marsRockSurface'
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 
-/** The value of a look setting that mixes two shapes, and the two it mixes for each kind. */
-export const MIXED = 4
-const PAIRS = [[1, 2], [1, 3]] as const
+/** The value of the slab's look setting that mixes two shapes. The ventifact always mixes its two. */
+const MIXED = 4
 
-/** The shapes a kind of rock shows for its look setting: 0 is the original. */
-export const formsOf = (variant: 0 | 1, look: number): readonly [number, number] => look === MIXED ? PAIRS[variant] : [look, look]
+/** The shapes a kind of rock shows. Look 0 is the original slab. */
+export const formsOf = (variant: 0 | 1, slabLook: number): readonly [number, number] => variant === 1 || slabLook === MIXED ? [1, 2] : [slabLook, slabLook]
 
 const pose = new THREE.Matrix4(), turn = new THREE.Quaternion(), tilt = new THREE.Euler(), at = new THREE.Vector3(), size3 = new THREE.Vector3()
 
