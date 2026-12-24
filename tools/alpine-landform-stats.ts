@@ -23,6 +23,10 @@ import { glaciatedTuning } from '../src/world/terrain/alpineGeo/landformPass'
 
 const CLIMB_DEG = 14
 const CLIMB = Math.tan(CLIMB_DEG * Math.PI / 180)
+// A cell this near a road centre line was graded by the road (carriageway and shoulder).
+const ROAD_HALF = 11.5
+// Road cells in a row a road-free way may take: across a road, never along it.
+const CROSS = 7
 /** Height bands above the arrival pad, metres. */
 const BANDS = [-1e9, 0, 15, 40, 70, 100, 140, 180, 230, 1e9]
 
@@ -66,25 +70,42 @@ async function report(seed: number) {
   const padY = at(pi, pj)
 
   // The same flood as the shelves test: step and cell slope both within the climb.
-  const seen = new Uint8Array(m * m), queue = new Int32Array(m * m)
-  let qa = 0, qb = 0
-  seen[pj * m + pi] = 1; queue[qb++] = pj * m + pi
-  while (qa < qb) {
-    const k = queue[qa++], i = k % m, j = (k - i) / m, y = at(i, j)
-    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
-      if (!di && !dj) continue
-      const ii = wrap(i + di), jj = wrap(j + dj), r = jj * m + ii
-      if (seen[r] || slope[r] > CLIMB) continue
-      if (Math.abs(at(ii, jj) - y) / (c * Math.hypot(di, dj)) > CLIMB) continue
-      seen[r] = 1; queue[qb++] = r
+  // `noRoad` asks what a driver reaches without a road doing the climbing: at or above the 15 m
+  // band a road may be crossed (CROSS cells in a row, a graded width and a little) but not
+  // followed. Shutting road cells outright, the first form of this, read a side valley as closed
+  // wherever a road had been laid across its mouth. Roads on the valley floor stay open: the pad
+  // itself sits on one.
+  const roadCell = (i: number, j: number) => d.roadDist[wrap(j) * n + wrap(i)] < ROAD_HALF
+  const flood = (noRoad: boolean) => {
+    // run: the fewest road cells in a row behind any way to the cell; 255 is not reached.
+    const run = new Uint8Array(m * m).fill(255), queue = new Int32Array(m * m * (CROSS + 2))
+    let qa = 0, qb = 0
+    run[pj * m + pi] = 0; queue[qb++] = pj * m + pi
+    while (qa < qb) {
+      const k = queue[qa++], i = k % m, j = (k - i) / m, y = at(i, j), here = run[k]
+      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+        if (!di && !dj) continue
+        const ii = wrap(i + di), jj = wrap(j + dj), r = jj * m + ii
+        if (slope[r] > CLIMB) continue
+        const yy = at(ii, jj)
+        if (Math.abs(yy - y) / (c * Math.hypot(di, dj)) > CLIMB) continue
+        let next = 0
+        if (noRoad && yy - padY >= BANDS[2] && roadCell(ii, jj)) { next = here + 1; if (next > CROSS) continue }
+        if (next >= run[r]) continue
+        run[r] = next; queue[qb++] = r
+      }
     }
+    const seen = new Uint8Array(m * m)
+    for (let k = 0; k < seen.length; k++) seen[k] = run[k] === 255 ? 0 : 1
+    return seen
   }
+  const seen = flood(false), seenNoRoad = flood(true)
 
   const v = d.layout.volcano
   const hornR = v.radius * 1.15
   let top = -Infinity, topX = 0, topZ = 0, topOut = -Infinity, topOutX = 0, topOutZ = 0
   const rgb = mapDir ? new Uint8Array(m * m * 3) : null
-  const perBand = BANDS.slice(1).map(() => ({ cells: 0, sum: 0, slopes: [] as number[], stand: 0, reach: 0 }))
+  const perBand = BANDS.slice(1).map(() => ({ cells: 0, sum: 0, slopes: [] as number[], stand: 0, reach: 0, reachNoRoad: 0 }))
   for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
     const k = j * m + i, y = at(i, j), x = i * c - half, z = j * c - half
     if (y > top) { top = y; topX = x; topZ = z }
@@ -96,12 +117,15 @@ async function report(seed: number) {
     if (rgb) {
       const t = slope[k], o = k * 3
       let r = 60, g = 56, b = 52
-      if (seen[k]) { if (rel >= 15) { r = 70; g = 230; b = 90 } else { r = 40; g = 120; b = 60 } }
+      // Green: reached without following a road. Orange: reached only by road. Magenta: the pad.
+      if (seenNoRoad[k]) { if (rel >= 15) { r = 70; g = 230; b = 90 } else { r = 40; g = 120; b = 60 } }
+      else if (seen[k]) { if (rel >= 15) { r = 255; g = 150; b = 40 } else { r = 150; g = 90; b = 30 } }
       else if (t <= CLIMB) { r = 235; g = 215; b = 70 }
       else if (t <= 0.577) { r = 190; g = 160; b = 120 }
       else if (t <= 1) { r = 130; g = 130; b = 130 }
       if (d.lava.pools.some(p => { let px = x - p.x, pz = z - p.z; px -= d.size * Math.round(px / d.size); pz -= d.size * Math.round(pz / d.size); return px * px + pz * pz < p.radius * p.radius && y < p.surface })) { r = 50; g = 110; b = 220 }
       if (inHorn) r = Math.min(255, r + 50)
+      if ((Math.abs(i - pi) <= 6 && Math.abs(j - pj) <= 1) || (Math.abs(j - pj) <= 6 && Math.abs(i - pi) <= 1)) { r = 255; g = 0; b = 255 }
       rgb[o] = r; rgb[o + 1] = g; rgb[o + 2] = b
     }
     // The horn is not this mode's ground: its disc is left out of the bands.
@@ -112,6 +136,7 @@ async function report(seed: number) {
     band.cells++; band.sum += slope[k]; band.slopes.push(slope[k])
     if (slope[k] <= CLIMB) band.stand++
     if (seen[k]) band.reach++
+    if (seenNoRoad[k]) band.reachNoRoad++
   }
 
   const deg = (t: number) => Math.atan(t) * 180 / Math.PI
@@ -128,6 +153,7 @@ async function report(seed: number) {
       p90Deg: +deg(p90).toFixed(1),
       standPct: band.cells ? +(band.stand / band.cells * 100).toFixed(1) : 0,
       reachPct: band.cells ? +(band.reach / band.cells * 100).toFixed(1) : 0,
+      reachNoRoadPct: band.cells ? +(band.reachNoRoad / band.cells * 100).toFixed(1) : 0,
     }
   })
   const above = perBand.slice(2)
@@ -143,6 +169,7 @@ async function report(seed: number) {
       areaPct: +(sum(b => b.cells) / total * 100).toFixed(1),
       standPct: +(sum(b => b.stand) / sum(b => b.cells) * 100).toFixed(1),
       reachPct: +(sum(b => b.reach) / sum(b => b.cells) * 100).toFixed(1),
+      reachNoRoadPct: +(sum(b => b.reachNoRoad) / sum(b => b.cells) * 100).toFixed(1),
     },
     lakes: d.lava.pools.length, roads: d.roads.length,
     timings,
