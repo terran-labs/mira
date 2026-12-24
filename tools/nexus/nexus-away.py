@@ -3,9 +3,12 @@
 another Mac, and send the results back. `--take` has no default, so that neither lane opens by accident.
 
 It runs on that other Mac, which belongs to other work too, and that work comes first. A job starts only when the
-processors have been at least 40 percent idle over the last 30 seconds. One capture at a time, and never beside another
-job; a short run may start beside one other job from 60 percent. Only one copy of this script runs. Nothing starts while the one-minute load is above 18, on battery power, or beside a timing run (whoever
-measures time here does `touch ~/mira-lent/timing` first and removes it afterwards). A job that finds the Mac busy waits.
+processors were idle enough in two readings ten seconds apart: 35 percent for a capture, 40 for a short run. One capture
+at a time, and never beside another job; a short run may start beside one other job from 60 percent. After a capture
+that took more than twice the usual time no capture starts for five minutes. Only one copy of this script runs. Nothing
+starts while the one-minute load is above 40, on battery power, or beside a timing run (whoever measures time here does
+`touch ~/mira-lent/timing` first and removes it afterwards). A job that finds the Mac busy waits. Each job's log ends
+with how far the idle share fell while it ran and how much of the processors it used itself.
 
 `nexus-queue.py lend` on Nexus decides what may go (see there) and hands over one job. This script fetches its
 commit and its files, runs the same script Nexus uses, sends the log and the pictures back and reports the end with
@@ -28,9 +31,13 @@ import nexus_short
 HOME = Path.home()
 SSH = ['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15']
 NEXUS = os.environ.get('NEXUS_SSH', 'nexus')
-IDLE = {'capture': (40,), 'run': (40, 60)}  # percent idle before one starts with nothing else of ours here, and beside one other job
-LOAD = 18  # above this one-minute load nothing starts: the coordinator's rule of 24 December 2026 for the M5, which has 18 cores
-LOOK_S = int(os.environ.get('NEXUS_AWAY_LOOK_S') or 15)  # two looks of this length, and both must be idle enough
+# The coordinator's rule of 24 December 2026 for the M5, 18 cores. Its load counts the owner's waiting build threads: it
+# read 28 to 31 with half the processors idle. So idle time decides, and the load is only a ceiling.
+IDLE = {'capture': (int(os.environ.get('NEXUS_AWAY_IDLE') or 35),), 'run': (40, 60)}  # percent idle before one starts with nothing else of ours here, and beside one other job
+LOAD = int(os.environ.get('NEXUS_AWAY_LOAD') or 40)  # above this one-minute load nothing starts, however idle
+LOOK_S = int(os.environ.get('NEXUS_AWAY_LOOK_S') or 10)  # two readings of this length, and both must be idle enough
+USUAL_S = float(os.environ.get('NEXUS_AWAY_USUAL_S') or 100)  # a capture's middle time on Nexus, twelve hours to 24 December 2026
+REST_S = float(os.environ.get('NEXUS_AWAY_REST_S') or 300)  # no capture for so long after one that took over twice that
 EMPTY_S = float(os.environ.get('NEXUS_AWAY_EMPTY_S') or 60)  # nothing to take: ask again after this
 KINDS = {'runs': 'run', 'captures': 'capture'}
 # nexus-capture.sh stops a capture at its own limit; two hours cover one that hangs outside it. A run gets the 300 s of the fast lane.
@@ -65,9 +72,14 @@ def look():
 
 
 def idle(top):
-    """The lower of the two looks, in percent. The first sample of top is since boot."""
+    """The lower of the two readings, in percent. The first sample of top is since boot."""
     seen = [float(v) for v in re.findall(r'CPU usage:.*?([\d.]+)% idle', top.stdout.read())][1:]
     return min(seen) if seen else 0.0
+
+
+def fits(take, live, seen):
+    """The lanes that may start a job beside `live` others of ours when so much of the processors is idle."""
+    return [k for k in take if live < len(IDLE[KINDS[k]]) and seen >= IDLE[KINDS[k]][live]]
 
 
 def on_battery():
@@ -157,17 +169,17 @@ def clean(mark):
 
 
 def family(pid):
-    """This process and all below it now: {pid: (when it began, KiB)}. When it began tells it from a later process that
-    got the same number."""
+    """This process and all below it now: {pid: (when it began, KiB, percent of one core)}. When it began tells it from a
+    later process that got the same number."""
     rows = {}
-    for line in subprocess.run(['ps', '-Ao', 'pid=,ppid=,rss=,lstart='], capture_output=True, text=True).stdout.splitlines():
-        p, parent, size, began = line.split(None, 3)
-        rows[int(p)] = int(parent), int(size), began.strip()
+    for line in subprocess.run(['ps', '-Ao', 'pid=,ppid=,rss=,pcpu=,lstart='], capture_output=True, text=True).stdout.splitlines():
+        p, parent, size, cpu, began = line.split(None, 4)
+        rows[int(p)] = int(parent), int(size), float(cpu.replace(',', '.')), began.strip()
     found, new = {}, [pid]
     while new:
         p = new.pop()
         if p in rows and p not in found:
-            found[p] = rows[p][2], rows[p][1]
+            found[p] = rows[p][3], rows[p][1], rows[p][2]
             new += [c for c, r in rows.items() if r[0] == p]
     return found
 
@@ -177,7 +189,7 @@ class Job:
 
     def __init__(self, job, before):
         self.job, self.id, self.kind, self.mark = job, job['id'], job['type'], new_mark()
-        self.late, self.peak, self.seen, self.looked, self.before = False, 0, {}, 0, before
+        self.late, self.peak, self.used, self.low, self.seen, self.looked, self.before = False, 0, 0, None, {}, 0, before
         try:
             args = prepare(job, self.mark)
             self.log = places(self.mark)[0] / 'log.txt'
@@ -193,13 +205,14 @@ class Job:
         say(f"{self.id} {job.get('name', '')} started, pid {self.child.pid}")
 
     def look(self):
-        """Every five seconds: which processes are its own, and how much memory they take together."""
+        """Every five seconds: which processes are its own, and how much memory and processor time they take together."""
         if time.time() - self.looked < 5 or self.child.poll() is not None:
             return
         self.looked = time.time()
         now = family(self.child.pid)
-        self.seen.update({p: began for p, (began, _) in now.items()})
-        self.peak = max(self.peak, sum(size for _, size in now.values()) // 1024)
+        self.seen.update({p: began for p, (began, _, _) in now.items()})
+        self.peak = max(self.peak, sum(size for _, size, _ in now.values()) // 1024)
+        self.used = max(self.used, sum(cpu for _, _, cpu in now.values()) / os.cpu_count())
 
     def stop(self):
         """Ask it to end, by its own process group, and after 40 seconds make it."""
@@ -231,7 +244,9 @@ class Job:
         self.took = time.time() - self.began
         self.sweep()
         self.word = 'slow' if self.late and self.kind == 'run' else str(self.child.returncode)
-        after = f'{self.took:.0f} s, at most {self.peak} MiB of memory, {self.before} when it started, load {load_now():.0f} when it ended'
+        after = f'{self.took:.0f} s, at most {self.peak} MiB of memory, {self.before} when it started, load {load_now():.0f} when it ended; '
+        after += 'too short for a reading of the idle share' if self.low is None else f'idle fell to {self.low:.0f} percent while it ran'
+        after += f', and its own processes used at most {self.used:.0f} percent of the processors'
         say(f"{self.id} {self.job.get('name', '')} ended {'after its limit' if self.late else f'rc={self.child.returncode}'}: {after}")
         with open(self.log, 'a') as out:
             out.write(f'[away] {after}\n')
@@ -272,10 +287,12 @@ def main(host, take, hours, most):
     lock.write(str(os.getpid()))
     lock.flush()
     stopping, live, unsent, told, empty, top, words, sent, heard, count = [], [], [], 0, 0, None, 'looking how idle this Mac is', '', '', 0
+    rest = asked = 0  # no capture before this time; when the running look began
     for s in (signal.SIGTERM, signal.SIGINT):
         signal.signal(s, lambda sig, _f: stopping.append(sig))
     until = time.time() + hours * 3600
     say(f"{host} takes {' and '.join(take)} until {time.strftime('%H:%M', time.localtime(until))}{f', {most} at most' if most else ''}, pid {os.getpid()}")
+    say(f"a capture from {IDLE['capture'][0]} percent idle, a run from {IDLE['run'][0]}, nothing above load {LOAD}, {REST_S:.0f} s of rest after a capture of more than {2 * USUAL_S:.0f} s")
     while True:
         for j in list(live):
             j.look()
@@ -286,6 +303,13 @@ def main(host, take, hours, most):
                 live.remove(j)
                 j.ended()
                 unsent.append(j)
+                if j.kind == 'capture' and j.took > 2 * USUAL_S:
+                    rest = time.time() + REST_S
+                    say(f"no capture before {time.strftime('%H:%M:%S', time.localtime(rest))}: the last one took more than twice the usual time")
+                if top is not None:  # it measured this job too, so the next one is decided on a fresh look
+                    top.kill()
+                    top.wait()
+                    top = None
         unsent = [j for j in unsent if not j.send()]
         ending = stopping or time.time() > until or most and count >= most or (PLACE / 'drain').exists()
         if stopping:
@@ -300,19 +324,24 @@ def main(host, take, hours, most):
         load = load_now()
         why = ('it takes no more' if ending else 'nothing starts beside a timing run' if timing else 'nothing starts on battery power' if on_battery()
                else f'nothing starts while the load is above {LOAD}, it is {load:.0f}' if load > LOAD else '')
-        able = [k for k in take if len(live) < len(IDLE[KINDS[k]])]
+        able = [k for k in fits(take, len(live), 100) if k != 'captures' or time.time() > rest]
         may = able and not why and time.time() > empty and not unsent
         if why:
             words = f'{len(live)} running, {why}'
-        if top is None and may:
-            top = look()
+        elif not able and not live:
+            words = f"0 running, resting until {time.strftime('%H:%M', time.localtime(rest))} after a slow capture"
+        if top is None and (may or live):  # beside a running job too, to see what it leaves of this Mac
+            top, asked = look(), time.time()
         elif top is not None and top.poll() is not None:
             seen, top = idle(top), None
+            for j in live:
+                if j.began <= asked:
+                    j.low = seen if j.low is None else min(j.low, seen)
             if may:  # still, now that the look has ended
-                need = min(IDLE[KINDS[k]][len(live)] for k in able)
-                words = f'{len(live)} running, {seen:.0f} percent idle' + ('' if seen >= need else f', the next one starts at {need}')
-                if seen >= need:
-                    for kind in able:
+                fit = fits(able, len(live), seen)
+                words = f'{len(live)} running, {seen:.0f} percent idle' + ('' if fit else f', the next one starts at {min(IDLE[KINDS[k]][len(live)] for k in able)}')
+                if fit:
+                    for kind in fit:
                         code, text = queue('lend', host, KINDS[kind])
                         line = next((l for l in reversed(text.splitlines()) if l.startswith('{')), None)
                         if line or code:

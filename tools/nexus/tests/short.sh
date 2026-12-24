@@ -14,7 +14,7 @@ printf '#!/bin/bash\nwhile [ "$1" = -o ]; do shift 2; done; shift\ncd "%s" && HO
 printf '#!/bin/bash\nfor i in 1 2 3; do echo "CPU usage: 1.0%% user, 1.0%% sys, $(cat "%s/idle")%% idle"; done; sleep 0.3\n' "$B" > "$B/top"
 printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 %%s 1 1 1\\n" "$(cat "%s/cores")"\n' "$B" > "$B/iostat"
 printf '#!/bin/bash\necho "Now drawing from \x27$(cat "%s/power")\x27"\n' "$B" > "$B/pmset"; chmod +x "$B/ssh" "$B/top" "$B/iostat" "$B/pmset"
-echo 'AC Power' > "$B/power"; echo 25 > "$B/load"; echo 95 > "$B/idle"; echo 5 > "$B/cores"
+echo 'AC Power' > "$B/power"; echo 45 > "$B/load"; echo 95 > "$B/idle"; echo 5 > "$B/cores"
 mkdir -p "$N/mira-runner" "$N/mira-queue/waiting" "$M/mira-runner" "$M/keep"; cp "$NEW" "$HERE/nexus_short.py" "$N/mira-runner/"; echo safe > "$M/keep/file"
 # Somebody else's process on that Mac: it listens on a socket in the home folder and is still there at the end.
 cat > "$B/other.py" <<'PY'
@@ -108,7 +108,7 @@ order = [m[1] for m in re.finditer(r'(900-[abc] (?:started|ended))', away)]
 marks = [p.name for f in ('mira-lent', 'mira-out') for p in (m / f).glob('*') if p.name != 'lock']
 checks = {
     f'the {len(goes)} commands that may go do, and the {len(stays)} that may not do not ({wrong})': not wrong,
-    'nothing starts there above the load limit or on battery, and list says why': read(n / 'busy.txt').strip() == '' and 'nothing starts while the load is above 18, it is 25' in read(n / 'list-load.txt'),
+    'nothing starts there above the load limit or on battery, and list says why': read(n / 'busy.txt').strip() == '' and 'nothing starts while the load is above 40, it is 45' in read(n / 'list-load.txt'),
     'a run there keeps to its own folders, its own processes and that Mac': 'as it should be: 16 of 16' in result and read(m / 'keep/file').strip() == 'safe' and not (m / 'keep/new').exists() and read(n / 'other.txt').strip() == 'alive',
     'its result is where any other would be, and says where it was made, how long it took and how much memory': name['900-tries'].get('host') == 'm5' and 'made on the M5 and not on Nexus' in result and re.search(r'\[away\] \d+ s, at most \d+ MiB', result) is not None and read(n / 'mira-out/900-tries/kept.txt') == 'kept' and f'out={n}/mira-out/900-tries' in result,
     'it runs at low priority with four test workers': re.search(r'nice (1\d|20) fast 1', result) is not None,

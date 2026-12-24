@@ -88,6 +88,9 @@ To show that a test catches its bug, run it without the fix and mark that run wi
 Put nothing between the run and the mark, and send neither through a pipe or to a file: the failure and the mark
 must both be in the job's log. A prefix is fine, as in `PROOF_LAMP_WANT_FAIL`. `node --test` works the same way.
 Mark every run in the job that must fail. A job with an unmarked failure counts as failed even when it ends 0.
+A mark speaks only for the run right before it, and only when that run is in the log and failed. A marked run that
+never started excuses nothing, and neither does its mark excuse what ran earlier in the job, such as `npm test`. The
+queue itself excuses nothing at all: it keeps the job's own exit code and reads no marks.
 
 **Do not hide an exit code.** `npx vitest run ... | tail` and `npx tsc --noEmit; echo done` end 0 whatever they
 found. Write `npx tsc --noEmit; echo TSC=$?`, or let the command end the job. In the 48 hours to 24 December 2026,
@@ -171,10 +174,16 @@ keep a capture on Nexus. The coordinator's list `away add <issue>` names the iss
 
 The M5 belongs to other work too:
 
-- A job starts there only when the processors were at least 40 percent idle over the last 30 seconds. One
-  capture at a time, beside nothing else of ours; a short run may start beside one other job from 60 percent.
-- Nothing starts while its one-minute load is above 18. That is strict, since the load there once read 40 with half
-  the Mac idle, and it is meant to be: the owner's own builds go first.
+- A job starts there only when the processors were idle enough in two readings ten seconds apart: 35 percent for a
+  capture, 40 for a short run. One capture at a time, beside nothing else of ours; a short run may start beside one
+  other job from 60 percent.
+- Nothing starts while its one-minute load is above 40, however idle it is. The load is only a ceiling there, because
+  it counts the owner's waiting build threads: it read 28 to 31 with half the processors idle.
+- After a capture that took more than 200 s, twice the usual time, no capture starts for five minutes.
+- Each job's log ends with how far the idle share fell while it ran and how much of the processors it used itself. If a
+  capture alone takes the idle share below 20 percent, these limits are too loose: tell the coordinator.
+- The four numbers are settings of the worker: `NEXUS_AWAY_IDLE`, `NEXUS_AWAY_LOAD`, `NEXUS_AWAY_USUAL_S` and
+  `NEXUS_AWAY_REST_S`. Its second line says which ones it works with.
 - Nothing starts while it runs on its battery: then somebody has it with them.
 - Nothing starts while somebody measures time there: `touch ~/mira-lent/timing` before, remove it afterwards.
 - Never sent: anything that measures time, a build, a smoke test, a film, and a capture whose command or
