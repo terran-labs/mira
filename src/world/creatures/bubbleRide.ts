@@ -239,8 +239,8 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
       const theirs = from(c.ownX, c.ownZ)[1] * Math.sign(beside), own = from(at.x, at.z)[1] * Math.sign(beside)
       if (theirs > own || (theirs === own && i > (goat.self ?? 0))) continue
       wide += ABREAST * room
-      // It gives way as that one comes over, and does not wait to be walked into.
-      nudged ||= Math.abs(inside) > Math.abs(theirs) + .05 && Math.abs(inside) > Math.abs(beside) - ABREAST * room
+      // Beside a parked one it gives way as that one comes over, and does not wait to be walked into.
+      nudged ||= round && Math.abs(inside) > Math.abs(theirs) + .05 && Math.abs(inside) > Math.abs(beside) - ABREAST * room
     }
     const time = stopped ? .5 : meets ? meets.time : Math.max(0, along - long) / speed
     const easy = meets ? slant(at.speed) : pace, best = meets ? easy : brisk
@@ -257,6 +257,7 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
     // As late as will do at an easy walk: the further it has to go, the sooner it starts. Once begun it goes on.
     const need = to((meets || speed < CREEP) && poor(near) && !poor(-near) ? -near : near).push
     const begun = same && ride.rest === 0
+    if (nudged && poor(near)) nudged = false
     if (!begun && !nudged && time > Math.max(goat.ahead, .4 + 1.2 * need / (meets ? Math.min(easy, slant(speed)) : pace)) + (meets ? TURNS : 0) || time >= soonest) continue
     soonest = time
     const across = Math.abs(beside) < .15 * wide || to(-near).push <= easy * time
@@ -273,7 +274,7 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
     if (by) {
       tx = by.x; tz = by.z
       // With no room for both, it squeezes by at the brink. It is not taken out over the drop for a vehicle that is going nowhere.
-      for (let f = .9; f > 0 && drop(tx, tz); f -= .1) { tx = ride.x + (by.x - ride.x) * f; tz = ride.z + (by.z - ride.z) * f }
+      for (let part = .9; part > 0 && drop(tx, tz); part -= .1) { tx = ride.x + (by.x - ride.x) * part; tz = ride.z + (by.z - ride.z) * part }
       if (drop(tx, tz)) { tx = ride.x; tz = ride.z }
     }
     // On foot, in good time and no faster than that takes; at its briskest walk when an easy one would be late.
