@@ -12,7 +12,7 @@ import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { wrapCoord } from '../../shared/wrap'
 import {
   ARCH_APPROACH, ARCH_CORRIDOR_HALF_WIDTH, ARCH_FOOTPRINT_RADIUS, ARCH_RUNOUT,
-  inArchClearing, withoutArchPlants,
+  archFootprintRadius, archFootprintRadiusFor, inArchClearing, withoutArchPlants,
 } from '../../src/world/arch/archClearing'
 import { archGroundOf, archSite } from '../../src/world/arch/archLayout'
 import type { ArchSite } from '../../src/world/arch/contract'
@@ -64,9 +64,10 @@ describe('world arch clearing (#993)', () => {
     // Rocks, boulders and plants: every place in the clearing is reserved once the site is on the data.
     const withArch = structuralOccupancy({ ...data, worldArch: site })
     const without = structuralOccupancy(data)
+    const footprint = archFootprintRadius(site)
     let open = 0, samples = 0
     for (let along = -ARCH_RUNOUT; along <= ARCH_APPROACH; along += 3) {
-      for (let across = -ARCH_FOOTPRINT_RADIUS; across <= ARCH_FOOTPRINT_RADIUS; across += 3) {
+      for (let across = -footprint; across <= footprint; across += 3) {
         const dx = nx * along - nz * across, dz = nz * along + nx * across
         if (!inArchClearing(site, dx, dz)) continue
         samples++
@@ -102,7 +103,7 @@ describe('world arch clearing (#993)', () => {
     const forest = planted > 0
       ? `forest=${planted} within40m=${near} removed=${planted - trees.length / TREE_STRIDE}`
       : 'forest=none'
-    console.log(`ARCH-CLEAR recipe=${recipe} ${forest} reservedSamples=${samples} footprintRadius=${ARCH_FOOTPRINT_RADIUS} corridorHalfWidth=${ARCH_CORRIDOR_HALF_WIDTH}${mire}`)
+    console.log(`ARCH-CLEAR recipe=${recipe} ${forest} reservedSamples=${samples} footprintRadius=${footprint} corridorHalfWidth=${ARCH_CORRIDOR_HALF_WIDTH}${mire}`)
   }, 60_000)
 })
 
@@ -122,5 +123,8 @@ it('keeps outcroppings off the plinth and out of the corridor, and leaves the re
   const kept = outsideArchClearing([onPlinth, onApproach, onRunout, wallReachingIn, beside, far, acrossSeam], site, 2048)
   expect(kept).toEqual([beside, far])
   expect(kept[0]).toBe(beside)
-  expect(ARCH_FOOTPRINT_RADIUS).toBeGreaterThan(0)
+  // A deck on terraces keeps a wider footing clear: one tread more for each lift past the first.
+  expect(archFootprintRadiusFor(3.9, false)).toBe(ARCH_FOOTPRINT_RADIUS)
+  expect(archFootprintRadiusFor(4.82, false)).toBe(ARCH_FOOTPRINT_RADIUS + 4)
+  expect(archFootprintRadiusFor(5, true)).toBe(ARCH_FOOTPRINT_RADIUS)
 })
