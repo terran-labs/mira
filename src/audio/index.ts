@@ -1687,7 +1687,8 @@ export class GameAudio implements System {
     const windAtten = cavernWindAttenuation(cav.enclosure)
     const reverbWet = this.cavernAcoustics?.update(cav.enclosure, cav.scale, cav.hasCrystals, this.enabled && submerged <= 0, worldVolume.value * this.duck(), now) ?? 0
     // The reef is on the listener's side of the surface low-pass. Keep its crackle audible.
-    const volume = underwaterAmbience.value * worldVolume.value
+    // The bed goes straight to the master, round every dipped bus: it takes the speech dip here (#854).
+    const volume = underwaterAmbience.value * worldVolume.value * this.duck()
     let ventProx = 0
     let seaCaveEnc = 0
     if (submerged > 0 || volume > 0 || this.ambience) {
