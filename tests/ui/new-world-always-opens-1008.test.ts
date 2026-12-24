@@ -244,12 +244,36 @@ describe('the public worlds list is a courtesy', () => {
     }
   })
 
-  it('with no list yet it keeps looking, and never reports a failure', async () => {
-    const { banner, more, status } = card([])
-    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch') }))
-    Object.assign(banner, { scheduleRefresh: vi.fn() })
-    await banner['load'](null)
-    expect(status.textContent).toBe('Finding public worlds…')
-    expect(more.hidden).toBe(true)
+  it('with no list yet it looks briefly, then settles to no line at all while it keeps asking', async () => {
+    vi.useFakeTimers()
+    try {
+      const { banner, more, status } = card([])
+      const fetcher = vi.fn(async () => { throw new TypeError('Failed to fetch') })
+      vi.stubGlobal('fetch', fetcher)
+      const first = banner['load'](null)
+      expect(status.textContent).toBe('Finding public worlds…')
+      await first
+      expect(status.textContent).toBe('')
+      expect(more.hidden).toBe(true)
+      await vi.advanceTimersByTimeAsync(2500)
+      expect(fetcher).toHaveBeenCalledTimes(2)
+      expect(status.textContent).toBe('')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a list request that never answers stops saying it is looking', async () => {
+    vi.useFakeTimers()
+    try {
+      const { banner, status } = card([])
+      vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})))
+      void banner['load'](null)
+      expect(status.textContent).toBe('Finding public worlds…')
+      await vi.advanceTimersByTimeAsync(2500)
+      expect(status.textContent).toBe('')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

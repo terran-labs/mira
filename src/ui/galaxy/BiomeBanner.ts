@@ -37,6 +37,8 @@ interface RoomControl {
 const REFRESH_MS = 20_000
 /** The first quiet retry after a list request fails; each further failure doubles it, up to REFRESH_MS. */
 const RETRY_MS = 2500
+/** The longest "Finding public worlds…" is shown for a list that has not come. */
+const SEARCH_LINE_MS = 2500
 const MIN_SCROLL_REFRESH_MS = 1000
 const REVEAL_POSITION = '--biome-hologram-position'
 const REVEAL_FRAME = '--biome-hologram-frame'
@@ -135,6 +137,12 @@ export class BiomeBanner {
    */
   private failures = 0
   private retryCursor: string | null = null
+  /**
+   * "Finding public worlds…" has had its time. With the room service away the card settles to
+   * no line at all, which is true and calm, while it goes on asking (#1008).
+   */
+  private searchSettled = false
+  private searchTimer?: ReturnType<typeof setTimeout>
   private nextFocus?: string
 
   constructor(host: HTMLElement, signal: AbortSignal, private readonly options: BiomeBannerOptions) {
@@ -498,6 +506,9 @@ export class BiomeBanner {
     this.extended = this.hasPage = false
     this.failures = 0
     this.retryCursor = null
+    this.searchSettled = false
+    clearTimeout(this.searchTimer)
+    this.searchTimer = undefined
     this.nextFocus = undefined
     this.list.replaceChildren()
     this.clearEntryNotice()
@@ -513,6 +524,9 @@ export class BiomeBanner {
     this.refresh = undefined
     this.cancelAvailability()
     const request = this.request = new AbortController()
+    if (!this.hasPage && !this.searchSettled && this.searchTimer === undefined) {
+      this.searchTimer = setTimeout(() => { this.searchSettled = true; this.queueRender() }, SEARCH_LINE_MS)
+    }
     this.queueRender()
     let append = cursor !== null
     let priorRooms: string[] = []
@@ -541,7 +555,7 @@ export class BiomeBanner {
         this.emptyExpiry = setTimeout(() => this.clearEmptyHint(), Math.max(0, this.emptyUntil - Date.now()))
       }
     } catch {
-      if (request === this.request) { this.failures++; this.retryCursor = cursor }
+      if (request === this.request) { this.failures++; this.retryCursor = cursor; this.searchSettled = true }
     } finally {
       if (request === this.request) {
         this.request = undefined
@@ -706,7 +720,7 @@ export class BiomeBanner {
     this.more.hidden = this.cursor === null
     this.more.textContent = this.request ? 'Loading worlds…' : 'More worlds'
     this.more.setAttribute('aria-disabled', String(!!this.request))
-    this.status.textContent = !this.hasPage && (this.request || this.failures) ? 'Finding public worlds…' : ''
+    this.status.textContent = !this.hasPage && this.request && !this.searchSettled ? 'Finding public worlds…' : ''
     const anchorItem = anchor && this.controls.get(anchor.id)?.item
     if (anchor && anchorItem) {
       scrollBox.scrollTop += anchorItem.getBoundingClientRect().top - scrollBox.getBoundingClientRect().top - anchor.delta

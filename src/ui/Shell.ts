@@ -4248,11 +4248,11 @@ export class Shell implements System {
           const alone: DriveAlone = {
             enter: async () => {
               const entered = await this.enterOwnNewWorld(recipe, proposal)
-              if (entered) this.showRoomNotice('This world is yours alone for now. It opens to others as soon as the room answers.', [])
+              if (entered) this.say('Yours alone for now. It opens to others soon.')
               return entered
             },
             share: world => {
-              if (this.onShareNewWorld?.(recipe, world)) this.showRoomNotice('This world is now public. Others can find it and join.', [])
+              if (this.onShareNewWorld?.(recipe, world)) this.say('This world is now public.')
             },
             wanted: () => this.newWorldStillAlone?.() === true,
           }

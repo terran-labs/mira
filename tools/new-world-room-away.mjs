@@ -91,13 +91,19 @@ try {
         room: net?.room, connected: net?.connected, seed: window.mira.params.get('world.seed')?.value,
         nameSeed: window.mira.params.get('world.nameSeed')?.value,
         at: p ? [p.x, p.y, p.z] : null, search: location.search,
-        notice: document.querySelector('.room-notice:not([hidden]) p')?.textContent ?? '',
+        notice: (window.__toasts1008 ?? []).join(' | '),
       }
     })
 
     await page.goto(`${base}?gfx=1`, { waitUntil: 'commit' })
     await page.waitForFunction(() => window.mira?.shell && document.querySelector('.galaxy-label[data-world="volcanic"], .galaxy-world-key[data-world="volcanic"]'), null, { timeout: 120_000 })
-    await page.evaluate(() => { window.__drive1008 = 'same page' })
+    await page.evaluate(() => {
+      window.__drive1008 = 'same page'
+      // Every line the player is shown at the top of the screen, in order.
+      const shell = window.mira.shell, toast = shell.toast.bind(shell)
+      window.__toasts1008 = []
+      shell.toast = (text, ...rest) => { window.__toasts1008.push(text); return toast(text, ...rest) }
+    })
     // Open the Fire card. The label can be suppressed on a narrow screen; its key twin is always there.
     await page.evaluate(() => {
       const target = document.querySelector('.galaxy-label[data-world="volcanic"]:not(:disabled)') ?? document.querySelector('.galaxy-world-key[data-world="volcanic"]')
@@ -105,6 +111,7 @@ try {
     })
     await page.waitForSelector('.biome-banner:not([hidden]) .biome-banner-new', { timeout: 30_000 })
     // Long enough for the list request to fail and be retried at least once.
+    await page.locator('.biome-banner:not([hidden])').first().screenshot({ path: join(out, `${view.name}-0-card-first-moment.png`) })
     await sleep(6000)
     const card = await page.evaluate(() => {
       const banner = document.querySelector('.biome-banner:not([hidden])')
@@ -113,7 +120,7 @@ try {
     })
     await frame('1-card-room-away')
     await page.locator('.biome-banner:not([hidden])').first().screenshot({ path: join(out, `${view.name}-1-card-only.png`) })
-    record(`${view.name}: card says nothing about a failed list`, !/could not|try again|unavailable|failed/i.test(card.text), JSON.stringify(card.text.replace(/\s+/g, ' ').slice(0, 160)))
+    record(`${view.name}: card settles to no line about the list`, !/could not|try again|unavailable|failed|finding public/i.test(card.text), JSON.stringify(card.text.replace(/\s+/g, ' ').slice(0, 160)))
     record(`${view.name}: New World for Me is enabled`, !card.disabled && card.ariaDisabled !== 'true')
 
     const pressed = Date.now()
@@ -125,10 +132,8 @@ try {
     const alone = await state()
     record(`${view.name}: room service away, New World for Me ends in a playable world`, alone.playing === true, `${((Date.now() - pressed) / 1000).toFixed(1)} s after the press`)
     record(`${view.name}: the world is a private one of the player's own`, /^p-[a-z0-9]{22}$/.test(alone.room ?? '') && alone.connected === false, String(alone.room))
-    record(`${view.name}: the line shown while alone`, alone.notice.length > 0, JSON.stringify(alone.notice))
+    record(`${view.name}: the line shown while alone`, /yours alone/i.test(alone.notice), JSON.stringify(alone.notice))
     await frame('2-driving-alone')
-    const notice = page.locator('.room-notice:not([hidden])').first()
-    if (await notice.count()) await notice.screenshot({ path: join(out, `${view.name}-2-line-alone.png`) })
 
     // Drive: the world must take input with no room at all.
     await page.keyboard.down('w'); await sleep(4000); await page.keyboard.up('w')
@@ -155,7 +160,7 @@ try {
       const net = window.miraChat?.net
       return net?.connected && /^public-volcanic#\d+~/.test(net.room ?? '')
     }, null, { timeout: 120_000 }).catch(() => {})
-    await sleep(1500)
+    await sleep(600)
     const shared = await state()
     // At its fastest the vehicle covers speed x 0.1 s between samples; a slow frame can double that.
     const track = await page.evaluate(() => window.__track1008)
@@ -169,7 +174,6 @@ try {
     const listed = await fetch(`http://127.0.0.1:${roomPort}/public-rooms?recipe=volcanic&order=recommended`).then(r => r.json()).catch(() => null)
     record(`${view.name}: the world is in the public list`, Boolean(listed?.rows?.some(row => row.room === shared.room)), `total ${listed?.total}`)
     await frame('3-now-public')
-    if (await notice.count()) await notice.screenshot({ path: join(out, `${view.name}-3-line-public.png`) })
     record(`${view.name}: no page errors`, errors.length === 0, errors.slice(0, 2).join(' | '))
     await context.close()
   }
