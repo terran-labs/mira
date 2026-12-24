@@ -99,7 +99,7 @@ export function* movingSteps(layers: WeatherLayers, track: WeatherTrack, feeder:
     layers.compose(iz, ix, ix + 1, carried.x, carried.z, out, o)
     feeder?.cell(out, o, -half + (ix + 0.5) * cell, -half + (iz + 0.5) * cell)
   }
-  function* keySteps(key: number, data = new Uint8Array(n * n * 4)): Generator<void, Key> {
+  function* keySteps(key: number, data: Uint8Array = new Uint8Array(n * n * 4)): Generator<void, Key> {
     const { x: ox, z: oz } = carriedAt(track, size, key)
     for (let z = 0; z < n; z++) {
       layers.compose(z, 0, n, ox, oz, data, z * n * 4)
