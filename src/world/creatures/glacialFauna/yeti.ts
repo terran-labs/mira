@@ -83,6 +83,8 @@ export interface YetiLook {
   huddle: number
   /** Hands up at its shoulders, holding the feet of the child it carries, 0 to 1. */
   carry: number
+  /** Lean over the supporting arm during the transfer. */
+  lower?: number
   /** A seated child exploring the snow. */
   pat?: boolean
 }

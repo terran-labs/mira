@@ -44,14 +44,15 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: { stoop: nu
     const near = b.root.userData.level !== 1 && b.root.userData.level !== 2
     const breath = near ? sin(1.26*t+.26*sin(.54*t)) : 0
     const bounce = play * (.5+.5*sin(3.3*t)) ** 2
+    const lowerChild = v.lower ?? 0
     const press = v.pat ? pressSnow(t, v) : 0
     const idle = (1-v.alert)*(1-pace)*(1-huddle)*(1-press)
     const scan = (lag: number) => .39*Math.tanh(2.2*sin((t-lag)*.31+.49*sin(.43*(t-lag))))*idle
     const look = (part: 'head' | 'chest' | 'neck' | 'eyes', lag: number) => clamp(v.gaze?.[part] ?? v.turn, -.82, .82) * v.alert + scan(lag)
     b.pelvis.position.set(0, -.125*bounce-.012*pace, .038*sway)
     b.pelvis.rotation.set(.036*sway, .062*twist, 0)
-    b.spine.spread(-.14*twist+.17*look('chest', .33)+.48*play*sin(t*1.25),
-      -.069*pace-.105*sit-.24*huddle-.08*build.stoop+.019*breath-.09*bounce-.19*press, .052*sway+.27*press)
+    b.spine.spread(-.28*lowerChild-.14*twist+.17*look('chest', .33)+.48*play*sin(t*1.25),
+      -.069*pace-.105*sit-.24*huddle-.08*build.stoop+.019*breath-.09*bounce-.19*press-.34*lowerChild, .052*sway+.27*press+.25*lowerChild)
     b.chest.position.y = (.34 + .011 * breath) * build.tall
     const pitch = -.04-.35*press-.14*huddle-.036*build.stoop+.075*v.alert+.031*pace*sin(2*step)
     const roll = .28*v.tilt+.11*play*sin(2.1*t)

@@ -6,6 +6,7 @@ import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { joint, materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import { newCreaturePose, settlePose, standPose } from '../../src/world/creatures/pose'
 import { applyCreaturePose, applyCreatureLegs, trunkHeight } from '../../src/world/creatures/rig'
+import { carryPose, ride } from '../../src/world/creatures/glacialFauna/yetiCarry'
 import { foldKnees, palmPad, restHands } from '../../src/world/creatures/glacialFauna/yetiHands'
 import { followGaze } from '../../src/world/creatures/gaze'
 
@@ -81,6 +82,54 @@ describe('Yeti skin', () => {
     y.animate(4, v)
     expect(y.bones.skull.getWorldQuaternion(new THREE.Quaternion()).angleTo(before)).toBeLessThan(1e-5)
     dispose()
+  })
+
+  it.each([0, -.29, .29])('supports the baby in both directions on a cross slope of %s', slope => {
+    const adult = model(false, 1, family.findIndex(f => 'carries' in f && f.carries))
+    const small = model(false, 1, family.length - 1)
+    const { y, member } = adult
+    const ground = (_x: number, z: number) => z * slope
+    const c = newCreaturePose(2), rider = newCreaturePose(2)
+    const look = { ...yetiLookAtRest(), alert: .8 }, babyLook = yetiLookAtRest()
+    const sample = (i: number) => {
+      const t = 7.5 + i / 60
+      standPose(member, member, ground, c)
+      c.since = 2 + i / 60
+      c.until = 14 - i / 60
+      settlePose(member, ground, c)
+      look.sit = 0
+      const down = carryPose(look, c, false)
+      y.posture(c, member, look, ground)
+      applyCreaturePose(y.rig, member, c)
+      y.animate(t, look)
+      applyCreatureLegs(y.rig, member, c)
+      foldKnees(y.bones, member.spec.species.legs, look.sit)
+      restHands(y.bones, look, c, t, ground)
+      const missed = ride(y, c, small.y, small.member, rider, babyLook, down, ground, t)
+      if (!(missed < .004)) throw Error(`Lost contact by ${missed} metres at frame ${i}`)
+      return y.bones.arms.flatMap(arm => {
+        const hand = palmPad(y.bones, new THREE.Vector3())
+        arm.foot.localToWorld(hand)
+        const leg = small.y.bones.limbs[arm.s > 0 ? 0 : 1]
+        const heel = leg.foot.getWorldPosition(new THREE.Vector3())
+        if (down === 0) expect(hand.distanceTo(heel)).toBeLessThan(.004)
+        if (down >= .84 && Math.abs(heel.y - ground(heel.x, heel.z)) > .001) throw Error('Released above the snow')
+        return [hand, arm.lower.getWorldPosition(new THREE.Vector3())]
+      })
+    }
+    let last = sample(0)
+    for (let i = 1; i <= 720; i++) {
+      const next = sample(i)
+      // A pole reversal swung an elbow across most of a metre in a single frame.
+      if (next.some((p, k) => p.distanceTo(last[k]) > .16)) throw Error(`Arm jumped at frame ${i}`)
+      if (i === 184 || i === 623) {
+        const held = sample(i)
+        next.forEach((p, j) => expect(p.distanceTo(held[j])).toBeLessThan(1e-5))
+      }
+      last = next
+    }
+    adult.dispose()
+    small.dispose()
   })
 
   it('keeps a child’s palm still while pressing sloping snow', () => {
