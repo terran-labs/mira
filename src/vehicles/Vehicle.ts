@@ -313,6 +313,11 @@ export abstract class Vehicle implements System {
   /** Current visible wing tip in vehicle-local coordinates; writes into caller-owned storage.
    * False means no anchor is available, so effects must discard the previous trail point. */
   getWingTip(_side: -1 | 1, _out: THREE.Vector3): boolean { return false }
+  /**
+   * How many feet this vehicle has put down so far, for one that walks (#883). It only counts
+   * up; a listener plays a step when it changes. Zero for anything on wheels, tracks or air.
+   */
+  get footfalls(): number { return 0 }
   /** True on the fixed step the wheels touched down after being fully airborne. For effects. */
   landedThisStep = false
   /** Downward speed in m/s at the last touchdown (valid when `landedThisStep`). For effects. */

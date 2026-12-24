@@ -224,6 +224,8 @@ export class Rey extends Vehicle {
   }
 
   /** Whether Rey's glowing energy hoverboard is currently deployed (manual toggle or auto-landing). */
+  override get footfalls(): number { return this.rig.footfalls }
+
   get isHoverboarding(): boolean {
     return this.boardActive
   }

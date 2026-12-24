@@ -96,6 +96,9 @@ export class ReyRig {
     this.views[0].sculpt.update()
   }
 
+  /** Boots that have come down so far, for the footstep sound (#883). */
+  get footfalls(): number { return this.motion.footfalls }
+
   get detail(): ReyDetail {
     return this.level
   }

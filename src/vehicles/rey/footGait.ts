@@ -37,6 +37,8 @@ export class ReyGaitFoot {
   takeoffFront = 0
   planted = false
   stance = false
+  /** True once this boot has left the ground in a step, until it comes down again. */
+  swung = false
   private idleTakeoff = false
   constructor(readonly side: -1 | 1) {}
 
@@ -70,6 +72,8 @@ export class ReyFootGait {
   readonly right = new ReyGaitFoot(1)
   readonly rootStep = new Vector3()
   phase = 0
+  /** How many boots have come down since this gait was made (#883). Only ever counts up. */
+  footfalls = 0
   private cycle = 0
   private ready = false
   private moving = false
@@ -106,6 +110,7 @@ export class ReyFootGait {
     this.sideways = 0
     this.left.planted = this.right.planted = false
     this.left.stance = this.right.stance = false
+    this.left.swung = this.right.swung = false
     this.left.resetTakeoff()
     this.right.resetTakeoff()
   }
@@ -138,6 +143,10 @@ export class ReyFootGait {
   private stepFoot(foot: ReyGaitFoot, phase: number, duty: number, span: number, travel: number, liftHeight: number,
     root: Vector3, rotation: Quaternion, probe?: ReyTerrainProbe): void {
     const stance = phase < duty
+    // A footfall is a boot that swung and has now come down: not a boot that was already
+    // standing when the walk began, and not one every frame it stays down.
+    if (!stance) foot.swung = true
+    else if (foot.swung) { foot.swung = false; this.footfalls++ }
     const wrapped = phase < foot.phase
     foot.phase = phase
     // A lower speed can widen nominal stance. Only a new cycle can replant an early release.
