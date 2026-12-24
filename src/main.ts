@@ -34,7 +34,7 @@ import { PageLifecycle } from './core/lifecycle'
 import { PauseState, type PauseControl } from './core/pause'
 import { cssGlassLine, glassShaderSelected, liquidEligible, liquidSelected, restoreGlassMaterial, liquidQualityHint, setGlassForVisit } from './ui/glassMaterial'
 import { glassStyle } from './ui/inspector/params'
-import { params, worldNameSeed, worldSeed } from '../shared/params'
+import { params, worldLavaAltitude, worldNameSeed, worldSeed } from '../shared/params'
 import { worldArrivalCourt, worldSpaceBases } from '../shared/previewParams'
 import { shareLocation } from './ui/players/shareLocation'
 import { pwaInstall } from './ui/pwa/install'
@@ -87,13 +87,16 @@ import { WeatherSystem, applyWeatherQuery, setWeatherClock } from './world/weath
 import { DustDevils } from './world/weather/dustDevils'
 import { SpaceCrabs, type CrabVehicleThreat } from './world/terrain/SpaceCrabs'
 import { applyWordmarkQuery } from './ui/brand/wordmarkFlags'
-import { setDayClock } from './world/sky/dayCycle'
+import { dayNow, setDayClock } from './world/sky/dayCycle'
 import { wrapHour } from './world/sky/skyMath'
 import { screenEdgesLine } from './ui/screenEdges'
 import { restoreHeadlightPreferences } from './vehicles/effects/headlights'
 import { sessionStore } from './core/safeStorage'
 import { takeUfoVisit } from './world/ufo/motion/opalVisitSwitch'
 import { phoneHome } from './world/ufo/phoneHome'
+import { liveUfoVisit, proposeUfoVisit, setUfoRoom, ufoSelf } from './world/ufo/visitRoom'
+import { createVisitCraft } from './world/ufo/visitCraft'
+import { ufoVisits, visitGaps } from '../shared/ufoVisits'
 
 import { consumeLocalReloadView, consumeUpdateReload, openUpdatesWhenReady } from './ui/updates/updateReload'
 import { airVolumeStats } from './world/weather/airVolume'
@@ -1057,16 +1060,39 @@ async function main(): Promise<void> {
   setActiveShots(fn => net?.lasers?.forEachActiveShot(fn))
   // Phone home and study links share one local visit slot. The slot is cheap to keep in Game;
   // the flight and craft modules load only when a player asks to see one.
+  // Visits are the room's (#1006): one record per world, flown by every client on the room clock.
+  setUfoRoom({ active: () => Boolean(net?.ufoAgreed), id: () => net?.id ?? 0, send: v => net?.sendUfoVisit(v) })
+  const ufoCraft = game.add(createVisitCraft(game.scene), 'UFO craft')
   ufoSession = game.add(phoneHome.mount({
     playable: () => shell.playing && !shell.transitioning,
     hold: on => { ufoVisitHold = on },
+    sync: {
+      now: dayNow,
+      self: ufoSelf,
+      live: liveUfoVisit,
+      propose: proposeUfoVisit,
+      // The Moon stays lifeless.
+      welcome: () => currentPlanet().id !== 'moon',
+      schedule: () => ufoVisits.value ? { seed: worldSeed.value, gaps: visitGaps() } : null,
+      underSky: () => {
+        const at = slot.current?.object.position
+        if (!at) return false
+        const ground = terrain.heightAt(at.x, at.z)
+        // Under the sea or lava, or under the ground's own surface (a cave): leave it to the next player.
+        return at.y > worldLavaAltitude.value - 1 && !(Number.isFinite(ground) && at.y < ground - 3)
+      },
+    },
     async load(request) {
       const { createOpalVisit } = await import('./world/ufo/motion/opalVisit')
       if (request.signal.aborted) return
+      const { who, ...visit } = request
+      const mine = who === undefined || who === ufoSelf()
       return createOpalVisit({
-        ...request, game, terrain,
-        player: () => slot.current?.object,
-        ready: () => shell.playing && !shell.transitioning && !materialize.isMaterializing(slot.current) && slot.current?.object.visible === true,
+        ...visit, game, terrain,
+        build: ufoCraft.take, retire: ufoCraft.retire,
+        player: () => mine ? slot.current?.object : net?.vehicleOf(who)?.object,
+        ready: () => shell.playing && !shell.transitioning
+          && (!mine || (!materialize.isMaterializing(slot.current) && slot.current?.object.visible === true)),
       })
     },
   }), 'UFO visits')
