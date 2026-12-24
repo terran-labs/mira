@@ -4,7 +4,7 @@ import { retire } from '../../core/retire'
 import { DEFAULT_TRIM } from '../../../shared/protocol'
 import type { ReyDetail } from './detail'
 import { ReyDrape } from './drape'
-import { ReyMotion, type ReyMotionInput } from './motion'
+import { ReyMotion, type ReyGroundContact, type ReyMotionInput } from './motion'
 import { pickReyEnergyHex, reyClothValue, reyEyeMotion } from './params'
 import { buildSculpt } from './sculpt'
 
@@ -73,6 +73,10 @@ export class ReyRig extends ReySkeleton {
   /** Where the newest of them landed, for the print it leaves (#887). */
   get footfall(): ReyMotion['footfall'] { return this.motion.footfall }
 
+  exitPlant(side: -1 | 1, contact: ReyGroundContact, facing: T.Vector3): void {
+    this.motion.exitPlant(side, contact, facing, this.object)
+  }
+
   get detail(): ReyDetail {
     return this.level
   }
@@ -88,7 +92,7 @@ export class ReyRig extends ReySkeleton {
     sculpt.update(this.lastPose?.boardBlend)
     if (this.lastPose && drape) {
       if (previousDrape) drape.copyMotionFrom(previousDrape)
-      drape.update({ ...this.lastPose, dt: 0, reset: !previousDrape }, this.transferGather)
+      drape.update({ ...this.lastPose, dt: 0, reset: !previousDrape }, this.transferGather, 0, this.motion.follow)
     }
   }
 
@@ -143,8 +147,8 @@ export class ReyRig extends ReySkeleton {
       if (this.transferGather < .005) this.transferGather = 0
       if (Math.abs(this.transferTail) < .005) this.transferTail = 0
     }
-    this.tail.update(p, this.transferTail)
-    drape?.update(p, this.transferGather)
+    this.tail.update(p, this.transferTail, false, this.motion.follow)
+    drape?.update(p, this.transferGather, 0, this.motion.follow)
   }
 
   /** Transfers pose the joints directly while vehicle physics stays in the active slot. */
