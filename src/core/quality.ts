@@ -579,6 +579,14 @@ export function reportLoading(phase: LoadProgress['phase'], progress: number) {
 
 /** Automatic quality. Off keeps each level's fixed budget; only the load crash fallback remains. */
 export const autoQuality = defineParam({ id: 'gfx.auto', label: 'Automatic quality', group: 'Graphics', scope: 'client', default: true })
+/**
+ * An experiment (#1001): Auto sharpens a level past its own resolution only while the device meets
+ * the NEXT level's frame target, since that is where the climb is heading. Low aims at 30 frames a
+ * second and Medium at 60, so a phone that fell to Low for missing 60 counted 40 as room to spare
+ * and spent it on resolution up to 1.5 (Pixel 11 Pro, 24 December 2026: 24.9 ms a frame at 1.5,
+ * 16.6 ms at Low's own 0.85). Minimal climbs toward Low, which aims at 30, so it is unchanged.
+ */
+export const boostHoldsTarget = defineParam({ id: 'gfx.boostHoldsTarget', label: 'Stay smooth before sharpening (experiment)', group: 'Graphics', scope: 'client', default: false })
 /** Optional 60 FPS power-saver cap. Off by default so native refresh rates (such as 120 Hz ProMotion) run unrestricted. */
 export const fpsCap60 = defineParam({ id: 'gfx.cap60', label: '60 FPS power saver', group: 'Graphics', scope: 'client', default: false, hidden: true })
 /**
@@ -1007,6 +1015,7 @@ export class QualityGovernor {
   private physicsOverBudget = 0
   private slowMs = 0
   private cleanMs = 0
+  private boostCleanMs = 0
   private readonly backoff = new Map<string, number>()
   private probe: { key: string; until: number } | null = null
   private displaySamples: number[] = []
@@ -1181,6 +1190,12 @@ export class QualityGovernor {
     const fps = this.auto && this.gameMode === 'performance' ? LEVELS[2].targetFps : LEVELS[this.level].targetFps
     return Math.max(1000 / fps, this.paceMs)
   }
+  /** The frame time that steps above the level's own resolution are judged by (boostHoldsTarget, #1001). */
+  private get boostMs() {
+    const own = this.targetMs
+    if (!boostHoldsTarget.value || !this.auto) return own
+    return Math.min(own, Math.max(1000 / LEVELS[Math.min(5, this.level + 1)].targetFps, this.paceMs))
+  }
   setGameMode(mode: AndroidGameMode) {
     if (mode === this.gameMode) return false
     this.gameMode = mode
@@ -1284,7 +1299,7 @@ export class QualityGovernor {
     this.settle = settleMs; this.clearEvidence(); this.pendingLevel = null
     return { level: this.level, rung: this.rung, reason, settings: this.settings }
   }
-  private clearEvidence() { this.window.length = 0; this.windowMs = this.slowMs = this.cleanMs = this.physicsOverBudget = 0 }
+  private clearEvidence() { this.window.length = 0; this.windowMs = this.slowMs = this.cleanMs = this.boostCleanMs = this.physicsOverBudget = 0 }
   /** First rung of the ladder that is nowhere richer than the given settings, so a remap never upgrades anything. */
   private mapRung(from: RungSettings, ladder = this.ladder) {
     for (let i = 0; i < ladder.length; i++) if (notAbove(ladder[i], from)) return i
@@ -1489,15 +1504,20 @@ export class QualityGovernor {
     this.noteDisplay(w.p10, false)
     this.warmup += w.durationMs
     if (this.warmup < GOVERNOR.warmupMs || !this.auto) return null
-    const target = this.targetMs
-    const fastDisplay = this.paceMs > 0 && this.paceMs < target * 0.9
-    const slow = w.p90 > target * GOVERNOR.slowFactor
-    const clean = w.clean <= target * (fastDisplay ? GOVERNOR.cleanFactorFastDisplay : GOVERNOR.cleanFactor)
-    this.slowMs = slow ? this.slowMs + w.durationMs : 0
+    const target = this.targetMs, boost = this.boostMs
+    const isSlow = (ms: number) => w.p90 > ms * GOVERNOR.slowFactor
+    const isClean = (ms: number) => w.clean <= ms * (this.paceMs > 0 && this.paceMs < ms * 0.9 ? GOVERNOR.cleanFactorFastDisplay : GOVERNOR.cleanFactor)
+    const slow = isSlow(target), clean = isClean(target)
+    // Sharper than the level's own resolution and missing the target that has to be met there: the
+    // boost goes. Bots are not asked first: resolution above the level's own is worth less than company.
+    const boostSlow = this.rung < this.startRung() && isSlow(boost)
+    const boostClean = boost === target ? clean : isClean(boost)
+    this.slowMs = slow || boostSlow ? this.slowMs + w.durationMs : 0
     // On a phone headroom leaks away through a window that is neither clean nor slow and is lost only to a
     // slow one (MOBILE_RECOVERY). Elsewhere any window that is not clean ends it, as before.
     this.cleanMs = clean ? this.cleanMs + w.durationMs : mobile && !slow ? Math.max(0, this.cleanMs - w.durationMs) : 0
-    if (!clean) this.pendingLevel = null
+    this.boostCleanMs = boostClean ? this.boostCleanMs + w.durationMs : mobile && !isSlow(boost) ? Math.max(0, this.boostCleanMs - w.durationMs) : 0
+    if (!boostClean) this.pendingLevel = null
     // Bots come after the post effects and before the resolution: only when they measurably
     // cost frame time, so a device bound by its graphics loses resolution, not company.
     const botStep = this.bots !== null && (physicsBound || this.ladder[this.rung + 1]?.kind !== 'post')
@@ -1508,7 +1528,7 @@ export class QualityGovernor {
     if (clean && this.bots !== null && this.settings.kind !== 'resolution' && this.cleanMs >= BOT_TIMING.climbMs && this.bots.carried() < this.bots.requested() && this.bots.climb()) {
       this.cleanMs = 0; this.settle = GOVERNOR.settleMs; this.botChanges++; return null
     }
-    if (slow) {
+    if (slow || boostSlow) {
       // When physics alone misses the target on most frames, shrinking the terrain or
       // framebuffer cannot rescue it. Costly bots already got first refusal above.
       if (physicsBound) { this.slowMs = 0; return null }
@@ -1518,7 +1538,9 @@ export class QualityGovernor {
     }
     const up = this.climbTarget()
     const wait = this.climbWaitMs()
-    if (!clean || !up || wait === null || this.cleanMs < wait) return null
+    // A step past the level's own resolution, or to the next level, needs the next level's frames (#1001).
+    const pastOwn = up !== null && (up.level !== this.level || up.rung < this.startRung())
+    if (!(pastOwn ? boostClean : clean) || !up || wait === null || (pastOwn ? this.boostCleanMs : this.cleanMs) < wait) return null
     if (up.level === this.level) return this.climb()
     // A level climb waits for a covered moment, or for the grace period with headroom unbroken.
     if (this.pendingLevel === null) { this.pendingLevel = (this.level + 1) as QualityLevel; this.pendingAt = this.clock; return null }
