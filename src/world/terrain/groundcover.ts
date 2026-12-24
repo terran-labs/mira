@@ -615,7 +615,13 @@ class Batch {
 
   constructor(shape: THREE.BufferGeometry, readonly room: number, material: THREE.Material) {
     const count = room
-    const g = shape as THREE.InstancedBufferGeometry
+    // The batch's own geometry over the shape's vertices. Two layers may draw one shape (the ferns
+    // on the bank and at the waterline): written on the shape itself, one layer's plants and count
+    // replaced the other's, and the ferns blinked out and back as the player drove (#1007).
+    const g = new THREE.InstancedBufferGeometry()
+    g.name = shape.name
+    g.setIndex(shape.index)
+    for (const [name, attribute] of Object.entries(shape.attributes)) g.setAttribute(name, attribute)
     g.instanceCount = 0
     this.geometry = g
     this.originArr = new Float32Array(count * 3)
