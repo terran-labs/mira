@@ -10,7 +10,7 @@ import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { PerspectiveCamera, Quaternion, Scene, Vector3 } from 'three/webgpu'
 import { worldSeed } from '../../shared/params'
 import type { Game } from '../../src/core/Game'
-import { emptyInput } from '../../src/core/Input'
+import { Input } from '../../src/core/Input'
 import { FIXED_DT, RAPIER, createWorld, initPhysics } from '../../src/core/physics'
 import { onRescue, type RescueCause } from '../../src/core/rescueLog'
 import { ResumeSession, type ResumeSnapshot } from '../../src/core/resume'
@@ -28,6 +28,7 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import type { SolidRocks } from '../../src/world/terrain/cliffClearance'
 import { Monument } from '../../src/world/terrain/MonumentSystem'
+import { hullOf } from '../../src/world/terrain/seaShaft'
 import { TerrainOutcroppings } from '../../src/world/terrain/TerrainOutcroppings'
 
 /** Surface heights in v26.12.2401, at places level enough to park on. */
@@ -36,6 +37,8 @@ const OLD_CLIFF_TOP = { x: -59, z: -201.5, surface: 423.1 }, OPEN_GROUND = { x: 
 const BESIDE_A_WALL = { x: 393, z: -480, surface: 14.22 }
 /** A person's walking pace, m/s. */
 const WALKING_PACE = 1.4
+/** Seconds a slide off steep rock may last. */
+const SETTLED_WITHIN = 60
 
 let sim: RAPIER.World, game: Game, terrain: Terrain, cliffs: TerrainOutcroppings, landmark: Monument, rocks: SolidRocks, data: TerrainData
 /** The world an old shared link opens now, with as much of it as holds a vehicle up. */
@@ -60,7 +63,7 @@ function open(link: string): void {
     supportBelow: (x: number, y: number, z: number) => supportBelowAt(here, x, y, z, sampler.heightAt(x, z)).y,
     spawnPoint: pad, materializationPoint: pad, dispose() {},
   } as unknown as Terrain
-  game = { world: sim, scene, tick: 0, input: { state: emptyInput() } } as unknown as Game
+  game = { world: sim, scene, tick: 0, time: 0, input: new Input(new EventTarget() as unknown as Window) } as unknown as Game
 }
 beforeAll(async () => {
   await initPhysics()
@@ -100,6 +103,7 @@ function withBuggy(run: (buggy: Vehicle, play: (seconds: number) => { moved: num
         const at = buggy.body.translation()
         cliffs.syncColliders(at.x, at.z); landmark.syncColliders(at.x, at.z)
         buggy.fixedUpdate(FIXED_DT); sim.step(); buggy.postPhysics(FIXED_DT)
+        ;(game as { time: number }).time += FIXED_DT
       }
       const p = buggy.body.translation(), v = buggy.body.linvel(), writes = set.mock.calls.length
       set.mockRestore()
@@ -128,18 +132,40 @@ const report = (name: string, from: number[], buggy: Vehicle, more: object) => {
   console.info(`[830 parked] ${name}: from ${from.map(n => n.toFixed(1))} to ${[p.x, p.y, p.z].map(n => n.toFixed(1))}, inside ${insideRock(p)}, ${JSON.stringify(more)}`)
 }
 
-it.each([['an old cliff top now deep in rock', OLD_CLIFF_TOP], ['open ground now under a cliff', OPEN_GROUND]])('a vehicle saved on %s is in the open after a reload', (name, spot) => {
+/** Full ahead, then full astern, as a player would try: whether either takes it a vehicle's length. */
+function drivesAway(buggy: Vehicle, play: (seconds: number) => { moved: number }): boolean {
+  const state = game.input.state
+  try { return [1, -1].some(y => { state.y = y; return play(5).moved > 2 * hullOf(buggy.body).halfLength }) } finally { state.y = 0 }
+}
+const length = (buggy: Vehicle) => 2 * hullOf(buggy.body).halfLength
+
+it('a vehicle saved on open ground now under a cliff is on top of it after a reload', () => {
   withBuggy((buggy, play) => {
-    const p = reload(buggy, spot), t0 = performance.now(), put = { ...buggy.body.translation() }
+    const p = reload(buggy, OPEN_GROUND), put = { ...buggy.body.translation() }
     expect(rocks.inside(p[0], p[1], p[2]), 'the saved spot is inside a cliff').toBe(true)
-    const rise = rocks.topAt(p[0], p[2]) - p[1]
-    const after = play(5), aside = Math.hypot(put.x - p[0], put.z - p[2]), up = put.y - p[1]
-    report(name, p, buggy, { ...after, aside, up, rise, ms: performance.now() - t0 })
+    const after = play(5), aside = Math.hypot(put.x - p[0], put.z - p[2])
+    report('open ground now under a cliff', p, buggy, { ...after, aside, up: put.y - p[1] })
     expect(insideRock(buggy.body.translation()), 'inside a cliff').toBe(false)
-    expect(aside, 'the same place on the map').toBeLessThan(1e-3)
-    expect(up, 'on top of the rock').toBeGreaterThan(rise)
+    expect(aside, 'no further than its own length').toBeLessThanOrEqual(length(buggy) + 1e-3)
+    expect(put.y, 'on top of the rock').toBeGreaterThan(rocks.topAt(put.x, put.z))
     expect(after.writes, 'moved only by physics from there').toBe(0)
     expect(after.speed, 'at rest').toBeLessThan(WALKING_PACE)
+  })
+}, 30_000)
+
+it('a vehicle saved where the rock is now too steep to stand on slides into the open and can drive', () => {
+  withBuggy((buggy, play) => {
+    const p = reload(buggy, OLD_CLIFF_TOP), put = { ...buggy.body.translation() }
+    expect(rocks.inside(p[0], p[1], p[2]), 'the saved spot is inside a cliff').toBe(true)
+    expect(Math.hypot(put.x - p[0], put.z - p[2]), 'no further than its own length').toBeLessThanOrEqual(length(buggy) + 1e-3)
+    let seconds = 0
+    while (seconds < SETTLED_WITHIN && play(1).speed > WALKING_PACE / 10) seconds++
+    const at = { ...buggy.body.translation() }
+    expect(insideRock(at), 'inside a cliff').toBe(false)
+    const drives = drivesAway(buggy, play)
+    report('rock too steep to stand on', p, buggy, { seconds, fell: put.y - at.y, drives })
+    expect(seconds, 'comes to rest').toBeLessThan(SETTLED_WITHIN)
+    expect(drives, 'moves under input').toBe(true)
   })
 }, 30_000)
 
@@ -173,7 +199,7 @@ it('a vehicle saved where a landmark now stands is in the open after a reload', 
       const p = reload(buggy, spot), put = { ...buggy.body.translation() }, after = play(5)
       report('inside a landmark', p, buggy, { ...after, up: put.y - p[1] })
       expect(insideRock(buggy.body.translation()), 'inside stone').toBe(false)
-      expect(Math.hypot(put.x - p[0], put.z - p[2]), 'the same place on the map').toBeLessThan(1e-3)
+      expect(Math.hypot(put.x - p[0], put.z - p[2]), 'no further than its own length').toBeLessThanOrEqual(length(buggy) + 1e-3)
       expect(after.writes, 'moved only by physics from there').toBe(0)
     }
   })

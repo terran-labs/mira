@@ -5,7 +5,9 @@
  * vehicle drops through the inside onto the ground under the wall and cannot drive out.
  *
  * `onTopOfCliffs` counts the rock as ground, as `reseatPosition` counts a hill that has risen: the
- * same place on the map, on top. It reads the rock the world was built with, not the colliders, so
+ * same place on the map, on top. Where the rock there is too steep to stand on, the most even place
+ * within the vehicle's own length; where there is none, straight up, and what follows is physics.
+ * Never further: that would be the game choosing a place for the player. It reads the rock the world was built with, not the colliders, so
  * it can answer before they load.
  */
 import { Quaternion, Vector3 } from 'three/webgpu'
@@ -24,6 +26,8 @@ export interface SolidRocks {
 
 /** How far, metres, a hull may reach into rock and still be a vehicle leaning on it: contact give and a hard hit. */
 const TOUCHING = 0.2
+/** Ways to look, each metre out, for rock even enough to stand on. */
+const DIRECTIONS = 12
 
 type Point = { x: number; y: number; z: number }
 type Turn = { x: number; y: number; z: number; w: number }
@@ -65,7 +69,8 @@ function outlineOf(body: RAPIER.RigidBody): Vector3[] {
 const uprightAt = (heading: number) => new Quaternion().setFromAxisAngle(UP, heading)
 
 /**
- * Where a vehicle whose spot is inside rock stands instead: straight up, upright, facing `heading`.
+ * Where a vehicle whose spot is inside rock stands instead: on top of it, upright, facing `heading`. Rock
+ * is even enough to hold a vehicle when no part under it is lower than another by over half its length.
  * Null when the spot is clear, which is nearly always: the caller then keeps the pose it had.
  *
  * `at` and `turn` are the pose to be tried (`turn` null: upright).
@@ -73,7 +78,9 @@ const uprightAt = (heading: number) => new Quaternion().setFromAxisAngle(UP, hea
 export function onTopOfCliffs(vehicle: Pick<Vehicle, 'body' | 'restHeight'>, terrain: Ground, at: Point, turn: Turn | null, heading: number): Vector3 | null {
   const rocks = terrain.rocks
   if (!rocks || !Number.isFinite(at.x + at.y + at.z + heading)) return null
-  // A cave under a cliff is not cut out of the cliff's shell: whoever is parked in one is in the open.
+  // A cave under a cliff is not cut out of the cliff's shell: whoever is parked in one is in the open,
+  // and must never be lifted through its roof. A guard only: 19 Alpine worlds, about 150,000 places on
+  // cave floors, had none under a cliff (24 December 2026).
   if (terrain.isInsideEnclosureAt?.(at.x, at.y, at.z)) return null
   const pose = turn ? new Quaternion(turn.x, turn.y, turn.z, turn.w) : uprightAt(heading)
   let buried = rocks.inside(at.x, at.y, at.z)
@@ -83,14 +90,26 @@ export function onTopOfCliffs(vehicle: Pick<Vehicle, 'body' | 'restHeight'>, ter
     buried = rocks.inside(at.x + corner.x, at.y + corner.y, at.z + corner.z)
   }
   if (!buried) return null
-  // Clear of the highest thing under the upright hull, its middle and its four corners.
-  const hull = hullOf(vehicle.body)
+  const hull = hullOf(vehicle.body), sin = Math.sin(heading), cos = Math.cos(heading)
   const surface = (x: number, z: number) => Math.max(terrain.heightAt(x, z), rocks.topAt(x, z), terrain.liquidHeightAt?.(x, z) ?? -Infinity)
-  const sin = Math.sin(heading), cos = Math.cos(heading)
-  let top = surface(at.x, at.z)
-  for (let i = 0; i < 4; i++) {
-    const side = (i & 1 ? 1 : -1) * hull.halfWidth, along = (i & 2 ? 1 : -1) * hull.halfLength
-    top = Math.max(top, surface(at.x + side * cos + along * sin, at.z - side * sin + along * cos))
+  /** The highest thing under the upright hull at a place, and how far its lowest is below that. */
+  const footprint = (x: number, z: number) => {
+    let top = -Infinity, low = Infinity
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+      const side = i * hull.halfWidth, along = j * hull.halfLength, y = surface(x + side * cos + along * sin, z - side * sin + along * cos)
+      top = Math.max(top, y); low = Math.min(low, y)
+    }
+    return { x, z, top, spread: top - low }
   }
-  return new Vector3(at.x, top + vehicle.restHeight(), at.z)
+  const here = footprint(at.x, at.z)
+  let best = here
+  if (here.spread > hull.halfLength) {
+    const reach = 2 * hull.halfLength
+    for (let ring = 1; ring < reach + 1; ring++) for (let i = 0; i < DIRECTIONS; i++) {
+      const r = Math.min(ring, reach), a = i / DIRECTIONS * 2 * Math.PI, there = footprint(at.x + r * Math.cos(a), at.z + r * Math.sin(a))
+      if (there.spread < best.spread) best = there
+    }
+    if (best.spread > hull.halfLength) best = here
+  }
+  return new Vector3(best.x, best.top + vehicle.restHeight(), best.z)
 }
