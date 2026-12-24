@@ -123,7 +123,7 @@ export function forgeRoute(query: URLSearchParams): URLSearchParams {
       choice('biome', RECIPE_IDS, query.get('biome') === 'mire' ? 'swamp' : undefined)
     } else {
       id('item'); choice('biome', RECIPE_IDS); choice('lineup', ['0', '1'])
-      if (section === 'npcs') { id('pose'); id('view'); choice('detail', ['near', 'middle', 'far']); choice('shapes', ['desktop', 'phone']); choice('light', ['day', 'night', 'own']); choice('mantle', ['husk', 'petals']) }
+      if (section === 'npcs') { id('pose'); id('view'); choice('detail', ['near', 'middle', 'far']); choice('shapes', ['desktop', 'phone']); choice('light', ['day', 'night', 'own']) }
     }
   }
   return result
