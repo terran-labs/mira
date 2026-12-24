@@ -1,0 +1,114 @@
+import * as THREE from 'three/webgpu'
+import { attribute, diffuseColor, float, materialEmissive, normalWorld, positionWorld, uniform, vec3 } from 'three/tsl'
+import { applyFireBlend } from '../../../vehicles/effects/sprites'
+import { applyCurve } from '../../curve'
+import { perlin, smoothstep } from '../../terrain/noise'
+import type { Ground } from './hearth'
+
+const reach = 6
+
+/** The pool follows the sampled slope. Broken lobes of light escape between the stones.
+ * Store the contact shade separately from the light so it survives the noon sun. */
+export function snowPool(ground: Ground, seed: number, light: THREE.Node<'vec3'>) {
+  // Start beneath the opaque coal bed. Avoid shading its centre or querying
+  // the ground beyond the lit radius, even in the corners of the footprint.
+  const g = new THREE.RingGeometry(.4, reach, 36, 10)
+  g.rotateX(-Math.PI / 2)
+  const p = g.getAttribute('position'), spill = []
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), z = p.getZ(i), r = Math.hypot(x, z)
+    const a = Math.atan2(z, x), gap = Math.sin(12 * a + Math.sin(3 * a) + seed % 9)
+    const edge = 1 - smoothstep(2, reach, r)
+    const scatter = .8 + .12 * gap + .18 * perlin(x, z, seed)
+    const shade = (1 - smoothstep(.78, 1.57, r)) * .71
+    p.setY(i, ground(x, z) + .036)
+    spill.push(.36 * edge * scatter / (.84 + r * r), shade)
+  }
+  g.setAttribute('spill', new THREE.Float32BufferAttribute(spill, 2))
+  g.computeBoundingSphere()
+  const m = new THREE.MeshBasicNodeMaterial({ name: 'Hearth reflected in snow', polygonOffset: true, polygonOffsetFactor: -2 })
+  applyFireBlend(m)
+  applyCurve(m)
+  const pool = attribute('spill', 'vec2')
+  m.colorNode = light.mul(pool.x)
+  m.opacityNode = pool.y
+  return new THREE.Mesh(g, m)
+}
+
+/** Illuminate only the hearth and its chosen neighbours. No scene lights or shadow passes.
+ * The fauna skin is already in world space, including the animal's copy at the map seam. */
+export function fireLight(root: THREE.Group, worldSize: number) {
+  const source = uniform(new THREE.Vector3())
+  const tint = uniform(new THREE.Vector3())
+  const span = uniform(worldSize > 0 ? worldSize : 1)
+  const delta = source.sub(positionWorld)
+  const near = worldSize > 0 ? delta.xz.sub(delta.xz.div(span).round().mul(span)) : delta.xz
+  const toLight = vec3(near.x, delta.y, near.y)
+  const d2 = toLight.dot(toLight)
+  const facing = normalWorld.dot(toLight).div(d2.max(.01).sqrt()).mul(.8).add(.2).clamp()
+  const amount = float(1).sub(d2.div(reach * reach)).clamp().mul(facing).div(d2.add(.9))
+  const warmth = diffuseColor.rgb.mul(tint).mul(amount)
+
+  // One private copy per material, including the copies on the off-screen warm-up meshes.
+  // Keep the original outside this group untouched, even if another family borrows it.
+  const copies = new Map<THREE.MeshStandardNodeMaterial, THREE.MeshStandardNodeMaterial>()
+  const restore = new Map<THREE.Mesh, () => void>()
+  const gone = new WeakSet<THREE.Material>()
+  const disposed = (event: { target: THREE.Material }) => { gone.add(event.target) }
+  function warmed(m: THREE.Material) {
+    if (!(m instanceof THREE.MeshStandardNodeMaterial) || m.transparent) return m
+    let copy = copies.get(m)
+    if (!copy) {
+      copy = m.clone()
+      // NodeMaterial.copy omits per-instance methods such as the coat's matte environment.
+      copy.setupEnvironment = m.setupEnvironment
+      copy.setupLightingModel = m.setupLightingModel
+      applyCurve(copy)
+      // Three hashes emissiveNode as part of the program key. Keep the existing
+      // graph and avoid changing the cache key of the unlit original.
+      const original = (m.emissiveNode ?? materialEmissive) as THREE.Node<'vec3'>
+      copy.emissiveNode = vec3(original).add(warmth)
+      copies.set(m, copy)
+      m.addEventListener('dispose', disposed)
+    }
+    return copy
+  }
+  function warm(group: THREE.Object3D) {
+    group.traverse(mesh => {
+      if (!(mesh instanceof THREE.Mesh) || restore.has(mesh) || mesh.parent === root) return
+      const original = mesh.material as THREE.Material | THREE.Material[]
+      const materials = Array.isArray(original) ? original : [original]
+      const lit = materials.map(warmed)
+      if (!lit.some((m, i) => m !== materials[i])) return
+      const replacement = Array.isArray(original) ? lit : lit[0]
+      mesh.material = replacement
+      const forget = () => { restore.delete(mesh); mesh.removeEventListener('dispose', forget) }
+      mesh.addEventListener('dispose', forget)
+      restore.set(mesh, () => {
+        if (mesh.material === replacement && !materials.some(m => gone.has(m))) mesh.material = original
+        mesh.removeEventListener('dispose', forget)
+      })
+    })
+  }
+
+  return {
+    warm, warmth, tint,
+    update(height: number, strength: number, green: number, blue: number) {
+      source.value.set(0, height, 0).applyMatrix4(root.matrixWorld)
+      for (let obj: THREE.Object3D | null = root; obj; obj = obj.parent) {
+        if (!obj.visible) { strength = 0; break }
+      }
+      tint.value.set(strength, green * strength, blue * strength)
+    },
+    dispose() {
+      tint.value.setScalar(0)
+      for (const undo of restore.values()) undo()
+      restore.clear()
+      for (const [original, copy] of copies) {
+        original.removeEventListener('dispose', disposed)
+        copy.dispose()
+      }
+      copies.clear()
+    },
+  }
+}
